@@ -1,6 +1,7 @@
 /**
  * Review of held energy readings (Max kW guard, C-1; job MK-3; docs/db-contract.md 3.9). A counter jump above what
  * the meter could have used is held and counted nowhere until an engineer or admin decides. PostgreSQL only.
+ * Active, reactive and apparent energy are all guarded, so every quantity comes with its unit.
  *
  *   GET  /energy-guard/held            the open jumps, or the reviewed ones (?status=reviewed)
  *   GET  /energy-guard/held/:id        one jump with the readings around it
@@ -9,6 +10,12 @@
  */
 import { z } from "zod";
 
+/** What can be decided today. */
+export const ENERGY_REVIEW_REQUEST_DECISIONS = ["accept", "reject"] as const;
+/**
+ * What a stored review can hold. `meter_replaced` (OD-01) is refused by the API until the replacement record is
+ * designed (MK-7): it would drop the energy for good without recording the replacement. A stored one stays readable.
+ */
 export const ENERGY_REVIEW_DECISIONS = ["accept", "reject", "meter_replaced"] as const;
 export type EnergyReviewDecision = (typeof ENERGY_REVIEW_DECISIONS)[number];
 
@@ -30,7 +37,7 @@ export const HELD_ENERGY_CONTEXT_READINGS = 10;
  */
 export const EnergyReviewRequestSchema = /* @__PURE__ */ z
   .object({
-    decision: /* @__PURE__ */ z.enum(ENERGY_REVIEW_DECISIONS),
+    decision: /* @__PURE__ */ z.enum(ENERGY_REVIEW_REQUEST_DECISIONS),
     wrongReading: /* @__PURE__ */ z.enum(ENERGY_REVIEW_READINGS).optional(),
     note: /* @__PURE__ */ z.string().trim().min(1, "a note is required").max(ENERGY_REVIEW_NOTE_MAX),
   })
@@ -42,11 +49,13 @@ export const EnergyReviewRequestSchema = /* @__PURE__ */ z
 export type EnergyReviewRequest = z.infer<typeof EnergyReviewRequestSchema>;
 
 /**
- * Whether the totals already show the decision. `pending`: the recount is queued, `expectedBy` says by when.
+ * Whether the totals already show the decision. `pending`: the recount is queued, normally done within about 15
+ * minutes of the decision (`expectedBy`). `late`: that time has passed and the recount is still waiting.
  * `updated`: the totals include it. `unchanged`: the decision changes no total (meter replaced).
  */
 export const EnergyReviewTotalsSchema = /* @__PURE__ */ z.object({
-  status: /* @__PURE__ */ z.enum(["pending", "updated", "unchanged"]),
+  status: /* @__PURE__ */ z.enum(["pending", "late", "updated", "unchanged"]),
+  /** Decision time plus 15 minutes; set while `pending` or `late`. */
   expectedBy: /* @__PURE__ */ z.string().nullable(),
 });
 export type EnergyReviewTotals = z.infer<typeof EnergyReviewTotalsSchema>;
@@ -59,6 +68,8 @@ export const EnergyReviewSchema = /* @__PURE__ */ z.object({
   reviewedAt: /* @__PURE__ */ z.string(),
   note: /* @__PURE__ */ z.string(),
   totals: EnergyReviewTotalsSchema,
+  /** Reject only: the stretch between the good readings was held again; the id of that new item. */
+  heldAgainId: /* @__PURE__ */ z.string().nullable(),
 });
 export type EnergyReview = z.infer<typeof EnergyReviewSchema>;
 
@@ -82,14 +93,18 @@ export const HeldEnergySchema = /* @__PURE__ */ z.object({
   unit: /* @__PURE__ */ z.string().nullable(),
   previous: ReadingSchema,
   current: ReadingSchema,
-  /** The energy of the jump. */
-  jumpKwh: /* @__PURE__ */ z.number(),
-  /** The limit the jump was judged by: `limitKw` x time between the readings (at least 1 minute) x `tolerance`. */
-  limitKw: /* @__PURE__ */ z.number(),
+  /** The energy of the jump, in `jumpUnit`. */
+  jump: /* @__PURE__ */ z.number(),
+  /** The most the meter could have used, in `jumpUnit`: `limit` x time between the readings (>= 1 minute) x `tolerance`. */
+  allowed: /* @__PURE__ */ z.number(),
+  jumpUnit: /* @__PURE__ */ z.enum(["kWh", "kvarh", "kVAh"]),
+  /** The Max kW (or kvar, kVA) the jump was judged by. */
+  limit: /* @__PURE__ */ z.number(),
+  limitUnit: /* @__PURE__ */ z.enum(["kW", "kvar", "kVA"]),
   tolerance: /* @__PURE__ */ z.number(),
-  allowedKwh: /* @__PURE__ */ z.number(),
-  /** Null once the recount has removed the held row. */
+  /** Where the limit came from. */
   limitSource: /* @__PURE__ */ z.enum(["entered", "derived", "default"]).nullable(),
+  /** When the jump was held; null if that is no longer known. */
   heldAt: /* @__PURE__ */ z.string().nullable(),
   review: /* @__PURE__ */ EnergyReviewSchema.nullable(),
 });

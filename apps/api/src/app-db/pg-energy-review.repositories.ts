@@ -23,7 +23,9 @@ export interface HeldRow {
   cur_time: Date;
   prev_value: string;
   cur_value: string;
+  /** The energy of the jump and the limit, in `jump_unit` and the matching power unit. */
   jump_kwh: string;
+  jump_unit: 'kWh' | 'kvarh' | 'kVAh';
   limit_kw: string;
   tolerance: string;
   limit_source: 'entered' | 'derived' | 'default' | null;
@@ -42,8 +44,10 @@ export interface HeldRow {
   reviewed_by: string | null;
   reviewed_at: Date | null;
   note: string | null;
-  /** The held row of a reviewed jump is still there: the recount has not run yet. */
-  still_held: boolean;
+  /** The recount of a reviewed jump has not finished: it is still queued, or the held row is still there. */
+  recount_waiting: boolean;
+  /** Reject only: the id of the jump between the good readings, if that was held too. */
+  held_again_id: string | null;
 }
 
 export interface ReadingRow {
@@ -79,14 +83,36 @@ const columns = (
 ) => `${a}.tag_id, ${us(`${a}.prev_time`)} AS prev_us, ${us(`${a}.cur_time`)} AS cur_us,
   ${a}.prev_time, ${a}.cur_time, ${a}.prev_value, ${a}.cur_value, ${a}.jump_kwh, ${a}.limit_kw, ${a}.tolerance`;
 
-const OPEN = `SELECT ${columns('h')}, h.limit_source, h.held_at, ${METER},
+const OPEN = `SELECT ${columns('h')}, h.jump_unit, h.limit_source, h.held_at, ${METER},
     NULL::bigint AS review_id, NULL::text AS decision, NULL::bigint AS rejected_us, NULL::text AS reviewed_by,
-    NULL::timestamptz AS reviewed_at, NULL::text AS note, true AS still_held
+    NULL::timestamptz AS reviewed_at, NULL::text AS note, false AS recount_waiting, NULL::text AS held_again_id
   FROM public.energy_held_open h ${METER_JOIN('h')}`;
 
-const REVIEWED = `SELECT ${columns('v')}, h.limit_source, h.held_at, ${METER},
+/** The unit of jump_kwh, as energy_held_open derives it (the review record has only the tag). */
+const JUMP_UNIT = `CASE WHEN t.unit ~* 'varh$' THEN 'kvarh' WHEN t.unit ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END`;
+
+/** A later jump of the same tag that spans a rejected one: the stretch between the good readings. */
+const spanning = (
+  table: string,
+) => `SELECT x.tag_id || '.' || ${us('x.prev_time')} || '.' || ${us('x.cur_time')} AS id
+  FROM public.${table} x
+ WHERE v.decision = 'reject' AND x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
+   AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
+
+/**
+ * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
+ * daily rollups are refreshed, while the 5-minute calculation can drop the held row long before that.
+ */
+const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit,
+    (SELECT g.source FROM public.energy_guard_limit g
+      WHERE g.device_id = d.id AND g.effective_from <= v.cur_time
+      ORDER BY g.effective_from DESC LIMIT 1) AS limit_source,
+    v.held_at, ${METER},
     v.id AS review_id, v.decision, ${us('v.rejected_time')} AS rejected_us, v.reviewed_by, v.reviewed_at, v.note,
-    h.tag_id IS NOT NULL AS still_held
+    (h.tag_id IS NOT NULL OR EXISTS (SELECT 1 FROM public.ems_late_range l
+       WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
+    ) AS recount_waiting,
+    (SELECT a.id FROM (${spanning('energy_held')} UNION ALL ${spanning('energy_guard_review')}) a LIMIT 1) AS held_again_id
   FROM public.energy_guard_review v ${METER_JOIN('v')}
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
@@ -217,17 +243,5 @@ export class PgEnergyReviewRepository {
       if (code === '55P03' || code === '57014') return 'busy';
       throw err;
     }
-  }
-
-  /** The next start of the job that runs the queued recounts, when it is scheduled ahead. */
-  async nextRecount(): Promise<Date | null> {
-    const rows = await this.db.query<{ next_start: Date | null }>(
-      `SELECT CASE WHEN s.next_start > now() THEN s.next_start END AS next_start
-         FROM timescaledb_information.jobs j
-         JOIN timescaledb_information.job_stats s ON s.job_id = j.job_id
-        WHERE j.proc_name = 'ems_late_data_job'
-        LIMIT 1`,
-    );
-    return rows[0]?.next_start ?? null;
   }
 }

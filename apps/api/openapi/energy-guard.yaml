@@ -42,12 +42,14 @@ paths:
         '404': { description: not held }
   /energy-guard/held/{id}/review:
     post:
-      summary: Accept or reject a held reading, or record a meter replacement (engineer and admin)
+      summary: Accept or reject a held reading (engineer and admin)
       description: |
         `accept`: the jump is real and is counted. `reject`: `wrongReading` is ignored and energy is counted
-        between the good readings on either side. `meter_replaced`: recorded, the jump stays out of the totals.
-        The reviewer is the signed-in user. The totals follow with the queued recount (at most 15 minutes);
-        `review.totals` says whether they have, and by when.
+        between the good readings on either side; if that stretch is still too large it is held again
+        (`review.heldAgainId`, filled once the recount has run). A decision is final. `meter_replaced` is refused
+        (400) until the replacement record is designed. The reviewer is the signed-in user.
+        The totals follow with the queued recount, normally within about 15 minutes: `review.totals.status` is
+        `pending` until it has finished and `late` when 15 minutes have passed since the decision.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -59,7 +61,7 @@ paths:
               additionalProperties: false
               required: [decision, note]
               properties:
-                decision: { type: string, enum: [accept, reject, meter_replaced] }
+                decision: { type: string, enum: [accept, reject] }
                 wrongReading: { type: string, enum: [previous, current], description: reject only }
                 note: { type: string, minLength: 1, maxLength: 500 }
       responses:

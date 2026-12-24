@@ -6,7 +6,7 @@ const ok = (b: unknown) => EnergyReviewRequestSchema.safeParse(b).success;
 describe("energy review request", () => {
   it("needs a note, and a wrong reading for reject only", () => {
     expect(ok({ decision: "accept", note: "n" })).toBe(true);
-    expect(ok({ decision: "meter_replaced", note: "n" })).toBe(true);
+    expect(ok({ decision: "meter_replaced", note: "n" })).toBe(false);
     expect(ok({ decision: "reject", wrongReading: "previous", note: "n" })).toBe(true);
     expect(ok({ decision: "reject", note: "n" })).toBe(false);
     expect(ok({ decision: "accept", wrongReading: "current", note: "n" })).toBe(false);

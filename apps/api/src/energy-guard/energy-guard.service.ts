@@ -9,6 +9,7 @@ import {
 import {
   EnergyReview,
   EnergyReviewRequest,
+  EnergyReviewTotals,
   HELD_ENERGY_CONTEXT_READINGS,
   HELD_ENERGY_ID_RE,
   HeldEnergy,
@@ -24,28 +25,32 @@ import {
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 
-/** The queued recount runs every 15 minutes (ems_late_data_job). */
+/** The queued recount (ems_late_data_job) runs every 15 minutes: the time a decision normally takes to show. */
 const RECOUNT_INTERVAL_MS = 15 * 60_000;
 const NOT_HELD = 'This reading is not held for review.';
+const LIMIT_UNIT = { kWh: 'kW', kvarh: 'kvar', kVAh: 'kVA' } as const;
 
 export function parseHeldId(id: string): HeldKey {
   const m = HELD_ENERGY_ID_RE.exec(id);
-  if (!m) throw new BadRequestException('id is not a held reading id');
+  if (!m) throw new BadRequestException('This is not the id of a held reading.');
   return { tagId: Number(m[1]), prevUs: m[2], curUs: m[3] };
 }
 
-/**
- * One row of the repository as the API shows it. `expectedBy` is used only while the recount of an accept or
- * reject is still waiting.
- */
-export function toHeldEnergy(r: HeldRow, expectedBy: Date): HeldEnergy {
-  const limitKw = Number(r.limit_kw);
+/** Where the totals stand for a decision: the recount is counted from the time of the decision. */
+function totalsOf(r: HeldRow, now: number): EnergyReviewTotals {
+  if (r.decision === 'meter_replaced') return { status: 'unchanged', expectedBy: null };
+  if (!r.recount_waiting) return { status: 'updated', expectedBy: null };
+  const by = new Date(r.reviewed_at!.getTime() + RECOUNT_INTERVAL_MS);
+  return { status: now > by.getTime() ? 'late' : 'pending', expectedBy: by.toISOString() };
+}
+
+/** One row of the repository as the API shows it. */
+export function toHeldEnergy(r: HeldRow, now = Date.now()): HeldEnergy {
+  const limit = Number(r.limit_kw);
   const tolerance = Number(r.tolerance);
   const seconds = (r.cur_time.getTime() - r.prev_time.getTime()) / 1000;
   let review: EnergyReview | null = null;
   if (r.review_id !== null) {
-    const status =
-      r.decision === 'meter_replaced' ? 'unchanged' : r.still_held ? 'pending' : 'updated';
     review = {
       id: String(r.review_id),
       decision: r.decision!,
@@ -54,7 +59,8 @@ export function toHeldEnergy(r: HeldRow, expectedBy: Date): HeldEnergy {
       reviewedBy: r.reviewed_by!,
       reviewedAt: r.reviewed_at!.toISOString(),
       note: r.note!,
-      totals: { status, expectedBy: status === 'pending' ? expectedBy.toISOString() : null },
+      totals: totalsOf(r, now),
+      heldAgainId: r.held_again_id,
     };
   }
   return {
@@ -70,11 +76,13 @@ export function toHeldEnergy(r: HeldRow, expectedBy: Date): HeldEnergy {
     unit: r.unit,
     previous: { time: r.prev_time.toISOString(), value: Number(r.prev_value) },
     current: { time: r.cur_time.toISOString(), value: Number(r.cur_value) },
-    jumpKwh: Number(r.jump_kwh),
-    limitKw,
+    jump: Number(r.jump_kwh),
+    jumpUnit: r.jump_unit,
+    limit,
+    limitUnit: LIMIT_UNIT[r.jump_unit],
     tolerance,
     // the rule of db-contract 3.9: Max kW x seconds between the readings (at least 60) x tolerance
-    allowedKwh: (limitKw * tolerance * Math.max(seconds, 60)) / 3600,
+    allowed: (limit * tolerance * Math.max(seconds, 60)) / 3600,
     limitSource: r.limit_source,
     heldAt: r.held_at?.toISOString() ?? null,
     review,
@@ -95,10 +103,6 @@ export class EnergyGuardService {
     }
   }
 
-  private async expectedBy(): Promise<Date> {
-    return (await this.repo.nextRecount()) ?? new Date(Date.now() + RECOUNT_INTERVAL_MS);
-  }
-
   async list(
     status: 'open' | 'reviewed',
     order: 'cur_time' | 'reviewed_at',
@@ -114,8 +118,7 @@ export class EnergyGuardService {
       pageSize,
       (page - 1) * pageSize,
     );
-    const by = await this.expectedBy();
-    return { items: rows.map((r) => toHeldEnergy(r, by)), total, page, pageSize };
+    return { items: rows.map((r) => toHeldEnergy(r)), total, page, pageSize };
   }
 
   async get(id: string): Promise<HeldEnergyDetail> {
@@ -125,7 +128,7 @@ export class EnergyGuardService {
     if (!row) throw new NotFoundException(NOT_HELD);
     const readings = await this.repo.readings(key, HELD_ENERGY_CONTEXT_READINGS);
     return {
-      ...toHeldEnergy(row, await this.expectedBy()),
+      ...toHeldEnergy(row),
       readings: readings.map((x) => ({
         time: x.time.toISOString(),
         value: Number(x.value),
@@ -151,14 +154,16 @@ export class EnergyGuardService {
         'The energy calculation is running. Nothing was saved; try again in a minute.',
       );
     }
-    if (outcome === 'bad') throw new BadRequestException('The decision was refused as invalid.');
+    if (outcome === 'bad') {
+      throw new BadRequestException('The decision could not be saved. Check it and try again.');
+    }
     if (outcome === 'done') {
       const row = await this.repo.find(key);
-      if (row) return toHeldEnergy(row, await this.expectedBy());
+      if (row) return toHeldEnergy(row);
     }
     const other = await this.repo.decidedBy(key);
     if (!other) throw new NotFoundException(NOT_HELD);
-    const review = toHeldEnergy(other, await this.expectedBy()).review!;
+    const review = toHeldEnergy(other).review!;
     throw new ConflictException({
       message: `Already reviewed by ${review.reviewedBy} (${review.decision}) at ${review.reviewedAt}.`,
       details: { review },
