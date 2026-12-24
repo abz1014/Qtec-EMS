@@ -59,7 +59,7 @@ function Chart({
           : barOption(data, C);
     // about 5 legend entries to a line on the page; the grid makes room for one line by itself
     if (manySeries && chart.series.length > 5)
-      opt.grid.bottom = 16 + 18 * Math.ceil(chart.series.length / 5);
+      opt.grid.bottom = 8 + 26 * Math.ceil(chart.series.length / 5);
     return opt;
   }, [chart, manySeries]);
   return (
