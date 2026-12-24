@@ -117,7 +117,8 @@ describe('DevicePage', () => {
       'fetch',
       vi.fn(
         routes({
-          '/api/v1/hierarchy': () => json({ siteId: 'site1', revision: 1, nodes: [], retired: [] }),
+          '/api/v1/hierarchy': () =>
+            json({ siteId: 'site1', revision: 1, nodes: [], unassigned: [], retired: [] }),
           '/api/v1/settings/site/site1': () =>
             json({ siteId: 'site1', vlnNominalV: 240, voltageAlarmPct: 5, pfAlarmMin: 0.95 }),
         }),

@@ -157,7 +157,7 @@ function SiteSettingsCard() {
     ['Currency', 'PKR'],
   ];
   return (
-    <Card title="Limits and targets" sub="Contract, emissions and tariff">
+    <Card title="Site settings" sub="Contract, emissions and tariff">
       <div className="set-pad">
         <dl className="rep-params set-kv">
           {kv.map(([k, v]) => (
