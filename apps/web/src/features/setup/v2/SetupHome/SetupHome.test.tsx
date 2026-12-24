@@ -8,7 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('SetupHome', () => {
   it('shows the four cards and the tiles with links; admin sees Audit and Users', async () => {
     wrap(backend('admin').qc, <SetupHome />);
-    for (const t of ['Hierarchy', 'Limits and targets', 'Alarm rules', 'Users'])
+    for (const t of ['Hierarchy', 'Site settings', 'Alarm rules', 'Users'])
       expect(await screen.findByRole('heading', { name: t })).toBeInTheDocument();
     const tiles = screen.getByRole('region', { name: 'More setup' });
     expect(within(tiles).getByRole('link', { name: /Tariff/ })).toHaveAttribute(
