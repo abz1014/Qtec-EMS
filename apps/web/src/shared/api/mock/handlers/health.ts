@@ -14,6 +14,16 @@ function perDevice(from: number, to: number) {
       id: d.id,
       pct: Math.round(pct * 100) / 100,
       lastGood: new Date(d.id === 'mtr-13' ? to - 4 * HOUR : to).toISOString(),
+      // the offline meter says so, while the window is the present one
+      ...(d.id === 'mtr-13' && Date.now() - to < 5 * 60_000
+        ? {
+            noData: {
+              since: new Date(to - 4 * HOUR).toISOString(),
+              cause: 'no_meter_replies',
+              message: 'Collector running, no meter replies (RS-485/gateway/setup)',
+            },
+          }
+        : {}),
     };
   });
 }

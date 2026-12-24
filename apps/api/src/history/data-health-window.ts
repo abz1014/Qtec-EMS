@@ -17,6 +17,8 @@ export function minutesInRange(from: Date, to: Date): number {
 
 /** Owner answers 4 and 41 (F-17): how long a site (or a newly enabled meter) may wait for a reading. */
 export const NO_DATA_AFTER_MINUTES = 15;
+/** Owner answer B1: with nothing in this many days the text is "No data received in the last 30 days". */
+export const NO_DATA_LOOKBACK_DAYS = 30;
 /** The collector is "connected" while its last heartbeat is younger than this (it beats every 15 s). */
 export const COLLECTOR_ALIVE_S = 60;
 /** "No data received" is only judged for a window that ends at (nearly) now; a past report period is not "live". */
@@ -37,6 +39,8 @@ export interface NoDataInfo {
    */
   since: Date;
   cause: NoDataCause;
+  /** `since` is more than NO_DATA_LOOKBACK_DAYS old: the screens do not quote a time. */
+  overLookback?: boolean;
 }
 
 export interface DeviceWindow {
@@ -108,6 +112,7 @@ export function healthWindows(i: HealthWindowInput): HealthWindows {
   const ref = Math.min(i.now, to.getTime());
   const live = i.now - to.getTime() <= LIVE_WITHIN_MINUTES * MINUTE_MS;
   const graceMs = NO_DATA_AFTER_MINUTES * MINUTE_MS;
+  const lookbackMs = NO_DATA_LOOKBACK_DAYS * 86_400_000;
   const byDevice = new Map<string, DeviceWindow>();
   const collecting = (minutes = 0): DeviceWindow => ({ minutes, collecting: true, noData: null });
   const siteFirst = earliest(i.devices.flatMap((d) => (d.first ? [d.first] : [])));
@@ -120,13 +125,17 @@ export function healthWindows(i: HealthWindowInput): HealthWindows {
       : 'collector_not_connected';
   /** When waiting for a first reading began for this meter. */
   const waitStart = (d: HealthDevice) => Math.max(collectorStart, d.enabledAt?.getTime() ?? 0);
-  const noData = (since: number): NoDataInfo => ({ since: new Date(since), cause });
+  const noData = (since: number): NoDataInfo => ({
+    since: new Date(since),
+    cause,
+    ...(ref - since > lookbackMs ? { overLookback: true } : {}),
+  });
   const siteNoData = (never: boolean): NoDataInfo | null => {
     const infos = [...byDevice.values()].map((w) => w.noData);
     if (infos.length === 0 || infos.some((n) => n === null)) return null;
     const times = infos.map((n) => n!.since.getTime());
     // never reported: the earliest wait start in scope; stopped: the latest last reading (nothing since then)
-    return { since: new Date(never ? Math.min(...times) : Math.max(...times)), cause };
+    return noData(never ? Math.min(...times) : Math.max(...times));
   };
 
   if (siteFirst === null) {
@@ -179,11 +188,10 @@ export function healthWindows(i: HealthWindowInput): HealthWindows {
     }
     const last = d.lastGood?.getTime() ?? null;
     const stopped = live && (last === null ? ref - waitStart(d) > graceMs : ref - last > graceMs);
-    byDevice.set(d.id, {
-      minutes,
-      collecting: false,
-      noData: stopped ? noData(last ?? waitStart(d)) : null,
-    });
+    // Nothing good stored: if even its first reading is older than the horizon, nothing is known inside it.
+    const oldest = Math.min(d.first.getTime(), waitStart(d));
+    const since = last ?? (ref - oldest > lookbackMs ? oldest : waitStart(d));
+    byDevice.set(d.id, { minutes, collecting: false, noData: stopped ? noData(since) : null });
   }
   return { byDevice, noData: siteNoData(false), siteNeverReported: false };
 }

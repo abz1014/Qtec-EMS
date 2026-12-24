@@ -3,6 +3,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { loadConfig } from '../src/config';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { HistoryRepository } from '../src/history/history.repository';
 import { hashToken } from '../src/auth/auth.service';
@@ -456,6 +457,34 @@ describe('Energy Usage average on PostgreSQL (B-1)', () => {
       expect(hours.filter((h) => h.minutes === 60 && h.estimated === 0).length).toBe(3 * 24 + 8);
     } finally {
       await pg.end();
+    }
+  });
+
+  it('MAX_REPORT_METER_DAYS reaches the running API (owner answer B4)', async () => {
+    const small = await createApp(
+      loadConfig({
+        DATABASE_URL: fixture.dsn,
+        AUTH: 'off',
+        LIVE_URL: 'off',
+        WEATHER_ENABLED: '0',
+        MAX_REPORT_METER_DAYS: '5',
+      }),
+      false,
+    );
+    try {
+      await small.init();
+      await small.getHttpAdapter().getInstance().ready();
+      const ask = (to: string) =>
+        small.inject({
+          method: 'GET',
+          url: `/api/v1/energy/average?siteId=s1&deviceId=d-h1&unit=day&from=2026-11-01T00:00:00Z&to=${to}`,
+        });
+      expect((await ask('2026-11-06T00:00:00Z')).statusCode).toBe(200);
+      const over = await ask('2026-11-07T00:00:00Z');
+      expect(over.statusCode).toBe(400);
+      expect(over.body).toContain('too_big');
+    } finally {
+      await small.close();
     }
   });
 });
