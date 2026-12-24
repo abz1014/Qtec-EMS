@@ -2,12 +2,14 @@
 # Usage: restore.sh -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-S] [-C]
 #
 # Restores a backup.sh dump into a NEW database <target-db> on the server of <admin-dsn>
-# (<admin-dsn> must point at a maintenance DB such as postgres and a role allowed to CREATE DATABASE
-# and CREATE EXTENSION timescaledb). Steps:
-#   1 verify <dump>.sha256 (skip with -C)           2 CREATE DATABASE (fails if it exists; -f drops it first)
+# (<admin-dsn> must point at a maintenance DB such as postgres, for a PostgreSQL superuser). Steps:
+#   1 verify <dump>.sha256 (skip with -C) and check that every login named in the dump exists
+#   2 CREATE DATABASE (fails if it exists; -f drops it first)
 #   3 CREATE EXTENSION timescaledb                   4 SELECT timescaledb_pre_restore()
-#   5 pg_restore -Fc --no-owner (no -j: TimescaleDB restores must be single-process)
-#   6 SELECT timescaledb_post_restore()              7 schema_migrations version == highest db/migrations file (skip with -S)
+#   5 pg_restore -Fc, keeping the owners (no -j: TimescaleDB restores must be single-process)
+#   6 SELECT timescaledb_post_restore(), then the database is given to the owner of schema app
+#   7 schema_migrations version == highest db/migrations file (skip with -S)
+#   8 check-ownership.sql: "ready to start the services" or "do not start the services" (exit code 1)
 # Expected, filtered errors (the extension already exists because step 3 created it):
 #   'extension "timescaledb" already exists' and the matching COMMENT ON EXTENSION. Anything else fails.
 # Password: PGPASSWORD, -p <file>, or inside the DSN. PG_BIN optional (dir of pg_restore/psql).
@@ -48,6 +50,31 @@ if [ "$skipsum" = 0 ]; then
   echo "[restore] checksum ok"
 fi
 
+# The owners, and the logins that are granted rights, must exist before anything is created: read them from the dump.
+errs="$(mktemp)"; dumptext="$(mktemp)"; trap 'rm -f "$errs" "$dumptext"' EXIT
+dump_text() { "$(bin pg_restore)" "$@" -f "$dumptext" "$dump" 2>"$errs" || { cat "$errs" >&2; echo "cannot read the backup file: $dump. Nothing was restored." >&2; exit 1; }; }
+name='("([^"]|"")+"|[A-Za-z0-9_$]+)'
+dump_text --schema-only
+needed="$(tr -d '\r' < "$dumptext" | sed -nE \
+  -e "s/^(ALTER .* OWNER TO|GRANT .* TO|REVOKE .* FROM) $name( WITH GRANT OPTION)?;\$/\2/p" \
+  -e "s/^ALTER DEFAULT PRIVILEGES FOR ROLE $name .*/\1/p")"
+# background jobs carry their owner in the data, not in the schema
+dump_text --data-only --table=bgw_job
+needed="$needed
+$(tr -d '\r' < "$dumptext" | awk -F'\t' '
+  /^COPY [^ ]*bgw_job \(/ { l=$0; sub(/^[^(]*\(/, "", l); sub(/\).*/, "", l); n=split(l, c, ", "); col=0; for (i=1;i<=n;i++) if (c[i]=="owner") col=i; next }
+  $0 == "\\." { col=0; next }
+  col { print $col }')"
+list="$(printf '%s\n' "$needed" | grep -vxE 'PUBLIC|' | sed -E 's/^"(.*)"$/\1/; s/""/"/g' | sort -u | sed "s/'/''/g; s/.*/('&')/" | paste -sd, -)"
+if [ -n "$list" ]; then
+  missing="$(printf 'SELECT n FROM (VALUES %s) v(n) WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = n) ORDER BY 1;\n' "$list" | psqla -f - | tr -d '\r' | paste -sd, -)"
+  if [ -n "$missing" ]; then
+    echo "these database logins do not exist on this server: $missing. Nothing was restored." >&2
+    echo "On a new server create them first (the installer does), then run this restore again. See docs/ops/restore-ownership.md." >&2
+    exit 1
+  fi
+fi
+
 exists="$(psqla -c "SELECT 1 FROM pg_database WHERE datname = '$target'")"
 if [ -n "$exists" ]; then
   [ "$force" = 1 ] || { echo "database $target already exists (use -f to drop and recreate)" >&2; exit 1; }
@@ -59,9 +86,8 @@ psqla -c "CREATE DATABASE \"$target\""
 psqlt -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
 psqlt -c "SELECT timescaledb_pre_restore()" >/dev/null
 
-errs="$(mktemp)"; trap 'rm -f "$errs"' EXIT
 set +e
-"$(bin pg_restore)" -Fc --no-owner -d "$tdsn" "$dump" 2>"$errs"
+"$(bin pg_restore)" -Fc -d "$tdsn" "$dump" 2>"$errs"
 rc=$?
 set -e
 # filter expected harmless errors; pg_restore prints "pg_restore: error: could not execute query: ERROR: ..." + context lines
@@ -72,6 +98,11 @@ if [ "$rc" -ne 0 ]; then echo "[restore] pg_restore rc=$rc, only expected extens
 psqlt -c "SELECT timescaledb_post_restore()" >/dev/null
 echo "[restore] data restored into $target"
 
+# The database itself is not part of the dump: give it to the owner of schema app (the application login).
+psqlt <<'SQL'
+DO $$ DECLARE q text; BEGIN SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), pg_get_userbyid(nspowner)) INTO q FROM pg_namespace WHERE nspname = 'app'; IF q IS NOT NULL THEN EXECUTE q; END IF; END $$;
+SQL
+
 if [ "$skipver" = 0 ]; then
   want="$(for f in "$here"/../migrations/*.up.sql; do b="$(basename "$f")"; echo $((10#${b%%_*})); done | sort -n | tail -n 1)"
   got="$(psqlt -c "SELECT version::text || '/' || dirty::text FROM schema_migrations")"
@@ -79,3 +110,10 @@ if [ "$skipver" = 0 ]; then
   echo "[restore] schema_migrations version $want ok"
 fi
 echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
+
+report="$(psqlt -f "$here/check-ownership.sql" | tr -d '\r')" || report="NOT OK: the ownership check could not run"
+printf '%s\n' "$report" | sed 's/^/[restore] /'
+case "$report" in
+  OK:*) echo "[restore] RESULT: ready to start the services on $target." ;;
+  *) echo "[restore] RESULT: do not start the services on $target (reasons above). See docs/ops/restore-ownership.md." >&2; exit 1 ;;
+esac

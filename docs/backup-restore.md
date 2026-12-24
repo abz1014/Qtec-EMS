@@ -82,10 +82,10 @@ db/scripts/restore.sh -b ems_dev-20261201-020000.dump -a postgres://postgres@loc
 ```
 
 Steps: verify the `.sha256` (skip: `-SkipChecksum` / `-C`) -> create `<Target>` (fails if it exists; `-Force` / `-f` drops it first)
--> `CREATE EXTENSION timescaledb` -> `timescaledb_pre_restore()` -> `pg_restore -Fc --no-owner` (no `-j`; parallel restore is not supported for TimescaleDB)
--> `timescaledb_post_restore()` -> check `schema_migrations` is clean and equals the highest `db/migrations` file (skip: `-SkipVersionCheck` / `-S`, only when restoring an older backup on purpose).
+-> check that every login named in the dump exists -> `CREATE EXTENSION timescaledb` -> `timescaledb_pre_restore()` -> `pg_restore -Fc`, keeping the owners (no `-j`; parallel restore is not supported for TimescaleDB)
+-> `timescaledb_post_restore()` -> the database is given to the owner of schema `app` -> check `schema_migrations` is clean and equals the highest `db/migrations` file (skip: `-SkipVersionCheck` / `-S`, only when restoring an older backup on purpose).
 `pg_restore` errors are filtered: only `extension "timescaledb" already exists` (and its comment) is tolerated; anything else fails.
-`--no-owner` means all objects belong to the restoring role; grant to `ems` afterwards if you restore under another role.
+Owners are kept, so the restored database belongs to the same login as the original (usually `ems`). The administrator must be a superuser, and the logins must exist on the server first. The script ends with `ready to start the services` or `do not start the services`: see [ops/restore-ownership.md](ops/restore-ownership.md), which also repairs a copy restored by an older script.
 The restore is always into a new database name; to replace production, stop the collector, restore under a new name, verify, then rename databases (`ALTER DATABASE ... RENAME`) or point the DSN at it.
 
 ### If a restore fails

@@ -35,7 +35,7 @@ The restore always goes into a NEW database name. Provide the password with `-Pa
     -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored -PasswordFile <password-file>
 ```
 
-It must print `checksum ok`, `schema_migrations version N ok` and `done in N s`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
+It must print `checksum ok`, `schema_migrations version N ok`, `done in N s` and at the end `RESULT: ready to start the services`. If it says `do not start the services`, or the copy was restored by an older script, follow [../ops/restore-ownership.md](../ops/restore-ownership.md). The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
 
 Check the numbers before going live. Compare the restored database with the old one (app schema: users, hierarchy, tariff, report templates and runs, audit); it prints row counts only, no passwords:
 

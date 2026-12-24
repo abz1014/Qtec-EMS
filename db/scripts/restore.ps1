@@ -2,12 +2,13 @@
 .SYNOPSIS
   Restore a backup.ps1/backup.sh dump into a NEW database on the server of -AdminDsn.
 .DESCRIPTION
-  -AdminDsn is a postgres:// URI to a maintenance DB (e.g. .../postgres) for a role that may CREATE DATABASE
-  and CREATE EXTENSION timescaledb. Steps: verify <dump>.sha256 (-SkipChecksum to skip) -> CREATE DATABASE
+  -AdminDsn is a postgres:// URI to a maintenance DB (e.g. .../postgres) for a PostgreSQL superuser. Steps: verify
+  <dump>.sha256 (-SkipChecksum to skip) -> check that every login named in the dump exists -> CREATE DATABASE
   (fails if it exists; -Force drops it first) -> CREATE EXTENSION timescaledb -> timescaledb_pre_restore()
-  -> pg_restore -Fc --no-owner (no -j: TimescaleDB restores must be single-process) -> timescaledb_post_restore()
-  -> schema_migrations version must equal the highest db\migrations file (-SkipVersionCheck to skip, e.g.
-  when restoring an older backup on purpose).
+  -> pg_restore -Fc, keeping the owners (no -j: TimescaleDB restores must be single-process)
+  -> timescaledb_post_restore() -> the database is given to the owner of schema app -> schema_migrations version must equal the highest db\migrations file (-SkipVersionCheck to skip, e.g.
+  when restoring an older backup on purpose) -> check-ownership.sql, ending in "ready to start the services" or
+  "do not start the services" (exit code 1).
   Expected, filtered pg_restore errors: 'extension "timescaledb" already exists' (step 3 created it) and its
   COMMENT ON EXTENSION. Anything else fails the restore.
   Password: PGPASSWORD, or -PasswordFile (first line), or inside the DSN.
@@ -75,6 +76,39 @@ if (-not $SkipChecksum) {
     Write-Host '[restore] checksum ok'
 }
 
+# The owners, and the logins that are granted rights, must exist before anything is created: read them from the dump.
+function Get-DumpText([string[]]$options) {
+    $tmp = [System.IO.Path]::GetTempFileName()
+    try {
+        $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $null = & $pgrestore @options -f $tmp $Backup 2>&1; $rc = $LASTEXITCODE } finally { $ErrorActionPreference = $prev }
+        if ($rc -ne 0) { throw "cannot read the backup file (pg_restore exit $rc): $Backup. Nothing was restored." }
+        Get-Content -LiteralPath $tmp -Encoding UTF8
+    } finally { Remove-Item -Force -ErrorAction SilentlyContinue $tmp }
+}
+$name = '("(?:[^"]|"")+"|[A-Za-z0-9_$]+)'
+$needed = @(foreach ($line in (Get-DumpText @('--schema-only'))) {
+    if ($line -cmatch "^(?:ALTER .* OWNER TO|GRANT .* TO|REVOKE .* FROM) $name(?: WITH GRANT OPTION)?;\s*$") { $Matches[1] }
+    elseif ($line -cmatch "^ALTER DEFAULT PRIVILEGES FOR ROLE $name ") { $Matches[1] }
+})
+# background jobs carry their owner in the data, not in the schema
+$ownerColumn = -1
+foreach ($line in (Get-DumpText @('--data-only', '--table=bgw_job'))) {
+    if ($line -match '^COPY \S*bgw_job \((.*)\) FROM stdin;') { $ownerColumn = [array]::IndexOf(@($Matches[1] -split ', '), 'owner') }
+    elseif ($line -eq '\.') { $ownerColumn = -1 }
+    elseif ($ownerColumn -ge 0 -and $line) { $needed += ($line -split "`t")[$ownerColumn] }
+}
+$needed = @($needed | Where-Object { $_ -cne 'PUBLIC' } |
+    ForEach-Object { if ($_.StartsWith('"')) { $_.Trim('"').Replace('""', '"') } else { $_ } } | Sort-Object -Unique)
+if ($needed.Count -gt 0) {
+    $list = ($needed | ForEach-Object { "('" + $_.Replace("'", "''") + "')" }) -join ','
+    $missing = @((Invoke-Psql $AdminDsn "SELECT n FROM (VALUES $list) v(n) WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = n) ORDER BY 1") -split '\r?\n' | Where-Object { $_ })
+    if ($missing.Count -gt 0) {
+        throw ("these database logins do not exist on this server: $($missing -join ', '). Nothing was restored. " +
+            'On a new PC run the installer first (it creates the logins), then run this restore again. See docs\ops\restore-ownership.md.')
+    }
+}
+
 if (Invoke-Psql $AdminDsn "SELECT 1 FROM pg_database WHERE datname = '$Target'") {
     if (-not $Force) { throw "database $Target already exists (use -Force to drop and recreate)" }
     Write-Host "[restore] dropping existing $Target"
@@ -87,7 +121,7 @@ Invoke-Psql $tdsn 'SELECT timescaledb_pre_restore()' | Out-Null
 
 $errFile = [System.IO.Path]::GetTempFileName()
 try {
-    $p = Start-Process -FilePath $pgrestore -ArgumentList @('-Fc', '--no-owner', '-d', "`"$tdsn`"", "`"$Backup`"") `
+    $p = Start-Process -FilePath $pgrestore -ArgumentList @('-Fc', '-d', "`"$tdsn`"", "`"$Backup`"") `
         -NoNewWindow -Wait -PassThru -RedirectStandardError $errFile
     $rc = $p.ExitCode
     $expected = 'extension "timescaledb" already exists|^Command was: (CREATE EXTENSION|COMMENT ON EXTENSION)|^pg_restore: (warning: errors ignored on restore|while PROCESSING TOC|from TOC entry .*(EXTENSION|COMMENT))|^\s*$'
@@ -103,6 +137,12 @@ finally { Remove-Item -Force -ErrorAction SilentlyContinue $errFile }
 Invoke-Psql $tdsn 'SELECT timescaledb_post_restore()' | Out-Null
 Write-Host "[restore] data restored into $Target"
 
+# The database itself is not part of the dump: give it to the owner of schema app (the application login).
+# No double quotes in the SQL: Windows PowerShell 5.1 drops them from a -c argument.
+Invoke-Psql $tdsn @'
+DO $$ DECLARE q text; BEGIN SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), pg_get_userbyid(nspowner)) INTO q FROM pg_namespace WHERE nspname = 'app'; IF q IS NOT NULL THEN EXECUTE q; END IF; END $$
+'@ | Out-Null
+
 if (-not $SkipVersionCheck) {
     $want = (Get-ChildItem (Join-Path $PSScriptRoot '..\migrations') -Filter '*.up.sql' |
         ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Measure-Object -Maximum).Maximum
@@ -111,6 +151,16 @@ if (-not $SkipVersionCheck) {
     Write-Host "[restore] schema_migrations version $want ok"
 }
 Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)
+
+$report = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $tdsn -f (Join-Path $PSScriptRoot 'check-ownership.sql'))
+$checkRc = $LASTEXITCODE
+$report | ForEach-Object { Write-Host "[restore] $_" }
+if ($checkRc -ne 0 -or $report.Count -eq 0 -or $report[0] -notlike 'OK:*') {
+    Write-Host "[restore] RESULT: do not start the services on $Target. See docs\ops\restore-ownership.md." -ForegroundColor Red
+    $why = if ($checkRc -ne 0 -or $report.Count -eq 0) { 'the ownership check could not run' } else { ($report | Select-Object -Skip 1 | ForEach-Object { $_.Trim(' -') }) -join '; ' }
+    throw "do not start the services on ${Target}: $why"
+}
+Write-Host "[restore] RESULT: ready to start the services on $Target." -ForegroundColor Green
 } finally {
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
 }
