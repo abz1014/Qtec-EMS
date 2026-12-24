@@ -160,13 +160,21 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
 
   it('hours after the date are not reported as "no data" (only the cut hour is called partly reported)', async () => {
     const r = await preview('2025-03-15T00:00:00Z', '2025-03-15T12:00:00Z', 'hour');
-    expect(r.notes).toEqual(['Mid: 1 hour only partly reported.']);
+    expect(r.notes).toEqual([
+      'Mid: 1 hour only partly reported.',
+      // D4: the hour holding the retirement date counts in full, so Mid is at 92% (open question, #320)
+      'The totals are partial: incomplete data (Mid: 92% of period).',
+    ]);
     expect(r.table.rows).toHaveLength(7);
   });
 
   it('days after a mid-hour date are not "no data"; only the cut day is partly reported', async () => {
     const r = await preview('2025-03-14T00:00:00Z', '2025-03-17T00:00:00Z', 'day');
-    expect(r.notes).toEqual(['Mid: 1 day only partly reported.']);
+    expect(r.notes).toEqual([
+      'Mid: 1 day only partly reported.',
+      // D4: the hour holding the retirement date counts in full, so Mid is at 92% (open question, #320)
+      'The totals are partial: incomplete data (Mid: 92% of period).',
+    ]);
   });
 
   it('a date on a whole hour gives clean notes after it: no "no data", no partial', async () => {
