@@ -6,7 +6,9 @@
  * - Net PF = kWh / sqrt(kWh² + (lagging kvarh - leading kvarh)²), shown separately, for engineering.
  * - Several meters: their energies are added first, then the PF is calculated. PFs are never averaged.
  * - A missing energy gives no figure (null), never 1 and never 0. With no kWh there is no PF. Billing PF does not
- *   use leading kvarh, so only net PF needs it.
+ *   use leading kvarh, so only net PF needs it. This is an engineering default, not an owner decision. OD-11 (partial
+ *   totals from the meters that have data) still stands: a caller leaves a meter without data out before calling and
+ *   names it on screen.
  */
 
 /**
