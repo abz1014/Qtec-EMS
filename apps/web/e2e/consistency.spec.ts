@@ -357,10 +357,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     for (const r of retired)
       await expect(svg.locator(`.dg-meter[data-device="${r.id}"]`)).toHaveCount(0);
 
-    // status table: names and the "N active meters" count
+    // status table: names and the "Meters online n/N" count
     await page.goto(`/dashboards/plant-energy/status?${Q}`);
     const content = page.locator('#content');
-    await expect(content).toContainText(`${live.length + 1} active meters`); // live meters plus the incomer
+    await expect(content).toContainText(new RegExp(`Meters online \\d+/${live.length + 1}(?!\\d)`)); // live meters plus the incomer
     for (const r of retired)
       await expect(content.getByRole('cell', { name: r.name })).toHaveCount(0);
 
