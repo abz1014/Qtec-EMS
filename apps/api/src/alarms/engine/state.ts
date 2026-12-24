@@ -102,7 +102,9 @@ export type SystemCheck =
   | 'write_failures'
   | 'chattering'
   | 'rule_unresolved'
-  | 'demand_peak_reset';
+  | 'demand_peak_reset'
+  | 'line_down'
+  | 'line_gap';
 export interface SystemRule extends RuleBase {
   type: 'system';
   check: SystemCheck;
@@ -172,6 +174,8 @@ export interface EngineEvent {
   time: number;
   kind: string;
   deviceId?: string | null;
+  /** The stored `detail` of the collector event (line events carry the connection id). */
+  detail?: unknown;
 }
 
 export interface TagSample {

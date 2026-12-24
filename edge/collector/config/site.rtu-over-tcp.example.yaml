@@ -40,6 +40,8 @@ connections:
     timeout: 1s
     retries: 2
     inter_request_delay: 20ms
+    # offline_probe_interval: 30s   # optional, default 30 s here (RS-485 line); 0s = every cycle.
+    # One gateway (host:port) = ONE connection. Listing it twice is refused at start-up.
 
 devices:
   - {id: mtr-10, name: Meter 10, connection: rs485-1, unit_id: 10, template: schneider_pm5500}
