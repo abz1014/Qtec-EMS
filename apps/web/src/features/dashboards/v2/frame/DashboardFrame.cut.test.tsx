@@ -99,6 +99,14 @@ describe('range line and tooltip follow the card (F-1b)', () => {
     );
   });
 
+  it('a balance card keeps midnight dates for the periods its service cuts at midnight', () => {
+    registerV2Gadget({ type: 'energy_balance', Body: () => null, midnightFor: ['last_7d'] });
+    const { container } = show([gadget('energy_balance', 'b', 'last_7d')]);
+    expect(
+      within(container as HTMLElement).getByText(/^28 Nov 2026 – 04 Dec 2026 \(Pakistan Time\)$/),
+    ).toBeTruthy();
+  });
+
   it('without the calendar nothing changes', () => {
     const doc = parseDashboardDoc({
       id: 'd',

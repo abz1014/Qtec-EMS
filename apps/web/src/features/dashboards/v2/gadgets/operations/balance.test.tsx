@@ -210,6 +210,8 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
       await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
     ).toBeVisible();
     expect(document.body.textContent).toMatch(/loss\s*—not available: a meter is missing/);
+    // the server makes these bars midnight to midnight, and the card says so
+    expect(screen.getByText('Days here are cut at midnight, not at the day start.')).toBeVisible();
     expect(screen.queryByText(/kWh loss/)).toBeNull();
   });
 });

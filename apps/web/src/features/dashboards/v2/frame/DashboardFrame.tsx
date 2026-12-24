@@ -103,11 +103,12 @@ function GadgetCell({
   const def = getV2Gadget(g.type);
   // only the cards that read production days show them: the demand gadget stays on midnight dates, and a cost card
   // does for its billing-month periods
-  const cut = def?.midnightPeriods
-    ? null
-    : def?.costPeriods && period
-      ? (costPeriodCut(period, now ?? Date.now(), calendar) ?? null)
-      : calendar;
+  const cut =
+    def?.midnightPeriods || (period && def?.midnightFor?.includes(period))
+      ? null
+      : def?.costPeriods && period
+        ? (costPeriodCut(period, now ?? Date.now(), calendar) ?? null)
+        : calendar;
   // Preview badge of the cost gadgets while the tariff is unset (a document badge wins).
   const tariffBadge = useTariffPreviewBadge(!!def?.previewWhenTariffUnset && !g.badge);
   const badge = g.badge ?? tariffBadge;

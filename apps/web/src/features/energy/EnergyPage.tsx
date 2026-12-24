@@ -9,6 +9,7 @@ import {
   unallocatedNote,
   hasMissing,
   makeNodeLayout,
+  startOfSiteDay,
   type HierarchyKind,
   type MeterCoverage,
 } from '@qtech-ems/contracts';
@@ -506,6 +507,14 @@ export function EnergyPage() {
           )}
         </div>
       </Panel>
+
+      {/* a long custom range starts at the day start but its bars are whole calendar days (no cut) */}
+      {range && !range.cut && startOfSiteDay(range.from) !== range.from && (
+        <p className="text-xs text-muted">
+          This range is longer than 62 days, so its days and months are cut at midnight, not on the
+          production day. The first and last bars are part days.
+        </p>
+      )}
 
       {devices.isError ? (
         <EmptyState title="Can't load the meter list" description={`${devices.error.message}.`} />

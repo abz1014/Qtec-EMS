@@ -356,6 +356,17 @@ describe('EnergyPage', () => {
     expect(screen.getByRole('radio', { name: 'Hour' })).toBeDisabled();
   });
 
+  it('says that a custom range over 62 days has its bars cut at midnight', async () => {
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    setup();
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    expect(screen.queryByText(/cut at midnight/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: daysAgo(100) } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: daysAgo(0) } });
+    expect(await screen.findByText(/longer than 62 days.*cut at midnight/)).toBeInTheDocument();
+  });
+
   it('preselects meters, period and metric from the link (a gadget detail opens Trends this way)', async () => {
     setup(undefined, '?preset=7d&meters=b&metric=e_react_del');
     expect(screen.getByRole('radio', { name: 'Last 7 days' })).toBeChecked();

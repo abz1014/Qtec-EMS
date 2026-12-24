@@ -1,19 +1,28 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { toSiteIso, type EnergyBalance } from '@qtech-ems/contracts';
+import {
+  productionDayAt,
+  startOfSiteDay,
+  toSiteIso,
+  type EnergyBalance,
+} from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
-import { useEnergyBalance } from '@/shared/api/queries';
+import { useEnergyBalance, usePeriodCut } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import { CoverageNote, MissingDash } from '@/shared/ui';
-import type { V2GadgetProps } from '../registry';
+import { BALANCE_MIDNIGHT_PRESETS, type V2GadgetProps } from '../registry';
 import { Fill } from './chart';
 import { areaRow, buildBalance, type AreaRow } from './model';
 import { OpsState, foldState, useBodyCsv, useResolvedPeriod, useSiteHierarchy } from './shared';
 import './operations.css';
 
 const TAG = 'e_act_del';
+
+const MidnightNote = () => (
+  <div className="op-cov">Days here are cut at midnight, not at the day start.</div>
+);
 
 /** The node a balance gadget reads: its first node source, else the site root (empty selection = site). */
 function useBalanceNode(doc: V2GadgetProps['doc']) {
@@ -25,11 +34,14 @@ function useBalanceNode(doc: V2GadgetProps['doc']) {
 function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
   // The balance service cuts its day and month bars at midnight: the rolling and yearly ranges stay midnight to
   // midnight, so no bar is a part day (follow-up: production-day balance buckets).
-  const shown = preset ?? doc.period ?? 'last_30d';
-  const midnight = ['last_7d', 'last_30d', 'this_year', 'last_12m_over_prev'].includes(shown);
+  const midnight = BALANCE_MIDNIGHT_PRESETS.includes(preset ?? doc.period ?? 'last_30d');
+  const cut = usePeriodCut();
+  // said on the card only when the other cards' days do not start at midnight
+  const today = productionDayAt(cut.rules, cut.timeZone, Date.now()).start;
   const period = useResolvedPeriod(doc, preset, 'last_30d', !midnight);
   return {
     period,
+    midnightNote: midnight && startOfSiteDay(today) !== today,
     from: toSiteIso(period.current.from),
     to: toSiteIso(Math.min(period.current.to, period.now)),
   };
@@ -41,7 +53,7 @@ const kwhCell = (v: number | null) => fmtNumber(v, 0);
 export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to } = useRange(doc, preset);
+  const { period, from, to, midnightNote } = useRange(doc, preset);
   const q = useEnergyBalance(
     node
       ? { nodeId: node, ...(siteId ? { siteId } : {}), tagKey: TAG, from, to, grain: period.grain }
@@ -113,6 +125,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
+        {midnightNote && <MidnightNote />}
       </div>
       <div className="op-bal-chart">
         <Fill
@@ -139,7 +152,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to } = useRange(doc, preset);
+  const { period, from, to, midnightNote } = useRange(doc, preset);
   const base = {
     ...(siteId ? { siteId } : {}),
     tagKey: TAG,
@@ -233,6 +246,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     v !== null && table.incomer ? (100 * v) / table.incomer : null;
   return (
     <div className="op-st-wrap" tabIndex={0} role="region" aria-label="Balance by area">
+      {midnightNote && <MidnightNote />}
       <table className="op-tbl">
         <thead>
           <tr>

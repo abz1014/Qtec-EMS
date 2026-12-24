@@ -24,6 +24,14 @@ import { register as registerSummary } from './summary';
  *   gadgets/cost/index.ts: D4 (cost_total, cost_breakdown)
  * A type without a definition renders as a masked chart placeholder in the dashboard frame.
  */
+/** The balance service cuts its day and month bars at midnight: these periods stay midnight to midnight. */
+export const BALANCE_MIDNIGHT_PRESETS: readonly PeriodPreset[] = [
+  'last_7d',
+  'last_30d',
+  'this_year',
+  'last_12m_over_prev',
+];
+
 export interface V2GadgetProps {
   doc: GadgetDoc;
   /** Selected period (null for gadgets without a period control). */
@@ -52,6 +60,8 @@ export interface V2GadgetDefinition {
   midnightPeriods?: boolean;
   /** A cost card: its periods follow the production day except for the billing-month figures (owner answer C5). */
   costPeriods?: boolean;
+  /** Periods that stay midnight to midnight for this gadget; the others follow the production day. */
+  midnightFor?: readonly PeriodPreset[];
 }
 
 const defs = new Map<GadgetType, V2GadgetDefinition>();

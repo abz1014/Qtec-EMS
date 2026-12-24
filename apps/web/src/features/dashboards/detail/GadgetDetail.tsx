@@ -6,6 +6,7 @@ import { usePeriodCut } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
 import { sourceUnits, useSourceDevices } from '../gadgets/data';
+import { BALANCE_MIDNIGHT_PRESETS } from '../v2/gadgets/registry';
 import {
   getGadgetDefinition,
   hasNodeSources,
@@ -346,13 +347,7 @@ function Resolved({
 }
 
 /** Ranges whose day or month bars the balance service still cuts at midnight. */
-const BALANCE_MIDNIGHT: readonly string[] = [
-  'last_7d',
-  'last_30d',
-  'this_year',
-  'last_12m_over_prev',
-  'custom',
-];
+const BALANCE_MIDNIGHT: readonly string[] = [...BALANCE_MIDNIGHT_PRESETS, 'custom'];
 
 /** The production-day cut of the detail view; the balance gadget keeps midnight where its bars would be part days. */
 function useDetailCut(type: string, key: string) {
