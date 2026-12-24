@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,10 @@ import (
 	"github.com/google/uuid"
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/decode"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 )
 
 const (
@@ -132,13 +135,26 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			fmin REAL,
 			fmax REAL,
 			n_good INTEGER,
-			n_total INTEGER)`}
+			n_total INTEGER,
+			counter_whole INTEGER)`}
 	case ver == 0:
 		stmts = []string{
 			`ALTER TABLE rows ADD COLUMN fmin REAL`,
 			`ALTER TABLE rows ADD COLUMN fmax REAL`,
 			`ALTER TABLE rows ADD COLUMN n_good INTEGER`,
 			`ALTER TABLE rows ADD COLUMN n_total INTEGER`,
+		}
+	}
+	// counter_whole marks counter rows that are already in the stored unit (see
+	// ConvertCounters). It is added without a new user_version so that an older
+	// collector, after a rollback, can still open the file.
+	if tables != 0 {
+		var has int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('rows') WHERE name='counter_whole'`).Scan(&has); err != nil {
+			return fmt.Errorf("buffer: inspect columns: %w", err)
+		}
+		if has == 0 {
+			stmts = append(stmts, `ALTER TABLE rows ADD COLUMN counter_whole INTEGER`)
 		}
 	}
 	stmts = append(stmts, `CREATE INDEX IF NOT EXISTS rows_kind_id ON rows(kind, id)`)
@@ -161,6 +177,74 @@ func firstWord(s string) string {
 		return s[:40]
 	}
 	return s
+}
+
+// ConvertCounters converts, once, the counter rows buffered by a collector
+// that stored raw register values: each gets value x factor of its tag. It
+// runs in one transaction and marks every row it converts, so an interrupted
+// run changes nothing and a second run finds nothing to do. Rows of tags that
+// are not in factors are left as they are. A result outside int64 becomes a
+// bad value. It returns the number of rows converted.
+func (b *Buffer) ConvertCounters(ctx context.Context, factors map[quality.Key]*big.Rat) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	tx, err := b.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("buffer: convert begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	type row struct {
+		id       int64
+		dev, tag sql.NullString
+		val      sql.NullInt64
+	}
+	rs, err := tx.QueryContext(ctx, `SELECT id,device_id,tag_key,ival FROM rows WHERE kind=? AND counter_whole IS NULL`, kindCounter)
+	if err != nil {
+		return 0, fmt.Errorf("buffer: convert read: %w", err)
+	}
+	var old []row
+	for rs.Next() {
+		var r row
+		if err := rs.Scan(&r.id, &r.dev, &r.tag, &r.val); err != nil {
+			_ = rs.Close()
+			return 0, fmt.Errorf("buffer: convert scan: %w", err)
+		}
+		old = append(old, r)
+	}
+	if err := rs.Close(); err != nil {
+		return 0, fmt.Errorf("buffer: convert read: %w", err)
+	}
+	if err := rs.Err(); err != nil {
+		return 0, fmt.Errorf("buffer: convert read: %w", err)
+	}
+	n := 0
+	for _, r := range old {
+		m := factors[quality.Key{Device: r.dev.String, Tag: r.tag.String}]
+		if m == nil {
+			continue
+		}
+		q := `UPDATE rows SET counter_whole=1 WHERE id=?`
+		args := []any{r.id}
+		if r.val.Valid {
+			if v, ok := decode.Whole(r.val.Int64, m); ok {
+				q = `UPDATE rows SET ival=?, counter_whole=1 WHERE id=?`
+				args = []any{v, r.id}
+			} else {
+				q = `UPDATE rows SET ival=NULL, quality=?, counter_whole=1 WHERE id=?`
+				args = []any{int(model.QualityBadValue), r.id}
+			}
+		}
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return 0, fmt.Errorf("buffer: convert row: %w", err)
+		}
+		n++
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("buffer: convert commit: %w", err)
+	}
+	return n, nil
 }
 
 // Close closes the database.
@@ -210,7 +294,7 @@ func (b *Buffer) insert(ctx context.Context, batch model.Batch) error {
 		_ = st.Close()
 	}
 	if len(batch.Counters) > 0 {
-		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality) VALUES(?,?,?,?,?,?)`)
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality,counter_whole) VALUES(?,?,?,?,?,?,1)`)
 		if err != nil {
 			return fmt.Errorf("buffer: prepare: %w", err)
 		}
