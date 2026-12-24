@@ -4,7 +4,6 @@ import {
   DEMAND_BUCKETS,
   DEMAND_CHECK_UNREADABLE_REASON,
   DEMAND_COUNTER_KEY,
-  DEMAND_SETTLE_MIN,
   demandBuckets,
   demandIntervals,
   demandLabel,
@@ -23,7 +22,6 @@ import {
   type DemandPeakDto,
   type DemandResult,
   type DemandScope,
-  type DemandSetup,
   type DemandWindow,
   type HierarchyNode,
 } from '@qtech-ems/contracts';

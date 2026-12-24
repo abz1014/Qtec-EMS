@@ -306,6 +306,18 @@ export interface BalanceParams {
   grain: EnergyGrain;
 }
 
+export type DemandParams = Parameters<typeof api.demand>[0];
+
+/** GET /demand: the one demand figure. Show its warnings when `peak` is null. */
+export function useDemand(p: DemandParams | null) {
+  return useQuery({
+    queryKey: ['demand', p] as const,
+    queryFn: ({ signal }) => api.demand(p as DemandParams, signal),
+    enabled: p !== null,
+    refetchInterval: 60_000,
+  });
+}
+
 /** GET /nodes/:id/energy-balance. */
 export function useEnergyBalance(p: BalanceParams | null) {
   return useQuery({

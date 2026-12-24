@@ -932,20 +932,52 @@ paths:
     get:
       summary: The one demand figure of a range, calculated from the kWh counters (F-2)
       description: |
-        Interval demand = the energy of a finished interval of the utility incomers (summed minute by minute) divided by the
-        interval length. The interval (15 or 30 minutes) and the method (fixed blocks aligned to the clock, or sliding)
-        are site settings; the default is 30-minute fixed blocks. Only incomers under a supply marked utility count (a
-        generator or solar supply never does) and only Total meters: a branch with meters but no Total meter is named in
-        `sources.unmetered` and no figure is given; a retired meter counts only
-        before its retirement date; import only (`e_act_del`). Only complete intervals count: a minute with an
-        estimated, reset or missing reading makes its interval not measured, and `intervals.skipped` and `text` say so
-        ("Max demand 512.0 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
-        `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand interval, method and
-        clock. [from, to) is at most 32 days. Type: `DemandResult` in `@qtech-ems/contracts`.
+        Interval demand = the energy of a finished interval of the meters of a scope (summed minute by minute) divided by
+        the interval length. Scope: the site (default), a hierarchy node (`nodeId`) or one meter (`deviceId`). The site
+        counts only utility incomers (a generator or solar supply never does) and only Total meters: a place with meters
+        but no Total meter is named in `sources.unmetered` and no figure is given; an area or feeder asked for on its own
+        needs its own Total meter. A retired meter counts only before its retirement date. Import only (`e_act_del`).
+        The interval (15 or 30 minutes) and the method are site settings (default 30-minute fixed blocks). A fixed block
+        belongs to a window when it lies wholly inside it; a sliding window belongs to the window it ENDS in. Only
+        complete intervals count: a minute with an estimated, reset or missing reading makes its interval not measured
+        (`intervals.skipped`, `text`); one that ended under 10 minutes ago and has no figure yet is `intervals.pending`.
+        `lastFinished` is the last interval that is not pending (the demand alarm reads it). Show `warnings` whenever
+        `peak` is null. `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand
+        interval, method and clock. [from, to) is at most 400 days (32 with `series`). Type: `DemandResult` in
+        `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
+        - {
+            name: nodeId,
+            in: query,
+            required: false,
+            schema: { type: string },
+            description: Not with deviceId,
+          }
+        - {
+            name: deviceId,
+            in: query,
+            required: false,
+            schema: { type: string },
+            description: Not with nodeId,
+          }
+        - name: by
+          in: query
+          required: false
+          schema: { type: string, enum: [hour, day, month] }
+          description: Peaks per calendar hour, day or month of the site clock (`buckets`); not with cuts.
+        - name: cuts
+          in: query
+          required: false
+          schema: { type: string }
+          description: Rising instants inside [from, to], comma separated; each neighbouring pair is one bucket (production days).
+        - name: series
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: Also return every finished interval.
       responses:
         '200': { description: DemandResult }
         '400': { $ref: '#/components/responses/Error' }
