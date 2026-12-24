@@ -90,11 +90,6 @@ describe('demand e2e (F-2)', () => {
           node('diesel', 'plant', 'supply', { supplyType: 'generator' }),
           node('tx-gen', 'diesel', 'transformer'),
           node('inc-gen', 'tx-gen', 'meter', { deviceId: 'd-gen', isTotal: true }),
-          node('area', 'plant', 'area'),
-          node('line-a', 'area', 'meter', { deviceId: 'd-a' }),
-          node('line-b', 'area', 'meter', { deviceId: 'd-b' }),
-          node('bare', 'plant', 'area'),
-          node('nc', 'bare', 'meter', { deviceId: 'd-nc' }),
         ],
       }),
     });
@@ -170,30 +165,10 @@ describe('demand e2e (F-2)', () => {
     expect(meter.status).toBe(200);
     expect(meter.body.scope).toEqual({ kind: 'meter', deviceId: 'd-util' });
     const node = await get(`/demand?${RANGE}&nodeId=grid`);
-    expect(node.body.combine).toBe('coincident');
     expect(node.body.peak).toEqual(meter.body.peak);
     const site = await get(`/demand?${RANGE}&nodeId=plant`);
     expect(site.body.scope).toEqual({ kind: 'site' });
     expect(site.body.peak).toEqual(meter.body.peak);
-  });
-
-  it('an area with several meters: the sum of their own peaks; a counter reset loses that interval', async () => {
-    const r = await get(`/demand?${RANGE}&nodeId=area&series=true`);
-    expect(r.body.sources.deviceIds).toEqual(['d-a', 'd-b']);
-    expect(r.body.combine).toBe('sum_of_meter_peaks');
-    // A peaks at 120 kW in the first hour, B at 180 kW in the second
-    expect(r.body.peak).toEqual({ kw: 300, start: null, end: null });
-    expect(r.body.series).toBeNull();
-    expect(r.body.lastFinished).toBeNull();
-    // 15-minute blocks here: the reset is in the minute 00:44
-    expect(r.body.intervals).toEqual({ total: 8, measured: 7, skipped: 1, pending: 0 });
-  });
-
-  it('a meter without a kWh counter is never measured and never pending', async () => {
-    const r = await get(`/demand?${RANGE}&nodeId=bare`);
-    expect(r.body.sources.noCounter).toEqual(['d-nc']);
-    expect(r.body.peak).toBeNull();
-    expect(r.body.intervals).toEqual({ total: 8, measured: 0, skipped: 8, pending: 0 });
   });
 
   it('the series and buckets come from the same figures as the range', async () => {
@@ -236,5 +211,279 @@ describe('demand e2e (F-2)', () => {
       expect((await get(bad)).status).toBe(400);
     expect((await get(`/demand?${RANGE}&deviceId=nope`)).status).toBe(404);
     expect((await get(`/demand?${RANGE}&nodeId=nope`)).status).toBe(404);
+  });
+
+  // ---- review round: retirement, two incomers, late data, rollover, still counters, branches without a Total ----
+
+  const sql = async (text: string, params: unknown[] = []) => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      return (await c.query(text, params)).rows;
+    } finally {
+      await c.end();
+    }
+  };
+  const addMeter = async (id: string, unit = 'Wh', isCounter = true) => {
+    await sql(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       SELECT $1, 's1', $1, 'generic', 100 + count(*), 'tcp1', true FROM device`,
+      [id],
+    );
+    await sql(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'e_act_del', $2, $3)`,
+      [id, unit, isCounter],
+    );
+  };
+  /** Readings every minute from `start` for `count` minutes; `value` is SQL over the minute number i. */
+  const readings = (id: string, start: string, count: number, value: string, where = 'true') =>
+    sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT $2::timestamptz + i * INTERVAL '1 minute', t.id, ${value}, 0
+         FROM generate_series(0, $3::int) AS i
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = $1) t
+        WHERE ${where}`,
+      [id, start, count],
+    );
+  const compute = (from: string, to: string) =>
+    sql(`SELECT ems_compute_energy($1::timestamptz, $2::timestamptz)`, [from, to]);
+  const saveTree = async (nodes: unknown[]) => {
+    const current = await get('/hierarchy');
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: {
+        'if-match': String(current.body.revision),
+        'content-type': 'application/json',
+      },
+      payload: JSON.stringify({ siteId: 's1', nodes }),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json() as { revision: number };
+  };
+  const site = node('plant', null, 'site');
+  const incomer = (id: string, device: string, supplyType = 'utility') => [
+    node(`s-${id}`, 'plant', 'supply', { supplyType }),
+    node(`t-${id}`, `s-${id}`, 'transformer'),
+    node(`m-${id}`, `t-${id}`, 'meter', { deviceId: device, isTotal: true }),
+  ];
+  const setSetting = (body: object) =>
+    app.inject({
+      method: 'PUT',
+      url: '/api/v1/settings/site/s1',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify(body),
+    });
+
+  it('a supply with two incomers adds them minute by minute; a counter reset loses that interval', async () => {
+    await saveTree([
+      site,
+      node('dual', 'plant', 'supply', { supplyType: 'utility' }),
+      node('tx-1', 'dual', 'transformer'),
+      node('ma', 'tx-1', 'meter', { deviceId: 'd-a', isTotal: true }),
+      node('tx-2', 'dual', 'transformer'),
+      node('mb', 'tx-2', 'meter', { deviceId: 'd-b', isTotal: true }),
+    ]);
+    await setSetting({ demandIntervalMin: 15 });
+    const r = await get(`/demand?${RANGE}&nodeId=dual&series=true`);
+    expect(r.body.sources.deviceIds).toEqual(['d-a', 'd-b']);
+    // A 120 kW then 60 kW, B 60 kW then 180 kW: the peak is of the sum (240), not of the two peaks (300)
+    expect(r.body.peak.kw).toBe(240);
+    expect(r.body.series).toHaveLength(8);
+    // the reset is in the minute 00:44
+    expect(r.body.intervals).toEqual({ total: 8, measured: 7, skipped: 1, pending: 0 });
+  });
+
+  it('an area without its own Total meter shows a dash and says why', async () => {
+    await saveTree([
+      site,
+      node('area', 'plant', 'area'),
+      node('line-a', 'area', 'meter', { deviceId: 'd-a' }),
+      node('line-b', 'area', 'meter', { deviceId: 'd-b' }),
+      node('bare', 'plant', 'area'),
+      node('nc', 'bare', 'meter', { deviceId: 'd-nc', isTotal: true }),
+    ]);
+    const r = await get(`/demand?${RANGE}&nodeId=area`);
+    expect(r.body.peak).toBeNull();
+    expect(r.body.sources.unmetered).toEqual([{ nodeId: 'area', name: 'Name area' }]);
+    expect(r.body.warnings.join(' ')).toContain('no demand figure is given');
+    const bare = await get(`/demand?${RANGE}&nodeId=bare`);
+    expect(bare.body.sources.noCounter).toEqual(['d-nc']);
+    expect(bare.body.intervals).toEqual({ total: 8, measured: 0, skipped: 8, pending: 0 });
+  });
+
+  it('two incomers, one retired: it counts only before its date, though it still sends', async () => {
+    await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+    await readings('d-a', '2026-11-12T00:00:00Z', 120, '1000 * i');
+    await readings('d-b', '2026-11-12T00:00:00Z', 120, '5000 * i');
+    await compute('2026-11-12T00:00:00Z', '2026-11-13T00:00:00Z');
+    await saveTree([site, ...incomer('a', 'd-a'), ...incomer('b', 'd-b')]);
+    const window = (a: string, b: string) =>
+      get(`/demand?from=2026-11-12T${a}:00Z&to=2026-11-12T${b}:00Z`);
+    expect((await window('00:00', '02:00')).body.peak.kw).toBe(360);
+    await sql(`UPDATE device SET enabled = false WHERE id = 'd-b'`);
+    await sql(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d-b', '2026-11-12T01:00:00Z')`,
+    );
+    const r = await window('00:00', '02:00');
+    expect(r.body.sources.deviceIds).toEqual(['d-a', 'd-b']);
+    expect(r.body.peak.kw).toBe(360);
+    expect(r.body.lastFinished.kw).toBe(60);
+    expect(r.body.intervals).toEqual({ total: 4, measured: 4, skipped: 0, pending: 0 });
+    const after = await window('01:00', '02:00');
+    expect(after.body.sources.deviceIds).toEqual(['d-a']);
+    expect(after.body.peak.kw).toBe(60);
+  });
+
+  it('says when a branch lacked a Total meter for only part of the period', async () => {
+    await saveTree([
+      site,
+      ...incomer('a', 'd-a'),
+      node('hall', 'plant', 'area'),
+      node('m-hall', 'hall', 'meter', { deviceId: 'd-b', isTotal: true }),
+      node('m-light', 'hall', 'meter', { deviceId: 'd-gen' }),
+    ]);
+    const r = await get('/demand?from=2026-11-12T00:00:00Z&to=2026-11-12T02:00:00Z');
+    expect(r.body.intervals).toEqual({ total: 4, measured: 2, skipped: 2, pending: 0 });
+    expect(r.body.peak.kw).toBe(360);
+    expect(r.body.warnings.join(' ')).toContain(
+      'no demand figure for the time without a Total meter',
+    );
+  });
+
+  it('two live incomers: a minute one of them lacks is never made up by the other', async () => {
+    await addMeter('d-x');
+    await addMeter('d-y');
+    await readings('d-x', '2026-11-14T00:00:00Z', 30, '1000 * i');
+    await readings('d-y', '2026-11-14T00:00:00Z', 30, '1000 * i');
+    await compute('2026-11-14T00:00:00Z', '2026-11-15T00:00:00Z');
+    await saveTree([site, ...incomer('x', 'd-x'), ...incomer('y', 'd-y')]);
+    const range = '/demand?from=2026-11-14T00:00:00Z&to=2026-11-14T00:30:00Z';
+    expect((await get(range)).body.peak.kw).toBe(120);
+    const tag = (d: string) => `(SELECT id FROM tag WHERE device_id = '${d}')`;
+    await sql(
+      `DELETE FROM energy_1m WHERE bucket = '2026-11-14T00:10:00Z' AND tag_id = ${tag('d-y')}`,
+    );
+    expect((await get(range)).body.peak).toBeNull();
+    // the other incomer covering that minute twice must not count as two incomers
+    await sql(
+      `UPDATE energy_1m SET span_minutes = 2
+        WHERE bucket = '2026-11-14T00:09:00Z' AND tag_id = ${tag('d-x')}`,
+    );
+    expect((await get(range)).body.peak).toBeNull();
+  });
+
+  it('a still stretch that begins exactly at the window start counts', async () => {
+    await addMeter('d-edge');
+    await saveTree([site, ...incomer('e', 'd-edge')]);
+    await sql(
+      `UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2026-01-01T00:00:00Z'`,
+    );
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT x.time, t.id, 5, 0
+         FROM (VALUES (TIMESTAMPTZ '2026-10-01T00:00:00Z'),
+                      (TIMESTAMPTZ '2026-10-02T00:00:00Z')) AS x(time)
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'd-edge') t`,
+    );
+    await compute('2026-10-01T00:00:00Z', '2026-10-03T00:00:00Z');
+    const r = await get('/demand?from=2026-10-01T00:00:00Z&to=2026-10-01T00:30:00Z');
+    expect(r.body.intervals).toMatchObject({ total: 1, measured: 1, skipped: 0 });
+    expect(r.body.peak.kw).toBe(0);
+  });
+
+  it('a utility incomer without a kWh counter withholds the figure', async () => {
+    await addMeter('d-nct', 'Wh', false);
+    await saveTree([site, ...incomer('a', 'd-a'), ...incomer('n', 'd-nct')]);
+    const r = await get('/demand?from=2026-11-12T00:00:00Z&to=2026-11-12T01:00:00Z');
+    expect(r.body.sources.noCounter).toEqual(['d-nct']);
+    expect(r.body.peak).toBeNull();
+    expect(r.body.intervals.skipped).toBe(2);
+    expect(r.body.warnings.join(' ')).toContain('no usable "e_act_del" kWh counter');
+  });
+
+  it('a branch without a Total meter gives no figure and is named', async () => {
+    await saveTree([
+      site,
+      ...incomer('a', 'd-a'),
+      node('hall', 'plant', 'area'),
+      node('m-hall', 'hall', 'meter', { deviceId: 'd-b' }),
+    ]);
+    const r = await get('/demand?from=2026-11-12T00:00:00Z&to=2026-11-12T00:30:00Z');
+    expect(r.body.peak).toBeNull();
+    expect(r.body.sources.unmetered).toEqual([{ nodeId: 'hall', name: 'Name hall' }]);
+    expect(r.body.warnings.join(' ')).toContain('"Name hall" has meters but no Total meter');
+  });
+
+  it('says when a site Total meter may include generator energy', async () => {
+    await saveTree([
+      site,
+      node('main', 'plant', 'meter', { deviceId: 'd-a', isTotal: true }),
+      ...incomer('g', 'd-gen', 'generator'),
+    ]);
+    const r = await get('/demand?from=2026-11-12T00:00:00Z&to=2026-11-12T00:30:00Z');
+    expect(r.body.peak.kw).toBe(60);
+    expect(r.body.warnings.join(' ')).toContain('may include generator energy');
+  });
+
+  it('late data turns a skipped interval into a measured one; a rollover minute does not count', async () => {
+    await addMeter('d-late');
+    await saveTree([site, ...incomer('l', 'd-late')]);
+    const range = '/demand?from=2026-11-13T00:00:00Z&to=2026-11-13T00:30:00Z';
+    await readings('d-late', '2026-11-13T00:00:00Z', 30, '1000 * i', 'i NOT IN (10, 11, 12)');
+    await compute('2026-11-13T00:00:00Z', '2026-11-14T00:00:00Z');
+    expect((await get(range)).body.intervals.skipped).toBe(1);
+    await readings('d-late', '2026-11-13T00:00:00Z', 30, '1000 * i', 'i IN (10, 11, 12)');
+    await compute('2026-11-13T00:00:00Z', '2026-11-14T00:00:00Z');
+    expect((await get(range)).body.peak.kw).toBe(60);
+    await sql(
+      `UPDATE energy_1m SET status = 3
+        WHERE bucket = '2026-11-13T00:05:00Z'
+          AND tag_id = (SELECT id FROM tag WHERE device_id = 'd-late')`,
+    );
+    expect((await get(range)).body.peak).toBeNull();
+  });
+
+  it('a counter that stood still is measured zero, also when the stretch began 50 days before', async () => {
+    await addMeter('d-still', 'MWh');
+    await saveTree([site, ...incomer('s', 'd-still')]);
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT x.time, t.id, x.value, 0
+         FROM (VALUES (TIMESTAMPTZ '2026-09-20T00:00:00Z', 1),
+                      (TIMESTAMPTZ '2026-09-20T00:01:00Z', 2),
+                      (TIMESTAMPTZ '2026-11-20T00:00:00Z', 2)) AS x(time, value)
+         CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'd-still') t`,
+    );
+    // a still stretch is a measured zero only where gap spreading is on (0021)
+    await sql(
+      `UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2026-01-01T00:00:00Z'`,
+    );
+    await compute('2026-09-20T00:00:00Z', '2026-11-21T00:00:00Z');
+    const r = await get('/demand?from=2026-11-10T00:00:00Z&to=2026-11-10T01:00:00Z');
+    expect(r.body.intervals).toEqual({ total: 2, measured: 2, skipped: 0, pending: 0 });
+    expect(r.body.peak.kw).toBe(0);
+    expect(r.body.warnings.join(' ')).toContain('counts in MWh');
+    // inside the window where the stretch starts: the measured minute before it and the still ones count together
+    const first = await get('/demand?from=2026-09-20T00:00:00Z&to=2026-09-20T00:30:00Z');
+    expect(first.body.intervals).toEqual({ total: 1, measured: 1, skipped: 0, pending: 0 });
+    expect(first.body.peak.kw).toBe(2000);
+  });
+
+  it('sliding is stored, read back and named; another interval is refused', async () => {
+    expect((await setSetting({ demandMethod: 'sliding' })).statusCode).toBe(200);
+    expect((await get('/settings/site/s1')).body.demandMethod).toBe('sliding');
+    const r = await get('/demand?from=2026-11-12T00:00:00Z&to=2026-11-12T01:00:00Z');
+    expect(r.body.label).toBe('Max demand (30-min sliding)');
+    expect((await setSetting({ demandIntervalMin: 20 })).statusCode).toBe(400);
+    await setSetting({ demandMethod: 'fixed' });
+  });
+
+  it('a save that changes only the supply type raises the revision and is stored', async () => {
+    const first = await saveTree([site, ...incomer('a', 'd-a')]);
+    const second = await saveTree([site, ...incomer('a', 'd-a', 'solar')]);
+    expect(second.revision).toBe(first.revision + 1);
+    const tree = await get('/hierarchy');
+    expect(tree.body.nodes.find((n: { id: string }) => n.id === 's-a').supplyType).toBe('solar');
   });
 });

@@ -5,7 +5,8 @@ import {
   demandBuckets,
   demandIntervals,
   demandLabel,
-  demandRetiredIds,
+  demandLeadMs,
+  demandPctOfContract,
   intervalsInWindow,
   summarizeDemand,
   demandText,
@@ -28,6 +29,7 @@ describe("demandLabel and demandText", () => {
     expect(demandText("Max demand", 512.2, 3)).toBe("Max demand 512.2 kW (3 intervals not measured)");
     expect(demandText("Max demand", 512, 1)).toBe("Max demand 512.0 kW (1 interval not measured)");
     expect(demandText("Max demand", 512, 0)).toBe("Max demand 512.0 kW");
+    expect(demandText("Max demand", 0.4, 0)).toBe("Max demand 0.4 kW");
     expect(demandText("Max demand", null, 2)).toBe("Max demand no measured interval (2 intervals not measured)");
   });
 });
@@ -74,9 +76,10 @@ describe("calcDemand", () => {
     // 30 quiet minutes then 30 busy ones: the sliding peak is the busy half, positioned at its start
     const m = [...minutes(T0, 30, 0.5), ...minutes(T0 + 30 * MIN, 30, 1.5)];
     const r = calcDemand(m, 1, { intervalMin: 30, method: "sliding" }, T0, T0 + 60 * MIN, now);
-    expect(r.total).toBe(31);
+    // every window that ENDS in the range; the 29 that start before it have no minutes here
+    expect(r.total).toBe(60);
     expect(r.peak).toMatchObject({ kw: 90, startMs: T0 + 30 * MIN });
-    expect(r.skipped).toBe(0);
+    expect(r.skipped).toBe(29);
   });
   it("no incomer: nothing is measured", () => {
     const r = calcDemand([], 0, DEFAULT_DEMAND_SETUP, T0, T0 + 60 * MIN, now);
@@ -87,7 +90,7 @@ describe("calcDemand", () => {
 
 describe("utilityIncomerDeviceIds", () => {
   const n = (id: string, parentId: string | null, kind: HierarchyKind, deviceId: string | null = null, isTotal = false, supplyType?: SupplyType) => ({
-    id, parentId, kind, deviceId, isTotal, ...(supplyType ? { supplyType } : {}),
+    id, parentId, kind, name: `Name ${id}`, deviceId, isTotal, ...(supplyType ? { supplyType } : {}),
   });
   const tree = (genType?: SupplyType) => [
     n("site", null, "site"),
@@ -112,6 +115,70 @@ describe("utilityIncomerDeviceIds", () => {
     expect(utilityIncomerDeviceIds(nodes).utility).toEqual(["D-T"]);
     expect(utilityIncomerDeviceIds(nodes, new Set(["D-T"])).utility).toEqual([]);
   });
+  it("never makes a branch up from its feeders: it is listed as without a Total", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("u", "site", "supply"),
+      n("iu", "u", "meter", "D-U", true),
+      n("a", "site", "area"),
+      n("m1", "a", "meter", "D-1"),
+      n("m2", "a", "meter", "D-2"),
+    ];
+    expect(utilityIncomerDeviceIds(nodes)).toMatchObject({
+      utility: ["D-U"],
+      unmetered: [{ nodeId: "a", name: "Name a" }],
+    });
+    // nothing live left below: not a missing branch
+    expect(utilityIncomerDeviceIds(nodes, new Set(["D-1", "D-2"])).unmetered).toEqual([]);
+  });
+  it("of two Totals in one place the one with a retirement date is in service until that date", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("new", "site", "meter", "D-NEW", true),
+      n("old", "site", "meter", "D-OLD", true),
+    ];
+    expect(utilityIncomerDeviceIds(nodes, new Set(), new Set(["D-OLD"])).utility).toEqual(["D-OLD"]);
+    expect(utilityIncomerDeviceIds(nodes, new Set(["D-OLD"])).utility).toEqual(["D-NEW"]);
+  });
+  it("says when a counted Total sits above a generator supply", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("t", "site", "meter", "D-T", true),
+      n("g", "site", "supply", null, false, "generator"),
+    ];
+    expect(utilityIncomerDeviceIds(nodes).mixed).toEqual([{ deviceId: "D-T", supplyType: "generator" }]);
+  });
+});
+
+describe("a node asked for on its own (answers 21, 20 and 133)", () => {
+  const n = (id: string, parentId: string | null, kind: HierarchyKind, deviceId: string | null = null, isTotal = false) => ({
+    id, parentId, kind, name: `Name ${id}`, deviceId, isTotal,
+  });
+  const nodes = [
+    n("site", null, "site"),
+    n("s", "site", "supply"),
+    n("t1", "s", "transformer"),
+    n("i1", "t1", "meter", "D-1", true),
+    n("t2", "s", "transformer"),
+    n("i2", "t2", "meter", "D-2", true),
+    n("a", "site", "area"),
+    n("f", "a", "feeder"),
+    n("if", "f", "meter", "D-F", true),
+  ];
+  const of = (id: string) => utilityIncomerDeviceIds(nodes, new Set(), new Set(), id);
+  it("adds the incomers of a supply, and reads an area with its own Total from that meter", () => {
+    expect(of("s").utility).toEqual(["D-1", "D-2"]);
+    expect(of("f").utility).toEqual(["D-F"]);
+  });
+  it("gives an area without its own Total no figure, even when everything below has one", () => {
+    expect(of("a")).toMatchObject({ utility: [], unmetered: [{ nodeId: "a", name: "Name a" }] });
+  });
+  it("shows a share of the contract for the whole site only", () => {
+    expect(demandPctOfContract({ kind: "site" }, 450, 500)).toBe(90);
+    expect(demandPctOfContract({ kind: "node", nodeId: "a" }, 450, 500)).toBeNull();
+    expect(demandPctOfContract({ kind: "meter", deviceId: "D-1" }, 450, 500)).toBeNull();
+    expect(demandPctOfContract({ kind: "site" }, 450, null)).toBeNull();
+  });
 });
 
 describe("pending intervals", () => {
@@ -135,17 +202,30 @@ describe("pending intervals", () => {
   });
 });
 
-describe("windows", () => {
+describe("windows of time", () => {
   const now = T0 + 24 * 60 * MIN;
-  const all = demandIntervals(minutes(T0, 120, 1), 1, { intervalMin: 30, method: "sliding" }, T0, T0 + 120 * MIN, now);
-  it("an interval belongs to a window only when it lies wholly inside it (sliding across the edge: neither)", () => {
-    const first = intervalsInWindow(all, T0, T0 + 60 * MIN);
-    const second = intervalsInWindow(all, T0 + 60 * MIN, T0 + 120 * MIN);
-    expect([first.length, second.length, all.length]).toEqual([31, 31, 91]);
+  const sliding = { intervalMin: 30, method: "sliding" } as const;
+  const midnight = T0 + 60 * MIN;
+  // quiet, then 15 busy minutes on each side of "midnight"
+  const data = [
+    ...minutes(T0, 45, 1),
+    ...minutes(T0 + 45 * MIN, 30, 3),
+    ...minutes(T0 + 75 * MIN, 45, 1),
+  ];
+  const all = demandIntervals(data, 1, sliding, T0 + 30 * MIN, T0 + 120 * MIN, now);
+  it("a sliding window over midnight belongs to the day it ends in (answer 20)", () => {
+    const before = summarizeDemand(all, "sliding", T0 + 30 * MIN, midnight);
+    const after = summarizeDemand(all, "sliding", midnight, T0 + 120 * MIN);
+    // 00:45-01:15 is all busy and ends after midnight
+    expect(after.peak).toMatchObject({ kw: 180, startMs: T0 + 45 * MIN, endMs: T0 + 75 * MIN });
+    expect(before.peak).toMatchObject({ kw: 120, endMs: midnight });
+    expect(before.total + after.total).toBe(intervalsInWindow(all, "sliding", T0 + 30 * MIN, T0 + 120 * MIN).length);
   });
   it("a window of a longer read gives the same figure as the window read alone", () => {
-    const alone = calcDemand(minutes(T0 + 60 * MIN, 60, 1), 1, { intervalMin: 30, method: "sliding" }, T0 + 60 * MIN, T0 + 120 * MIN, now);
-    expect(summarizeDemand([all], T0 + 60 * MIN, T0 + 120 * MIN)).toEqual(alone);
+    expect(demandLeadMs(sliding)).toBe(29 * MIN);
+    const lead = data.filter((x) => x.ms >= midnight - demandLeadMs(sliding));
+    const alone = calcDemand(lead, 1, sliding, midnight, T0 + 120 * MIN, now);
+    expect(summarizeDemand(all, "sliding", midnight, T0 + 120 * MIN)).toEqual(alone);
   });
   it("hours, days and months of the site clock (UTC+5), cut to the range", () => {
     const from = Date.UTC(2026, 10, 29, 20, 0); // 30 Nov 01:00 at the site
@@ -157,38 +237,5 @@ describe("windows", () => {
     ]);
     expect(demandBuckets("day", from, to).map((w) => w.toMs)).toEqual([dec1, dec1 + 24 * 60 * MIN, to]);
     expect(demandBuckets("hour", from, from + 90 * MIN)).toHaveLength(2);
-  });
-});
-
-describe("sum of meter peaks", () => {
-  const now = T0 + 24 * 60 * MIN;
-  const meter = (quietFirst: boolean) =>
-    demandIntervals(
-      [...minutes(T0, 30, quietFirst ? 1 : 2), ...minutes(T0 + 30 * MIN, 30, quietFirst ? 3 : 1)],
-      1,
-      DEFAULT_DEMAND_SETUP,
-      T0,
-      T0 + 60 * MIN,
-      now,
-    );
-  it("adds each meter's own peak and gives no time or last interval", () => {
-    const r = summarizeDemand([meter(true), meter(false)], T0, T0 + 60 * MIN);
-    expect(r.peak).toEqual({ kw: 300, startMs: null, endMs: null });
-    expect(r.lastFinished).toBeNull();
-    expect(r).toMatchObject({ total: 2, skipped: 0 });
-  });
-  it("a meter with no measured interval gives no partial sum", () => {
-    const none = demandIntervals([], 1, DEFAULT_DEMAND_SETUP, T0, T0 + 60 * MIN, now);
-    const r = summarizeDemand([meter(true), none], T0, T0 + 60 * MIN);
-    expect(r.peak).toBeNull();
-    expect(r.skipped).toBe(2);
-  });
-});
-
-describe("demandRetiredIds", () => {
-  const d = [{ id: "a", enabled: false, retiredAt: "2026-12-10T00:00:00Z" }];
-  it("leaves a retired meter out only of windows it counts nothing in", () => {
-    expect(demandRetiredIds(d, new Date("2026-12-11T00:00:00Z"), new Date("2026-12-12T00:00:00Z")).has("a")).toBe(true);
-    expect(demandRetiredIds(d, new Date("2026-12-09T00:00:00Z"), new Date("2026-12-12T00:00:00Z")).has("a")).toBe(false);
   });
 });

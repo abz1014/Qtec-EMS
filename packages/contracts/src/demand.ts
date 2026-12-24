@@ -6,7 +6,6 @@
  */
 import { DEFAULT_SUPPLY_TYPE, type HierarchyNode } from "./hierarchy";
 import { incomerDeviceIds } from "./nodeEnergy";
-import { retiredIdsForWindow, type RetirementLike } from "./retirement";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
 
 export const DEMAND_INTERVALS = [15, 30] as const;
@@ -19,10 +18,7 @@ export interface DemandSetup {
   intervalMin: DemandIntervalMin;
   method: DemandMethod;
 }
-export const DEFAULT_DEMAND_SETUP: DemandSetup = {
-  intervalMin: 30,
-  method: "fixed",
-};
+export const DEFAULT_DEMAND_SETUP: DemandSetup = { intervalMin: 30, method: "fixed" };
 
 export const SETTING_DEMAND_INTERVAL_MIN = "demand_interval_min";
 export const SETTING_DEMAND_METHOD = "demand_method";
@@ -31,8 +27,7 @@ export const SETTING_DEMAND_METHOD = "demand_method";
 export const DEMAND_COUNTER_KEY = "e_act_del";
 
 /** Label of the demand period until bill dates exist (A2, plan item F-4). */
-export const DEMAND_MONTH_LABEL =
-  "calendar month (provisional, bill dates not set)";
+export const DEMAND_MONTH_LABEL = "calendar month (provisional, bill dates not set)";
 
 /** "Max demand today (30-min)": built from the setting, never hard-coded (A8). A sliding method says so. */
 export function demandLabel(setup: DemandSetup, base: string): string {
@@ -42,7 +37,7 @@ export function demandLabel(setup: DemandSetup, base: string): string {
 /** Demand is shown with 1 decimal (owner answer 12 of 2026-12-17). */
 export const DEMAND_DECIMALS = 1;
 
-/** "Max demand 512.0 kW (3 intervals not measured)" (A4); the note is left out when nothing was skipped. */
+/** "Max demand 512.0 kW (3 intervals not measured)" (A4, 1 decimal: answer 12); the note is left out when nothing was skipped. */
 export function demandText(
   label: string,
   kw: number | null,
@@ -60,37 +55,101 @@ export function demandText(
   return `${label} ${v} (${skipped} ${skipped === 1 ? "interval" : "intervals"} not measured)`;
 }
 
-/**
- * The incomer devices that feed billing demand (A3): the incomers of the site (see `incomerDeviceIds`) without those
- * that sit under a supply marked generator or solar. A supply with no type is utility; an incomer that is not under
- * any supply (a Total meter straight under the site) counts as utility.
- */
-export function utilityIncomerDeviceIds(
-  nodes: readonly Pick<
-    HierarchyNode,
-    "id" | "parentId" | "kind" | "deviceId" | "isTotal" | "supplyType"
-  >[],
-  retired: ReadonlySet<string> = new Set(),
-): { utility: string[]; excluded: { deviceId: string; supplyType: string }[] } {
-  const root = nodes.find((n) => n.kind === "site");
-  if (!root) return { utility: [], excluded: [] };
-  const all = incomerDeviceIds(nodes, root.id, retired);
-  const excluded = new Map<string, string>();
-  for (const s of nodes) {
-    if (s.kind !== "supply") continue;
-    const t = s.supplyType ?? DEFAULT_SUPPLY_TYPE;
-    if (t === DEFAULT_SUPPLY_TYPE) continue;
-    for (const d of incomerDeviceIds(nodes, s.id, retired)) excluded.set(d, t);
-  }
-  return {
-    utility: all.filter((d) => !excluded.has(d)),
-    excluded: all
-      .filter((d) => excluded.has(d))
-      .map((d) => ({ deviceId: d, supplyType: excluded.get(d)! })),
-  };
+export interface DemandSources {
+  /** The Total meters whose sum is the billing demand. */
+  utility: string[];
+  /** Total meters under a generator or solar supply: never counted (A3). */
+  excluded: { deviceId: string; supplyType: string }[];
+  /** Branches with meters but no Total meter of their own: feeders never equal the bill, so no figure is given. */
+  unmetered: { nodeId: string; name: string }[];
+  /** Counted Total meters that sit above a generator or solar supply, so they may include its energy. */
+  mixed: { deviceId: string; supplyType: string }[];
 }
 
-/** One minute of the summed incomers: the energy and how many of them had a measured (ok) reading for it. */
+type SourceNode = Pick<
+  HierarchyNode,
+  "id" | "parentId" | "kind" | "name" | "deviceId" | "isTotal" | "supplyType"
+>;
+
+/**
+ * The meters that feed billing demand (A3, owner answers 20 and 133): only Total meters. From the site down, a node
+ * with its own Total is that Total; otherwise each child is a branch of its own, and a branch that has live meters
+ * but no Total is listed in `unmetered` instead of being made up from its feeders. A supply marked generator or solar
+ * is left out; a supply with no type is utility, and so is a Total that is not under any supply.
+ * `retired` are the devices out of service; `retiring` those that carry a retirement date: of two Totals in one place
+ * the retiring one is the meter in service until its date.
+ * `startId` asks the same for one node instead of the site (answer 21: its meters are added minute by minute). An area
+ * or feeder without a Total meter of its own gets no figure (answers 20 and 133), even when everything below it has one.
+ */
+export function utilityIncomerDeviceIds(
+  nodes: readonly SourceNode[],
+  retired: ReadonlySet<string> = new Set(),
+  retiring: ReadonlySet<string> = new Set(),
+  startId?: string,
+): DemandSources {
+  const out: DemandSources = { utility: [], excluded: [], unmetered: [], mixed: [] };
+  const root = nodes.find((n) => (startId === undefined ? n.kind === "site" : n.id === startId));
+  if (!root) return out;
+  const children = new Map<string, SourceNode[]>();
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const list = children.get(n.parentId) ?? [];
+    list.push(n);
+    children.set(n.parentId, list);
+  }
+  const notUtility = (n: SourceNode): string | null =>
+    n.kind === "supply" && (n.supplyType ?? DEFAULT_SUPPLY_TYPE) !== DEFAULT_SUPPLY_TYPE
+      ? (n.supplyType ?? null)
+      : null;
+  const otherSupplyBelow = (id: string): string | null => {
+    for (const k of children.get(id) ?? []) {
+      const t = notUtility(k) ?? otherSupplyBelow(k.id);
+      if (t) return t;
+    }
+    return null;
+  };
+  const seen = new Set<string>();
+  const walk = (node: SourceNode): void => {
+    if (seen.has(node.id)) return;
+    seen.add(node.id);
+    const kids = children.get(node.id) ?? [];
+    const live = kids.filter(
+      (k) => k.kind === "meter" && k.deviceId && !retired.has(k.deviceId),
+    );
+    const totals = live.filter((k) => k.isTotal);
+    const total = totals.find((k) => retiring.has(k.deviceId!)) ?? totals[0];
+    if (total) {
+      out.utility.push(total.deviceId!);
+      const other = otherSupplyBelow(node.id);
+      if (other) out.mixed.push({ deviceId: total.deviceId!, supplyType: other });
+      return;
+    }
+    if (live.length > 0) out.unmetered.push({ nodeId: node.id, name: node.name });
+    for (const k of kids) {
+      if (k.kind === "meter") continue;
+      const other = notUtility(k);
+      if (other) {
+        for (const d of incomerDeviceIds(nodes, k.id, retired))
+          out.excluded.push({ deviceId: d, supplyType: other });
+      } else walk(k);
+    }
+  };
+  const liveMeterBelow = (id: string): boolean =>
+    (children.get(id) ?? []).some(
+      (k) => (k.kind === "meter" && !!k.deviceId && !retired.has(k.deviceId)) || liveMeterBelow(k.id),
+    );
+  const ownTotalMissing =
+    (root.kind === "area" || root.kind === "feeder") &&
+    !(children.get(root.id) ?? []).some(
+      (k) => k.kind === "meter" && k.isTotal && !!k.deviceId && !retired.has(k.deviceId),
+    );
+  if (!ownTotalMissing) walk(root);
+  else if (liveMeterBelow(root.id)) out.unmetered.push({ nodeId: root.id, name: root.name });
+  out.utility = [...new Set(out.utility)].sort();
+  return out;
+}
+
+/** One minute of the summed meters: the energy and how many of them had a measured (ok) reading for it. */
 export interface DemandMinute {
   /** Start of the minute, epoch ms. */
   ms: number;
@@ -114,31 +173,29 @@ export interface DemandInterval {
   pending: boolean;
 }
 
-/** Highest interval of a window. The times are null when the figure is a sum of peaks taken at different times. */
-export interface DemandPeak {
-  kw: number;
-  startMs: number | null;
-  endMs: number | null;
-}
-
 export interface DemandCalc {
   /** total = measured + skipped + pending. */
   total: number;
   skipped: number;
   pending: number;
-  peak: DemandPeak | null;
-  /** The last finished interval that is not pending; null for a sum of peaks. */
+  peak: DemandInterval | null;
+  /** The last finished interval that is not pending. */
   lastFinished: DemandInterval | null;
 }
 
 const MIN = 60_000;
 
+/** How far before a range the minutes are needed: a sliding window that ends in the range may start before it. */
+export function demandLeadMs(setup: DemandSetup): number {
+  return setup.method === "sliding" ? (setup.intervalMin - 1) * MIN : 0;
+}
+
 /**
  * The finished intervals of [fromMs, toMs) from the minute energies of `nSources` incomers, oldest first. A minute is
  * measured only when every incomer has an ok reading (no partial sum).
  * fixed: blocks aligned to the clock (epoch aligned: the same as the site clock for whole 15 or 30 minute offsets);
- * sliding: the window of the last N minutes, evaluated at the end of every minute.
- * `settleMin` 0 means nothing can still arrive (e.g. an incomer without a counter): no interval is pending.
+ * sliding: the window of the last N minutes, evaluated at the end of every minute. The minutes must then reach back
+ * `demandLeadMs` before `fromMs`.
  */
 export function demandIntervals(
   minutes: readonly DemandMinute[],
@@ -156,8 +213,13 @@ export function demandIntervals(
   if (nSources > 0)
     for (const m of minutes) if (m.nOk === nSources) kwh.set(m.ms, m.kwh);
   const step = setup.method === "fixed" ? len : MIN;
+  // the first interval: the first block inside the range, or the first window that ends inside it
+  const first =
+    setup.method === "fixed"
+      ? Math.ceil(fromMs / len) * len
+      : Math.floor(fromMs / MIN) * MIN + MIN - len;
   const out: DemandInterval[] = [];
-  for (let s = Math.ceil(fromMs / step) * step; s + len <= end; s += step) {
+  for (let s = first; s + len <= end; s += step) {
     let sum = 0;
     let i = 0;
     for (; i < n; i++) {
@@ -166,27 +228,23 @@ export function demandIntervals(
       sum += v;
     }
     const kw = i === n ? (sum * 60) / n : null;
-    out.push({
-      startMs: s,
-      endMs: s + len,
-      kw,
-      pending: kw === null && s + len + settleMin * MIN > nowMs,
-    });
+    out.push({ startMs: s, endMs: s + len, kw, pending: kw === null && s + len + settleMin * MIN > nowMs });
   }
   return out;
 }
 
 /**
- * Which intervals belong to a window: those that lie wholly inside it. With the sliding method a window that crosses
- * the boundary between two days therefore belongs to neither (OPEN owner question; this function is the one place to
- * change). `intervals` are sorted and of equal length.
+ * Which intervals belong to a window of time. A fixed block: one that lies wholly inside it (a part-block at the start
+ * is ignored). A sliding window: the one that ENDS in it, after its start and up to its end, so a window over midnight
+ * belongs to the day it ends in (owner answer 20 of 2026-12-24). `intervals` are sorted and of equal length.
  */
 export function intervalsInWindow(
   intervals: readonly DemandInterval[],
+  method: DemandMethod,
   fromMs: number,
   toMs: number,
 ): DemandInterval[] {
-  const first = (test: (i: DemandInterval) => boolean): number => {
+  const firstIndex = (test: (i: DemandInterval) => boolean): number => {
     let lo = 0;
     let hi = intervals.length;
     while (lo < hi) {
@@ -197,76 +255,35 @@ export function intervalsInWindow(
     return lo;
   };
   return intervals.slice(
-    first((i) => i.startMs >= fromMs),
-    first((i) => i.endMs > toMs),
+    firstIndex((i) => (method === "sliding" ? i.endMs > fromMs : i.startMs >= fromMs)),
+    firstIndex((i) => i.endMs > toMs),
   );
 }
 
-/** How the figure of several meters is made: one summed load, or each meter's own peak added up. */
-export type DemandCombine = "coincident" | "sum_of_meter_peaks";
-
-/** The site figure: the minute-by-minute sum of the utility incomers (owner answer A7). */
-export const SITE_DEMAND_COMBINE: DemandCombine = "coincident";
-/**
- * One area or feeder with several meters: OPEN owner question. Kept as the gadgets and the MDI report do it today (the
- * sum of each meter's own peak, an upper bound); "coincident" is the other answer. This constant is the one place.
- */
-export const AREA_DEMAND_COMBINE: DemandCombine = "sum_of_meter_peaks";
-
-/**
- * Which retired meters are left out of a window: those that count nothing in it; a meter retired inside the window
- * stays a source, so its later minutes are not measured. A retired incomer is an OPEN owner question; this is the one
- * place to change. Judged per window asked for (range or bucket), so a window gives the same figure however it is asked.
- */
-export function demandRetiredIds(
-  devices: readonly (RetirementLike & { id: string })[],
-  from: Date,
-  to: Date,
-): Set<string> {
-  return retiredIdsForWindow(devices, from, to);
-}
-
-/**
- * The figure of one window. `groups` are the interval lists of the parts that are peaked on their own: one list of the
- * summed meters ("coincident"), or one list per meter ("sum_of_meter_peaks"), all built over the same range. An
- * interval counts as measured only when every group has it; the sum of peaks is withheld when a group has none.
- */
+/** The figure of one window of time. Of equal peaks the first wins. */
 export function summarizeDemand(
-  groups: readonly (readonly DemandInterval[])[],
+  intervals: readonly DemandInterval[],
+  method: DemandMethod,
   fromMs: number,
   toMs: number,
 ): DemandCalc {
-  const parts = groups.map((g) => intervalsInWindow(g, fromMs, toMs));
-  const base = parts[0] ?? [];
+  const part = intervalsInWindow(intervals, method, fromMs, toMs);
   let skipped = 0;
   let pending = 0;
-  for (let i = 0; i < base.length; i++) {
-    if (parts.every((p) => p[i]!.kw !== null)) continue;
-    if (parts.some((p) => p[i]!.kw === null && !p[i]!.pending)) skipped++;
-    else pending++;
-  }
-  const peaks = parts.map((p) => {
-    let best: DemandInterval | null = null;
-    for (const i of p)
-      if (i.kw !== null && (best === null || i.kw > best.kw!)) best = i;
-    return best;
-  });
-  const single = parts.length === 1;
-  let peak: DemandPeak | null = null;
-  if (peaks.length > 0 && peaks.every((p) => p !== null)) {
-    const kw = peaks.reduce((a, p) => a + p!.kw!, 0);
-    peak = single
-      ? { kw, startMs: peaks[0]!.startMs, endMs: peaks[0]!.endMs }
-      : { kw, startMs: null, endMs: null };
-  }
+  let peak: DemandInterval | null = null;
   let lastFinished: DemandInterval | null = null;
-  if (single)
-    for (let i = base.length - 1; i >= 0 && lastFinished === null; i--)
-      if (!base[i]!.pending) lastFinished = base[i]!;
-  return { total: base.length, skipped, pending, peak, lastFinished };
+  for (const i of part) {
+    if (i.pending) pending++;
+    else {
+      lastFinished = i;
+      if (i.kw === null) skipped++;
+      else if (peak === null || i.kw > peak.kw!) peak = i;
+    }
+  }
+  return { total: part.length, skipped, pending, peak, lastFinished };
 }
 
-/** `demandIntervals` and `summarizeDemand` for one summed source. */
+/** `demandIntervals` and `summarizeDemand` for one range. */
 export function calcDemand(
   minutes: readonly DemandMinute[],
   nSources: number,
@@ -276,16 +293,8 @@ export function calcDemand(
   nowMs: number,
   settleMin: number = DEMAND_SETTLE_MIN,
 ): DemandCalc {
-  const all = demandIntervals(
-    minutes,
-    nSources,
-    setup,
-    fromMs,
-    toMs,
-    nowMs,
-    settleMin,
-  );
-  return summarizeDemand([all], fromMs, toMs);
+  const all = demandIntervals(minutes, nSources, setup, fromMs, toMs, nowMs, settleMin);
+  return summarizeDemand(all, setup.method, fromMs, toMs);
 }
 
 export const DEMAND_BUCKETS = ["hour", "day", "month"] as const;
@@ -328,12 +337,7 @@ export const DEMAND_CHECK_CLOCK_MIN = 1;
 
 export type DemandMeterCheck =
   | { status: "not_comparable"; reason: string }
-  | {
-      status: "ok" | "differs";
-      emsKw: number;
-      meterKw: number;
-      diffPct: number;
-    };
+  | { status: "ok" | "differs"; emsKw: number; meterKw: number; diffPct: number };
 
 /** Why today's templates cannot be compared: they carry no register for the meter's demand interval, method or clock. */
 export const DEMAND_CHECK_UNREADABLE_REASON =
@@ -345,6 +349,16 @@ export type DemandScope =
   | { kind: "node"; nodeId: string }
   | { kind: "meter"; deviceId: string };
 
+/** "% of contract" is shown for the whole site only (owner answer 21 of 2026-12-24); null otherwise. */
+export function demandPctOfContract(
+  scope: DemandScope,
+  kw: number | null,
+  contractKw: number | null,
+): number | null {
+  if (scope.kind !== "site" || kw === null || contractKw === null || contractKw <= 0) return null;
+  return (100 * kw) / contractKw;
+}
+
 export interface DemandIntervalCounts {
   total: number;
   measured: number;
@@ -354,11 +368,10 @@ export interface DemandIntervalCounts {
   pending: number;
 }
 
-/** Times are null for a sum of meter peaks (they were reached at different times). */
 export interface DemandPeakDto {
   kw: number;
-  start: string | null;
-  end: string | null;
+  start: string;
+  end: string;
 }
 
 export interface DemandPointDto {
@@ -381,35 +394,33 @@ export interface DemandResult {
   from: string;
   to: string;
   scope: DemandScope;
-  /** How the meters of the scope were combined; "coincident" whenever there is at most one. */
-  combine: DemandCombine;
   setup: DemandSetup;
   /** "Max demand (30-min)" built from the setup. */
   label: string;
-  /**
-   * The meters of the scope. For the site only the utility incomers feed the figure; the others are listed so the
-   * screen can say what was left out.
-   */
+  /** The Total meters that feed the figure, and what was left out or is missing. */
   sources: {
     deviceIds: string[];
     excluded: { deviceId: string; supplyType: string }[];
+    /** Places with meters but no Total meter: there is no figure while there is one. */
+    unmetered: { nodeId: string; name: string }[];
     /** Meters without a usable kWh counter (leaving one out would understate the sum, so the figure is withheld). */
     noCounter: string[];
   };
   intervals: DemandIntervalCounts;
-  /** Highest measured interval of the range; null when none was measured. */
+  /** Highest measured interval of the range; null when none was measured (show a dash and the warnings). */
   peak: DemandPeakDto | null;
   /**
-   * The last finished interval that is not pending (the demand alarm reads it, A6); kw null = not measured. Null for a
-   * sum of meter peaks and when there is no such interval.
+   * The last finished interval that is not pending (the demand alarm reads it, A6); kw null = not measured. Null when
+   * there is no such interval.
    */
   lastFinished: { kw: number | null; start: string; end: string } | null;
-  /** Every finished interval, oldest first: only when asked for (`series=true`); null for a sum of meter peaks. */
-  series?: DemandPointDto[] | null;
+  /** Every finished interval, oldest first: only when asked for (`series=true`). */
+  series?: DemandPointDto[];
   /** Peaks of the asked-for hours, days, months or windows (`by` or `cuts`). */
   buckets?: DemandBucket[];
   /** "Max demand 512.0 kW (3 intervals not measured)". */
   text: string;
   meterCheck: DemandMeterCheck;
+  /** Why something is missing or may be wrong. A screen must show these when no figure is possible. */
   warnings: string[];
 }

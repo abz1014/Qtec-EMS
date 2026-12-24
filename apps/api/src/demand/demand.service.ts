@@ -1,6 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
-  AREA_DEMAND_COMBINE,
   counterKwhFactor,
   DEMAND_BUCKETS,
   DEMAND_CHECK_UNREADABLE_REASON,
@@ -9,19 +8,18 @@ import {
   demandBuckets,
   demandIntervals,
   demandLabel,
-  demandRetiredIds,
+  demandLeadMs,
+  retiredIdsForWindow,
+  retirementCutAt,
   demandText,
-  incomerDeviceIds,
   intervalsInWindow,
-  SITE_DEMAND_COMBINE,
   summarizeDemand,
   utilityIncomerDeviceIds,
+  type DemandSources,
   type DemandCalc,
-  type DemandCombine,
   type DemandInterval,
   type DemandIntervalCounts,
   type DemandMinute,
-  type DemandPeak,
   type DemandPeakDto,
   type DemandResult,
   type DemandScope,
@@ -101,23 +99,10 @@ function parseCuts(r: QueryReader, raw: unknown, from: Date, to: Date): DemandWi
   return at.slice(1).map((t, i) => ({ fromMs: at[i]!, toMs: t! }));
 }
 
-/** The meters of a scope in one window. */
-interface Sources {
-  deviceIds: string[];
-  excluded: { deviceId: string; supplyType: string }[];
-  combine: DemandCombine;
-  /** The parts that are peaked on their own (see `summarizeDemand`). */
-  groups: string[][];
-}
-
 const iso = (ms: number) => new Date(ms).toISOString();
 
-const peakDto = (p: DemandPeak | null): DemandPeakDto | null =>
-  p && {
-    kw: p.kw,
-    start: p.startMs === null ? null : iso(p.startMs),
-    end: p.endMs === null ? null : iso(p.endMs),
-  };
+const peakDto = (p: DemandInterval | null): DemandPeakDto | null =>
+  p && { kw: p.kw!, start: iso(p.startMs), end: iso(p.endMs) };
 
 const counts = (c: DemandCalc): DemandIntervalCounts => ({
   total: c.total,
@@ -152,53 +137,83 @@ export class DemandService {
     const setup = await this.settings.demandSetup(siteId);
     const label = demandLabel(setup, 'Max demand');
     const nodes = (await this.hierarchy.getCurrent(siteId)).nodes;
-    const devices = await this.history.listDevices();
-    const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, devices);
-
-    const retirement = devices.map((d) => ({
+    const devices = (await this.history.listDevices()).map((d) => ({
       id: d.id,
       enabled: d.enabled,
       retiredAt: d.retired_at,
     }));
-    const sourcesOf = (w: DemandWindow): Sources =>
-      resolveSources(
-        scope,
-        nodes,
-        demandRetiredIds(retirement, new Date(w.fromMs), new Date(w.toMs)),
-      );
-    const range: DemandWindow = { fromMs: q.from.getTime(), toMs: q.to.getTime() };
-    const main = sourcesOf(range);
-    const asked = [range, ...(q.windows ?? [])].map((w, i) => ({
-      w,
-      src: i === 0 ? main : sourcesOf(w),
-    }));
+    const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, devices);
+    const from = q.from.getTime();
+    const to = q.to.getTime();
+
+    // The meters that are expected change at a retirement date: each part of the read between two dates has its own
+    // (a retired meter counts only before its date, OD-05 and answer 59).
+    const readFrom = from - demandLeadMs(setup);
+    const cuts = devices.flatMap((d) => {
+      const at = retirementCutAt(d, q.to)?.getTime();
+      return at !== undefined && at > readFrom ? [at] : [];
+    });
+    const edges = [readFrom, ...[...new Set(cuts)].sort((a, b) => a - b), to];
+    const retiring = new Set(devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id));
+    const parts = edges.slice(1).map((end, i) => {
+      const start = edges[i]!;
+      const retired = retiredIdsForWindow(devices, start, end);
+      return { start, end, src: sourcesOf(scope, nodes, retired, retiring) };
+    });
 
     const tags = await this.history.findTags(
-      [...new Set(asked.flatMap((a) => a.src.deviceIds))].map(
+      [...new Set(parts.flatMap((p) => p.src.utility))].map(
         (d) => [d, DEMAND_COUNTER_KEY] as const,
       ),
     );
     const counters = counterTags(tags);
-    const intervals = await this.intervalsByGroup(asked, counters, setup, now);
-    const calcOf = (a: (typeof asked)[number]): DemandCalc =>
-      summarizeDemand(
-        a.src.groups.map((g) => intervals.get(g.join(' '))!),
-        a.w.fromMs,
-        a.w.toMs,
-      );
+    const minutes: DemandMinute[] = [];
+    /** Parts in which nothing can ever be measured: their intervals are never waited for. */
+    const dead: { start: number; end: number }[] = [];
+    for (const { start, end, src } of parts) {
+      // no partial sum: a place without a Total, or a meter without a counter, leaves the part not measured
+      const usable =
+        src.utility.length > 0 &&
+        src.unmetered.length === 0 &&
+        src.utility.every((d) => counters.has(d));
+      if (!usable) {
+        dead.push({ start, end });
+        continue;
+      }
+      for (let s = start; s < end; s += CHUNK_MS) {
+        const rows = await this.history.demandMinutes(
+          src.utility.map((d) => counters.get(d)!.id),
+          src.utility.map((d) => counters.get(d)!.factor),
+          new Date(s),
+          new Date(Math.min(s + CHUNK_MS, end)),
+        );
+        for (const r of rows)
+          if (r.n_ok === src.utility.length)
+            minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: 1 });
+      }
+    }
+    const intervals = demandIntervals(minutes, 1, setup, from, to, now.getTime());
+    for (const i of intervals)
+      if (i.pending && dead.some((d) => i.startMs < d.end && i.endMs > d.start)) i.pending = false;
 
-    const calc = calcOf(asked[0]!);
-    const noCounter = main.deviceIds.filter((d) => !counters.has(d));
-    const series = main.groups.length === 1 ? intervals.get(main.groups[0]!.join(' '))! : null;
+    // what is reported is what the asked range itself uses, not the minutes read before it
+    const inRange = parts.filter((p) => p.end > from);
+    const sources = collectSources(inRange.map((p) => p.src));
+    const noCounter = sources.deviceIds.filter((d) => !counters.has(d));
+    const calc = summarizeDemand(intervals, setup.method, from, to);
     return {
       siteId,
       from: q.from.toISOString(),
       to: q.to.toISOString(),
       scope,
-      combine: main.combine,
       setup,
       label,
-      sources: { deviceIds: main.deviceIds, excluded: main.excluded, noCounter },
+      sources: {
+        deviceIds: sources.deviceIds,
+        excluded: sources.excluded,
+        unmetered: sources.unmetered,
+        noCounter,
+      },
       intervals: counts(calc),
       peak: peakDto(calc.peak),
       lastFinished: calc.lastFinished && {
@@ -208,23 +223,21 @@ export class DemandService {
       },
       ...(q.series
         ? {
-            series:
-              series &&
-              intervalsInWindow(series, range.fromMs, range.toMs).map((i) => ({
-                start: iso(i.startMs),
-                end: iso(i.endMs),
-                kw: i.kw,
-                pending: i.pending,
-              })),
+            series: intervalsInWindow(intervals, setup.method, from, to).map((i) => ({
+              start: iso(i.startMs),
+              end: iso(i.endMs),
+              kw: i.kw,
+              pending: i.pending,
+            })),
           }
         : {}),
       ...(q.windows
         ? {
-            buckets: asked.slice(1).map((a) => {
-              const c = calcOf(a);
+            buckets: q.windows.map((w) => {
+              const c = summarizeDemand(intervals, setup.method, w.fromMs, w.toMs);
               return {
-                from: iso(a.w.fromMs),
-                to: iso(a.w.toMs),
+                from: iso(w.fromMs),
+                to: iso(w.toMs),
                 intervals: counts(c),
                 peak: peakDto(c.peak),
               };
@@ -234,59 +247,8 @@ export class DemandService {
       text: demandText(label, calc.peak?.kw ?? null, calc.skipped),
       // A5: the shipped templates carry no register for the meter's own demand interval, method or clock
       meterCheck: { status: 'not_comparable', reason: DEMAND_CHECK_UNREADABLE_REASON },
-      warnings: warningsOf(scope, main, noCounter),
+      warnings: warningsOf(scope, sources, noCounter, counters),
     };
-  }
-
-  /** The intervals of every group of meters, each read once over all the windows that use it. */
-  private async intervalsByGroup(
-    asked: { w: DemandWindow; src: Sources }[],
-    counters: Map<string, { id: number; factor: number }>,
-    setup: DemandSetup,
-    now: Date,
-  ): Promise<Map<string, DemandInterval[]>> {
-    const spans = new Map<string, { group: string[]; fromMs: number; toMs: number }>();
-    for (const { w, src } of asked) {
-      for (const group of src.groups) {
-        const key = group.join(' ');
-        const s = spans.get(key);
-        if (!s) spans.set(key, { group, ...w });
-        else {
-          s.fromMs = Math.min(s.fromMs, w.fromMs);
-          s.toMs = Math.max(s.toMs, w.toMs);
-        }
-      }
-    }
-    const out = new Map<string, DemandInterval[]>();
-    for (const [key, { group, fromMs, toMs }] of spans) {
-      // one meter of the group without a counter: nothing can ever be measured, so nothing is read or waited for
-      const usable = group.length > 0 && group.every((d) => counters.has(d));
-      const minutes: DemandMinute[] = [];
-      for (let s = fromMs; usable && s < toMs; s += CHUNK_MS) {
-        const rows = await this.history.demandMinutes(
-          group.map((d) => counters.get(d)!.id),
-          group.map((d) => counters.get(d)!.factor),
-          new Date(s),
-          new Date(Math.min(s + CHUNK_MS, toMs)),
-        );
-        for (const r of rows)
-          if (r.n_ok === group.length)
-            minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: r.n_ok });
-      }
-      out.set(
-        key,
-        demandIntervals(
-          minutes,
-          group.length,
-          setup,
-          fromMs,
-          toMs,
-          now.getTime(),
-          usable ? DEMAND_SETTLE_MIN : 0,
-        ),
-      );
-    }
-    return out;
   }
 }
 
@@ -302,24 +264,60 @@ function checkScope(
     const node = nodes.find((n) => n.id === scope.nodeId);
     if (!node) throw new NotFoundException(`node "${scope.nodeId}" not found`);
     if (node.kind === 'site') return { kind: 'site' };
+    if (node.kind === 'meter' && node.deviceId) return { kind: 'meter', deviceId: node.deviceId };
   }
   return scope;
 }
 
-function resolveSources(
+/** The meters a scope expects while `retired` are out of service. */
+function sourcesOf(
   scope: DemandScope,
   nodes: readonly HierarchyNode[],
   retired: ReadonlySet<string>,
-): Sources {
-  if (scope.kind === 'site') {
-    const { utility, excluded } = utilityIncomerDeviceIds(nodes, retired);
-    return { deviceIds: utility, excluded, combine: SITE_DEMAND_COMBINE, groups: [utility] };
+  retiring: ReadonlySet<string>,
+): DemandSources {
+  if (scope.kind === 'meter') {
+    const utility = retired.has(scope.deviceId) ? [] : [scope.deviceId];
+    return { utility, excluded: [], unmetered: [], mixed: [] };
   }
-  const deviceIds =
-    scope.kind === 'meter' ? [scope.deviceId] : incomerDeviceIds(nodes, scope.nodeId, retired);
-  const combine = deviceIds.length > 1 ? AREA_DEMAND_COMBINE : 'coincident';
-  const groups = combine === 'coincident' ? [deviceIds] : deviceIds.map((d) => [d]);
-  return { deviceIds, excluded: [], combine, groups };
+  const startId = scope.kind === 'node' ? scope.nodeId : undefined;
+  return utilityIncomerDeviceIds(nodes, retired, retiring, startId);
+}
+
+interface UsedSources {
+  deviceIds: string[];
+  excluded: { deviceId: string; supplyType: string }[];
+  mixed: { deviceId: string; supplyType: string }[];
+  unmetered: { nodeId: string; name: string }[];
+  /** Places that lack a Total meter in only part of the range. */
+  partly: Set<string>;
+}
+
+function collectSources(parts: readonly DemandSources[]): UsedSources {
+  const unique = <T>(list: T[], key: (x: T) => string): T[] => [
+    ...new Map(list.map((x) => [key(x), x])).values(),
+  ];
+  const unmetered = unique(
+    parts.flatMap((p) => p.unmetered),
+    (u) => u.nodeId,
+  );
+  return {
+    deviceIds: [...new Set(parts.flatMap((p) => p.utility))].sort(),
+    excluded: unique(
+      parts.flatMap((p) => p.excluded),
+      (e) => e.deviceId,
+    ),
+    mixed: unique(
+      parts.flatMap((p) => p.mixed),
+      (m) => m.deviceId,
+    ),
+    unmetered,
+    partly: new Set(
+      unmetered
+        .filter((u) => !parts.every((p) => p.unmetered.some((x) => x.nodeId === u.nodeId)))
+        .map((u) => u.nodeId),
+    ),
+  };
 }
 
 /** The usable kWh counter of each meter. */
@@ -332,22 +330,40 @@ function counterTags(tags: readonly TagInfo[]): Map<string, { id: number; factor
   return out;
 }
 
-function warningsOf(scope: DemandScope, src: Sources, noCounter: string[]): string[] {
+function warningsOf(
+  scope: DemandScope,
+  src: UsedSources,
+  noCounter: string[],
+  counters: Map<string, { factor: number }>,
+): string[] {
   const what = scope.kind === 'site' ? 'Incomer' : 'Meter';
-  const out = src.excluded.map(
-    (e) => `Incomer "${e.deviceId}" is on a ${e.supplyType} supply: not counted for billing demand`,
-  );
-  if (src.deviceIds.length === 0)
+  const out: string[] = [];
+  for (const e of src.excluded)
+    out.push(
+      `Incomer "${e.deviceId}" is on a ${e.supplyType} supply: not counted for billing demand`,
+    );
+  for (const m of src.mixed)
+    out.push(
+      `Total meter "${m.deviceId}" sits above a ${m.supplyType} supply: the figure may include ${m.supplyType} energy`,
+    );
+  for (const u of src.unmetered)
+    out.push(
+      src.partly.has(u.nodeId)
+        ? `"${u.name}" has meters but no Total meter for part of the period: no demand figure for the time without a Total meter`
+        : `"${u.name}" has meters but no Total meter: no demand figure is given (feeders never equal the bill)`,
+    );
+  if (src.deviceIds.length === 0 && src.unmetered.length === 0)
     out.push(
       scope.kind === 'site'
         ? 'No utility incomer meter found in the hierarchy'
-        : 'No meter found at or below this node',
+        : 'No meter found for this demand figure',
     );
   for (const d of noCounter)
     out.push(
       `${what} "${d}" has no usable "${DEMAND_COUNTER_KEY}" kWh counter: its intervals are not measured`,
     );
-  if (src.combine === 'sum_of_meter_peaks')
-    out.push("Demand of several meters here is the sum of each meter's own peak (upper bound)");
+  for (const d of src.deviceIds)
+    if ((counters.get(d)?.factor ?? 0) >= 1000)
+      out.push(`${what} "${d}" counts in MWh: the steps are too coarse for a demand figure`);
   return out;
 }
