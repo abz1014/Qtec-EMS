@@ -178,10 +178,19 @@ export function AlarmDrawer({
             <>
               <dt>Meters</dt>
               <dd>
+                <p className="alarms-count">
+                  The title counts the meters still under their data-health limit; the list shows
+                  every meter of the line.
+                </p>
                 <ul aria-label="Data gap per meter">
                   {meters.map((m) => (
                     <li key={m.deviceId}>
-                      {m.name}: {m.minutes === null ? 'not back yet' : `${m.minutes} min`}
+                      {m.name}:{' '}
+                      {m.minutes !== null
+                        ? `${m.minutes} min`
+                        : a.state === 'active'
+                          ? 'not back yet'
+                          : 'not back when this record closed'}
                     </li>
                   ))}
                 </ul>

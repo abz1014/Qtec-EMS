@@ -229,6 +229,13 @@ export interface EventText {
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /**
+ * The collector's per-meter all-clear after its own start: it only ends a warning the last run left open, so no
+ * event list shows it.
+ */
+export const isHousekeeping = (e: { kind: string; detail?: Record<string, unknown> | null }) =>
+  e.kind === 'partial_read_restored' && e.detail?.['start'] === true;
+
+/**
  * Plain-language cause and action for an event. Only whitelisted facts are shown: raw detail
  * (file paths, setting names, internal ids) is never passed through to the screen.
  */

@@ -17,6 +17,7 @@ import {
   flattenPages,
   groupByDay,
   groupRuns,
+  isHousekeeping,
   kindMeta,
   kindOptions,
   periodCutoff,
@@ -188,10 +189,7 @@ export function EventsPage() {
   const loaded = useMemo(() => flattenPages(q.data?.pages), [q.data]);
   const cutoff = periodCutoff(period, now);
   const items = useMemo(() => {
-    // the collector's per-meter all-clear after its own start is housekeeping, not an event
-    const real = loaded.filter(
-      (e) => !(e.kind === 'partial_read_restored' && e.detail?.['start'] === true),
-    );
+    const real = loaded.filter((e) => !isHousekeeping(e));
     return cutoff === null ? real : real.filter((e) => new Date(e.time).getTime() >= cutoff);
   }, [loaded, cutoff]);
   // Once the oldest loaded event is outside the period there is nothing older to fetch for it.
