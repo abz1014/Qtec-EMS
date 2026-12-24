@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
+import { useOpenHeld, useReviewLog } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
   useAlarmRules,
@@ -344,8 +345,30 @@ function Tiles() {
         {tiles.map((t) => (
           <Tile key={t.id} t={t} />
         ))}
+        <HeldTile />
       </div>
     </section>
+  );
+}
+
+/** Only there once a reading has been held, so a site without one looks as before (C-1). */
+function HeldTile() {
+  const { siteId } = useActiveSite();
+  const open = useOpenHeld({ siteId }, !!siteId);
+  const log = useReviewLog(siteId || undefined, 1);
+  const waiting = open.data?.length ?? 0;
+  if (waiting === 0 && !log.data?.total) return null;
+  return (
+    <Tile
+      t={{
+        id: 'held',
+        title: 'Held energy readings',
+        value: waiting === 0 ? 'Nothing waiting' : `${waiting} waiting for review`,
+        description: 'Counter jumps that are not counted until someone decides.',
+        state: waiting === 0 ? 'ready' : 'not_set',
+        to: '/setup/held-energy',
+      }}
+    />
   );
 }
 

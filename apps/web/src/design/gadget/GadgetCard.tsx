@@ -37,6 +37,8 @@ export interface GadgetCardProps {
   /** "Edit" menu entry. Disabled with `editDisabledReason` when the dashboard is read-only. */
   onEdit?: () => void;
   editDisabledReason?: string;
+  /** A warning about the figures, above the body and in the maximize overlay (the held-energy note). */
+  notice?: (period: PeriodPreset | null) => ReactNode;
   /** Epoch ms used for the range text (tests, fidelity clock). Default Date.now(). */
   now?: number;
   /** Body for the card and again for the maximized overlay. */
@@ -66,6 +68,7 @@ export function GadgetCard(props: GadgetCardProps) {
     editDisabledReason,
     now,
     children,
+    notice,
   } = props;
   const navigate = useNavigate();
   const [own, setOwn] = useState<PeriodPreset | null>(props.defaultPeriod ?? periods[0] ?? null);
@@ -159,6 +162,7 @@ export function GadgetCard(props: GadgetCardProps) {
             />
           </div>
         </div>
+        {notice?.(period)}
         <div className="g-body">{children(period, { maximized: false })}</div>
         {maxed && (
           <MaximizeOverlay
@@ -174,6 +178,7 @@ export function GadgetCard(props: GadgetCardProps) {
             onClose={() => setMaxed(false)}
             openerRef={maxBtn}
           >
+            {notice?.(period)}
             {children(period, { maximized: true })}
           </MaximizeOverlay>
         )}

@@ -204,7 +204,7 @@ export function usersForCard<T extends Pick<UserDto, 'disabled' | 'lockedUntil'>
 export type TileState = 'ready' | 'not_set' | 'preview';
 
 export interface TileModel {
-  id: 'supply' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi';
+  id: 'supply' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi' | 'held';
   title: string;
   /** Route the tile opens; null for a preview tile. */
   to: string | null;

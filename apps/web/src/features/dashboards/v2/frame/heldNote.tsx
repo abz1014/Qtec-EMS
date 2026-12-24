@@ -1,0 +1,63 @@
+import {
+  resolvePeriod,
+  type GadgetDoc,
+  type GadgetType,
+  type PeriodCut,
+  type PeriodPreset,
+} from '@qtech-ems/contracts';
+import { HeldEnergyNote } from '@/shared/energyReview';
+import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { useActiveSite } from '@/shared/site';
+
+/**
+ * The gadgets that show energy from the counters, with the period their body uses when the document names none.
+ * Live power, volt and alarm gadgets do not read the counters, so a held jump does not change them.
+ */
+export const ENERGY_GADGET_PERIOD: Partial<Record<GadgetType, PeriodPreset>> = {
+  kpi: 'today',
+  ranking: 'last_7d',
+  ranking_by_day: 'last_7d',
+  heatmap: 'last_30d',
+  sankey: 'last_30d',
+  carbon: 'this_year',
+  period_compare: 'week_over_week',
+  cost_total: 'last_7d',
+  cost_breakdown: 'last_30d',
+  energy_balance: 'today',
+  balance_by_area: 'today',
+  energy_pf_combo: 'last_7d',
+};
+
+/** The note of one dashboard card: held jumps of its meters that touch its period (and the compared one). */
+export function GadgetHeldNote({
+  g,
+  period,
+  cut,
+  now,
+  sources,
+}: {
+  g: GadgetDoc;
+  period: PeriodPreset | null;
+  cut: PeriodCut | null | undefined;
+  now?: number;
+  sources: ResolvedGadgetSources;
+}) {
+  const { siteId } = useActiveSite();
+  const preset = period ?? g.period ?? ENERGY_GADGET_PERIOD[g.type]!;
+  const compares = g.type === 'period_compare';
+  const r = resolvePeriod(
+    preset,
+    now ?? Date.now(),
+    compares ? 'previous' : 'none',
+    cut ?? undefined,
+  );
+  return (
+    <HeldEnergyNote
+      siteId={siteId}
+      from={compares && r.previous ? r.previous.from : r.current.from}
+      to={r.current.to}
+      // an empty selection is the whole site: a held sub-meter is named too, as its area or cost row leaves it out
+      deviceIds={g.sources.length === 0 ? null : sources.deviceIds}
+    />
+  );
+}
