@@ -4389,4 +4389,68 @@ describe('an alarm that ends and starts again before its rows are written', () =
     expect(second).not.toBe(first);
     expect(f.instances['dropout']!.mock.calls.map((c) => c[0])).toEqual([first]);
   });
+
+  const twice = (f: Fixture, between: () => void = () => undefined) => {
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 50);
+    f.host.flushDeltas();
+    between();
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+  };
+  const pickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.map((c) => c[0] as { id: string; ruleId: string })
+      .filter((i) => i.ruleId === RULE_ID)
+      .map((i) => i.id);
+
+  it('links each occurrence to the incident, not the newer one twice', async () => {
+    const f = await make();
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    await f.host.flush();
+    const [first, second] = pickups(f);
+    expect(second).not.toBe(first);
+    expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([first, second]);
+  });
+
+  it('sends every queued write of an alarm that joined a stored row to that row, then forgets it', async () => {
+    const f = await make();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (held || i.ruleId !== RULE_ID) return { kind: 'opened', alarm: { id: i.id } };
+      held = true;
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    // its priority changed, then cleared and raised again while the first pick-up is still being written
+    f.setRules([
+      ruleRec(
+        { priority: 'medium', revision: 4 },
+        { priority: 'medium', levels: { hi: { setpoint: 100, priority: 'medium' } } },
+      ),
+    ]);
+    await f.host.requestRebuild();
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    release();
+    await f.host.flush();
+    const [asked, refreshed, second] = pickups(f);
+    expect(asked).not.toBe(stored);
+    expect(refreshed).toBe(stored);
+    expect(second).not.toBe(stored);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[0])).toEqual([stored]);
+    expect(f.instances['ack']!.mock.calls.map((c) => c[0])).toEqual([stored]);
+    expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([stored, second]);
+    expect((f.host as unknown as { storedAs: Map<string, string> }).storedAs.size).toBe(0);
+  });
 });

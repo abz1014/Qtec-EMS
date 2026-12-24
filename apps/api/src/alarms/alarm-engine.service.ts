@@ -2293,10 +2293,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             const res = await this.instances.pickup(input);
             if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
             if (carry) await this.instances.shelve(res.alarm.id, carry);
-            if (prev && prev !== res.alarm.id && !this.unstored.has(prev)) {
+            if (prev && this.rowOf(prev) !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
               await this.instances.ack(
-                prev,
+                this.rowOf(prev),
                 {
                   by: 'system',
                   actorId: null,
@@ -2517,7 +2517,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (!this.replaying) this.announceIncident(c, dto);
     if (persisted) return;
     const alarmKey = c.alarmKey;
-    const alarmId = () => (alarmKey ? this.meta.get(alarmKey)?.id : undefined);
+    // the occurrence that is meant now: a newer one may hold the key by the time the write runs
+    const asked = alarmKey ? this.meta.get(alarmKey)?.id : undefined;
+    const alarmId = () => (asked ? this.rowOf(asked) : undefined);
     if (c.op === 'open') {
       this.enqueue(`incident open ${inc.id}`, async () => {
         try {
@@ -2721,6 +2723,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.settled(job.creates);
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
+    // every write queued under an id that was asked for has run by now: what comes later carries the row's own id
+    if (this.queue.length === 0) this.storedAs.clear();
   }
 
   /** Intermediate writes dropped at the safety limit (never a pick-up). Counted and logged. */

@@ -148,6 +148,22 @@ describe('F-12b: the start and end of a meter in the record', () => {
     expect(visibleHealth(e)).toEqual(['m1']);
   });
 
+  it('keeps the start of an early loss after the status log no longer holds it', () => {
+    const e = mk();
+    for (const m of ids) e.deviceStatus(m, true, B - 50 * MIN);
+    e.deviceStatus('m1', false, B - 40 * MIN);
+    e.events([down(B)], B);
+    e.events([up(B + 12 * MIN)], B + 12 * MIN);
+    e.deviceStatus('m1', true, B + 12 * MIN);
+    let t = B + 14 * MIN;
+    for (let i = 0; i < 150; i++) {
+      e.deviceStatus('m1', false, (t += 5 * S));
+      e.deviceStatus('m1', true, (t += 5 * S));
+    }
+    e.dataHealth(health(ids, 40), t + MIN);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 52 });
+  });
+
   it('a released meter is not counted in the record', () => {
     const e = outage();
     for (const m of ids) e.deviceStatus(m, true, B + 12 * MIN);
