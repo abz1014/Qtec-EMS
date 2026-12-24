@@ -42,8 +42,6 @@ describe('utility connections e2e (PostgreSQL)', () => {
     await db.query(
       `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('grid-old', '2026-11-01T00:00:00Z')`,
     );
-    // the column of migration 0025 (F-2, not merged yet); a no-op once it is there
-    await db.query('ALTER TABLE app.hierarchy_node ADD COLUMN IF NOT EXISTS supply_type text');
     const node = (
       site: string,
       id: string,
@@ -210,6 +208,29 @@ describe('utility connections e2e (PostgreSQL)', () => {
     ).toBe(409);
     expect((await call('engineer', 'DELETE', `${date}/2026-01-01`)).status).toBe(404);
     expect((await call('engineer', 'DELETE', `${date}/nonsense`)).status).toBe(400);
+  });
+
+  it('warns about a long bill and says that a new billing day moves past bills', async () => {
+    let c = await main();
+    const date = `${URL}/connections/${c.id}/bill-dates`;
+    // no date typed between 5 January and 5 March: one long bill
+    for (const d of ['2027-01-05', '2027-03-05']) {
+      await call('engineer', 'POST', date, { date: d });
+    }
+    expect((await state()).warnings.join(' ')).toContain(
+      'the bill from 2027-01-05 to 2027-03-04 is 59 days long',
+    );
+    for (const d of ['2027-01-05', '2027-03-05']) await call('engineer', 'DELETE', `${date}/${d}`);
+    expect((await state()).warnings).toEqual([]);
+
+    c = await main();
+    const save = (billingDay: number | null, revision: number) =>
+      call('admin', 'PUT', `${URL}/connections/${c.id}`, { revision, name: c.name, billingDay });
+    const moved = await save(7, c.revision);
+    expect((moved.body as UtilityBillingResponse).warnings.join(' ')).toContain('past ones too');
+    const same = await save(7, (await main()).revision);
+    expect((same.body as UtilityBillingResponse).warnings).toEqual([]);
+    await save(null, (await main()).revision);
   });
 
   it('adds sanctioned loads from a date, one per date, and corrects them with the revision', async () => {

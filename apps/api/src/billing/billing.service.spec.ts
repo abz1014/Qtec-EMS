@@ -39,14 +39,15 @@ describe('the meters of the running bill', () => {
     parentId,
     kind,
     deviceId,
-    isTotal: id === 'm-old',
+    name: id,
+    isTotal: id === 'm-old' || id === 'm-new',
   });
   const nodes = [
     node('site', null, 'site'),
     node('sup', 'site', 'supply'),
     node('m-old', 'sup', 'meter', 'old'),
+    node('m-new', 'sup', 'meter', 'new'),
     node('m-1', 'sup', 'meter', 'fd1'),
-    node('m-2', 'sup', 'meter', 'fd2'),
   ];
   const device = (id: string, retiredAt: string | null) => ({
     id,
@@ -68,7 +69,6 @@ describe('the meters of the running bill', () => {
           sanctionedLoads: [],
         },
       ],
-      supplyTypes: async () => new Map(),
     } as unknown as BillingRepository,
     {
       listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
@@ -77,18 +77,18 @@ describe('the meters of the running bill', () => {
     {
       listDevices: async () => [
         device('old', '2026-11-01T00:00:00Z'),
+        device('new', null),
         device('fd1', null),
-        device('fd2', null),
       ],
     } as unknown as HistoryRepository,
   );
 
   it.each([
-    ['after the main meter was retired', '2026-12-24T07:00:00Z', ['fd1', 'fd2']],
+    ['after the main meter was retired', '2026-12-24T07:00:00Z', ['new']],
     ['while it was in service', '2026-10-15T07:00:00Z', ['old']],
   ])('%s', async (_name, at, expected) => {
     const s = await service.get('s1', Date.parse(at));
     expect(s.connections[0]!.incomerDeviceIds).toEqual(expected);
-    expect(s.incomers.map((i) => i.deviceId)).toEqual(['fd1', 'fd2', 'old']);
+    expect(s.incomers.map((i) => i.deviceId)).toEqual(['new', 'old']);
   });
 });

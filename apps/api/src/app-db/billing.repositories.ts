@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import type { DemandCombination, IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
+import type { DemandCombination, SanctionedLoad } from '@qtech-ems/contracts';
 
 /** One stored utility connection with everything that hangs on it (migration 0031, PostgreSQL only). */
 export interface ConnectionRow {
@@ -39,8 +39,6 @@ export interface BillingTx {
 export abstract class BillingRepository {
   /** The site's connections, by name. */
   abstract list(siteId: string): Promise<ConnectionRow[]>;
-  /** Supply node id -> supply type, for the supplies that have one. */
-  abstract supplyTypes(siteId: string): Promise<Map<string, IncomerSupplyType>>;
   abstract change<T>(siteId: string, fn: (tx: BillingTx) => Promise<T>): Promise<T>;
 }
 
@@ -52,9 +50,6 @@ export class UnsupportedBillingRepository extends BillingRepository {
     );
   }
   async list(): Promise<ConnectionRow[]> {
-    return this.no();
-  }
-  async supplyTypes(): Promise<Map<string, IncomerSupplyType>> {
     return this.no();
   }
   async change<T>(): Promise<T> {

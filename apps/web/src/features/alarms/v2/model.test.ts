@@ -374,3 +374,32 @@ describe('shelve helpers (B2.6b)', () => {
     );
   });
 });
+
+describe('F-12b: built-in check alarms', () => {
+  it('the message is the rule text, with no high or low', () => {
+    expect(
+      alarmMessage(
+        alarm({
+          id: 'g1',
+          kind: 'system',
+          ruleType: 'system',
+          ruleName: 'Line or gateway down',
+          detail: { ruleName: 'Line or gateway down' },
+          direction: 'high',
+        }),
+      ),
+    ).toBe('Line or gateway down');
+  });
+
+  it('the data-gap record is in no count', () => {
+    const gap = {
+      priority: 'low',
+      state: 'active',
+      acknowledgedAt: null,
+      detail: { notCounted: true },
+    };
+    expect(isCountedAd3(gap)).toBe(false);
+    expect(countAlarmsAd3([gap])).toMatchObject({ low: 0, unacked: 0 });
+    expect(countAlarmsAd3([{ ...gap, detail: {} }])).toMatchObject({ low: 1, unacked: 1 });
+  });
+});

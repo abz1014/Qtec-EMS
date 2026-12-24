@@ -3,6 +3,12 @@
  * Contract MDI is the maximum demand the site agreed with its utility; the Plant Summary uses it as a limit.
  */
 import { z } from "zod";
+import {
+  DEMAND_INTERVALS,
+  DEMAND_METHODS,
+  type DemandIntervalMin,
+  type DemandMethod,
+} from "./demand";
 
 export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
 export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
@@ -12,6 +18,10 @@ export interface SiteSettings {
   siteId: string;
   contractMdiKw: number | null;
   emissionFactorKgPerKwh: number | null;
+  /** Demand interval in minutes (F-2, A1); 30 when never set. */
+  demandIntervalMin: DemandIntervalMin;
+  /** fixed blocks aligned to the clock, or sliding; fixed when never set. */
+  demandMethod: DemandMethod;
 }
 
 /** Reads a positive finite number out of a stored `{v: n}` value; anything else is "not set". */
@@ -34,6 +44,10 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
   .object({
     contractMdiKw: nullablePositive(MDI_MAX_KW).optional(),
     emissionFactorKgPerKwh: nullablePositive(EMISSION_FACTOR_MAX).optional(),
+    demandIntervalMin: z
+      .union([z.literal(DEMAND_INTERVALS[0]), z.literal(DEMAND_INTERVALS[1])])
+      .optional(),
+    demandMethod: z.enum(DEMAND_METHODS).optional(),
   })
   .strict();
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;

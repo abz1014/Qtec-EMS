@@ -1,4 +1,4 @@
-import type { DemandCombination, IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
+import type { DemandCombination, SanctionedLoad } from '@qtech-ems/contracts';
 import { AppDbService, type AppTx } from './app-db.service';
 import { BillingRepository, type BillingTx, type ConnectionRow } from './billing.repositories';
 
@@ -127,16 +127,6 @@ export class PgBillingRepository extends BillingRepository {
 
   async list(siteId: string): Promise<ConnectionRow[]> {
     return (await this.db.query<Row>(LIST, [siteId])).map(toRow);
-  }
-
-  async supplyTypes(siteId: string): Promise<Map<string, IncomerSupplyType>> {
-    // read through to_jsonb: the column supply_type comes with migration 0025 (F-2); without it, all is utility
-    const rows = await this.db.query<{ id: string; supply_type: IncomerSupplyType }>(
-      `SELECT n.id, to_jsonb(n) ->> 'supply_type' AS supply_type FROM hierarchy_node n
-        WHERE n.site_id = $1 AND n.kind = 'supply' AND to_jsonb(n) ->> 'supply_type' IS NOT NULL`,
-      [siteId],
-    );
-    return new Map(rows.map((r) => [r.id, r.supply_type]));
   }
 
   change<T>(siteId: string, fn: (tx: BillingTx) => Promise<T>): Promise<T> {

@@ -12,6 +12,10 @@ paths:
         assignable, retirement date, connection), `unassignedDeviceIds` and `warnings`. `incomers` is every meter that
         may be assigned, over all of history: never add their readings up. With one connection every utility incomer
         feeds it; with two or more only the assigned ones, and the others are listed as unassigned. Bills are computed with `billingPeriods.ts`; no cost or demand here.
+        The utility incomers are the Total meters under a utility supply (the demand rule of F-2). `warnings` also
+        names a place with meters but no Total meter, and a bill longer than 40 days. `currentBill.label` is set only
+        while no date is typed and the billing day is empty or 1; otherwise read `currentBill.status`. A change of
+        `billingDay` also moves past bills that have no typed date, and the answer of that PUT says so in `warnings`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
       responses:

@@ -36,7 +36,8 @@ CREATE INDEX utility_incomer_connection_idx ON app.utility_incomer (connection_i
 CREATE TABLE app.sanctioned_load (
   id            uuid             PRIMARY KEY,
   connection_id uuid             NOT NULL REFERENCES app.utility_connection(id) ON DELETE CASCADE,
-  start_date    date,
+  start_date    date             CONSTRAINT sanctioned_load_start_chk
+                                 CHECK (start_date BETWEEN '2000-01-01' AND '2100-12-31'),
   kw            double precision NOT NULL CONSTRAINT sanctioned_load_kw_chk CHECK (kw > 0 AND kw < 'Infinity'),
   created_at    timestamptz      NOT NULL DEFAULT now(),
   created_by    text,
@@ -49,7 +50,8 @@ CREATE UNIQUE INDEX sanctioned_load_first_uq ON app.sanctioned_load (connection_
 
 CREATE TABLE app.billing_period (
   connection_id uuid        NOT NULL REFERENCES app.utility_connection(id) ON DELETE CASCADE,
-  reading_date  date        NOT NULL,
+  reading_date  date        NOT NULL CONSTRAINT billing_period_date_chk
+                            CHECK (reading_date BETWEEN '2000-01-01' AND '2100-12-31'),
   created_at    timestamptz NOT NULL DEFAULT now(),
   created_by    text,
   PRIMARY KEY (connection_id, reading_date)

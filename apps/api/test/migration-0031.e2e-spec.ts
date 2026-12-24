@@ -114,6 +114,13 @@ describe('migration 0031 on a filled database', () => {
       );
     await expect(load(null, 900)).rejects.toThrow();
     await expect(load('2027-01-01', 0)).rejects.toThrow();
+    await expect(load('1999-12-31', 900)).rejects.toThrow();
+    await expect(
+      c.query(
+        `INSERT INTO app.billing_period (connection_id, reading_date) VALUES ($1, '2101-01-01')`,
+        [ids[0]!.id],
+      ),
+    ).rejects.toThrow();
     await load('2027-01-01', 1200);
     await expect(load('2027-01-01', 1300)).rejects.toThrow();
     const assign = (connection: string) =>

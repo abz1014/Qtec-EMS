@@ -13,8 +13,10 @@
  */
 import { z } from "zod";
 import type { BillingPeriod, BillingSettings } from "./billingPeriods";
-import { incomerDeviceIds } from "./nodeEnergy";
+import { utilityIncomerDeviceIds } from "./demand";
+import type { HierarchyNode, SupplyType } from "./hierarchy";
 import { calendarDateProblem } from "./productionCalendar";
+import { retiredIdsForWindow } from "./retirement";
 import { MDI_MAX_KW } from "./settings";
 
 export const CONNECTION_NAME_MAX = 80;
@@ -27,8 +29,8 @@ export const DEFAULT_CONNECTION_NAME = "Utility connection";
 export const DEMAND_COMBINATIONS = ["coincident", "separatePeaks"] as const;
 export type DemandCombination = (typeof DEMAND_COMBINATIONS)[number];
 
-export const INCOMER_SUPPLY_TYPES = ["utility", "generator", "solar"] as const;
-export type IncomerSupplyType = (typeof INCOMER_SUPPLY_TYPES)[number];
+/** Owner answer 6 (provisional): warn when a bill is longer than about this many days. */
+export const LONG_BILL_DAYS = 40;
 
 /** One sanctioned load value. `startDate` null = from the beginning. It holds until the next one starts. */
 export interface SanctionedLoad {
@@ -66,7 +68,7 @@ export interface UtilityConnection {
 export interface BillingIncomer {
   deviceId: string;
   /** From the supply it sits under; a meter under no supply is utility. */
-  supplyType: IncomerSupplyType;
+  supplyType: SupplyType;
   /** False for generator and solar incomers, and for meters that are no longer incomers. */
   assignable: boolean;
   /** Set for a retired meter with a retirement date (it still counts for time before it). */
@@ -119,83 +121,105 @@ export function unassignedIncomerDeviceIds(
   return utilityIncomers.filter((d) => !assigned.has(d));
 }
 
-interface IncomerNode {
+type Nodes = Parameters<typeof utilityIncomerDeviceIds>[0];
+
+/** What the incomer rules need of a meter. */
+export interface IncomerDevice {
   id: string;
-  parentId: string | null;
-  kind: Parameters<typeof incomerDeviceIds>[0][number]["kind"];
-  deviceId?: string | null;
-  isTotal?: boolean;
+  enabled: boolean;
+  retiredAt: string | null;
 }
 
 /**
- * The utility incomers that count in one window. `gone` = the meters that count for no part of it
- * (`retiredIdsForWindow`). The same rule as F-2's `utilityIncomerDeviceIds` (#325), which replaces this.
+ * The incomers that count in [from, to), by the demand rule of F-2 (`utilityIncomerDeviceIds`: Total meters under a
+ * utility supply), cut at each retirement date inside the window as the demand figure is. A meter changed part-way
+ * through is therefore listed with the one that took over: each counts for its own part only, so B5 cuts there too.
+ * `unmetered` are the places with meters but no Total meter; they are in no bill.
  */
-export function utilityIncomersInWindow(
-  nodes: Parameters<typeof incomerDeviceIds>[0],
-  supplyTypes: ReadonlyMap<string, IncomerSupplyType>,
-  gone: ReadonlySet<string>,
-): string[] {
-  const root = (nodes as readonly IncomerNode[]).find((n) => n.kind === "site");
-  if (!root) return [];
-  const other = new Set(
-    [...supplyTypes]
-      .filter(([, type]) => type !== "utility")
-      .flatMap(([nodeId]) => incomerDeviceIds(nodes, nodeId, gone)),
+export function incomersInWindow(
+  nodes: Nodes,
+  devices: readonly IncomerDevice[],
+  from: number,
+  to: number,
+): { utility: string[]; unmetered: string[] } {
+  const retiring = new Set(
+    devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id),
   );
-  return incomerDeviceIds(nodes, root.id, gone).filter((d) => !other.has(d));
+  const cuts = devices
+    .filter((d) => retiring.has(d.id))
+    .map((d) => Date.parse(d.retiredAt!))
+    .filter((t) => t > from && t < to);
+  const edges = [from, ...[...new Set(cuts)].sort((a, b) => a - b), to];
+  const utility = new Set<string>();
+  const unmetered = new Set<string>();
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const gone = retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!);
+    const src = utilityIncomerDeviceIds(nodes, gone, retiring);
+    for (const d of src.utility) utility.add(d);
+    for (const u of src.unmetered) unmetered.add(u.name);
+  }
+  return { utility: [...utility].sort(), unmetered: [...unmetered].sort() };
 }
 
 /**
- * The site's incomers with their supply type: the live ones, plus retired ones with a retirement date (they count
- * for bills before that date). A meter retired with no date is never counted, so it is not listed.
+ * Every meter that may be assigned to a bill, over all of history: the incomers of every time between retirement
+ * dates, and each retired Total meter with a date (of two Totals side by side the demand rule reads only one). A meter
+ * retired with no date is never counted, so it is not listed. Never add these up.
  */
 export function siteIncomers(
-  nodes: Parameters<typeof incomerDeviceIds>[0],
-  /** Supply node id -> its type; a supply without one is utility. */
-  supplyTypes: ReadonlyMap<string, IncomerSupplyType>,
-  retired: readonly { deviceId: string; retiredAt: string | null }[],
+  nodes: Nodes,
+  devices: readonly IncomerDevice[],
 ): {
   deviceId: string;
-  supplyType: IncomerSupplyType;
+  supplyType: SupplyType;
   retiredAt: string | null;
 }[] {
-  const root = (nodes as readonly IncomerNode[]).find((n) => n.kind === "site");
-  if (!root) return [];
-  // once as if every retired meter were gone, once as if the dated ones were still there
-  const views = [
-    new Set(retired.map((r) => r.deviceId)),
-    new Set(retired.filter((r) => r.retiredAt === null).map((r) => r.deviceId)),
+  const retiring = new Set(
+    devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id),
+  );
+  const dates = devices
+    .filter((d) => retiring.has(d.id))
+    .map((d) => Date.parse(d.retiredAt!));
+  const edges = [
+    0,
+    ...[...new Set(dates)].sort((a, b) => a - b),
+    Number.MAX_SAFE_INTEGER,
   ];
-  // of two Totals side by side only the first counts, so a replaced main meter is also looked at without the other
-  const meters = nodes as readonly IncomerNode[];
-  const alone = retired
-    .filter((r) => r.retiredAt !== null)
-    .flatMap(({ deviceId }) => {
-      const own = meters.find((n) => n.deviceId === deviceId && n.isTotal);
-      if (!own) return [];
-      const gone = new Set(retired.map((r) => r.deviceId));
-      for (const n of meters)
-        if (n.parentId === own.parentId && n.isTotal && n.deviceId)
-          gone.add(n.deviceId);
-      gone.delete(deviceId);
-      return [{ deviceId, gone }];
-    });
-  const under = (nodeId: string) => [
-    ...views.flatMap((gone) => incomerDeviceIds(nodes, nodeId, gone)),
-    ...alone.flatMap((a) =>
-      incomerDeviceIds(nodes, nodeId, a.gone).filter((d) => d === a.deviceId),
-    ),
-  ];
-  const typeOf = new Map<string, IncomerSupplyType>();
-  for (const [nodeId, type] of supplyTypes) {
-    if (type !== "utility") for (const d of under(nodeId)) typeOf.set(d, type);
+  const found = new Map<string, SupplyType>();
+  const take = (gone: ReadonlySet<string>, only?: string) => {
+    const src = utilityIncomerDeviceIds(nodes, gone, retiring);
+    for (const e of src.excluded)
+      if (!only || e.deviceId === only)
+        found.set(e.deviceId, e.supplyType as SupplyType);
+    for (const d of src.utility)
+      if ((!only || d === only) && !found.has(d)) found.set(d, "utility");
+  };
+  for (let i = 0; i + 1 < edges.length; i++)
+    take(retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!));
+
+  const undated = devices
+    .filter((d) => !d.enabled && !d.retiredAt)
+    .map((d) => d.id);
+  const list = nodes as readonly Pick<
+    HierarchyNode,
+    "parentId" | "deviceId" | "isTotal"
+  >[];
+  for (const id of retiring) {
+    const own = list.find((n) => n.deviceId === id && n.isTotal);
+    if (!own) continue;
+    const gone = new Set(undated);
+    for (const n of list)
+      if (n.parentId === own.parentId && n.isTotal && n.deviceId)
+        gone.add(n.deviceId);
+    gone.delete(id);
+    take(gone, id);
   }
-  const dates = new Map(retired.map((r) => [r.deviceId, r.retiredAt]));
-  return [...new Set(under(root.id))].sort().map((deviceId) => ({
+
+  const retiredAt = new Map(devices.map((d) => [d.id, d.retiredAt]));
+  return [...found.keys()].sort().map((deviceId) => ({
     deviceId,
-    supplyType: typeOf.get(deviceId) ?? "utility",
-    retiredAt: dates.get(deviceId) ?? null,
+    supplyType: found.get(deviceId)!,
+    retiredAt: retiring.has(deviceId) ? retiredAt.get(deviceId)! : null,
   }));
 }
 

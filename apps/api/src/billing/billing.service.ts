@@ -10,8 +10,11 @@ import {
   billingPeriodAt,
   billingSettingsOf,
   calendarDateProblem,
-  retiredIdsForWindow,
-  utilityIncomersInWindow,
+  incomersInWindow,
+  LONG_BILL_DAYS,
+  addLabelDays,
+  billingPeriodForDate,
+  type BillingPeriod,
   ConnectionCreateSchema,
   ConnectionIncomersSchema,
   connectionIncomerDeviceIds,
@@ -121,30 +124,49 @@ export class BillingService {
   }
 
   private async incomersOf(siteId: string) {
-    const [tree, supplies, devices] = await Promise.all([
+    const [tree, devices] = await Promise.all([
       this.hierarchy.getCurrent(siteId),
-      this.repo.supplyTypes(siteId),
       this.history.listDevices(),
     ]);
-    const windows = devices.map((d) => ({
+    const meters = devices.map((d) => ({
       id: d.id,
       enabled: d.enabled,
       retiredAt: d.retired_at ? new Date(d.retired_at).toISOString() : null,
     }));
-    const retired = windows
-      .filter((d) => !d.enabled)
-      .map((d) => ({ deviceId: d.id, retiredAt: d.retiredAt }));
     const names = new Map(devices.map((d) => [d.id, d.name]));
     return {
       /** Every meter that may be assigned: all of history, never to be summed. */
-      found: siteIncomers(tree.nodes, supplies, retired),
-      /** The utility incomers that count in [from, to). */
-      counted: (from: number, to: number) =>
-        utilityIncomersInWindow(tree.nodes, supplies, retiredIdsForWindow(windows, from, to)),
-      retired: new Map(retired.map((r) => [r.deviceId, r.retiredAt])),
+      found: siteIncomers(tree.nodes, meters),
+      /** The incomers that count in [from, to), and the places with no Total meter. */
+      counted: (from: number, to: number) => incomersInWindow(tree.nodes, meters, from, to),
+      retired: new Map(meters.filter((d) => !d.enabled).map((d) => [d.id, d.retiredAt])),
       /** The meter's name for a message. */
       name: (id: string) => names.get(id) ?? id,
     };
+  }
+
+  /**
+   * The running bill and the bills next to a typed date that are longer than `LONG_BILL_DAYS` (answer 6): most
+   * likely a bill date was forgotten. A warning only; nothing is filled in.
+   */
+  private longBills(c: ConnectionRow, timeZone: string, running: BillingPeriod): string[] {
+    const settings = billingSettingsOf(c);
+    const bills = [
+      running,
+      ...c.billDates
+        .flatMap((d) => [addLabelDays(d, -1), d])
+        // the day before the first allowed year is not a date a bill can be asked for
+        .filter((d) => calendarDateProblem(d) === null)
+        .map((d) => billingPeriodForDate(settings, timeZone, d)),
+    ];
+    return [...new Map(bills.map((b) => [b.startDate, b])).values()]
+      .filter((b) => b.days > LONG_BILL_DAYS)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate))
+      .map(
+        (b) =>
+          `"${c.name}": the bill from ${b.startDate} to ${b.lastDate} is ${b.days} days long. ` +
+          'Check whether a bill date is missing.',
+      );
   }
 
   async get(siteId: string, at: number = Date.now()): Promise<UtilityBillingResponse> {
@@ -154,11 +176,15 @@ export class BillingService {
     const shape = rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds }));
     const today = siteDate(at, timeZone);
     const running = new Set<string>();
+    const unmetered = new Set<string>();
+    const warnings: string[] = [];
 
     const connections: UtilityConnection[] = rows.map((c) => {
       const currentBill = billingPeriodAt(billingSettingsOf(c), timeZone, at);
-      const utility = counted(currentBill.start, currentBill.end);
-      for (const d of utility) running.add(d);
+      const inBill = counted(currentBill.start, currentBill.end);
+      for (const d of inBill.utility) running.add(d);
+      for (const n of inBill.unmetered) unmetered.add(n);
+      warnings.push(...this.longBills(c, timeZone, currentBill));
       return {
         id: c.id,
         name: c.name,
@@ -166,17 +192,19 @@ export class BillingService {
         demandCombination: c.demandCombination,
         revision: c.revision,
         assignedDeviceIds: c.deviceIds,
-        incomerDeviceIds: connectionIncomerDeviceIds(utility, shape, c.id),
+        incomerDeviceIds: connectionIncomerDeviceIds(inBill.utility, shape, c.id),
         billDates: c.billDates,
         sanctionedLoads: c.sanctionedLoads,
         sanctionedLoadKw: sanctionedLoadOn(c.sanctionedLoads, today)?.kw ?? null,
         currentBill,
       };
     });
+    for (const n of [...unmetered].sort()) {
+      warnings.push(`"${n}" has meters but no Total meter, so no bill includes them.`);
+    }
 
     const assignedTo = new Map(rows.flatMap((c) => c.deviceIds.map((d) => [d, c.id])));
     const only = rows.length === 1 ? rows[0]!.id : null;
-    const warnings: string[] = [];
     const incomers: BillingIncomer[] = found.map((i) => ({
       ...i,
       assignable: i.supplyType === 'utility',
@@ -272,11 +300,17 @@ export class BillingService {
 
   updateConnection(siteId: string, id: string, body: unknown, by: string | null): Promise<Change> {
     const input = parse(ConnectionUpdateSchema, body);
-    return this.change(siteId, async (tx) => {
+    let moved: string | null = null;
+    const done = this.change(siteId, async (tx) => {
       const rows = await tx.list();
       const c = this.connection(rows, id);
       this.current(c, input.revision);
       this.freeName(rows, input.name, id);
+      if (c.billingDay !== input.billingDay) {
+        moved =
+          `The billing day of "${input.name}" changed. Bills without typed dates, past ones too, ` +
+          'now start on the new day.';
+      }
       const after = {
         name: input.name,
         billingDay: input.billingDay,
@@ -289,6 +323,10 @@ export class BillingService {
         targetId: id,
         detail: { before: { name, billingDay, demandCombination }, after },
       };
+    });
+    return done.then((change) => {
+      if (moved) change.result.warnings.push(moved);
+      return change;
     });
   }
 
