@@ -74,7 +74,7 @@ On the site PC:
    The build PC needs a stand-alone `node.exe` of the major version in `.nvmrc` (the one on PATH, or `-NodeExe <path>`): it is copied into the release and its exact version is written to `VERSION.json` (`bundledNode`). The release version is taken from the git tag (`git describe --tags`), so **tag the release first**; the same text is written into the API's `package.json`, so `/api/v1/health` shows it.
 
    Copy that folder to the site PC (USB or share). It contains `VERSION.json` and `SHA256SUMS`; the installer refuses a folder that is incomplete or changed.
-6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
+6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). A database on another PC also needs a secure connection: see `collector-db-tls.md`. See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
 
 ## Install
 

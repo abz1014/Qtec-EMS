@@ -128,11 +128,11 @@ func scrub(err error, password string) error {
 
 func init() {
 	storage.Register(config.EnginePostgres, func(ctx context.Context, db config.Database, password string) (storage.Backend, error) {
-		s, err := New(ctx, db, password)
+		g, err := newGuard(ctx, db, password)
 		if err != nil {
 			return nil, err
 		}
-		return s, nil
+		return g, nil
 	})
 }
 

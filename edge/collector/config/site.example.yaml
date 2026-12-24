@@ -20,9 +20,12 @@ database:
   # ...or from a file readable only by the service account (takes precedence):
   # password_file: C:/ProgramData/QtecEMS/db.pass
   sslmode: prefer          # disable|allow|prefer|require|verify-ca|verify-full
-  # Private CA: with verify-ca or verify-full, the PEM file of the CA that signed
-  # the database server certificate (see docs/ops/collector-db-tls.md). Optional.
-  # sslrootcert: C:/ProgramData/QtecEMS/db-ca.pem
+  # A database on ANOTHER PC needs sslmode: verify-full (encrypted, certificate
+  # and server name checked); host must be a name in the server certificate.
+  # With anything else the collector reads meters and buffers, but never connects.
+  # sslrootcert is the PEM file of the CA that signed the server certificate, in
+  # the certificates folder (see docs/ops/collector-db-tls.md). Use a full path.
+  # sslrootcert: C:/ProgramData/QtecEMS/certs/db-ca.pem
   batch_size: 500
   flush_interval: 2s
   retry_interval: 10s

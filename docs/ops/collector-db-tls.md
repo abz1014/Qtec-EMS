@@ -11,7 +11,7 @@ The collector (`edge/collector`) connects to PostgreSQL with pgx, using the
   trust the operating system's certificate store, so a server certificate
   signed by a private (company or site) CA was always refused.
 
-## What changed
+## The `sslrootcert` key
 
 - New optional key `database.sslrootcert`: the path to a PEM file holding the
   CA certificate. It works the same on Windows and Linux.
@@ -20,53 +20,83 @@ The collector (`edge/collector`) connects to PostgreSQL with pgx, using the
   ignored).
 - With `verify-full` the server name in `database.host` must match the server
   certificate. With `verify-ca` only the CA signature is checked.
-- Nothing else changed. Without `sslrootcert`, and with the default
-  `sslmode: prefer`, the connection is built exactly as before.
+- A database on this PC with the default `sslmode: prefer` connects exactly as
+  before.
+
+## When a secure connection is required
+
+| Where the database is | What `sslmode` may be |
+|---|---|
+| This PC (`localhost`, `127.x.x.x`, `::1`) | any, as before |
+| Another PC | `verify-full` only: encrypted, certificate and server name checked |
+
+A PC name or LAN address counts as another PC, even when it is this PC. Use
+`host: localhost` for a database on the same PC.
+
+With any other mode on a remote database the collector still starts, reads
+meters and keeps the readings in its local buffer, but it never connects.
+`collector validate` fails and names the fix, so run the new `validate` on the
+site's `site.yaml` **before** upgrading a remote site.
 
 ## Setup
 
-1. Put the CA certificate (public part only, PEM) on the collector machine,
-   readable by the service account. Never copy the CA private key there.
+1. Put the CA certificate (public part only, PEM) in
+   `C:\ProgramData\QtecEMS\certs`. Never copy the CA private key there. Only the
+   service account (SYSTEM) and Administrators can open the folder.
+   `collector install` creates it; an upgraded site gets it when the service
+   starts.
 2. In `site.yaml`:
 
 ```yaml
 database:
   host: db.example.internal     # must be a name in the server certificate
   sslmode: verify-full
-  sslrootcert: C:/ProgramData/QtecEMS/db-ca.pem
+  sslrootcert: C:/ProgramData/QtecEMS/certs/db-ca.pem
 ```
 
-3. Start the collector. The password is still read from `password_env` /
+3. In an Administrator PowerShell run `collector validate -config site.yaml`.
+4. Start the collector. The password is still read from `password_env` /
    `password_file`; it is never written to the log or into any error text.
+
+## What `validate` checks
+
+| Finding | Result |
+|---|---|
+| Remote database without `verify-full` | fails |
+| CA file missing, unreadable, not a certificate, expired or not yet valid | fails |
+| CA certificate ends within 30 days | warning |
+| `site.yaml` differs from the install (database in `api.env`, install folders) | warning |
+
+`validate` does not connect, so it cannot tell whether the CA is the right one
+or the server name matches.
 
 ## Things to know
 
 - A relative `sslrootcert` path is resolved against the folder of `site.yaml`,
-  like `password_file` (a Windows service starts in System32, so prefer a
-  full path anyway).
+  like `password_file`. Use a full path.
 - If `host` is an IP address, the server certificate must list that IP in its
   SANs. Otherwise verify-full fails with `doesn't contain any IP SANs`.
-- The CA file is read only at startup. Restart the collector after replacing it.
-- A missing or unreadable file stops startup. A wrong CA or a host name
-  mismatch does NOT stop the collector: it keeps running and buffers locally.
-  At info level the x509 error appears once, in the startup WARN line. If data
-  stops reaching the database, check that WARN and the health endpoint
-  (database up/down).
-- `collector validate` does not open the CA file, so it cannot tell you the
-  path is wrong. Only a real start does.
+- A missing or wrong certificate does not stop the collector. It reads meters,
+  buffers, and tries again every `retry_interval`. A fixed or replaced CA file
+  is picked up without a restart. A change to `site.yaml` needs a restart.
+- The buffer is limited by `buffer.max_size_mb`. When it is full the oldest
+  rows are removed, as in any database outage.
+- The log says `DATABASE CERTIFICATE OR SECURE CONNECTION PROBLEM` at error
+  level, again when the reason changes and every 10 minutes. The health
+  endpoint shows the database as down. No alarm appears on screen yet.
 
 ## Errors you may see
 
-- `store: database.sslrootcert "..." cannot be read: ...` - wrong path or the
-  service account cannot read the file.
-- `store: database.sslrootcert "..." holds no PEM certificate` - the file is
-  not a PEM CA certificate.
+- `database.sslrootcert "..." is missing` / `cannot be read` - wrong path or the
+  account cannot open the file.
+- `... holds no PEM certificate` - the file is not a PEM CA certificate.
+- `... expired on ...` - replace the certificate.
 - `failed to verify certificate: x509: certificate is valid for A, not B` -
-  `database.host` is not a name in the server certificate (verify-full).
+  `database.host` is not a name in the server certificate.
 - `x509: certificate signed by unknown authority` - the CA file is not the CA
   that signed the server certificate.
 
 ## Not covered
 
 The PostgreSQL server side (enabling `ssl = on`, issuing the server
-certificate) and the `emsdb` tool's own source connection are unchanged.
+certificate). The SQL Server copy tool (`emsdb`) is unchanged.

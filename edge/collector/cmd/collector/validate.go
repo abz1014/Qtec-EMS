@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
@@ -33,7 +34,31 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 	for _, n := range notes {
 		_, _ = fmt.Fprintf(stdout, "NOTE: %s\n", n)
 	}
-	return 0
+	for _, w := range cfg.CheckInstall() {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	return checkDatabaseSecurity(cfg.Database, stdout, stderr)
+}
+
+// checkDatabaseSecurity fails validate when the collector could not connect to
+// this database: the installer runs validate before it changes anything.
+func checkDatabaseSecurity(db config.Database, stdout, stderr io.Writer) int {
+	code := 0
+	if err := db.TransportProblem(); err != nil {
+		_, _ = fmt.Fprintf(stderr, "INVALID: %v\n", err)
+		code = 1
+	}
+	if db.SSLRootCert != "" {
+		warnings, err := config.CheckCAFile(db.SSLRootCert, time.Now())
+		for _, w := range warnings {
+			_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+		}
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "INVALID: %v\n", err)
+			code = 1
+		}
+	}
+	return code
 }
 
 func printPlan(w io.Writer, cfg *config.Config, reg *registry.Registry) {
