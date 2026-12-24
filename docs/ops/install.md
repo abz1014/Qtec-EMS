@@ -52,7 +52,7 @@ Database passwords: the installer sets the role password with statement logging 
 
 Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program in this repo, `edge/collector/cmd/apihost`, built with libraries the collector already uses) is the service. It starts `node main.js` with the settings of `config\api.env`, adds the database password from `secrets\db-password.txt` in memory only, and writes everything the API prints to `logs\api.log` (rotates at 50 MB, keeps 5 files, like the collector log). To stop, it closes the standard input of the API; the API sees that and shuts down by itself (alarm engine finishes, database connections close). It waits up to 40 seconds (never less than 35) and only then ends the process. If the API process ends by itself, the service fails and Windows restarts it after 10 seconds.
 
-`Stop-Service QtechEmsApi` waits for that. The command `sc.exe stop` returns at once and the service shows "stop pending" for up to 40 seconds: this is normal. If the PC itself shuts down, Windows may give services less time than that (a machine setting, `WaitToKillServiceTimeout`; the installer does not change it).
+`Stop-Service QtechEmsApi` waits for that. The command `sc.exe stop` returns at once and the service shows "stop pending" for up to 40 seconds: this is normal. If the PC itself shuts down or restarts, the API and collector services get the Windows pre-shutdown notice first, and Windows then waits for each one up to its own pre-shutdown time limit (about 10 seconds on current Windows unless set). The installer does not set that limit yet, so a slow API stop can still be cut off.
 
 ## Before you start
 
@@ -170,6 +170,8 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
    Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
 3. If a check fails, the script puts the old program files back and starts them. **The database is not rolled back**: a migration that already ran stays. If a release with migrations must be reversed, restore the backup taken in step 2 of the upgrade as in [../runbooks/restoring-from-backup.md](../runbooks/restoring-from-backup.md), with the developer's agreement. Read [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md) before a release that has migrations (the owner approves those first).
 
+Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown as "No data received since" can be too old; without migration 0026 the overview and topology requests fail, so the dashboards' live values, the Diagrams pages, Communications, the Trends status dots and Data Health (tile and report) do not work. After a rollback where the database was not restored from the backup, run 0026 down and up from the new release before upgrading again; if the backup was restored, skip this (the command and the check are in [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md)).
+
 ## Uninstall
 
 ```powershell
@@ -200,7 +202,7 @@ The database and the nightly backup task are never removed by the script. To rem
 Left for later parts of F-14 (see the pull request for why each waits):
 
 - HTTPS on the LAN (answers 160, 189): needs a reverse proxy, a new dependency the owner must confirm first.
-- Registering the services for the Windows pre-shutdown notice (answer 166): the service library in use cannot do it; needs a change of the service code.
+- Setting the Windows pre-shutdown time limit (answer 166): the API and collector services accept the notice, but the installer does not yet set how long Windows waits for them.
 - Scheduling the nightly backup from the installer, under a dedicated low-privilege account, with the NAS folder `\\nas\qtec-ems\<site>\<server>\` (answers 158, 207, 6, 188): how that account reads the database password is not settled.
 
 Also not done: no IIS, no custom service account, no installing of PostgreSQL or TimescaleDB, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service on a clean PC.

@@ -27,6 +27,22 @@ describe('SiteSettingsPage', () => {
     expect(put.body).toEqual({ contractMdiKw: 2000, emissionFactorKgPerKwh: 0.5 });
   });
 
+  it('engineer changes the demand interval and method (F-2)', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <SiteSettingsPage />);
+    const interval = await screen.findByLabelText('Demand interval');
+    expect(interval).toHaveValue('30');
+    expect(screen.getByLabelText('Demand method')).toHaveValue('fixed');
+    fireEvent.change(interval, { target: { value: '15' } });
+    fireEvent.change(screen.getByLabelText('Demand method'), { target: { value: 'sliding' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({
+      demandIntervalMin: 15,
+      demandMethod: 'sliding',
+    });
+  });
+
   it('blank clears a value; nonsense is rejected inline', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <SiteSettingsPage />);
@@ -48,6 +64,8 @@ describe('SiteSettingsPage', () => {
       const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
       expect(mdi).toHaveValue('750');
       expect(mdi).toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Demand interval')).toBeDisabled();
+      expect(screen.getByLabelText('Demand method')).toBeDisabled();
       expect(screen.getAllByText('Engineers can change this').length).toBeGreaterThan(0);
       expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
       fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));

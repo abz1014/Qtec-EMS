@@ -8,6 +8,7 @@ import {
   NoDataCause,
   healthWindows,
   minutesInRange,
+  type NoDataInfo,
 } from './data-health-window';
 
 export { minutesInRange };
@@ -31,6 +32,8 @@ export interface NoDataDto {
   since: string;
   cause: NoDataCause;
   message: string;
+  /** Nothing in the last 30 days: show "No data received in the last 30 days" instead of the time. */
+  overLookback?: true;
 }
 
 export interface DataHealthDto {
@@ -133,7 +136,7 @@ export class DataHealthService {
       (await this.repo.firstAnalogSamples(ids, to)).map((f) => [f.device_id, f.first_bucket]),
     );
     const lasts = new Map(
-      (await this.repo.lastGoodAnalogSamples(ids, to)).map((f) => [f.device_id, f.last_bucket]),
+      (await this.repo.lastGoodReadings(ids)).map((f) => [f.device_id, f.last_bucket]),
     );
     const collector = await this.repo.collectorStatus();
     const windows = healthWindows({
@@ -145,15 +148,17 @@ export class DataHealthService {
         id: c.device_id,
         enabledAt: c.enabled_at,
         first: firsts.get(c.device_id),
-        lastGood: lasts.get(c.device_id),
+        // the stored value, or a newer one seen in the window (never hides a meter that is reading)
+        lastGood: latestOf(lasts.get(c.device_id), byDevice.get(c.device_id)?.last_good),
         goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
       })),
       collector: { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s },
     });
-    const noDataDto = (n: { since: Date; cause: NoDataCause }): NoDataDto => ({
+    const noDataDto = (n: NoDataInfo): NoDataDto => ({
       since: n.since.toISOString(),
       cause: n.cause,
       message: NO_DATA_CAUSE_TEXT[n.cause],
+      ...(n.overLookback ? { overLookback: true as const } : {}),
     });
 
     // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
@@ -252,3 +257,6 @@ export class DataHealthService {
     return out;
   }
 }
+
+const latestOf = (a?: Date | null, b?: Date | null): Date | null | undefined =>
+  a && b ? (a > b ? a : b) : (a ?? b);
