@@ -6,6 +6,7 @@ export * from "./devices";
 export * from "./deviceSettings";
 export * from "./energy";
 export * from "./energyAverage";
+export * from "./energyReview";
 export * from "./events";
 export * from "./hierarchy";
 export * from "./library";

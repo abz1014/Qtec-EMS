@@ -1,0 +1,91 @@
+# Paths of the energy-guard feature (merged with ../openapi.yaml by src/openapi.spec.ts).
+# PostgreSQL only: with SQL Server every path answers 400.
+paths:
+  /energy-guard/held:
+    get:
+      summary: Held energy readings, open or reviewed
+      description: |
+        Counter jumps the Max kW guard holds out of every total. `status=open` (default) lists the ones waiting
+        for a decision, `status=reviewed` the decided ones. `from`/`to` filter the time of the later reading
+        (`from` included, `to` excluded). Newest first.
+      parameters:
+        - {
+            name: status,
+            in: query,
+            schema: { type: string, enum: [open, reviewed], default: open },
+          }
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: pageSize,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        '200':
+          description: '{items: HeldEnergy[], total, page, pageSize} (HeldEnergyPage in contracts)'
+        '400': { description: bad query, or SQL Server }
+        '401': { description: not signed in }
+  /energy-guard/held/{id}:
+    get:
+      summary: One held reading with the readings around it
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 'HeldEnergy plus readings[{time, value, role, rejected}] (HeldEnergyDetail in contracts)'
+        '400': { description: bad id, or SQL Server }
+        '401': { description: not signed in }
+        '404': { description: not held }
+  /energy-guard/held/{id}/review:
+    post:
+      summary: Accept or reject a held reading, or record a meter replacement (engineer and admin)
+      description: |
+        `accept`: the jump is real and is counted. `reject`: `wrongReading` is ignored and energy is counted
+        between the good readings on either side. `meter_replaced`: recorded, the jump stays out of the totals.
+        The reviewer is the signed-in user. The totals follow with the queued recount (at most 15 minutes);
+        `review.totals` says whether they have, and by when.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision, note]
+              properties:
+                decision: { type: string, enum: [accept, reject, meter_replaced] }
+                wrongReading: { type: string, enum: [previous, current], description: reject only }
+                note: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '200': { description: the reviewed HeldEnergy }
+        '400': { description: bad input, or SQL Server }
+        '401': { description: not signed in }
+        '403': { description: viewer or operator }
+        '404': { description: not held }
+        '409': { description: 'already reviewed; details.review says who decided, what and when' }
+        '503': { description: the energy calculation is running; nothing was saved }
+  /energy-guard/reviews:
+    get:
+      summary: Log of the decisions on held readings, newest first
+      description: '`from`/`to` filter the time of the decision.'
+      parameters:
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: pageSize,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        '200': { description: HeldEnergyPage in contracts }
+        '400': { description: bad query, or SQL Server }
+        '401': { description: not signed in }
