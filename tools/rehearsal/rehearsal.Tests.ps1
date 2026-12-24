@@ -1,0 +1,308 @@
+# Pester tests for tools\rehearsal (Pester 3.x syntax, the version built into Windows).
+# Run: Invoke-Pester tools\rehearsal   (no elevation needed; only temp folders are touched)
+. (Join-Path $PSScriptRoot 'lib.ps1')
+
+$script:T0 = [datetime]::SpecifyKind([datetime]'2027-01-01 09:00:00', 'Utc')
+function At([double]$minutes) { $script:T0.AddMinutes($minutes) }
+
+function New-Settings([hashtable]$Change) {
+    $s = @{ Database = 'ems_rehearsal'; Meters = 12; Days = 7; ApiPort = 3000; InstallFolder = 'C:\ProgramData\QtecEMS'
+        DbHost = '127.0.0.1'; DbPort = 5432; DbUser = 'ems'; DbPasswordFile = 'C:\ProgramData\QtecEMS\secrets\db-password.txt'; SimPort = 5020; HealthPort = 9108 }
+    if ($Change) { foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] } }
+    return $s
+}
+function Get-GoodSite($s) {
+    New-SiteConfigText -InstallFolder $s.InstallFolder -Database $s.Database -DbHost $s.DbHost -DbPort $s.DbPort -DbUser $s.DbUser -DbPasswordFile $s.DbPasswordFile -Meters $s.Meters -SimPort $s.SimPort -HealthPort $s.HealthPort
+}
+function Get-Problems([hashtable]$Change, [hashtable]$Settings) {
+    $s = New-Settings $Settings
+    $a = @{ Mode = 'Real'; Settings = $s; SiteYaml = (Get-GoodSite $s)
+        ApiEnv = "DATABASE_URL=postgres://ems@127.0.0.1:5432/$($s.Database)`nAPI_PORT=3000`n"
+        ComputerName = 'CLEANPC'; TypedName = 'CLEANPC'; Elevated = $true; SimPortOwner = $null
+        CollectorCommand = '"C:\ProgramData\QtecEMS\bin\collector.exe" run -config "C:\ProgramData\QtecEMS\config\site.yaml"' }
+    if ($Change) { foreach ($k in $Change.Keys) { $a[$k] = $Change[$k] } }
+    return (Get-GuardProblems @a) -join ' | '
+}
+
+Describe 'guards' {
+    It 'allows a clean rehearsal PC' { Get-Problems | Should Be '' }
+    It 'refuses ems_demo' { Get-Problems -Settings @{ Database = 'ems_demo' } | Should Match 'ems_demo is never used' }
+    It 'refuses a database that is not on the allow list' {
+        foreach ($d in 'ems', 'ems_dev', 'ems_site', 'EMS_REHEARSAL', 'ems_rehearsal;x') { Get-Problems -Settings @{ Database = $d } | Should Match 'allow list' }
+        Get-Problems -Settings @{ Database = 'ems_rehearsal_t_2' } | Should Be ''
+    }
+    It 'needs the PC name typed for a real run, and no other name' {
+        Get-Problems @{ TypedName = '' } | Should Match 'ConfirmComputerName'
+        Get-Problems @{ TypedName = 'OTHERPC' } | Should Match "is not this PC's name"
+        Get-Problems @{ TypedName = $null; Resuming = $true } | Should Be ''
+    }
+    It 'needs Administrator and the collector service of this install for a real run' {
+        Get-Problems @{ Elevated = $false } | Should Match 'Administrator'
+        Get-Problems @{ CollectorCommand = $null } | Should Match 'not installed'
+        Get-Problems @{ CollectorCommand = 'collector.exe run -config D:\site\real.yaml' } | Should Match 'does not use'
+    }
+    It 'refuses a real meter address in the collector config' {
+        $site = (Get-GoodSite (New-Settings)) -replace 'host: 127\.0\.0\.1, port: 5020', 'host: 192.0.2.10, port: 502'
+        Get-Problems @{ SiteYaml = $site } | Should Match 'real meters may be configured'
+    }
+    It 'refuses an extra meter, a serial line, a missing config' {
+        $good = Get-GoodSite (New-Settings)
+        Get-Problems @{ SiteYaml = ($good + "  - {id: m-x, name: x, connection: sim-gw1, unit_id: 99, template: schneider_pm5500}`r`n") } | Should Match 'real meters'
+        Get-Problems @{ SiteYaml = ($good -replace 'modbus_tcp', 'modbus_rtu') } | Should Match 'real meters'
+        Get-Problems @{ SiteYaml = $null } | Should Match 'no real meter'
+    }
+    It 'ignores comments, blank lines and line ends in the collector config' {
+        $site = "# my note`n`n" + ((Get-GoodSite (New-Settings)) -replace "`r`n", "`n")
+        Get-Problems @{ SiteYaml = $site } | Should Be ''
+    }
+    It 'refuses when the API uses another database or port' {
+        Get-Problems @{ ApiEnv = 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_site' } | Should Match 'does not use database'
+        Get-Problems @{ ApiEnv = "DATABASE_URL=postgres://ems@h:5432/ems_rehearsal`nAPI_PORT=3001" } | Should Match 'API port'
+    }
+    It 'refuses when the simulator port belongs to another program' {
+        Get-Problems @{ SimPortOwner = 'ModbusSlave' } | Should Match 'not by the meter simulator'
+        Get-Problems @{ SimPortOwner = 'emssim-windows-amd64' } | Should Be ''
+    }
+    It 'needs 10 to 20 meters and at least 2 days' {
+        Get-Problems -Settings @{ Meters = 9 } | Should Match 'meters must be'
+        Get-Problems -Settings @{ Meters = 21 } | Should Match 'meters must be'
+        Get-Problems -Settings @{ Days = 1 } | Should Match 'days must be'
+    }
+    It 'finds devices in the database that are not simulated' {
+        (Get-ForeignDevices -Rows @(, @('mtr-10', 'sim-gw1', '10')) -Meters 12).Count | Should Be 0
+        (Get-ForeignDevices -Rows @(@('mtr-10', 'gw1', '10'), @('incomer', 'sim-gw1', '1')) -Meters 12) -join ',' | Should Be 'mtr-10,incomer'
+    }
+    It 'refuses an unknown limit name' { { Merge-Limits @{ GapLimit = 1 } } | Should Throw }
+}
+
+Describe 'schedule' {
+    $s = New-Schedule -Days 7 -Meters 12
+    It 'runs every automatic drill twice, on different days' {
+        foreach ($k in 'collector', 'api', 'database', 'network', 'meter') {
+            $of = @($s | Where-Object { $_.kind -eq $k })
+            $of.Count | Should Be 2
+            $of[0].day | Should Not Be $of[1].day
+        }
+    }
+    It 'has both hand drills once, marked as needing a person' {
+        @($s | Where-Object { $_.manual }).Count | Should Be 2
+        (@($s | Where-Object { $_.manual } | ForEach-Object { $_.kind } | Sort-Object) -join ',') | Should Be 'cable,power'
+    }
+    It 'never overlaps two drills and stays inside the run' {
+        $o = @($s | Sort-Object offsetMin)
+        for ($i = 1; $i -lt $o.Count; $i++) { ($o[$i].offsetMin -ge $o[$i - 1].offsetMin + $o[$i - 1].durationMin) | Should Be $true }
+        ($o[0].offsetMin -ge 60) | Should Be $true
+        ($o[-1].offsetMin + $o[-1].durationMin -le 7 * 1440 - 120) | Should Be $true
+    }
+    It 'works for 2 days and for a compressed test' {
+        $short = New-Schedule -Days 2 -MinutesPerDay 8 -Meters 10
+        $short.Count | Should Be 12
+        foreach ($k in 'collector', 'meter') { (@($short | Where-Object { $_.kind -eq $k } | ForEach-Object { $_.day } | Sort-Object -Unique)).Count | Should Be 2 }
+        (@($short | Where-Object { $_.offsetMin + $_.durationMin -gt 16 })).Count | Should Be 0
+    }
+    It 'takes different meters off' {
+        $u = @($s | Where-Object { $_.kind -eq 'meter' } | ForEach-Object { $_.unit })
+        $u[0] | Should Not Be $u[1]
+    }
+}
+
+function New-State($drills) {
+    [pscustomobject]@{ lastHeartbeatUtc = (Format-Utc (At 100)); unplannedRestarts = @(); drills = @($drills) }
+}
+function New-Drill($kind, $status, [double]$startedMin = 99) {
+    $d = @((New-Schedule -Days 7) | Where-Object { $_.kind -eq $kind })[0]
+    $d.status = $status
+    $d.startedUtc = Format-Utc (At $startedMin)
+    return $d
+}
+
+Describe 'resume after a restart' {
+    It 'takes a restart as the power drill that was waiting for it' {
+        $st = New-State (New-Drill 'power' 'waiting')
+        $r = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105)
+        $st.drills[0].status | Should Be 'recovering'
+        $st.drills[0].startedUtc | Should Be (Format-Utc (At 100))
+        @($st.unplannedRestarts).Count | Should Be 0
+        $r.Rebooted | Should Be $true
+    }
+    It 'keeps waiting for the power drill when the PC did not restart' {
+        $st = New-State (New-Drill 'power' 'waiting')
+        $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
+        $st.drills[0].status | Should Be 'waiting'
+    }
+    It 'records a restart nobody asked for' {
+        $st = New-State (New-Drill 'meter' 'done')
+        $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105)
+        @($st.unplannedRestarts).Count | Should Be 1
+    }
+    It 'restores an interrupted drill and runs it once more, not twice' {
+        $st = New-State (New-Drill 'collector' 'active')
+        $r = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
+        @($r.Restore).Count | Should Be 1
+        $st.drills[0].status | Should Be 'pending'
+        $st.drills[0].startedUtc | Should Be $null
+        $st.drills[0].status = 'active'
+        $null = Resolve-Resume -State $st -NowUtc (At 120) -BootUtc (At 1)
+        $st.drills[0].status | Should Be 'done'
+        $st.drills[0].recovered | Should Be $false
+    }
+    It 'leaves finished and pending drills alone, after a round trip through the state file' {
+        $st = New-State @((New-Drill 'api' 'done'), (New-Drill 'database' 'pending')) | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+        $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
+        ($st.drills | ForEach-Object { $_.status }) -join ',' | Should Be 'done,pending'
+    }
+}
+
+$lim = Merge-Limits @{}
+
+Describe 'verdict: gaps' {
+    $edges = @(Get-UnitIds 10 | ForEach-Object { [pscustomobject]@{ device = "mtr-$_"; first = (At 1); last = (At 599) } })
+    $drill = [pscustomobject]@{ kind = 'collector'; unit = $null; status = 'done'; startedUtc = (Format-Utc (At 100)); restoredUtc = (Format-Utc (At 110)); recoveredUtc = (Format-Utc (At 111)) }
+    function Run-Gaps($gaps, $per = $edges, $drills = @($drill)) { Test-Gaps -Gaps $gaps -PerDevice $per -Drills $drills -Meters 10 -StartUtc (At 0) -EndUtc (At 600) -Limits $lim }
+    It 'passes with no gap, and with a gap inside a collector stop' {
+        (Run-Gaps @()).verdict | Should Be 'PASS'
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 99); to = (At 111) })).verdict | Should Be 'PASS'
+    }
+    It 'fails for a gap outside the drills' {
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 300); to = (At 305) })).verdict | Should Be 'FAIL'
+    }
+    It 'fails when the database drill left a gap (the buffer must fill it)' {
+        $db = $drill.PSObject.Copy(); $db.kind = 'database'
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 100); to = (At 109) }) $edges @($db)).verdict | Should Be 'FAIL'
+    }
+    It 'excuses only the meter that was switched off' {
+        $m = $drill.PSObject.Copy(); $m.kind = 'meter'; $m.unit = 11
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-11'; from = (At 99); to = (At 111) }) $edges @($m)).verdict | Should Be 'PASS'
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-12'; from = (At 99); to = (At 111) }) $edges @($m)).verdict | Should Be 'FAIL'
+    }
+    It 'excuses nothing for a hand drill nobody did' {
+        $p = $drill.PSObject.Copy(); $p.kind = 'power'; $p.status = 'waiting'; $p.restoredUtc = $null; $p.recoveredUtc = $null
+        (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 300); to = (At 305) }) $edges @($p)).verdict | Should Be 'FAIL'
+    }
+    It 'fails for a meter with no readings or one that stopped' {
+        (Run-Gaps @() @($edges | Select-Object -Skip 1)).verdict | Should Be 'FAIL'
+        $stopped = @($edges | ForEach-Object { $_.PSObject.Copy() }); $stopped[0].last = At 300
+        (Run-Gaps @() $stopped).verdict | Should Be 'FAIL'
+    }
+}
+
+Describe 'verdict: energy' {
+    $refs = @(Get-UnitIds 10 | ForEach-Object { [pscustomobject]@{ device = "mtr-$_"; startUtc = (At 0); endUtc = (At 60) } })
+    $sim = @(Get-UnitIds 10 | ForEach-Object {
+            [pscustomobject]@{ utc = (At 0); unit = [int]$_; wh = 1000000.0 }
+            [pscustomobject]@{ utc = (At 60); unit = [int]$_; wh = 1100000.0 }
+        })
+    function New-Api($kwh) { $h = @{}; foreach ($u in (Get-UnitIds 10)) { $h["mtr-$u"] = $kwh }; $h }
+    It 'passes when the API matches the counters within the tolerance' {
+        (Test-Energy -SimSamples $sim -Refs $refs -Api (New-Api 100.3) -Meters 10 -Limits $lim).verdict | Should Be 'PASS'
+    }
+    It 'fails when one meter differs, and when the API has no figure' {
+        $a = New-Api 100.0; $a['mtr-13'] = 90.0
+        $c = Test-Energy -SimSamples $sim -Refs $refs -Api $a -Meters 10 -Limits $lim
+        $c.verdict | Should Be 'FAIL'
+        $c.detail | Should Match 'mtr-13'
+        $a['mtr-13'] = $null
+        (Test-Energy -SimSamples $sim -Refs $refs -Api $a -Meters 10 -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'says NOT CHECKED, never PASS, when the counter was not recorded' {
+        $late = @($refs | ForEach-Object { $_.PSObject.Copy() }); $late[0].endUtc = At 90
+        (Test-Energy -SimSamples $sim -Refs $late -Api (New-Api 100) -Meters 10 -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+}
+
+Describe 'verdict: memory, health, counts, drills, overall' {
+    function New-Mem($to) { @(0..120 | ForEach-Object { [pscustomobject]@{ utc = (At $_); start = '1'; bytes = (100MB + ($to - 100MB) * $_ / 120) } }) }
+    It 'judges memory growth after the first hour' {
+        (Test-Memory -Id m -Name m -Samples (New-Mem 101MB) -Limits $lim).verdict | Should Be 'PASS'
+        (Test-Memory -Id m -Name m -Samples (New-Mem 160MB) -Limits $lim).verdict | Should Be 'FAIL'
+        (Test-Memory -Id m -Name m -Samples @(New-Mem 160MB | Select-Object -First 30) -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'allows a service to be down only during its own drill' {
+        $d = [pscustomobject]@{ kind = 'api'; unit = $null; status = 'done'; startedUtc = (Format-Utc (At 10)); restoredUtc = (Format-Utc (At 20)); recoveredUtc = (Format-Utc (At 21)) }
+        $in = @([pscustomobject]@{ utc = (At 15); ok = $false })
+        $out = @([pscustomobject]@{ utc = (At 50); ok = $false })
+        (Test-Health -Id a -Name a -Samples $in -Drills @($d) -Kinds @('api') -EndUtc (At 60) -Limits $lim).verdict | Should Be 'PASS'
+        (Test-Health -Id a -Name a -Samples $out -Drills @($d) -Kinds @('api') -EndUtc (At 60) -Limits $lim).verdict | Should Be 'FAIL'
+        (Test-Health -Id a -Name a -Samples @() -Drills @($d) -Kinds @('api') -EndUtc (At 60) -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'compares counts with the limit' {
+        (Test-Count x x 0 0).verdict | Should Be 'PASS'
+        (Test-Count x x 1 0).verdict | Should Be 'FAIL'
+    }
+    $meterDrill = [pscustomobject]@{ id = 1; day = 1; kind = 'meter'; unit = 11; status = 'done'; recovered = $true; note = ''; startedUtc = (Format-Utc (At 10)); recoveredUtc = (Format-Utc (At 40)) }
+    function Ev($min, $dev, $kind) { [pscustomobject]@{ utc = (At $min); device = $dev; kind = $kind } }
+    It 'passes a meter drill with comm_fail in time and comm_restored' {
+        (Test-DrillResult -Drill $meterDrill -Events @((Ev 10.2 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored')) -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+    }
+    It 'fails a meter drill that is late, never restored, or hits other meters' {
+        foreach ($ev in @(), @((Ev 12 'mtr-11' 'comm_fail')), @((Ev 10.1 'mtr-11' 'comm_fail')),
+            @((Ev 10.1 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored'), (Ev 11 'mtr-12' 'comm_fail'))) {
+            (Test-DrillResult -Drill $meterDrill -Events $ev -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+        }
+    }
+    It 'never passes a drill that did not happen or did not recover' {
+        $d = $meterDrill.PSObject.Copy(); $d.kind = 'database'
+        foreach ($s in 'pending', 'waiting', 'skipped') { $d.status = $s; (Test-DrillResult -Drill $d -Events @() -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED' }
+        $d.status = 'done'; $d.recovered = $false
+        (Test-DrillResult -Drill $d -Events @() -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'is FAIL over INCOMPLETE over PASS' {
+        $p = New-Check a a 'PASS'; $n = New-Check b b 'NOT CHECKED'; $f = New-Check c c 'FAIL'
+        Get-OverallVerdict @($p, $p) | Should Be 'PASS'
+        Get-OverallVerdict @($p, $n) | Should Be 'INCOMPLETE'
+        Get-OverallVerdict @($n, $f) | Should Be 'FAIL'
+        Get-OverallVerdict @() | Should Be 'INCOMPLETE'
+    }
+    It 'says in the result file that a simulated run is no evidence' {
+        $t = New-ResultText -Checks @(New-Check a a 'PASS') -Info @{ Mode = 'Simulated' } -Limits $lim
+        $t | Should Match 'SIMULATED RUN'
+        $t | Should Match '# Rehearsal result: PASS'
+    }
+}
+
+Describe 'the script itself' {
+    $script = Join-Path $PSScriptRoot 'rehearsal.ps1'
+    function New-FakeInstall {
+        $root = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid())
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'config'), (Join-Path $root 'secrets')
+        Set-Content -LiteralPath (Join-Path $root 'config\api.env') -Value 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_rehearsal'
+        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020 -WriteSiteConfig (Join-Path $root 'config\site.yaml')
+        return $root
+    }
+    # names of everything, and size and time of every file (NTFS updates folder times late, so those are not compared)
+    function Get-Snapshot($root) { (@(Get-ChildItem -LiteralPath $root -Recurse -Force | ForEach-Object { if ($_.PSIsContainer) { $_.FullName } else { "$($_.FullName)|$($_.Length)|$($_.LastWriteTimeUtc.Ticks)" } }) | Sort-Object) -join "`n" }
+    function Get-ServiceStates { (Get-Service -Name 'QtechEms*', 'postgresql*' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)=$($_.Status)" }) -join ';' }
+    It 'dry run passes on a rehearsal install and changes nothing' {
+        $root = New-FakeInstall
+        $data = Join-Path $root 'programdata'; $null = New-Item -ItemType Directory -Path $data
+        $old = $env:ProgramData
+        try {
+            $env:ProgramData = $data
+            $before = Get-Snapshot $root
+            $services = Get-ServiceStates
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020) -join "`n"
+            $code = $LASTEXITCODE
+            $code | Should Be 0
+            $out | Should Match 'DRY RUN'
+            (Get-Snapshot $root) | Should Be $before
+            (Get-ServiceStates) | Should Be $services
+            @(Get-NetTCPConnection -LocalPort 59020 -ErrorAction SilentlyContinue).Count | Should Be 0
+        } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+    It 'refuses ems_demo, and a run without the PC name, writing nothing' {
+        $root = New-FakeInstall
+        $data = Join-Path $root 'programdata'; $null = New-Item -ItemType Directory -Path $data
+        $old = $env:ProgramData
+        try {
+            $env:ProgramData = $data
+            $before = Get-Snapshot $root
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_demo -InstallFolder $root -SimPort 59020) -join "`n"
+            $LASTEXITCODE | Should Be 2
+            $out | Should Match 'ems_demo'
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020 -Run) -join "`n"
+            $LASTEXITCODE | Should Be 2
+            $out | Should Match 'ConfirmComputerName'
+            (Get-Snapshot $root) | Should Be $before
+        } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $root -Recurse -Force }
+    }
+}

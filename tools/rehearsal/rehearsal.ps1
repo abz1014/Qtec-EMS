@@ -1,0 +1,622 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Seven-day rehearsal of an installed Q-Tech EMS on a CLEAN PC with simulated meters (plan item E-2, part E2-a).
+  Read docs\ops\rehearsal.md first.
+
+.DESCRIPTION
+  Without -Run it is a DRY RUN: it checks and prints the plan and changes nothing.
+  With -Run it needs this PC's name and a rehearsal database, starts the meter simulator, stops and starts
+  the services on a schedule, records health, memory and meter counters, survives a reboot, and writes
+  result.md and result.json with PASS, FAIL or NOT CHECKED for each check.
+  Exit code: 0 PASS (or dry run allowed), 1 FAIL or INCOMPLETE, 2 refused or could not start.
+  No password is put on a command line or written to a log.
+
+.EXAMPLE
+  .\rehearsal.ps1 -Database ems_rehearsal -WriteSiteConfig C:\rehearsal\site.yaml      # before installing
+  .\rehearsal.ps1 -Database ems_rehearsal -ApiUser admin                               # dry run
+  .\rehearsal.ps1 -Database ems_rehearsal -ApiUser admin -Run -ConfirmComputerName $env:COMPUTERNAME
+  .\rehearsal.ps1 -ConfirmStep                                                         # "I did the hand step"
+  .\rehearsal.ps1 -Resume                                                              # after a closed window
+#>
+[CmdletBinding()]
+param(
+    [string]$Database,
+    [string]$InstallFolder = 'C:\ProgramData\QtecEMS',
+    [int]$Days = 7,
+    [int]$Meters = 12,
+    [int]$ApiPort = 3000,
+    [int]$HealthPort = 9108,
+    [int]$SimPort = 5020,
+    [int]$ControlPort = 5021,
+    [string]$DbHost = '127.0.0.1',
+    [int]$DbPort = 5432,
+    [string]$DbUser = 'ems',
+    [string]$DbPasswordFile,                       # default <InstallFolder>\secrets\db-password.txt
+    [string]$DbService = 'postgresql-x64-17',
+    [string]$PsqlPath = 'C:\Program Files\PostgreSQL\17\bin\psql.exe',
+    [string]$SimExe,                               # default: emssim.exe next to this script
+    [string]$ApiUser,
+    [string]$ApiPasswordFile,                      # else asked for, hidden
+    [hashtable]$Limits,
+    [string]$RunFolder,
+    [switch]$Run,
+    [string]$ConfirmComputerName,
+    [switch]$Resume,
+    [switch]$ConfirmStep,
+    [string]$WriteSiteConfig,
+    # Test only: no Windows service is touched. -ServiceHook is a script called with (stop|start, collector|api|database)
+    # that returns $true when it did the action itself.
+    [switch]$SimulateServices,
+    [string]$ServiceHook,
+    [double]$MinutesPerDay = 1440
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'lib.ps1')
+
+$DataRoot = Join-Path $env:ProgramData 'QtecEMS-Rehearsal'
+$ResumeTask = 'QtecEmsRehearsalResume'
+$SimSampleSeconds = 5
+if (-not $SimExe) { $SimExe = Join-Path $PSScriptRoot 'emssim.exe' }
+
+function Log([string]$m) {
+    $line = '{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $m
+    Write-Host $line
+    if ($script:LogFile) { Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 }
+}
+$script:LogFile = $null
+
+function Get-LatestRunFolder {
+    $f = Join-Path $DataRoot 'latest.txt'
+    if (-not (Test-Path -LiteralPath $f)) { throw "no run found: give -RunFolder" }
+    return (Get-Content -LiteralPath $f -TotalCount 1).Trim()
+}
+
+# ------------------------------------------------------------ small modes
+if ($ConfirmStep) {
+    if (-not $RunFolder) { $RunFolder = Get-LatestRunFolder }
+    if (-not (Test-Path -LiteralPath (Join-Path $RunFolder 'state.json'))) { throw "no run in $RunFolder" }
+    Set-Content -LiteralPath (Join-Path $RunFolder 'confirm.flag') -Value (Format-Utc ([datetime]::UtcNow)) -Encoding ascii
+    Write-Host 'Noted. The rehearsal picks it up within a few seconds.'
+    exit 0
+}
+
+$state = $null
+if ($Resume) {
+    if (-not $RunFolder) { $RunFolder = Get-LatestRunFolder }
+    $state = Get-Content -LiteralPath (Join-Path $RunFolder 'state.json') -Raw | ConvertFrom-Json
+    if ($state.finished) { Write-Host "That run is finished. Result: $(Join-Path $RunFolder 'result.md')"; exit 0 }
+    # the settings of a run never change while it runs
+    foreach ($p in $state.settings.PSObject.Properties) { Set-Variable -Name $p.Name -Value $p.Value }
+    $Run = $true
+    $SimulateServices = ($state.mode -eq 'Simulated')
+    $Limits = @{}; foreach ($p in $state.limits.PSObject.Properties) { $Limits[$p.Name] = $p.Value }
+}
+
+if (-not $Database) { throw '-Database is required' }
+$InstallFolder = $InstallFolder.TrimEnd('\')
+if (-not $DbPasswordFile) { $DbPasswordFile = Join-Path $InstallFolder 'secrets\db-password.txt' }
+$lim = Merge-Limits $Limits
+$mode = if (-not $Run) { 'DryRun' } elseif ($SimulateServices) { 'Simulated' } else { 'Real' }
+if ($mode -eq 'Real' -and ($MinutesPerDay -ne 1440 -or $ServiceHook)) { Write-Host 'REFUSED: -MinutesPerDay and -ServiceHook are for -SimulateServices only.'; exit 2 }
+
+$siteArgs = @{ InstallFolder = $InstallFolder; Database = $Database; DbHost = $DbHost; DbPort = $DbPort; DbUser = $DbUser
+    DbPasswordFile = $DbPasswordFile; Meters = $Meters; SimPort = $SimPort; HealthPort = $HealthPort }
+
+if ($WriteSiteConfig) {
+    if ($Database -cnotmatch '^ems_rehearsal(_[a-z0-9_]+)?$') { Write-Host "REFUSED: database '$Database' is not on the allow list (ems_rehearsal or ems_rehearsal_<name>)."; exit 2 }
+    if (Test-Path -LiteralPath $WriteSiteConfig) { Write-Host "REFUSED: $WriteSiteConfig exists already."; exit 2 }
+    [IO.File]::WriteAllText($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($WriteSiteConfig), (New-SiteConfigText @siteArgs), (New-Object Text.UTF8Encoding($false)))
+    Write-Host "Wrote $WriteSiteConfig ($Meters simulated meters). Give it to install.ps1 with -CollectorConfig."
+    exit 0
+}
+
+# ------------------------------------------------------------------ guards
+function Read-IfPresent([string]$p) { try { if (Test-Path -LiteralPath $p) { return Get-Content -LiteralPath $p -Raw } } catch { }; return $null }
+function Get-PortOwner([int]$port) {
+    $c = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+    if (-not $c.Count) { return $null }
+    $p = Get-Process -Id $c[0].OwningProcess -ErrorAction SilentlyContinue
+    if ($p) { return $p }
+    return $null
+}
+function Get-GuardList {
+    $owner = Get-PortOwner $SimPort
+    $cmd = $null
+    if ($mode -ne 'Simulated') {
+        $svc = Get-CimInstance Win32_Service -Filter "Name='QtechEmsCollector'" -ErrorAction SilentlyContinue
+        if ($svc) { $cmd = $svc.PathName }
+    }
+    $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $settings = $siteArgs.Clone(); $settings.Days = $Days; $settings.ApiPort = $ApiPort
+    $a = @{ Mode = $mode; Settings = $settings
+        SiteYaml = (Read-IfPresent (Join-Path $InstallFolder 'config\site.yaml'))
+        ApiEnv = (Read-IfPresent (Join-Path $InstallFolder 'config\api.env'))
+        ComputerName = $env:COMPUTERNAME; TypedName = $ConfirmComputerName; Elevated = $elevated
+        SimPortOwner = $(if ($owner) { $owner.ProcessName } else { $null }); CollectorCommand = $cmd; Resuming = [bool]$Resume }
+    $list = Get-GuardProblems @a
+    if ($Resume -and $state.computerName -ne $env:COMPUTERNAME) { $list += 'this run was started on another PC' }
+    return , $list
+}
+
+$problems = Get-GuardList
+$schedule = $null
+if ($Days -ge 2) { $schedule = New-Schedule -Days $Days -MinutesPerDay $MinutesPerDay -Meters $Meters }
+
+if ($mode -eq 'DryRun') {
+    Write-Host 'DRY RUN. Nothing is started, stopped or written.'
+    Write-Host "Install folder $InstallFolder, database $Database, $Meters simulated meters, $Days days."
+    Write-Host ''
+    Write-Host 'Plan (times from the start):'
+    foreach ($d in @($schedule)) {
+        $t = [timespan]::FromMinutes($d.offsetMin)
+        Write-Host ('  day {0}  +{1:00}:{2:00}  {3,6} min  {4}' -f $d.day, [int][math]::Floor($t.TotalHours), $t.Minutes, $d.durationMin, (Get-DrillText $d))
+    }
+    Write-Host ''
+    Write-Host 'Limits:'
+    foreach ($k in $lim.Keys) { Write-Host "  $k = $($lim[$k])" }
+    Write-Host ''
+    if (-not (Test-Path -LiteralPath $SimExe)) { Write-Host "Note: the simulator $SimExe is not there yet." }
+    if ($problems.Count) {
+        Write-Host 'A real run would be REFUSED:'
+        foreach ($p in $problems) { Write-Host "  - $p" }
+        exit 2
+    }
+    Write-Host "Checks passed. A real run also needs: -Run -ConfirmComputerName <this PC's name>, Administrator, the services installed."
+    exit 0
+}
+
+if ($problems.Count) {
+    Write-Host 'REFUSED:'
+    foreach ($p in $problems) { Write-Host "  - $p" }
+    exit 2
+}
+
+# ------------------------------------------------------------- run folder
+if (-not $RunFolder) {
+    $RunFolder = Join-Path $DataRoot (Get-Date -Format 'yyyyMMdd-HHmm')
+    $null = New-Item -ItemType Directory -Force -Path $RunFolder
+    Set-Content -LiteralPath (Join-Path $DataRoot 'latest.txt') -Value $RunFolder -Encoding UTF8
+} else { $null = New-Item -ItemType Directory -Force -Path $RunFolder }
+$RunFolder = (Resolve-Path -LiteralPath $RunFolder).Path
+$StateFile = Join-Path $RunFolder 'state.json'
+$SamplesFile = Join-Path $RunFolder 'samples.csv'
+$SimFile = Join-Path $RunFolder 'sim.csv'
+if (-not $Resume -and (Test-Path -LiteralPath $StateFile)) { Write-Host "REFUSED: $RunFolder already holds a run. Use -Resume, or another folder."; exit 2 }
+
+$mutex = New-Object Threading.Mutex($false, "Global\QtecEmsRehearsal_$SimPort")
+if (-not $mutex.WaitOne(0)) { Write-Host 'REFUSED: a rehearsal is already running on this PC.'; exit 2 }
+$script:LogFile = Join-Path $RunFolder 'rehearsal.log'
+
+function Save-State {
+    $tmp = "$StateFile.tmp"
+    [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmp -Destination $StateFile -Force
+}
+
+# ---------------------------------------------------------------- simulator
+function Send-Sim([string]$command) {
+    $c = New-Object Net.Sockets.TcpClient
+    try {
+        $c.Connect('127.0.0.1', $ControlPort)
+        $c.ReceiveTimeout = 5000
+        $s = $c.GetStream()
+        $w = New-Object IO.StreamWriter($s); $w.NewLine = "`n"; $w.AutoFlush = $true
+        $r = New-Object IO.StreamReader($s)
+        $w.WriteLine($command)
+        $reply = $r.ReadLine()
+        if ($reply -notmatch '^ok') { throw "simulator: $reply" }
+        return $reply
+    } finally { $c.Close() }
+}
+function Start-Sim {
+    if (Get-PortOwner $SimPort) { $null = Send-Sim 'allon'; return }
+    if (-not (Test-Path -LiteralPath $SimExe)) { throw "the simulator is missing: $SimExe" }
+    $units = (Get-UnitIds $Meters) -join ','
+    $a = @('-listen', "127.0.0.1:$SimPort", '-units', $units, '-control', "127.0.0.1:$ControlPort", '-state', "`"$(Join-Path $RunFolder 'sim-state.json')`"")
+    $p = Start-Process -FilePath $SimExe -ArgumentList $a -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput (Join-Path $RunFolder 'sim.log') -RedirectStandardError (Join-Path $RunFolder 'sim.err.log')
+    Log "started the meter simulator (process $($p.Id), units $units)"
+    for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 500; try { $null = Send-Sim 's'; return } catch { } }
+    throw 'the simulator did not answer on its control port (see sim.err.log)'
+}
+function Stop-Sim {
+    try { $null = Send-Sim 'q' } catch { }
+}
+function Write-SimSample {
+    try {
+        $reply = Send-Sim 's'
+        $v = @{}
+        foreach ($m in [regex]::Matches($reply, 'unit (\d+) .*?e_act_del=(\d+) Wh')) { $v[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
+        $row = @((Format-Utc ([datetime]::UtcNow))) + @(Get-UnitIds $Meters | ForEach-Object { $v[[int]$_] })
+        Add-Content -LiteralPath $SimFile -Value ($row -join ',') -Encoding ascii
+    } catch { Log "could not read the simulator: $($_.Exception.Message)" }
+}
+
+# --------------------------------------------------- collector, API, database
+function Get-Metrics {
+    try {
+        $t = (Invoke-WebRequest "http://127.0.0.1:$HealthPort/metrics" -UseBasicParsing -TimeoutSec 3).Content
+        if ($t -is [byte[]]) { $t = [Text.Encoding]::UTF8.GetString($t) }
+    } catch { return $null }
+    $sum = { param($re) $s = $null; foreach ($m in [regex]::Matches($t, "(?m)^$re\s+(\S+)")) { $s = [double]$s + [double]::Parse($m.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) }; $s }
+    [pscustomobject]@{
+        start   = & $sum 'process_start_time_seconds'
+        rss     = & $sum 'process_resident_memory_bytes'
+        dbUp    = & $sum 'ems_db_up'
+        buffer  = [double](& $sum 'ems_buffer_rows(?:\{[^}]*\})?')
+        dropped = [double](& $sum 'ems_buffer_dropped_rows_total(?:\{[^}]*\})?')
+        online  = [double](& $sum 'ems_device_online\{[^}]*\}')
+    }
+}
+function Test-ApiHealth {
+    try {
+        $r = Invoke-RestMethod "http://127.0.0.1:$ApiPort/api/v1/health" -TimeoutSec 5
+        return ($r.status -eq 'ok' -and $r.db -eq 'up')
+    } catch { return $false }
+}
+$script:ApiSession = $null
+function Connect-Api {
+    $file = Join-Path $RunFolder 'api-login.dat'
+    if (Test-Path -LiteralPath $file) { $secure = (Get-Content -LiteralPath $file -TotalCount 1) | ConvertTo-SecureString }
+    elseif ($ApiPasswordFile) { $secure = ConvertTo-SecureString ((Get-Content -LiteralPath $ApiPasswordFile -TotalCount 1).Trim()) -AsPlainText -Force }
+    else { $secure = Read-Host -Prompt "Password of the EMS user '$ApiUser'" -AsSecureString }
+    $plain = (New-Object Net.NetworkCredential('', $secure)).Password
+    try {
+        $body = @{ username = $ApiUser; password = $plain } | ConvertTo-Json -Compress
+        $null = Invoke-RestMethod "http://127.0.0.1:$ApiPort/api/v1/auth/login" -Method Post -ContentType 'application/json' `
+            -Headers @{ 'X-EMS-CSRF' = '1' } -Body ([Text.Encoding]::UTF8.GetBytes($body)) -SessionVariable s -TimeoutSec 15
+    } finally { $plain = $null; $body = $null }
+    $script:ApiSession = $s
+    # kept encrypted for this Windows user on this PC, so the run can continue after a restart
+    ConvertFrom-SecureString $secure | Set-Content -LiteralPath $file -Encoding ascii
+}
+function Get-Api([string]$path) {
+    $url = "http://127.0.0.1:$ApiPort/api/v1$path"
+    for ($try = 0; ; $try++) {
+        try {
+            if ($script:ApiSession) { return Invoke-RestMethod $url -WebSession $script:ApiSession -TimeoutSec 120 }
+            return Invoke-RestMethod $url -TimeoutSec 120
+        } catch {
+            $resp = $_.Exception.Response
+            if ($try -eq 0 -and $resp -and [int]$resp.StatusCode -eq 401) {
+                if (-not $ApiUser) { throw 'the API needs a sign-in: give -ApiUser' }
+                Connect-Api; continue
+            }
+            throw
+        }
+    }
+}
+function Invoke-Sql([string]$sql) {
+    $f = Join-Path $RunFolder 'query.sql'
+    [IO.File]::WriteAllText($f, $sql, (New-Object Text.UTF8Encoding($false)))
+    $env:PGPASSWORD = (Get-Content -LiteralPath $DbPasswordFile -TotalCount 1).Trim()
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try {
+        $out = @(& $PsqlPath -h $DbHost -p $DbPort -U $DbUser -d $Database -X -w -A -t -F '|' -v ON_ERROR_STOP=1 -f $f 2>&1 | ForEach-Object { "$_" })
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+    if ($code -ne 0) { throw "database query failed: $($out -join ' ')" }
+    $rows = @()
+    foreach ($l in $out) { if ($l.Trim()) { $rows += , @($l.Trim() -split '\|') } }
+    return , $rows
+}
+function Get-ForeignList {
+    $rows = Invoke-Sql 'SELECT id, connection, unit_id FROM device;'
+    return , (Get-ForeignDevices -Rows $rows -Meters $Meters)
+}
+
+function Write-Sample {
+    $m = Get-Metrics
+    $api = Test-ApiHealth
+    $apiProc = Get-PortOwner $ApiPort
+    $row = @(
+        (Format-Utc ([datetime]::UtcNow)),
+        [int]($null -ne $m),
+        $(if ($m) { $m.start }), $(if ($m) { $m.rss }), $(if ($m) { $m.dbUp }), $(if ($m) { $m.buffer }), $(if ($m) { $m.dropped }), $(if ($m) { $m.online }),
+        [int]$api,
+        $(if ($apiProc) { $apiProc.Id }), $(if ($apiProc) { $apiProc.WorkingSet64 })
+    ) | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}', $_) }
+    if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss' -Encoding ascii }
+    Add-Content -LiteralPath $SamplesFile -Value ($row -join ',') -Encoding ascii
+}
+
+# ------------------------------------------------------------------- drills
+$serviceName = @{ collector = 'QtechEmsCollector'; api = 'QtechEmsApi'; database = $DbService }
+function Invoke-DrillAction($drill, [ValidateSet('stop', 'start')][string]$what) {
+    switch ($drill.kind) {
+        'network' { $null = Send-Sim $(if ($what -eq 'stop') { 'alloff' } else { 'allon' }); return $true }
+        'meter' { $null = Send-Sim "$(if ($what -eq 'stop') { 'off' } else { 'on' }) $($drill.unit)"; return $true }
+    }
+    if ($mode -eq 'Simulated') {
+        if (-not $ServiceHook) { return $false }
+        return [bool](@(& $ServiceHook $what $drill.kind) | Select-Object -Last 1)
+    }
+    if ($what -eq 'stop') { Stop-Service -Name $serviceName[$drill.kind] -Force } else { Start-Service -Name $serviceName[$drill.kind] }
+    return $true
+}
+# Puts back everything a drill takes away. Safe to call at any time.
+function Restore-All($drills) {
+    foreach ($d in @($drills)) {
+        if (-not $d -or $d.manual) { continue }
+        try { $null = Invoke-DrillAction $d 'start' } catch { Log "could not restore drill $($d.id): $($_.Exception.Message)" }
+    }
+}
+
+function Test-Recovered($drill) {
+    $m = Get-Metrics
+    $online = ($m -and $m.online -eq $Meters)
+    switch ($drill.kind) {
+        'api' { return (Test-ApiHealth) }
+        'collector' { return ($online -and $m.dbUp -eq 1) }
+        'network' { return $online }
+        'meter' { return $online }
+        default { return ($online -and $m.dbUp -eq 1 -and $m.buffer -eq 0 -and (Test-ApiHealth)) }
+    }
+}
+
+function Step-Drills {
+    $now = [datetime]::UtcNow
+    $start = ConvertTo-Utc $state.startUtc
+    $flag = Join-Path $RunFolder 'confirm.flag'
+    foreach ($d in @($state.drills)) {
+        if ($d.status -eq 'active') {
+            if ($now -ge (ConvertTo-Utc $d.startedUtc).AddMinutes($d.durationMin)) {
+                $null = Invoke-DrillAction $d 'start'
+                $d.status = 'recovering'; $d.restoredUtc = Format-Utc $now
+                Log "drill $($d.id): put back, waiting for recovery"
+                Save-State
+            }
+        } elseif ($d.status -eq 'waiting') {
+            if (Test-Path -LiteralPath $flag) {
+                Remove-Item -LiteralPath $flag -Force
+                if ($d.kind -eq 'power' -and $mode -eq 'Real') {
+                    Log 'the PC has not restarted since the power instruction, so the power drill is not done yet'
+                } else {
+                    $d.status = 'recovering'; $d.restoredUtc = Format-Utc $now; $d.startedUtc = Format-Utc $now; $d.note = 'confirmed by a person'
+                    Log "drill $($d.id): confirmed"
+                    Save-State
+                }
+            }
+        } elseif ($d.status -eq 'recovering') {
+            $limit = if ($d.kind -eq 'database') { $lim.BufferDrainSeconds } else { $lim.RecoverySeconds }
+            $since = ($now - (ConvertTo-Utc $d.restoredUtc)).TotalSeconds
+            if ($since -ge 5) {
+                $ok = Test-Recovered $d
+                if ($ok -or $since -gt $limit) {
+                    $d.status = 'done'; $d.recovered = [bool]($ok -and $since -le $limit); $d.recoveredUtc = Format-Utc $now
+                    Log "drill $($d.id): $(if ($d.recovered) { "recovered after $([int]$since) s" } else { "NOT recovered within $limit s" })"
+                    Save-State
+                }
+            }
+        }
+    }
+    # one automatic drill at a time; a hand drill that waits does not hold the others up
+    if (@($state.drills | Where-Object { $_.status -eq 'active' -or $_.status -eq 'recovering' }).Count) { return }
+    $next = @($state.drills | Where-Object { $_.status -eq 'pending' -and $now -ge $start.AddMinutes($_.offsetMin) } | Sort-Object offsetMin) | Select-Object -First 1
+    if (-not $next) { return }
+    if ($next.manual) {
+        if (@($state.drills | Where-Object { $_.status -eq 'waiting' }).Count) { return }
+        if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force }
+        $next.status = 'waiting'; $next.startedUtc = Format-Utc $now
+        Save-State
+        Write-Host ''
+        Write-Host '#############################  A PERSON IS NEEDED  #############################' -ForegroundColor Yellow
+        if ($next.kind -eq 'power') {
+            Log 'PULL THE POWER CABLE of this PC now. Wait one minute, plug it in, start the PC and sign in as the same user.'
+        } else {
+            Log 'UNPLUG THE NETWORK CABLE of this PC now, wait 5 minutes, plug it back in.'
+            Log "Then confirm, in a second PowerShell window: .\rehearsal.ps1 -ConfirmStep -RunFolder '$RunFolder'"
+        }
+        [console]::Beep(880, 700)
+        return
+    }
+    $next.status = 'active'; $next.startedUtc = Format-Utc $now
+    Save-State   # written before the action, so a restart in the middle is noticed
+    Log "drill $($next.id) starts: $(Get-DrillText $next)"
+    if (-not (Invoke-DrillAction $next 'stop')) {
+        $next.status = 'skipped'; $next.startedUtc = $null; $next.note = 'simulated: nothing was stopped'
+        Log "drill $($next.id): skipped (simulated)"
+        Save-State
+    }
+}
+
+# --------------------------------------------------------------- evaluation
+function ConvertFrom-Epoch([string]$s) { [datetime]::SpecifyKind([datetime]'1970-01-01', 'Utc').AddSeconds([double]::Parse($s, [Globalization.CultureInfo]::InvariantCulture)) }
+function Get-HourFloor([datetime]$t) { New-Object DateTime($t.Year, $t.Month, $t.Day, $t.Hour, 0, 0, [DateTimeKind]::Utc) }
+
+function Get-Checks {
+    $start = ConvertTo-Utc $state.startUtc
+    $end = ConvertTo-Utc $state.endUtc
+    # The API adds up whole hours. A real run compares the whole hours inside it, a short test the hours around it.
+    $wa = Get-HourFloor $start; $wb = (Get-HourFloor $end).AddHours(1)
+    if ($MinutesPerDay -eq 1440) { $wa = $wa.AddHours(1); $wb = Get-HourFloor $end }
+    $iso = { param($t) Format-Utc $t }
+    $inRun = "time >= '$(& $iso $start)' AND time <= '$(& $iso $end)'"
+    $drills = @($state.drills)
+    $checks = @()
+
+    $samples = @(Import-Csv -LiteralPath $SamplesFile | ForEach-Object {
+            [pscustomobject]@{ utc = ConvertTo-Utc $_.utc; up = ($_.up -eq '1'); start = $_.start; rss = $_.rss; buffer = $_.buffer; dropped = $_.dropped; api = ($_.api -eq '1'); apipid = $_.apipid; apirss = $_.apirss }
+        } | Where-Object { $_.utc -ge $start -and $_.utc -le $end })
+
+    $checks += Test-Health -Id 'collector' -Name 'Collector answering outside the drills' -EndUtc $end -Limits $lim -Drills $drills -Kinds @('collector', 'power') `
+        -Samples @($samples | ForEach-Object { [pscustomobject]@{ utc = $_.utc; ok = $_.up } })
+    $checks += Test-Health -Id 'api' -Name 'API healthy outside the drills' -EndUtc $end -Limits $lim -Drills $drills -Kinds @('api', 'database', 'power') `
+        -Samples @($samples | ForEach-Object { [pscustomobject]@{ utc = $_.utc; ok = $_.api } })
+
+    # restarts nobody asked for
+    $asked = 1 + @($drills | Where-Object { ($_.kind -eq 'collector' -or $_.kind -eq 'power') -and $_.startedUtc }).Count
+    $procs = @($samples | Where-Object { $_.up -and $_.start } | Select-Object -ExpandProperty start -Unique).Count
+    $unplanned = @($state.unplannedRestarts | Where-Object { $_ }).Count
+    $v = if ($procs -le $asked -and $unplanned -eq 0) { 'PASS' } else { 'FAIL' }
+    $checks += New-Check 'restarts' 'No restart of the collector or the PC that no drill asked for' $v "collector processes $procs (at most $asked), unplanned PC restarts $unplanned"
+
+    $maxBuf = [long](@($samples | Where-Object { $_.buffer } | ForEach-Object { [double]$_.buffer }) + 0 | Measure-Object -Maximum).Maximum
+    $dropped = [long](@($samples | Where-Object { $_.dropped } | ForEach-Object { [double]$_.dropped }) + 0 | Measure-Object -Maximum).Maximum
+    $lastBuf = @($samples | Where-Object { $_.up }) | Select-Object -Last 1
+    $checks += Test-Count 'buffer-dropped' 'Buffer lost no rows' $dropped $lim.MaxDroppedBufferRows
+    if ($lastBuf) { $checks += Test-Count 'buffer-empty' 'Buffer empty at the end' ([long][double]$lastBuf.buffer) 0 }
+    else { $checks += New-Check 'buffer-empty' 'Buffer empty at the end' 'NOT CHECKED' 'collector never answered' }
+
+    $checks += Test-Memory -Id 'memory-collector' -Name 'Collector memory flat' -Limits $lim `
+        -Samples @($samples | Where-Object { $_.rss } | ForEach-Object { [pscustomobject]@{ utc = $_.utc; start = $_.start; bytes = [double]$_.rss } })
+    $checks += Test-Memory -Id 'memory-api' -Name 'API memory flat' -Limits $lim `
+        -Samples @($samples | Where-Object { $_.apirss -and $_.api } | ForEach-Object { [pscustomobject]@{ utc = $_.utc; start = $_.apipid; bytes = [double]$_.apirss } })
+
+    $foreign = Get-ForeignList
+    $checks += Test-Count 'meters' 'Only simulated meters in the database' $foreign.Count 0
+
+    $dup = Invoke-Sql @"
+SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $inRun) a WHERE d < interval '1 second')
+     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $inRun) b WHERE d < interval '1 second')
+     + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $inRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
+"@
+    $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) 0
+
+    $readings = "SELECT t.device_id, c.tag_id, c.time FROM counter_reading c JOIN tag t ON t.id = c.tag_id WHERE t.key = 'e_act_del' AND c.quality = 0"
+    $gapRows = Invoke-Sql @"
+SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
+  SELECT device_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r) g
+ WHERE time - p > make_interval(secs => $([int]$lim.GapLimitSeconds));
+"@
+    $gaps = @($gapRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; from = ConvertFrom-Epoch $_[1]; to = ConvertFrom-Epoch $_[2] } })
+    $edgeRows = Invoke-Sql "SELECT device_id, extract(epoch FROM min(time)), extract(epoch FROM max(time)) FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r GROUP BY device_id;"
+    $edges = @($edgeRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; first = ConvertFrom-Epoch $_[1]; last = ConvertFrom-Epoch $_[2] } })
+    $checks += Test-Gaps -Gaps $gaps -PerDevice $edges -Drills $drills -Meters $Meters -StartUtc $start -EndUtc $end -Limits $lim
+
+    $resets = Invoke-Sql "SELECT count(*) FROM event WHERE kind = 'counter_reset' AND $inRun;"
+    $checks += Test-Count 'resets' 'No counter reset events' ([long]$resets[0][0]) $lim.MaxCounterResets
+    $badq = Invoke-Sql "SELECT (SELECT count(*) FROM counter_reading WHERE quality IN (3,4) AND $inRun) + (SELECT count(*) FROM sample WHERE quality IN (3,4) AND $inRun);"
+    $checks += Test-Count 'quality' 'No bad values or configuration errors' ([long]$badq[0][0]) $lim.MaxBadQualityRows
+
+    # energy: the readings the API window [wa, wb) adds up are the first at or after wa and the first at or after wb
+    $refRows = Invoke-Sql @"
+WITH r AS ($readings AND c.time >= '$(& $iso $wa)')
+SELECT device_id, extract(epoch FROM min(time)),
+       extract(epoch FROM coalesce(min(time) FILTER (WHERE time >= '$(& $iso $wb)'), max(time) FILTER (WHERE time < '$(& $iso $wb)'))) FROM r GROUP BY device_id;
+"@
+    $refs = @($refRows | Where-Object { $_[1] -and $_[2] } | ForEach-Object { [pscustomobject]@{ device = $_[0]; startUtc = ConvertFrom-Epoch $_[1]; endUtc = ConvertFrom-Epoch $_[2] } })
+    $ids = @(Get-UnitIds $Meters | ForEach-Object { "mtr-$_" })
+    $apiKwh = @{}
+    try {
+        $e = Get-Api "/energy/nodes?deviceId=$($ids -join ',')&from=$(& $iso $wa)&to=$(& $iso $wb)&grain=hour"
+        foreach ($d in @($e.devices)) { $apiKwh[$d.deviceId] = $d.total }
+        # keep only the simulator records near the moments that are compared
+        $times = @($refs | ForEach-Object { $_.startUtc; $_.endUtc })
+        $sim = New-Object System.Collections.ArrayList
+        $units = @(Get-UnitIds $Meters)
+        foreach ($line in [IO.File]::ReadLines($SimFile)) {
+            $c = $line.Split(',')
+            $t = ConvertTo-Utc $c[0]
+            $near = $false
+            foreach ($x in $times) { if ([math]::Abs(($t - $x).TotalSeconds) -le 90) { $near = $true; break } }
+            if (-not $near) { continue }
+            for ($i = 0; $i -lt $units.Count; $i++) { if ($c[$i + 1]) { [void]$sim.Add([pscustomobject]@{ utc = $t; unit = [int]$units[$i]; wh = [double]$c[$i + 1] }) } }
+        }
+        $checks += Test-Energy -SimSamples @($sim) -Refs $refs -Api $apiKwh -Meters $Meters -Limits $lim
+    } catch {
+        $checks += New-Check 'energy' "Energy from the API matches the simulators' counters" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
+    }
+
+    $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored') AND $inRun;"
+    $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
+    foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -Meters $Meters -MaxBufferRows $maxBuf -Limits $lim }
+    return , $checks
+}
+
+# --------------------------------------------------------------------- run
+$exit = 2
+try {
+    if (-not $Resume) {
+        $settings = @{}
+        foreach ($n in 'Database', 'InstallFolder', 'Days', 'Meters', 'ApiPort', 'HealthPort', 'SimPort', 'ControlPort', 'DbHost', 'DbPort', 'DbUser',
+            'DbPasswordFile', 'DbService', 'PsqlPath', 'SimExe', 'ApiUser', 'ApiPasswordFile', 'ServiceHook', 'MinutesPerDay') { $settings[$n] = Get-Variable -Name $n -ValueOnly }
+        Log "rehearsal ($mode) in $RunFolder"
+        Start-Sim
+        # everything must be healthy before the first drill
+        $ready = $false
+        for ($i = 0; $i -lt 60 -and -not $ready; $i++) {
+            $m = Get-Metrics
+            $ready = ($m -and $m.dbUp -eq 1 -and $m.online -eq $Meters -and (Test-ApiHealth))
+            if (-not $ready) { Start-Sleep -Seconds 3 }
+        }
+        if (-not $ready) { throw "not ready: the collector must be running with $Meters meters online and the database up, and the API healthy" }
+        if ($ApiUser) { Connect-Api }
+        $null = Get-Api "/energy/nodes?deviceId=mtr-10&from=$(Format-Utc (Get-HourFloor ([datetime]::UtcNow)))&to=$(Format-Utc (Get-HourFloor ([datetime]::UtcNow).AddHours(1)))&grain=hour"
+        $foreign = Get-ForeignList
+        if ($foreign.Count) { throw "the database holds meters that are not the simulated ones: $($foreign -join ', '). Use a clean rehearsal database." }
+        $now = [datetime]::UtcNow
+        $state = [pscustomobject]@{
+            mode = $mode; computerName = $env:COMPUTERNAME; startUtc = Format-Utc $now; endUtc = $null; finished = $false
+            lastHeartbeatUtc = Format-Utc $now; unplannedRestarts = @(); settings = $settings; limits = $lim; drills = $schedule
+        }
+        Save-State
+        $state = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
+        if ($mode -eq 'Real') {
+            # continue by itself when the same user signs in again after a restart
+            $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Resume -RunFolder `"$RunFolder`""
+            $who = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $who
+            $principal = New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Highest
+            $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([timespan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+            $null = Register-ScheduledTask -TaskName $ResumeTask -Action $action -Trigger $trigger -Principal $principal -Settings $set -Force
+        }
+    } else {
+        $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
+        $r = Resolve-Resume -State $state -NowUtc ([datetime]::UtcNow) -BootUtc $boot
+        Log 'rehearsal continues'
+        foreach ($msg in $r.Messages) { Log $msg }
+        Start-Sim
+        Restore-All $r.Restore
+        Save-State
+    }
+
+    if ($mode -eq 'Real') { Log 'Leave this window open. Do not let the PC sleep.' }
+    $lastSample = [datetime]::MinValue; $lastSim = [datetime]::MinValue; $lastBeat = [datetime]::MinValue
+    $total = $Days * $MinutesPerDay
+    $deadline = $null
+    while ($true) {
+        $now = [datetime]::UtcNow
+        if (($now - $lastSim).TotalSeconds -ge $SimSampleSeconds) { Write-SimSample; $lastSim = $now }
+        if (($now - $lastSample).TotalSeconds -ge $lim.SampleSeconds) { Write-Sample; $lastSample = $now }
+        if (-not $state.endUtc) {
+            try { Step-Drills } catch { Log "drill step failed, will try again: $($_.Exception.Message)" }
+            $open = @($state.drills | Where-Object { 'pending', 'active', 'recovering' -contains $_.status })
+            if (($now - (ConvertTo-Utc $state.startUtc)).TotalMinutes -ge $total -and -not $open.Count) {
+                $state.endUtc = Format-Utc $now
+                Save-State
+                Log "drills and running time are over; waiting $($lim.SettleMinutes) min for the energy figures to settle"
+            }
+        } else {
+            if (-not $deadline) { $deadline = (ConvertTo-Utc $state.endUtc).AddMinutes($lim.SettleMinutes) }
+            if ($now -ge $deadline) { break }
+        }
+        if (($now - $lastBeat).TotalSeconds -ge 10) { $state.lastHeartbeatUtc = Format-Utc $now; Save-State; $lastBeat = $now }
+        Start-Sleep -Seconds 1
+    }
+
+    $checks = Get-Checks
+    $overall = Get-OverallVerdict $checks
+    $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc }
+    Set-Content -LiteralPath (Join-Path $RunFolder 'result.md') -Value (New-ResultText -Checks $checks -Info $info -Limits $lim) -Encoding UTF8
+    [ordered]@{ overall = $overall; mode = $mode; checks = $checks; limits = $lim } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Encoding UTF8
+    $state.finished = $true
+    Save-State
+    Remove-Item -LiteralPath (Join-Path $RunFolder 'api-login.dat'), (Join-Path $RunFolder 'query.sql') -Force -ErrorAction SilentlyContinue
+    if ($mode -eq 'Real') { Unregister-ScheduledTask -TaskName $ResumeTask -Confirm:$false -ErrorAction SilentlyContinue }
+    Stop-Sim
+    Write-Host ''
+    foreach ($c in $checks) { Log ('{0,-11} {1}: {2}' -f $c.verdict, $c.name, $c.detail) }
+    Log "OVERALL: $overall. Result file: $(Join-Path $RunFolder 'result.md')"
+    $exit = if ($overall -eq 'PASS') { 0 } else { 1 }
+} catch {
+    Log "STOPPED: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))"
+} finally {
+    # leave nothing switched off; the state file keeps what is needed for -Resume
+    if ($state -and -not $state.finished) { Restore-All @($state.drills | Where-Object { $_.status -eq 'active' }) }
+    elseif (-not $state) { Stop-Sim }
+    $mutex.ReleaseMutex()
+}
+exit $exit
