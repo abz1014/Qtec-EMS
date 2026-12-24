@@ -50,10 +50,12 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
 - Order: dump -> `.sha256` -> local retention -> copy. Dump and `.sha256` are copied to `.part` names, the dump's SHA-256 is recomputed and must equal the original, then the checksum is renamed first and the dump last (a dump that is visible always has its checksum). The same `Keep` retention is applied to the second location. Leftover `.part` files of an interrupted earlier copy are deleted at the start of the copy step.
 - If the second location is missing, full, or the copy does not verify: an error line is printed, nothing partial is left there, and the exit code is **3**. The local backup is still good and kept. Exit 1 means the dump itself failed.
 - A warning is printed (the backup still succeeds) when the second location is on the same disk or volume as the first: that does not protect against a disk failure.
-- Nothing about the second location is secret: no password goes in the script or in the task. A share needs the account that runs the task to have write access to it (the SYSTEM account usually has none; use a service account).
+- No NAS password goes in a script or on a command line. SYSTEM reaches a share as the computer account on a domain PC; a workgroup PC needs the local account described under "Second copy on a NAS".
 - Dumps hold all data in clear text: restrict who can read the second location as well.
 
 ## Nightly schedule (Windows Task Scheduler)
+
+On an installed system `install.ps1 -BackupDir <folder>` does this for you, with the read-only login `ems_backup` (see [ops/install.md](ops/install.md)). The steps below are for doing it by hand.
 
 `db/scripts/install-nightly-backup.ps1` registers the task (run it in an elevated PowerShell). It is safe to run again (it replaces the task of the same name) and `-WhatIf` shows what it would do without changing anything:
 
@@ -69,6 +71,56 @@ Drop `-WhatIf` to register it. The task points at the script in the folder you r
 - The person who runs the restore drill needs read access to the password file too (or must supply the password another way); the file is restricted to the task account.
 - Check: `schtasks /Run /TN "QtecEMS-DB-Backup"` then `schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST` (Last Result must be 0; 3 means the second copy failed). Remove: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false`.
 - On Linux use a plain `crontab` line with `backup.sh` (with `-c` for the second copy).
+
+## Second copy on a NAS
+
+Create the folder first, one per site and server: `\\nas\qtec-ems\<site>\<server>`. Use the `\\server\share` form; a mapped drive letter is not visible to a task.
+
+### Domain PC
+
+1. On the NAS, give the computer account `DOMAIN\PCNAME$` write access to the share and the folder.
+2. Install with `-BackupDir D:\Backups\ems -BackupCopyTo \\nas\qtec-ems\<site>\<server>`. One task (SYSTEM) dumps and copies.
+3. Test: `schtasks /Run /TN "QtecEMS-DB-Backup"`, then `schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST`. Last Result 0 and a new `.dump` and `.sha256` on the NAS.
+
+### Workgroup PC
+
+SYSTEM cannot sign in to a NAS without a domain, so the copy runs as the local account `svc-qtec-backup`.
+
+1. On the NAS, create a user that may write to that folder only.
+2. Install with the same options. Choose a password for `svc-qtec-backup` when asked. This registers `QtecEMS-DB-Backup` (dump, SYSTEM) and `QtecEMS-DB-Backup-Copy` (copy, 2 hours later), and lets the account read the backup folder.
+3. Store the NAS login in that account's Credential Manager. Both passwords are typed at prompts, never on the command line (`<nas>` is the server name exactly as in the path):
+   ```powershell
+   runas /user:.\svc-qtec-backup "cmdkey /add:<nas> /user:<nas-user> /pass"
+   ```
+4. Test both: run `QtecEMS-DB-Backup`, wait until it has finished, then run `QtecEMS-DB-Backup-Copy`. Both need Last Result 0 and the dump must be on the NAS.
+5. If the copy task does not start (error `0x80070569`), give `svc-qtec-backup` the right "Log on as a batch job" (`secpol.msc`, Local Policies, User Rights Assignment).
+
+The copy task ends with an error (3) when the copy fails or the newest dump is older than 36 hours. If the account's password or the NAS password changes, repeat steps 3 and 4 (and for the account password, remove the copy task and run the installer again).
+
+To set the tasks up anew: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false` (and `-Copy`), then run `install.ps1` again. `uninstall.ps1` removes neither the tasks nor the account.
+
+## Restoring after a failed install
+
+Use this when the installer says the services are left stopped and you want to go back instead of finishing the new release. It loses the readings written after the backup, so agree it with the developer first.
+
+1. Keep the services stopped: `Stop-Service QtechEmsCollector, QtechEmsApi`.
+2. Find the newest `.dump` taken before the failed run, in the backup folder given to the installer.
+3. Restore it into a new database (never over the old one), as the PostgreSQL administrator:
+   ```powershell
+   cd C:\ProgramData\QtecEMS\previous\<time>\db\scripts     # after upgrade.ps1: these match the old version
+   .\restore.ps1 -Backup <folder>\<database>-<yyyyMMdd-HHmmss>.dump -AdminDsn postgres://postgres@127.0.0.1:5432/postgres `
+       -Target <database>_restored -PasswordFile <file with the administrator password>
+   ```
+   After a failed `install.ps1` there is no `previous` folder: use `db\scripts` of the release that made the backup.
+4. Give the restored database to the application login and swap the names, in `psql` as the administrator:
+   ```sql
+   ALTER DATABASE <database> RENAME TO <database>_failed;
+   ALTER DATABASE <database>_restored RENAME TO <database>;
+   ALTER DATABASE <database> OWNER TO ems;
+   ```
+   `restore.ps1` uses `--no-owner`, so the tables now belong to the administrator. Ask the developer to reassign them to `ems` before the next step.
+5. Put the old program files back: delete `bin`, `api`, `web`, `db` (and `node` if `previous` has one) in the install folder, move the folders from `previous\<time>` there, and copy `previous\<time>\VERSION.json` over `VERSION.json`.
+6. `Start-Service QtechEmsApi, QtechEmsCollector` and check both health addresses.
 
 ## Restore
 

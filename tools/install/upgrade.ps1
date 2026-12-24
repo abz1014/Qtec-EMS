@@ -12,10 +12,12 @@
     5. migrate  apply pending database migrations (the new release's db\migrations)
     6. start    API, then collector
     7. check    API /api/v1/health and collector /healthz must answer 200
-  If a check fails the old program files are put back and started again (rollback of PROGRAM FILES only).
-  A database migration that already ran is NOT undone: database changes are not rolled back by this script. If
-  a release with migrations must be reversed, restore the backup taken in step 3 (docs\runbooks\restoring-from-backup.md).
-  The config, secrets, data and logs are never touched. Older folders in previous\ beyond -KeepPrevious are deleted.
+  If a step fails and no migration was applied (or it was rolled back), the old program files are put back and
+  started again. If a migration WAS applied, the services are left stopped with the new program files in place and
+  the script says what to do (answer H2). Database changes are never undone by this script; to reverse a release
+  with migrations, restore the backup taken in step 3 (docs\backup-restore.md).
+  The config, secrets, data and logs are never touched, and no backup login or task is created or changed
+  (answer H4: existing sites keep their settings). Older folders in previous\ beyond -KeepPrevious are deleted.
   -WhatIf shows every step and changes nothing. It reads config\api.env, which only Administrators can read: without
   elevation the preview warns and uses placeholder settings. It never reads the database password.
 .PARAMETER ReleaseDir
@@ -45,6 +47,9 @@ $prevDir = $null
 $oldExes = @()
 $haveCollector = $false
 $wasRunning = @()
+$migrationStarted = $false
+$schemaBefore = ''
+$upgraded = $false
 $healthUrl = 'http://127.0.0.1:3000/api/v1/health'
 $apiPort = '3000'
 
@@ -59,6 +64,9 @@ function Restore-PreviousFiles {
         if (Test-Path $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
         if (Test-Path $old) { Move-Item -LiteralPath $old -Destination $cur }
     }
+    # the version record goes back with the files, or it would name the release that is not installed
+    $vf = Join-Path $prevDir 'VERSION.json'
+    if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force }
 }
 
 try {
@@ -141,6 +149,7 @@ try {
     if ((Get-BundledNode $ReleaseDir) -and (Test-Path -LiteralPath (Join-Path $Root 'node'))) { $replaceDirs += 'node' }
     Invoke-Act "move the old $($replaceDirs -join ', ') folders to $prevDir" {
         New-LockedFolder -Path $prevDir -Mode Program
+        Copy-Item -LiteralPath (Join-Path $Root 'VERSION.json') -Destination (Join-Path $prevDir 'VERSION.json') -Force
         foreach ($d in $replaceDirs) {
             Move-Item -LiteralPath (Join-Path $Root $d) -Destination (Join-Path $prevDir $d)
             $script:moved += $d
@@ -165,6 +174,10 @@ try {
     if ($WhatIfPreference) {
         Write-Host '  [WHATIF] would: apply pending migrations (db\migrations of the new release)' -ForegroundColor Yellow
     } else {
+        $psql = Get-PsqlPath
+        $schemaBefore = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
+        if (-not $schemaBefore) { throw 'cannot read the schema version of the database; no migration was run' }
+        $migrationStarted = $true
         $env:PGPASSWORD = $dbPw
         try { & (Join-Path $Root 'db\scripts\apply-migrations.ps1') -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
     }
@@ -188,18 +201,27 @@ try {
         Write-Host '  [WHATIF] would: start the API, then the collector, and check /api/v1/health and /healthz' -ForegroundColor Yellow
     }
     Set-Result 'Start and check' 'ok'
+    $upgraded = $true
 
     # ------------------------------------------------------------------- prune
     if (-not $WhatIfPreference) {
         $dirs = @(Get-ChildItem -LiteralPath (Join-Path $Root 'previous') -Directory | Sort-Object Name -Descending)
-        for ($i = $KeepPrevious; $i -lt $dirs.Count; $i++) {
+        for ($i = $KeepPrevious; $i -lt $dirs.Count -and $upgraded; $i++) {
             Write-Info "delete old previous\$($dirs[$i].Name)"
-            Remove-Item -LiteralPath $dirs[$i].FullName -Recurse -Force
+            try { Remove-Item -LiteralPath $dirs[$i].FullName -Recurse -Force } catch { Write-Warn "could not delete it: $($_.Exception.Message)" }
         }
     }
 } catch {
     Write-Host "  ERROR: $($_.Exception.Message)" -ForegroundColor Red
     $failed = $true
+    # answer H2
+    $after = ''
+    if ($migrationStarted) {
+        $pwNow = if (Test-Path -LiteralPath $pwFile) { (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim() } else { '' }
+        $after = Get-SchemaState -Psql (Get-PsqlPath) -Dsn $dsn -Password $pwNow
+        $pwNow = $null
+    }
+    $dbIntact = Test-DatabaseIntact $migrationStarted $schemaBefore $after
     if ($moved.Count -eq 0 -and $wasRunning.Count -gt 0 -and -not $WhatIfPreference) {
         # nothing was replaced: put the services back as they were (API first, then the collector)
         foreach ($n in @($script:ApiService, $script:CollectorService)) {
@@ -209,16 +231,23 @@ try {
         }
         Set-Result 'Rollback' 'nothing was changed; the services that were running were started again'
     }
-    if ($moved.Count -gt 0 -and -not $WhatIfPreference) {
+    if ($moved.Count -gt 0 -and -not $WhatIfPreference -and $dbIntact) {
         try {
             Restore-PreviousFiles $Root
             Start-Service -Name $script:ApiService
             if ($haveCollector) { Start-Service -Name $script:CollectorService }
             $ok = Wait-HttpOk $healthUrl 90
-            Set-Result 'Rollback' "old program files restored and started (API healthy: $ok). DATABASE migrations that ran are NOT undone: restore the backup in $BackupDir if needed."
+            Set-Result 'Rollback' "no database change: old program files restored and started (API healthy: $ok)"
         } catch {
             Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Old files are in $prevDir"
         }
+    } elseif ($moved.Count -gt 0 -and -not $WhatIfPreference) {
+        # the new files stay: they are the ones that match the database
+        $installed = @($script:ApiService); if ($haveCollector) { $installed += $script:CollectorService }
+        Set-Result 'Services' (Restore-ServicesAfterFailure -WasRunning $installed -FilesIntact $false -DatabaseIntact $false `
+            -SchemaBefore $schemaBefore -SchemaAfter $after -BackupDir $BackupDir `
+            -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 })
+        Set-Result 'Old files' "kept in $prevDir"
     }
 } finally {
     $dbPw = $null

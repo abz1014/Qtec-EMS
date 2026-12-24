@@ -7,8 +7,9 @@
   one-line file that only the account running the task may read. Restrict it, for example:
     icacls C:\ProgramData\QtecEMS\pgpass.txt /inheritance:r /grant:r "SYSTEM:R" "BUILTIN\Administrators:F"
   The DSN must not contain a password (use a password file). If -CopyTo is a network share, the account that runs
-  the task must be able to write to it (SYSTEM has no access to most shares: use -RunAs with a service account, and
-  give that account the password when Windows asks; this script never sees it).
+  the task must be able to write to it. SYSTEM reaches a share as the computer account (DOMAIN\PCNAME$) on a domain
+  PC. On a workgroup PC pass -CopyCredential: the dump stays a SYSTEM task and a second task "<TaskName>-Copy", run
+  as that local account, copies the newest dump (the NAS login is in that account's Credential Manager).
   Needs an elevated PowerShell (-WhatIf does not check this: the real run fails with "access denied" if it is not elevated).
   The task points at this script's folder, so install from a permanent folder (for example C:\QtecEMS\db\scripts), not a temporary copy. Remove the task with: Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false
 .EXAMPLE
@@ -24,11 +25,19 @@ param(
     [ValidateRange(1, 100000)][int]$Keep = 14,
     [ValidatePattern('^([01]\d|2[0-3]):[0-5]\d$')][string]$Time = '02:00',
     [string]$TaskName = 'QtecEMS-DB-Backup',
-    [string]$RunAs = 'SYSTEM'
+    [string]$RunAs = 'SYSTEM',
+    # workgroup PC: the second copy is made by a separate task that runs as this local account
+    [pscredential]$CopyCredential
 )
 $ErrorActionPreference = 'Stop'
 
 if ($Dsn -notmatch '^postgres(ql)?://') { throw 'Dsn must be a postgres:// URI' }
+$database = ''
+if ($CopyCredential) {
+    if (-not $CopyTo) { throw '-CopyCredential needs -CopyTo' }
+    if ($Dsn -notmatch '^postgres(ql)?://[^/]+/([A-Za-z_][A-Za-z0-9_]*)(\?|$)') { throw 'with -CopyCredential the Dsn must end in /<database>' }
+    $database = $Matches[2]
+}
 if ($Dsn -match '^[a-z]+://[^/@]*:[^@]+@' -or $Dsn -match '(?i)[?&]password=') { throw 'Dsn contains a password. Remove it and use -PasswordFile instead.' }
 foreach ($v in @($Dsn, $Dir, $PasswordFile, $CopyTo)) { if ($v -and $v.Contains('"')) { throw 'quotes are not allowed in the arguments' } }
 $backup = Join-Path $PSScriptRoot 'backup.ps1'
@@ -47,10 +56,18 @@ if (-not (Test-Path -LiteralPath $PasswordFile)) {
 # D:\ or \\nas\share\ turns the quote into a literal and the task gets broken arguments.
 function Format-Arg([string]$v) { '"' + ($v -replace '(\\+)$', '$1$1') + '"' }
 $argText = '-NoProfile -ExecutionPolicy Bypass -File {0} -Dsn {1} -Dir {2} -Keep {3} -PasswordFile {4}' -f (Format-Arg $backup), (Format-Arg $Dsn), (Format-Arg $Dir), $Keep, (Format-Arg $PasswordFile)
-if ($CopyTo) { $argText += ' -CopyTo {0}' -f (Format-Arg $CopyTo) }
+if ($CopyTo -and -not $CopyCredential) { $argText += ' -CopyTo {0}' -f (Format-Arg $CopyTo) }
 
 Write-Host "Task      : $TaskName (daily $Time, run as $RunAs)"
 Write-Host "Command   : powershell.exe $argText"
+$copyTask = "$TaskName-Copy"
+if ($CopyCredential) {
+    # 2 hours after the dump: the dump task is stopped after 2 hours, so it is finished by then
+    $copyTime = [datetime]::ParseExact($Time, 'HH:mm', [Globalization.CultureInfo]::InvariantCulture).AddHours(2).ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    $copyArgs = '-NoProfile -ExecutionPolicy Bypass -File {0} -CopyOnly -Database {1} -Dir {2} -Keep {3} -CopyTo {4}' -f (Format-Arg $backup), (Format-Arg $database), (Format-Arg $Dir), $Keep, (Format-Arg $CopyTo)
+    Write-Host "Copy task : $copyTask (daily $copyTime, run as $($CopyCredential.UserName))"
+    Write-Host "Command   : powershell.exe $copyArgs"
+}
 if ($RunAs -ne 'SYSTEM') { Write-Host "Note      : Windows will ask for the password of $RunAs; it is stored by Task Scheduler, not by this script." }
 
 if ($PSCmdlet.ShouldProcess($TaskName, "register nightly backup at $Time as $RunAs")) {
@@ -64,6 +81,13 @@ if ($PSCmdlet.ShouldProcess($TaskName, "register nightly backup at $Time as $Run
         $cred = Get-Credential -UserName $RunAs -Message "Password of $RunAs for the scheduled task (kept by Task Scheduler only)"
         Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
             -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
+    }
+    if ($CopyCredential) {
+        $copyAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $copyArgs
+        $copyTrigger = New-ScheduledTaskTrigger -Daily -At $copyTime
+        # the password goes to Task Scheduler inside this process, never on a command line
+        Register-ScheduledTask -TaskName $copyTask -Action $copyAction -Trigger $copyTrigger -Settings $settings `
+            -User $CopyCredential.UserName -Password $CopyCredential.GetNetworkCredential().Password -RunLevel Limited -Force | Out-Null
     }
     Write-Host "Registered. Test it: schtasks /Run /TN `"$TaskName`"; then schtasks /Query /TN `"$TaskName`" /V /FO LIST (Last Result must be 0)."
 }

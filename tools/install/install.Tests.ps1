@@ -885,12 +885,12 @@ Describe 'F-14 password steps with fake psql and fake store calls (answers 155, 
         (resolve $false 'absent' '' $false $true $okProbe).Password | Should Be 'whatif-placeholder'
     }
     It 'a given file password is used as it is for a new login' {
-        put $given 'My-Own-Pw-1'
-        (resolve $false 'absent' $given $false $false $okProbe).Password | Should Be 'My-Own-Pw-1'
+        put $given 'My-Own-Password-1'
+        (resolve $false 'absent' $given $false $false $okProbe).Password | Should Be 'My-Own-Password-1'
     }
     It 'the stored password is kept when the file holds the same one, and compared with case' {
         put $stored 'AbCd1234'; put $given 'AbCd1234'
-        $r = resolve $true 'present' $given $false $false $badProbe
+        $r = resolve $true 'present' $given $false $false $okProbe
         $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'AbCd1234'
         put $given 'abcd1234'
         { resolve $true 'present' $given $false $false $badProbe } | Should Throw 'refusing to change'
@@ -899,23 +899,23 @@ Describe 'F-14 password steps with fake psql and fake store calls (answers 155, 
     }
     It 'a stored password with no file is kept and returned for the migrations' {
         put $stored 'StoredPw99'
-        $r = resolve $true 'present' '' $false $false $badProbe
+        $r = resolve $true 'present' '' $false $false $okProbe
         $r.Plan.Action | Should Be 'Keep'; $r.Password | Should Be 'StoredPw99'
     }
     It 'nothing stored and a file that logs in: stored as it is (the check receives the file password)' {
-        put $given 'Current-Pw-7'; $script:probed = $null
+        put $given 'Current-Password-7'; $script:probed = $null
         $r = resolve $true 'absent' $given $false $false $okProbe
-        $r.Plan.Action | Should Be 'Store'; $r.Password | Should Be 'Current-Pw-7'
-        $script:probed | Should Be 'Current-Pw-7'
+        $r.Plan.Action | Should Be 'Store'; $r.Password | Should Be 'Current-Password-7'
+        $script:probed | Should Be 'Current-Password-7'
     }
     It 'nothing stored and a file that does not log in: refused, and the message says it could not be verified' {
         put $given 'Wrong-Pw-7'
         { resolve $true 'absent' $given $false $false $badProbe } | Should Throw 'could not be verified'
     }
     It 'the flag changes an existing login without asking the database first' {
-        put $given 'New-Pw-5'; $script:probed = $null
+        put $given 'New-Password-0005'; $script:probed = $null
         $r = resolve $true 'present' $given $true $false $badProbe
-        $r.Plan.Action | Should Be 'Alter'; $r.Password | Should Be 'New-Pw-5'
+        $r.Plan.Action | Should Be 'Alter'; $r.Password | Should Be 'New-Password-0005'
         $script:probed | Should BeNullOrEmpty
         $g = resolve $true 'present' '' $true $false $badProbe
         $g.Plan.Action | Should Be 'Alter'; $g.Password.Length | Should Be 32
@@ -1112,4 +1112,372 @@ Describe 'F-14 uninstall removes the node folder and VERSION.json with the progr
         $v | Should BeLessThan $j
     }
     It 'the help text says what stays without the switch' { $t | Should Match 'Without this switch VERSION.json stays' }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# F-14 part 2 (owner answers H1-H6, 2026-12-18). Nothing here installs, creates an account, a share, a task or a
+# service: every such command is replaced by a function in the test, and only temp folders are touched.
+Describe 'F-14 part 2: every install and database script parses' {
+    It 'has no parse errors' {
+        foreach ($d in $PSScriptRoot, (Join-Path $PSScriptRoot '..\..\db\scripts')) {
+            foreach ($f in Get-ChildItem -LiteralPath $d -Filter *.ps1) {
+                $errs = $null; $tokens = $null
+                $null = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errs)
+                if (@($errs).Count) { throw "$($f.Name): $($errs[0].Message) (line $($errs[0].Extent.StartLineNumber))" }
+            }
+        }
+    }
+}
+
+Describe 'F-14 H6: own passwords need 16 characters, a kept password is tested' {
+    $dir = Join-Path $env:TEMP ("f14b-h6-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path $dir
+    $stored = Join-Path $dir 'stored.txt'; $given = Join-Path $dir 'given.txt'
+    function put($f, $v) { [IO.File]::WriteAllText($f, "$v`n") }
+    $okProbe = { param($pw) $script:probed = $pw }
+    $badProbe = { param($pw) $script:probed = $pw; throw 'password authentication failed' }
+    function resolve($role, $state, $file, $reset, $preview, $probe) {
+        Resolve-DbPassword -RoleExists $role -SecretState $state -SecretFile $stored -DbPasswordFile $file -DbUser 'ems' -Reset $reset -Preview $preview -Probe $probe
+    }
+    It '15 characters are refused and 16 are accepted: new login, stored as it is, and reset' {
+        put $stored 'OtherStored99'
+        put $given ('a' * 15)
+        { resolve $false 'absent' $given $false $false $okProbe } | Should Throw 'at least 16 characters'
+        { resolve $true 'absent' $given $false $false $okProbe } | Should Throw 'at least 16 characters'
+        { resolve $true 'present' $given $true $false $okProbe } | Should Throw 'at least 16 characters'
+        { resolve $false 'absent' $given $false $true $okProbe } | Should Throw 'at least 16 characters'
+        put $given ('a' * 16)
+        (resolve $false 'absent' $given $false $false $okProbe).Plan.Action | Should Be 'Create'
+        (resolve $true 'absent' $given $false $false $okProbe).Plan.Action | Should Be 'Store'
+        (resolve $true 'present' $given $true $false $okProbe).Plan.Action | Should Be 'Alter'
+    }
+    It 'a kept short password of an existing site is not measured, but it is tested' {
+        put $stored 'short1'; $script:probed = $null
+        (resolve $true 'present' '' $false $false $okProbe).Plan.Action | Should Be 'Keep'
+        $script:probed | Should Be 'short1'
+    }
+    It 'a kept password that does not work stops the run and names the way out' {
+        put $stored 'StoredPw99'
+        { resolve $true 'present' '' $false $false $badProbe } | Should Throw 'does not work for the database login'
+        { resolve $true 'present' '' $false $false $badProbe } | Should Throw '-ResetDbPassword'
+        $m = ''; try { resolve $true 'present' '' $false $false $badProbe } catch { $m = $_.Exception.Message }
+        $m | Should Not Match 'StoredPw99'
+    }
+    It 'nothing is tested when the login does not exist yet or the stored file cannot be read in a preview' {
+        put $stored 'StoredPw99'; $script:probed = $null
+        (resolve $false 'present' '' $false $false $badProbe).Plan.Action | Should Be 'Create'
+        (resolve $true 'denied' '' $false $true $badProbe).Plan.Action | Should Be 'Keep'
+        $script:probed | Should BeNullOrEmpty
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 H3: the release is built with the pinned Node.js' {
+    $pin = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'node-version.txt') -TotalCount 1)
+    It 'the pin is one exact version of the major in .nvmrc' {
+        $pin | Should Match '^\d+\.\d+\.\d+$'
+        $pin.Split('.')[0] | Should Be ((Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\.nvmrc') -TotalCount 1).Trim().TrimStart('v').Split('.')[0])
+    }
+    It 'accepts only exactly that version' {
+        Get-NodePinProblem 'v22.1.3' '22.1.3' | Should BeNullOrEmpty
+        Get-NodePinProblem 'v22.1.4' '22.1.3' | Should Match 'v22\.1\.3 exactly'
+        Get-NodePinProblem 'v22.1.30' '22.1.3' | Should Match 'exactly'
+        Get-NodePinProblem 'v22.1.3' '22' | Should Match 'one exact version'
+        Get-NodePinProblem 'v22.1.3' '' | Should Match 'one exact version'
+    }
+}
+
+Describe 'F-14 H5: untagged builds are refused (real git in a scratch repository, nothing is built)' {
+    $base = Join-Path $env:TEMP ("f14b-h5-{0}" -f [guid]::NewGuid())
+    $repo = Join-Path $base 'repo'
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $repo 'tools\install')
+    foreach ($f in 'build-release.ps1', 'lib.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $repo "tools\install\$f") }
+    # the scratch pin is whatever node this PC has, so this block is about the tag only
+    $node = (Get-Command node -ErrorAction SilentlyContinue)
+    if ($node) { Set-Content -LiteralPath (Join-Path $repo 'tools\install\node-version.txt') -Value ((& $node.Source --version).Trim().TrimStart('v')) }
+    function git_([string[]]$a) { $null = Invoke-Native 'git' (@('-C', $repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false', '-c', 'core.autocrlf=false') + $a) -Fail }
+    git_ @('init', '-q'); git_ @('add', '-A'); git_ @('commit', '-q', '-m', 'x')
+    function build($n) {
+        $r = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $repo 'tools\install\build-release.ps1'), '-OutDir', (Join-Path $base $n), '-SkipBuild')
+        return ($r.Out -replace '\s+', ' ')
+    }
+    It 'a commit without a tag is refused' {
+        build 'o1' | Should Match 'has no git tag'
+    }
+    It 'a tagged commit with changes is refused' {
+        git_ @('tag', 'v9.9.9')
+        Set-Content -LiteralPath (Join-Path $repo 'extra.txt') -Value x
+        build 'o2' | Should Match 'changes that are not in the tag v9\.9\.9'
+        Remove-Item -LiteralPath (Join-Path $repo 'extra.txt')
+    }
+    It 'a clean tagged commit passes the check (it then stops at the missing build output)' {
+        $o = build 'o3'
+        $o | Should Match 'missing build output'
+        $o | Should Not Match 'git tag'
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 H2: is the database intact' {
+    It 'intact when no migration started, or the version is the same and clean' {
+        Test-DatabaseIntact $false '' '' | Should Be $true
+        Test-DatabaseIntact $true '24/false' '24/false' | Should Be $true
+    }
+    It 'not intact after any applied migration, a dirty state or an unreadable version' {
+        Test-DatabaseIntact $true '23/false' '24/false' | Should Be $false
+        Test-DatabaseIntact $true '23/false' '23/true' | Should Be $false
+        Test-DatabaseIntact $true '23/true' '23/true' | Should Be $false
+        Test-DatabaseIntact $true '23/false' '' | Should Be $false
+        Test-DatabaseIntact $true '' '' | Should Be $false
+    }
+    It 'reads the schema state through psql (fake), and keeps PGPASSWORD as it was' {
+        function fakepsql { $global:LASTEXITCODE = 0; $script:seen += "$env:PGPASSWORD"; if ("$args" -match 'to_regclass') { $script:has } else { $script:row } }
+        $before = $env:PGPASSWORD
+        $script:seen = @(); $script:has = 't'; $script:row = '24/false'
+        Get-SchemaState -Psql fakepsql -Dsn 'postgres://u@h/d' -Password 'secret-pw' | Should Be '24/false'
+        $script:seen[0] | Should Be 'secret-pw'
+        "$env:PGPASSWORD" | Should Be "$before"
+        $script:has = 'f'
+        Get-SchemaState -Psql fakepsql -Dsn 'postgres://u@h/d' -Password 'x' | Should Be '0/false'
+        function fakefail { $global:LASTEXITCODE = 2; 'connection refused' }
+        Get-SchemaState -Psql fakefail -Dsn 'postgres://u@h/d' -Password 'x' | Should BeNullOrEmpty
+    }
+}
+
+# Runs the real "catch" block of install.ps1 and upgrade.ps1 with every service and database call replaced.
+Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a failure' {
+    function catchBody($script) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $script), [ref]$null, [ref]$null)
+        $try = @($ast.EndBlock.Statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] })[0]
+        $t = $try.CatchClauses[0].Body.Extent.Text
+        return [scriptblock]::Create($t.Substring(1, $t.Length - 2))
+    }
+    $installCatch = catchBody 'install.ps1'
+    $upgradeCatch = catchBody 'upgrade.ps1'
+    function Start-Service { param($Name) $script:did += "start:$Name" }
+    function Stop-ServiceWait { param($Name, $Seconds) $script:did += "stop:$Name" }
+    function Get-PsqlPath { 'psql' }
+    function Get-SchemaState { param($Psql, $Dsn, $Password) $script:after }
+    function Restore-PreviousFiles { param($Root) $script:did += 'restore-files' }
+    function Wait-HttpOk { param($Url, $Seconds) $true }
+    function Set-Result($Step, $Text) { $script:results[$Step] = $Text }
+    $both = @('QtechEmsApi', 'QtechEmsCollector')
+
+    function failInstall($wasRunning, $migrationStarted, $before, $after, $filesStarted, $filesDone, $healthy) {
+        $script:did = @(); $script:results = @{}; $script:after = $after
+        $run = @{ WasRunning = $wasRunning; Quarantined = $false; FilesStarted = $filesStarted; FilesDone = $filesDone
+            MigrationStarted = $migrationStarted; SchemaBefore = $before; Healthy = $healthy }
+        $WhatIfPreference = $false; $failed = $false; $psql = 'psql'; $dbPw = 'x'; $DbUser = 'ems'; $PgHost = 'h'; $PgPort = 5432; $DbName = 'd'; $BackupDir = 'X:\bk'
+        try { throw 'boom' } catch { . $installCatch }
+        return ($script:did -join ',')
+    }
+    It 'the stubs are in place (no real service is touched)' {
+        (Get-Command Start-Service).CommandType | Should Be 'Function'
+        (Get-Command Stop-ServiceWait).CommandType | Should Be 'Function'
+    }
+    It 'install: failure before any migration starts the services again, API first' {
+        failInstall $both $false '' '' $false $false $false | Should Be 'start:QtechEmsApi,start:QtechEmsCollector'
+    }
+    It 'install: only the services that were running are started' {
+        failInstall @('QtechEmsCollector') $false '' '' $false $false $false | Should Be 'start:QtechEmsCollector'
+        failInstall @() $true '1/false' '2/false' $false $false $false | Should Be ''
+    }
+    It 'install: a rolled back migration starts them; an applied one leaves them stopped and says what to do' {
+        failInstall $both $true '23/false' '23/false' $false $false $false | Should Be 'start:QtechEmsApi,start:QtechEmsCollector'
+        failInstall $both $true '23/false' '24/false' $false $false $false | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi'
+        $script:results['After failure'] | Should Match 'LEFT STOPPED'
+        $script:results['After failure'] | Should Match '23/false, now: 24/false'
+        $script:results['After failure'] | Should Match 'install\.ps1'
+        $script:results['After failure'] | Should Match 'X:\\bk'
+    }
+    It 'install: a half-copied program leaves them stopped; a failure after healthy services changes nothing' {
+        failInstall $both $false '' '' $true $false $false | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi'
+        failInstall $both $true '23/false' '24/false' $true $true $true | Should Be ''
+    }
+
+    function failUpgrade($migrationStarted, $before, $after, $moved) {
+        $script:did = @(); $script:results = @{}; $script:after = $after
+        $WhatIfPreference = $false; $failed = $false; $schemaBefore = $before; $wasRunning = $both; $haveCollector = $true
+        $healthUrl = 'http://x'; $Root = 'X:\r'; $prevDir = 'X:\r\previous\1'; $BackupDir = 'X:\bk'; $dsn = 'postgres://u@h/d'
+        $pwFile = Join-Path $env:TEMP ("f14b-none-{0}" -f [guid]::NewGuid())
+        try { throw 'boom' } catch { . $upgradeCatch }
+        return ($script:did -join ',')
+    }
+    It 'upgrade: no database change puts the old files back and starts them' {
+        failUpgrade $false '' '' @('bin') | Should Be 'restore-files,start:QtechEmsApi,start:QtechEmsCollector'
+        failUpgrade $true '23/false' '23/false' @('bin') | Should Be 'restore-files,start:QtechEmsApi,start:QtechEmsCollector'
+    }
+    It 'upgrade: after a migration the old files are NOT put back and nothing is started' {
+        failUpgrade $true '23/false' '24/false' @('bin') | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi'
+        $script:results['Services'] | Should Match 'LEFT STOPPED'
+        $script:results['Old files'] | Should Match 'previous'
+    }
+    It 'upgrade: a failure before anything was replaced restarts what ran' {
+        failUpgrade $false '' '' @() | Should Be 'start:QtechEmsApi,start:QtechEmsCollector'
+    }
+}
+
+Describe 'F-14 H1: who writes the NAS copy' {
+    It 'domain PC: the computer account; workgroup PC: svc-qtec-backup; local disk: SYSTEM' {
+        $d = Get-BackupCopyPlan -CopyTo '\\nas\qtec-ems\s\pc' -PartOfDomain $true -Domain 'corp.local' -ComputerName 'EMSPC'
+        $d.Mode | Should Be 'Computer'; $d.Writer | Should Be 'corp.local\EMSPC$'
+        $w = Get-BackupCopyPlan -CopyTo '\\nas\qtec-ems\s\pc' -PartOfDomain $false -Domain 'WORKGROUP' -ComputerName 'EMSPC'
+        $w.Mode | Should Be 'Account'; $w.Writer | Should Be 'EMSPC\svc-qtec-backup'
+        (Get-BackupCopyPlan -CopyTo 'E:\bk' -PartOfDomain $false -Domain 'W' -ComputerName 'P').Mode | Should Be 'Direct'
+        (Get-BackupCopyPlan -CopyTo '' -PartOfDomain $false -Domain 'W' -ComputerName 'P').Mode | Should Be 'None'
+    }
+}
+
+Describe 'F-14 H1: the read-only backup login (fake psql, fake file writes)' {
+    function Invoke-PsqlSql { param([string]$Psql, [string]$HostName, [int]$Port, [string]$User, [string]$Db, [string]$Password, [string]$Sql, [string[]]$Hide = @())
+        $script:sql += [pscustomobject]@{ User = $User; Sql = $Sql; Hide = $Hide; Password = $Password }; $script:order += 'sql' }
+    function Write-Utf8NoBom([string]$Path, [string]$Text) { $script:files += [pscustomobject]@{ Path = $Path; Text = $Text }; $script:order += 'file' }
+    function Set-InstallAcl { param($Path, $Mode) $script:acl += $Mode }
+    function Set-AdminOwner { param($Path) }
+    function save($action, $source) {
+        $script:sql = @(); $script:files = @(); $script:order = @(); $script:acl = @()
+        $r = [pscustomobject]@{ Plan = [pscustomobject]@{ Action = $action; Source = $source }; Password = 'BACKUP-PW' }
+        Save-BackupLogin -Resolved $r -Query @{ Psql = 'psql'; HostName = 'h'; Port = 1 } -AdminUser 'postgres' -AdminPassword 'ADMIN-PW' -BackupUser 'ems_backup' -SecretFile 'X:\s\db-backup-password.txt'
+    }
+    It 'a new login: password stored privately first, login only, then pg_read_all_data' {
+        save 'Create' 'generated'
+        $script:order -join ',' | Should Be 'file,sql,sql'
+        $script:files[0].Path | Should Be 'X:\s\db-backup-password.txt'
+        $script:acl -join ',' | Should Be 'Private'
+        $script:sql[0].Sql | Should Match 'CREATE ROLE "ems_backup" LOGIN PASSWORD ''BACKUP-PW'''
+        $script:sql[0].Sql | Should Not Match 'SUPERUSER|CREATEDB|CREATEROLE'
+        ($script:sql[0].Hide -contains 'BACKUP-PW') | Should Be $true
+        $script:sql[1].Sql | Should Be 'GRANT pg_read_all_data TO "ems_backup";'
+    }
+    It 'a repair keeps the login and only makes sure of the grant' {
+        save 'Keep' 'stored'
+        $script:files.Count | Should Be 0
+        $script:sql.Count | Should Be 1
+        $script:sql[0].Sql | Should Match 'pg_read_all_data'
+    }
+    It 'a preview changes nothing' {
+        $WhatIfPreference = $true
+        try { save 'Create' 'generated' } finally { $WhatIfPreference = $false }
+        ($script:sql.Count + $script:files.Count) | Should Be 0
+    }
+}
+
+Describe 'F-14 H1: the local account of the workgroup copy step (fake account commands)' {
+    function Get-LocalUser { param($Name) if ($script:haveUser) { @{ Name = $Name } } }
+    function New-LocalUser { param($Name, $Password, [switch]$PasswordNeverExpires, [switch]$UserMayNotChangePassword, $Description) $script:did += "new:$Name" }
+    function Add-LocalGroupMember { param($SID, $Member) $script:did += "group:${SID}:$Member" }
+    function Invoke-Native { param($File, $ArgList, [switch]$Fail) $script:did += "$File $($ArgList -join ' ')"; @{ Code = 0; Out = '' } }
+    $dir = Join-Path $env:TEMP ("f14b-acct-{0}" -f [guid]::NewGuid())
+    $pw = New-Object Security.SecureString; 'abc'.ToCharArray() | ForEach-Object { $pw.AppendChar($_) }
+    It 'the stubs are in place' { (Get-Command New-LocalUser).CommandType | Should Be 'Function' }
+    It 'creates svc-qtec-backup, puts it in Users and lets it only read the backup folder' {
+        $script:did = @(); $script:haveUser = $false
+        Initialize-BackupAccount -Password $pw -BackupDir $dir
+        $script:did[0] | Should Be 'new:svc-qtec-backup'
+        $script:did[1] | Should Be 'group:S-1-5-32-545:svc-qtec-backup'
+        $script:did[2] | Should Be "icacls.exe $dir /grant svc-qtec-backup:(OI)(CI)RX"
+        $script:did.Count | Should Be 3
+    }
+    It 'an existing account is not changed' {
+        $script:did = @(); $script:haveUser = $true
+        Initialize-BackupAccount -Password $pw -BackupDir $dir
+        ($script:did -join ';') | Should Not Match 'new:|group:'
+    }
+    Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 H1: the scheduled tasks (fake Task Scheduler commands, nothing is registered)' {
+    function New-ScheduledTaskAction { param($Execute, $Argument) @{ Argument = $Argument } }
+    function New-ScheduledTaskTrigger { param([switch]$Daily, $At) @{ At = $At } }
+    function New-ScheduledTaskSettingsSet { param([switch]$StartWhenAvailable, $ExecutionTimeLimit, $MultipleInstances) @{} }
+    function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) @{ UserId = $UserId } }
+    function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, $Principal, $User, $Password, $RunLevel, [switch]$Force)
+        $global:f14bTasks += [pscustomobject]@{ Name = $TaskName; Args = $Action.Argument; At = $Trigger.At; System = $(if ($Principal) { $Principal.UserId }); User = $User; RunLevel = $RunLevel } }
+    $script = Join-Path $PSScriptRoot '..\..\db\scripts\install-nightly-backup.ps1'
+    $pwf = Join-Path $env:TEMP ("f14b-task-{0}.txt" -f [guid]::NewGuid())
+    Set-Content -LiteralPath $pwf -Value x
+    $sec = New-Object Security.SecureString; 'Task-Account-Pw'.ToCharArray() | ForEach-Object { $sec.AppendChar($_) }
+    $cred = New-Object Management.Automation.PSCredential('PC\svc-qtec-backup', $sec)
+    $base = @{ Dsn = 'postgres://ems_backup@127.0.0.1:5432/ems_site'; Dir = 'D:\bk'; PasswordFile = $pwf; CopyTo = '\\nas\qtec-ems\s\pc' }
+    It 'the stubs are in place' { (Get-Command Register-ScheduledTask).CommandType | Should Be 'Function' }
+    It 'domain PC: one SYSTEM task that dumps and copies' {
+        $global:f14bTasks = @()
+        $null = & $script @base 6>&1
+        $global:f14bTasks.Count | Should Be 1
+        $global:f14bTasks[0].System | Should Be 'SYSTEM'
+        $global:f14bTasks[0].Args | Should Match '-CopyTo "\\\\nas\\qtec-ems\\s\\pc"'
+    }
+    It 'workgroup PC: SYSTEM dumps without the NAS, the copy task runs 2 hours later as the local account' {
+        $global:f14bTasks = @()
+        $out = (& $script @base -CopyCredential $cred 6>&1 | Out-String)
+        $global:f14bTasks.Count | Should Be 2
+        $global:f14bTasks[0].Args | Should Not Match 'CopyTo|nas'
+        $c = $global:f14bTasks[1]
+        $c.Name | Should Be 'QtecEMS-DB-Backup-Copy'
+        $c.User | Should Be 'PC\svc-qtec-backup'
+        $c.RunLevel | Should Be 'Limited'
+        $c.At | Should Be '04:00'
+        $c.Args | Should Match '-CopyOnly -Database "ems_site" -Dir "D:\\bk"'
+        $c.Args | Should Not Match 'PasswordFile|Task-Account-Pw|postgres:'
+        $out | Should Not Match 'Task-Account-Pw'
+    }
+    It 'the copy time wraps past midnight' {
+        $global:f14bTasks = @()
+        $null = & $script @base -CopyCredential $cred -Time '23:30' 6>&1
+        $global:f14bTasks[1].At | Should Be '01:30'
+    }
+    It 'refuses a copy account without a second location' {
+        { & $script -Dsn $base.Dsn -Dir 'D:\bk' -PasswordFile $pwf -CopyCredential $cred 6>&1 } | Should Throw '-CopyTo'
+    }
+    Remove-Item -LiteralPath $pwf -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 H1: backup.ps1 -CopyOnly (temp folders, no database)' {
+    $base = Join-Path $env:TEMP ("f14b-copy-{0}" -f [guid]::NewGuid())
+    $src = Join-Path $base 'local'; $nas = Join-Path $base 'nas'
+    $null = New-Item -ItemType Directory -Force -Path $src, $nas
+    $script = Join-Path $PSScriptRoot '..\..\db\scripts\backup.ps1'
+    function dump([datetime]$when, [switch]$NoSum) {
+        $n = 'ems_site-{0}.dump' -f $when.ToString('yyyyMMdd-HHmmss')
+        [IO.File]::WriteAllText((Join-Path $src $n), "data $n")
+        if (-not $NoSum) { [IO.File]::WriteAllText((Join-Path $src "$n.sha256"), "$((Get-Sha256Hex (Join-Path $src $n)).ToLower())  $n`n") }
+        return $n
+    }
+    function copyOnly($to) { Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-CopyOnly', '-Database', 'ems_site', '-Dir', $src, '-CopyTo', $to) }
+    It 'fails when there is no complete dump' {
+        (copyOnly $nas).Code | Should Be 3
+    }
+    It 'copies the newest complete dump and its checksum, not a half-written one' {
+        $null = dump (Get-Date).AddHours(-26); $new = dump (Get-Date).AddHours(-2); $half = dump (Get-Date).AddHours(-1) -NoSum
+        (copyOnly $nas).Code | Should Be 0
+        Test-Path -LiteralPath (Join-Path $nas $new) | Should Be $true
+        Test-Path -LiteralPath (Join-Path $nas "$new.sha256") | Should Be $true
+        Test-Path -LiteralPath (Join-Path $nas $half) | Should Be $false
+    }
+    It 'reports a failed nightly dump: newest dump older than 36 hours gives exit 3' {
+        Get-ChildItem -LiteralPath $src | Remove-Item -Force
+        $n = dump (Get-Date).AddHours(-37)
+        $r = copyOnly $nas
+        $r.Code | Should Be 3
+        ($r.Out -replace '\s+', ' ') | Should Match '36 hours'
+        Test-Path -LiteralPath (Join-Path $nas $n) | Should Be $true
+    }
+    It 'a second location that is missing gives exit 3 and is not created' {
+        $missing = Join-Path $base 'not-there'
+        (copyOnly $missing).Code | Should Be 3
+        Test-Path -LiteralPath $missing | Should Be $false
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'F-14 H4: existing sites keep their settings' {
+    It 'upgrade.ps1 writes no settings, logins or tasks' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw
+        $t | Should Not Match 'Write-Utf8NoBom|install-nightly-backup|Save-BackupLogin|CREATE ROLE|Register-ScheduledTask'
+    }
+    It 'install.ps1 sets up the backup only when no task exists yet' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $t | Should Match 'if \(Get-ScheduledTask -TaskName \$script:BackupTask'
+        @([regex]::Matches($t, '\$scheduleBackup = \$true')).Count | Should Be 1
+    }
 }

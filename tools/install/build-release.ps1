@@ -10,13 +10,15 @@
 
   Node.js is bundled (F-14, answer 156): node.exe of this PC (or -NodeExe) is copied to node\node.exe, so the site PC needs no
   Node.js of its own. Its major version must be the one in .nvmrc, and the exact version is written to VERSION.json
-  ("bundledNode"). The version of the release is taken from the git tag (git describe --tags) and is also written into the
-  deployed api\package.json, so the API health check reports it (answer 193). Tag the release before building it.
+  ("bundledNode"). The exact Node.js version is pinned in
+  tools\install\node-version.txt (answer H3). The version of the release is the git tag of HEAD (git describe --tags
+  --exact-match) and is also written into the deployed api\package.json, so the API health check reports it (answer 193).
+  A commit without a tag, or with local changes, is refused (answer H5).
 .PARAMETER OutDir
   Where to write the release folder. Must not exist or must be empty.
 .PARAMETER NodeExe
   The node.exe to bundle. Default: the node.exe on PATH. It must be a stand-alone Node.js (the nodejs.org zip or an install
-  of it), and of the major version in .nvmrc.
+  of it), and exactly the version in tools\install\node-version.txt.
 .PARAMETER SkipBuild
   Use the build output that already exists (apps\api\dist, apps\web\dist) instead of building it again.
 .EXAMPLE
@@ -57,13 +59,18 @@ if (Test-Path -LiteralPath $nvmrc) {
     $want = ((Get-Content -LiteralPath $nvmrc -TotalCount 1) -replace '^v', '').Trim().Split('.')[0]
     if ($nodeVersion -notmatch ('^v' + [regex]::Escape($want) + '\.')) { throw "bundled Node.js must be version $want.x (.nvmrc), but $NodeExe is $nodeVersion" }
 }
+$pinProblem = Get-NodePinProblem $nodeVersion (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'node-version.txt') -TotalCount 1)
+if ($pinProblem) { throw $pinProblem }
 
 Push-Location $repo
 try {
     $commit = (& git rev-parse --short HEAD).Trim()
     $dirty = if ((& git status --porcelain -- . ':!demo-run' ':!.claude') ) { '-dirty' } else { '' }
-    $version = ((& git describe --tags --always --dirty 2>$null) -join '').Trim()
-    if (-not $version) { $version = "$commit$dirty" }
+    # answer H5: untagged (or changed) source is not released; "no tag" makes git print an error and nothing else
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $version = ((& git describe --tags --exact-match HEAD 2>$null) -join '').Trim() } finally { $ErrorActionPreference = $prevEap }
+    $tagProblem = Get-ReleaseTagProblem $version ([bool]$dirty)
+    if ($tagProblem) { throw $tagProblem }
 
     if (-not $SkipBuild) {
         Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }

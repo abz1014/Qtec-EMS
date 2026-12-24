@@ -1,6 +1,6 @@
 # Installing and upgrading Q-Tech EMS on a Windows PC
 
-Plan item D-1 (gap G4), extended by plan item F-14 (part 1: random database password, no silent password change, bundled Node.js, release version, weather off, one version per install). Scripts: `tools/install/`. Status of each part is in the last section.
+Plan item D-1 (gap G4), extended by plan item F-14 (part 1: random database password, no silent password change, bundled Node.js, release version, weather off, one version per install; part 2: nightly backup, services after a failure, pinned Node.js, tagged builds only, password rules). Scripts: `tools/install/`. Status of each part is in the last section.
 
 The installer puts the whole system on one Windows PC: the database objects, the **API service** (it also serves the web app), the **collector service**, the config files and their permissions. It repairs when run again, it upgrades with a backup and a way back for the program files, and it removes the services without touching data.
 
@@ -19,7 +19,7 @@ Default install root `C:\ProgramData\QtecEMS` (the same folder `tools/dev-admin-
 | `db` | `migrations` and `scripts` (backup, restore, apply-migrations) | everyone (read) |
 | `templates` | meter templates | everyone (read) |
 | `config` | `api.env` (API settings, no password), `site.yaml` (collector) | SYSTEM and Administrators only |
-| `secrets` | `db-password.txt` (database password of the application login) | SYSTEM and Administrators only |
+| `secrets` | `db-password.txt` (database password of the application login), `db-backup-password.txt` (read-only backup login) | SYSTEM and Administrators only |
 | `data` | collector buffer | SYSTEM and Administrators only |
 | `logs` | `api.log`, `collector.log`, installer logs | SYSTEM and Administrators only |
 | `previous` | the last program files before an upgrade (for the way back) | everyone (read) |
@@ -71,7 +71,7 @@ On the site PC:
 
    The same `Set-ExecutionPolicy -Scope Process Bypass` line may be needed in the Administrator PowerShell on the site PC before `install.ps1`. It changes nothing outside that window.
 
-   The build PC needs a stand-alone `node.exe` of the major version in `.nvmrc` (the one on PATH, or `-NodeExe <path>`): it is copied into the release and its exact version is written to `VERSION.json` (`bundledNode`). The release version is taken from the git tag (`git describe --tags`), so **tag the release first**; the same text is written into the API's `package.json`, so `/api/v1/health` shows it.
+   The build PC needs a stand-alone `node.exe` of **exactly** the version in `tools/install/node-version.txt` (the one on PATH, or `-NodeExe <path>`): it is copied into the release and written to `VERSION.json` (`bundledNode`). To move to a newer Node.js, change that file (and tag again). The release version is the git tag of the commit, and **a commit without a tag, or with local changes, is refused**; the same text is written into the API's `package.json`, so `/api/v1/health` shows it.
 
    Copy that folder to the site PC (USB or share). It contains `VERSION.json` and `SHA256SUMS`; the installer refuses a folder that is incomplete or changed.
 6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
@@ -94,7 +94,7 @@ Open PowerShell **as Administrator** in the release folder.
        -AdminPasswordFile C:\secure\pgadmin.txt
    ```
 
-   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it is not checked for strength.) If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
+   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it needs at least 16 characters.) Add `-BackupDir <folder>` so the nightly backup is scheduled (see "Nightly backup"). If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
 
    What it does, in order: refuses when another version is installed (see "One version per install") → checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, decides what happens to the application login's password (and refuses before anything is stopped when it would change one silently), creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
 
@@ -115,12 +115,23 @@ The installer never changes the password of a database login that already exists
 | Situation | Result |
 |---|---|
 | Login does not exist | Created with the file password (`-DbPasswordFile`), else the stored one, else a random one. |
-| Login exists, password stored | Kept. A different password in `-DbPasswordFile` is refused. |
+| Login exists, password stored | Kept, and tested: if it no longer logs in, the run is refused. A different password in `-DbPasswordFile` is refused. |
 | Login exists, nothing stored, `-DbPasswordFile` holds its current password | Stored as it is (the installer checks that it logs in to the site database, or to `postgres` when that does not exist yet; if `pg_hba.conf` blocks the check the message says it could not be verified); the database is not changed. |
 | Login exists, nothing stored, no working password | Refused. |
 | `-ResetDbPassword` | A new password (from `-DbPasswordFile`, else random) is set on the existing login and stored. Every other tool that uses the login must get the new password. |
 
 A refusal happens before any service is stopped or any backup is taken, and changes nothing in the database.
+
+A password you bring yourself (`-DbPasswordFile`) needs at least 16 characters. A password that is already stored on an existing site is not measured, only tested; existing sites keep their settings.
+
+### If an install or upgrade fails
+
+| What happened | Services |
+|---|---|
+| No database migration was applied, or the failing one was rolled back, and the program files are whole | The services that ran before are started again (`upgrade.ps1` first puts the old program files back). |
+| A migration was applied (or the database state cannot be read), or `install.ps1` had only half copied the program | **Left stopped on purpose.** An older program on a newer database is worse than being down. The script says what to do. |
+
+When they are left stopped: fix the error, then run `install\install.ps1 -DbName <database-name> -BackupDir <folder>` of the **new** release. To go back instead, follow "Restoring after a failed install" in [../backup-restore.md](../backup-restore.md). The services start automatically when the PC restarts, so do not restart the PC before this is fixed.
 
 ### One version per install
 
@@ -150,12 +161,18 @@ The same command can be run again at any time. It keeps what is right and fixes 
 
 ### Nightly backup
 
-The installer does not schedule the backup yet (F-14 part 2, see the last section). After the install, run the D-2 task installer once (see [../backup-restore.md](../backup-restore.md)):
+With `-BackupDir` the installer schedules the task `QtecEMS-DB-Backup` (daily 02:00, `-BackupTime`, runs as SYSTEM). The dump uses its own read-only database login (`ems_backup`, `pg_read_all_data`); its random password is in `secrets\db-backup-password.txt`. A task that already exists is left as it is. Without `-BackupDir` (or with `-SkipDatabase`) nothing is scheduled and the run says so.
+
+Second copy on a NAS (create the folder first; one folder per site and server):
 
 ```powershell
-C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db-user>@127.0.0.1:5432/<database-name> `
-    -Dir D:\Backups\ems -PasswordFile C:\ProgramData\QtecEMS\secrets\db-password.txt
+.\install\install.ps1 -DbName <database-name> -BackupDir D:\Backups\ems -BackupCopyTo \\nas\qtec-ems\<site>\<server>
 ```
+
+- **Domain PC:** the SYSTEM task copies too. On the NAS, give the computer account `DOMAIN\PCNAME$` write access.
+- **Workgroup PC:** the installer asks for a password for the local account `svc-qtec-backup`, creates it, and registers a second task for the copy. You then store the NAS login for that account once.
+
+Both cases, step by step, and how to test them: [../backup-restore.md](../backup-restore.md). On a site that is already installed, run `install.ps1` of the **same** version again with these options.
 
 ## Upgrade
 
@@ -167,8 +184,8 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems
    ```
 
-   Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
-3. If a check fails, the script puts the old program files back and starts them. **The database is not rolled back**: a migration that already ran stays. If a release with migrations must be reversed, restore the backup taken in step 2 of the upgrade as in [../runbooks/restoring-from-backup.md](../runbooks/restoring-from-backup.md), with the developer's agreement. Read [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md) before a release that has migrations (the owner approves those first).
+   An upgrade changes no settings and creates no backup login or task. Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
+3. If a step fails, see "If an install or upgrade fails". After an applied migration the new program files stay, the old ones are in `previous\<time>`, and the services are left stopped. **The database is not rolled back** by the script: restore the backup taken in step 2 of the upgrade as in [../backup-restore.md](../backup-restore.md), with the developer's agreement. Read [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md) before a release that has migrations (the owner approves those first).
 
 ## Uninstall
 
@@ -187,6 +204,9 @@ The database and the nightly backup task are never removed by the script. To rem
 |---|---|
 | `node.exe (Node.js 22 or newer) not found` | The release has no bundled Node.js: use a release made by the current `build-release.ps1`, install Node.js 22 LTS for all users, or pass `-NodePath`. |
 | `install.ps1 does not put a different version over an existing one` | Another version is installed. Use `upgrade.ps1` (it takes a backup). |
+| `does not work for the database login` | The stored password no longer matches. Put the login's password back, or use `-ResetDbPassword`. |
+| `SERVICES LEFT STOPPED on purpose` | A migration ran before the failure. Follow the two ways in the message. |
+| `has no git tag` / `Node.js ... exactly` (build PC) | Tag the commit, or use the Node.js version in `tools/install/node-version.txt`. |
 | `refusing to change the database login` | The login exists and the password would change or is not known. Read the message; `-ResetDbPassword` sets a new one on purpose. |
 | `TimescaleDB extension is not installed` / `not in shared_preload_libraries` | Install or enable TimescaleDB for your PostgreSQL version; the installer does not do it. |
 | `TCP port ... is already used` | Another program uses the API port; pass another `-ApiPort`. |
@@ -201,6 +221,7 @@ Left for later parts of F-14 (see the pull request for why each waits):
 
 - HTTPS on the LAN (answers 160, 189): needs a reverse proxy, a new dependency the owner must confirm first.
 - Registering the services for the Windows pre-shutdown notice (answer 166): the service library in use cannot do it; needs a change of the service code.
-- Scheduling the nightly backup from the installer, under a dedicated low-privilege account, with the NAS folder `\\nas\qtec-ems\<site>\<server>\` (answers 158, 207, 6, 188): how that account reads the database password is not settled.
+- Weekly backup copies kept 8 weeks, and an alert when the newest copy is older than 36 hours (answers 5, 188). Only the workgroup copy task reports a stale dump (exit code 3).
+- The nightly backup of part 2 has been tested with stand-in commands only: not on a real domain or workgroup PC, NAS or database.
 
 Also not done: no IIS, no custom service account, no installing of PostgreSQL or TimescaleDB, no database rollback, and the service wrapper has been tested in the foreground and by unit tests but not yet as a registered Windows service on a clean PC.

@@ -13,6 +13,10 @@ $script:ApiService       = 'QtechEmsApi'
 $script:SidSystem = 'S-1-5-18'
 $script:SidAdmins = 'S-1-5-32-544'
 $script:SidUsers  = 'S-1-5-32-545'
+$script:MinOwnPasswordLength = 16                    # answer H6
+$script:BackupTask = 'QtecEMS-DB-Backup'
+$script:BackupAccount = 'svc-qtec-backup'            # answer H1 (workgroup PC)
+$script:BackupSecretName = 'secrets\db-backup-password.txt'
 
 function Write-Info([string]$m) { Write-Host "  $m" }
 function Write-Warn([string]$m) { Write-Host "  WARNING: $m" -ForegroundColor Yellow }
@@ -272,7 +276,8 @@ function Get-ReleaseInfo([string]$Dir) {
 function Resolve-DbPassword {
     param(
         [bool]$RoleExists, [string]$SecretState, [string]$SecretFile, [string]$DbPasswordFile,
-        [string]$DbUser, [bool]$Reset, [bool]$Preview, [scriptblock]$Probe
+        [string]$DbUser, [bool]$Reset, [bool]$Preview, [scriptblock]$Probe,
+        [string]$SecretName = 'secrets\db-password.txt', [string]$ResetSwitch = '-ResetDbPassword'
     )
     $haveStored = ($SecretState -eq 'present') -or ($SecretState -eq 'denied')
     $storedPw = if ($SecretState -eq 'present') { Read-SecretValue $SecretFile '' } else { $null }
@@ -285,7 +290,12 @@ function Resolve-DbPassword {
     $plan = Get-DbPasswordPlan -RoleExists $RoleExists -HaveStored $haveStored -FileGiven ([bool]$DbPasswordFile) `
         -FileSameAsStored $same -FileWorksForLogin $works -Reset $Reset
     if ($plan.Action -eq 'Refuse') {
-        throw "refusing to change the database login '$DbUser': $($plan.Reason). Other tools may use this login, so the database and the services were not changed. To set a new password anyway, run again with -ResetDbPassword (the new password is stored in secrets\db-password.txt, and every other tool that uses '$DbUser' must be given it)."
+        throw "refusing to change the database login '$DbUser': $($plan.Reason.Replace('secrets\db-password.txt', $SecretName)). Other tools may use this login, so the database and the services were not changed. To set a new password anyway, run again with $ResetSwitch (the new password is stored in $SecretName, and every other tool that uses '$DbUser' must be given it)."
+    }
+    # answer H6: a password the user brings needs at least 16 characters. A stored password that is kept is not
+    # measured (answer H4: existing sites keep their settings), but it is tested against the database below.
+    if ($plan.Source -eq 'file' -and $filePw.Length -lt $script:MinOwnPasswordLength) {
+        throw "the password in -DbPasswordFile is too short: an own password needs at least $($script:MinOwnPasswordLength) characters. Leave -DbPasswordFile out and the installer makes a strong one. Nothing was changed."
     }
     $pw = switch ($plan.Source) {
         'file'      { $filePw }
@@ -294,6 +304,13 @@ function Resolve-DbPassword {
         default     { $null }
     }
     if ($null -eq $pw -and $plan.Action -eq 'Keep') { $pw = if ($null -ne $storedPw) { $storedPw } else { 'whatif-placeholder' } }
+    # answer H6: a kept password is tested against the database before anything is stopped or changed
+    if ($RoleExists -and $plan.Action -eq 'Keep' -and $null -ne $storedPw) {
+        try { $null = & $Probe $storedPw }
+        catch {
+            throw "the password stored in $SecretName does not work for the database login '$DbUser' (or pg_hba.conf does not let it connect for the check). The database and the services were not changed. Put the login's real password back, or run again with $ResetSwitch to set and store a new one."
+        }
+    }
     return [pscustomobject]@{ Plan = $plan; Password = $pw }
 }
 
@@ -301,7 +318,8 @@ function Resolve-DbPassword {
 # password and no login, which the next run repairs); for an existing login the database is changed first and the file second.
 # The three actions are scriptblocks so a test can record the order. Each gets the password as its argument.
 function Save-DbPassword {
-    param($Resolved, [scriptblock]$StoreSecret, [scriptblock]$CreateRole, [scriptblock]$AlterRole, [scriptblock]$Note)
+    param($Resolved, [scriptblock]$StoreSecret, [scriptblock]$CreateRole, [scriptblock]$AlterRole, [scriptblock]$Note,
+        [string]$SecretName = 'secrets\db-password.txt', [string]$ResetSwitch = '-ResetDbPassword')
     $plan = $Resolved.Plan; $pw = $Resolved.Password
     $mustStore = ($plan.Action -in @('Create', 'Alter', 'Store')) -and ($plan.Source -ne 'stored')
     if ($mustStore -and $plan.Action -eq 'Create') { & $StoreSecret $pw }
@@ -312,7 +330,7 @@ function Save-DbPassword {
         try { & $StoreSecret $pw }
         catch {
             if ($plan.Action -eq 'Alter') {
-                throw "the password of the database login WAS changed, but storing it in secrets\db-password.txt failed ($($_.Exception.Message)). The stored password may no longer match the login: run this script again with -ResetDbPassword to set and store a new one."
+                throw "the password of the database login WAS changed, but storing it in $SecretName failed ($($_.Exception.Message)). The stored password may no longer match the login: run this script again with $ResetSwitch to set and store a new one."
             }
             throw
         }
@@ -940,4 +958,141 @@ function Initialize-InstallLayout {
             }
         }
     } finally { $script:ExtraTrust = @() }
+}
+
+# ------------------------------------------------- failed install (answer H2)
+# The schema as "version/dirty" ("0/false": no migration yet), or $null when it cannot be read.
+function Get-SchemaState {
+    param([string]$Psql, [string]$Dsn, [string]$Password)
+    $prev = $env:PGPASSWORD
+    try {
+        if ($Password) { $env:PGPASSWORD = $Password }
+        $a = @('-X', '-q', '-At', '-w', '-v', 'ON_ERROR_STOP=1', '-d', $Dsn, '-c')
+        $t = Invoke-Native $Psql ($a + "SELECT to_regclass('public.schema_migrations') IS NOT NULL")
+        if ($t.Code -ne 0) { return $null }
+        if ($t.Out -eq 'f') { return '0/false' }
+        if ($t.Out -ne 't') { return $null }
+        $r = Invoke-Native $Psql ($a + "SELECT version::text || '/' || dirty::text FROM schema_migrations")
+        if ($r.Code -ne 0) { return $null }
+        if (-not $r.Out) { return '0/false' }
+        return $r.Out
+    } catch { return $null }
+    finally {
+        if ($null -eq $prev) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue -WhatIf:$false } else { $env:PGPASSWORD = $prev }
+    }
+}
+
+# Intact: no migration was started, or the schema is readable, clean and at the same version as before (a failed
+# migration runs in one transaction, so it was rolled back). Anything unknown counts as NOT intact.
+function Test-DatabaseIntact {
+    param([bool]$MigrationStarted, [string]$Before, [string]$After)
+    if (-not $MigrationStarted) { return $true }
+    return [bool]($Before -and $After -and $Before -eq $After -and $After -notmatch '/(t|true)$')
+}
+
+# Answer H2. $WasRunning: the services that ran before this script touched anything. Restarts them only when the
+# program files and the database are intact; otherwise stops them and says what to do. Returns the text for the summary.
+function Restore-ServicesAfterFailure {
+    param([string[]]$WasRunning = @(), [bool]$FilesIntact, [bool]$DatabaseIntact, [string]$BackupDir,
+        [string]$SchemaBefore, [string]$SchemaAfter, [scriptblock]$Start, [scriptblock]$Stop)
+    if (@($WasRunning).Count -eq 0) { return '' }
+    if ($FilesIntact -and $DatabaseIntact) {
+        $done = @(); $bad = @()
+        foreach ($n in @($script:ApiService, $script:CollectorService)) {
+            if ($WasRunning -notcontains $n) { continue }
+            try { & $Start $n; $done += $n } catch { $bad += "$n ($($_.Exception.Message))" }
+        }
+        $text = 'the previous version and the database are intact'
+        if ($done.Count) { $text += "; started again: $($done -join ', ')" }
+        if ($bad.Count) { $text += "; COULD NOT start: $($bad -join ', '). Start them by hand with Start-Service." }
+        return $text
+    }
+    $notStopped = @()
+    foreach ($n in @($script:CollectorService, $script:ApiService)) {
+        try { & $Stop $n } catch { $notStopped += "$n ($($_.Exception.Message))" }
+    }
+    $why = if (-not $DatabaseIntact) {
+        "the database was changed by a migration (schema before: $(if ($SchemaBefore) { $SchemaBefore } else { 'unknown' }), now: $(if ($SchemaAfter) { $SchemaAfter } else { 'unknown' }))"
+    } else { 'the program files were only partly replaced' }
+    $bk = if ($BackupDir) { " The backup taken before is in $BackupDir." } else { '' }
+    $text = "SERVICES LEFT STOPPED on purpose: $why. An older program on a newer database is worse than being down.`n" +
+        "    What to do: 1) fix the error shown above; 2) run install\install.ps1 of the NEW release again (with -BackupDir <folder>): it finishes the work and starts the services.`n" +
+        "    Or go back: restore the database backup (docs\backup-restore.md, 'Restoring after a failed install'), put the old program files back, then start the services.$bk`n" +
+        "    The services start automatically when the PC restarts: do not restart it before this is fixed."
+    if ($notStopped.Count) { $text += "`n    COULD NOT stop: $($notStopped -join ', '). Stop them by hand with Stop-Service." }
+    return $text
+}
+
+# --------------------------------------------------- nightly backup (answer H1)
+# Who writes the second copy. Pure decision.
+#   None     : no second location
+#   Direct   : a local disk; the SYSTEM task copies
+#   Computer : network share, domain PC; the SYSTEM task copies as the computer account (DOMAIN\PCNAME$)
+#   Account  : network share, workgroup PC; a separate task copies as the local account svc-qtec-backup
+function Get-BackupCopyPlan {
+    param([string]$CopyTo, [bool]$PartOfDomain, [string]$Domain, [string]$ComputerName)
+    if (-not $CopyTo) { return [pscustomobject]@{ Mode = 'None'; Writer = '' } }
+    if (-not $CopyTo.StartsWith('\\')) { return [pscustomobject]@{ Mode = 'Direct'; Writer = 'SYSTEM' } }
+    if ($PartOfDomain) { return [pscustomobject]@{ Mode = 'Computer'; Writer = "$Domain\$ComputerName`$" } }
+    return [pscustomobject]@{ Mode = 'Account'; Writer = "$ComputerName\$($script:BackupAccount)" }
+}
+
+# The read-only database login of the dump (pg_read_all_data), with its password stored for SYSTEM and
+# Administrators only. $Resolved comes from Resolve-DbPassword; $Query is the psql splat (Psql, HostName, Port).
+function Save-BackupLogin {
+    param($Resolved, [hashtable]$Query, [string]$AdminUser, [string]$AdminPassword, [string]$BackupUser, [string]$SecretFile)
+    $ident = ConvertTo-SqlIdent $BackupUser
+    $pw = $Resolved.Password
+    $run = { param($sql, $hide) $null = Invoke-PsqlSql @Query -User $AdminUser -Db 'postgres' -Password $AdminPassword -Hide $hide -Sql $sql }
+    $save = @{
+        StoreSecret = {
+            Invoke-Act "write $($script:BackupSecretName) (private ACL)" {
+                Write-Utf8NoBom $SecretFile ($pw + "`n")
+                Set-InstallAcl $SecretFile 'Private'; Set-AdminOwner $SecretFile
+            }
+        }
+        CreateRole  = { Invoke-Act "create the read-only backup login $BackupUser" { & $run ($script:QuietSql + "CREATE ROLE $ident LOGIN PASSWORD $(ConvertTo-SqlLiteral $pw);") @($pw) } }
+        AlterRole   = { Invoke-Act "set the NEW password of the backup login $BackupUser" { & $run ($script:QuietSql + "ALTER ROLE $ident PASSWORD $(ConvertTo-SqlLiteral $pw);") @($pw) } }
+        Note        = { Write-Info "backup login $BackupUser exists" }
+        SecretName  = $script:BackupSecretName
+        ResetSwitch = '-ResetBackupPassword'
+    }
+    Save-DbPassword $Resolved @save
+    Invoke-Act "give $BackupUser read access to all data (pg_read_all_data)" { & $run "GRANT pg_read_all_data TO $ident;" @() }
+}
+
+# The local account of the workgroup copy step: created if missing (an existing account and its password are
+# never changed), a member of Users, and allowed to READ the dump folder.
+function Initialize-BackupAccount {
+    param([securestring]$Password, [string]$BackupDir)
+    $name = $script:BackupAccount
+    if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) {
+        Write-Info "local account $name exists: kept as it is"
+    } else {
+        Invoke-Act "create the local account $name" {
+            $null = New-LocalUser -Name $name -Password $Password -PasswordNeverExpires -UserMayNotChangePassword -Description 'Q-Tech EMS: copies backups to the NAS'
+            Add-LocalGroupMember -SID $script:SidUsers -Member $name
+        }
+    }
+    Invoke-Act "let $name read the backup folder $BackupDir" {
+        if (-not (Test-Path -LiteralPath $BackupDir)) { $null = New-Item -ItemType Directory -Force -Path $BackupDir }
+        $null = Invoke-Native 'icacls.exe' @($BackupDir, '/grant', "${name}:(OI)(CI)RX") -Fail
+    }
+}
+
+# ------------------------------------------------------ release build (H3, H5)
+# Answer H3: the release is built with exactly the Node.js of tools\install\node-version.txt.
+function Get-NodePinProblem([string]$VersionText, [string]$Pin) {
+    $want = "$Pin".Trim() -replace '^v', ''
+    if ($want -notmatch '^\d+\.\d+\.\d+$') { return "tools\install\node-version.txt must hold one exact version such as 22.0.0, found: '$Pin'" }
+    if ("$VersionText".Trim() -cne "v$want") { return "a release must be built with Node.js v$want exactly (tools\install\node-version.txt), found: '$VersionText'. Use -NodeExe with that version." }
+    return $null
+}
+
+# Answer H5: only a tagged commit with no local changes can be released. $ExactTag is the text of
+# "git describe --tags --exact-match" (empty when HEAD has no tag).
+function Get-ReleaseTagProblem([string]$ExactTag, [bool]$Dirty) {
+    if (-not $ExactTag) { return 'this commit has no git tag: a release is built only from a tagged commit (git tag <version>, then run again)' }
+    if ($Dirty) { return "the working folder has changes that are not in the tag $ExactTag (git status): commit or remove them, tag, then run again" }
+    return $null
 }
