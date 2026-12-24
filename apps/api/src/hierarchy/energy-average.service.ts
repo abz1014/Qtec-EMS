@@ -1,10 +1,12 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import {
   averageBasis,
   type AverageBasis,
   type AverageUnit,
   type HourCell,
 } from '@qtech-ems/contracts';
+import { DEFAULT_MAX_REPORT_METER_DAYS, type AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
@@ -13,12 +15,6 @@ import { NodeEnergyService } from './node-energy.service';
 const UNITS: readonly AverageUnit[] = ['hour', 'day', 'month'];
 const MAX_DEVICES = 500;
 const DAY_MS = 86_400_000;
-/**
- * The most a request may ask: meters times days of the period (300 meters for a year, or 60 meters for five years).
- * A bigger one gets a plain 400 instead of a long read.
- */
-export const MAX_METER_DAYS = 300 * 366;
-
 /** The request is bigger than the cap: the same plain words everywhere (screen, PDF, Excel); `details.code` tells the web. */
 export const TOO_BIG_CODE = 'too_big';
 export const TOO_BIG_MESSAGE =
@@ -73,11 +69,17 @@ export function parseEnergyAverageQuery(q: Record<string, unknown>): EnergyAvera
  */
 @Injectable()
 export class EnergyAverageService {
+  /** A request above this (meters x days) gets a plain 400 instead of a long read (MAX_REPORT_METER_DAYS). */
+  private readonly maxMeterDays: number;
+
   constructor(
     private readonly energy: NodeEnergyService,
     private readonly calendar: ProductionCalendarService,
     private readonly hierarchy: HierarchyRepository,
-  ) {}
+    @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+  ) {
+    this.maxMeterDays = config?.maxReportMeterDays ?? DEFAULT_MAX_REPORT_METER_DAYS;
+  }
 
   async average(q: EnergyAverageQuery, at?: number): Promise<AverageBasis> {
     const now = at ?? q.now?.getTime() ?? Date.now();
@@ -121,7 +123,7 @@ export class EnergyAverageService {
     if (stray !== undefined)
       throw new BadRequestException(`meter "${stray}" does not belong to site "${siteId}"`);
     const days = Math.ceil((q.to.getTime() - q.from.getTime()) / DAY_MS);
-    if (q.deviceIds.length * days > MAX_METER_DAYS) throw new EnergyAverageTooBigException();
+    if (q.deviceIds.length * days > this.maxMeterDays) throw new EnergyAverageTooBigException();
   }
 
   private async soleSite(): Promise<string> {

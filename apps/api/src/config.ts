@@ -15,6 +15,8 @@ export interface AppConfig {
   liveUrl?: string;
   /** A device is online when its latest good sample is at most this many seconds old. */
   onlineThresholdS?: number;
+  /** Largest Energy Usage average request, meters x days (default 109,800; owner answer B4). */
+  maxReportMeterDays?: number;
   /** Directory with the built web app (index.html); undefined disables static serving. */
   webDist?: string;
   /** Authentication mode. Defaults to 'on'; 'off' is accepted only on a loopback host (dev/demo). */
@@ -49,6 +51,8 @@ export const DEFAULT_SESSION_ABSOLUTE_MS = 7 * 24 * 3_600_000;
 
 export const DEFAULT_LIVE_URL = 'http://127.0.0.1:9108/live/stream';
 export const DEFAULT_ONLINE_THRESHOLD_S = 15;
+/** 300 meters for a year, or 60 meters for five years. */
+export const DEFAULT_MAX_REPORT_METER_DAYS = 300 * 366;
 
 /** Replace the password in a connection string so it can be logged. */
 export function redactDsn(dsn: string): string {
@@ -170,6 +174,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`ONLINE_THRESHOLD_S must be a number in (0, 86400], got "${rawThreshold}"`);
   }
 
+  const rawCap = env.MAX_REPORT_METER_DAYS?.trim();
+  const maxReportMeterDays = rawCap ? Number(rawCap) : DEFAULT_MAX_REPORT_METER_DAYS;
+  if (!Number.isInteger(maxReportMeterDays) || maxReportMeterDays < 1) {
+    throw new Error(`MAX_REPORT_METER_DAYS must be a whole number of at least 1, got "${rawCap}"`);
+  }
+
   // Default: apps/web/dist next to this package (works from src/ and dist/).
   const webDistRaw = env.WEB_DIST?.trim();
   const webDistDir = webDistRaw
@@ -191,6 +201,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     allowRemote,
     liveUrl,
     onlineThresholdS,
+    maxReportMeterDays,
     webDist,
     auth,
     tlsCertFile,
