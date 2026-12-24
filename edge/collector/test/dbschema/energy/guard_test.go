@@ -343,7 +343,7 @@ func TestGuardRejectMiddleReading(t *testing.T) {
 		t.Fatalf("rerun after the review differs:\n%s\n%s", e.state(), want)
 	}
 	var log string
-	e.one(&log, `SELECT decision || ' ' || reviewed_by || ' ' || note FROM energy_guard_review WHERE tag_id = $1 AND reviewed_at IS NOT NULL`, tag)
+	e.one(&log, `SELECT decision || ' ' || reviewed_by || ' ' || note FROM energy_guard_review WHERE tag_id = $1 AND reviewed_at IS NOT NULL AND held_at <= reviewed_at`, tag)
 	if log != "reject engineer one checked on site" {
 		t.Fatalf("log %q", log)
 	}
