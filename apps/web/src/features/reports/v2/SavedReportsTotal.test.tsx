@@ -1,18 +1,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EnergyUsageReportDocSchema } from '@qtech-ems/contracts';
 import { reportCsv } from '@/features/reports/energy-usage/model';
 import { SavedReportsEntry } from './SavedReportsEntry';
+import { downloadText } from './export';
 import { savedTotalBlock } from './savedRuns';
 import { energyView } from './view';
 
 // jsdom has no canvas
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
-  EChart: () => <div data-testid="chart" />,
+  EChart: ({ option }: { option: { legend: { show?: boolean } } }) => {
+    legends.push(option.legend.show ?? true);
+    return <div data-testid="chart" />;
+  },
 }));
+
+vi.mock('./export', () => ({ downloadText: vi.fn() }));
+const legends: unknown[] = [];
 
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -64,7 +71,11 @@ function stored(
 const INCOMER = source('main', 'Main Incomer', 900);
 const FEEDERS = [source('f1', 'Feeder One', 500), source('f2', 'Feeder Two', 300)];
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  legends.length = 0;
+});
 
 async function open(doc: unknown) {
   vi.stubGlobal(
@@ -233,6 +244,49 @@ describe('Saved run: never add a meter and the meters below it', () => {
       expect(headings).toEqual(many.map((s) => `${s.label} (kWh)`));
     },
   );
+
+  it.each([12, 20])('with %i sources every split table shows its own sources’ cells', async (n) => {
+    const many = Array.from({ length: n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    const cells = within(doc)
+      .getAllByRole('table')
+      .filter((t) => t.getAttribute('aria-label')!.includes('Energy Usage table'))
+      .map((t) =>
+        within(t)
+          .getAllByRole('cell')
+          .map((c) => c.textContent),
+      );
+    const figures = many.map((s) => String(s.total));
+    expect(cells).toEqual([
+      ['01 Dec', ...figures.slice(0, 10)],
+      ['01 Dec', ...figures.slice(10)],
+    ]);
+  });
+
+  it('Export CSV on the saved-report page downloads the run with the reason', async () => {
+    const run = stored([INCOMER, ...FEEDERS]);
+    await open(run);
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    expect(downloadText).toHaveBeenCalledTimes(1);
+    const [name, csv] = vi.mocked(downloadText).mock.calls[0]!;
+    expect(name).toBe('energy-usage_2026-12-01_2026-12-02_day.csv');
+    expect(csv).toContain('Note,No total: this older report may count the same energy twice.');
+    expect(csv).toContain('Total over the period,900.000,500.000,300.000,');
+    expect(csv).not.toContain('1700');
+  });
+
+  it.each([
+    { n: 25, narrow: false, legend: true },
+    { n: 26, narrow: false, legend: false },
+    { n: 5, narrow: true, legend: true },
+    { n: 6, narrow: true, legend: false },
+  ])('chart legend with $n sources, phone width $narrow: shown $legend', async (c) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: c.narrow }));
+    const many = Array.from({ length: c.n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    expect(legends.at(-1)).toBe(c.legend);
+    expect(doc.textContent!.includes('Chart legend not shown')).toBe(!c.legend);
+  });
 
   it('the CSV of a run with no total says why, without moving the columns', () => {
     const run = EnergyUsageReportDocSchema.parse(stored([INCOMER, ...FEEDERS]));

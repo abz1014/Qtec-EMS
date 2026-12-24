@@ -21,6 +21,16 @@ import {
 } from './view';
 import './reports-v2.css';
 
+/** Most series whose legend still leaves a readable chart, on a page and on a phone. */
+const MAX_LEGEND_SERIES = 25;
+const MAX_LEGEND_SERIES_NARROW = 5;
+
+/** A legend of one entry per source that would cover the chart: too many sources, or many on a phone. */
+function legendTooBig(series: number): boolean {
+  const narrow = globalThis.matchMedia?.('(max-width: 600px)').matches ?? false;
+  return series > (narrow ? MAX_LEGEND_SERIES_NARROW : MAX_LEGEND_SERIES);
+}
+
 /**
  * The mockup chart preset as an ECharts option, drawn by the all-modules `EChart`. (`PresetChart` creates its
  * instance before its lazy chart modules are registered, so a bar or line series is never laid out the first
@@ -36,6 +46,7 @@ function Chart({
   /** One series per source: the legend can wrap to several lines, so room is kept for them under the axis. */
   manySeries?: boolean;
 }) {
+  const noLegend = !!manySeries && chart.kind !== 'hbar' && legendTooBig(chart.series.length);
   const option = useMemo(() => {
     const C = readPresetColors();
     if (chart.kind === 'hbar')
@@ -48,7 +59,7 @@ function Chart({
       series: chart.series,
       yName: chart.yName,
       ...(chart.unit ? { unit: chart.unit } : {}),
-      ...(chart.legend === false ? { legend: false } : {}),
+      ...(chart.legend === false || noLegend ? { legend: false } : {}),
       ...(chart.limit ? { limit: chart.limit } : {}),
     };
     const opt =
@@ -58,14 +69,21 @@ function Chart({
           ? stackedBarOption(data, C)
           : barOption(data, C);
     // about 5 legend entries to a line on the page; the grid makes room for one line by itself
-    if (manySeries && chart.series.length > 5)
+    if (manySeries && !noLegend && chart.series.length > 5)
       opt.grid.bottom = 8 + 26 * Math.ceil(chart.series.length / 5);
     return opt;
-  }, [chart, manySeries]);
+  }, [chart, manySeries, noLegend]);
   return (
-    <div role="img" aria-label={label}>
-      <EChart option={option} height={300} />
-    </div>
+    <>
+      <div role="img" aria-label={label}>
+        <EChart option={option} height={300} />
+      </div>
+      {noLegend && (
+        <div className="rep-kn">
+          Chart legend not shown: too many sources. Each one has its own column in the table below.
+        </div>
+      )}
+    </>
   );
 }
 

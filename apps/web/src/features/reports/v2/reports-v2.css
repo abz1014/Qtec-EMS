@@ -349,7 +349,7 @@
   color: var(--muted-2);
 }
 .ems-v2 .rep-chart {
-  height: 300px;
+  min-height: 300px;
   width: 100%;
   margin-bottom: 10px;
 }
