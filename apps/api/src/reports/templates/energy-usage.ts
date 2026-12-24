@@ -44,8 +44,10 @@ import {
   clip,
   numText,
   rangeText,
-  reportWindow,
+  energyReadGrain,
+  reportWindowFor,
   resolveScope,
+  shapeEnergy,
   snapshotForWindow,
   rollupLabel,
   round,
@@ -346,6 +348,7 @@ export function energyModelOf(
   i: Pick<EnergyUsageInput, 'cost' | 'factor' | 'now'> & {
     scope: Scope;
     notice: string | null;
+    longPeriodNotes?: readonly string[];
   },
 ): ReportModel {
   const grain = doc.rollup;
@@ -416,6 +419,7 @@ export function energyModelOf(
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...(i.longPeriodNotes ?? []),
     ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
@@ -532,7 +536,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       requester?: ReportRequester,
     ): Promise<ReportModel> {
       const now = ports.now();
-      const win = reportWindow(params, now);
+      const win = await reportWindowFor(ports, params, now, signal);
       const site = snapshotForWindow(
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win.from,
@@ -541,16 +545,20 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const [data, cost] = await Promise.all([
-        abortable(signal, () =>
-          ports.nodeEnergy(
-            {
-              siteId: site.siteId,
-              tagKey: ENERGY_TAG,
-              from: new Date(win.from),
-              to: new Date(win.to),
-              grain: win.grain,
-            },
-            signal,
+        abortable(signal, async () =>
+          // a production window's days and months are added up from hours (F-1c)
+          shapeEnergy(
+            win,
+            await ports.nodeEnergy(
+              {
+                siteId: site.siteId,
+                tagKey: ENERGY_TAG,
+                from: new Date(win.from),
+                to: new Date(win.to),
+                grain: energyReadGrain(win),
+              },
+              signal,
+            ),
           ),
         ),
         costTile(ports, scope, win.from, win.to, signal),
@@ -585,7 +593,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         cost,
         generatedBy: requester?.name ?? 'Unknown',
       };
-      return energyModelOf(buildEnergyDoc(input), { ...input, notice: win.notice });
+      return energyModelOf(buildEnergyDoc(input), {
+        ...input,
+        notice: win.notice,
+        longPeriodNotes: win.longPeriodNotes,
+      });
     },
   };
 }

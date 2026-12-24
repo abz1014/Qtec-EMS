@@ -2,7 +2,7 @@ import {
   ReportModelSchema,
   ReportPreviewRequestSchema,
   hasPermission,
-  resolvePeriod,
+  reportRawRange,
   type HierarchyResponse,
   REPORT_FORMATS,
   REPORT_TEMPLATE_SLUGS,
@@ -61,10 +61,7 @@ export function mockReportModel(
   generatedBy: string,
 ): ReportModel {
   const tpl = templateById(p.template)!;
-  const range =
-    p.period === 'custom'
-      ? { from: Date.parse(p.from!), to: Date.parse(p.to!) }
-      : resolvePeriod(p.period, now).current;
+  const range = reportRawRange(p, now);
   const byId = new Map(hier.nodes.map((n) => [n.id, n.name]));
   const meters = hier.nodes.filter((n) => n.kind === 'meter' && !n.isTotal).map((n) => n.name);
   const view = sampleView({
