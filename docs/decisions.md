@@ -374,3 +374,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
 | 2026-12-24 | A changed Max kW counts only from the moment it is saved; Setup says so next to the field | owner's choice on the held-jump guard | owner |
+| 2026-12-24 | Answer 41: engineers and admins enter Max kW; only admins change the guard tolerance | owner accepted the recommendation | owner |
