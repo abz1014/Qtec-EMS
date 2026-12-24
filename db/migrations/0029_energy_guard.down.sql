@@ -231,6 +231,8 @@ BEGIN
   RETURN v_n;
 END $$;
 
+DROP FUNCTION ems_counter_to_kilo(text, numeric);
+REVOKE SELECT ON ems_late_range, ems_recount_log FROM ems_app_rw;
 DROP VIEW energy_held_open;
 DROP TABLE energy_held;
 DROP TABLE energy_guard_limit;
