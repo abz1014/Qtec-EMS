@@ -13,5 +13,6 @@ Anything marked **Proposed (awaiting owner/engineer confirmation)** is a suggest
 | [time-sync.md](time-sync.md) | Why the clock matters, how to check Windows time, what the EMS does if the clock jumps |
 | [alarm-watch-plan.md](alarm-watch-plan.md) | One-page template: who watches alarms, which hours, escalation |
 | [backup-plan.md](backup-plan.md) | What is backed up, when, where the copies go, restore drill, retention |
+| [bill-check.md](bill-check.md) | Comparing the EMS with the utility bill: what to collect, how to work out the difference, the sheet to fill in |
 
 Related: [../runbooks/README.md](../runbooks/README.md) (fix-it pages), [../backup-restore.md](../backup-restore.md) (backup tool details), [../ops/install.md](../ops/install.md) (D-1, installation).
