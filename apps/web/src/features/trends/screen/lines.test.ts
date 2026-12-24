@@ -21,7 +21,7 @@ const h = {
     node('grid', 'site', 'supply'),
     node('tx', 'grid', 'transformer'),
     node('main', 'tx', 'meter', 'main', true),
-    node('prod', 'main', 'area'),
+    node('prod', 'tx', 'area'),
     node('a', 'prod', 'meter', 'a'),
     node('b', 'prod', 'meter', 'b'),
     node('old', 'prod', 'meter', 'old'),
