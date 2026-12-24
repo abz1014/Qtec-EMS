@@ -5,6 +5,7 @@ import {
   type CostResponse,
   type NodeEnergy,
   type NodeEnergyDevice,
+  type PeriodCut,
 } from '@qtech-ems/contracts';
 import {
   ALARM_LIST_MAX,
@@ -24,6 +25,7 @@ import {
   EnergyAverageTooBigException,
 } from '../hierarchy/energy-average.service';
 import { ReportError } from './report.model';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import { SettingsService } from '../settings/settings.service';
 import { TopologyService } from '../topology/topology.service';
 import {
@@ -75,10 +77,20 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly topology: TopologyService,
     private readonly alarms: AlarmInstanceRepository,
     private readonly average: EnergyAverageService,
+    private readonly calendar: ProductionCalendarService,
   ) {}
 
   now(): number {
     return Date.now();
+  }
+
+  /** The site's production calendar, the cut a report's days and months are made on (F-1c). */
+  productionCut(siteId: string | undefined, signal: AbortSignal): Promise<PeriodCut> {
+    return withQuerySignal(signal, async () => {
+      const site = await this.hierarchyService.resolveSite(siteId);
+      const c = await this.calendar.calendarOf(site);
+      return { rules: c.rules, timeZone: c.timeZone };
+    });
   }
 
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot> {

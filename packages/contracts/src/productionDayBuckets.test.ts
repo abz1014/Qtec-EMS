@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { EnergyBucket } from "./energy";
 import { SITE_OFFSET_MS } from "./periods";
-import { rebucketManyToProductionDays, rebucketToProductionDays } from "./productionDayBuckets";
+import {
+  productionMonthBucketStarts,
+  rebucketManyToProductionDays,
+  rebucketManyToProductionPeriods,
+  rebucketToProductionDays,
+} from "./productionDayBuckets";
 import { DEFAULT_CALENDAR_RULE } from "./productionCalendar";
 
 const pkt = (d: number, h: number) => Date.UTC(2026, 11, d, h) - SITE_OFFSET_MS;
@@ -129,5 +134,36 @@ describe("rebucketManyToProductionDays speed", () => {
     const [ra, rb] = rebucketManyToProductionDays([a, b], cut);
     expect(ra).toEqual(rebucketToProductionDays(a, cut));
     expect(rb).toEqual(rebucketToProductionDays(b, cut));
+  });
+});
+
+describe("production months (F-1c)", () => {
+  const pkt2 = (m: number, d: number, h: number) => Date.UTC(2026, m - 1, d, h) - SITE_OFFSET_MS;
+
+  it("starts the month on the 1st at the day start", () => {
+    expect(productionMonthBucketStarts(cut, pkt2(11, 15, 12), pkt2(12, 3, 12))).toEqual([
+      pkt2(11, 1, 6),
+      pkt2(12, 1, 6),
+    ]);
+    expect(productionMonthBucketStarts(cut, pkt2(12, 3, 12), pkt2(12, 3, 12))).toEqual([]);
+    // a window that ends exactly at a month start does not open the next month
+    expect(productionMonthBucketStarts(cut, pkt2(11, 1, 6), pkt2(12, 1, 6))).toEqual([pkt2(11, 1, 6)]);
+  });
+
+  it("adds the hours of a month up from the 1st 06:00 to the next 1st 06:00", () => {
+    const hours = Array.from({ length: 61 * 24 }, (_, i) => hour(pkt2(11, 1, 6) + i * 3_600_000, 1));
+    const [out] = rebucketManyToProductionPeriods([hours], cut, "month");
+    expect(out!.map((b) => [b.ts, b.energyKwh, b.complete])).toEqual([
+      [new Date(pkt2(11, 1, 6)).toISOString(), 30 * 24, true],
+      [new Date(pkt2(12, 1, 6)).toISOString(), 31 * 24, true],
+    ]);
+  });
+
+  it("the hours before the 1st at 06:00 belong to the month before", () => {
+    const [out] = rebucketManyToProductionPeriods([[hour(pkt2(12, 1, 5), 3), hour(pkt2(12, 1, 6), 4)]], cut, "month");
+    expect(out!.map((b) => [b.ts, b.energyKwh])).toEqual([
+      [new Date(pkt2(11, 1, 6)).toISOString(), 3],
+      [new Date(pkt2(12, 1, 6)).toISOString(), 4],
+    ]);
   });
 });

@@ -3,14 +3,17 @@
 package energy_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
@@ -596,22 +599,89 @@ func TestGuardPrecheckListsEveryJumpAndChangesNothing(t *testing.T) {
 	e.seq(kvarh, guardDay, []int{0, 1}, []int64{0, 900000000})
 	e.compute(guardDay, guardDay.Add(time.Hour))
 	before := e.state()
-	dir, err := pgtest.FindMigrationsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sql, err := os.ReadFile(filepath.Join(dir, "..", "scripts", "energy_guard_precheck.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got string
-	q := strings.TrimSuffix(strings.TrimSpace(string(sql)), ";")
-	q = q[strings.Index(q, "WITH meter"):]
-	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ') FROM (`+q+`) x`)
+	e.exec(e.precheck())
+	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ' ORDER BY tag_key, prev_time) FROM ems_precheck_jumps`)
 	if got != "kvarh 900000.0 kvarh, kwh 1000000.0 kWh, kwh 2000000.0 kWh" {
 		t.Fatalf("listed %q", got)
 	}
 	if e.state() != before {
 		t.Fatal("the check changed data")
+	}
+}
+
+// Saves that overlap in time: the limit ends as the settings say, and a later save is never hidden by an earlier
+// transaction. A save does not lock the meter's row, so the collector's config sync goes on.
+func TestGuardSavesAtTheSameTime(t *testing.T) {
+	e := guardEnv(t, 0)
+	connect := func() *pgx.Conn {
+		c, err := pgx.Connect(e.ctx, e.conn.Config().ConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close(context.Background()) })
+		return c
+	}
+	a, b := connect(), connect()
+	do := func(c *pgx.Conn, sql string) {
+		t.Helper()
+		if _, err := c.Exec(e.ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	set := func(key, v string) string {
+		return `INSERT INTO app.device_setting(device_id,key,value) VALUES ('d1','` + key + `','{"v": ` + v + `}')
+		        ON CONFLICT (device_id,key) DO UPDATE SET value = EXCLUDED.value`
+	}
+	check := func(what, want string) {
+		t.Helper()
+		if got := e.limitNow(); got != want {
+			t.Fatalf("%s: limit %q, want %q", what, got, want)
+		}
+	}
+	// two keys of one meter, neither transaction sees the other's row until it commits, commits together
+	for i := 0; i < 10; i++ {
+		e.exec(`DELETE FROM app.device_setting`)
+		do(a, `BEGIN`)
+		do(b, `BEGIN`)
+		do(a, set("ct_primary_a", "800"))
+		do(b, set("line_voltage_v", "400"))
+		var wg sync.WaitGroup
+		for _, c := range []*pgx.Conn{a, b} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.Exec(e.ctx, `COMMIT`); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		check("ct and voltage together", "554.256 1.5 derived")
+	}
+	// the transaction that started first saves last
+	do(a, `BEGIN`)
+	do(a, `SELECT 1`)
+	do(b, set("max_kw", "700"))
+	do(a, set("max_kw", "800"))
+	do(a, `COMMIT`)
+	check("older transaction saves last", "800.000 1.5 entered")
+	// the site tolerance and a meter setting at once
+	do(a, `BEGIN`)
+	do(b, `BEGIN`)
+	do(a, `INSERT INTO app.site_setting(site_id,key,value) VALUES ('s1','energy_guard_tolerance','{"v": 2}')`)
+	do(b, set("max_kw", "900"))
+	do(a, `COMMIT`)
+	do(b, `COMMIT`)
+	check("tolerance and max_kw", "900.000 2 entered")
+	// an open save holds no lock on the meter: the config sync can update it
+	do(a, `BEGIN`)
+	do(a, set("max_kw", "950"))
+	do(b, `SET lock_timeout = '2s'`)
+	do(b, `UPDATE device SET name = 'D1 synced' WHERE id = 'd1'`)
+	do(a, `COMMIT`)
+	check("after sync", "950.000 2 entered")
+	if n := e.count(`SELECT count(*)::int FROM (SELECT 1 FROM energy_guard_limit WHERE effective_from > now() + interval '1 minute') x`); n != 0 {
+		t.Fatalf("%d rows in the future", n)
 	}
 }

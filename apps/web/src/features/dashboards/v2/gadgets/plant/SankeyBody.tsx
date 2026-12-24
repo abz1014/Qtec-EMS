@@ -1,3 +1,4 @@
+import { SUB_HOUR_DAY_START_MESSAGE } from '@qtech-ems/contracts';
 import { useMemo } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors, type SankeyOpts } from '@/design/charts/presets';
@@ -20,7 +21,7 @@ export function SankeyBody(props: V2GadgetProps) {
   const retired = h.index?.retiredDeviceIds;
   const period = useResolvedPeriod(doc, preset, 'last_30d');
   const { picks, waiting } = usePicks(props);
-  const { query, node } = usePlantEnergy(period, 'day');
+  const { query, node, blocked } = usePlantEnergy(period, 'day');
   const flow = useMemo(
     () => (node ? buildFlow(node, picks, retired) : null),
     [node, picks, retired],
@@ -68,6 +69,7 @@ export function SankeyBody(props: V2GadgetProps) {
   );
   useGadgetCsv(csv);
 
+  if (blocked) return <PlantState kind="empty" message={SUB_HOUR_DAY_START_MESSAGE} />;
   if (waiting || query.isPending) return <PlantState kind="loading" />;
   if (query.isError)
     return (
