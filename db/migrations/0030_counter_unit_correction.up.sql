@@ -252,6 +252,8 @@ BEGIN
                        WHERE EXISTS (SELECT 1 FROM energy_guard_review v
                                       WHERE v.decision = 'reject' AND v.tag_id = p_tag
                                         AND v.rejected_time IN (s.prev_time, s.cur_time))
+                       -- keeps the planner from looking up both readings for every row (hours on many held jumps)
+                      OFFSET 0
                     ) w ON true
                 ) q) r
     ) x GROUP BY x.grp
