@@ -53,6 +53,14 @@ const METERS = [
   'pf1',
   'pf2',
   'co2',
+  'nodate',
+  'bad',
+  'roll',
+  'mwh',
+  'long',
+  'shift',
+  'da',
+  'db',
 ];
 
 describe('golden numbers (E-1)', () => {
@@ -117,15 +125,39 @@ describe('golden numbers (E-1)', () => {
              JOIN tag t ON t.device_id = $5 AND t.key = $6`,
           [from, start, step, minutes, dev, key],
         );
-      /** The meter's own demand reading, constant at `kw` for one hour. */
-      const demand = (dev: string, from: string, kw: number) =>
+      /**
+       * The meter's own demand reading for one hour: the highest value in every minute is `kw`, the average of the
+       * minute is lower. `kw` is in the unit of the meter's demand tag.
+       */
+      const demand = (dev: string, from: string, kw: number, key = 'p_dmd_present') =>
         c.query(
           `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
-           SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, $2, $2, $2, 6, 6, 0
+           SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, 0.9 * $2::int, 0.9 * $2::int, $2::int,
+                  6, 6, 0
              FROM generate_series(0, 59) AS i
-             JOIN tag t ON t.device_id = $3 AND t.key = 'p_dmd_present'`,
-          [from, kw, dev],
+             JOIN tag t ON t.device_id = $3 AND t.key = $4`,
+          [from, kw, dev, key],
         );
+      /** One single reading; quality 0 is good. */
+      const reading = (dev: string, time: string, value: number, quality = 0) =>
+        c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT $1::timestamptz, t.id, $2::bigint, $3::int
+             FROM tag t WHERE t.device_id = $4 AND t.key = 'e_act_del'`,
+          [time, value, quality, dev],
+        );
+
+      // 13: this meter's counter is in MWh; 16, 17: db reports demand in W, da also has instant power
+      await c.query(`UPDATE tag SET unit = 'MWh' WHERE device_id = 'mwh' AND key = 'e_act_del'`);
+      await c.query(`UPDATE tag SET unit = 'W' WHERE device_id = 'db' AND key = 'p_dmd_present'`);
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('da', 'p_total', 'kW', false)`,
+      );
+      // 12: this meter's counter starts again from 0 after 999,999 Wh
+      await c.query(
+        `UPDATE tag SET meta = '{"rollover_modulus":"1000000"}'
+          WHERE device_id = 'roll' AND key = 'e_act_del'`,
+      );
 
       // 1: a whole day at 1 kWh a minute
       await run('flat', at(10, '00:00'), 1440, 0, 1000);
@@ -147,24 +179,61 @@ describe('golden numbers (E-1)', () => {
       await run('rate', at(22, '10:00'), 60, 120_000, 4000);
       await demand('rate', at(10, '10:00'), 120);
       await demand('rate', at(22, '10:00'), 240);
+      await run('rate', at(22, '18:00'), 60, 360_000, 2000);
+      await demand('rate', at(22, '18:00'), 120);
       // 7: incomer 100 kWh, feeders 60 and 30 kWh, over the same 100 minutes
       await run('inc', at(10, '10:00'), 100, 0, 1000);
       await run('f1', at(10, '10:00'), 100, 0, 600);
       await run('f2', at(10, '10:00'), 100, 0, 300);
       // 8: one whole production day (06:00 to 06:00) and half of the next, 1 kWh a minute
-      await run('avg', at(3, '06:00'), 1440 + 720, 0, 1000);
-      // 9: one hour; pf1 4 kWh and 3 kvarh a minute, pf2 1 kWh a minute and no reactive energy
+      // (silent from 12:00 to 15:00 on the 4th; the counter keeps counting, so those 3 hours are estimated)
+      await run('avg', at(3, '06:00'), 1440 + 360, 0, 1000);
+      await run('avg', at(4, '15:00'), 180, 1_980_000, 1000);
+      // 9: an hour on the 14th and one on the 15th; pf1 4 kWh and 3 kvarh a minute, pf2 1 kWh a minute and no reactive energy
       await run('pf1', at(14, '10:00'), 60, 0, 4000);
       await run('pf1', at(14, '10:00'), 60, 0, 3000, 'e_react_del');
       await run('pf2', at(14, '10:00'), 60, 0, 1000);
       await run('pf2', at(14, '10:00'), 60, 0, 0, 'e_react_del');
+      await run('pf2', at(15, '10:00'), 60, 60_000, 3000);
+      await run('pf2', at(15, '10:00'), 60, 0, 4000, 'e_react_del');
       // 10: 10 kWh a minute for 100 minutes
       await run('co2', at(10, '10:00'), 100, 0, 10_000);
+      // 9: a meter with active energy but no reactive reading
+      await run('f2', at(14, '10:00'), 60, 30_000, 1000);
+
+      // 5: a retired meter with no retirement date
+      await run('nodate', at(10, '10:00'), 60, 0, 1000);
+      // 11: an hour at 1 kWh a minute, then two more readings inside the last minute: a good one and a bad one
+      await run('bad', at(10, '10:00'), 60, 0, 1000);
+      await reading('bad', '2026-11-10T11:00:30+05:00', 60_500);
+      await reading('bad', '2026-11-10T11:00:45+05:00', 9_000_000, 3);
+      // 12: 990 kWh rising to 999, then 0 rising to 10
+      await run('roll', at(10, '10:00'), 9, 990_000, 1000);
+      await run('roll', at(10, '10:10'), 10, 0, 1000);
+      // 13: 100 MWh at 10:00, 101 MWh at 11:00
+      await reading('mwh', at(10, '10:00'), 100);
+      await reading('mwh', at(10, '11:00'), 101);
+      // 14: one minute of data, nine days of silence, one minute of data; 100 kWh went by meanwhile
+      await run('long', at(1, '10:00'), 1, 0, 1000);
+      await run('long', at(10, '10:01'), 1, 101_000, 1000);
+      // 15: 1, 2 and 3 kWh a minute in shifts A, B and C of 5 November, then 1 kWh a minute in shift A of the 6th
+      await run('shift', at(5, '06:00'), 480, 0, 1000);
+      await run('shift', at(5, '14:01'), 479, 482_000, 2000);
+      await run('shift', at(5, '22:01'), 479, 1_443_000, 3000);
+      await run('shift', at(6, '06:01'), 479, 2_881_000, 1000);
+      // 16, 17: two meters whose highest demand comes in different hours; da's instant power peaks higher
+      await run('da', at(18, '10:00'), 60, 0, 4000);
+      await run('da', at(18, '11:01'), 59, 242_000, 2000);
+      await run('db', at(18, '10:00'), 60, 0, 1000);
+      await run('db', at(18, '11:01'), 59, 63_000, 3000);
+      await demand('da', at(18, '10:00'), 240);
+      await demand('da', at(18, '11:00'), 120);
+      await demand('da', at(18, '10:00'), 300, 'p_total');
+      await demand('db', at(18, '10:00'), 60_000);
+      await demand('db', at(18, '11:00'), 180_000);
 
       // the gap rule starts at the migration's own time; this data may be older, so move it back
-      await c.query(
-        `UPDATE ems_gap_spread_setting SET enabled = true, effective_from = '2000-01-01+00'`,
-      );
+      await c.query(`UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00'`);
       await c.query(`SELECT ems_compute_energy($1, $2)`, [
         '2026-11-01T00:00:00Z',
         '2026-11-25T00:00:00Z',
@@ -174,8 +243,8 @@ describe('golden numbers (E-1)', () => {
           `CALL refresh_continuous_aggregate('${cagg}', '2026-10-01T00:00:00Z'::timestamptz, '2026-12-10T00:00:00Z'::timestamptz)`,
         );
       }
-      // 5: retired at the start of 11 November
-      await c.query(`UPDATE device SET enabled = false WHERE id = 'retired'`);
+      // 5: retired at the start of 11 November; 'nodate' is retired with no date
+      await c.query(`UPDATE device SET enabled = false WHERE id IN ('retired', 'nodate')`);
       await c.query(
         `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('retired', $1)`,
         [at(11, '00:00')],
@@ -206,12 +275,29 @@ describe('golden numbers (E-1)', () => {
         siteId: 's1',
         nodes: [
           node('plant', null, 'site'),
-          ...['flat', 'tou', 'gap', 'reset', 'rate', 'avg', 'pf1', 'pf2', 'co2'].map((id) =>
-            meter(id),
-          ),
+          ...[
+            'flat',
+            'tou',
+            'gap',
+            'reset',
+            'rate',
+            'avg',
+            'pf1',
+            'pf2',
+            'co2',
+            'bad',
+            'roll',
+            'mwh',
+            'long',
+            'shift',
+          ].map((id) => meter(id)),
+          node('dmd-area', 'plant', 'area'),
+          meter('da', 'dmd-area'),
+          meter('db', 'dmd-area'),
           node('ret-area', 'plant', 'area'),
           meter('live', 'ret-area'),
           meter('retired', 'ret-area'),
+          meter('nodate', 'ret-area'),
           node('bal-area', 'plant', 'area'),
           meter('inc', 'bal-area', { isTotal: true }),
           meter('f1', 'bal-area'),
@@ -222,8 +308,11 @@ describe('golden numbers (E-1)', () => {
     );
     await send('POST', '/cost/tariff/versions', { tariff: RATES_A });
     await send('POST', '/cost/tariff/versions', { tariff: RATES_B, effectiveFrom: '2026-11-21' });
-    await send('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.5 });
-  }, 180_000);
+    await send('PUT', '/settings/site/s1', {
+      emissionFactorKgPerKwh: 0.5,
+      contractMdiKw: 600,
+    });
+  }, 600_000);
 
   afterAll(async () => {
     jest.useRealTimers();
@@ -281,15 +370,17 @@ describe('golden numbers (E-1)', () => {
   it('2. peak and off-peak: 240 kWh at 40 and 120 kWh at 30, total 14,200', async () => {
     const r = await cost('n-tou', at(12, '00:00'), at(13, '00:00'));
     expect(r).toMatchObject({ peakKwh: 240, offpeakKwh: 120 });
-    // total = energy 13,200 + one day of the fixed charge 1,000
-    expect(r.totals).toMatchObject({ peak: 9600, offpeak: 3600, fixed: 1000, total: 14200 });
+    // total = energy 13,200 + one day of the fixed charge 1,000; no demand reading, so no MDI
+    expect(r.mdiPeakKw).toBeNull();
+    expect(r.totals).toEqual({ peak: 9600, offpeak: 3600, mdi: null, fixed: 1000, total: 14200 });
   });
 
   it('3. a gap across the peak start: 120 kWh split 60 off-peak and 60 peak, total 5,200', async () => {
     const r = await cost('n-gap', at(13, '00:00'), at(14, '00:00'));
     expect(r).toMatchObject({ peakKwh: 60, offpeakKwh: 60 });
-    // total = energy 4,200 + one day of the fixed charge 1,000
-    expect(r.totals).toMatchObject({ peak: 2400, offpeak: 1800, fixed: 1000, total: 5200 });
+    // total = energy 4,200 + one day of the fixed charge 1,000; no demand reading, so no MDI
+    expect(r.mdiPeakKw).toBeNull();
+    expect(r.totals).toEqual({ peak: 2400, offpeak: 1800, mdi: null, fixed: 1000, total: 5200 });
   });
 
   it('4. a counter reset: 59 kWh, the minute of the reset is not counted', async () => {
@@ -299,22 +390,27 @@ describe('golden numbers (E-1)', () => {
   });
 
   it('5. a retired meter counts only before its retirement date: 180 kWh', async () => {
-    const r = await get(
-      `/energy/nodes?tagKey=e_act_del&grain=day&${range(at(10, '00:00'), at(12, '00:00'))}`,
-    );
-    const area = r.nodes.find((n: { nodeId: string }) => n.nodeId === 'ret-area');
-    expect(area.total).toBeCloseTo(180, 6);
+    const areaTotal = async (from: string, to: string) => {
+      const r = await get(`/energy/nodes?tagKey=e_act_del&grain=day&${range(from, to)}`);
+      return r.nodes.find((n: { nodeId: string }) => n.nodeId === 'ret-area').total as number;
+    };
+    expect(await areaTotal(at(10, '00:00'), at(12, '00:00'))).toBeCloseTo(180, 6);
+    // a period that starts after the retirement date has the live meter only
+    expect(await areaTotal(at(11, '00:00'), at(12, '00:00'))).toBeCloseTo(60, 6);
+    const c = await cost('ret-area', at(10, '00:00'), at(12, '00:00'));
+    expect(c).toMatchObject({ offpeakKwh: 180, peakKwh: 0 });
+    expect(c.totals.offpeak).toBe(5400);
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
     const r = await cost('n-rate', at(1, '00:00'), '2026-12-01T00:00:00+05:00');
-    expect(r).toMatchObject({ offpeakKwh: 360, peakKwh: 0, mdiPeakKw: 240 });
+    expect(r).toMatchObject({ offpeakKwh: 360, peakKwh: 120, mdiPeakKw: 240 });
     expect(r.totals).toEqual({
       offpeak: 12000,
-      peak: 0,
+      peak: 6000,
       mdi: 256000,
       fixed: 40000,
-      total: 308000,
+      total: 314000,
     });
   });
 
@@ -328,6 +424,14 @@ describe('golden numbers (E-1)', () => {
       residualKwh: 10,
       residualPct: 10,
     });
+    // the area's own figure is its total meter, not the total meter plus the feeders
+    const n = await get(
+      `/energy/nodes?tagKey=e_act_del&grain=day&${range(at(10, '00:00'), at(11, '00:00'))}`,
+    );
+    const area = n.nodes.find((x: { nodeId: string }) => x.nodeId === 'bal-area');
+    expect(area.total).toBeCloseTo(100, 6);
+    const c = await cost('bal-area', at(10, '00:00'), at(11, '00:00'));
+    expect(c.totals.offpeak).toBe(3000);
   });
 
   it('8. average per day: 2,160 kWh over 1.5 days with data = 1,440 per day', async () => {
@@ -335,18 +439,88 @@ describe('golden numbers (E-1)', () => {
     expect(kpi('Total energy')?.value).toBe('2,160');
     expect(kpi('Average per production day')).toMatchObject({
       value: '1,440',
-      note: 'data for 1.5 of 2 production days',
+      note: 'data for 1.5 of 2 production days. Includes 3 h of estimated energy (from meter counter)',
     });
   });
 
-  it('9. power factor: the energies of two meters are added first, 0.857', async () => {
-    const kpi = await report('power_factor', ['pf1', 'pf2'], at(14, '00:00'), at(15, '00:00'));
-    expect(kpi('Average power factor')?.value).toBe('0.857');
+  it('9. power factor: energies are added first, over meters and days: 0.753', async () => {
+    // f2 has active energy and no reactive reading, so it is left out, never counted as PF 1
+    const kpi = await report(
+      'power_factor',
+      ['pf1', 'pf2', 'f2'],
+      at(14, '00:00'),
+      at(16, '00:00'),
+    );
+    expect(kpi('Average power factor')?.value).toBe('0.753');
+    expect(kpi('Lowest period')?.value).toBe('0.600');
+    const day1 = await report(
+      'power_factor',
+      ['pf1', 'pf2', 'f2'],
+      at(14, '00:00'),
+      at(15, '00:00'),
+    );
+    expect(day1('Average power factor')?.value).toBe('0.857');
   });
 
   it('10. CO2: 1,000 kWh at 0.5 kg per kWh = 0.50 tonnes', async () => {
     const kpi = await report('co2', ['co2'], at(10, '00:00'), at(11, '00:00'));
     expect(kpi('Energy basis')?.value).toBe('1,000');
     expect(kpi('Total emissions')).toMatchObject({ value: '0.50', unit: 'tCO2e' });
+  });
+
+  it('11. which readings count: the last good one of each minute, 60.5 kWh', async () => {
+    const d = await energy('bad', at(10, '00:00'), at(11, '00:00'));
+    expect(d.total).toBeCloseTo(60.5, 6);
+  });
+
+  it('12. a counter that rolls over: 20 kWh', async () => {
+    const d = await energy('roll', at(10, '00:00'), at(11, '00:00'));
+    expect(d.total).toBeCloseTo(20, 6);
+  });
+
+  it('13. a counter in MWh: 100 to 101 MWh is 1,000 kWh', async () => {
+    const d = await energy('mwh', at(10, '00:00'), at(11, '00:00'));
+    expect(d.total).toBeCloseTo(1000, 6);
+  });
+
+  it('14. a gap over 7 days: 2 kWh in the days, 100 kWh shown apart', async () => {
+    const d = await energy('long', at(1, '00:00'), at(12, '00:00'));
+    expect(d.total).toBeCloseTo(2, 6);
+    expect(d.unallocated).toBeCloseTo(100, 6);
+  });
+
+  it('15. shifts and the production day: 480, 960 and 1,440 kWh; the day is 2,880', async () => {
+    const shift = async (from: string, to: string) =>
+      (await energy('shift', from, to, 'hour')).total as number;
+    expect(await shift(at(5, '06:00'), at(5, '14:00'))).toBeCloseTo(480, 6);
+    expect(await shift(at(5, '14:00'), at(5, '22:00'))).toBeCloseTo(960, 6);
+    expect(await shift(at(5, '22:00'), at(6, '06:00'))).toBeCloseTo(1440, 6);
+    const kpi = await report('energy_usage', ['shift'], at(5, '06:00'), at(7, '06:00'));
+    expect(kpi('Total energy')?.value).toBe('3,360');
+    expect(kpi('Highest day')?.value).toBe('2,880');
+    const running = async (now: string) => {
+      const q = `${range(at(5, '06:00'), at(7, '06:00'))}&now=${encodeURIComponent(now)}`;
+      const r = await get(`/energy/average?siteId=s1&unit=day&deviceId=shift&${q}`);
+      return r.running.shift as string;
+    };
+    expect(await running(at(5, '13:30'))).toBe('A');
+    expect(await running(at(5, '14:30'))).toBe('B');
+    expect(await running(at(5, '23:00'))).toBe('C');
+  });
+
+  it('16. changing demand: the highest is 240 kW, not the average 180, not the instant 300', async () => {
+    const r = await cost('n-da', at(18, '00:00'), at(19, '00:00'));
+    expect(r.mdiPeakKw).toBe(240);
+    // 240 x 1,000 x 1/30
+    expect(r.totals.mdi).toBe(8000);
+  });
+
+  it('17. two meters that peak at different times: 240 + 180 = 420 kW today', async () => {
+    const r = await cost('dmd-area', at(18, '00:00'), at(19, '00:00'));
+    expect(r).toMatchObject({ offpeakKwh: 600, mdiPeakKw: 420 });
+    expect(r.totals).toEqual({ offpeak: 18000, peak: 0, mdi: 14000, fixed: 1000, total: 33000 });
+    const kpi = await report('demand_mdi', [], at(18, '00:00'), at(19, '00:00'));
+    expect(kpi('Peak demand')?.value).toBe('420.0');
+    expect(kpi('Peak vs contract')?.value).toBe('70.0');
   });
 });
