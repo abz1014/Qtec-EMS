@@ -249,12 +249,10 @@ export abstract class HistoryRepository {
    */
   abstract firstAnalogSamples(deviceIds: string[], before: Date): Promise<FirstSampleRecord[]>;
   /**
-   * Last minute with a good analog reading (n_good > 0) per device, before `before`. Devices with none are absent.
-   *
-   * T-SQL equivalent (not built): per tag `SELECT TOP 1 bucket FROM sample_1m WHERE tag_id = t.id AND n_good > 0
-   * AND bucket < @before ORDER BY bucket DESC` (CROSS APPLY), then MAX per device.
+   * The stored last minute with a good analog reading per device (`device_last_good`, migration 0026; written by the
+   * collector, only forward). A device with none stored is absent. SQL Server is frozen at version 15: no twin.
    */
-  abstract lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]>;
+  abstract lastGoodReadings(deviceIds: string[]): Promise<LastGoodRecord[]>;
   /**
    * The database clock and the collector's heartbeat (first_started_at and beat_age_s are null when the collector
    * has never written one: no collector yet, or one older than migration 0022).
