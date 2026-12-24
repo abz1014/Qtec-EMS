@@ -11,8 +11,10 @@
  *   --dsn-file    (not --env-file: Node itself reads that flag) a file with a line  DATABASE_URL=postgres://user:password@host:port/dbname?sslmode=disable
  *                 (or set DATABASE_URL in the environment instead). The file is read, never printed.
  *   --confirm-db  must equal the database name inside the DSN. Nothing is written otherwise.
- *   --site        site id to create or refresh (default demo-plant). A site that holds meters this script did not
- *                 create (ids other than dm-NN) is refused.
+ *   --site        site id to create or refresh (default demo-plant).
+ *
+ * The database is for the demo only: the script refuses, before writing anything, a database that holds a site it did
+ * not create, or a meter it did not create (ids other than dm-NN).
  *   --overwrite-tariff  replace the tariff of the database with the story tariff (otherwise a tariff that exists is kept).
  *   --days        days of history before the end time (7 to 90, default 35).
  *   --end         end of the history, default "now" rounded down to the minute. The same --end gives the same data.
@@ -20,8 +22,9 @@
  *                 (SSE, the collector's shape) on 127.0.0.1:9108 (--live-port to change it), so the meters look live.
  *
  * What it does, in one transaction: creates/updates the site, 8 meters and their tags, deletes the demo rows of
- * those meters (so a second run gives the same result, not double), writes counters, 1-minute samples, raw samples of
- * the last 24 h, events and a few alarms. After the commit it recomputes interval energy, refreshes the aggregates,
+ * those meters and the alarms of the demo site (so a second run gives the same result, not double; only a live,
+ * not yet acknowledged power factor alarm stays), writes counters, 1-minute samples, raw samples of the last 24 h,
+ * events and a few past alarms, all of them acknowledged. After the commit it recomputes interval energy, refreshes the aggregates,
  * and sets the hierarchy (through the API CLI, only when it differs), the contract MDI, the emission factor and the
  * tariff. Needs the schema at version 16 or newer and a built API (pnpm -r build) for the hierarchy step.
  */
@@ -268,7 +271,9 @@ function modelAt(t, ev) {
     sumQ += q;
   });
   const p1 = sumP * STORY.lossFactor + STORY.fixedLossKw + 1.2 * jitter(7, t);
-  const q1 = sumQ * 1.02 + 0.06 * p1;
+  // 0.02, not more: while the Compressors run at a low power factor the incomer must stay above 0.9, or the API raises a
+  // second live alarm on it and the demo has two alarms to acknowledge instead of one.
+  const q1 = sumQ * 1.02 + 0.02 * p1;
   const s1 = Math.hypot(p1, q1);
   const amps = (s) => (s * 1000) / (Math.sqrt(3) * 400);
   const sagK = t >= ev.sag.from && t < ev.sag.to ? Math.floor((t - ev.sag.from) / MIN) : -1;
@@ -437,15 +442,16 @@ function findRuns(times, pred) {
 function hierarchyDoc() {
   const n = (id, parentId, kind, name, extra = {}) => ({ id, parentId, kind, name, ...extra });
   const mtr = (id, parent, name, dev, icon) => n(id, parent, 'meter', name, { deviceId: dev, icon });
+  // The incomer sits directly under the site (owner answer 141): the site voltage and power factor charts read the
+  // Total meter that is a direct child. It measures the site's total (isTotal), so the balance shows incomer minus the
+  // feeders as the loss.
   return {
     nodes: [
       n('site', null, 'site', STORY.siteName),
-      n('utility', 'site', 'supply', 'Utility 11 kV', { ratingKv: 11 }),
-      n('xfmr', 'utility', 'transformer', 'Transformer 11/0.4 kV', { ratingKv: 0.4, ratingKva: 1600 }),
-      mtr('incomer', 'xfmr', 'Main incomer', 'dm-01', 'building'),
-      n('production', 'xfmr', 'area', 'Production'),
-      n('utilities', 'xfmr', 'area', 'Utilities'),
-      n('warehouse', 'xfmr', 'area', 'Warehouse'),
+      { ...mtr('incomer', 'site', 'Main incomer', 'dm-01', 'building'), isTotal: true },
+      n('production', 'site', 'area', 'Production'),
+      n('utilities', 'site', 'area', 'Utilities'),
+      n('warehouse', 'site', 'area', 'Warehouse'),
       mtr('line-1', 'production', 'Production Line 1', 'dm-02', 'motor'),
       mtr('line-2', 'production', 'Production Line 2', 'dm-03', 'motor'),
       mtr('compressors', 'production', 'Compressors', 'dm-04', 'process'),
@@ -510,17 +516,20 @@ async function main() {
     // One copy at a time: a second copy would wipe and rewrite rows the first one is still writing.
     const lock = await db.query('SELECT pg_try_advisory_lock($1) AS ok', [ADVISORY_LOCK_KEY]);
     if (!lock.rows[0].ok) fail('another copy of this script is running against this database. Nothing was written.');
-    // Takeover guard. An existing site is refused unless the script created it (every meter is dm-NN AND the marker the
-    // script sets is there). A real site that is still being set up, or a wrong --site, is never renamed or rewritten.
-    const siteRow = await db.query('SELECT id FROM site WHERE id = $1', [args.site]);
-    if (siteRow.rowCount > 0) {
-      const devs = await db.query(`SELECT id FROM device WHERE site_id = $1 AND id NOT LIKE 'dm-%'`, [args.site]);
-      const mark = await db.query('SELECT 1 FROM app.site_setting WHERE site_id = $1 AND key = $2', [args.site, MARKER_KEY]);
-      if (devs.rowCount > 0 || mark.rowCount === 0) {
-        fail(`site "${args.site}" already exists and was not created by this script (no demo marker, or it holds other meters). Pick a new --site. Nothing was written.`);
-      }
+    // Demo-only guard (owner answers 135 and 138): the energy recompute, the tariff and the alarm clean-up below are not
+    // safe beside real data, so a database with ANY site or meter this script did not create is refused before a write.
+    const foreignSites = await db.query(
+      `SELECT id FROM site s WHERE NOT EXISTS (SELECT 1 FROM app.site_setting m WHERE m.site_id = s.id AND m.key = $1) ORDER BY id`,
+      [MARKER_KEY],
+    );
+    if (foreignSites.rowCount > 0) {
+      fail(`this database holds a site the script did not create ("${foreignSites.rows[0].id}"). Use a database that is only for the demo. Nothing was written.`);
     }
-    const clash = await db.query(`SELECT id FROM device WHERE id LIKE 'dm-%' AND site_id <> $1`, [args.site]);
+    const foreignDevices = await db.query(`SELECT id FROM device WHERE id NOT LIKE 'dm-%' ORDER BY id`);
+    if (foreignDevices.rowCount > 0) {
+      fail(`this database holds a meter the script did not create ("${foreignDevices.rows[0].id}"). Use a database that is only for the demo. Nothing was written.`);
+    }
+    const clash = await db.query(`SELECT id FROM device WHERE site_id <> $1`, [args.site]);
     if (clash.rowCount > 0) fail('meter ids dm-NN already belong to another site; pick another --site or database');
 
     // The live-feed port is checked BEFORE any data is rewritten: if it is taken (a real collector, a second copy) we stop here.
@@ -586,6 +595,14 @@ async function main() {
         );
       }
     }
+    // Migration 0022 stamps enabled_at = now() on insert, and Data Health counts a meter only from then: without this the
+    // story's history (yesterday's communication gap included) has no availability figure.
+    const hasEnabledAt = await db.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_name = 'device' AND column_name = 'enabled_at'`,
+    );
+    if (hasEnabledAt.rowCount > 0) {
+      await db.query(`UPDATE device SET enabled_at = to_timestamp($1 / 1000.0) WHERE id LIKE 'dm-%'`, [start]);
+    }
     const tagRows = await db.query(`SELECT id, device_id, key FROM tag WHERE device_id LIKE 'dm-%'`);
     const tagId = new Map(tagRows.rows.map((r) => [`${r.device_id}/${r.key}`, r.id]));
     const ids = tagRows.rows.map((r) => r.id);
@@ -608,8 +625,19 @@ async function main() {
     await db.query('DELETE FROM sample_1m WHERE tag_id = ANY($1)', [ids]);
     await db.query('DELETE FROM sample WHERE tag_id = ANY($1)', [ids]);
     await db.query(`DELETE FROM event WHERE device_id LIKE 'dm-%' OR detail->>'seed' = 'demo-story'`);
-    await db.query(`DELETE FROM app.alarm WHERE site_id = $1 AND detail->>'seed' = 'demo-story'`, [args.site]); // transitions go too
-    await db.query(`DELETE FROM app.incident WHERE site_id = $1 AND signature LIKE 'demo-story:%'`, [args.site]);
+    // Every alarm of the demo site goes, the API's own rows from earlier sessions too, so that only acknowledged story
+    // alarms are in the past (owner answer 142). The one kept is the live power factor alarm that nobody has
+    // acknowledged: a running API holds it in memory and would not raise it again. Transitions go with the alarm.
+    await db.query(
+      `DELETE FROM app.alarm WHERE site_id = $1
+          AND NOT (state = 'active' AND acknowledged_at IS NULL AND kind IN ('power_factor', 'pf_min') AND device_id = $2)`,
+      [args.site, COMPRESSOR],
+    );
+    await db.query(
+      `DELETE FROM app.incident i WHERE i.site_id = $1
+          AND NOT EXISTS (SELECT 1 FROM app.alarm a WHERE a.incident_id = i.id)`,
+      [args.site],
+    );
 
     // --- the minutes
     const rawFrom = Math.max(start, end - DAY);
@@ -708,6 +736,9 @@ async function main() {
           ruleName: 'Phase voltage',
           phase: 'L2',
           detail: { nominal: STORY.voltageNominal, phase: 'L2' },
+          ackAt: ev.sag.to + 4 * MIN,
+          ackBy: 'Demo operator',
+          ackNote: 'Short dip on one phase, no action needed (demo note).',
         });
       }
     }
@@ -738,6 +769,9 @@ async function main() {
         direction: 'low',
         ruleName: 'Power factor',
         detail: {},
+        ackAt: w.to + 7 * MIN,
+        ackBy: 'Demo operator',
+        ackNote: 'Compressor power factor to be checked (demo note).',
       });
     }
     // communication loss of the compressors meter
@@ -906,9 +940,9 @@ async function applyHierarchyAndSettings(db, dsn, site) {
     `SELECT id, parent_id, kind, name, device_id, is_total FROM app.hierarchy_node WHERE site_id = $1 ORDER BY id`,
     [site],
   );
-  const sig = (id, parent, kind, name, dev) => [id, parent ?? '', kind, name, dev ?? ''].join('|');
-  const a = want.map((x) => sig(x.id, x.parentId, x.kind, x.name, x.deviceId)).sort().join('\n');
-  const b = have.rows.map((x) => sig(x.id, x.parent_id, x.kind, x.name, x.device_id)).sort().join('\n');
+  const sig = (id, parent, kind, name, dev, total) => [id, parent ?? '', kind, name, dev ?? '', Boolean(total)].join('|');
+  const a = want.map((x) => sig(x.id, x.parentId, x.kind, x.name, x.deviceId, x.isTotal)).sort().join('\n');
+  const b = have.rows.map((x) => sig(x.id, x.parent_id, x.kind, x.name, x.device_id, x.is_total)).sort().join('\n');
   const env = { ...process.env, DATABASE_URL: dsn, DB_ENGINE: 'postgres' };
   const cli = (argv) =>
     spawnSync(process.execPath, [path.join(apiDir, 'dist', 'cli.js'), ...argv], { cwd: apiDir, env, encoding: 'utf8' });
@@ -918,9 +952,7 @@ async function applyHierarchyAndSettings(db, dsn, site) {
     const dir = mkdtempSync(path.join(tmpdir(), 'demo-story-'));
     try {
       const file = path.join(dir, 'hierarchy.json');
-      // The incomer measures its parent's total (isTotal), so the balance shows incomer minus the feeders as the loss.
-      const nodes = hierarchyDoc().nodes.map((x) => (x.id === 'incomer' ? { ...x, isTotal: true } : x));
-      writeFileSync(file, JSON.stringify({ siteId: site, nodes }));
+      writeFileSync(file, JSON.stringify({ siteId: site, nodes: want }));
       const r = cli(['hierarchy', 'import', file, '--site', site]);
       if (r.status !== 0) fail(`hierarchy import failed: ${(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' | ')}`);
       console.log(r.stdout.trim());
