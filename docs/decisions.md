@@ -373,3 +373,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-18 | A2 and 2026-12-18 part 2 answer 5: until bill dates are set a bill is the calendar month, labelled "calendar month (provisional, bill dates not set)"; bills cut at midnight in site time, not at the 06:00 production day (plan item F-4) | the bill follows the meter-reading dates, not the plant day | owner (answers A2, C5 and 5) |
