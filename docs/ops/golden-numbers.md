@@ -1,6 +1,6 @@
 # Golden numbers
 
-Twenty small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
+Twenty-one small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
 checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden-numbers.e2e-spec.ts` (CI job
 `api`), with the same number as below.
 
@@ -115,6 +115,8 @@ same 240 kW.
 
 MDI is the highest demand of the whole month, **240 kW**. There is one MDI for the month, not one for each
 rate. Its charge is shared by days: 20 days (1 to 20) at the old rate and 10 days (21 to 30) at the new one.
+Sharing by days is owner answer 147 (2026-12-17), "to be checked against a client bill from a month where rates
+changed".
 
 - Old: 240 x 1,000 x 20/30 = 160,000.
 - New: 240 x 1,200 x 10/30 = 96,000.
@@ -258,7 +260,8 @@ On 18 November the meter of example 16 runs beside a second meter, which reports
 - MDI charge: 420 x 1,000 / 30 = **14,000**. Fixed charge: **1,000**. Total: **33,000**.
 - The demand readings are "present demand", which owner answer N-1 says MDI never uses.
 - Owner answer 168 puts the fixed charge on the bill, not on an area. Without it: **32,000**.
-- Against the 600 kW contract: 420 / 600 = **70 %**.
+- Against the 600 kW contract: 420 / 600 = **70 %**. This is the figure for the whole site, not for the area:
+  answer 21 shows "% of contract" only for the whole site. (With the calculated figure it becomes 50 %.)
 
 **This differs from the owner's decision.** The answer of 2026-12-18 (A7) is one bill figure, the
 minute-by-minute sum of the Utility incomers, which here is **300 kW** (MDI charge 10,000, total 29,000, 50 %).
@@ -290,11 +293,24 @@ and at 180 kW from 10:00 to 11:00 on 10 December. Both hours are off-peak, at th
 
 - Energy: 300 + 180 = 480 kWh x 35 = **16,800**.
 - Each month has its own highest demand: November 300 kW, December 180 kW.
+- November's charges are shared by days between the two rate sets: owner answer 147, "to be checked against a
+  client bill from a month where rates changed".
 - November MDI: 300 x 1,000 x 20/30 + 300 x 1,200 x 10/30 = 200,000 + 120,000 = 320,000.
 - December MDI: 180 x 1,200 x 31/31 = 216,000.
 - MDI charge: **536,000**.
 - Fixed charge: November 30,000 x 20/30 + 60,000 x 10/30 = 40,000; December 60,000. Together **100,000**.
 - Total: 16,800 + 536,000 + 100,000 = **652,800**.
+
+## 21. The hour the price changes
+
+The new rates start at 00:00 on 21 November. A meter uses 1 kWh a minute from 23:00 on 20 November to 01:00 on
+the 21st. Both hours are off-peak.
+
+- 23:00 to 00:00 on the 20th: 60 kWh x 30 (old rate) = 1,800.
+- 00:00 to 01:00 on the 21st: 60 kWh x 35 (new rate) = 2,100.
+- Off-peak cost: **3,900**.
+
+A price starting one day early would give 4,200, and one day late 3,600.
 
 ## Changes expected on purpose
 
@@ -310,7 +326,8 @@ No example here protects these:
 - Turning raw demand readings into one value a minute. The collector writes that table; this test writes it
   itself.
 - When the 5-minute and daily energy jobs are scheduled, and how far back the daily one looks. Example 18
-  covers only that the 5-minute job reaches readings 90 minutes old.
+  proves only that the 5-minute job reaches readings 90 minutes old: not the documented 2 hours, and nothing about
+  the newest 30 minutes.
 - The date from which gaps are shared over their minutes (this test moves it back; whether sharing is on by
   default is covered by examples 3, 8 and 14).
 - Changes to the collector only: they do not start the CI job that runs this file.

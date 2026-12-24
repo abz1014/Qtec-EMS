@@ -14,7 +14,7 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
  * All times are Pakistan time (+05:00), November 2026 unless a date is written out. The program's clock is pinned,
  * so today's date never matters; example 18 alone uses the database's own clock, and only counts back from it.
  */
-const NOW = new Date('2026-12-15T12:00:00+05:00');
+const NOW = new Date('2027-02-01T12:00:00+05:00');
 
 const RATES_A = {
   schemaVersion: 1,
@@ -65,6 +65,7 @@ const METERS = [
   'months',
   'two',
   'job',
+  'edge',
 ];
 
 describe('golden numbers (E-1)', () => {
@@ -236,6 +237,8 @@ describe('golden numbers (E-1)', () => {
       await demand('db', at(18, '10:00'), 60_000);
       await demand('db', at(18, '11:00'), 180_000);
 
+      // 21: 1 kWh a minute from 23:00 on 20 November to 01:00 on the 21st, when the new rates start
+      await run('edge', at(20, '23:00'), 120, 0, 1000);
       // 19: a steady 1 kWh a minute from 06:00 to 23:00 on 5 January 2027
       await run('two', '2027-01-05T06:00:00+05:00', 17 * 60, 0, 1000);
       // 20: 300 kW for an hour on 30 November, 180 kW for an hour on 10 December
@@ -304,6 +307,7 @@ describe('golden numbers (E-1)', () => {
             'shift',
             'months',
             'two',
+            'edge',
           ].map((id) => meter(id)),
           node('dmd-area', 'plant', 'area'),
           meter('da', 'dmd-area'),
@@ -434,6 +438,7 @@ describe('golden numbers (E-1)', () => {
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
+    // Shared by days: owner answer 147, "to be checked against a client bill from a month where rates changed"
     const r = await cost('n-rate', at(1, '00:00'), '2026-12-01T00:00:00+05:00');
     expect(r).toMatchObject({ offpeakKwh: 360, peakKwh: 120, mdiPeakKw: 240 });
     expect(r.totals).toEqual({
@@ -588,6 +593,7 @@ describe('golden numbers (E-1)', () => {
   });
 
   it('20. November into December: each month has its own MDI, total 652,800', async () => {
+    // Shared by days: owner answer 147, "to be checked against a client bill from a month where rates changed"
     const r = await cost('n-months', at(1, '00:00'), '2027-01-01T00:00:00+05:00');
     expect(r).toMatchObject({ offpeakKwh: 480, peakKwh: 0, mdiPeakKw: 300 });
     expect(r.totals).toEqual({
@@ -597,5 +603,11 @@ describe('golden numbers (E-1)', () => {
       fixed: 100000,
       total: 652800,
     });
+  });
+
+  it('21. the new price starts at 00:00 on 21 November: 60 kWh at 30 and 60 kWh at 35', async () => {
+    const r = await cost('n-edge', at(20, '00:00'), at(22, '00:00'));
+    expect(r).toMatchObject({ offpeakKwh: 120, peakKwh: 0 });
+    expect(r.totals.offpeak).toBe(3900);
   });
 });
