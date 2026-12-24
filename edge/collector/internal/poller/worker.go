@@ -20,6 +20,13 @@ const (
 	DefaultBackoffMin = time.Second
 	DefaultBackoffMax = 30 * time.Second
 
+	// DefaultOfflineAfterCycles is how many failed poll cycles in a row mark a
+	// device offline (owner answer 95).
+	DefaultOfflineAfterCycles = 3
+	// DefaultLineDownProbeInterval is how often a line whose meters are all
+	// offline is checked (owner answer 99).
+	DefaultLineDownProbeInterval = 30 * time.Second
+
 	configErrLogEvery = 10 * time.Minute
 )
 
@@ -47,6 +54,14 @@ type WorkerConfig struct {
 	// every probe of a dead meter holds the line for a whole timeout, so a
 	// larger value gives the healthy meters their time back.
 	OfflineProbeInterval time.Duration
+	// OfflineAfterCycles is the number of failed poll cycles in a row after
+	// which a device is marked offline (default 3). A cycle fails when the
+	// device's first block gets no answer after its retries.
+	OfflineAfterCycles int
+	// LineDownProbeInterval is the probe interval of every device on a line
+	// where all enabled devices (two or more) are offline (default 30 s). It
+	// never makes probing faster than OfflineProbeInterval.
+	LineDownProbeInterval time.Duration
 }
 
 func (c *WorkerConfig) setDefaults() {
@@ -55,6 +70,12 @@ func (c *WorkerConfig) setDefaults() {
 	}
 	if c.Slow <= 0 {
 		c.Slow = DefaultSlow
+	}
+	if c.OfflineAfterCycles < 1 {
+		c.OfflineAfterCycles = DefaultOfflineAfterCycles
+	}
+	if c.LineDownProbeInterval <= 0 {
+		c.LineDownProbeInterval = DefaultLineDownProbeInterval
 	}
 	if c.BackoffMin <= 0 {
 		c.BackoffMin = DefaultBackoffMin
@@ -79,6 +100,8 @@ type Worker struct {
 	states    map[string]*quality.DeviceState
 	sched     *scheduler
 	hb        beat
+	lineDown  bool      // every enabled device on the connection is offline (two or more)
+	lineSince time.Time // when lineDown began
 	connFails int       // consecutive connection-level failures
 	exempt    time.Time // tasks due before this are not counted as overruns (backoff)
 	lastCfgLg map[string]time.Time
@@ -116,6 +139,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	defer func() { _ = w.reader.Close() }()
 
 	w.sched = newScheduler(w.conn.Devices, w.cfg.Fast, w.cfg.Slow, time.Now())
+	w.reportLineAtStart()
 	for {
 		w.hb.touch()
 		t := w.sched.peek()
@@ -174,8 +198,9 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 	}
 	first := len(dev.Blocks) > 0 && dev.Blocks[0] == blk
 
-	if st.State() == quality.StateOffline && !first {
-		// Offline: only the first block is probed. Others are skipped, but
+	if (st.State() == quality.StateOffline || st.Failing()) && !first {
+		// Offline, or failing its first block this cycle: only the first block
+		// is probed (no more timeouts on a silent device). Others are skipped, but
 		// slow counter blocks still record explicit comm_fail gaps.
 		if b := w.commFailCounters(dev, blk, model.Now()); b.Len() > 0 {
 			w.sink.Enqueue(b)
@@ -197,6 +222,9 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 	default:
 		batch = w.processRead(dev, blk, data, out, interval)
 	}
+	if ev := w.lineEvent(); ev != nil {
+		batch.Events = append(batch.Events, *ev)
+	}
 	if batch.Len() > 0 {
 		w.sink.Enqueue(batch)
 	}
@@ -212,6 +240,9 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 	aligned := t.slow()
 	if st.State() == quality.StateOffline && first {
 		interval, aligned = max(w.cfg.Fast, w.cfg.OfflineProbeInterval), false
+		if w.lineDown {
+			interval = max(interval, w.cfg.LineDownProbeInterval)
+		}
 	}
 	w.reschedule(t, at, interval, aligned)
 
@@ -226,6 +257,63 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 	} else {
 		w.connFails = 0
 	}
+}
+
+// lineEvent compares the device states with the line state and returns the
+// line_down or line_restored event for a change, else nil. A line is down when
+// it has two or more enabled devices and all of them are offline: with one
+// meter there is nothing to tell a dead meter from a dead line, so that case
+// stays an ordinary meter-offline.
+func (w *Worker) lineEvent() *model.Event {
+	if len(w.conn.Devices) < 2 {
+		return nil
+	}
+	down := true
+	for _, d := range w.conn.Devices {
+		if w.states[d.ID].State() != quality.StateOffline {
+			down = false
+			break
+		}
+	}
+	if down == w.lineDown {
+		return nil
+	}
+	w.lineDown = down
+	now := model.Now()
+	ids := make([]any, 0, len(w.conn.Devices))
+	for _, d := range w.conn.Devices {
+		ids = append(ids, d.ID)
+	}
+	if down {
+		w.lineSince = now
+		w.log.Warn("line down: every device on the connection is offline", "devices", len(ids))
+		ev := model.NewEvent(model.EventLineDown, nil, map[string]any{
+			"connection": w.conn.Config.ID, "devices": ids,
+		})
+		ev.Time = now
+		return &ev
+	}
+	w.log.Info("line restored: a device answers again")
+	ev := model.NewEvent(model.EventLineRestored, nil, map[string]any{
+		"connection": w.conn.Config.ID, "down_ms": max(now.Sub(w.lineSince).Milliseconds(), 0),
+	})
+	ev.Time = now
+	return &ev
+}
+
+// reportLineAtStart tells the API that this collector does not know the line
+// to be down: a line_down alarm the previous run left open (the collector
+// restarted, for example after a power cut, while the line came back) would
+// otherwise never get its line_restored. If the line is in fact still down,
+// line_down follows after the usual failed cycles.
+func (w *Worker) reportLineAtStart() {
+	if len(w.conn.Devices) < 2 {
+		return
+	}
+	ev := model.NewEvent(model.EventLineRestored, nil, map[string]any{
+		"connection": w.conn.Config.ID, "start": true,
+	})
+	w.sink.Enqueue(model.Batch{Events: []model.Event{ev}})
 }
 
 func (w *Worker) reschedule(t *task, at time.Time, interval time.Duration, aligned bool) {

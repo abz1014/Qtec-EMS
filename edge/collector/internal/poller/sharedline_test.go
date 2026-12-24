@@ -24,12 +24,15 @@ type lineReader struct {
 	latency time.Duration
 	timeout time.Duration
 	dead    map[uint8]bool
+	slowBad map[uint8]bool        // requests to this unit for any block but the first (wire address 2999) time out
+	addrs   map[uint8][]uint16    // start address of every request, per unit
+	connErr bool                  // every request fails at once with driver.ErrConnection (gateway unreachable)
 	calls   map[uint8][]time.Time // start time of every request, per unit
 	attempt map[uint8]int
 }
 
 func newLineReader(latency, timeout time.Duration) *lineReader {
-	return &lineReader{latency: latency, timeout: timeout, dead: map[uint8]bool{},
+	return &lineReader{latency: latency, timeout: timeout, dead: map[uint8]bool{}, slowBad: map[uint8]bool{}, addrs: map[uint8][]uint16{},
 		calls: map[uint8][]time.Time{}, attempt: map[uint8]int{}}
 }
 
@@ -39,13 +42,38 @@ func (l *lineReader) setDead(unit uint8, dead bool) {
 	l.mu.Unlock()
 }
 
-func (l *lineReader) ReadRegisters(ctx context.Context, unit uint8, _ driver.FunctionCode, _, count uint16) ([]uint16, error) {
+func (l *lineReader) setSlowBad(unit uint8, bad bool) {
+	l.mu.Lock()
+	l.slowBad[unit] = bad
+	l.mu.Unlock()
+}
+
+func (l *lineReader) addrsOf(unit uint8) []uint16 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]uint16(nil), l.addrs[unit]...)
+}
+
+func (l *lineReader) setConnErr(v bool) {
+	l.mu.Lock()
+	l.connErr = v
+	l.mu.Unlock()
+}
+
+func (l *lineReader) ReadRegisters(ctx context.Context, unit uint8, _ driver.FunctionCode, start, count uint16) ([]uint16, error) {
 	l.mu.Lock()
 	l.calls[unit] = append(l.calls[unit], time.Now())
 	l.attempt[unit]++
-	dead := l.dead[unit]
+	l.addrs[unit] = append(l.addrs[unit], start)
+	dead, connErr := l.dead[unit], l.connErr
+	if l.slowBad[unit] && start != 2999 {
+		dead = true
+	}
 	l.mu.Unlock()
 	d, err := l.latency, error(nil)
+	if connErr {
+		return nil, driver.ErrConnection
+	}
 	if dead {
 		d, err = l.timeout, driver.ErrTimeout
 	}
@@ -112,13 +140,18 @@ func cycleGaps(ts []time.Time, fast time.Duration) []time.Duration {
 const (
 	lineFast    = 400 * time.Millisecond
 	lineTimeout = 300 * time.Millisecond
+	// lineSlow is long on purpose: slow blocks are aligned to wall-clock multiples of it, and with one minute a
+	// minute boundary inside a 6 s measurement made every meter read its 4 slow blocks at once (3 attempts each
+	// for the dead one), which held the line for seconds and delayed the very first-block failure under test.
+	lineSlow = 24 * time.Hour
 )
 
 func runDeadMeterLine(t *testing.T, probe time.Duration) (maxGap, avgGap time.Duration, lr *lineReader) {
 	t.Helper()
 	conn := fiveMeterLine(t, "t-line")
 	lr = newLineReader(40*time.Millisecond, lineTimeout)
-	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: probe}
+	cfg := WorkerConfig{Fast: lineFast, Slow: lineSlow, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: probe,
+		OfflineAfterCycles: 1} // these tests measure probing, not the 3-cycle rule: with 3, a dead meter needs ~3 x 0.9 s to be marked
 	h := startWorker(t, conn, lr, cfg)
 	time.Sleep(3 * lineFast) // everybody healthy
 	lr.setDead(14, true)
@@ -169,7 +202,8 @@ func TestDeadMeterDoesNotSlowHealthyMeters(t *testing.T) {
 func TestDeadMeterProbedSparselyThenRecovers(t *testing.T) {
 	conn := fiveMeterLine(t, "t-line-rec")
 	lr := newLineReader(40*time.Millisecond, lineTimeout)
-	cfg := WorkerConfig{Fast: lineFast, Slow: time.Minute, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: time.Second}
+	cfg := WorkerConfig{Fast: lineFast, Slow: lineSlow, Retries: 2, Timeout: lineTimeout, OfflineProbeInterval: time.Second,
+		OfflineAfterCycles: 1}
 	h := startWorker(t, conn, lr, cfg)
 	time.Sleep(2 * lineFast)
 	lr.setDead(14, true)

@@ -557,6 +557,376 @@ describe('built-in system rules, events and data health', () => {
     });
     expect(e.snapshot('sys.collector_stopped||on')?.state).toBe('rtn_unacked');
   });
+  it('F-12a: line_down raises one alarm per connection and line_restored clears it', () => {
+    const e = engineWith(sys());
+    const down = { id: 1, time: T0, kind: 'line_down', detail: { connection: 'gw1' } };
+    expect(transitions(e.events([down], T0))).toEqual(['pickup']);
+    expect(e.snapshot('sys.line_down|gw1|on')).toMatchObject({
+      state: 'active_unacked',
+      priority: 'high',
+      deviceId: 'gw1',
+    });
+    // a second line is its own alarm; a repeated event is ignored
+    expect(
+      transitions(
+        e.events([down, { id: 2, time: T0, kind: 'line_down', detail: { connection: 'gw2' } }], T0),
+      ),
+    ).toEqual(['pickup']);
+    expect(e.snapshot('sys.line_down|gw2|on')?.state).toBe('active_unacked');
+    // the line returns: that alarm clears (return to normal, still to acknowledge); the other stays
+    const up = { id: 3, time: T0 + 5 * S, kind: 'line_restored', detail: { connection: 'gw1' } };
+    expect(transitions(e.events([up], T0 + 5 * S))).toEqual(['dropout']);
+    expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_down|gw2|on')?.state).toBe('active_unacked');
+  });
+  describe('F-12a: a down line folds the communication-lost alarms of its meters', () => {
+    const down = (id: number, t: number, conn = 'gw1', devices = ['m1', 'm2']) => ({
+      id,
+      time: t,
+      kind: 'line_down',
+      detail: { connection: conn, devices },
+    });
+    const up = (id: number, t: number, conn = 'gw1') => ({
+      id,
+      time: t,
+      kind: 'line_restored',
+      detail: { connection: conn },
+    });
+    const offline = (e: ReturnType<typeof engineWith>, dev: string, t: number) => {
+      e.deviceStatus(dev, true, T0);
+      e.deviceStatus(dev, false, t);
+    };
+    it('an active meter alarm is suppressed, new ones are not raised, both return with the line', () => {
+      const e = engineWith(sys());
+      offline(e, 'm1', T0 + S);
+      e.tick(T0 + 20 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state).toBe('active_unacked');
+      expect(e.counts().high).toBe(1);
+
+      // the line goes down: m1's alarm is folded into the line alarm (suppress transition), m2 never raises
+      const o = e.events([down(1, T0 + 21 * S)], T0 + 21 * S);
+      expect(transitions(o)).toEqual(['pickup', 'suppress']);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(true);
+      expect(e.counts().high).toBe(1); // the line alarm only
+      e.deviceStatus('m2', false, T0 + 22 * S);
+      e.tick(T0 + 60 * S);
+      expect(e.snapshot('sys.comm_lost|m2|on')).toBeUndefined();
+
+      // the line comes back while both meters are still offline: the normal meter alarms count again
+      const r = e.events([up(2, T0 + 70 * S)], T0 + 70 * S);
+      expect(transitions(r)).toEqual(['dropout', 'unsuppress']);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(false);
+      e.tick(T0 + 71 * S);
+      e.tick(T0 + 90 * S);
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state).toBe('active_unacked');
+      expect(e.counts().high).toBe(3); // two meter alarms and the line alarm that is cleared but not yet acknowledged
+    });
+    it('a meter that answers again ends the line alarm even when line_restored was lost', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0)], T0);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      e.deviceStatus('m2', true, T0 + 5 * S);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    });
+    it('the same meters under a new connection name replace the old line', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0, 'old')], T0);
+      e.events([down(2, T0 + S, 'new')], T0 + S);
+      expect(e.snapshot('sys.line_down|old|on')?.state).toBe('rtn_unacked');
+      expect(e.snapshot('sys.line_down|new|on')?.state).toBe('active_unacked');
+    });
+    it('reconcile ends the alarm of a removed connection and an alarm with no known line (API restart)', () => {
+      const e = engineWith(sys());
+      e.events([down(1, T0)], T0);
+      // m1 and m2 no longer exist
+      expect(transitions(e.reconcileLines(new Set(['x']), T0 + S))).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      // a restored (stored) alarm whose line is unknown to the engine
+      const a = engineWith(sys());
+      a.events([down(1, T0)], T0);
+      const snaps = a.snapshots();
+      const b = engineWith(sys());
+      b.restore(snaps, T0 + S);
+      expect(b.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      expect(transitions(b.reconcileLines(new Set(['m1', 'm2']), T0 + 2 * S))).toEqual(['dropout']);
+      // the same restore followed by the replayed events keeps the alarm only while the line is down
+      const c = engineWith(sys());
+      c.restore(snaps, T0 + S);
+      c.events([down(1, T0), up(2, T0 + 3 * S)], T0 + 4 * S);
+      expect(c.reconcileLines(new Set(['m1', 'm2']), T0 + 4 * S).commands).toEqual([]);
+      expect(c.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      const f = engineWith(sys());
+      f.restore(snaps, T0 + S);
+      f.events([down(1, T0)], T0 + 4 * S);
+      f.reconcileLines(new Set(['m1', 'm2']), T0 + 4 * S);
+      expect(f.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+  });
+  describe('F-12a: a collector restart while the line is down', () => {
+    const detail = { connection: 'gw1', devices: ['m1', 'm2'] };
+    it('keeps the line alarm and the folded meters, no meter alarm, until line_down or the time limit', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.deviceStatus('m2', false, T0);
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // the collector restarts: "not down" with start=true is unknown, not a restore
+      const o = e.events(
+        [
+          {
+            id: 2,
+            time: T0 + 10 * S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 10 * S,
+      );
+      expect(transitions(o)).toEqual([]);
+      for (let t = 11; t <= 100; t += 1) expect(transitions(e.tick(T0 + t * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state ?? 'normal').toBe('normal');
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state ?? 'normal').toBe('normal');
+      // the collector confirms: still one alarm, nothing new
+      expect(
+        transitions(
+          e.events([{ id: 3, time: T0 + 60 * S, kind: 'line_down', detail }], T0 + 100 * S),
+        ),
+      ).toEqual([]);
+      // and the time limit no longer applies to it
+      expect(transitions(e.tick(T0 + 600 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+    it('ends the line alarm when no line_down follows within the limit, and meters then alarm normally', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + S,
+      );
+      expect(transitions(e.tick(T0 + 100 * S))).toEqual([]);
+      const o = e.tick(T0 + 181 * S);
+      expect(transitions(o)).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      expect(e.snapshot('sys.comm_lost|m1|on')?.suppressed).toBe(false);
+    });
+    it('a meter answering ends the line alarm at once', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + S,
+      );
+      e.deviceStatus('m1', true, T0 + 5 * S);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+    });
+    it('a partial overlap is not a rename: the first line stays down and its meters stay folded', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.events(
+        [
+          {
+            id: 1,
+            time: T0,
+            kind: 'line_down',
+            detail: { connection: 'X', devices: ['m1', 'm2'] },
+          },
+        ],
+        T0,
+      );
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_down',
+            detail: { connection: 'Y', devices: ['m2', 'm3'] },
+          },
+        ],
+        T0 + S,
+      );
+      expect(e.snapshot('sys.line_down|X|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.line_down|Y|on')?.state).toBe('active_unacked');
+      e.tick(T0 + 60 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state ?? 'normal').toBe('normal');
+    });
+    it('data-health alarms of the meters of a down line are folded too (answer 99)', () => {
+      const e = engineWith(sys());
+      // m1 already has a data-health alarm when the line goes down: it is suppressed, with the audit entry
+      expect(transitions(e.dataHealth([{ deviceId: 'm1', pct: 50 }], T0))).toEqual(['pickup']);
+      const o = e.events([{ id: 1, time: T0 + S, kind: 'line_down', detail }], T0 + S);
+      expect(transitions(o)).toEqual(['pickup', 'suppress']);
+      expect(e.snapshot('sys.data_health|m1|on')?.suppressed).toBe(true);
+      // m2's health falls while the line is down: no alarm
+      e.dataHealth([{ deviceId: 'm2', pct: 10 }], T0 + 400 * S);
+      expect(e.snapshot('sys.data_health|m2|on')?.state ?? 'normal').toBe('normal');
+      // the line is back: they count again (m2's last known health is re-evaluated)
+      const r = e.events(
+        [{ id: 2, time: T0 + 500 * S, kind: 'line_restored', detail: { connection: 'gw1' } }],
+        T0 + 500 * S,
+      );
+      // G3: the line alarm ends; the two low-health meters stay folded, as ONE data-gap record of the line
+      expect(transitions(r)).toEqual(['dropout', 'pickup']);
+      expect(e.snapshot('sys.data_health|m1|on')?.suppressed).toBe(true);
+      expect(e.snapshot('sys.data_health|m2|on')?.state ?? 'normal').toBe('normal');
+      expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+        'Data gap after line outage: 2 meters, 8 min',
+      );
+    });
+    it('PROBE1: a restart whose start reports leave a line out ends it and unfolds its meters', () => {
+      const e = engineWith(sys());
+      e.deviceStatus('m1', false, T0);
+      e.deviceStatus('m2', false, T0);
+      e.events(
+        [
+          {
+            id: 1,
+            time: T0,
+            kind: 'line_down',
+            detail: { connection: 'X', devices: ['m1', 'm2'] },
+          },
+        ],
+        T0,
+      );
+      const start = (id: number, t: number, c: string) =>
+        e.events(
+          [{ id, time: t, kind: 'line_restored', detail: { connection: c, start: true } }],
+          t,
+        );
+      start(2, T0 + 10 * S, 'Y');
+      start(3, T0 + 12 * S, 'Z');
+      // the burst may still be coming: nothing yet
+      expect(transitions(e.tick(T0 + 30 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|X|on')?.state).toBe('active_unacked');
+      // the burst is over and X sent no start report: X no longer exists
+      expect(transitions(e.tick(T0 + 75 * S))).toEqual(['dropout']);
+      e.tick(T0 + 76 * S);
+      e.tick(T0 + 95 * S);
+      expect(e.snapshot('sys.comm_lost|m1|on')?.state).toBe('active_unacked');
+      expect(e.snapshot('sys.comm_lost|m2|on')?.state).toBe('active_unacked');
+    });
+    it('a line that did send its own start report within the window is kept', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + 10 * S,
+            kind: 'line_restored',
+            detail: { connection: 'Y', start: true },
+          },
+        ],
+        T0 + 10 * S,
+      );
+      e.events(
+        [
+          {
+            id: 3,
+            time: T0 + 40 * S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 40 * S,
+      );
+      expect(transitions(e.tick(T0 + 120 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+    it('live grace is measured from the start report, not from when it was processed (A3b)', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // the event poll only sees the start report 170 s after it was written
+      e.events(
+        [
+          {
+            id: 2,
+            time: T0 + S,
+            kind: 'line_restored',
+            detail: { connection: 'gw1', start: true },
+          },
+        ],
+        T0 + 170 * S,
+      );
+      expect(transitions(e.tick(T0 + 170 * S))).toEqual([]);
+      expect(transitions(e.tick(T0 + 182 * S))).toEqual(['dropout']);
+    });
+    it('N6: a start burst from before the line went down says nothing about it', () => {
+      const e = engineWith(sys());
+      e.events(
+        [{ id: 1, time: T0, kind: 'line_restored', detail: { connection: 'Y', start: true } }],
+        T0,
+      );
+      e.events([{ id: 2, time: T0 + 100 * S, kind: 'line_down', detail }], T0 + 100 * S);
+      expect(transitions(e.tick(T0 + 200 * S))).toEqual([]);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+    });
+    it('applyLine up ends an open alarm and raises nothing when there is none', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      expect(transitions(e.applyLine('gw1', { kind: 'up' }, T0 + S, T0 + S))).toEqual(['dropout']);
+      expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('rtn_unacked');
+      const n = engineWith(sys());
+      expect(transitions(n.applyLine('gw1', { kind: 'up' }, T0, T0))).toEqual([]);
+      expect(n.snapshot('sys.line_down|gw1|on')).toBeUndefined();
+    });
+    it('the grace period counts from the start report, not from when the API started', () => {
+      const e = engineWith(sys());
+      e.events([{ id: 1, time: T0, kind: 'line_down', detail }], T0);
+      // API starts 170 s later and finds a start report from 1 s after the outage began
+      e.applyLine('gw1', { kind: 'unknown', devices: ['m1', 'm2'] }, T0 + S, T0 + 170 * S);
+      expect(transitions(e.tick(T0 + 170 * S))).toEqual([]);
+      expect(transitions(e.tick(T0 + 182 * S))).toEqual(['dropout']);
+    });
+    it('a start report for a line with no open alarm raises nothing', () => {
+      const e = engineWith(sys());
+      expect(
+        transitions(
+          e.events(
+            [
+              {
+                id: 1,
+                time: T0,
+                kind: 'line_restored',
+                detail: { connection: 'gw1', start: true },
+              },
+            ],
+            T0,
+          ),
+        ),
+      ).toEqual([]);
+      expect(transitions(e.tick(T0 + 400 * S))).toEqual([]);
+    });
+  });
+  it('F-12a: line events without a connection id raise nothing', () => {
+    const e = engineWith(sys());
+    expect(
+      transitions(
+        e.events(
+          [
+            { id: 1, time: T0, kind: 'line_down' },
+            { id: 2, time: T0, kind: 'line_down', detail: {} },
+            { id: 3, time: T0, kind: 'line_down', detail: { connection: 5 } },
+          ],
+          T0,
+        ),
+      ),
+    ).toEqual([]);
+  });
   it('M6: a p_dmd_peak drop of more than 50 % records a demand_peak_reset info alarm', () => {
     const e = engineWith(sys());
     e.ingest([d('m1', 'p_dmd_peak', 400)], T0);
@@ -582,5 +952,195 @@ describe('built-in system rules, events and data health', () => {
   it('system alarms are not correlated into incidents', () => {
     const e = engineWith(sys());
     expect(incidents(e.events([{ id: 1, time: T0, kind: 'watchdog_restart' }], T0))).toEqual([]);
+  });
+});
+
+describe('F-12a: the data gap after a line outage is one record (owner answer G3)', () => {
+  const ids = Array.from({ length: 12 }, (_, i) => `m${i + 1}`);
+  const onLine = ids.slice(0, 10);
+  const MIN = 60 * S;
+  const mk = () => engineWith(buildSystemRules({ siteId: 's1', allDeviceIds: ids }));
+  const lineDown = {
+    id: 1,
+    time: T0,
+    kind: 'line_down',
+    detail: { connection: 'gw1', devices: onLine },
+  };
+  const lineUp = (at: number) => ({
+    id: 2,
+    time: at,
+    kind: 'line_restored',
+    detail: { connection: 'gw1' },
+  });
+  const low = (devs: string[], pct = 40) => devs.map((deviceId) => ({ deviceId, pct }));
+  /** a 12 min outage of 10 meters; every meter of the site (also m11, m12) has a low hour at the restore */
+  const outage = () => {
+    const e = mk();
+    e.dataHealth(low(ids), T0 - 10 * MIN); // every meter already has a data-health alarm: they are folded when the line goes down
+    e.events([lineDown], T0);
+    e.dataHealth(low(ids), T0 + 6 * MIN);
+    e.events([lineUp(T0 + 12 * MIN)], T0 + 12 * MIN);
+    return e;
+  };
+  const visibleHealth = (e: ReturnType<typeof mk>) =>
+    e
+      .snapshots()
+      .filter((x) => x.ruleId === 'sys.data_health' && x.state !== 'normal' && !x.suppressed)
+      .map((x) => x.deviceId)
+      .sort();
+
+  it('10 meters, 12 min: exactly one visible record, the per-meter alarms stay folded', () => {
+    const e = outage();
+    const gap = e.snapshots().filter((x) => x.ruleId === 'sys.line_gap' && x.state !== 'normal');
+    expect(gap).toHaveLength(1);
+    expect(gap[0]!.ruleName).toBe('Data gap after line outage: 10 meters, 12 min');
+    expect(gap[0]!.lastValue).toBe(10);
+    // m11 and m12 are not on the line: their low hours are not explained by it and stay visible
+    expect(visibleHealth(e)).toEqual(['m11', 'm12']);
+    // a later result keeps the record and its text
+    e.dataHealth(low(ids, 30), T0 + 17 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 10 meters, 12 min',
+    );
+  });
+
+  it('counts only the meters whose health is low; the text follows the count', () => {
+    const e = outage();
+    e.dataHealth([...low(onLine.slice(0, 7), 95), ...low(onLine.slice(7))], T0 + 17 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 3 meters, 12 min',
+    );
+    e.dataHealth(low(onLine, 95), T0 + 22 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+  });
+
+  it('after the health window the gap is no longer explained by the outage', () => {
+    const e = outage();
+    e.tick(T0 + 12 * MIN + 66 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    e.dataHealth(low(onLine), T0 + 12 * MIN + 67 * MIN);
+    expect(visibleHealth(e)).toEqual([...ids].sort());
+  });
+
+  it('a new outage replaces the old gap record', () => {
+    const e = outage();
+    e.events([{ ...lineDown, id: 3, time: T0 + 20 * MIN }], T0 + 20 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
+  });
+
+  it('a restart keeps the fold: the stored suppressed flag is kept and the gap record is rebuilt', () => {
+    const e = outage();
+    const stored = e.snapshots();
+    const e2 = mk();
+    e2.restore(stored, T0 + 13 * MIN);
+    const o = e2.applyGap('gw1', onLine, T0, T0 + 12 * MIN, T0 + 13 * MIN);
+    expect(transitions(o)).toEqual([]);
+    expect(transitions(e2.reindexSuppression(T0 + 13 * MIN))).toEqual([]);
+    expect(visibleHealth(e2)).toEqual(['m11', 'm12']);
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 10 meters, 12 min',
+    );
+    // without the rebuilt gap the stored flags no longer hold and the alarms are shown again (the guard the rebuild is for)
+    const e3 = mk();
+    e3.restore(stored, T0 + 13 * MIN);
+    expect(transitions(e3.reindexSuppression(T0 + 13 * MIN))).toContain('unsuppress');
+  });
+
+  it('a stored open gap record whose 65 minutes ran out while the API was down ends at the start', () => {
+    const e = outage();
+    const stored = e.snapshots();
+    const e2 = mk();
+    e2.restore(stored, T0 + 100 * MIN);
+    // the rebuild skips an expired gap, so nothing holds the stored record
+    expect(transitions(e2.applyGap('gw1', onLine, T0, T0 + 12 * MIN, T0 + 100 * MIN))).toEqual([]);
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('active_unacked');
+    e2.reconcileLines(new Set(ids), T0 + 100 * MIN);
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+  });
+
+  it('a new outage during a gap does not flicker the meters', () => {
+    const e = outage();
+    const o = e.events([{ ...lineDown, id: 3, time: T0 + 20 * MIN }], T0 + 20 * MIN);
+    // no per-meter pick-up, no unsuppress: the meters go from the gap fold back into the line fold
+    expect(transitions(o).filter((k) => k === 'pickup')).toEqual(['pickup']); // the line alarm only
+    expect(transitions(o)).not.toContain('unsuppress');
+    expect(transitions(o)).not.toContain('suppress');
+    expect(visibleHealth(e)).toEqual(['m11', 'm12']);
+  });
+
+  it('the minutes are counted from the first line_down of an outage a collector restart interrupted (M12)', () => {
+    const e = mk();
+    e.events([lineDown], T0);
+    e.events(
+      [
+        {
+          id: 5,
+          time: T0 + 5 * MIN,
+          kind: 'line_restored',
+          detail: { connection: 'gw1', start: true },
+        },
+      ],
+      T0 + 5 * MIN,
+    );
+    e.events([{ ...lineDown, id: 6, time: T0 + 6 * MIN }], T0 + 6 * MIN);
+    e.dataHealth(low(ids), T0 + 7 * MIN);
+    e.events([lineUp(T0 + 12 * MIN)], T0 + 12 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 10 meters, 12 min',
+    );
+  });
+
+  it('a disabled data-gap rule does not hide the meters data-health alarms', () => {
+    const rules = buildSystemRules({
+      siteId: 's1',
+      allDeviceIds: ids,
+      overrides: [{ ruleId: SYSTEM_RULE_IDS.lineGap, enabled: false }],
+    });
+    const e = engineWith(rules);
+    e.events([lineDown], T0);
+    e.dataHealth(low(ids), T0 + 6 * MIN);
+    e.events([lineUp(T0 + 12 * MIN)], T0 + 12 * MIN);
+    expect(visibleHealth(e)).toEqual([...ids].sort());
+    expect(e.snapshot('sys.line_gap|gw1|on')).toBeUndefined();
+  });
+
+  it('M10: the stored record text follows the count (an update is stored)', () => {
+    const e = outage();
+    const o = e.dataHealth(
+      [...low(onLine.slice(0, 7), 95), ...low(onLine.slice(7))],
+      T0 + 17 * MIN,
+    );
+    const names = upserts(o)
+      .filter((u) => u.instance.ruleId === 'sys.line_gap')
+      .map((u) => u.instance.ruleName);
+    expect(names).toContain('Data gap after line outage: 3 meters, 12 min');
+  });
+
+  it('M16: when the gap runs out, a meter that is still low shows at once', () => {
+    const e = outage();
+    e.tick(T0 + 12 * MIN + 66 * MIN);
+    expect(visibleHealth(e)).toEqual([...ids].sort());
+  });
+
+  it('a meter coming online ends the line the same way and leaves the record', () => {
+    const e = mk();
+    e.events([lineDown], T0);
+    e.dataHealth(low(ids), T0 + 6 * MIN);
+    e.deviceStatus('m1', true, T0 + 12 * MIN);
+    expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
+      'Data gap after line outage: 10 meters, 12 min',
+    );
+  });
+
+  it('a renamed or removed line (not a restore) leaves no gap record', () => {
+    const e = mk();
+    e.events([lineDown], T0);
+    e.dataHealth(low(ids), T0 + 6 * MIN);
+    e.events(
+      [{ ...lineDown, id: 3, time: T0 + 7 * MIN, detail: { connection: 'gw2', devices: onLine } }],
+      T0 + 7 * MIN,
+    );
+    expect(e.snapshot('sys.line_gap|gw1|on')).toBeUndefined();
   });
 });

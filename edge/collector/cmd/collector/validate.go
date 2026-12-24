@@ -22,6 +22,9 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	printPlan(stdout, cfg, reg)
+	for _, w := range cfg.Warnings {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
 	return 0
 }
 

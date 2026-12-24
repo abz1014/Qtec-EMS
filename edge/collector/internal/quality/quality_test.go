@@ -91,3 +91,32 @@ func TestConcurrentCounter(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestObserveFailureCycleNeedsThreshold(t *testing.T) {
+	s := NewDeviceState("d")
+	t0 := time.Now()
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	require.True(t, s.Failing())
+	require.Equal(t, StateUnknown, s.State())
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	ev := s.ObserveFailureCycle("timeout", t0, 3)
+	require.NotNil(t, ev)
+	require.Equal(t, model.EventCommFail, ev.Kind)
+	require.Equal(t, StateOffline, s.State())
+	require.False(t, s.Failing())
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3), "already offline: no second event")
+
+	// A success resets the count.
+	require.NotNil(t, s.ObserveSuccess(t0.Add(time.Second)))
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	require.Nil(t, s.ObserveSuccess(t0))
+	require.False(t, s.Failing())
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	require.Nil(t, s.ObserveFailureCycle("timeout", t0, 3))
+	require.NotNil(t, s.ObserveFailureCycle("timeout", t0, 3))
+
+	// Threshold 1 is the old behaviour.
+	one := NewDeviceState("e")
+	require.NotNil(t, one.ObserveFailureCycle("", t0, 1))
+}

@@ -160,6 +160,7 @@ func (c *Config) validate() error {
 	connSeen := map[string]bool{}
 	connType := map[string]string{}
 	portSeen := map[string]string{}
+	gatewaySeen := map[string]string{}
 	for i, cn := range c.Connections {
 		f := func(s string) string { return fmt.Sprintf("connections[%d].%s", i, s) }
 		if !idRE.MatchString(cn.ID) {
@@ -176,6 +177,17 @@ func (c *Config) validate() error {
 			}
 			if cn.Port < 1 || cn.Port > 65535 {
 				ve.add(f("port"), "must be 1-65535 (got %d)", cn.Port)
+			}
+			if cn.Host != "" && cn.Port >= 1 && cn.Port <= 65535 {
+				k := gatewayKey(cn.Host, cn.Port)
+				if other, dup := gatewaySeen[k]; dup {
+					ve.add(f("host"), "connection %q uses gateway %s, which connection %q already uses; "+
+						"two masters on one line cause collisions, so one gateway must be ONE connection "+
+						"(list all its meters as devices of that connection, each with its own unit_id)",
+						cn.ID, cn.Address(), other)
+				} else {
+					gatewaySeen[k] = cn.ID
+				}
 			}
 			if cn.SerialPort != "" || cn.Baud != 0 || cn.DataBits != 0 || cn.Parity != "" || cn.StopBits != 0 {
 				ve.add(f("serial_port"), "serial settings (serial_port, baud, data_bits, parity, stop_bits) are not valid on %s", cn.Type)
@@ -215,6 +227,14 @@ func (c *Config) validate() error {
 		}
 		if cn.OfflineProbeInterval < 0 {
 			ve.add(f("offline_probe_interval"), "must be >= 0 (got %s)", cn.OfflineProbeInterval)
+		}
+		if cn.OfflineProbeInterval > MaxSaneOfflineProbeInterval {
+			c.warn(f("offline_probe_interval"), "%s is longer than %s: a dead meter that comes back can stay blank for that long",
+				cn.OfflineProbeInterval, MaxSaneOfflineProbeInterval)
+		}
+		if cn.Timeout > 0 && p.Fast > 0 && cn.Timeout >= p.Fast {
+			c.warn(f("timeout"), "%s is as long as polling.fast (%s): every retry of a dead meter makes the meters after it miss a cycle",
+				cn.Timeout, p.Fast)
 		}
 		if cn.Type == TypeModbusRTU && cn.SerialPort != "" {
 			k := serialPortKey(cn.SerialPort)
@@ -268,6 +288,26 @@ func (c *Config) validate() error {
 		}
 	}
 	return ve.err()
+}
+
+// MaxSaneOfflineProbeInterval is the longest offline_probe_interval that does
+// not draw a warning (owner answer 100).
+const MaxSaneOfflineProbeInterval = 5 * time.Minute
+
+// warn records a setting that is legal but probably wrong. It never fails validation.
+func (c *Config) warn(field, format string, args ...any) {
+	c.Warnings = append(c.Warnings, field+": "+fmt.Sprintf(format, args...))
+}
+
+// gatewayKey normalises host:port so two spellings of one network gateway
+// compare equal (case, IPv6 forms). Two different names for one address are
+// not detected: that needs DNS and a config check must not depend on it.
+func gatewayKey(host string, port int) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if ip := net.ParseIP(strings.Trim(h, "[]")); ip != nil {
+		h = ip.String()
+	}
+	return net.JoinHostPort(h, strconv.Itoa(port))
 }
 
 // checkLoopback requires host:port where host is localhost or a loopback IP.
