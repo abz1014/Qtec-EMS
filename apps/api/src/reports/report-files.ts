@@ -1,7 +1,8 @@
 import {
   REPORT_TEMPLATE_SLUGS,
-  resolvePeriod,
+  reportRawRange,
   toSiteIso,
+  type PeriodCut,
   type ReportFormat,
   type ReportParams,
   type ReportTemplateId,
@@ -22,9 +23,12 @@ export const REPORT_CONTENT_TYPES: Record<ReportFormat, string> = {
 };
 
 /** Start of the report period (epoch ms): the custom `from`, or the preset resolved at `now`. */
-export function reportPeriodStart(params: ReportParams, now: number): number {
-  if (params.period === 'custom') return Date.parse(params.from ?? '');
-  return resolvePeriod(params.period, now).current.from;
+export function reportPeriodStart(
+  params: ReportParams,
+  now: number,
+  cut?: PeriodCut | null,
+): number {
+  return reportRawRange(params, now, cut).from;
 }
 
 /**
