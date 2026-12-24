@@ -242,6 +242,21 @@ describe('F-12b leftovers: releases and gap times', () => {
     e.dataHealth(health(ids, 40), t);
     expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 12 });
   });
+
+  it('keeps the gap when one replay after a restart holds more changes than the log', () => {
+    const e = mk();
+    e.applyGap('gw1', ids, B, B + 12 * MIN, B + 60 * MIN);
+    const events = [meterEvent('comm_restored', 'm1', B + 12 * MIN, 500)];
+    let t = B + 14 * MIN;
+    for (let i = 0; i < 150; i++)
+      events.push(
+        meterEvent('comm_fail', 'm1', (t += 5 * S), 600 + 2 * i),
+        meterEvent('comm_restored', 'm1', (t += 5 * S), 601 + 2 * i),
+      );
+    e.events(events, B + 60 * MIN);
+    e.dataHealth(health(ids, 40), B + 61 * MIN);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 12 });
+  });
 });
 
 describe('F-12b: leaving the fold early', () => {
