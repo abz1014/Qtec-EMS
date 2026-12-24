@@ -8,6 +8,9 @@ import {
 import { ReportError } from '../report.model';
 import { energyUsageTemplate } from './energy-usage';
 import { co2Template } from './co2';
+import { alarmSummaryTemplate } from './alarm-summary';
+import { dataHealthTemplate } from './data-health';
+import { DEMAND_MONTH_NOTE, demandMdiTemplate } from './demand-mdi';
 import { powerFactorTemplate } from './power-factor';
 import { energyReadGrain, reportWindow, reportWindowFor, shapeEnergy } from './report-scope';
 import {
@@ -308,5 +311,61 @@ describe('the report templates on the production day (F-1c)', () => {
     );
     expect(co2.meta.periodText).toContain('06:00');
     expect(co2.table.rows.map((r) => r[0])).toEqual(['01 Dec', '02 Dec']);
+  });
+});
+
+describe('the list templates and the Demand report', () => {
+  const weekStart = new Date(T('2026-11-30T06:00:00+05:00'));
+
+  it('Alarm Summary reads the alarms of the production week', async () => {
+    const asked: { from: Date; to: Date }[] = [];
+    const { ports } = portsWith(hourlyTotal(48));
+    const m = await alarmSummaryTemplate.build(
+      {
+        ...ports,
+        alarmPage: (q) => {
+          asked.push({ from: q.from, to: q.to });
+          return Promise.resolve({ items: [], next: null });
+        },
+      },
+      params({ template: 'alarm_summary', period: 'this_week' }),
+      signal,
+    );
+    expect(asked).toEqual([{ from: weekStart, to: new Date(T('2026-12-04T06:00:00+05:00')) }]);
+    expect(m.meta.periodText).toContain('30 Nov 2026 06:00');
+  });
+
+  it('Data Health counts availability from the production-day start', async () => {
+    const asked: Date[] = [];
+    const { ports } = portsWith(hourlyTotal(48));
+    const m = await dataHealthTemplate.build(
+      {
+        ...ports,
+        availability: (q) => {
+          asked.push(q.from);
+          return Promise.resolve([]);
+        },
+        liveStatus: () => Promise.resolve([]),
+      },
+      params({ template: 'data_health', period: 'this_week' }),
+      signal,
+    );
+    expect(asked).toEqual([weekStart]);
+    expect(m.meta.periodText).toContain('30 Nov 2026 06:00');
+  });
+
+  it('Demand: this month is the calendar month from the 1st at 00:00, and says so', async () => {
+    const { ports } = portsWith(hourlyTotal(48));
+    const p = params({ template: 'demand_mdi', period: 'this_month' });
+    const w = await reportWindowFor(ports, p, NOW, signal);
+    expect(w.from).toBe(T('2026-12-01T00:00:00+05:00'));
+    const m = await demandMdiTemplate().build(ports, p, signal);
+    expect(m.notes).toContain(DEMAND_MONTH_NOTE);
+  });
+
+  it('Last week is the previous production week', () => {
+    const w = reportWindow(params({ period: 'last_week' }), NOW, CUT);
+    expect(w.periodText).toBe('23 Nov 2026 06:00 to 30 Nov 2026 06:00 (Pakistan Time)');
+    expect(w.buckets).toHaveLength(7);
   });
 });

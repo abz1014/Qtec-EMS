@@ -480,11 +480,10 @@ func TestDuplicateSerialPortRefused(t *testing.T) {
 		assert.Contains(t, err.Error(), "ONE connection")
 		assert.NotContains(t, err.Error(), `\\`, "port printed without Go escaping")
 	}
-	// Different ports, and the same TCP host:port, stay accepted.
+	// Different serial ports stay accepted. (The same TCP host:port is refused: TestDuplicateGatewayRefused.)
 	for _, c := range []struct{ a, b string }{
 		{"type: modbus_rtu, serial_port: COM3" + rest, "type: modbus_rtu, serial_port: COM4" + rest},
 		{"type: modbus_rtu, serial_port: /dev/ttyUSB0" + rest, "type: modbus_rtu, serial_port: /dev/ttyusb0" + rest},
-		{"type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_tcp, host: 10.0.0.1, port: 502"},
 	} {
 		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
 		require.NoError(t, err, c.b)
@@ -492,15 +491,83 @@ func TestDuplicateSerialPortRefused(t *testing.T) {
 }
 
 func TestOfflineProbeInterval(t *testing.T) {
+	// F-12a, answer 94: 30 s by default on an RS-485 line, every cycle on direct TCP.
 	cfg, err := Parse([]byte(withConn(rtuConn)), "s.yaml")
 	require.NoError(t, err)
-	assert.Zero(t, cfg.Connections[0].OfflineProbeInterval, "default keeps today's behaviour")
-	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 30s")), "s.yaml")
+	assert.Equal(t, 30*time.Second, cfg.Connections[0].OfflineProbeInterval, "RS-485 default")
+	cfg, err = Parse([]byte(withConn("type: modbus_rtu_over_tcp, host: 10.0.0.9, port: 4001, timeout: 500ms")), "s.yaml")
 	require.NoError(t, err)
-	assert.Equal(t, 30*time.Second, cfg.Connections[0].OfflineProbeInterval)
+	assert.Equal(t, 30*time.Second, cfg.Connections[0].OfflineProbeInterval, "RTU over TCP is an RS-485 line too")
+	cfg, err = Parse([]byte(baseSite), "s.yaml")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.Connections[0].OfflineProbeInterval, "direct TCP keeps the every-cycle default")
+	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 10s")), "s.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, 10*time.Second, cfg.Connections[0].OfflineProbeInterval)
+	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 0s")), "s.yaml")
+	require.NoError(t, err)
+	assert.Zero(t, cfg.Connections[0].OfflineProbeInterval, "an explicit 0 keeps probing every cycle")
 	_, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: -1s")), "s.yaml")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "offline_probe_interval")
+}
+
+func TestDuplicateGatewayRefused(t *testing.T) {
+	mk := func(a, b string) string {
+		return `
+site: {id: s1, name: S, timezone: UTC}
+database: {name: ems, user: ems}
+connections:
+  - {id: gw1, ` + a + `}
+  - {id: gw2, ` + b + `}
+devices:
+  - {id: d1, connection: gw1, unit_id: 10, template: t1}
+  - {id: d2, connection: gw2, unit_id: 10, template: t1}
+`
+	}
+	for _, c := range []struct{ a, b string }{
+		{"type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_tcp, host: 10.0.0.1, port: 502"},
+		{"type: modbus_rtu_over_tcp, host: 10.0.0.1, port: 4001", "type: modbus_rtu_over_tcp, host: 10.0.0.1, port: 4001"},
+		{"type: modbus_tcp, host: GW.local, port: 502", "type: modbus_tcp, host: gw.LOCAL, port: 502"},
+		{"type: modbus_tcp, host: 10.0.0.1", "type: modbus_tcp, host: 10.0.0.1, port: 502"},
+		{"type: modbus_tcp, host: '::1', port: 502", "type: modbus_tcp, host: '0:0:0:0:0:0:0:1', port: 502"},
+		{"type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_rtu_over_tcp, host: 10.0.0.1, port: 502"},
+	} {
+		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
+		require.Error(t, err, c.b)
+		assert.Contains(t, err.Error(), "already uses", c.b)
+		assert.Contains(t, err.Error(), "ONE connection", c.b)
+	}
+	// A different host, or a different port on the same converter, is a different line.
+	for _, c := range []struct{ a, b string }{
+		{"type: modbus_tcp, host: 10.0.0.1, port: 502", "type: modbus_tcp, host: 10.0.0.2, port: 502"},
+		{"type: modbus_rtu_over_tcp, host: 10.0.0.1, port: 4001", "type: modbus_rtu_over_tcp, host: 10.0.0.1, port: 4002"},
+	} {
+		_, err := Parse([]byte(mk(c.a, c.b)), "s.yaml")
+		require.NoError(t, err, c.b)
+	}
+}
+
+func TestConfigWarnings(t *testing.T) {
+	cfg, err := Parse([]byte(withConn(rtuConn)), "s.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Warnings, "defaults draw no warning")
+
+	// Answer 100: warn above 5 minutes (exactly 5 minutes is fine).
+	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 5m")), "s.yaml")
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Warnings)
+	cfg, err = Parse([]byte(withConn(rtuConn+", offline_probe_interval: 6m")), "s.yaml")
+	require.NoError(t, err, "a warning never stops the collector")
+	require.Len(t, cfg.Warnings, 1)
+	assert.Contains(t, cfg.Warnings[0], "offline_probe_interval")
+
+	// Answer 106: warn when the read timeout is as long as the update cycle (polling.fast, 2 s).
+	cfg, err = Parse([]byte(withConn("type: modbus_rtu, serial_port: COM3, baud: 9600, data_bits: 8, parity: none, stop_bits: 1, timeout: 2s")), "s.yaml")
+	require.NoError(t, err)
+	require.Len(t, cfg.Warnings, 1)
+	assert.Contains(t, cfg.Warnings[0], "timeout")
+	assert.Contains(t, cfg.Warnings[0], "polling.fast")
 }
 
 func TestSSLRootCertResolvedAgainstConfigDir(t *testing.T) {

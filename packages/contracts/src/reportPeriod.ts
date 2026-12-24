@@ -97,7 +97,11 @@ export function reportRawRange(
     from = Date.parse(p.from ?? "");
     to = Date.parse(p.to ?? "");
   } else {
-    const r = resolvePeriod(p.period, now, "none", c).current;
+    // "last_week" is the period before "this_week": Monday to Monday, at the day start on the production day
+    const r =
+      p.period === "last_week"
+        ? resolvePeriod("this_week", now, "previous", c).previous!
+        : resolvePeriod(p.period, now, "none", c).current;
     from = r.from;
     to = r.to;
   }

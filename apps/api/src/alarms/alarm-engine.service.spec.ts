@@ -118,6 +118,8 @@ async function make(
     history?: (from: number, to: number) => BucketRow[];
     /** Rows `instances.list` returns (catch-up looks up the newest alarm activity and the rows stored in its window). */
     listRows?: (filter: { startedFrom?: Date }) => unknown[];
+    /** Line events (F-12a) the start-up reconcile reads from the event table. */
+    lineEvents?: unknown[];
     /** Calls of the notifier hook: [priority, alarm id]. */
     notified?: [string, string][];
     /** Every `settings.put` call: [key, value]. */
@@ -251,7 +253,9 @@ async function make(
           ? []
           : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
       ),
-      eventsSince: jest.fn(async () => []),
+      eventsSince: jest.fn(async (_t: string, _i: string, kinds: readonly string[]) =>
+        kinds.includes('line_down') && kinds.length === 2 ? (opts.lineEvents ?? []) : [],
+      ),
     } as never,
     { dataHealth: jest.fn(async () => []) } as never,
     live as never,
@@ -784,6 +788,431 @@ describe('AlarmEngineService', () => {
       expect(calls.find((c) => c.id === rowId)!.detail.ruleName).toBe(
         'Pinned meter "ghost" does not exist in the site',
       );
+    });
+
+    describe('F-12a: line alarms after a restart', () => {
+      const lineRowId = '77777777-7777-4777-8777-777777777777';
+      const lineRow = () =>
+        row({
+          id: lineRowId,
+          kind: 'system',
+          ruleId: systemRuleUuid('sys.line_down'),
+          deviceId: 'gw1',
+          level: '',
+          category: 'system_health',
+          priority: 'high',
+          tagKey: null,
+          detail: { ruleName: 'Line or gateway down', source: 'gw1' },
+        });
+      const lineRow2 = (startedAt: number) => ({ ...lineRow(), startedAt: new Date(startedAt) });
+      const ev = (id: string, t: number, kind: string, detail: unknown) => ({
+        id,
+        time: new Date(t).toISOString(),
+        kind,
+        device_id: null,
+        detail,
+      });
+      const down = (id: string, t: number) =>
+        ev(id, t, 'line_down', { connection: 'gw1', devices: ['m1', 'm2'] });
+      const up = (id: string, t: number) => ev(id, t, 'line_restored', { connection: 'gw1' });
+      const linePickups = (f: { instances: Record<string, jest.Mock> }) =>
+        f.instances['pickup']!.mock.calls.filter(
+          (c) => (c[0] as { ruleId: string }).ruleId === systemRuleUuid('sys.line_down'),
+        ).length;
+
+      it('the line came back while the API was down: the stored alarm is cleared from the event', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000001', T0 - 60_000),
+            up('aaaaaaaa-0000-4000-8000-000000000002', T0 - 30_000),
+          ],
+        });
+        const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down');
+        expect(s?.state).toBe('rtn_unacked');
+      });
+      it('the line went down while the API was down: the alarm is raised from the event', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000003', T0 - 30_000)],
+        });
+        const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down');
+        expect(s).toMatchObject({ deviceId: 'gw1', state: 'active_unacked' });
+        expect(f.instances['pickup']).toHaveBeenCalled();
+      });
+      it('an outage that started and ended inside the week raises nothing at a restart (review)', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000011', T0 - 3 * 86_400_000),
+            up('aaaaaaaa-0000-4000-8000-000000000012', T0 - 3 * 86_400_000 + 3_600_000),
+          ],
+        });
+        expect(linePickups(f)).toBe(0);
+        const s = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down');
+        expect(s).toBeUndefined();
+      });
+      it('a collector restart after the outage, while the line is down: the open alarm stays, none is raised', async () => {
+        const start = (id: string, t: number) =>
+          ev(id, t, 'line_restored', { connection: 'gw1', start: true });
+        const open = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000013', T0 - 60_000),
+            start('aaaaaaaa-0000-4000-8000-000000000014', T0 - 30_000),
+          ],
+        });
+        // the start report is older than the grace limit at the next tick, but the alarm is still open now
+        expect(open.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+        const none = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000015', T0 - 60_000),
+            start('aaaaaaaa-0000-4000-8000-000000000016', T0 - 30_000),
+          ],
+        });
+        expect(linePickups(none)).toBe(0);
+      });
+      it('a removed connection (its meters are gone) is not raised again at a restart (review round 3)', async () => {
+        const f = await make({
+          devices: ['m3'],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 86_400_000)],
+        });
+        expect(linePickups(f)).toBe(0);
+      });
+      it('a renamed connection is raised once, under the new name only (review round 3)', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          lineEvents: [
+            ev('aaaaaaaa-0000-4000-8000-000000000022', T0 - 86_400_000, 'line_down', {
+              connection: 'old',
+              devices: ['m1', 'm2'],
+            }),
+            ev('aaaaaaaa-0000-4000-8000-000000000023', T0 - 86_400_000 + 60_000, 'line_restored', {
+              connection: 'new',
+              start: true,
+            }),
+            ev('aaaaaaaa-0000-4000-8000-000000000024', T0 - 86_400_000 + 120_000, 'line_down', {
+              connection: 'new',
+              devices: ['m1', 'm2'],
+            }),
+          ],
+        });
+        const picked = f.instances['pickup']!.mock.calls.map(
+          (c) => c[0] as { ruleId: string; deviceId: string },
+        ).filter((c) => c.ruleId === systemRuleUuid('sys.line_down'));
+        expect(picked.map((c) => c.deviceId)).toEqual(['new']);
+      });
+      describe('renamed or removed while down (review rounds 3 and 4)', () => {
+        const D = 86_400_000;
+        const e = (n: number, t: number, kind: string, detail: unknown) =>
+          ev(`aaaaaaaa-0000-4000-8000-0000000001${n}`, t, kind, detail);
+        const downOf = (n: number, t: number, conn: string, devices: string[]) =>
+          e(n, t, 'line_down', { connection: conn, devices });
+        const startOf = (n: number, t: number, conn: string) =>
+          e(n, t, 'line_restored', { connection: conn, start: true });
+        const picked = (f: { instances: Record<string, jest.Mock> }): string[] =>
+          f.instances['pickup']!.mock.calls.map((c) => c[0] as { ruleId: string; deviceId: string })
+            .filter((c) => c.ruleId === systemRuleUuid('sys.line_down'))
+            .map((c) => c.deviceId);
+
+        it('REVIEW6: old down, renamed to new, new went down and recovered: nothing for old', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3 * D, 'old', ['m1', 'm2']),
+              startOf(2, T0 - 2 * D, 'new'),
+              downOf(3, T0 - 2 * D + 60_000, 'new', ['m1', 'm2']),
+              e(4, T0 - D, 'line_restored', { connection: 'new' }),
+            ],
+          });
+          expect(picked(f)).toEqual([]);
+        });
+        it('REVIEW8: old down, then only a start report of new (the collector no longer has old)', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [downOf(1, T0 - 3 * D, 'old', ['m1', 'm2']), startOf(2, T0 - 2 * D, 'new')],
+          });
+          expect(picked(f)).toEqual([]);
+        });
+        it('a line that reported its own start after the outage is unknown: with no open row nothing is raised', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3 * D, 'gw1', ['m1', 'm2']),
+              startOf(2, T0 - 2 * D, 'gw1'),
+              startOf(3, T0 - 2 * D + 5_000, 'gw2'),
+            ],
+          });
+          // gw1 was down when the collector restarted and has no open row: unknown, never raised from a start report
+          expect(picked(f)).toEqual([]);
+        });
+        it('REVIEW7: a partial overlap is not a rename, both lines are raised', async () => {
+          const f = await make({
+            devices: ['m1', 'm2', 'm3', 'm4'],
+            lineEvents: [
+              downOf(1, T0 - 3_600_000, 'X', ['m1', 'm2']),
+              downOf(2, T0 - 1_800_000, 'Y', ['m2', 'm3', 'm4']),
+            ],
+          });
+          expect(picked(f).sort()).toEqual(['X', 'Y']);
+        });
+        it('a later down replaces an earlier one, never the other way round (M10)', async () => {
+          const f = await make({
+            devices: ['m1', 'm2'],
+            lineEvents: [
+              downOf(1, T0 - 3_600_000, 'older', ['m1', 'm2']),
+              downOf(2, T0 - 1_800_000, 'newer', ['m1', 'm2']),
+            ],
+          });
+          expect(picked(f)).toEqual(['newer']);
+        });
+      });
+      it('S3b: start reports a few seconds apart do not drop a line that reported its own start', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 3 * 86_400_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 2 * 86_400_000, 'line_restored', {
+              connection: 'gw1',
+              start: true,
+            }),
+            ev(
+              'aaaaaaaa-0000-4000-8000-000000000033',
+              T0 - 2 * 86_400_000 + 5_000,
+              'line_restored',
+              {
+                connection: 'gw2',
+                start: true,
+              },
+            ),
+          ],
+        });
+        expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+      });
+      it('S4: the look-back reaches back to the oldest open line alarm, past a week', async () => {
+        const D = 86_400_000;
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow2(T0 - 10 * D)],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000034', T0 - 9 * D)],
+        });
+        const call = (f.host as any).history.eventsSince.mock.calls.find(
+          (c: unknown[][]) => (c[2] as string[]).length === 2,
+        );
+        expect(Date.parse(call[0] as string)).toBeLessThanOrEqual(T0 - 10 * D);
+        expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+      });
+      it('S5b: a poll with a new event reconciles line alarms afterwards too', async () => {
+        const f = await make({ devices: ['m1', 'm2'] });
+        const eventsSince = (f.host as any).history.eventsSince as jest.Mock;
+        eventsSince.mockResolvedValueOnce([
+          {
+            id: '44444444-4444-4444-8444-444444444445',
+            time: new Date(T0 + 5000).toISOString(),
+            kind: 'counter_reset',
+            device_id: 'm1',
+            detail: {},
+          },
+        ]);
+        const spy = jest.spyOn(f.host.engine, 'reconcileLines');
+        await f.host.pollEvents(f.now.t + 6000);
+        expect(spy).toHaveBeenCalledTimes(1);
+      });
+      it('PROBE3: a folded meter alarm whose line ended while the API was down ends visible', async () => {
+        const meterRow = row({
+          id: '88888888-8888-4888-8888-888888888888',
+          kind: 'comm_loss',
+          ruleId: systemRuleUuid('sys.comm_lost'),
+          deviceId: 'm1',
+          level: '',
+          category: 'system_health',
+          priority: 'high',
+          tagKey: null,
+          direction: 'lost',
+          suppressed: true,
+          detail: { ruleName: 'Meter communication lost' },
+        });
+        const f = await make({ devices: ['m1', 'm2'], activeRows: [meterRow] });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+          '88888888-8888-4888-8888-888888888888',
+          false,
+          expect.any(Date),
+        );
+      });
+      it('G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded', async () => {
+        const healthRow = (id: string, dev: string) =>
+          row({
+            id,
+            kind: 'data_health',
+            ruleId: systemRuleUuid('sys.data_health'),
+            deviceId: dev,
+            level: '',
+            category: 'system_health',
+            priority: 'medium',
+            tagKey: null,
+            direction: 'low',
+            suppressed: true,
+            detail: { ruleName: 'Data health below 90 % (1 h)' },
+          });
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [
+            healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
+            healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
+          ],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
+            up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
+          ],
+        });
+        await f.host.flush();
+        // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
+        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+          expect.any(String),
+          false,
+          expect.any(Date),
+        );
+        const m1 = f.host.engine
+          .snapshots()
+          .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
+        expect(m1?.suppressed).toBe(true);
+      });
+      it('P3: a collector start report after the outage ended does not wipe the data gap', async () => {
+        const healthRow = row({
+          id: '99999999-9999-4999-8999-999999999994',
+          kind: 'data_health',
+          ruleId: systemRuleUuid('sys.data_health'),
+          deviceId: 'm1',
+          level: '',
+          category: 'system_health',
+          priority: 'medium',
+          tagKey: null,
+          direction: 'low',
+          suppressed: true,
+          detail: { ruleName: 'Data health below 90 % (1 h)' },
+        });
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [healthRow],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
+              connection: 'gw1',
+              devices: ['m1', 'm2'],
+            }),
+            up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
+            ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
+              connection: 'gw1',
+              start: true,
+            }),
+          ],
+        });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+          expect.any(String),
+          false,
+          expect.any(Date),
+        );
+      });
+      it('M12: the rebuilt gap starts at the first line_down of the outage, across a collector restart', async () => {
+        const f = await make({ devices: ['m1', 'm2'], lineEvents: [] });
+        const spy = jest.spyOn(f.host.engine, 'applyGap');
+        (
+          f.host as unknown as { history: { eventsSince: jest.Mock } }
+        ).history.eventsSince.mockResolvedValue([
+          down('aaaaaaaa-0000-4000-8000-000000000041', T0 - 20 * 60_000),
+          ev('aaaaaaaa-0000-4000-8000-000000000042', T0 - 15 * 60_000, 'line_restored', {
+            connection: 'gw1',
+            start: true,
+          }),
+          ev('aaaaaaaa-0000-4000-8000-000000000043', T0 - 14 * 60_000, 'line_down', {
+            connection: 'gw1',
+            devices: ['m1', 'm2'],
+          }),
+          up('aaaaaaaa-0000-4000-8000-000000000044', T0 - 8 * 60_000),
+        ]);
+        await (f.host as unknown as { reconcileLines(n: number): Promise<void> }).reconcileLines(
+          T0,
+        );
+        expect(spy).toHaveBeenCalledWith(
+          'gw1',
+          ['m1', 'm2'],
+          T0 - 20 * 60_000,
+          T0 - 8 * 60_000,
+          T0,
+        );
+      });
+      it('G3: an outage that ended more than an hour before the start folds nothing', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [
+            row({
+              id: '99999999-9999-4999-8999-999999999993',
+              kind: 'data_health',
+              ruleId: systemRuleUuid('sys.data_health'),
+              deviceId: 'm1',
+              level: '',
+              category: 'system_health',
+              priority: 'medium',
+              tagKey: null,
+              direction: 'low',
+              suppressed: true,
+              detail: { ruleName: 'Data health below 90 % (1 h)' },
+            }),
+          ],
+          lineEvents: [
+            down('aaaaaaaa-0000-4000-8000-000000000023', T0 - 3 * 3_600_000),
+            up('aaaaaaaa-0000-4000-8000-000000000024', T0 - 2 * 3_600_000),
+          ],
+        });
+        await f.host.flush();
+        expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+          '99999999-9999-4999-8999-999999999993',
+          false,
+          expect.any(Date),
+        );
+      });
+      it('S5: the event poll also reconciles line alarms when there is no new event', async () => {
+        const f = await make({ devices: ['m1', 'm2'] });
+        const spy = jest.spyOn(f.host.engine, 'reconcileLines');
+        await f.host.pollEvents(f.now.t + 6000);
+        expect(spy).toHaveBeenCalled();
+      });
+      it('a stored line alarm no event explains, or whose meters are gone, is ended', async () => {
+        const noEvent = await make({ devices: ['m1', 'm2'], activeRows: [lineRow()] });
+        expect(
+          noEvent.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state,
+        ).toBe('rtn_unacked');
+        const removed = await make({
+          devices: ['m3'],
+          activeRows: [lineRow()],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000004', T0 - 30_000)],
+        });
+        expect(
+          removed.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state,
+        ).toBe('rtn_unacked');
+      });
+      it('a line still down after the restart stays active', async () => {
+        const f = await make({
+          devices: ['m1', 'm2'],
+          activeRows: [lineRow()],
+          lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000005', T0 - 60_000)],
+        });
+        expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
+          'active_unacked',
+        );
+      });
     });
 
     it('a failed tag lookup is not cached: the next rebuild asks again', async () => {
@@ -1926,10 +2355,12 @@ describe('AlarmEngineService', () => {
     ]);
     await f.host.pollEvents(f.now.t + 6000);
     await f.host.pollEvents(f.now.t + 7000);
-    expect(eventsSince.mock.calls[0]![0]).toBe(new Date(T0).toISOString());
-    expect(eventsSince.mock.calls[0]![1]).toBe('00000000-0000-0000-0000-000000000000');
-    expect(eventsSince.mock.calls[1]![0]).toBe(new Date(T0 + 5000).toISOString());
-    expect(eventsSince.mock.calls[1]![1]).toBe('44444444-4444-4444-8444-444444444444');
+    // the start-up line reconcile (F-12a) reads the two line kinds; the poll reads all of its own
+    const polls = eventsSince.mock.calls.filter((c) => c[2].length > 2);
+    expect(polls[0]![0]).toBe(new Date(T0).toISOString());
+    expect(polls[0]![1]).toBe('00000000-0000-0000-0000-000000000000');
+    expect(polls[1]![0]).toBe(new Date(T0 + 5000).toISOString());
+    expect(polls[1]![1]).toBe('44444444-4444-4444-8444-444444444444');
   });
 
   it('survives a failing notifier', async () => {

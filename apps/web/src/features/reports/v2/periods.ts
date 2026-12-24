@@ -20,21 +20,26 @@ export const REPORT_PRESETS = [
   'today',
   'yesterday',
   'this_week',
+  'last_week',
   'last_7d',
   'last_30d',
   'this_month',
   'last_month',
   'this_year',
-] as const satisfies readonly PeriodPreset[];
+] as const satisfies readonly (PeriodPreset | 'last_week')[];
 export type ReportPresetId = (typeof REPORT_PRESETS)[number] | 'custom';
 
+export const presetText = (p: string): string =>
+  p === 'custom'
+    ? 'Custom range'
+    : p === 'last_week'
+      ? 'Last Week'
+      : (GADGET_PERIOD_LABELS[p as PeriodPreset] ?? p);
+
 export const REPORT_PRESET_OPTIONS: { value: ReportPresetId; label: string }[] = [
-  ...REPORT_PRESETS.map((p) => ({ value: p as ReportPresetId, label: GADGET_PERIOD_LABELS[p] })),
+  ...REPORT_PRESETS.map((p) => ({ value: p as ReportPresetId, label: presetText(p) })),
   { value: 'custom', label: 'Custom range' },
 ];
-
-export const presetText = (p: string): string =>
-  p === 'custom' ? 'Custom range' : (GADGET_PERIOD_LABELS[p as PeriodPreset] ?? p);
 
 /** Longest span (days) the hourly rollup is offered for (mockup: "limited to 7 days"). */
 export const MAX_HOURLY_DAYS = 7;
@@ -52,7 +57,7 @@ export interface ReportRange {
 
 /**
  * Site-time range of a preset or of two inclusive site dates; null when the custom dates are invalid. With the site's
- * calendar (`cut`), Today, Yesterday, This month and Last month start at the production-day start (F-1c); Last 7 and
+ * calendar (`cut`), Today, Yesterday, This week, Last week, This month and Last month start at the production-day start (F-1c); Last 7 and
  * 30 days, This year and a custom range stay on site midnights, and so does the Demand report (`template`).
  */
 export function reportRange(

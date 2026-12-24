@@ -1,3 +1,5 @@
+import { ReportParamsSchema } from "./reports";
+import { REPORT_PRODUCTION_MAX_DAYS } from "./reportPeriod";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CALENDAR_RULE } from "./productionCalendar";
 import { SITE_OFFSET_MS } from "./periods";
@@ -88,5 +90,57 @@ describe("estimateReportRows on the production day", () => {
     expect(estimateReportRows(base, { now, cut })).toBe(30);
     expect(estimateReportRows(base, { now })).toBe(30);
     expect(estimateReportRows({ ...base, period: "this_month" }, { now, cut })).toBe(31);
+  });
+});
+
+describe("last week (owner answer 6)", () => {
+  const p = { period: "last_week", template: "energy_usage" } as const;
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: "Asia/Karachi" };
+  const at = (s: string) => Date.parse(s);
+
+  it("is the previous Monday 06:00 to this Monday 06:00", () => {
+    const w = reportPeriodWindow(p, at("2026-12-09T10:00:00+05:00"), cut);
+    expect([w.from, w.to]).toEqual([at("2026-11-30T06:00:00+05:00"), at("2026-12-07T06:00:00+05:00")]);
+    expect(w.production).toBe(cut);
+  });
+
+  it("on Monday before the day start the running week is still the old one", () => {
+    const w = reportPeriodWindow(p, at("2026-12-07T03:00:00+05:00"), cut);
+    expect([w.from, w.to]).toEqual([at("2026-11-23T06:00:00+05:00"), at("2026-11-30T06:00:00+05:00")]);
+  });
+
+  it("is Monday to Monday at midnight without a calendar, and for the Demand report", () => {
+    const now = at("2026-12-09T10:00:00+05:00");
+    const midnight = [at("2026-11-30T00:00:00+05:00"), at("2026-12-07T00:00:00+05:00")];
+    for (const w of [reportPeriodWindow(p, now), reportPeriodWindow({ ...p, template: "demand_mdi" }, now, cut)])
+      expect([w.from, w.to]).toEqual(midnight);
+  });
+
+  it("is accepted as a report period", () => {
+    expect(ReportParamsSchema.safeParse({ template: "energy_usage", period: "last_week" }).success).toBe(true);
+  });
+});
+
+describe("the 62-day limit of a production-day window", () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: "Asia/Karachi" };
+  const from = Date.parse("2026-09-01T06:00:00+05:00");
+  const window = (to: number) =>
+    reportPeriodWindow(
+      { period: "custom", template: "energy_usage", from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+      Date.parse("2026-12-09T10:00:00+05:00"),
+      cut,
+    );
+
+  it("keeps exactly 62 days on the production day", () => {
+    const w = window(from + REPORT_PRODUCTION_MAX_DAYS * 86_400_000);
+    expect(REPORT_PRODUCTION_MAX_DAYS).toBe(62);
+    expect(w.production).toBe(cut);
+    expect(w.tooLongForProduction).toBe(false);
+  });
+
+  it("cuts one hour more than 62 days at midnight", () => {
+    const w = window(from + 62 * 86_400_000 + 3_600_000);
+    expect(w.production).toBeNull();
+    expect(w.tooLongForProduction).toBe(true);
   });
 });

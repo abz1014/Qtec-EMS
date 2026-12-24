@@ -42,6 +42,7 @@ type DeviceState struct {
 	id        string
 	state     State
 	offlineAt time.Time
+	fails     int // consecutive failed poll cycles since the last success
 }
 
 // NewDeviceState returns a DeviceState in the unknown state.
@@ -76,6 +77,7 @@ func (s *DeviceState) Observe(success bool, at time.Time) *model.Event {
 func (s *DeviceState) ObserveSuccess(at time.Time) *model.Event {
 	prev := s.state
 	s.state = StateOnline
+	s.fails = 0
 	if prev != StateOffline {
 		return nil
 	}
@@ -100,6 +102,25 @@ func (s *DeviceState) ObserveFailure(reason string, at time.Time) *model.Event {
 		detail["reason"] = reason
 	}
 	return s.event(model.EventCommFail, at, detail)
+}
+
+// Failing reports whether the device has failed at least one poll cycle but is
+// not yet offline (it is inside the grace period of ObserveFailureCycle).
+func (s *DeviceState) Failing() bool { return s.state != StateOffline && s.fails > 0 }
+
+// ObserveFailureCycle records one failed poll cycle (F-12a, answer 95). The
+// device goes offline, with the same comm_fail event as ObserveFailure, only
+// when threshold consecutive cycles have failed; any success resets the
+// count. Failures before that return nil. A threshold below 1 behaves as 1.
+func (s *DeviceState) ObserveFailureCycle(reason string, at time.Time, threshold int) *model.Event {
+	if s.state == StateOffline {
+		return nil
+	}
+	s.fails++
+	if s.fails < threshold {
+		return nil
+	}
+	return s.ObserveFailure(reason, at)
 }
 
 // Key identifies a counter tag.

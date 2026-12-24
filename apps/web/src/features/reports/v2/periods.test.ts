@@ -1,3 +1,5 @@
+import { presetText } from './periods';
+import { REPORT_PRESET_OPTIONS } from './periods';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_RULE, type PeriodCut } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
@@ -122,5 +124,19 @@ describe('report periods on the production day (F-1c)', () => {
       from: site('2026-11-30'),
       to: site('2026-12-07'),
     });
+  });
+});
+
+describe('Last week (owner answer 6)', () => {
+  it('is in the period list after This week and runs Monday to Monday at the day start', () => {
+    const values = REPORT_PRESET_OPTIONS.map((o) => o.value);
+    expect(values[values.indexOf('this_week') + 1]).toBe('last_week');
+    expect(presetText('last_week')).toBe('Last Week');
+    const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+    const r = reportRange('last_week', Date.parse('2026-12-09T10:00:00+05:00'), undefined, cut)!;
+    expect([r.from, r.to]).toEqual([
+      Date.parse('2026-11-30T06:00:00+05:00'),
+      Date.parse('2026-12-07T06:00:00+05:00'),
+    ]);
   });
 });

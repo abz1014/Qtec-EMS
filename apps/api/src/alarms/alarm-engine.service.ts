@@ -158,7 +158,15 @@ export const DEFAULT_QUEUE_LIMITS: Readonly<QueueLimits> = {
 const EXTREME_HISTORY_FRACTION = 0.02;
 const MAX_ATTEMPTS = 6;
 const FAILING_AFTER_ATTEMPTS = 3;
-const EVENT_KINDS = ['counter_reset', 'watchdog_restart', 'service_stop'] as const;
+const EVENT_KINDS = [
+  'counter_reset',
+  'watchdog_restart',
+  'service_stop',
+  'line_down',
+  'line_restored',
+] as const;
+/** How far back the start-up reconcile reads line events. */
+const LINE_LOOKBACK_MS = 7 * 24 * 3600 * 1000;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
 /** What the host keeps per live alarm key (engine key `<rule>|<device>|<level>`). */
@@ -433,6 +441,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // before the restore: it stamps `now` on the rows it closes
       this.priorActivity = await this.readPriorActivity();
       await this.rebuild(true);
+      await this.reconcileLines(now);
       await this.runCatchUp(now);
       // what the repeat run did not close is closed now, as at any start
       if (!this.stopped) await this.closeDeferredIncidents(now);
@@ -585,15 +594,141 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       500,
     );
     const last = recs[recs.length - 1];
-    if (!last) return;
+    if (!last) {
+      this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+      return;
+    }
     this.eventCursor = { time: last.time, id: last.id };
     const events: EngineEvent[] = recs.map((r) => ({
       id: r.id,
       time: Date.parse(r.time),
       kind: r.kind,
       deviceId: r.device_id,
+      detail: r.detail,
     }));
     this.handle(this.engine.events(events, now));
+    this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+  }
+
+  private knownDeviceIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const dir of this.dirs.values()) for (const id of dir.devices.keys()) ids.add(id);
+    return ids;
+  }
+
+  /**
+   * F-12a: brings the line alarms in step with the collector after a start. The line events written while the API
+   * was down (or before the alarm was raised) are replayed in order, from a week back or from the oldest stored line
+   * alarm; a line alarm no event explains, or whose meters are gone, is ended.
+   */
+  private async reconcileLines(now: number): Promise<void> {
+    let from = now - LINE_LOOKBACK_MS;
+    for (const s of this.engine.snapshots())
+      if (s.ruleId === 'sys.line_down' && s.startedAt !== null)
+        from = Math.min(from, s.startedAt - 60_000);
+    // The events only rebuild the state of each line (last word wins); alarms are raised or cleared only to match
+    // that final state and the stored open rows. An outage that started and ended inside the window raises nothing.
+    type LineState = {
+      kind: 'down' | 'unknown' | 'up';
+      devices: string[];
+      at: number;
+      /** when the outage this state belongs to began (an `up` keeps the outage it ended) */
+      from?: number;
+    };
+    const last = new Map<string, LineState>();
+    // the newest meter list each connection reported, and its start reports, whatever its final state
+    const lists = new Map<string, { devices: string[]; at: number }>();
+    const starts = new Map<string, number[]>();
+    let cursor = { time: new Date(from).toISOString(), id: NIL_UUID };
+    for (;;) {
+      const recs = await this.history.eventsSince(
+        cursor.time,
+        cursor.id,
+        ['line_down', 'line_restored'],
+        500,
+      );
+      for (const r of recs) {
+        const d = r.detail as { connection?: unknown; devices?: unknown; start?: unknown } | null;
+        const conn = d?.connection;
+        if (typeof conn !== 'string' || conn === '') continue;
+        const at = Date.parse(r.time);
+        const prev = last.get(conn);
+        if (r.kind === 'line_down') {
+          const devices = Array.isArray(d?.devices)
+            ? d.devices.filter((x): x is string => typeof x === 'string')
+            : [];
+          last.set(conn, {
+            kind: 'down',
+            devices,
+            at,
+            from: prev && prev.kind !== 'up' ? (prev.from ?? prev.at) : at,
+          });
+          lists.set(conn, { devices, at });
+        } else if (d?.start === true) {
+          starts.set(conn, [...(starts.get(conn) ?? []), at]);
+          // collector restart: unknown, keeps the devices of the outage it interrupts
+          if (prev && prev.kind !== 'up')
+            last.set(conn, {
+              kind: 'unknown',
+              devices: prev.devices,
+              at,
+              from: prev.from ?? prev.at,
+            });
+          else if (prev)
+            last.set(conn, prev); // still up: the outage it ended stays known (data gap)
+          else last.set(conn, { kind: 'up', devices: [], at });
+        } else if (prev && prev.kind !== 'up')
+          // the line came back: keep the outage (its meters and start) for the data-gap record
+          last.set(conn, { kind: 'up', devices: prev.devices, at, from: prev.from ?? prev.at });
+        else last.set(conn, { kind: 'up', devices: [], at });
+      }
+      const tail = recs[recs.length - 1];
+      if (!tail || recs.length < 500) break;
+      cursor = { time: tail.time, id: tail.id };
+    }
+    // (One collector per database is assumed: see LINE_START_BURST_MS.)
+    // A down line is not an outage to raise again when it no longer exists: all its meters are gone (connection
+    // removed), a LATER list of another connection holds all of its meters (renamed), or a later collector start
+    // reported other connections but not this one (a start reports every multi-meter connection it has). An open
+    // alarm of a dropped line is ended by the reconcile below.
+    const known = this.knownDeviceIds();
+    const allStarts = [...starts].flatMap(([c, ts]) => ts.map((t) => ({ c, t })));
+    for (const [conn, st] of [...last]) {
+      if (st.kind === 'up') continue;
+      const gone = st.devices.length > 0 && !st.devices.some((d) => known.has(d));
+      const replaced =
+        st.devices.length > 0 &&
+        [...lists].some(
+          ([c, l]) => c !== conn && l.at > st.at && st.devices.every((d) => l.devices.includes(d)),
+        );
+      const own = starts.get(conn) ?? [];
+      const missedStart = allStarts.some(
+        (o) => o.c !== conn && o.t > st.at && !own.some((t) => Math.abs(t - o.t) <= 60_000),
+      );
+      if (gone || replaced || missedStart) last.delete(conn);
+    }
+    for (const [conn, st] of last)
+      this.handle(
+        this.engine.applyLine(
+          conn,
+          st.kind === 'up'
+            ? { kind: 'up' }
+            : {
+                kind: st.kind,
+                devices: st.devices,
+                ...(st.from !== undefined ? { from: st.from } : {}),
+              },
+          st.at,
+          now,
+        ),
+      );
+    // an outage that ended less than an hour ago still has its data gap: folded into one record (answer G3)
+    for (const [conn, st] of last)
+      if (st.kind === 'up' && st.devices.length > 0 && st.from !== undefined)
+        this.handle(this.engine.applyGap(conn, st.devices, st.from, st.at, now));
+    this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+    // a stored `suppressed` flag that no rule or line holds any more (the line ended while the API was down)
+    this.handle(this.engine.reindexSuppression(now));
   }
 
   // ------------------------------------------------------------------------------------------ rules
@@ -927,6 +1062,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           extremePhase: r.extremePhase,
           extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
           shelvedUntil: shelved,
+          suppressed: r.suppressed,
+          ...(typeof r.detail?.['ruleName'] === 'string' ? { ruleName: r.detail['ruleName'] } : {}),
         });
         const entry = this.ruleEntries.get(engineId);
         this.setMeta(key, engineId, r.deviceId, {

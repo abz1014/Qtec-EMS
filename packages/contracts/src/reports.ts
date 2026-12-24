@@ -72,8 +72,8 @@ export const ReportParamsBaseSchema = /* @__PURE__ */ z.object({
       .array(/* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.enum(["device", "node"]), id: /* @__PURE__ */ z.string().min(1).max(64) }))
       .max(200)
       .default([]),
-    /** A preset, or "custom" with `from`/`to`. */
-    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("custom")]),
+    /** A preset, "last_week" (reports only: the Monday-based week before this one), or "custom" with `from`/`to`. */
+    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("last_week"), /* @__PURE__ */ z.literal("custom")]),
     /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
     from: OffsetIso.optional(),
     to: OffsetIso.optional(),
