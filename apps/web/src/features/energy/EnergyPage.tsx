@@ -12,6 +12,7 @@ import {
   startOfSiteDay,
   type HierarchyKind,
   type MeterCoverage,
+  SUB_HOUR_DAY_START_MESSAGE,
 } from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -30,7 +31,7 @@ import {
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
-import { useNodeEnergy } from '@/shared/api/energyQueries';
+import { productionRangeBlocked, useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -525,6 +526,11 @@ export function EnergyPage() {
             description={`${node.error.message}.`}
             action={<Button onClick={() => void node.refetch()}>Try again</Button>}
           />
+        </div>
+      ) : range && productionRangeBlocked(range.cut, range.from, range.to) ? (
+        // nothing is requested for such a range, so it would otherwise load for ever
+        <div role="alert">
+          <EmptyState title="Can't load energy data" description={SUB_HOUR_DAY_START_MESSAGE} />
         </div>
       ) : !model || (node.isPending && selected.length > 0) ? (
         <div role="status" aria-label="Loading energy">

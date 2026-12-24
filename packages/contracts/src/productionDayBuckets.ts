@@ -6,8 +6,12 @@
  * service adds up for a total, so the buckets of a period add up to the period total.
  */
 import type { EnergyBucket } from "./energy";
-import { type PeriodCut } from "./periods";
-import { productionDaysBetween } from "./productionCalendar";
+import type { PeriodCut } from "./periods";
+import {
+  productionDaysBetween,
+  productionMonthAt,
+  productionMonthByLabel,
+} from "./productionCalendar";
 
 const HOUR = 3_600_000;
 
@@ -32,6 +36,51 @@ export function rebucketManyToProductionDays(
   series: ReadonlyArray<readonly EnergyBucket[]>,
   cut: PeriodCut,
 ): EnergyBucket[][] {
+  return rebucketManyToProductionPeriods(series, cut, "day");
+}
+
+/** Start and end of the production month with label `YYYY-MM` after the given one. */
+const nextMonthLabel = (month: string): string => {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+
+/** The longest run of production months looked at (guards a runaway loop; about 50 years). */
+const MAX_MONTHS = 600;
+
+/**
+ * Production months that overlap [from, to), oldest first: a month runs from the 1st at the day start to the next
+ * 1st at the day start (reports, F-1c). The first one may start before `from`.
+ */
+export function productionMonthsBetween(
+  cut: PeriodCut,
+  from: number,
+  to: number,
+): Array<{ start: number; end: number }> {
+  if (!(to > from)) return [];
+  const out: Array<{ start: number; end: number }> = [];
+  let m = productionMonthAt(cut.rules, cut.timeZone, from);
+  for (;;) {
+    out.push({ start: m.start, end: m.end });
+    if (m.end >= to || out.length >= MAX_MONTHS) break;
+    m = productionMonthByLabel(cut.rules, cut.timeZone, nextMonthLabel(m.month));
+  }
+  return out;
+}
+
+/** The starts of the production months that overlap [from, to). */
+export const productionMonthBucketStarts = (cut: PeriodCut, from: number, to: number): number[] =>
+  productionMonthsBetween(cut, from, to).map((m) => m.start);
+
+/**
+ * Like `rebucketManyToProductionDays`, for a "day" or a "month" unit: a month bucket is a production month (the 1st at
+ * the day start to the next 1st at the day start).
+ */
+export function rebucketManyToProductionPeriods(
+  series: ReadonlyArray<readonly EnergyBucket[]>,
+  cut: PeriodCut,
+  unit: "day" | "month",
+): EnergyBucket[][] {
   let lo = Infinity;
   let hi = -Infinity;
   for (const hours of series)
@@ -42,7 +91,10 @@ export function rebucketManyToProductionDays(
       if (t > hi) hi = t;
     }
   if (!Number.isFinite(lo)) return series.map(() => []);
-  const days = productionDaysBetween(cut.rules, cut.timeZone, lo, hi + 1);
+  const days =
+    unit === "day"
+      ? productionDaysBetween(cut.rules, cut.timeZone, lo, hi + 1)
+      : productionMonthsBetween(cut, lo, hi + 1);
   const starts = days.map((d) => d.start);
   const dayIndex = (t: number): number => {
     let a = 0;

@@ -6,6 +6,7 @@ import {
   estimatedEnergyNote,
   gapStats,
   productionBucketStarts,
+  productionMonthBucketStarts,
   productionDayAt,
   addLabelDays,
   periodNeedsSubHourData,
@@ -113,6 +114,8 @@ export interface Range {
   to: number;
   /** Set when the range is cut on the production day (F-1b): a "day" bucket then starts at the day start. */
   cut?: PeriodCut;
+  /** With `cut`: a "month" bucket is a production month too (reports, F-1c). Other screens keep midnight months. */
+  cutMonths?: boolean;
 }
 
 /**
@@ -199,6 +202,8 @@ export function nextBucket(ms: number, grain: EnergyGrain): number {
 export function bucketStarts(range: Range, grain: EnergyGrain): number[] {
   if (range.cut && grain === 'day')
     return productionBucketStarts(range.from, range.to, 'day', range.cut);
+  if (range.cut && range.cutMonths && grain === 'month')
+    return productionMonthBucketStarts(range.cut, range.from, range.to);
   const out: number[] = [];
   for (let t = floorToGrain(range.from, grain); t < range.to; t = nextBucket(t, grain)) out.push(t);
   return out;

@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_CALENDAR_RULE,
+  rebucketManyToProductionPeriods,
   resolvePeriod,
   siteMidnight,
   toSiteIso,
@@ -117,6 +118,62 @@ describe('production months (This year, Last 12 months)', () => {
     expect(series.map((b) => [b.ts, b.energyKwh])).toEqual(
       [at(2026, 1, 1, 6), at(2026, 2, 1, 6), at(2026, 3, 1, 6)].map((t) => [iso(t), 101]),
     );
+  });
+});
+
+describe('month bars by either read agree (one way of cutting months)', () => {
+  // hourly readings from December 2025 to the running hour, 10 March 2026 12:00; every hour differs
+  const NOW = at(2026, 3, 10, 12);
+  const hours: EnergyBucket[] = [];
+  for (let t = at(2025, 12, 1), i = 0; t < NOW; t += H, i++) hours.push(bucket(t, 1 + (i % 7)));
+  const inWindow = (from: number, to: number) =>
+    hours.filter((h) => Date.parse(h.ts) >= from && Date.parse(h.ts) < to);
+  const sum = (rows: EnergyBucket[]) => rows.reduce((a, r) => a + r.energyKwh!, 0);
+  // the service: calendar-month buckets of exactly the hours inside the window
+  const calendarRows = (from: number, to: number) => {
+    const by = new Map<number, number>();
+    for (const h of inWindow(from, to)) {
+      const d = new Date(Date.parse(h.ts) + 5 * H);
+      const key = siteMidnight(d.getUTCFullYear(), d.getUTCMonth(), 1);
+      by.set(key, (by.get(key) ?? 0) + h.energyKwh!);
+    }
+    return [...by].map(([ts, kwh]) => bucket(ts, kwh));
+  };
+
+  it('a full month, last month and the running month: the same figures as hours added up per month', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const from = at(2026, 1, 1, 6);
+    const to = at(2026, 4, 1, 6);
+    vi.spyOn(api, 'nodeEnergy').mockImplementation(async (p) =>
+      response(calendarRows(Date.parse(p.from), Date.parse(p.to))),
+    );
+    const { result } = renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: toSiteIso(from),
+          to: toSiteIso(to),
+          grain: 'month',
+          cut,
+        }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const shown = result.current.data!.devices[0]!.series.map((b) => [b.ts, b.energyKwh]);
+    // January (full), February (last month), March (running)
+    const byHours = rebucketManyToProductionPeriods([inWindow(from, to)], cut, 'month')[0]!;
+    expect(shown).toEqual(byHours.map((b) => [b.ts, b.energyKwh]));
+    const bounds = [from, at(2026, 2, 1, 6), at(2026, 3, 1, 6), to];
+    expect(shown.map((x) => x[1])).toEqual(
+      [0, 1, 2].map((i) => sum(inWindow(bounds[i]!, bounds[i + 1]!))),
+    );
+    // and the bars add up to the total of the whole window
+    expect(shown.reduce((a, x) => a + (x[1] as number), 0)).toBe(sum(inWindow(from, to)));
+    expect(result.current.data!.devices[0]!.series.map((b) => b.complete)).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 });
 

@@ -18,6 +18,7 @@ import {
   type CalendarRule,
 } from "./productionCalendar";
 
+import { productionMonthBucketStarts } from "./productionDayBuckets";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
 // The site zone and `siteParts` live in a small module of their own: the web entry chunk needs them for the clock
 // and the shell, and must not carry the whole of this file with them (build budget).
@@ -418,15 +419,8 @@ export function productionBucketStarts(
     return productionDaysBetween(cut.rules, cut.timeZone, from, to).map(
       (d) => d.start,
     );
-  if (grain === "month") {
-    const out: number[] = [];
-    let month = productionMonthAt(cut.rules, cut.timeZone, from);
-    while (month.start < to) {
-      if (month.start >= from) out.push(month.start);
-      month = productionMonthAt(cut.rules, cut.timeZone, month.end);
-    }
-    return out;
-  }
+  if (grain === "month")
+    return productionMonthBucketStarts(cut, from, to).filter((s) => s >= from);
   return bucketStarts(from, to, grain);
 }
 

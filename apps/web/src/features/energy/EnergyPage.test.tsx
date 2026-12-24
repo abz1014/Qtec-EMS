@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EnergyPage } from './EnergyPage';
+import { DEFAULT_CALENDAR_RULE, SUB_HOUR_DAY_START_MESSAGE } from '@qtech-ems/contracts';
 
 vi.mock('@/design/charts/EChart', () => ({
   EChart: () => <div data-testid="chart" />,
@@ -401,5 +402,30 @@ describe('EnergyPage', () => {
       'aria-pressed',
       'true',
     );
+  });
+});
+
+describe('EnergyPage with a day start that is not a whole hour', () => {
+  it('says why instead of loading for ever', async () => {
+    setup((u) => {
+      if (u.pathname.endsWith('/sites')) return json([{ id: 'site', name: 'Plant' }]);
+      if (u.pathname.endsWith('/production-calendar'))
+        return json({
+          siteId: 'site',
+          timeZone: 'Asia/Karachi',
+          rules: [
+            {
+              ...DEFAULT_CALENDAR_RULE,
+              dayStart: '06:30',
+              shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+            },
+          ],
+        });
+      if (u.pathname.endsWith('/devices')) return json(devices);
+      if (u.pathname.endsWith('/energy/nodes')) return json(energyFor(u));
+      return json({}, 404);
+    });
+    expect(await screen.findByText(SUB_HOUR_DAY_START_MESSAGE)).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading energy' })).toBeNull();
   });
 });
