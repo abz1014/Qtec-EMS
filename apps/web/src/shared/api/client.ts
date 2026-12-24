@@ -206,6 +206,8 @@ export const api = {
       from: string;
       to: string;
       grain: EnergyGrain;
+      /** With grain=day: buckets are production days of the site, summed from their hours. */
+      dayCut?: 'production';
     },
     signal?: AbortSignal,
   ) => request<NodeEnergy>('/energy/nodes', q, { signal }),

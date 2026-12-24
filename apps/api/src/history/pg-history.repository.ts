@@ -9,6 +9,7 @@ import {
   LastGoodRecord,
   DeviceRecord,
   DataHourRecord,
+  DayEnergyRecord,
   EnergyRecord,
   UnallocatedRecord,
   EventRecord,
@@ -106,6 +107,37 @@ export class PgHistoryRepository extends HistoryRepository {
           `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
              FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
           [ids, from.toISOString(), end, grain],
+        ),
+      ),
+    );
+    return parts.flat();
+  }
+
+  /** See `HistoryRepository.energyByDay`: the same hour rows (same retirement cut), summed by the database. */
+  async energyByDay(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    dayStarts: Date[],
+  ): Promise<DayEnergyRecord[]> {
+    const cuts = await this.retirementCuts(tagIds, to);
+    const groups = new Map<string, number[]>();
+    for (const id of tagIds) {
+      const end = cuts.get(id) ?? to.toISOString();
+      groups.set(end, [...(groups.get(end) ?? []), id]);
+    }
+    const starts = dayStarts.map((d) => d.toISOString());
+    const parts = await Promise.all(
+      [...groups].map(([end, ids]) =>
+        this.db.query<DayEnergyRecord>(
+          `SELECT tag_id, width_bucket(ts, $4::timestamptz[]) AS day, sum(energy)::text AS energy,
+                  sum(n_ok) AS n_ok, sum(n_gap) AS n_gap, sum(n_reset) AS n_reset, sum(minutes) AS minutes,
+                  sum(expected_minutes) AS expected_minutes, count(*)::integer AS hours,
+                  bool_and(complete) AS complete
+             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, 'hour')
+            GROUP BY 1, 2
+            ORDER BY 1, 2`,
+          [ids, from.toISOString(), end, starts],
         ),
       ),
     );

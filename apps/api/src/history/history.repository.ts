@@ -65,6 +65,23 @@ export interface DataHourRecord {
   estimated: number;
 }
 
+/** One day of one tag, summed from its hour rows. */
+export interface DayEnergyRecord {
+  tag_id: number;
+  /** 1-based index into the day starts given. */
+  day: number;
+  energy: string | null;
+  n_ok: string;
+  n_gap: string;
+  n_reset: string;
+  minutes: string;
+  expected_minutes: string;
+  /** How many hour rows were added up. */
+  hours: number;
+  /** Every one of those hour rows is complete. */
+  complete: boolean;
+}
+
 /** Energy of gaps over 7 days (in the tag's counter unit), by the end reading of the gap (C-2, owner answer 172). */
 export interface UnallocatedRecord {
   tag_id: number;
@@ -151,6 +168,16 @@ export abstract class HistoryRepository {
     maxPoints: TrendQuery['maxPoints'],
   ): Promise<TrendRecord[]>;
   abstract energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]>;
+  /**
+   * The hour rows of `energy` added up inside the database into the days that start at `dayStarts` (ascending;
+   * the first at or before `from`). `day` counts from 1. A day without an hour row has no record.
+   */
+  abstract energyByDay(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    dayStarts: Date[],
+  ): Promise<DayEnergyRecord[]>;
   /**
    * The hours of [from, to) that have energy on at least one of the tags, with the data minutes of the best tag (the
    * hour-grain `energy` rows reduced to one row per hour inside the database, B-1). Same retirement cut as `energy`.

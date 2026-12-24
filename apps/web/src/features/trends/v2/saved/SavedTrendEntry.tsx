@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -11,11 +11,11 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { api, ApiError } from '@/shared/api/client';
-import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { usePeriodCut, useTodayLabel, isLongRange, openRefetchMs } from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
-  withProductionDays,
+  productionDayParam,
 } from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useLibraryItem } from '@/shared/library/useLibrary';
@@ -143,22 +143,20 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
       to: new Date(range.to).toISOString(),
       cut,
     });
-  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
-  const selectEnergy = useCallback(
-    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
-    [prodDays, cut],
-  );
   const energy = useQuery({
     queryKey: [
       'trends-v2-saved-energy',
       ids.join(','),
       range.from,
       range.to,
-      prodDays ? 'hour' : grain,
+      grain,
+      prodDays,
     ] as const,
-    select: selectEnergy,
     enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval: live && !zoomed ? 60_000 : false,
+    refetchInterval:
+      live && !zoomed
+        ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
+        : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {
@@ -166,7 +164,8 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain: prodDays ? 'hour' : grain,
+          grain,
+          ...productionDayParam(prodDays),
         },
         signal,
       ),

@@ -3,7 +3,7 @@ import { useQueries } from '@tanstack/react-query';
 import { toSiteIso, type EnergyBalance } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
-import { useEnergyBalance } from '@/shared/api/queries';
+import { useEnergyBalance, isLongRange, openRefetchMs } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -150,7 +150,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       queryKey: ['energy-balance', { nodeId: c.nodeId, ...base }] as const,
       queryFn: ({ signal }: { signal: AbortSignal }) => api.energyBalance(c.nodeId, base, signal),
       enabled: c.kind !== 'meter',
-      refetchInterval: 60_000,
+      refetchInterval: openRefetchMs(isLongRange(from, to)),
     })),
   });
   const table = useMemo(() => {

@@ -28,7 +28,13 @@ import {
   TextInput,
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import {
+  toEnergy,
+  useDevices,
+  usePeriodCut,
+  useTodayLabel,
+  openRefetchMs,
+} from '@/shared/api/queries';
 import { useNodeEnergy } from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
@@ -168,6 +174,11 @@ export function EnergyPage() {
   const hourOk = range ? hourGrainAllowed(range) : true;
   const effGrain: EnergyGrain = grain === 'hour' && !hourOk ? 'day' : grain;
 
+  // "This month" and longer are re-read every 5 minutes; a custom or closed range never changes
+  const refetchMs =
+    preset === 'custom' || preset === 'yesterday'
+      ? false
+      : openRefetchMs(preset === 'month' || preset === '30d');
   const node = useNodeEnergy(
     range
       ? {
@@ -178,7 +189,7 @@ export function EnergyPage() {
           cut: range.cut ?? null,
         }
       : null,
-    { refetchMs: preset === 'custom' || preset === 'yesterday' ? false : 60_000 },
+    { refetchMs },
   );
   const energyData = useMemo(() => (node.data ? toEnergy(node.data) : undefined), [node.data]);
   const tree = useMemo(() => {
@@ -322,7 +333,8 @@ export function EnergyPage() {
     to: range?.to ?? 0,
     unit: effGrain,
     enabled: !!range && !sitesLoading,
-    // an open period is read again every minute (energyRefetchMs); a custom or closed one never changes
+    // re-read with the figures above it; a custom or closed period never changes
+    refetchMs: preset === 'custom' ? undefined : refetchMs,
   });
   const average = useMemo(
     () => (avgData.basis ? averageFigure(grandTotal, avgData.basis) : null),

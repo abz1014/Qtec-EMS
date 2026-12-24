@@ -10,7 +10,11 @@ import {
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
+  DEFAULT_CALENDAR_RULE,
   planNodeEnergy,
+  productionDaysBetween,
+  SITE_TIMEZONE,
+  type ProductionDay,
   retiredIdsForWindow,
   type EnergyBucket,
   type MeterCoverage,
@@ -26,10 +30,14 @@ import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { DataHourRecord, HistoryRepository } from '../history/history.repository';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
+/** The longest window summed per production day (the hour rows are added up in the database). */
+export const MAX_PRODUCTION_DAY_SPAN_MS = 400 * 86_400_000;
+const HOUR_MS = 3_600_000;
 
 export interface NodeEnergyQuery {
   siteId?: string;
@@ -39,6 +47,8 @@ export interface NodeEnergyQuery {
   grain: Grain;
   /** When set the call is device-only: just these devices, no nodes. */
   deviceIds: string[];
+  /** `production`: with grain=day a bucket is a production day of the meter's site, summed from its hours. */
+  dayCut?: 'production';
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -53,8 +63,21 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
   if (r.ok && grain === 'hour' && to!.getTime() - from!.getTime() > MAX_HOUR_SPAN_MS) {
     r.fail('time span must not exceed 62 days for grain=hour');
   }
+  const dayCut = r.oneOf('dayCut', ['production'] as const, false);
+  if (r.ok && dayCut && grain !== 'day') r.fail('dayCut needs grain=day');
+  if (r.ok && dayCut && to!.getTime() - from!.getTime() > MAX_PRODUCTION_DAY_SPAN_MS) {
+    r.fail('time span must not exceed 400 days with dayCut=production');
+  }
   r.done();
-  return { siteId, tagKey, deviceIds, from: from!, to: to!, grain: grain! };
+  return {
+    siteId,
+    tagKey,
+    deviceIds,
+    from: from!,
+    to: to!,
+    grain: grain!,
+    ...(dayCut ? { dayCut } : {}),
+  };
 }
 
 const UNITS = NODE_ENERGY_COUNTER_UNITS;
@@ -69,6 +92,7 @@ export class NodeEnergyService {
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+    @Optional() private readonly calendars?: ProductionCalendarService,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
   }
@@ -89,6 +113,70 @@ export class NodeEnergyService {
     const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
     const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
     return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
+  }
+
+  /**
+   * One row per meter and production day of the meter's own site, summed from the same hour rows an hour-grain read
+   * returns, so a day always equals the sum of its stored hours (late data and recounts included).
+   */
+  private async productionDayRows(
+    q: NodeEnergyQuery,
+    usable: Map<number, { deviceId: string }>,
+    onlySite: string | null,
+  ) {
+    const siteOf = new Map<string, string>();
+    const sites = onlySite ? [onlySite] : await this.hierarchy.listSiteIds();
+    if (sites.length > 1) {
+      for (const s of sites) {
+        for (const d of await this.hierarchy.listSiteDevices(s)) siteOf.set(d.id, s);
+      }
+    }
+    const bySite = new Map<string | undefined, number[]>();
+    for (const [tagId, u] of usable) {
+      const site = sites.length === 1 ? sites[0] : siteOf.get(u.deviceId);
+      bySite.set(site, [...(bySite.get(site) ?? []), tagId]);
+    }
+    const out = [];
+    for (const [site, tagIds] of bySite) {
+      const days = await this.productionDays(site, q.from, q.to);
+      const found = await this.history.energyByDay(
+        tagIds,
+        q.from,
+        q.to,
+        days.map((d) => new Date(d.start)),
+      );
+      for (const r of found) {
+        const day = days[r.day - 1]!;
+        out.push({
+          ...r,
+          ts: new Date(day.start),
+          complete: r.complete && r.hours === Math.round((day.end - day.start) / HOUR_MS),
+          hoursComplete: r.complete,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** The production days of a site over a window; a meter of no site is cut with the default calendar. */
+  private async productionDays(
+    siteId: string | undefined,
+    from: Date,
+    to: Date,
+  ): Promise<ProductionDay[]> {
+    const cal = siteId && this.calendars ? await this.calendars.calendarOf(siteId) : null;
+    const days = productionDaysBetween(
+      cal?.rules ?? [DEFAULT_CALENDAR_RULE],
+      cal?.timeZone ?? SITE_TIMEZONE,
+      from.getTime(),
+      to.getTime(),
+    );
+    if (days.some((d) => d.start % HOUR_MS !== 0 || d.end % HOUR_MS !== 0)) {
+      throw new BadRequestException(
+        'a production day that does not start on a whole hour cannot be built from hourly data',
+      );
+    }
+    return days;
   }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
@@ -159,9 +247,19 @@ export class NodeEnergyService {
       usable.set(t.id, { deviceId: d, factor: u[0] });
     }
 
-    const rows =
-      usable.size > 0 ? await this.history.energy([...usable.keys()], q.from, q.to, q.grain) : [];
     const series = new Map<string, EnergyBucket[]>();
+    // a production day is complete only with every one of its hours; the device total keeps the rule of its hour
+    // rows (every hour that exists is complete), so it is the same as when the hours themselves were read
+    const hoursIncomplete = new Set<string>();
+    const rows =
+      usable.size === 0
+        ? []
+        : q.dayCut
+          ? await this.productionDayRows(q, usable, siteId)
+          : (await this.history.energy([...usable.keys()], q.from, q.to, q.grain)).map((r) => ({
+              ...r,
+              hoursComplete: r.complete,
+            }));
     for (const r of rows) {
       const u = usable.get(r.tag_id);
       if (!u) continue;
@@ -178,6 +276,7 @@ export class NodeEnergyService {
       };
       const k = r.energy === null ? null : counterToKwh(tag.unit, Number(r.energy));
       if (k !== null) b.energyKwh = k;
+      if (!r.hoursComplete) hoursIncomplete.add(u.deviceId);
       const list = series.get(u.deviceId) ?? [];
       list.push(b);
       series.set(u.deviceId, list);
@@ -207,7 +306,7 @@ export class NodeEnergyService {
       const total = vals.length
         ? round(vals.reduce((a, b) => a + Number(b.energy) * u.factor, 0))
         : null;
-      const complete = list.length > 0 && list.every((b) => b.complete);
+      const complete = list.length > 0 && !hoursIncomplete.has(u.deviceId);
       amounts.set(u.deviceId, { total, complete });
       devices.push({
         deviceId: u.deviceId,

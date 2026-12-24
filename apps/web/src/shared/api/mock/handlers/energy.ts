@@ -1,6 +1,7 @@
 import {
   coverageFromIds,
   planNodeEnergy,
+  rebucketManyToProductionDays,
   type MissingReason,
   type NodeEnergy,
   type NodeEnergyUnit,
@@ -60,7 +61,8 @@ function nodeEnergy(q: URLSearchParams) {
   const ids = filter.length > 0 ? filter : all.filter((d) => d.enabled).map((d) => d.id);
   const eq = new URLSearchParams({
     tagKey,
-    grain: q.get('grain') ?? '',
+    // like the API: production days are summed from the hour rows
+    grain: q.get('dayCut') === 'production' ? 'hour' : (q.get('grain') ?? ''),
     from: q.get('from') ?? '',
     to: q.get('to') ?? '',
   });
@@ -83,6 +85,13 @@ function nodeEnergy(q: URLSearchParams) {
       complete: t.series.length > 0 && t.series.every((b) => b.complete),
     };
   });
+  if (q.get('dayCut') === 'production') {
+    const days = rebucketManyToProductionDays(
+      devices.map((d) => d.series),
+      mockCalendarCut(),
+    );
+    devices.forEach((d, i) => (d.series = days[i]!));
+  }
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
   );

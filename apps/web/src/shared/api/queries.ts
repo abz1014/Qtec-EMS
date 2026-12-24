@@ -78,18 +78,33 @@ export function useTrend(
 /** Energy that includes "now" is still accumulating: every page re-reads it each minute. */
 export const OPEN_ENERGY_REFETCH_MS = 60_000;
 
+/** "This month" and longer are re-read every 5 minutes (owner answer C8, 2026-12-18). */
+export const LONG_ENERGY_REFETCH_MS = 5 * 60_000;
+
+/** A window of a month or more: 28 days, less a day so a February with a moved day start still counts. */
+export function isLongRange(from: string | number, to: string | number): boolean {
+  const ms = (v: string | number) => (typeof v === 'number' ? v : Date.parse(v));
+  return ms(to) - ms(from) >= 27 * 86_400_000;
+}
+
+/** The interval of an open window: a minute, or 5 minutes for "This month" and longer. */
+export const openRefetchMs = (long: boolean) =>
+  long ? LONG_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
+
 /**
  * Refetch interval for an energy window. A window that ends in the future keeps growing, so it is
- * re-read every minute; a closed window never changes. An explicit `refetchMs` always wins.
+ * re-read (`openRefetchMs`); a closed window never changes. An explicit `refetchMs` always wins. `long` says the
+ * window is "This month" or longer.
  */
 export function energyRefetchMs(
   to: string,
   explicit?: number | false,
   now: number = Date.now(),
+  long = false,
 ): number | false {
   if (explicit !== undefined) return explicit;
   const end = Date.parse(to);
-  return Number.isFinite(end) && end > now ? OPEN_ENERGY_REFETCH_MS : false;
+  return Number.isFinite(end) && end > now ? openRefetchMs(long) : false;
 }
 
 /** The node-energy response as the bucket-series shape the energy models read. */
@@ -315,7 +330,7 @@ export function useEnergyBalance(p: BalanceParams | null) {
       return api.energyBalance(nodeId, q, signal);
     },
     enabled: p !== null,
-    refetchInterval: 60_000,
+    refetchInterval: openRefetchMs(p !== null && isLongRange(p.from, p.to)),
   });
 }
 

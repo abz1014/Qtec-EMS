@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { EmptyState, Panel, Segmented, Skeleton } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { usePeriodCut, useTodayLabel, openRefetchMs } from '@/shared/api/queries';
 import { useEnergy } from '@/shared/api/energyQueries';
 import { fmtNumber } from '@/shared/lib/format';
 import {
@@ -56,7 +56,7 @@ export function EnergyTab({
       grain,
       cut: range.cut ?? null,
     },
-    { refetchMs: period === 'yesterday' ? false : 60_000 },
+    { refetchMs: period === 'yesterday' ? false : openRefetchMs(period === 'month') },
   );
   const model = useMemo(
     () => buildEnergyModel(q.data, [{ id, name }], { range, grain, metric: 'e_act_del' }),

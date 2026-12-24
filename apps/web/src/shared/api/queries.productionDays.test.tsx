@@ -62,28 +62,24 @@ const wrap = () => {
   );
 };
 
-describe('day buckets on the production day (F-1b)', () => {
-  it('useNodeEnergy reads hours for a production-day request and adds them up per production day', async () => {
-    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('hour'));
+describe('day buckets on the production day (F-1b, server summed)', () => {
+  it('useNodeEnergy asks the server for production days (one figure a day, no hour rows)', async () => {
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('day'));
     const { result } = renderHook(
       () => useNodeEnergy({ tagKey: 'e_act_del', from: FROM, to: TO, grain: 'day', cut }),
       { wrapper: wrap() },
     );
     await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(spy.mock.calls[0]![0]).toMatchObject({ grain: 'hour', from: FROM, to: TO });
+    expect(spy.mock.calls[0]![0]).toMatchObject({
+      grain: 'day',
+      dayCut: 'production',
+      from: FROM,
+      to: TO,
+    });
     expect(spy.mock.calls[0]![0]).not.toHaveProperty('cut');
-    const d = result.current.data!;
-    expect(d.grain).toBe('day');
-    const series = d.devices[0]!.series;
-    expect(series).toHaveLength(2);
-    expect(series.map((b) => b.ts)).toEqual(
-      [FROM, '2026-12-02T06:00:00+05:00'].map((t) => new Date(t).toISOString()),
-    );
-    expect(series.map((b) => b.energyKwh)).toEqual([24, 24]);
-    expect(d.devices[0]!.total).toBe(48);
   });
 
-  it('without a cut a day request stays a day request', async () => {
+  it('without a cut a day request stays a midnight day request', async () => {
     const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('day'));
     const { result } = renderHook(
       () => useNodeEnergy({ tagKey: 'e_act_del', from: FROM, to: TO, grain: 'day' }),
@@ -91,10 +87,11 @@ describe('day buckets on the production day (F-1b)', () => {
     );
     await waitFor(() => expect(result.current.data).toBeDefined());
     expect(spy.mock.calls[0]![0]).toMatchObject({ grain: 'day' });
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('dayCut');
   });
 
   it('useEnergy does the same for the devices view', async () => {
-    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('hour'));
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('day'));
     const { result } = renderHook(
       () =>
         useEnergy({
@@ -108,8 +105,11 @@ describe('day buckets on the production day (F-1b)', () => {
       { wrapper: wrap() },
     );
     await waitFor(() => expect(result.current.data).toBeDefined());
-    expect(spy.mock.calls[0]![0]).toMatchObject({ grain: 'hour', deviceId: ['m1'] });
-    expect(result.current.data!.tags[0]!.series.map((b) => b.energyKwh)).toEqual([24, 24]);
+    expect(spy.mock.calls[0]![0]).toMatchObject({
+      grain: 'day',
+      dayCut: 'production',
+      deviceId: ['m1'],
+    });
   });
 
   it('hour grain is never touched', async () => {
@@ -152,14 +152,15 @@ describe('day buckets on the production day (F-1b)', () => {
   });
 });
 
-describe('readsProductionDays: the 62-day limit and the guards (F-1b)', () => {
+describe('readsProductionDays: the 400-day limit and the guards (F-1b)', () => {
   const at = (days: number) => new Date(T0 + days * 86_400_000).toISOString();
   const base = { grain: 'day' as const, from: new Date(T0).toISOString(), cut };
 
-  it('reads hours up to 62 days and not a day more', () => {
-    expect(readsProductionDays({ ...base, to: at(62) })).toBe(true);
+  it('asks for production days past 62 days (no hour-read limit), up to 400 days', () => {
+    expect(readsProductionDays({ ...base, to: at(63) })).toBe(true);
+    expect(readsProductionDays({ ...base, to: at(400) })).toBe(true);
     expect(
-      readsProductionDays({ ...base, to: new Date(T0 + 62 * 86_400_000 + 1).toISOString() }),
+      readsProductionDays({ ...base, to: new Date(T0 + 400 * 86_400_000 + 1).toISOString() }),
     ).toBe(false);
     expect(readsProductionDays({ ...base, to: at(1) })).toBe(true);
   });
