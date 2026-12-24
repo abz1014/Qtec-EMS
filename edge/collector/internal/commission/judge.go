@@ -255,22 +255,35 @@ func Judge(r *Report) *Verdict {
 	const noLoadWhy = "not verified (no load): CT polarity and phase order can only be proven under load"
 	// unproven says why phase ph ("a") proves nothing about CT polarity and power
 	// factor, or "". With a known CT primary the rule is a phase current below 5%
-	// of it (answer 13). Without one no threshold is guessed: only a meter at
+	// of it (answer 13); a current that was not read cannot prove the load, so it
+	// is not verified either (currentUnknown: a fail found on such a phase still
+	// counts). Without a CT primary no threshold is guessed: only a meter at
 	// exactly zero kW is not verified.
 	ct, ctKnown := ctPrimary(r)
-	unproven := func(ph string) string {
+	unproven := func(ph string) (why string, currentUnknown bool) {
 		if ctKnown {
-			if cur, miss := readings("i_" + ph); len(miss) == 0 {
-				if cur["i_"+ph] < ct*LowLoadPct/100 {
-					return fmt.Sprintf("not verified (low load): current below %s%% of the CT primary; CT polarity and phase order can only be proven under load", fnum(LowLoadPct))
-				}
-				return ""
+			cur, miss := readings("i_" + ph)
+			switch {
+			case len(miss) > 0:
+				return "not verified (current not known): no phase current to compare with the CT primary", true
+			case cur["i_"+ph] < ct*LowLoadPct/100:
+				return fmt.Sprintf("not verified (low load): current below %s%% of the CT primary; CT polarity and phase order can only be proven under load", fnum(LowLoadPct)), false
 			}
+			return "", false
 		}
 		if noLoad() {
-			return noLoadWhy
+			return noLoadWhy, false
 		}
-		return ""
+		return "", false
+	}
+	addWhy := func(all, w string) string {
+		if strings.Contains(all, w) {
+			return all
+		}
+		if all == "" {
+			return w
+		}
+		return all + "; " + w
 	}
 
 	// Voltage against the nominal.
@@ -295,12 +308,22 @@ func Judge(r *Report) *Verdict {
 				set(k, StatusPass, limit, "")
 			}
 		}
+		// A phase that gave no value was not checked, so the level cannot pass
+		// (the averages, the last key, are not a phase).
+		phasesMissing := false
+		for _, k := range keys[:3] {
+			if _, ok := vals[k]; !ok {
+				phasesMissing = true
+			}
+		}
 		c := Check{Name: name, Limit: limit, Result: res}
 		switch {
 		case bad > 0:
 			c.Result, c.Detail = StatusFail, fmt.Sprintf("%d value(s) outside the limit", bad)
 		case len(vals) == 0:
 			c.Result, c.Detail = StatusNotChecked, "no voltage value read: "+strings.Join(missing, ", ")
+		case phasesMissing:
+			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")
 		case len(missing) > 0:
 			c.Detail = "not read: " + strings.Join(missing, ", ")
 		}
@@ -379,9 +402,9 @@ func Judge(r *Report) *Verdict {
 				if !ok {
 					continue
 				}
-				if w := unproven(strings.TrimPrefix(k, "p_")); w != "" {
+				if w, unknown := unproven(strings.TrimPrefix(k, "p_")); w != "" && !(unknown && val < 0) {
 					set(k, StatusNotVerified, limit, w)
-					low, why = append(low, k), w
+					low, why = append(low, k), addWhy(why, w)
 					continue
 				}
 				if val < 0 {
@@ -395,12 +418,13 @@ func Judge(r *Report) *Verdict {
 			switch {
 			case bad > 0:
 				c.Result, c.Detail = StatusFail, fmt.Sprintf("%d phase(s) negative: reversed CT or CT/PT phase mix-up", bad)
-			case len(vals) == 0:
-				c.Result, c.Detail = StatusNotChecked, strings.Join(missing, ", ")
+			case len(missing) > 0:
+				c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")
+				if len(low) > 0 {
+					c.Detail += "; " + why + " (" + strings.Join(low, ", ") + ")"
+				}
 			case len(low) > 0:
 				c.Result, c.Detail = StatusNotVerified, why+" ("+strings.Join(low, ", ")+")"
-			case len(missing) > 0:
-				c.Detail = "not read: " + strings.Join(missing, ", ")
 			}
 			add(c)
 		}
@@ -418,10 +442,12 @@ func Judge(r *Report) *Verdict {
 			var loaded, low []string
 			lo, hi := math.Inf(1), math.Inf(-1)
 			for _, k := range keys {
-				if w := unproven(strings.TrimPrefix(k, "pf_")); w != "" {
+				if w, unknown := unproven(strings.TrimPrefix(k, "pf_")); w != "" {
 					set(k, StatusNotVerified, limit, w)
-					low, why = append(low, k), w
-					continue
+					low, why = append(low, k), addWhy(why, w)
+					if !unknown || noLoad() {
+						continue
+					}
 				}
 				loaded = append(loaded, k)
 				lo, hi = math.Min(lo, vals[k]), math.Max(hi, vals[k])
@@ -584,6 +610,13 @@ func identityChecks(r *Report, add func(Check)) {
 			s, ok := it.lastGood()
 			if !ok || s.Decoded == nil || s.Decoded.Quality != model.QualityGood.String() {
 				unread = append(unread, k)
+				continue
+			}
+			// A CT or VT value of 0 or less is not a ratio.
+			if ratioKeys[k] {
+				if val, ok := valueOf(it); !ok || val <= 0 {
+					unread = append(unread, k)
+				}
 			}
 		}
 		switch {
@@ -595,6 +628,9 @@ func identityChecks(r *Report, add func(Check)) {
 		add(c)
 	}
 }
+
+// ratioKeys are the identity values that must be above zero to be usable.
+var ratioKeys = map[string]bool{CTPrimaryKey: true, "ct_secondary": true, "vt_primary": true, "vt_secondary": true}
 
 var identityGroups = []struct {
 	check string
@@ -631,6 +667,7 @@ func missingRegisters(r *Report, points map[string]PointResult) []string {
 	need("frequency", pt, "freq")
 	need("per-phase kW (CT polarity)", pt, "p_a", "p_b", "p_c")
 	need("per-phase power factor", pt, "pf_a", "pf_b", "pf_c")
+	need("phase current", pt, "i_a", "i_b", "i_c")
 	return out
 }
 

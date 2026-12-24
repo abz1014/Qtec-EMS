@@ -75,9 +75,12 @@ phase below 5 % of the CT primary so CT polarity cannot be proven).
 Power quality checks (THD) are optional and never change the result. THD of current above 100 % is only a
 warning, and is not applicable below 10 % of the CT primary.
 Output files are checked before the meter is read.
-Exit code: 0 PASS (every read succeeded); 1 FAIL (a read failed or the result is fail), or the run could
-not start (bad config, bad flag value, unwritable or existing file, collector running or its state
-unreadable); 2 command line usage error; 3 INCOMPLETE.
+An output file may not be the site config (or the -template-file) in use, not even with -force.
+Sign-off names and roles are at most 200 characters each.
+Exit code: 0 PASS (every read succeeded); 1 FAIL (a meter read failed or the result is fail), or a report
+could not be written after the read; 2 command or usage error: the run could not start (bad config or
+template, bad flag or value, no or unknown device, a name without a role, an output file that exists or
+cannot be written, collector running or its state unreadable); 3 INCOMPLETE.
 `
 
 type probeFlags struct {
@@ -198,26 +201,31 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	tgt, err := resolveTarget(f, set)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return 1
+		return exitUsage
 	}
 	// Check the values of the flags before anything else touches a file or the line.
 	if name == "dump" && f.count > commission.MaxDumpRegisters {
 		_, _ = fmt.Fprintf(stderr, "collector dump: a dump reads at most %d registers (asked for %d); dump in several parts\n", commission.MaxDumpRegisters, f.count)
-		return 1
+		return exitUsage
 	}
 	if err := checkDistinctOutputs(f.out, f.csvPath, f.jsonPath); err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return 1
+		return exitUsage
 	}
 	if name == "commission" && f.samples < 1 {
 		_, _ = fmt.Fprintf(stderr, "collector commission: -samples must be at least 1\n")
-		return 1
+		return exitUsage
 	}
 	if name == "commission" {
 		if err := checkLimitFlags(f, set, &tgt); err != nil {
 			_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-			return 1
+			return exitUsage
 		}
+	}
+	// -force must never replace the file the run is configured by.
+	if err := checkNotInUse(tgt.inUse, f.out, f.csvPath, f.jsonPath); err != nil {
+		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
+		return exitUsage
 	}
 	// Two masters on one line collide: refuse while the collector service runs
 	// (owner answer 129). Nothing has been sent to the meter yet.
@@ -226,12 +234,12 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	if running, err := collectorServiceRunning(); err != nil {
 		if !f.stoppedConfirmed {
 			_, _ = fmt.Fprintf(stderr, "collector %s: could not check whether the %s service is running (%v). Nothing was read. Stop the service and check it by hand, then run again with --collector-stopped-confirmed.\n", name, serviceName, err)
-			return 1
+			return exitUsage
 		}
 		_, _ = fmt.Fprintf(stderr, "collector %s: warning: could not check whether the %s service is running (%v); continuing because --collector-stopped-confirmed was given\n", name, serviceName, err)
 	} else if running {
 		_, _ = fmt.Fprintf(stderr, "collector %s: the %s service is running. Stop it first (collector stop, in an administrator terminal), run this command, then start it again (collector start). Nothing was read.\n", name, serviceName)
-		return 1
+		return exitUsage
 	}
 	// Check the output files before the meter is read, so a typo in a path
 	// does not waste a run on site; an existing file is refused without -force
@@ -239,13 +247,13 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	for _, p := range []string{f.out, f.csvPath, f.jsonPath} {
 		if err := checkWritable(p, f.force); err != nil {
 			_, _ = fmt.Fprintf(stderr, "collector %s: cannot write output file: %v\n", name, err)
-			return 1
+			return exitUsage
 		}
 	}
 	reader, err := driver.New(tgt.opts)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return 1
+		return exitUsage
 	}
 	defer func() { _ = reader.Close() }()
 	q := &commission.Requester{
@@ -265,6 +273,7 @@ type target struct {
 	delay   time.Duration
 	tpl     *config.Template // may be nil for dump
 	facts   commission.Facts
+	inUse   []string // settings files the run reads; never an output
 }
 
 func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
@@ -310,6 +319,7 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 			return t, fmt.Errorf("device %q: unit_id %d does not fit a unit id", dev.ID, dev.UnitID)
 		}
 		cc = *c
+		t.inUse = []string{abs}
 		t.unit = uint8(dev.UnitID)
 		t.tpl = cfg.Template(dev.Template)
 		t.facts.DeviceID, t.facts.DeviceName = dev.ID, dev.Name
@@ -328,6 +338,11 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 				return t, fmt.Errorf("template: %w", err)
 			}
 			t.tpl = tpl
+		}
+		for _, p := range []string{f.templateFile, f.cfgPath} {
+			if p != "" {
+				t.inUse = append(t.inUse, p)
+			}
 		}
 		t.facts.DeviceID = "direct-unit-" + fmt.Sprint(f.unit)
 	default:
@@ -393,14 +408,14 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 	}
 	if f.block != "" {
 		if t.tpl == nil {
-			return fail(stderr, "dump", errors.New("-block needs a template"))
+			return refuse(stderr, "dump", errors.New("-block needs a template"))
 		}
 		b := t.tpl.Block(f.block)
 		if b == nil {
-			return fail(stderr, "dump", fmt.Errorf("template %s has no block %q", t.tpl.Template, f.block))
+			return refuse(stderr, "dump", fmt.Errorf("template %s has no block %q", t.tpl.Template, f.block))
 		}
 		if set["fc"] || set["start"] || set["count"] {
-			return fail(stderr, "dump", errors.New("-block cannot be combined with -fc, -start or -count"))
+			return refuse(stderr, "dump", errors.New("-block cannot be combined with -fc, -start or -count"))
 		}
 		fcNum, req.Start, req.Count = b.Function, b.Start, b.Count
 	}
@@ -408,20 +423,20 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 		req.Addressing = config.Addressing(f.addressing)
 	}
 	if req.Addressing == "" {
-		return fail(stderr, "dump", errors.New("-addressing one_based|zero_based is required when there is no template"))
+		return refuse(stderr, "dump", errors.New("-addressing one_based|zero_based is required when there is no template"))
 	}
 	if req.Count == 0 {
-		return fail(stderr, "dump", errors.New("say how many registers: -count N (or -block NAME)"))
+		return refuse(stderr, "dump", errors.New("say how many registers: -count N (or -block NAME)"))
 	}
 	fc, err := driver.ParseFunctionCode(fcNum)
 	if err != nil {
-		return fail(stderr, "dump", err)
+		return refuse(stderr, "dump", err)
 	}
 	req.FC = fc
 
 	res, err := commission.Dump(ctx, q, t.tpl, req)
 	if err != nil {
-		return fail(stderr, "dump", err)
+		return refuse(stderr, "dump", err)
 	}
 	res.Device = t.facts.DeviceID
 	if err := res.WriteTable(stdout); err != nil {
@@ -451,15 +466,15 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 
 func runCommission(ctx context.Context, q *commission.Requester, t target, f probeFlags, stdout, stderr io.Writer) int {
 	if t.tpl == nil {
-		return fail(stderr, "commission", errors.New("a template is needed (-device from the config, or -template-file)"))
+		return refuse(stderr, "commission", errors.New("a template is needed (-device from the config, or -template-file)"))
 	}
 	if f.samples < 1 {
-		return fail(stderr, "commission", errors.New("-samples must be at least 1"))
+		return refuse(stderr, "commission", errors.New("-samples must be at least 1"))
 	}
 	t.facts.Samples = f.samples
 	rep, err := commission.Commission(ctx, q, t.tpl, t.facts)
 	if err != nil {
-		return fail(stderr, "commission", err)
+		return refuse(stderr, "commission", err)
 	}
 	if f.out != "" {
 		err = writeFile(f.out, rep.WriteMarkdown)
@@ -494,13 +509,47 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 	return exitFail
 }
 
-// Exit codes of the commission command (owner answer 9); 2 is the usage error
-// every command already returns.
+// Exit codes (owner answer 9). exitUsage is every case where the run could not
+// start; exitFail is a failed result, which includes a failed meter read.
 const (
 	exitPass       = 0
 	exitFail       = 1
+	exitUsage      = 2
 	exitIncomplete = 3
 )
+
+// refuse reports why the run could not start.
+func refuse(stderr io.Writer, cmd string, err error) int {
+	fail(stderr, cmd, err)
+	return exitUsage
+}
+
+// checkNotInUse refuses an output path that is one of the files the run reads
+// its settings from, under any spelling of the name.
+func checkNotInUse(inUse []string, outputs ...string) error {
+	for _, out := range outputs {
+		if out == "" {
+			continue
+		}
+		for _, in := range inUse {
+			if sameFile(out, in) {
+				return fmt.Errorf("%s is the site config or template in use; give the output a different name", out)
+			}
+		}
+	}
+	return nil
+}
+
+func sameFile(a, b string) bool {
+	x, errA := filepath.Abs(a)
+	y, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && (x == y || (runtime.GOOS == "windows" && strings.EqualFold(x, y))) {
+		return true
+	}
+	sa, errA := os.Stat(a)
+	sb, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(sa, sb)
+}
 
 func fail(stderr io.Writer, cmd string, err error) int {
 	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)

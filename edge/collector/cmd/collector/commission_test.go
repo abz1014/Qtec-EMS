@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -236,7 +237,7 @@ func TestProbeUsageErrors(t *testing.T) {
 		"commission no template": {"commission", "-type", "modbus_tcp", "-host", "127.0.0.1", "-port", "502", "-unit", "1"},
 	} {
 		code, _, errs := b.run(args...)
-		assert.Equal(t, 1, code, name)
+		assert.Equal(t, 2, code, name)
 		assert.NotEmpty(t, errs, name)
 	}
 	code, _, errs := b.run("dump", "-nope")
@@ -257,17 +258,17 @@ func TestFlagsAndOutputChecks(t *testing.T) {
 		"negative timeout":  {"dump", "-config", b.cfg, "-device", "mtr-tcp", "-timeout", "-5ms", "-start", "1", "-count", "1"},
 	} {
 		code, _, errs := b.run(args...)
-		assert.Equal(t, 1, code, name)
+		assert.Equal(t, 2, code, name)
 		assert.Contains(t, errs, "must be 0 or more", name)
 	}
 	// Unwritable output: refused before any request reaches the meter.
 	bad := filepath.Join(b.dir, "no-such-folder", "r.md")
 	b.sim.ResetRequests()
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", bad)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "cannot write output file")
 	code, _, _ = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", "-json", bad)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Empty(t, b.sim.Requests())
 }
 
@@ -307,7 +308,7 @@ func TestCommissionRefusesWhileServiceRuns(t *testing.T) {
 		{"dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2"},
 	} {
 		code, out, errs := b.run(cmd...)
-		assert.Equal(t, 1, code, cmd[0])
+		assert.Equal(t, 2, code, cmd[0])
 		assert.Contains(t, errs, "service is running", cmd[0])
 		assert.Empty(t, out, "nothing is read or printed")
 	}
@@ -318,7 +319,7 @@ func TestOutputFilesNeedForceToOverwrite(t *testing.T) {
 	out := filepath.Join(b.dir, "r.md")
 	require.NoError(t, os.WriteFile(out, []byte("old"), 0o600))
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", out)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "already exists; use -force")
 	got, _ := os.ReadFile(out)
 	assert.Equal(t, "old", string(got), "the file is untouched")
@@ -344,17 +345,17 @@ func TestCommissionJSONAndLimitFlags(t *testing.T) {
 	assert.Contains(t, string(j), `"clientRepRole": "Plant manager"`)
 
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-feeder", "exporting")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "-feeder must be")
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-nominal-voltage", "-5")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "positive number of volts")
 }
 
 func TestDumpLimit(t *testing.T) {
 	b := newBench(t)
 	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "1", "-count", "2001")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "at most 2000")
 }
 
@@ -364,7 +365,7 @@ func TestFailedRunLeavesNoFileAndRetryWorks(t *testing.T) {
 	b := newBench(t)
 	csvOut := filepath.Join(b.dir, "d.csv")
 	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "1", "-count", "2001", "-csv", csvOut)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "at most 2000")
 	_, err := os.Stat(csvOut)
 	assert.True(t, os.IsNotExist(err), "no file left behind")
@@ -373,7 +374,7 @@ func TestFailedRunLeavesNoFileAndRetryWorks(t *testing.T) {
 
 	md := filepath.Join(b.dir, "c.md")
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-samples", "0", "-out", md)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "-samples must be at least 1")
 	_, err = os.Stat(md)
 	assert.True(t, os.IsNotExist(err), "no file left behind")
@@ -393,7 +394,7 @@ func TestServiceStatusErrorRefusesUnlessConfirmed(t *testing.T) {
 		{"commission", "-config", b.cfg, "-device", "mtr-tcp"},
 	} {
 		code, out, errs := b.run(cmd...)
-		assert.Equal(t, 1, code, cmd[0])
+		assert.Equal(t, 2, code, cmd[0])
 		assert.Contains(t, errs, "could not check whether", cmd[0])
 		assert.Contains(t, errs, "access denied", cmd[0])
 		assert.Contains(t, errs, "--collector-stopped-confirmed", cmd[0])
@@ -411,7 +412,7 @@ func TestServiceStatusErrorRefusesUnlessConfirmed(t *testing.T) {
 	// The override never lets a running service through.
 	collectorServiceRunning = func() (bool, error) { return true, nil }
 	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "--collector-stopped-confirmed")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "service is running")
 	assert.Empty(t, out)
 }
@@ -442,7 +443,7 @@ func TestSignoffNeedsNameAndRole(t *testing.T) {
 	} {
 		args := append([]string{"commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md}, c.args...)
 		code, out, errs := b.run(args...)
-		assert.Equal(t, 1, code, c.args)
+		assert.Equal(t, 2, code, c.args)
 		assert.Contains(t, errs, c.want, c.args)
 		assert.Empty(t, out)
 		_, err := os.Stat(md)
@@ -463,10 +464,10 @@ func TestOutputsMustDiffer(t *testing.T) {
 	b := newBench(t)
 	same := filepath.Join(b.dir, "same.out")
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", same, "-json", same)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "are the same file")
 	code, _, errs = b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-start", "3000", "-count", "2", "-csv", same, "-json", same)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "are the same file")
 	_, err := os.Stat(same)
 	assert.True(t, os.IsNotExist(err))
@@ -478,7 +479,7 @@ func TestRunFailingAfterFileCheckLeavesNothing(t *testing.T) {
 	b := newBench(t)
 	csvOut := filepath.Join(b.dir, "late.csv")
 	code, _, errs := b.run("dump", "-config", b.cfg, "-device", "mtr-tcp", "-block", "nosuchblock", "-csv", csvOut)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "no block")
 	_, err := os.Stat(csvOut)
 	assert.True(t, os.IsNotExist(err), "the check must not leave the file behind")
@@ -524,7 +525,7 @@ func TestBadOtherOutputLeavesNoEmptyOutFile(t *testing.T) {
 	md := filepath.Join(b.dir, "good.md")
 	bad := filepath.Join(b.dir, "no-such-dir", "x.csv")
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-csv", bad)
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.Contains(t, errs, "cannot write output file")
 	_, err := os.Stat(md)
 	assert.True(t, os.IsNotExist(err), "no empty -out file is left")
@@ -583,7 +584,7 @@ func TestForceRunKeepsOldReportWhenReportWriteFails(t *testing.T) {
 	require.NoError(t, os.WriteFile(md, []byte("old md"), 0o600))
 	require.NoError(t, os.Mkdir(js, 0o700)) // the JSON target cannot be replaced
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-json", js, "-force")
-	assert.Equal(t, 1, code)
+	assert.Equal(t, 2, code)
 	assert.NotEmpty(t, errs)
 	info, err := os.Stat(js)
 	require.NoError(t, err)
@@ -641,4 +642,131 @@ func TestCommissionExitCodes(t *testing.T) {
 
 	code, _, _ = run("-no-such-flag")
 	assert.Equal(t, 2, code)
+}
+
+// -force never replaces the site config in use (or the template given by flag),
+// whatever the spelling of the name.
+func TestOutputMayNotBeTheSiteConfig(t *testing.T) {
+	b := newBench(t)
+	before, err := os.ReadFile(b.cfg)
+	require.NoError(t, err)
+	spellings := []string{b.cfg, filepath.Join(b.dir, ".", "site.yaml")}
+	if runtime.GOOS == "windows" {
+		spellings = append(spellings, filepath.Join(b.dir, "SITE.YAML"))
+	}
+	link := filepath.Join(b.dir, "other-name.yaml")
+	require.NoError(t, os.Link(b.cfg, link))
+	spellings = append(spellings, link)
+	for _, out := range spellings {
+		for _, args := range [][]string{
+			{"commission", "-out", out}, {"commission", "-json", out}, {"commission", "-csv", out},
+			{"dump", "-start", "3000", "-count", "2", "-csv", out},
+		} {
+			args = append(args, "-config", b.cfg, "-device", "mtr-tcp", "-force")
+			code, _, errs := b.run(args...)
+			assert.Equal(t, 2, code, args)
+			assert.Contains(t, errs, "site config or template in use", args)
+			got, err := os.ReadFile(b.cfg)
+			require.NoError(t, err)
+			require.Equal(t, string(before), string(got), args)
+		}
+	}
+	assert.Empty(t, b.sim.Requests(), "refused before the meter is read")
+
+	src, err := os.ReadFile(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	tpl := filepath.Join(b.dir, "tpl.yaml")
+	require.NoError(t, os.WriteFile(tpl, src, 0o600))
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	code, _, errs := b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10",
+		"-template-file", tpl, "-out", tpl, "-force")
+	assert.Equal(t, 2, code, errs)
+	got, err := os.ReadFile(tpl)
+	require.NoError(t, err)
+	assert.Equal(t, string(src), string(got))
+}
+
+// The renderer takes at most 200 characters of sign-off text, so the collector
+// refuses a longer one before it reads the meter.
+func TestSignoffTextLimit(t *testing.T) {
+	b := newBench(t)
+	long := strings.Repeat("a", 201)
+	// 101 characters that the renderer counts as 202.
+	wide := strings.Repeat("\U0001F600", 101)
+	for _, c := range [][]string{
+		{"-engineer", long, "-engineer-role", "r"}, {"-engineer", "n", "-engineer-role", long},
+		{"-client-rep", long, "-client-rep-role", "r"}, {"-client-rep", "n", "-client-rep-role", wide},
+	} {
+		code, _, errs := b.run(append([]string{"commission", "-config", b.cfg, "-device", "mtr-tcp"}, c...)...)
+		assert.Equal(t, 2, code, c[0])
+		assert.Contains(t, errs, "longer than 200 characters", c[0])
+	}
+	assert.Empty(t, b.sim.Requests())
+	ok := strings.Repeat("a", 200)
+	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-engineer", ok, "-engineer-role", ok)
+	assert.Equal(t, 3, code, errs+out)
+}
+
+// Answer 9: a template that cannot be loaded is a usage error; a meter that
+// does not answer is a FAIL.
+func TestBadTemplateIsAUsageErrorAndASilentMeterIsAFail(t *testing.T) {
+	b := newBench(t)
+	bad := filepath.Join(b.dir, "bad.yaml")
+	require.NoError(t, os.WriteFile(bad, []byte("template: [\n"), 0o600))
+	code, _, errs := b.run("commission", "-type", "modbus_tcp", "-host", "127.0.0.1", "-port", "502", "-unit", "1", "-template-file", bad)
+	assert.Equal(t, 2, code, errs)
+	code, _, errs = b.run("commission", "-type", "nope", "-unit", "1", "-template-file",
+		filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	assert.Equal(t, 2, code, errs)
+	b.sim.RejectRange(10, 3060, 3061)
+	code, _, _ = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp")
+	assert.Equal(t, 1, code)
+}
+
+// --help says what the exit codes are.
+func TestHelpExitCodes(t *testing.T) {
+	_, out, _ := newBench(t).run("commission", "--help")
+	assert.Contains(t, out, "2 command or usage error")
+	assert.Contains(t, out, "1 FAIL (a meter read failed or the result is fail)")
+}
+
+// The client's PDF and Excel files are made only from the JSON, so what a PM5500
+// run writes there (and in the Markdown) is checked field by field.
+func TestPM5500RunWritesTheReportFields(t *testing.T) {
+	b := newBench(t)
+	md, js := filepath.Join(b.dir, "r.md"), filepath.Join(b.dir, "r.json")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-json", js,
+		"-engineer", "E", "-engineer-role", "Site engineer", "-client-rep", "C", "-client-rep-role", "Plant manager")
+	require.Equal(t, 3, code, errs)
+
+	text, err := os.ReadFile(md)
+	require.NoError(t, err)
+	assert.Contains(t, string(text), "| Current THD | optional |")
+	assert.Contains(t, string(text), "| Frequency | required |")
+
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err)
+	var doc struct {
+		Missing []string `json:"missingRegisters"`
+		Signoff struct {
+			EngineerRole  string `json:"engineerRole"`
+			ClientRepRole string `json:"clientRepRole"`
+		} `json:"signoff"`
+		Checks []struct {
+			Name     string `json:"name"`
+			Optional bool   `json:"optional"`
+		} `json:"checks"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	optional := map[string]bool{}
+	for _, c := range doc.Checks {
+		optional[c.Name] = c.Optional
+	}
+	require.Contains(t, optional, "Current THD")
+	require.Contains(t, optional, "Frequency")
+	assert.True(t, optional["Current THD"])
+	assert.False(t, optional["Frequency"])
+	assert.Equal(t, []string{"serial number", "CT ratio", "VT/PT ratio", "wiring mode", "per-phase power factor"}, doc.Missing)
+	assert.Equal(t, "Site engineer", doc.Signoff.EngineerRole)
+	assert.Equal(t, "Plant manager", doc.Signoff.ClientRepRole)
 }

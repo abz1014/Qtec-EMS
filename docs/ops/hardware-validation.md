@@ -133,7 +133,7 @@ Before you start:
 - `-timeout 0` means the driver default (2 s), not "no timeout". Without `-timeout`, the timeout of the connection in the config is used (1 s when the config does not set one).
 - Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). With `-force` the new file is written to a temporary file in the same folder and then replaces the old one; if the write fails, the old file is kept and the temporary file is removed (owner F5). Their folder is checked before the meter is read, so a wrong path fails at once.
 - A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
-- Exit codes: **0** = PASS (for `dump`: every read worked). **1** = FAIL: a read failed or a value failed; also returned when the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running or its state unreadable, a sign-off name without a role). **2** = command line usage error. **3** = INCOMPLETE (`commission` only).
+- Exit codes: **0** = PASS (for `dump`: every read worked). **1** = FAIL: a meter read failed or a value failed; also returned when a report file could not be written after the read. **2** = command or usage error, the run could not start: config or template error, unknown flag or wrong value, no or unknown device, output file exists or cannot be written, an output that is the site config or template in use, collector service running or its state unreadable, a sign-off name without a role or a sign-off text over 200 characters. **3** = INCOMPLETE (`commission` only).
 
 ### Raw register dump: `collector.exe dump`
 
@@ -165,27 +165,49 @@ This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 b
 
 Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS, FAIL or WARNING against the owner's limits and writes the report:
 
-Run `collector.exe stop` and `collector.exe start` in an **administrator terminal**; `commission` itself needs no administrator rights.
+Below, `230` and `400` are the nominal line-to-neutral and line-to-line volts of the site. **Give both `-nominal-voltage` and `-nominal-voltage-ll`: a PASS needs both.** Replace the names, the device id (`mtr-10`) and the folders with your own.
 
-```
-collector.exe stop
-collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out mtr-10.md -json mtr-10.json
-collector.exe start
-node cli.js commissioning render mtr-10.json --pdf mtr-10.pdf --xlsx mtr-10.xlsx
+**Every PM5500 run ends INCOMPLETE (exit code 3)** until the register numbers checked on the bench meter (serial number, CT/PT ratios, wiring mode, per-phase PF) are in the template. That is expected and is not a fault at the site.
+
+**On an installed site** (install folder `C:\ProgramData\QtecEMS`), in an **administrator PowerShell**. Use full paths everywhere: `ems-cli.ps1` changes to the API folder before it runs, so a short file name would be looked for there.
+
+```powershell
+New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
+$collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
+& $collector stop
+& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+& $collector start
+C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
-The second command (the API's CLI, `node dist/cli.js` in the API folder; it reads no database and talks to no meter) makes the **PDF for the client** and the **Excel file for the data** from the JSON. The Markdown (`-out`) and the CSV (`-csv`) stay for internal use.
+If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
+
+**From the source code**, in PowerShell, starting in the repository folder, with your site config at `edge\collector\config\site.yaml`. If the installed collector service runs on the same PC, stop it first and start it again afterwards. Build the program and run it (`go run` would hide exit codes 2 and 3 behind its own code 1):
+
+```powershell
+pnpm --filter "@qtech-ems/contracts" build
+pnpm --filter "@qtech-ems/api" build
+New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
+Set-Location edge\collector
+go build -o C:\Commissioning\collector.exe ./cmd/collector
+C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+Set-Location ..\..\apps\api
+node dist\cli.js commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
+Set-Location ..\..
+```
+
+`commissioning render` (the API's command line; it reads no database and talks to no meter) makes the **PDF for the client** and the **Excel file for the data** from the JSON. The Markdown (`-out`) and the CSV (`-csv`) stay for internal use. It refuses to overwrite a file without `--force`. With `--force` it writes both new files beside the old ones first and then swaps them in; if one cannot be written (open in Excel, read-only, a folder), it says so and the old files stay. A JSON file that says PASS but holds a required check that was not run, a failed point or a failed read (for example one written by an older collector) is printed as INCOMPLETE or FAIL, never PASS.
 
 The limits (owner answer 126) are fixed in the program:
 
 | Check | Limit | Needs from the engineer |
 |---|---|---|
-| Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and/or `-nominal-voltage-ll V` (L-L); there is no default |
+| Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and `-nominal-voltage-ll V` (L-L), both for a PASS; there is no default. A phase that gave no value leaves the check NOT CHECKED |
 | Voltage balance | each phase within 2% of the phase average | nothing |
 | Frequency | 49.5 to 50.5 Hz | nothing |
-| Per-phase kW sign (CT polarity) | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up). A phase whose current is below 5 % of the CT primary shows NOT VERIFIED (low load): CT polarity can only be proven under load. While the CT primary is not known, only a meter at exactly zero kW shows NOT VERIFIED (no load) | `-feeder importing`; there is no default |
+| Per-phase kW sign (CT polarity) | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up). A phase whose current is below 5 % of the CT primary shows NOT VERIFIED (low load): CT polarity can only be proven under load. While the CT primary is not known, only a meter at exactly zero kW shows NOT VERIFIED (no load). With a known CT primary, a phase whose current was not read shows NOT VERIFIED (current not known); a phase with no kW value leaves the check NOT CHECKED | `-feeder importing`; there is no default |
 | Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other, on the phases that carry load; the same low-load rule as CT polarity | the template must list those points |
-| Serial number, CT/PT ratio, wiring mode | read from the meter; compare with the meter screen and drawing. NOT CHECKED while the template has no register for them | the template `identity:` keys `serial_number`, `ct_primary`, `ct_secondary`, `vt_primary`, `vt_secondary`, `wiring_mode` |
+| Serial number, CT/PT ratio, wiring mode | read from the meter; compare with the meter screen and drawing. NOT CHECKED while the template has no register for them, or when a CT or VT value is 0 or less | the template `identity:` keys `serial_number`, `ct_primary`, `ct_secondary`, `vt_primary`, `vt_secondary`, `wiring_mode` |
 | Current THD (optional) | `thd_i_*` above 100 % is a WARNING. A phase whose current is below 10 % of the CT primary shows "not applicable (light load)". While the CT primary is not known, nothing is skipped and the report says so | nothing |
 | Voltage THD level (optional) | no limit: shown only. A value above 100 % is a reading error and fails under Impossible values | nothing |
 | Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD of voltage above 100 %, PF beyond +/-1 | nothing |

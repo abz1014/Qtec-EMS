@@ -2,7 +2,19 @@ import ExcelJS from 'exceljs';
 import { renderPdf } from '../render/pdf';
 import { renderXlsx } from '../render/xlsx';
 import { commissioningModel, parseCommissioningReport } from './commissioning-model';
-import { report } from './commissioning.fixtures';
+import { passed, passedChecks, report } from './commissioning.fixtures';
+import { pdfText } from '../../../test/pdf-text';
+
+const pdfOf = async (m: ReturnType<typeof commissioningModel>): Promise<string> =>
+  pdfText(await renderPdf(m, { compress: false })).pages.join('');
+
+const sheetOf = async (m: ReturnType<typeof commissioningModel>): Promise<unknown[][]> => {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load((await renderXlsx(m)) as unknown as ExcelJS.Buffer);
+  const rows: unknown[][] = [];
+  wb.getWorksheet('Report')!.eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
+  return rows;
+};
 
 describe('commissioning report', () => {
   it('parses what the collector writes and refuses anything else', () => {
@@ -79,6 +91,7 @@ describe('commissioning report', () => {
     const m = commissioningModel(
       report({
         overall: 'pass',
+        points: [report().points[0]!],
         checks: [
           {
             name: 'Current THD',
@@ -94,12 +107,14 @@ describe('commissioning report', () => {
             detail: '',
             optional: true,
           },
-          { name: 'Frequency', limit: 'x', result: 'pass', detail: '', optional: false },
+          ...passedChecks(),
         ],
       }),
     );
-    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 1' });
-    expect(m.subTables[0]?.rows.map((r) => [r[1], r[3]])).toEqual([
+    expect(m.kpis[0]).toMatchObject({ value: 'PASS' });
+    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 10' });
+    expect(m.notes).toContain('Not applicable: Current THD. not applicable (light load)');
+    expect(m.subTables[0]?.rows.slice(0, 3).map((r) => [r[1], r[3]])).toEqual([
       ['optional', 'NOT APPLICABLE'],
       ['optional', 'NOT CHECKED'],
       ['required', 'PASS'],
@@ -147,5 +162,116 @@ describe('commissioning report', () => {
     expect(labels).toContain('Run');
     expect(labels).toContain('Sign-off');
     expect(labels).toContain('Client representative');
+  });
+});
+
+describe('a file that says PASS is checked before PASS is printed', () => {
+  const result = (r: ReturnType<typeof report>): unknown => commissioningModel(r).kpis[0]?.value;
+  const withCheck = (result: 'not_checked' | 'not_verified' | 'fail') =>
+    passedChecks().map((c) => (c.name === 'Frequency' ? { ...c, result } : c));
+  const base = passed().points[0]!;
+
+  it('keeps a real PASS', () => {
+    const m = commissioningModel(passed());
+    expect(m.kpis[0]?.value).toBe('PASS');
+    expect(m.notes.join(' ')).not.toContain('The file says PASS');
+  });
+
+  it('shows INCOMPLETE for a required check not checked or not verified, or absent', async () => {
+    expect(result(passed({ checks: withCheck('not_checked') }))).toBe('INCOMPLETE');
+    expect(result(passed({ checks: withCheck('not_verified') }))).toBe('INCOMPLETE');
+    expect(result(passed({ missingRegisters: ['wiring mode'] }))).toBe('INCOMPLETE');
+    // An older collector (same schema version 1) had no identity checks at all.
+    const old = passed({
+      checks: passedChecks().filter((c) => !/Serial|ratio|Wiring/.test(c.name)),
+    });
+    const m = commissioningModel(old);
+    expect(m.kpis[0]?.value).toBe('INCOMPLETE');
+    expect(m.subtitle).toContain('Result: INCOMPLETE');
+    expect(m.kpis[2]).toMatchObject({ value: '3', unit: 'of 10' });
+    expect(m.notes.join(' ')).toContain('The file says PASS');
+    expect(m.notes.some((n) => n.startsWith('Not checked: Wiring mode'))).toBe(true);
+    expect(await pdfOf(m)).not.toMatch(/Result: PASS/);
+  });
+
+  it('shows FAIL for a failed check, a failed point or failed reads', () => {
+    expect(result(passed({ checks: withCheck('fail') }))).toBe('FAIL');
+    expect(result(passed({ points: [{ ...base, result: 'fail' }] }))).toBe('FAIL');
+    expect(result(passed({ points: [{ ...base, result: 'impossible' }] }))).toBe('FAIL');
+    expect(result(passed({ points: [{ ...base, okSamples: 0 }] }))).toBe('FAIL');
+    expect(result(passed({ readsOk: false }))).toBe('FAIL');
+    expect(result(passed({ stoppedEarly: true }))).toBe('FAIL');
+    const block = { ...passed().blocks[0]!, read: 'timeout' };
+    expect(result(passed({ blocks: [block] }))).toBe('FAIL');
+  });
+});
+
+describe('what the report says', () => {
+  it('says "All reads worked" No when a read failed', () => {
+    expect(commissioningModel(report()).kpis[3]).toMatchObject({ value: 'Yes' });
+    expect(commissioningModel(report({ readsOk: false })).kpis[3]).toMatchObject({
+      label: 'All reads worked',
+      value: 'No',
+    });
+  });
+
+  it('notes why a run stopped early', () => {
+    const m = commissioningModel(report({ stoppedEarly: true, stopReason: 'timeout' }));
+    expect(m.notes).toContain('The run stopped early because the meter stopped answering: timeout');
+  });
+
+  it('prints the point detail, before the limit, and the low-load reason is readable in the PDF', async () => {
+    const reason =
+      'not verified (low load): current below 5% of the CT primary; CT polarity and phase order can only be proven under load';
+    const p = {
+      ...report().points[0]!,
+      key: 'p_a',
+      result: 'not_verified' as const,
+      limit: 'per-phase kW not negative on an importing feeder',
+      detail: reason,
+    };
+    const m = commissioningModel(report({ points: [p] }));
+    expect(m.table.rows[0]?.[6]).toBe(`${reason} | ${p.limit}`);
+    const text = pdfText(await renderPdf(m, { compress: false })).pages.join('');
+    expect(text).toContain('not verified (low load): current below 5%');
+  });
+
+  it('prints a serial number without thousands separators, in PDF and Excel', async () => {
+    const id = {
+      ...report().identity[0]!,
+      value: 1234567,
+      valueText: '1234567',
+    };
+    const m = commissioningModel(report({ identity: [id] }));
+    const text = await pdfOf(m);
+    expect(text).toContain('1234567');
+    expect(text).not.toContain('1,234,567');
+    const row = (await sheetOf(m)).find((r) => r[0] === 'Serial number');
+    expect(row?.[2]).toBe('1234567');
+  });
+
+  it('uses the same words as the collector for INFO, WARNING and IMPOSSIBLE VALUE', () => {
+    const base = report().points[0]!;
+    const m = commissioningModel(
+      report({
+        points: (['info', 'warn', 'impossible'] as const).map((result) => ({ ...base, result })),
+      }),
+    );
+    expect(m.table.rows.map((r) => r[5])).toEqual(['INFO', 'WARNING', 'IMPOSSIBLE VALUE']);
+  });
+
+  it('moves the PDF text down for the banner line, so nothing is printed over it', async () => {
+    /** The height on page 1 (from the bottom) of the line that starts with `start`. */
+    const yOf = async (m: ReturnType<typeof commissioningModel>, start: string) => {
+      const { raw, pages } = pdfText(await renderPdf(m, { compress: false }));
+      const i = pages[0]!.split('\n').findIndex((l) => l.startsWith(start));
+      const at = [...raw.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)][i];
+      return Number(at?.[1]);
+    };
+    const plain = commissioningModel(report());
+    const banner = commissioningModel(report({ missingRegisters: ['wiring mode'] }));
+    const below = await yOf(banner, 'Schneider Electric');
+    expect((await yOf(banner, 'INCOMPLETE: register')) - below).toBeGreaterThan(10);
+    expect((await yOf(plain, 'Schneider Electric')) - below).toBeGreaterThan(10);
   });
 });

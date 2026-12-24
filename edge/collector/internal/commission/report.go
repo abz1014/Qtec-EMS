@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
@@ -45,6 +46,10 @@ type Facts struct {
 	ClientRepRole string
 }
 
+// MaxSignoffLength is the longest sign-off name or role the PDF and Excel
+// renderer accepts, counted as it counts (UTF-16 code units).
+const MaxSignoffLength = 200
+
 // SignoffProblem says what is wrong with the sign-off names and roles, or "".
 // A name needs a role and a role needs a name (owner F6); a report with no
 // sign-off at all is allowed (the table is then filled in by hand).
@@ -55,6 +60,10 @@ func (f Facts) SignoffProblem() string {
 	} {
 		n, r := strings.TrimSpace(s.name), strings.TrimSpace(s.role)
 		switch {
+		case len(utf16.Encode([]rune(s.name))) > MaxSignoffLength:
+			return fmt.Sprintf("the text of -%s is longer than %d characters", s.who, MaxSignoffLength)
+		case len(utf16.Encode([]rune(s.role))) > MaxSignoffLength:
+			return fmt.Sprintf("the text of -%s-role is longer than %d characters", s.who, MaxSignoffLength)
 		case n != "" && r == "":
 			return fmt.Sprintf("the sign-off name for -%s needs a role: add -%s-role TEXT", s.who, s.who)
 		case n == "" && r != "":
@@ -504,6 +513,13 @@ func (r *Report) AllReadsOK() bool {
 }
 
 // resultText is the word printed for a status ("NOT CHECKED", not "NOT_CHECKED").
+// The PDF and Excel files use the same words.
 func resultText(s Status) string {
+	switch s {
+	case StatusWarn:
+		return "WARNING"
+	case StatusImpossible:
+		return "IMPOSSIBLE VALUE"
+	}
 	return strings.ToUpper(strings.ReplaceAll(string(s), "_", " "))
 }

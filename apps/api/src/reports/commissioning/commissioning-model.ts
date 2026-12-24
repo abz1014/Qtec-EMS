@@ -15,8 +15,56 @@ const RESULT_TEXT: Record<Result, string> = {
   not_verified: 'NOT VERIFIED',
   not_applicable: 'NOT APPLICABLE',
   warn: 'WARNING',
-  info: '-',
+  info: 'INFO',
 };
+
+type Overall = CommissioningReport['overall'];
+type ReportCheck = CommissioningReport['checks'][number];
+
+/** The required checks of the owner's list (answer 11), by the collector's names. */
+const REQUIRED_CHECKS = [
+  'Serial number',
+  'CT/PT ratio',
+  'Wiring mode',
+  'Voltage L-N against nominal',
+  'Voltage L-L against nominal',
+  'Voltage balance L-N',
+  'Voltage balance L-L',
+  'Frequency',
+  'Per-phase kW sign',
+  'Per-phase power factor',
+];
+
+/**
+ * A file that says PASS while its own content says otherwise (an older collector, or an edited file) is
+ * never printed as PASS: the F2 rule is applied to what the file holds. The result is only ever lowered.
+ */
+function checkedResult(r: CommissioningReport): { overall: Overall; checks: ReportCheck[] } {
+  if (r.overall !== 'pass') return { overall: r.overall, checks: r.checks };
+  const absent: ReportCheck[] = REQUIRED_CHECKS.filter(
+    (name) => !r.checks.some((c) => c.name === name && !c.optional),
+  ).map((name) => ({
+    name,
+    limit: '',
+    result: 'not_checked',
+    detail: 'this report file does not hold the check',
+    optional: false,
+  }));
+  const checks = [...r.checks, ...absent];
+  const failed =
+    !r.readsOk ||
+    r.stoppedEarly ||
+    r.blocks.some((b) => b.read !== 'ok') ||
+    [...r.points, ...r.identity].some(
+      (p) => p.result === 'fail' || p.result === 'impossible' || p.okSamples < p.samples,
+    ) ||
+    checks.some((c) => !c.optional && (c.result === 'fail' || c.result === 'impossible'));
+  if (failed) return { overall: 'fail', checks };
+  const open =
+    r.missingRegisters.length > 0 ||
+    checks.some((c) => !c.optional && (c.result === 'not_checked' || c.result === 'not_verified'));
+  return { overall: open ? 'incomplete' : 'pass', checks };
+}
 
 /** Reads the collector's commissioning JSON; throws a message the engineer can act on. */
 export function parseCommissioningReport(text: string): CommissioningReport {
@@ -51,20 +99,25 @@ const utc = (iso: string): string => {
  * the signatures and dates.
  */
 export function commissioningModel(r: CommissioningReport): ReportModel {
+  const { overall, checks } = checkedResult(r);
   const failed = r.points.filter((p) => p.result === 'fail' || p.result === 'impossible').length;
-  const required = r.checks.filter((c) => !c.optional);
+  const required = checks.filter((c) => !c.optional);
   const notRun = required.filter(
     (c) => c.result === 'not_checked' || c.result === 'not_verified',
   ).length;
   const notes: string[] = [];
+  if (overall !== r.overall)
+    notes.push(
+      `The file says PASS, but it holds a required check that was not checked, a failed point or a failed read, so the result here is ${overall.toUpperCase()}.`,
+    );
   for (const why of r.reasons) notes.push(`Failed: ${why}`);
   if (r.stoppedEarly)
     notes.push(`The run stopped early because the meter stopped answering: ${r.stopReason}`);
-  if (r.overall === 'incomplete')
+  if (overall === 'incomplete')
     notes.push(
       'Result INCOMPLETE: nothing failed, but at least one required check was not checked or not verified. It is not a pass.',
     );
-  for (const c of r.checks) {
+  for (const c of checks) {
     if (c.result === 'not_checked') notes.push(`Not checked: ${c.name}. ${c.detail}`);
     if (c.result === 'not_verified') notes.push(`Not verified: ${c.name}. ${c.detail}`);
     if (c.result === 'warn') notes.push(`Warning: ${c.name}. ${c.detail}`);
@@ -92,7 +145,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
           banner: `INCOMPLETE: register numbers not configured for: ${r.missingRegisters.join(', ')}`,
         }
       : {}),
-    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. Result: ${r.overall.toUpperCase()}.`,
+    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. Result: ${overall.toUpperCase()}.`,
     generatedAt: r.finishedAt,
     generatedBy: r.signoff.engineer || 'collector commission',
     meta: {
@@ -103,7 +156,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     },
     metaLabels: { site: 'Meter', sources: 'Connection', period: 'Run', rollup: 'Samples' },
     kpis: [
-      { label: 'Result', value: r.overall.toUpperCase(), unit: '' },
+      { label: 'Result', value: overall.toUpperCase(), unit: '' },
       { label: 'Points failed', value: String(failed), unit: `of ${r.points.length}` },
       {
         label: 'Checks not checked or not verified',
@@ -127,7 +180,8 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
       rows: r.points.map((p) =>
         withScreen(p, [
           RESULT_TEXT[p.result],
-          [p.limit, p.detail].filter(Boolean).join(' | ') || null,
+          // The reason first: a PDF cell is one line, and its end is cut.
+          [p.detail, p.limit].filter(Boolean).join(' | ') || null,
           `${p.okSamples}/${p.samples}`,
         ]),
       ),
@@ -136,7 +190,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
       {
         title: 'Pass/fail checks',
         headers: ['Check', 'Counts', 'Limit', 'Result', 'Detail'],
-        rows: r.checks.map((c) => [
+        rows: checks.map((c) => [
           c.name,
           c.optional ? 'optional' : 'required',
           c.limit,
@@ -151,7 +205,12 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     model.subTables.push({
       title: 'Meter identity: serial number, CT/PT ratios, wiring mode',
       headers: ['Item', 'Register', 'Value', 'Unit', 'Value on meter screen', 'Read'],
-      rows: r.identity.map((p) => withScreen(p, [p.read])),
+      rows: r.identity.map((p) => {
+        const row = withScreen(p, [p.read]);
+        // A serial number is a name, not a quantity: text, so it gets no thousands separators.
+        if (p.key === 'serial_number' && p.value !== null) row[2] = p.valueText || String(p.value);
+        return row;
+      }),
     });
   else
     notes.push(

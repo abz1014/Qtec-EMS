@@ -293,6 +293,7 @@ func all(mod ...func(*[]PointResult)) []PointResult {
 		pt("v_ab", "V", 400), pt("v_bc", "V", 400), pt("v_ca", "V", 400),
 		pt("freq", "Hz", 50), pt("p_a", "kW", 5), pt("p_b", "kW", 5), pt("p_c", "kW", 5),
 		pt("pf_a", "", 0.95), pt("pf_b", "", 0.95), pt("pf_c", "", 0.95),
+		pt("i_a", "A", 100), pt("i_b", "A", 100), pt("i_c", "A", 100),
 	}
 	for _, m := range mod {
 		m(&pts)
@@ -340,7 +341,8 @@ func TestTHDCurrentAbove100IsAWarning(t *testing.T) {
 
 func ctReport(thd, current float64, ct *float64) *Report {
 	r := full(fullFacts, all(func(p *[]PointResult) {
-		*p = append(*p, pt("thd_i_a", "%", thd), pt("i_a", "A", current))
+		(*p)[13] = pt("i_a", "A", current)
+		*p = append(*p, pt("thd_i_a", "%", thd))
 	}))
 	if ct != nil {
 		r.Identity = idents(*ct)
@@ -371,7 +373,9 @@ func TestZeroKWIsNotVerifiedAndIncomplete(t *testing.T) {
 	pts := all(func(p *[]PointResult) {
 		(*p)[7], (*p)[8], (*p)[9] = pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0)
 	})
-	v := Judge(full(fullFacts, pts))
+	r := full(fullFacts, pts)
+	r.Identity = idents(500, CTPrimaryKey)
+	v := Judge(r)
 	for _, name := range []string{"Per-phase kW sign", "Per-phase power factor"} {
 		c := check(v, name)
 		assert.Equal(t, StatusNotVerified, c.Result, name)
@@ -418,7 +422,7 @@ func full(f Facts, pts []PointResult) *Report {
 // loaded is a report with all three phase currents, on a 500 A CT (5% = 25 A).
 func loaded(ia, ib, ic float64, mod ...func(*[]PointResult)) *Report {
 	return full(fullFacts, all(append([]func(*[]PointResult){func(p *[]PointResult) {
-		*p = append(*p, pt("i_a", "A", ia), pt("i_b", "A", ib), pt("i_c", "A", ic))
+		(*p)[13], (*p)[14], (*p)[15] = pt("i_a", "A", ia), pt("i_b", "A", ib), pt("i_c", "A", ic)
 	}}, mod...)...))
 }
 
@@ -518,7 +522,7 @@ func TestMissingRegistersLineAndIdentityChecks(t *testing.T) {
 	}
 
 	r = &Report{Facts: fullFacts, Points: all(func(p *[]PointResult) { *p = (*p)[:10] }), Template: loadTemplate(t)}
-	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor"
+	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor, phase current"
 	assert.Equal(t, line, Judge(r).MissingLine())
 	md.Reset()
 	require.NoError(t, r.WriteMarkdown(&md))
@@ -530,4 +534,124 @@ func TestMissingRegistersLineAndIdentityChecks(t *testing.T) {
 	v = Judge(r)
 	assert.Equal(t, StatusIncomplete, v.Overall)
 	assert.Empty(t, v.Missing)
+}
+
+// Indexes into all().
+const iPA, iPB, iPC, iIA = 7, 8, 9, 13
+
+func without(i int) func(*[]PointResult) {
+	return func(p *[]PointResult) { (*p)[i].Tag.Key = "removed_" + (*p)[i].Tag.Key }
+}
+
+func noValue(i int) func(*[]PointResult) {
+	return func(p *[]PointResult) { (*p)[i].Samples[0].Decoded = &Decoded{Quality: "bad_value"} }
+}
+
+func set(i int, key, unit string, v float64) func(*[]PointResult) {
+	return func(p *[]PointResult) { (*p)[i] = pt(key, unit, v) }
+}
+
+func TestPhaseWithoutKWIsNotAPass(t *testing.T) {
+	const name = "Per-phase kW sign"
+	for _, mod := range []func(*[]PointResult){without(iPA), noValue(iPB), without(iPC)} {
+		v := Judge(full(fullFacts, all(mod)))
+		assert.Equal(t, StatusNotChecked, check(v, name).Result)
+		assert.Contains(t, check(v, name).Detail, "not read: p_")
+		assert.Equal(t, StatusIncomplete, v.Overall)
+		// Another phase that fails still fails the check.
+		v = Judge(full(fullFacts, all(mod, func(p *[]PointResult) {
+			for _, i := range []int{iPA, iPB, iPC} {
+				if k := (*p)[i].Tag.Key; !strings.HasPrefix(k, "removed_") && (*p)[i].Samples[0].Decoded.Float != nil {
+					(*p)[i] = pt((*p)[i].Tag.Key, "kW", -1)
+					return
+				}
+			}
+		})))
+		assert.Equal(t, StatusFail, check(v, name).Result)
+	}
+}
+
+func TestPhaseWithoutVoltageIsNotAPass(t *testing.T) {
+	for name, i := range map[string]int{"Voltage L-N against nominal": 0, "Voltage L-L against nominal": 3} {
+		assert.Equal(t, StatusNotChecked, check(Judge(full(fullFacts, all(noValue(i)))), name).Result, name)
+		assert.Equal(t, StatusNotChecked, check(Judge(full(fullFacts, all(without(i+2)))), name).Result, name)
+	}
+}
+
+func TestCTOrVTValueOfZeroOrLessIsNotUsable(t *testing.T) {
+	for _, key := range []string{"ct_primary", "ct_secondary", "vt_primary", "vt_secondary"} {
+		for _, val := range []float64{0, -1} {
+			r := full(fullFacts, all())
+			for i := range r.Identity {
+				if r.Identity[i].Tag.Key == key {
+					r.Identity[i] = pt(key, "", val)
+				}
+			}
+			v := Judge(r)
+			c := check(v, "CT/PT ratio")
+			assert.Equal(t, StatusNotChecked, c.Result, "%s = %v", key, val)
+			assert.Contains(t, c.Detail, key)
+			assert.NotEqual(t, StatusPass, v.Overall, "%s = %v", key, val)
+		}
+	}
+}
+
+func TestIdentityValueOfBadQualityIsNotUsable(t *testing.T) {
+	for key, name := range map[string]string{"serial_number": "Serial number", "ct_secondary": "CT/PT ratio", "wiring_mode": "Wiring mode"} {
+		r := full(fullFacts, all())
+		for i := range r.Identity {
+			if r.Identity[i].Tag.Key == key {
+				r.Identity[i].Samples[0].Decoded.Quality = "bad_value"
+			}
+		}
+		v := Judge(r)
+		assert.Equal(t, StatusNotChecked, check(v, name).Result, key)
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+	}
+}
+
+// With the CT primary known, a phase current that was not read proves nothing.
+func TestUnknownPhaseCurrentIsNotVerified(t *testing.T) {
+	for _, mod := range []func(*[]PointResult){without(iIA), noValue(iIA)} {
+		v := Judge(full(fullFacts, all(mod)))
+		for _, name := range []string{"Per-phase kW sign", "Per-phase power factor"} {
+			c := check(v, name)
+			assert.Equal(t, StatusNotVerified, c.Result, name)
+			assert.Contains(t, c.Detail, "current not known", name)
+		}
+		assert.Equal(t, StatusNotVerified, v.Points["p_a"].Status)
+		assert.Equal(t, StatusNotVerified, v.Points["pf_a"].Status)
+		assert.Equal(t, StatusIncomplete, v.Overall)
+		// What failed before still fails: a negative kW, a PF far from the others.
+		v = Judge(full(fullFacts, all(mod, set(iPA, "p_a", "kW", -1))))
+		assert.Equal(t, StatusFail, check(v, "Per-phase kW sign").Result)
+		v = Judge(full(fullFacts, all(mod, set(10, "pf_a", "", 0.5))))
+		assert.Equal(t, StatusFail, check(v, "Per-phase power factor").Result)
+		assert.Equal(t, StatusFail, v.Points["pf_a"].Status)
+	}
+	r := full(fullFacts, all(without(iIA)))
+	assert.Contains(t, Judge(r).Missing, "phase current")
+}
+
+// The no-load rule needs all three phases at zero kW, not just one.
+func TestOneIdlePhaseIsNotNoLoad(t *testing.T) {
+	for i, key := range map[int]string{iPA: "p_a", iPB: "p_b", iPC: "p_c"} {
+		r := full(fullFacts, all(set(i, key, "kW", 0)))
+		r.Identity = idents(500, CTPrimaryKey)
+		v := Judge(r)
+		assert.Equal(t, StatusPass, check(v, "Per-phase kW sign").Result, key)
+		assert.Equal(t, StatusPass, check(v, "Per-phase power factor").Result, key)
+	}
+}
+
+func TestTHDCurrentOfExactly100IsNotAWarning(t *testing.T) {
+	v := Judge(full(fullFacts, all(func(p *[]PointResult) { *p = append(*p, pt("thd_i_a", "%", 100)) })))
+	assert.Equal(t, StatusPass, v.Points["thd_i_a"].Status)
+	assert.Equal(t, StatusPass, check(v, "Current THD").Result)
+}
+
+func TestResultWords(t *testing.T) {
+	for s, want := range map[Status]string{StatusInfo: "INFO", StatusWarn: "WARNING", StatusImpossible: "IMPOSSIBLE VALUE", StatusNotChecked: "NOT CHECKED"} {
+		assert.Equal(t, want, resultText(s))
+	}
 }

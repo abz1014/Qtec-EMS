@@ -95,3 +95,22 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     ...over,
   };
 }
+
+/** Every required check of the collector, all passed: what a real PASS file holds. */
+export const passedChecks = (): CommissioningReport['checks'] =>
+  [
+    'Serial number',
+    'CT/PT ratio',
+    'Wiring mode',
+    'Voltage L-N against nominal',
+    'Voltage L-L against nominal',
+    'Voltage balance L-N',
+    'Voltage balance L-L',
+    'Frequency',
+    'Per-phase kW sign',
+    'Per-phase power factor',
+  ].map((name) => ({ name, limit: 'x', result: 'pass', detail: '', optional: false }));
+
+/** A file of a run where everything passed. */
+export const passed = (over: Partial<CommissioningReport> = {}): CommissioningReport =>
+  report({ overall: 'pass', reasons: [], checks: passedChecks(), points: [point()], ...over });
