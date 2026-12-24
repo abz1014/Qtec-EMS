@@ -1278,6 +1278,7 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
         $run = @{ WasRunning = $wasRunning; Quarantined = $false; FilesStarted = $filesStarted; FilesDone = $filesDone
             MigrationStarted = $migrationStarted; SchemaBefore = $before; Healthy = $healthy; Dumped = $true }
         $WhatIfPreference = $false; $failed = $false; $psql = 'psql'; $dbPw = 'x'; $DbUser = 'ems'; $PgHost = 'h'; $PgPort = 5432; $DbName = 'd'; $BackupDir = 'X:\bk'
+        $setByHand = @()
         try { throw 'boom' } catch { . $installCatch }
         return ($script:did -join ',')
     }
@@ -1320,7 +1321,7 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
     function failUpgrade($migrationStarted, $before, $after, $moved) {
         $script:did = @(); $script:results = @{}; $script:after = $after
         $script:svc = @{ QtechEmsApi = 'Stopped'; QtechEmsCollector = 'Stopped' }
-        $upgraded = $false; $forward = $false; $markerSet = $false; $setByHand = @(); $dumped = $true
+        $upgraded = $false; $forward = $false; $markerSet = $false; $manual = @(); $unrepaired = $false; $releaseVersion = 'n'; $marker = $null; $dumped = $true
         $WhatIfPreference = $false; $failed = $false; $schemaBefore = $before; $wasRunning = $both; $haveCollector = $true
         $healthUrl = 'http://x'; $Root = 'X:\r'; $prevDir = 'X:\r\previous\1'; $BackupDir = 'X:\bk'; $dsn = 'postgres://u@h/d'
         $pwFile = Join-Path $env:TEMP ("f14b-none-{0}" -f [guid]::NewGuid())
@@ -1557,9 +1558,22 @@ Describe 'review A1: retention never deletes good dumps (the real backup.ps1, fa
         $null = old $d '20990101-020000'; $null = old $d '20990102-020000'; $null = old $d '20990103-020000'
         (backup $d @('-Keep', '2')).Code | Should Be 0
         $left = dumps $d
-        $left.Count | Should Be 2
+        # the future-dated ones are neither counted nor removed
+        $left.Count | Should Be 4
         @($left | Where-Object { $_ -notmatch '-2099' }).Count | Should Be 1
-        ($left -contains 'ems_site-20990103-020000.dump') | Should Be $true
+    }
+    It 'dumps dated in the future do not push good ones out, locally or in the copy' {
+        $d = newDir 'ahead'; $c = newDir 'ahead-copy'
+        $good = @(); $bad = @()
+        foreach ($x in $d, $c) {
+            1..13 | ForEach-Object { $n = old $x ('203001{0:d2}-020000' -f $_) }
+            1..5 | ForEach-Object { $n = old $x ((Get-Date).AddDays(-$_).ToString('yyyyMMdd-HHmmss')) }
+        }
+        (backup $d @('-Keep', '14', '-CopyTo', $c)).Code | Should Be 0
+        foreach ($x in $d, $c) {
+            @(dumps $x | Where-Object { $_ -match '-2030' }).Count | Should Be 13
+            @(dumps $x | Where-Object { $_ -notmatch '-2030' }).Count | Should Be 6
+        }
     }
     It '-NoPrune (before an upgrade or install) removes nothing, locally and in the copy' {
         $d = newDir 'noprune'; $c = newDir 'noprune-copy'
@@ -1664,8 +1678,8 @@ Describe 'review A2/A6: the way back, on real folders' {
         $t = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw) -replace "`r", ''
         $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs') | Should BeGreaterThan 0
         $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs') | Should BeLessThan $t.IndexOf('Move-Folder (Join-Path $Root $d)')
-        $t.IndexOf('Set-ServicesStartByHandForReplace') | Should BeLessThan $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs')
-        $t.IndexOf('Set-Result ''Migrate''') | Should BeGreaterThan $t.IndexOf('if (-not $WhatIfPreference) { Clear-UpgradeMarker $Root }')
+        $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs') | Should BeLessThan $t.IndexOf('$null = Set-ServicesStartByHandForReplace   #')
+        $t.IndexOf('$auto = Restore-ServicesStartAutomatic   # answer 65') | Should BeLessThan $t.IndexOf('# only now, with the start type set')
         $t.IndexOf('Restore-PreviousFiles -Root $Root -PrevDir $marker.PrevDir') | Should BeLessThan $t.IndexOf('Initialize-InstallLayout')
     }
     It 'old previous folders are deleted for real, never the one of this run' {
@@ -2091,9 +2105,9 @@ function note($m) { Add-Content -LiteralPath $env:F14C_LOG -Value $m }
 function short($p) { "$p".Replace($env:F14C_ROOT, '') }
 function Test-Elevated { $true }
 function Get-Service { param($Name, $ErrorAction) if ($script:svc[$Name]) { [pscustomobject]@{ Name = $Name; Status = $script:svc[$Name].Status; StartType = $script:svc[$Name].StartType } } }
-function Start-Service { param($Name) note "start:$Name"; if (@($script:sc.startFails) -contains $Name) { throw 'the service did not start' }; $script:svc[$Name].Status = 'Running' }
+function Start-Service { param($Name) if ($script:sc.cut -eq 'start') { [Environment]::Exit(7) }; note "start:$Name"; if (@($script:sc.startFails) -contains $Name) { throw 'the service did not start' }; $script:svc[$Name].Status = 'Running' }
 function Stop-ServiceWait { param($Name, $Seconds) note "stop:$Name"; $script:svc[$Name].Status = 'Stopped' }
-function Set-ServiceStartMode { param($Name, $Mode) if ("$($script:sc.modeFails)" -eq "${Name}:$Mode") { throw 'access is denied' }; note "mode:${Name}:$Mode"; $script:svc[$Name].StartType = $Mode }
+function Set-ServiceStartMode { param($Name, $Mode) if ("$($script:sc.modeFails)" -eq "${Name}:$Mode") { throw 'access is denied' }; if ("$($script:sc.cut)" -eq "mode:${Name}:$Mode") { [Environment]::Exit(7) }; note "mode:${Name}:$Mode"; $script:svc[$Name].StartType = $Mode }
 function Set-Service { throw 'real call' }; function Stop-Service { throw 'real call' }; function New-Service { throw 'real call' }
 function Register-ScheduledTask { throw 'real call' }; function Get-ScheduledTask { param($TaskName, $ErrorAction) }
 function New-LocalUser { throw 'real call' }; function Get-LocalUser { param($Name, $ErrorAction) }
@@ -2105,7 +2119,7 @@ function Set-InstallAcl { }
 function Test-ReleaseFolder { }; function Get-ServiceImagePath { }; function Get-FolderWriteWarning { '' }
 function Get-PsqlPath { 'psql' }
 function Get-SchemaState { $x = "$(Get-Content -LiteralPath $env:F14C_DB -TotalCount 1)".Trim(); if ($x) { $x } }
-function Wait-HttpOk { [bool]$script:sc.healthy }
+function Wait-HttpOk { if ($script:sc.cut -eq 'health') { [Environment]::Exit(7) }; [bool]$script:sc.healthy }
 function Read-SecretValue { 'admin-pw' }
 function Get-CimInstance { param($ClassName) @{ PartOfDomain = $false; Domain = 'WORKGROUP' } }
 function Get-BackupFolderProblem { }; function Protect-BackupFolder { param($Path, $ReaderSid) note "lock:$(short $Path)" }
@@ -2138,6 +2152,8 @@ function New-Site([string]$name, [string]$newVersion = 'new') {
     Set-Content -LiteralPath "$root\config\api.env" -Value 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_site'
     Set-Content -LiteralPath "$root\secrets\db-password.txt" -Value 'pw'
     Set-Content -LiteralPath "$root\secrets\db-backup-password.txt" -Value 'pw2'
+    $null = New-Item -ItemType Directory -Force -Path "$rel\db\migrations"
+    Set-Content -LiteralPath "$rel\db\migrations\0030_x.up.sql" -Value '-- x'
     Set-Content -LiteralPath "$rel\db\scripts\backup.ps1" -Value 'param($Dsn, $Dir, $CopyTo, [switch]$NoPrune, $PasswordFile) Add-Content -LiteralPath $env:F14C_LOG -Value "backup:noprune=$NoPrune"; exit 0'
     Set-Content -LiteralPath "$rel\db\scripts\install-nightly-backup.ps1" -Value 'Add-Content -LiteralPath $env:F14C_LOG -Value "task-made"'
     # the fake migration: writes the new database state, then fails or "loses power" when asked to
@@ -2189,7 +2205,7 @@ Describe 'review A: the real upgrade.ps1 (every service, database and Windows ca
         $r = Invoke-Harness $s 'upgrade.ps1'
         @($r.Log | Where-Object { $_ -match '^owner:\\previous\\[0-9-]+\\templates$' }).Count | Should Be 1
         @($r.Log | Where-Object { $_ -match '^owner:\\previous\\[0-9-]+\\VERSION\.json$' }).Count | Should Be 1
-        @($r.Log | Where-Object { $_ -match '^owner:\\previous\\upgrade-in-progress\.json$' }).Count | Should Be 2
+        @($r.Log | Where-Object { $_ -match '^owner:\\previous\\upgrade-in-progress\.json\.tmp$' }).Count | Should Be 3
     }
     It 'a dirty or unreadable database stops the upgrade before any service is stopped' {
         foreach ($state in '23/true', '') {
@@ -2341,6 +2357,132 @@ Describe 'review A: the real install.ps1 (every service, database and Windows ca
         $r = installRun $s
         $r.Code | Should Be 0
         marker $s | Should Be $false
+    }
+    Remove-Item -LiteralPath $script:h -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'review A2: the gaps a power cut could fall into (the real upgrade.ps1 and install.ps1)' {
+    $script:harness = New-Harness
+    function mark($s) { Get-UpgradeMarker $s.Root }
+    It 'writes the marker before it sets the first service to start by hand, and warns first' {
+        $s = New-Site 'mfirst'
+        $r = Invoke-Harness $s 'upgrade.ps1' @{ cut = 'mode:F14cFakeApi:Manual' }
+        $r.Code | Should Be 7
+        marker $s | Should Be $true
+        ((mark $s).Manual -join ',') | Should Be 'F14cFakeApi,F14cFakeCollector'
+        $r.Out | Should Match 'If the power fails now, EMS will not start by itself: run upgrade.ps1 again'
+    }
+    It 'a cut during start and check leaves the marker; the next run of the same release ends automatic' {
+        foreach ($where in 'start', 'health', 'mode:F14cFakeApi:Automatic') {
+            $s = New-Site ("late{0}" -f $where.Length)
+            (Invoke-Harness $s 'upgrade.ps1' @{ cut = $where; migrateTo = '24/false' }).Code | Should Be 7
+            marker $s | Should Be $true
+            (mark $s).Phase | Should Be 'start'
+            $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+            $r.Code | Should Be 0
+            marker $s | Should Be $false
+            ($r.Log -join ',') | Should Match 'mode:F14cFakeApi:Automatic,mode:F14cFakeCollector:Automatic'
+        }
+    }
+    It 'automatic start that could not be set is remembered and done by the next run of any release' {
+        $s = New-Site 'donephase'
+        (Invoke-Harness $s 'upgrade.ps1' @{ modeFails = 'F14cFakeApi:Automatic' }).Code | Should Be 0
+        (mark $s).Phase | Should Be 'done'
+        Set-Content -LiteralPath "$($s.Rel)\VERSION.json" -Value '{"version":"newer","built":"x"}'
+        $r = Invoke-Harness $s 'upgrade.ps1' @{ startType = 'Manual' }
+        $r.Code | Should Be 0
+        $r.Out | Should Match 'only the automatic start was left'
+        marker $s | Should Be $false
+    }
+    It 'every run that ends with a service on manual names it' {
+        $s = New-Site 'named'; setDb $s '23/true'
+        $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+        $r.Out | Should Match 'STILL ON MANUAL START: F14cFakeApi, F14cFakeCollector'
+        $r = Invoke-Harness (New-Site 'named2' 'old') 'install.ps1' $stoppedByHand @('-DbName', 'ems_site', '-SkipServices', '-NodePath', "$($script:h)\named2\node.cmd")
+        $r.Out | Should Match 'STILL ON MANUAL START'
+    }
+    It 'refuses a release that knows fewer migrations than the database has, before the stop' {
+        $s = New-Site 'older'; setDb $s '31/false'
+        $r = Invoke-Harness $s 'upgrade.ps1'
+        $r.Code | Should Be 1
+        $r.Out | Should Match 'older program on a newer database'
+        ($r.Log -join ',') | Should Not Match 'stop:|backup:|mode:'
+        $s = New-Site 'olderi' 'old'; setDb $s '31/false'
+        $r = Invoke-Harness $s 'install.ps1' @{} @('-DbName', 'ems_site', '-SkipServices', '-NodePath', "$($s.Base)\node.cmd")
+        $r.Code | Should Be 1
+        $r.Out | Should Match 'older program on a newer database'
+        ($r.Log -join ',') | Should Not Match 'stop:|lock:|backup:'
+    }
+    It 'after a power cut only the same release goes on' {
+        $s = New-Site 'samever'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
+        Set-Content -LiteralPath "$($s.Rel)\VERSION.json" -Value '{"version":"other","built":"x"}'
+        $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+        $r.Code | Should Be 1
+        $r.Out | Should Match 'run upgrade.ps1 of release new'
+        ($r.Log -join ',') | Should Not Match 'stop:|backup:'
+        $r = Invoke-Harness $s 'install.ps1' $stoppedByHand @('-DbName', 'ems_site', '-SkipServices', '-NodePath', "$($s.Base)\node.cmd")
+        $r.Code | Should Be 1
+    }
+    It 'after a run that stopped on purpose a newer release may take over' {
+        $s = New-Site 'fixrel'
+        (Invoke-Harness $s 'upgrade.ps1' @{ healthy = $false; migrateTo = '24/false' }).Code | Should Be 1
+        (mark $s).Phase | Should Be 'failed'
+        Set-Content -LiteralPath "$($s.Rel)\VERSION.json" -Value '{"version":"fix","built":"x"}'
+        $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+        $r.Code | Should Be 0
+        marker $s | Should Be $false
+    }
+    It '-SkipDatabase is refused while an upgrade is unfinished' {
+        $s = New-Site 'skipdb'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
+        $r = Invoke-Harness $s 'install.ps1' $stoppedByHand @('-DbName', 'ems_site', '-SkipServices', '-SkipDatabase', '-NodePath', "$($s.Base)\node.cmd")
+        $r.Code | Should Be 1
+        $r.Out | Should Match '-SkipDatabase is not possible'
+        txt $s 'VERSION.json' | Should Match 'new'
+        marker $s | Should Be $true
+    }
+    It 'finishing forward replaces a damaged file that looks the same' {
+        $s = New-Site 'damaged'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
+        $f = Join-Path $s.Root 'api\f.txt'; $src = Join-Path $s.Rel 'api\f.txt'
+        $time = (Get-Item -LiteralPath $src).LastWriteTime
+        $len = (Get-Item -LiteralPath $src).Length
+        [IO.File]::WriteAllBytes($f, (New-Object byte[] $len)); [IO.File]::SetLastWriteTime($f, $time)
+        (Invoke-Harness $s 'upgrade.ps1' $stoppedByHand).Code | Should Be 0
+        txt $s 'api\f.txt' | Should Be 'new'
+    }
+    It 'a run that fails before it can repair starts nothing and says so, with no empty path' {
+        $s = New-Site 'norepair'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
+        setDb $s ''
+        $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+        $r.Out | Should Match 'NOT repaired: nothing was started'
+        $r.Out | Should Match 'STILL ON MANUAL START'
+        $r.Out | Should Not Match 'kept in *STILL'
+        ($r.Log -join ',') | Should Not Match 'start:'
+    }
+    It 'the marker is written by rename, and an empty one is refused with the warning' {
+        $s = New-Site 'atomic'
+        $prev = Join-Path $s.Root 'previous\20260101-000000'; $null = New-Item -ItemType Directory -Force -Path $prev
+        Set-UpgradeMarker $s.Root $prev @('bin') -Release 'a'
+        Set-UpgradeMarker $s.Root $prev @('bin') -Release 'b'
+        (Get-UpgradeMarker $s.Root).Release | Should Be 'b'
+        Set-Content -LiteralPath (Join-Path $s.Root 'previous\upgrade-in-progress.json.tmp') -Value '{"prev'
+        (Get-UpgradeMarker $s.Root).Release | Should Be 'b'
+        Test-Path -LiteralPath (Join-Path $s.Root 'previous\upgrade-in-progress.json.tmp') | Should Be $false
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'lib.ps1') -Raw) | Should Match '\$s\.Flush\(\$true\)'
+        [IO.File]::WriteAllText((Join-Path $s.Root 'previous\upgrade-in-progress.json'), '')
+        { Get-UpgradeMarker $s.Root } | Should Throw 'ONLY IF THE DATABASE WAS NOT CHANGED'
+    }
+    It 'a repair with install.ps1 sets start by hand while files are replaced and back afterwards' {
+        $s = New-Site 'repair' 'old'
+        $r = Invoke-Harness $s 'install.ps1' @{} @('-DbName', 'ems_site', '-SkipServices', '-NodePath', "$($s.Base)\node.cmd")
+        $r.Code | Should Be 0
+        ($r.Log -join ',') | Should Match 'mode:F14cFakeApi:Manual.*mode:F14cFakeApi:Automatic'
+        $r.Out | Should Match 'If the power fails now'
+        $r = Invoke-Harness (New-Site 'repairfail' 'old') 'install.ps1' @{ migrateFails = $true } @('-DbName', 'ems_site', '-SkipServices', '-NodePath', "$($script:h)\repairfail\node.cmd")
+        ($r.Log -join ',') | Should Match 'mode:F14cFakeApi:Automatic'
     }
     Remove-Item -LiteralPath $script:h -Recurse -Force -ErrorAction SilentlyContinue
 }

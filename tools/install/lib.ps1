@@ -390,10 +390,13 @@ function Test-ReleaseFolder([string]$Dir) {
 
 # robocopy wrapper: exit codes 0-7 are success. -Mirror deletes files not in the source.
 function Copy-Tree {
-    param([string]$From, [string]$To, [switch]$Mirror)
+    param([string]$From, [string]$To, [switch]$Mirror, [switch]$Force)
     $null = New-Item -ItemType Directory -Force -Path $To
     $a = @($From, $To, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2')
     if ($Mirror) { $a = @($From, $To, '/MIR', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:2', '/W:2') }
+    # also files that look the same (size and time): one damaged by a power cut must be replaced
+    # (/IM: same size and time but changed since; without it robocopy leaves such a file)
+    if ($Force) { $a += '/IS', '/IT', '/IM' }
     $r = Invoke-Native 'robocopy.exe' $a
     if ($r.Code -ge 8) { throw "robocopy $From -> $To failed (exit $($r.Code)): $($r.Out)" }
 }
@@ -573,18 +576,18 @@ function Install-CollectorService {
 
 # Copies the program files of a release into the install root (services must be stopped).
 function Install-ReleaseFiles {
-    param([string]$Release, [string]$Root)
+    param([string]$Release, [string]$Root, [switch]$Force)
     foreach ($e in 'collector.exe', 'apihost.exe') {
         $src = Join-Path $Release "bin\$e"; $dst = Join-Path $Root "bin\$e"
         if (-not (Test-SameFile $src $dst)) {
             Invoke-Act "copy bin\$e" { Copy-Item -LiteralPath $src -Destination $dst -Force }
         }
     }
-    Invoke-Act 'copy api (mirror: old files not in the release are removed)' { Copy-Tree (Join-Path $Release 'api') (Join-Path $Root 'api') -Mirror }
-    Invoke-Act 'copy web (mirror)' { Copy-Tree (Join-Path $Release 'web') (Join-Path $Root 'web') -Mirror }
-    if (Get-BundledNode $Release) { Invoke-Act 'copy the bundled Node.js (node\node.exe)' { Copy-Tree (Join-Path $Release 'node') (Join-Path $Root 'node') -Mirror } }
-    Invoke-Act 'copy database scripts and migrations (mirror)' { Copy-Tree (Join-Path $Release 'db') (Join-Path $Root 'db') -Mirror }
-    Invoke-Act 'copy meter templates (templates you added yourself are kept)' { Copy-Tree (Join-Path $Release 'templates') (Join-Path $Root 'templates') }
+    Invoke-Act 'copy api (mirror: old files not in the release are removed)' { Copy-Tree (Join-Path $Release 'api') (Join-Path $Root 'api') -Mirror -Force:$Force }
+    Invoke-Act 'copy web (mirror)' { Copy-Tree (Join-Path $Release 'web') (Join-Path $Root 'web') -Mirror -Force:$Force }
+    if (Get-BundledNode $Release) { Invoke-Act 'copy the bundled Node.js (node\node.exe)' { Copy-Tree (Join-Path $Release 'node') (Join-Path $Root 'node') -Mirror -Force:$Force } }
+    Invoke-Act 'copy database scripts and migrations (mirror)' { Copy-Tree (Join-Path $Release 'db') (Join-Path $Root 'db') -Mirror -Force:$Force }
+    Invoke-Act 'copy meter templates (templates you added yourself are kept)' { Copy-Tree (Join-Path $Release 'templates') (Join-Path $Root 'templates') -Force:$Force }
     Invoke-Act 'copy VERSION.json' { Copy-Item -LiteralPath (Join-Path $Release 'VERSION.json') -Destination (Join-Path $Root 'VERSION.json') -Force }
     $cli = Join-Path $Release 'install\ems-cli.ps1'
     if (Test-Path $cli) { Invoke-Act 'copy bin\ems-cli.ps1' { Copy-Item -LiteralPath $cli -Destination (Join-Path $Root 'bin\ems-cli.ps1') -Force } }
@@ -979,34 +982,71 @@ function Get-DatabaseStateProblem([string]$State) {
     return $null
 }
 
+# Also checked before anything is stopped: a release must know every migration the database already has. Read-only.
+function Get-NewerDatabaseProblem([string]$State, [string]$MigrationsDir) {
+    $max = 0
+    foreach ($f in @(Get-ChildItem -LiteralPath $MigrationsDir -Filter '*.up.sql' -ErrorAction SilentlyContinue)) {
+        $v = [int]($f.Name -replace '_.*$', ''); if ($v -gt $max) { $max = $v }
+    }
+    if ($max -eq 0) { return "this release has no database migrations in $MigrationsDir, so it cannot be compared with the database. Nothing was stopped or changed." }
+    $cur = [int](($State -split '/')[0])
+    if ($cur -gt $max) { return "the database is at migration $cur, but this release only knows up to ${max}: that would be an older program on a newer database. Use the release that matches the database, or a newer one. Nothing was stopped or changed." }
+    return $null
+}
+
+# Services that will not start with the PC, for the end of every summary ('' when none).
+function Get-ManualStartNote {
+    $m = @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ((Get-ServiceStartMode $n) -eq 'Manual') { $n } })
+    if (-not $m.Count) { return '' }
+    return "STILL ON MANUAL START: $($m -join ', '). They do NOT start after a restart of the PC. Deal with what is reported above and run upgrade.ps1 (or install.ps1) again, or set them yourself: Set-Service <name> -StartupType Automatic."
+}
+
 # ------------------------------------------------- interrupted upgrade, way back
 # While program files are being replaced, previous\upgrade-in-progress.json names the folder that holds the old
 # ones. A power cut leaves it there; the next upgrade puts the old files back before it does anything else.
 $script:UpgradeMarkerName = 'previous\upgrade-in-progress.json'
 $script:ProgramDirs = @('bin', 'api', 'web', 'db', 'node')
 
-# $Schema is given from the moment the migrations start: the new program files are complete by then, and whether the
-# old ones may go back depends on whether the database is still at that version.
-function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs, [string]$Schema = '') {
-    $o = [ordered]@{ previous = (Split-Path -Leaf $PrevDir); dirs = @($Dirs) }
+# previous\upgrade-in-progress.json says how far a run got:
+#   files   : program files are being replaced
+#   migrate : the new files are complete, the database is being changed ($Schema: its version before)
+#   start   : the database is done, only start and check are left
+#   done    : the upgrade is good; only setting the services back to automatic start is left
+#   back    : the old files are being put back
+#   failed  : the run stopped on purpose with the new files in place (it said so on screen)
+# $Manual: the services that started automatically before the run and were set to start by hand. $Release: the version
+# being installed. It is written to a temporary file, flushed and renamed, so a power cut leaves the old or the new one.
+function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs, [string]$Schema = '', [string]$Phase = '', [string[]]$Manual = @(), [string]$Release = '') {
+    if (-not $Phase) { $Phase = if ($Schema) { 'migrate' } else { 'files' } }
+    $o = [ordered]@{ previous = (Split-Path -Leaf $PrevDir); dirs = @($Dirs); phase = $Phase; manual = @($Manual); release = $Release }
     if ($Schema) { $o.schema = $Schema }
     $f = Join-Path $Root $script:UpgradeMarkerName
-    Write-Utf8NoBom $f (($o | ConvertTo-Json) + "`n")
-    Set-AdminOwner $f   # previous\ is checked on the next run: a file owned by the user would count as tampering
+    $tmp = "$f.tmp"
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($o | ConvertTo-Json) + "`n")
+    $s = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $s.Write($bytes, 0, $bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
+    Set-AdminOwner $tmp   # previous\ is checked on the next run: a file owned by the user would count as tampering
+    if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
 }
 
 # $null when there is none. Throws when it cannot be trusted to say which folders to move.
 function Get-UpgradeMarker([string]$Root) {
     $f = Join-Path $Root $script:UpgradeMarkerName
+    # left by a cut while the marker was written: the marker itself is the old or the new one
+    if (Test-Path -LiteralPath "$f.tmp") { Remove-Item -LiteralPath "$f.tmp" -Force -ErrorAction SilentlyContinue }
     if (-not (Test-Path -LiteralPath $f)) { return $null }
     $o = try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { $null }
-    $name = if ($o) { "$($o.previous)" } else { '' }
-    $dirs = if ($o) { @($o.dirs | ForEach-Object { "$_" }) } else { @() }
-    $schema = if ($o -and $o.PSObject.Properties['schema']) { "$($o.schema)" } else { '' }
-    if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0 -or ($schema -and $schema -notmatch '^[0-9]+/(t|f|true|false)$')) {
-        throw "$f is damaged. Put the folders of the newest previous\<time> back by hand (docs\ops\install.md, 'Interrupted upgrade'), then delete the file."
+    function field($n) { if ($o -and $o.PSObject.Properties[$n]) { $o.$n } }
+    $name = "$(field 'previous')"
+    $dirs = @(field 'dirs' | Where-Object { $_ } | ForEach-Object { "$_" })
+    $schema = "$(field 'schema')"
+    $phase = "$(field 'phase')"; if (-not $phase) { $phase = if ($schema) { 'migrate' } else { 'files' } }
+    if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0 -or ($schema -and $schema -notmatch '^[0-9]+/(t|f|true|false)$') -or
+        @('files', 'migrate', 'start', 'done', 'back', 'failed') -notcontains $phase) {
+        throw "$f is empty or damaged. ONLY IF THE DATABASE WAS NOT CHANGED by that upgrade (otherwise ask the developer): put the folders of the newest previous\<time> back by hand (docs\ops\install.md, 'Interrupted upgrade'), then delete the file."
     }
-    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs; Schema = $schema; Migrating = [bool]$schema }
+    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs; Schema = $schema; Migrating = [bool]$schema; Phase = $phase
+        Manual = @(field 'manual' | Where-Object { $_ } | ForEach-Object { "$_" }); Release = "$(field 'release')" }
 }
 
 function Clear-UpgradeMarker([string]$Root) {
@@ -1035,7 +1075,7 @@ function Restore-PreviousFiles {
     }
     # shipped templates were copied over: copy the old ones back (templates added since then stay)
     $oldTemplates = Join-Path $PrevDir 'templates'
-    if (Test-Path -LiteralPath $oldTemplates) { Copy-Tree $oldTemplates (Join-Path $Root 'templates'); Set-AdminOwnerTree (Join-Path $Root 'templates') }
+    if (Test-Path -LiteralPath $oldTemplates) { Copy-Tree $oldTemplates (Join-Path $Root 'templates') -Force; Set-AdminOwnerTree (Join-Path $Root 'templates') }
     # the version record goes back with the files, or it would name the release that is not installed
     $vf = Join-Path $PrevDir 'VERSION.json'
     if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force -ErrorAction Stop; Set-AdminOwner (Join-Path $Root 'VERSION.json') }

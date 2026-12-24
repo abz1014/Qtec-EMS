@@ -16,7 +16,7 @@
   already in -Dir. When a dump is still being written, or the newest one is older than 24 hours (the PC was off at
   night), it first waits up to -WaitMinutes (default 60) for the new dump. It also exits 3 when the dump it copies
   is older than 36 hours: the nightly dump has failed.
-  A dump dated more than 2 hours ahead of the clock is never taken as the newest.
+  A dump dated more than 2 hours ahead of the clock is never taken as the newest, counted by -Keep, or removed.
 .EXAMPLE
   .\backup.ps1 -Dsn postgres://postgres@127.0.0.1:5432/ems_dev -Dir D:\Backups\ems -Keep 14 `
       -PasswordFile $env:USERPROFILE\.qtech-ems\pgpass.txt
@@ -61,10 +61,12 @@ function Get-CompleteDumps([string]$folder) {
 # would be copied every night and would hide that the dump task fails. 2 hours cover a daylight-saving change.
 function Test-DumpInFuture([string]$name) { ((Get-DumpTime $name) - (Get-Date)).TotalHours -gt 2 }
 # Keeps $Keep complete dumps: the one of this run ($current) and the newest others. The one of this run is never
-# removed, even when its name sorts as the oldest (PC clock set back). A dump without a checksum is neither counted
-# nor removed.
+# removed, even when its name sorts as the oldest (PC clock set back). A dump without a checksum, or dated in the
+# future, is neither counted nor removed: it must not push a good one out.
 function Remove-OldDumps([string]$folder, [string]$current) {
-    Get-CompleteDumps $folder | Where-Object { $_.Name -ne $current } | Select-Object -Skip ($Keep - 1) | ForEach-Object {
+    $ahead = @(Get-CompleteDumps $folder | Where-Object { $_.Name -ne $current -and (Test-DumpInFuture $_.Name) })
+    if ($ahead.Count) { Write-Warning "[backup] $($ahead.Count) dump(s) in $folder are dated in the future: not counted and not removed. Check the PC clock, then check or remove them by hand." }
+    Get-CompleteDumps $folder | Where-Object { $_.Name -ne $current -and -not (Test-DumpInFuture $_.Name) } | Select-Object -Skip ($Keep - 1) | ForEach-Object {
         Write-Host "[backup] prune $($_.Name) in $folder"
         Remove-Item -Force -ErrorAction SilentlyContinue -LiteralPath $_.FullName, "$($_.FullName).sha256"
     }

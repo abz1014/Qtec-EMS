@@ -21,10 +21,11 @@
   with migrations, restore the backup taken in step 3 (docs\backup-restore.md).
   The config, secrets, data and logs are never touched, and no backup login or task is created or changed
   (answer H4: existing sites keep their settings). Older folders in previous\ beyond -KeepPrevious are deleted.
-  While the program files are replaced and the database is migrated, both services are set to start by hand, and
-  previous\upgrade-in-progress.json names the old files. If an upgrade was cut off in that time (power cut), this
-  script first puts the old files back; when the database had already been changed, it keeps the new ones and
-  finishes the upgrade.
+  From the replacing of the program files until the new release is healthy, both services are set to start by hand,
+  and previous\upgrade-in-progress.json names the old files and how far the run got. If an upgrade was cut off in that
+  time (power cut), run it again with the SAME release: it first puts the old files back; when the database had already
+  been changed, it keeps the new ones and finishes the upgrade. A release that knows fewer migrations than the
+  database has is refused before anything is stopped.
   -WhatIf shows every step and changes nothing. It reads config\api.env, which only Administrators can read: without
   elevation the preview warns and uses placeholder settings. It never reads the database password.
 .PARAMETER ReleaseDir
@@ -57,8 +58,11 @@ $migrationStarted = $false
 $schemaBefore = ''
 $upgraded = $false
 $dumped = $false        # this run made a database dump
-$setByHand = @()        # services this run set to start by hand while it replaced the files
+$manual = @()           # services to set back to automatic start (set to start by hand by this or the cut-off run)
 $markerSet = $false
+$unrepaired = $false    # an interrupted upgrade is found and not yet dealt with: nothing may be started
+$releaseVersion = ''
+$marker = $null
 $forward = $false       # an interrupted upgrade whose database is already changed: finish it, never put the old files back
 $healthUrl = 'http://127.0.0.1:3000/api/v1/health'
 $apiPort = '3000'
@@ -76,20 +80,36 @@ try {
     Write-Host "Q-Tech EMS upgrade  (WhatIf=$WhatIfPreference)   Release: $ReleaseDir   Install root: $Root"
     # VERSION.json is readable by everyone: when it is missing there is no install here (nothing is created or checked)
     if ((Get-PathState (Join-Path $Root 'VERSION.json')) -ne 'present') { throw "not an installed EMS (no VERSION.json in $Root): run install.ps1 first" }
+    $new = Get-ReleaseInfo $ReleaseDir
+    $releaseVersion = "$($new.version)"
     # an upgrade that was cut off while it replaced the files: put the previous ones back before anything else
     $marker = Get-UpgradeMarker $Root
     $servicesUp = @(foreach ($n in @($script:CollectorService, $script:ApiService)) { if ((Get-ServiceStatusText $n) -notin '', 'Stopped') { $n } })
     $wasRunning = $servicesUp
     if ($marker) {
         Write-Head 'Interrupted upgrade'
-        if ($WhatIfPreference) { Write-Host "  [WHATIF] would: put the previous program files back from $($marker.PrevDir)" -ForegroundColor Yellow }
+        if ($WhatIfPreference) { Write-Host "  [WHATIF] would: deal with the unfinished upgrade (step '$($marker.Phase)', old files in $($marker.PrevDir))" -ForegroundColor Yellow }
+        elseif ($marker.Phase -eq 'done') {
+            # the upgrade itself was good: only the automatic start was not set
+            Assert-InstallRootSafe $Root
+            $auto = Restore-ServicesStartAutomatic -Names $marker.Manual
+            if ($auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
+            Set-Result 'Interrupted' "the last upgrade had finished; only the automatic start was left. $auto"
+            $manual = @($marker.Manual)
+        }
         else {
+            $unrepaired = $true
+            # cut off (power cut): only the same release may go on, so that files and database stay the pair they were
+            if (@('files', 'migrate', 'start') -contains $marker.Phase -and $marker.Release -and $marker.Release -ne $releaseVersion) {
+                throw "an upgrade to release $($marker.Release) was interrupted: run upgrade.ps1 of release $($marker.Release) (this one is $releaseVersion). Nothing was changed. If that release itself is faulty, ask the developer."
+            }
             Assert-InstallRootSafe $Root
             foreach ($d in (Join-Path $Root 'previous'), $marker.PrevDir) {
                 $bad = @(Get-FolderTrustProblems $d)
                 if ($bad.Count) { throw "$d is not as the installer left it ($($bad -join '; ')). $(Get-RestoreSteps $Root $marker.PrevDir)" }
             }
             $now = ''
+            $manual = @($marker.Manual)
             if ($marker.Migrating) {
                 # cut off while the database was being changed: the old files fit only an unchanged database
                 $cur = Read-EnvFile (Join-Path $Root 'config\api.env')
@@ -99,18 +119,22 @@ try {
             }
             Stop-EmsServices
             if ($forward) {
+                $unrepaired = $false
                 $wasRunning = @()
                 $schemaBefore = $marker.Schema
                 Set-Result 'Interrupted' "the database was already changed (schema before $($marker.Schema), now $now): the old files in $($marker.PrevDir) do not fit it and are NOT put back; this run finishes the upgrade"
             } else {
                 try { Restore-PreviousFiles -Root $Root -PrevDir $marker.PrevDir -Dirs $marker.Dirs }
                 catch { throw "could not put the previous files back: $($_.Exception.Message) $(Get-RestoreSteps $Root $marker.PrevDir)" }
-                Clear-UpgradeMarker $Root
+                $unrepaired = $false
                 # the previous version is whole again: from here on both services count as to be started
                 $wasRunning = @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if (Get-ServiceStatusText $n) { $n } })
                 Set-Result 'Interrupted' "the previous program files were put back from $($marker.PrevDir)"
-                $auto = Restore-ServicesStartAutomatic
+                # start type first, then the marker: a cut between the two repeats this step
+                $auto = Restore-ServicesStartAutomatic -Names $manual
                 if ($auto) { Set-Result 'Start type' $auto }
+                if ($auto -match 'COULD NOT') { Set-UpgradeMarker $Root $marker.PrevDir $marker.Dirs -Phase done -Manual $manual -Release $marker.Release }
+                else { Clear-UpgradeMarker $Root }
             }
         }
     }
@@ -126,7 +150,6 @@ try {
     }
 
     Write-Head 'Checks'
-    $new = Get-ReleaseInfo $ReleaseDir
     $bad = @(Test-ReleaseFolder $ReleaseDir)
     if ($bad.Count -gt 0) { throw ("release folder is incomplete or changed:`n    " + ($bad -join "`n    ")) }
     $envFile = Join-Path $Root 'config\api.env'
@@ -154,7 +177,9 @@ try {
     if (-not $WhatIfPreference) {
         $psql = Get-PsqlPath
         $dbPw = (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim()
-        $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw)
+        $state0 = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
+        $p = Get-DatabaseStateProblem $state0
+        if (-not $p) { $p = Get-NewerDatabaseProblem $state0 (Join-Path $ReleaseDir 'db\migrations') }
         if ($p) { throw $p }
     }
     Set-Result 'Checks' 'ok'
@@ -183,6 +208,7 @@ try {
 
     # ----------------------------------------------------------------- replace
     Write-Head 'Replace'
+    if (-not $WhatIfPreference) { Write-Warn 'If the power fails now, EMS will not start by itself: run upgrade.ps1 again.' }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $prevDir = Join-Path $Root "previous\$stamp"
     # a release with a bundled Node.js (answer 156) replaces node\ too (the old copy goes to previous\ with the rest)
@@ -197,11 +223,11 @@ try {
         # copies can be owned by the user: the next run would refuse previous\ as tampered with
         Set-AdminOwner (Join-Path $prevDir 'VERSION.json')
         Set-AdminOwnerTree (Join-Path $prevDir 'templates')
-        # half-copied files must not start with the PC (answer 65)
-        $script:setByHand = @(Set-ServicesStartByHandForReplace)
-        # from here until the migrations are done, a power cut is repaired from $prevDir
-        Set-UpgradeMarker $Root $prevDir $replaceDirs
+        # the marker first, then start by hand: a cut at any point leaves a record of what to set back
+        $script:manual = @($manual) + @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ((Get-ServiceStartMode $n) -eq 'Automatic') { $n } }) | Select-Object -Unique
+        Set-UpgradeMarker $Root $prevDir $replaceDirs -Phase files -Manual $manual -Release $releaseVersion
         $script:markerSet = $true
+        $null = Set-ServicesStartByHandForReplace   # half-copied files must not start with the PC (answer 65)
         foreach ($d in $replaceDirs) {
             Move-Folder (Join-Path $Root $d) (Join-Path $prevDir $d)
             $script:moved += $d
@@ -209,8 +235,9 @@ try {
             New-LockedFolder -Path (Join-Path $Root $d) -Mode Program
         }
     } }
+    if ($forward -and -not $WhatIfPreference) { $null = Set-ServicesStartByHandForReplace }
     Invoke-Act 'install the new program files' {
-        Install-ReleaseFiles $ReleaseDir $Root
+        Install-ReleaseFiles $ReleaseDir $Root -Force:$forward
     }
     if (Get-BundledNode $ReleaseDir) {
         $img = Get-ServiceImagePath $script:ApiService
@@ -227,16 +254,15 @@ try {
     } else {
         $at = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
         if (-not $at) { throw 'cannot read the schema version of the database; no migration was run' }
-        if (-not $forward) {
-            $schemaBefore = $at
-            Set-UpgradeMarker $Root $prevDir $replaceDirs $schemaBefore   # the files are complete; the database is next
-        }
+        if (-not $forward) { $schemaBefore = $at }
+        # the files are complete; the database is next
+        Set-UpgradeMarker $Root $prevDir $replaceDirs $schemaBefore -Phase migrate -Manual $manual -Release $releaseVersion
         $migrationStarted = $true
         $env:PGPASSWORD = $dbPw
         try { & (Join-Path $Root 'db\scripts\apply-migrations.ps1') -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
     }
     $dbPw = $null
-    if (-not $WhatIfPreference) { Clear-UpgradeMarker $Root }
+    if (-not $WhatIfPreference) { Set-UpgradeMarker $Root $prevDir $replaceDirs $schemaBefore -Phase start -Manual $manual -Release $releaseVersion }
     Set-Result 'Migrate' 'ok'
 
     # ------------------------------------------------------------------- start
@@ -259,6 +285,11 @@ try {
     $upgraded = $true
     $auto = Restore-ServicesStartAutomatic   # answer 65
     if ($auto) { Set-Result 'Start type' $auto }
+    if (-not $WhatIfPreference) {
+        # only now, with the start type set, is there nothing left to remember
+        if ($auto -match 'COULD NOT') { Set-UpgradeMarker $Root $prevDir $replaceDirs -Phase done -Manual $manual -Release $releaseVersion }
+        else { Clear-UpgradeMarker $Root }
+    }
 
     # ------------------------------------------------------------------- prune
     if (-not $WhatIfPreference) { Remove-OldPrevious $Root $KeepPrevious $(if ($KeepPrevious -gt 0) { $prevDir }) }
@@ -282,10 +313,15 @@ try {
         $dbIntact = (-not $forward) -and (Test-DatabaseIntact $migrationStarted $schemaBefore $after)
         $both = @($script:ApiService, $script:CollectorService)
         $state = { @(foreach ($n in $both) { $t = Get-ServiceStatusText $n; if ($t) { "$n is $t" } }) -join ', ' }
-        if ($moved.Count -eq 0 -and -not $forward -and -not $WhatIfPreference) {
-            # nothing was replaced: the marker of this run has nothing to repair
-            if ($markerSet) { Clear-UpgradeMarker $Root }
-            if ($setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
+        if ($unrepaired) {
+            Set-Result 'Interrupted' "NOT repaired: nothing was started. Fix the error above and run upgrade.ps1 again; do not start the services before that."
+        }
+        if ($moved.Count -eq 0 -and -not $forward -and -not $unrepaired -and -not $WhatIfPreference) {
+            # nothing was replaced: set the start type back, then the marker of this run has nothing to repair
+            if ($markerSet) {
+                $auto = Restore-ServicesStartAutomatic -Names $manual; if ($auto) { Set-Result 'Start type' $auto }
+                if ($auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
+            }
             # put the services back as they were (API first, then the collector)
             foreach ($n in $both) {
                 if ($wasRunning -contains $n) {
@@ -300,9 +336,8 @@ try {
                 Write-Warn 'putting the previous program files back'
                 # never move folders under a running service: a stop that fails aborts the way back
                 foreach ($n in @($script:CollectorService, $script:ApiService)) { Stop-ServiceWait $n 90 }
-                Set-UpgradeMarker $Root $prevDir $moved
+                Set-UpgradeMarker $Root $prevDir $moved -Phase back -Manual $manual -Release $releaseVersion
                 Restore-PreviousFiles -Root $Root -PrevDir $prevDir -Dirs $moved
-                Clear-UpgradeMarker $Root
                 $restored = $true
             } catch {
                 Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Now: $(& $state). $(Get-RestoreSteps $Root $prevDir)"
@@ -318,21 +353,29 @@ try {
                 $ok = Wait-HttpOk $healthUrl 90
                 $more = if ($notStarted.Count) { " COULD NOT start: $($notStarted -join ', '). The files are in place: fix that cause, then Start-Service <name>." } else { '' }
                 Set-Result 'Rollback' "no database change: old program files restored (API healthy: $ok).$more Now: $(& $state)"
-                if ($setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
+                $auto = Restore-ServicesStartAutomatic -Names $manual; if ($auto) { Set-Result 'Start type' $auto }
+                if ($auto -match 'COULD NOT') { Set-UpgradeMarker $Root $prevDir $moved -Phase done -Manual $manual -Release $releaseVersion }
+                else { Clear-UpgradeMarker $Root }
             }
         } elseif (($moved.Count -gt 0 -or $forward) -and -not $WhatIfPreference) {
-            # the new files stay: they are the ones that match the database
+            # the new files stay: they are the ones that match the database. This run says so itself, so a newer release
+            # may take over (phase failed); after a power cut only the same one may.
+            $kept = if ($prevDir) { $prevDir } else { $marker.PrevDir }
+            $keptDirs = if ($moved.Count) { $moved } else { $marker.Dirs }
+            try { Set-UpgradeMarker $Root $kept $keptDirs $schemaBefore -Phase failed -Manual $manual -Release $releaseVersion }
+            catch { Write-Warn "could not update the upgrade marker: $($_.Exception.Message)" }
             $installed = @($script:ApiService); if ($haveCollector) { $installed += $script:CollectorService }
             Set-Result 'Services' (Restore-ServicesAfterFailure -WasRunning $installed -FilesIntact $false -DatabaseIntact $false `
                 -SchemaBefore $schemaBefore -SchemaAfter $after -BackupDir $(if ($dumped) { $BackupDir }) `
                 -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 })
-            Set-Result 'Old files' "kept in $prevDir"
+            Set-Result 'Old files' "kept in $kept"
         }
         $stopped = @(foreach ($n in $both) { if ($wasRunning -notcontains $n -and (Get-ServiceStatusText $n) -eq 'Stopped') { $n } })
         if ($stopped.Count -and -not $forward) { Set-Result 'Not running' "$($stopped -join ', ') (stopped before this run too). If an earlier run left them stopped, do not start them until that fault is fixed." }
     }
 } finally {
     $dbPw = $null
+    if (-not $WhatIfPreference) { $t = Get-ManualStartNote; if ($t) { $results['Start by hand'] = $t } }
     Write-Head 'Summary'
     foreach ($k in $results.Keys) { Write-Host ('  {0,-16} {1}' -f $k, $results[$k]) }
     if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }

@@ -148,6 +148,7 @@ $transcriptOn = $false
 $adminPw = $null; $dbPw = $null
 # what answer H2 needs to know when a run fails
 $run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false; Dumped = $false }
+$setByHand = @(); $interrupted = $null
 $taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @(); $newAccountPw = $null
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
@@ -166,8 +167,15 @@ try {
     Write-Host "Release: $ReleaseDir   Install root: $Root"
     # an upgrade that was cut off (power cut) left program folders half copied: upgrade.ps1 puts them back first
     $interrupted = Get-UpgradeMarker $Root
-    if ($interrupted -and -not $interrupted.Migrating) {
-        throw "an upgrade of this install was interrupted. Run upgrade.ps1 (of the release you were upgrading to): it puts the previous program files back first. Nothing was changed."
+    if ($interrupted) {
+        if ($SkipDatabase) { throw 'an upgrade of this install is unfinished, so -SkipDatabase is not possible: the database must be brought to the new program files. Nothing was changed.' }
+        if (@('files', 'back') -contains $interrupted.Phase) {
+            throw "an upgrade of this install was interrupted. Run upgrade.ps1 (of the release you were upgrading to): it puts the previous program files back first. Nothing was changed."
+        }
+        $v = (Get-ReleaseInfo $ReleaseDir).version
+        if (@('migrate', 'start') -contains $interrupted.Phase -and $interrupted.Release -and $interrupted.Release -ne $v) {
+            throw "an upgrade to release $($interrupted.Release) was interrupted: finish it with that release (this one is $v). Nothing was changed."
+        }
     }
     # answer 164: read-only check, before any folder, file, service or database is touched
     $conflict = Get-VersionConflict $Root (Get-ReleaseInfo $ReleaseDir).version
@@ -338,7 +346,9 @@ try {
         # read before anything is stopped or a folder is locked: a dirty or unreadable database is refused
         $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
         if ($hasData) {
-            $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw)
+            $state0 = Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw
+            $p = Get-DatabaseStateProblem $state0
+            if (-not $p) { $p = Get-NewerDatabaseProblem $state0 (Join-Path $ReleaseDir 'db\migrations') }
             if ($p) { throw $p }
         }
 
@@ -436,13 +446,14 @@ GRANT ems_app_rw TO $uq;
             Write-Host "  [WHATIF] would: apply pending migrations from $ReleaseDir\db\migrations to $DbName (as $DbUser)" -ForegroundColor Yellow
         } else {
             Stop-EmsServices   # never migrate under running services
+            $setByHand = @($setByHand) + @(Set-ServicesStartByHandForReplace)
+            if ($setByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
             Write-Info 'applying pending migrations (up)'
             $run.SchemaBefore = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
             if (-not $run.SchemaBefore) { throw "cannot read the schema version of $DbName; no migration was run" }
             $run.MigrationStarted = $true
             $env:PGPASSWORD = $dbPw
             try { & $mig -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
-            if ($interrupted) { Clear-UpgradeMarker $Root }   # the database is migrated to this release
         }
         Set-Result 'Database' 'ok'
     }
@@ -450,8 +461,12 @@ GRANT ems_app_rw TO $uq;
     # -------------------------------------------------------------------- Files
     Write-Head 'Files'
     Stop-EmsServices
+    if (-not $WhatIfPreference) {
+        $setByHand = @($setByHand) + @(Set-ServicesStartByHandForReplace)
+        if ($setByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
+    }
     $run.FilesStarted = $true
-    Install-ReleaseFiles $ReleaseDir $Root
+    Install-ReleaseFiles $ReleaseDir $Root -Force:([bool]$interrupted)
     $run.FilesDone = $true
     Set-Result 'Files' "release $($info.version)"
 
@@ -493,8 +508,9 @@ GRANT ems_app_rw TO $uq;
     # ----------------------------------------------------------------- Services
     if ($SkipServices) {
         Set-Result 'Services' 'skipped (-SkipServices)'
-        $byHand = @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ((Get-ServiceStartMode $n) -eq 'Manual') { $n } })
-        if ($byHand.Count) { Set-Result 'Start type' "still set to start by hand: $($byHand -join ', ') (a run without -SkipServices sets them back)" }
+        # what this run set to start by hand goes back; a service an earlier failure left so stays (see the end)
+        if ($setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
+        if ($interrupted -and -not $WhatIfPreference -and -not (Get-ManualStartNote)) { Clear-UpgradeMarker $Root }
     } else {
         Write-Head 'Services'
         if (-not $WhatIfPreference -and -not (Test-Path $secretFile)) { throw "$secretFile is missing: run without -SkipDatabase first or create it" }
@@ -526,6 +542,8 @@ GRANT ems_app_rw TO $uq;
         Set-Result 'Services' 'ok'
         $auto = Restore-ServicesStartAutomatic   # answer 65: an earlier failed run may have set them to start by hand
         if ($auto) { Set-Result 'Start type' $auto }
+        # the unfinished upgrade is finished only now, with the start type set
+        if ($interrupted -and -not $WhatIfPreference -and $auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
     }
 
     # ----------------------------------------------------------- Nightly backup
@@ -581,9 +599,13 @@ GRANT ems_app_rw TO $uq;
             -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 } `
             -AlreadyStopped @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ($run.WasRunning -notcontains $n -and (Get-ServiceStatusText $n) -eq 'Stopped') { $n } })
         if ($text) { Set-Result 'After failure' $text }
+        # intact files and database: the services start with the PC again, as before this run
+        $intact = (-not $run.Quarantined) -and ((-not $run.FilesStarted) -or $run.FilesDone) -and (Test-DatabaseIntact $run.MigrationStarted $run.SchemaBefore $after)
+        if ($intact -and $setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
     }
 } finally {
     $adminPw = $null; $dbPw = $null
+    if (-not $WhatIfPreference) { $t = Get-ManualStartNote; if ($t) { $results['Start by hand'] = $t } }
     Write-Head 'Summary'
     foreach ($k in $results.Keys) { Write-Host ('  {0,-14} {1}' -f $k, $results[$k]) }
     foreach ($t in $backupNotes) { Write-Warn $t }
