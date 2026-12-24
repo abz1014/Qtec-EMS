@@ -40,3 +40,18 @@ func TestWithheldTagIsPublishedWithoutValueAndComesBack(t *testing.T) {
 	got, _ = c.Get("d", "e", now)
 	assert.Equal(t, model.QualityCommFail, got.Quality)
 }
+
+// Stale does not bring the value of a held counter back.
+func TestWithheldStaleTagHasNoValue(t *testing.T) {
+	c := New(3)
+	now := time.Now()
+	i := int64(5)
+	c.Set("d", "e", Entry{Int: &i, Quality: model.QualityGood, Time: now, Interval: time.Second})
+	c.SetWithheld(map[quality.Key]bool{{Device: "d", Tag: "e"}: true})
+	later := now.Add(time.Hour)
+	got, _ := c.Get("d", "e", later)
+	for _, e := range []Entry{got, c.Snapshot(later)["d"]["e"]} {
+		assert.Nil(t, e.Int)
+		assert.Equal(t, model.QualityConfigError, e.Quality)
+	}
+}

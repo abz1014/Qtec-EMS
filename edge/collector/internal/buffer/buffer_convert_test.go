@@ -99,7 +99,7 @@ func TestConvertCountersInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = b.Close() })
 	// Fail on a later row, after the first one has been updated.
-	_, err = b.db.Exec(`CREATE TRIGGER stop BEFORE UPDATE ON rows WHEN old.tag_key='wh' BEGIN SELECT RAISE(ABORT,'power cut'); END`)
+	_, err = b.db.Exec(`CREATE TRIGGER stop BEFORE UPDATE ON rows WHEN old.id=5 BEGIN SELECT RAISE(ABORT,'power cut'); END`)
 	require.NoError(t, err)
 	_, _, err = b.ConvertCounters(ctx, factors)
 	require.Error(t, err)

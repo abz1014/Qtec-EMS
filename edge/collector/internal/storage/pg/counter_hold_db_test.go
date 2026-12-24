@@ -78,10 +78,11 @@ func TestSyncHoldsCounterWithHistoryWhenUnitChanges(t *testing.T) {
 		t.Fatalf("events %d, want one per hold", events())
 	}
 	if count(t, conn, `SELECT count(*) FROM event WHERE detail->>'message' =
-		'Energy counter e_act_del is not being saved: its unit or scale changed. Run the unit correction.'`) != 1 {
+		'Meter mtr-10: energy counter e_act_del is not being saved because its unit or scale changed. An administrator must run the unit correction.'
+		AND device_id = 'mtr-10' AND detail->>'saved_unit' = 'kWh' AND detail->>'new_unit' = 'Wh'`) != 1 {
 		t.Fatal("event message missing")
 	}
-	for _, part := range []string{"level=ERROR", "counter held", "device=mtr-10", "tag=e_act_del", "saved_unit=kWh", "new_factor=1000"} {
+	for _, part := range []string{"level=ERROR", "counter held", "device=mtr-10", "tag=e_act_del", "saved_unit=kWh", "new_unit=Wh", "new_factor=1000"} {
 		if !strings.Contains(logged.String(), part) {
 			t.Fatalf("hold log misses %q: %s", part, logged.String())
 		}
@@ -120,6 +121,12 @@ func TestSyncHoldsCounterWithHistoryWhenUnitChanges(t *testing.T) {
 	}
 	if changed, err := s.ChangedCounters(ctx, unitSpec("Wh", "1000")); err != nil || len(changed) != 0 {
 		t.Fatalf("released counter still changed: %v %v", changed, err)
+	}
+	// Saved Wh with factor 1000: a difference in the factor alone, or in the unit alone, is a change.
+	for _, sp := range []storage.SyncSpec{unitSpec("Wh", "100"), unitSpec("VAh", "1000")} {
+		if changed, err := s.ChangedCounters(ctx, sp); err != nil || len(changed) != 1 {
+			t.Fatalf("%s %v: changed counters %v err %v", sp.Devices[0].Tags[0].Unit, sp.Devices[0].Tags[0].Meta, changed, err)
+		}
 	}
 	sync(withBits)
 	evBefore := events()

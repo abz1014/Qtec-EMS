@@ -239,7 +239,16 @@ func (b *Buffer) convertCounters(ctx context.Context) (converted, dropped int, e
 			return 0, 0, fmt.Errorf("buffer: convert scan: %w", err)
 		}
 		m := b.factors[quality.Key{Device: r.dev.String, Tag: r.tag.String}]
-		if m != nil && (!r.factor.Valid || r.factor.String != m.RatString()) {
+		if m == nil {
+			continue
+		}
+		// a row without a saved factor is already right for a factor of 1: skipped, or a full buffer is read into
+		// memory and rewritten at every start
+		have := big.NewRat(1, 1).RatString()
+		if r.factor.Valid {
+			have = r.factor.String
+		}
+		if have != m.RatString() {
 			old = append(old, r)
 		}
 	}

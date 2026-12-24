@@ -25,6 +25,7 @@ type Entry struct {
 	Quality  model.Quality
 	Time     time.Time
 	Interval time.Duration
+	Unit     string // stored unit of a counter, empty otherwise: it travels with the live value
 }
 
 func (e Entry) clone() Entry {

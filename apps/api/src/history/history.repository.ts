@@ -31,6 +31,8 @@ export interface TagInfo {
   key: string;
   unit: string | null;
   is_counter: boolean;
+  /** `tag.meta.counter_factor`: what one register step is in the stored unit (decimal string, null = 1). */
+  counter_factor: string | null;
 }
 
 export type TrendResolution = '1m' | '1h' | '1d';

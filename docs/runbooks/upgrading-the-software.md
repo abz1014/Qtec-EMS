@@ -20,6 +20,16 @@ Before you start:
 5. Ask the developer to supply the built API and web files for this release. You do not build anything at the site.
 6. Only one API instance may run against a database at a time. Stop the old API completely before you start the new one (check that no `node` process of the old one is left). A second instance that starts while the first still runs would mark the first one's running reports as failed.
 
+## Meters that do not count in Wh
+
+**Meters that do not count in Wh (counter units, F-5).** PM5500 sites: nothing to do.
+
+1. The new collector and the unit correction command (`counters correct-unit`, migration 0030) must be in the same release. If the release has no such command, do not install it on a site with a kWh, MWh or scaled counter.
+2. Before the upgrade: the database must be running and the collector's buffer empty. Run the new build's `collector.exe validate` and check each "stored in ..., register x ..." line.
+3. After the start, look in Alarms > System Events for "is not being saved". Correct that counter at once (steps in [`db/README.md`](../../db/README.md)). Until then its energy is not saved. After more than 7 days the energy of the gap is not put into any day, and is not priced.
+4. Do not go back to the older collector on such a site, and if `upgrade.ps1` went back by itself, stop the collector and call the developer.
+5. If only the new collector was installed: leave it running, change nothing in the template or database, and ask for the correction release within 7 days.
+
 ## Fix
 
 **Releases with migration 0026 (stored last good reading per meter).** Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown can be too old; without 0026 Data Health fails. After a rollback:
@@ -78,7 +88,7 @@ Order matters. The collector keeps readings in its local buffer while it is stop
 
 8. Check: `curl.exe -s http://127.0.0.1:9108/healthz` is `ok`, `curl.exe -s http://127.0.0.1:<api-port>/api/v1/health` is `ok`, every meter is online, and a new reading appears within a minute.
 
-Rollback (no migration was applied): stop the collector and the API, put back `collector.exe.old`, `site.yaml.old` (as `site.yaml`) and the `templates.old` folder (as `templates`), put back the old API and web files, run `validate`, start the collector, then the API.
+Rollback (no migration was applied): Not on a site with a counter that is not in plain Wh; see above. Otherwise, stop the collector and the API, put back `collector.exe.old`, `site.yaml.old` (as `site.yaml`) and the `templates.old` folder (as `templates`), put back the old API and web files, run `validate`, start the collector, then the API.
 
 If a migration was applied and must be undone, do not use `-Direction down` on your own (it can drop data). Restore the pre-upgrade backup instead, as described in [restoring-from-backup.md](restoring-from-backup.md), and only with the developer's agreement. `restore.ps1` checks that the dump's `schema_migrations` version equals the highest file in the `db/migrations` folder of the copy of the repo it is run from, so a pre-migration dump fails that check when run from the new release. Run it from the old release's copy of the repo (with the old `db/migrations`), or add `-SkipVersionCheck` (meant for restoring an older backup on purpose) - either way only when the developer agrees.
 

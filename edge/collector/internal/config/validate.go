@@ -419,15 +419,16 @@ func (t *Template) validate() error {
 				ve.add(f("counter"), "tag %q: counter tags must use an integer type (got %q)", tg.Key, tg.Type)
 			}
 			if tg.Unit == "" {
-				ve.add(f("unit"), "tag %q: No unit is set; a counter needs Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh", tg.Key)
+				ve.add(f("unit"), "template %q, tag %q: No unit is set; a counter needs Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh", t.Template, tg.Key)
 			} else if _, factor, ok := CounterUnit(tg.Unit); ok {
 				if per := tg.Scale * float64(factor); per > 0 && (per < minSaneCounterFactor || per > maxSaneCounterFactor) {
-					t.Warnings = append(t.Warnings, fmt.Sprintf("%s: tag %q: scale %v with unit %q makes one register step %v stored units; check it",
-						f("scale"), tg.Key, tg.Scale, tg.Unit, per))
+					stored, _, _ := CounterUnit(tg.Unit)
+					t.Warnings = append(t.Warnings, fmt.Sprintf("%s: tag %q: one register step is %s %s; check the scale and unit against the meter",
+						f("scale"), tg.Key, strconv.FormatFloat(per, 'f', -1, 64), stored))
 				}
 			} else {
-				ve.add(f("unit"), "tag %q: counter unit %q is not known; use Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh "+
-					"(the letter case of k and M matters)", tg.Key, tg.Unit)
+				ve.add(f("unit"), "template %q, tag %q: counter unit %q is not known; use Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh "+
+					"(the letter case of k and M matters)", t.Template, tg.Key, tg.Unit)
 			}
 		}
 		if tg.RolloverBits != nil {

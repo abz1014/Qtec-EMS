@@ -178,13 +178,15 @@ var templateNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 func (c *Config) loadTemplates() error {
 	ve := &ValidationError{File: c.Path}
 	c.Templates = map[string]*Template{}
+	failed := map[string]bool{} // a template that does not load is reported once, not once per meter
 	for i, d := range c.Devices {
-		if _, ok := c.Templates[d.Template]; ok || !templateNameRE.MatchString(d.Template) {
+		if _, ok := c.Templates[d.Template]; ok || failed[d.Template] || !templateNameRE.MatchString(d.Template) {
 			continue
 		}
 		p := filepath.Join(c.TemplatesDir, d.Template+".yaml")
 		t, err := LoadTemplate(p)
 		if err != nil {
+			failed[d.Template] = true
 			ve.add(fmt.Sprintf("devices[%d].template", i), "device %q: cannot load template %q: %v", d.ID, d.Template, err)
 			continue
 		}

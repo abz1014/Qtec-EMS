@@ -159,6 +159,8 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
 
 ## Upgrade
 
+Meters that count in kWh, MWh or with a scale: read [Meters that do not count in Wh](../runbooks/upgrading-the-software.md#meters-that-do-not-count-in-wh) first.
+
 1. Copy the new release folder to the PC. Do not unpack it over the install folder.
 2. Preview, then run, as Administrator (needs a folder for the pre-upgrade backup; the preview reads `config\api.env`, which only Administrators can read, so run it elevated for a full preview):
 
