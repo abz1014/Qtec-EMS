@@ -287,6 +287,25 @@ describe('BalanceService numbers', () => {
     rec(3, new Date(T0.getTime() + h * H), 25_000),
     rec(5, new Date(T0.getTime() + h * H), 10_000),
   ]);
+  it('an incomplete balance sums every hour, and its estimated part too (not only the hours with a remainder)', async () => {
+    // incomer: 4 hours of 100 kWh, the last one half estimated; the children only report in hours 0 and 1
+    const inc = [0, 1, 2, 3].map((h) => ({
+      ...rec(1, new Date(T0.getTime() + h * H), 100_000),
+      n_gap: h === 3 ? '30' : '0',
+    }));
+    const kids = [2, 3, 4, 5].flatMap((n) => hoursOf(n, [0, 1], 10_000));
+    const r = await make([...inc, ...kids]).balance('plant', q4);
+    expect(r.summary).toMatchObject({
+      incomerKwh: 400,
+      childrenKwh: 80,
+      residualKwh: null,
+      residualPct: null,
+      incomerEstimatedKwh: 50,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 12.5,
+    });
+  });
+
   it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
     const run = (hrs: number[]) =>
       make([...others, ...hoursOf(4, hrs)], () => 'Wh', ['d-y'], [], {

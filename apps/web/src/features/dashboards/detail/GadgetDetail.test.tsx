@@ -655,6 +655,48 @@ describe('Energy balance detail', () => {
     expect(lines[3]).toBe('2026-12-02 15:00,,,,,missing');
   });
 
+  it('incomplete: no difference per interval either, in the chart or the CSV; the note says what the totals add up', async () => {
+    stubApi(
+      routes(
+        balance({
+          coverage: {
+            expected: 3,
+            withData: 2,
+            missing: [{ name: 'Two', reason: 'communication_lost' }],
+          },
+        }),
+      ),
+    );
+    renderDetail(gadget());
+    await summaryList();
+    expect(lastOption().series[2].data).toEqual([null, null, null]);
+    expect(csv()[1].split('\r\n')[1]).toBe('2026-12-02 13:00,100,90,,,good');
+    expect(
+      screen.getByText('Totals add up every interval each meter has a reading for.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Difference left blank: data from 2 of 3 meters/)).toBeInTheDocument();
+  });
+
+  it('estimated energy above 5% is noted next to the difference share; the estimated kWh is named', async () => {
+    const b = balance();
+    stubApi(
+      routes(
+        balance({
+          summary: {
+            ...b.summary,
+            incomerEstimatedKwh: 20,
+            childrenEstimatedKwh: 0,
+            estimatedPct: 10,
+          },
+        }),
+      ),
+    );
+    renderDetail(gadget());
+    await summaryList();
+    expect(item('Incomer').getByText(/incl\. 20 kWh estimated/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Loss % includes estimated energy \(10%/).length).toBeGreaterThan(0);
+  });
+
   it('no-data path: a node without a total meter explains itself', async () => {
     stubApi(routes(balance({ incomer: null, warnings: ['Node "Plant" has no total meter'] })));
     renderDetail(gadget());

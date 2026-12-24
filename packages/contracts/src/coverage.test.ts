@@ -362,3 +362,23 @@ describe("the settle time follows the energy job", () => {
     expect(ENERGY_SETTLE_MIN).toBe(10);
   });
 });
+
+describe("coverageShare: day and month rows cut at the period start (review of #320)", () => {
+  const H = 3_600_000;
+  it("a row labelled before the period start is measured from the start", () => {
+    // a 24 h period from 06:00: the first day row is labelled 00:00 and holds 18 h, the second 6 h
+    const day0 = Date.parse("2026-12-01T00:00:00Z");
+    const rows = [
+      { ts: day0, minutes: 18 * 60, expectedMinutes: 18 * 60 },
+      { ts: day0 + 24 * H, minutes: 6 * 60, expectedMinutes: 6 * 60 },
+    ];
+    expect(coverageShare(rows, { from: day0 + 6 * H, to: day0 + 30 * H, now: day0 + 100 * H })).toBe(1);
+  });
+  it("a month row from mid-month counts in full", () => {
+    const first = Date.parse("2026-11-01T00:00:00Z");
+    const from = first + 15 * 24 * H;
+    const to = first + 30 * 24 * H;
+    const rows = [{ ts: first, minutes: 15 * 1440, expectedMinutes: 15 * 1440 }];
+    expect(coverageShare(rows, { from, to, now: to + 100 * H })).toBe(1);
+  });
+});

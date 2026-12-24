@@ -425,7 +425,10 @@ export function buildBalance(b: EnergyBalance): BalanceModel {
     labels: b.series.map(labelOf),
     incomer: b.series.map((x) => x.incomerKwh),
     children: b.series.map((x) => x.childrenKwh),
-    lossPct: b.series.map((x) => (x.residualPct === null ? null : +x.residualPct.toFixed(2))),
+    // an incomplete balance states no loss for the period, so not for its hours or days either (answers 18, 134)
+    lossPct: b.series.map((x) =>
+      x.residualPct === null || isIncomplete(b.coverage) ? null : +x.residualPct.toFixed(2),
+    ),
     incomerName: b.incomer?.name ?? 'Incomer',
     incomerKwh: s.incomerKwh,
     childrenKwh: s.childrenKwh,

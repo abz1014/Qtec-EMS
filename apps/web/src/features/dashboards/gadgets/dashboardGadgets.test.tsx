@@ -704,3 +704,47 @@ describe('toBalanceData: estimated part (owner answer, 2026-12-18, part 2)', () 
     });
   });
 });
+
+describe('classic Energy balance: estimated energy (owner answer, 2026-12-18, part 2)', () => {
+  const show = async (estimatedPct: number) => {
+    stubApi({
+      '/hierarchy': () => testHierarchy(),
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [{ nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] }],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 90,
+          residualKwh: 10,
+          residualPct: 10,
+          incomerEstimatedKwh: 12,
+          childrenEstimatedKwh: 0,
+          estimatedPct,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'good',
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(await screen.findByText(/\(12 kWh estimated\)/)).toBeInTheDocument();
+  };
+
+  it('marks the estimated kWh and notes the loss % above 5%', async () => {
+    await show(12);
+    expect(screen.getByTestId('balance-estimated-note')).toHaveTextContent('12%');
+  });
+
+  it('no note at 5%', async () => {
+    await show(5);
+    expect(screen.queryByTestId('balance-estimated-note')).toBeNull();
+  });
+});

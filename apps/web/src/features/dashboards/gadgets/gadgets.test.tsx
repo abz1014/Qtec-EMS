@@ -97,7 +97,9 @@ describe('KPI gadget', () => {
     });
     renderGadget(gadgetDoc({ type: 'kpi' }));
     expect(await screen.findByText('30.0')).toBeInTheDocument();
-    expect(screen.getByText('data from 1 of 2 meters (b: no data in period)')).toBeInTheDocument();
+    expect(
+      screen.getByText('data from 1 of 2 meters (b: online, no power reading - check setup)'),
+    ).toBeInTheDocument();
   });
 
   it('no-data path: nothing displayable shows a dash and the reason, never 0', async () => {

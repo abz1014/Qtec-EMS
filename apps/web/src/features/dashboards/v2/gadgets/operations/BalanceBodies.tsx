@@ -3,6 +3,7 @@ import { useQueries } from '@tanstack/react-query';
 import {
   balanceEstimatedNote,
   estimatedPart,
+  isIncomplete,
   toSiteIso,
   type EnergyBalance,
 } from '@qtech-ems/contracts';
@@ -66,7 +67,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
               l,
               inc === null ? null : Math.round(inc),
               ch === null ? null : Math.round(ch),
-              inc === null || ch === null ? null : Math.round(inc - ch),
+              inc === null || ch === null || isIncomplete(model.coverage)
+                ? null
+                : Math.round(inc - ch),
               model.lossPct[i] ?? null,
             ];
           }),
@@ -121,9 +124,15 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
-        {balanceEstimatedNote({ estimatedPct: model.estimatedPct }) && (
+        {balanceEstimatedNote({
+          estimatedPct: model.estimatedPct,
+          residualPct: model.lossPctTotal,
+        }) && (
           <p className="op-cov" data-testid="balance-estimated-note">
-            {balanceEstimatedNote({ estimatedPct: model.estimatedPct })}
+            {balanceEstimatedNote({
+              estimatedPct: model.estimatedPct,
+              residualPct: model.lossPctTotal,
+            })}
           </p>
         )}
       </div>

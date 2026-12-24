@@ -167,6 +167,27 @@ describe('F-10: Site now notes', () => {
     expect(await screen.findByText(/Feeder B: 66% of period/)).toBeInTheDocument();
   });
 
+  it('a meter at 93% of the period is "incomplete data", not missing (answer 19)', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': (u) => {
+        const r = energyResponse(u, () => 1000);
+        return {
+          ...r,
+          devices: r.devices.map((d) => (d.deviceId === 'b' ? { ...d, coverage: 0.93 } : d)),
+        };
+      },
+    });
+    renderIt(['a', 'b']);
+    expect(
+      await screen.findByText('incomplete data (Feeder B: 93% of period)'),
+    ).toBeInTheDocument();
+  });
+
   it('a meter enabled mid-day is not flagged for the hours before it started: the API share (from its start) is used', async () => {
     stubApi({
       '/sites': () => [{ id: 's1', name: 'Site' }],

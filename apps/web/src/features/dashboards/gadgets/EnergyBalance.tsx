@@ -157,9 +157,9 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
       </div>
       <p className="gx-note">Unmetered consumption or loss</p>
       <CoverageNote coverage={data.coverage} className="gx-note" />
-      {balanceEstimatedNote({ estimatedPct: data.estimatedPct }) && (
+      {balanceEstimatedNote(data) && (
         <p className="gx-note" data-testid="balance-estimated-note">
-          {balanceEstimatedNote({ estimatedPct: data.estimatedPct })}
+          {balanceEstimatedNote(data)}
         </p>
       )}
       {(data.residualPct !== null || isIncomplete(data.coverage)) && data.incomerKwh !== null && (

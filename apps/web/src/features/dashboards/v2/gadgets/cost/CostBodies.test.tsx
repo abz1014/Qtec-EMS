@@ -318,6 +318,29 @@ describe('cost gadgets', () => {
     expect(calls.length).toBeLessThan(12);
   });
 
+  it('by_area: an area without a cost is named, and no unmetered row is made up', async () => {
+    hier.value = { data: testHierarchy() };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const r = costResponse(u, true);
+        if (u.searchParams.get('nodeIds') === 'a')
+          r.totals = { offpeak: null, peak: null, mdi: null, fixed: null, total: null };
+        return new Response(JSON.stringify(r), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    mount(doc({ type: 'cost_total', period: 'last_30d', options: { view: 'by_area' } }));
+    expect(
+      await screen.findByText(
+        /Unmetered \/ losses: not available, incomplete data \(data from \d+ of \d+ meters? \(Alpha/,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('shows an error with Retry when GET /cost fails', async () => {
     vi.stubGlobal(
       'fetch',

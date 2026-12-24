@@ -136,7 +136,7 @@ describe('energy balance e2e', () => {
     });
     expect(r.body.coverage).toMatchObject({ expected: 3, withData: 2 });
     expect(r.body.coverage.missing).toEqual([
-      { id: 'mtr-10', name: 'Name lonely', reason: expect.any(String) },
+      { id: 'mtr-10', name: 'Name lonely-m', reason: expect.any(String) },
     ]);
   });
 
@@ -183,6 +183,25 @@ describe('energy balance e2e', () => {
       childrenEstimatedKwh: 0,
       estimatedPct: 0,
     });
+  });
+
+  // the meters below report every minute from 2025-03-10T19:00Z for 48 h
+  it('F-10: a period from 06:00 with day grain: meters with all their data are not missing (rows cut at the start)', async () => {
+    const r = await get(
+      '/nodes/plant/energy-balance?from=2025-03-11T01:00:00Z&to=2025-03-12T01:00:00Z&grain=day&tagKey=e_import',
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.coverage.missing.map((m: { id: string }) => m.id)).toEqual(['mtr-10']);
+    expect(r.body.coverage.low).toBeUndefined();
+  });
+
+  it('F-10: a period from mid-month with month grain: meters with all their data are not missing', async () => {
+    const r = await get(
+      '/nodes/plant/energy-balance?from=2025-03-11T07:00:00Z&to=2025-03-12T19:00:00Z&grain=month&tagKey=e_import',
+    );
+    expect(r.status).toBe(200);
+    expect(r.body.coverage.missing.map((m: { id: string }) => m.id)).toEqual(['mtr-10']);
+    expect(r.body.coverage.low).toBeUndefined();
   });
 
   it('hour grain, balance of a sub-node, and a custom tag', async () => {

@@ -102,7 +102,11 @@ export function estimatedPart(kwh: number | null | undefined, fmt: (v: number) =
 }
 
 /** The note the loss % carries when estimated energy is more than 5% of the period's energy; else null. */
-export function balanceEstimatedNote(summary: Pick<BalanceSummary, 'estimatedPct'>): string | null {
+export function balanceEstimatedNote(
+  summary: Pick<BalanceSummary, "estimatedPct" | "residualPct">,
+): string | null {
+  // the note is about the loss %: no loss % (a dash), no note
+  if (summary.residualPct === null || summary.residualPct === undefined) return null;
   const p = summary.estimatedPct;
   return p != null && p > BALANCE_ESTIMATED_NOTE_ABOVE_PCT
     ? `Loss % includes estimated energy (${Math.round(p)}% of the energy it is worked out from)`

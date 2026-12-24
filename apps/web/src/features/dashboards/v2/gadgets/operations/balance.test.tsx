@@ -6,6 +6,7 @@ import { siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { BalanceByAreaBody, EnergyBalanceBody } from './BalanceBodies';
+import { buildBalance } from './model';
 
 // Wednesday 08 Dec 2026, 18:53 in Pakistan (X3Q-P1-14 / P1-20).
 const NOW = siteMidnight(2026, 11, 8) + (18 * 60 + 53) * 60_000;
@@ -288,5 +289,30 @@ describe('estimated energy on the balance (owner answer, 2026-12-18, part 2)', (
     await run(5, 0, 0);
     expect(document.body.textContent).not.toMatch(/estimated/);
     expect(screen.queryByTestId('balance-estimated-note')).toBeNull();
+  });
+});
+
+describe('F-10: an incomplete balance states no loss per day either', () => {
+  const bal = (coverage: unknown) =>
+    ({
+      grain: 'day',
+      incomer: null,
+      series: [
+        {
+          ts: '2026-12-07T01:00:00.000Z',
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: 40,
+          residualPct: 40,
+        },
+      ],
+      summary: { incomerKwh: 100, childrenKwh: 60, residualKwh: null, residualPct: null },
+      coverage,
+    }) as unknown as Parameters<typeof buildBalance>[0];
+
+  it('leaves the loss % line empty when a meter is missing or partly covered', () => {
+    const low = { expected: 2, withData: 2, missing: [], low: [{ name: 'A', reason: null }] };
+    expect(buildBalance(bal(low)).lossPct).toEqual([null]);
+    expect(buildBalance(bal({ expected: 2, withData: 2, missing: [] })).lossPct).toEqual([40]);
   });
 });

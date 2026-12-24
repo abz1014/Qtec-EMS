@@ -252,8 +252,9 @@ export class BalanceService {
     const meters = new Map<string, string>();
     for (const s of sources) {
       for (const d of s.deviceIds) {
+        // the meter is named, not the area that holds it: its node name, as cost and the energy screens do
         if (!meters.has(d))
-          meters.set(d, s.deviceIds.length === 1 ? s.name : (deviceName.get(d) ?? d));
+          meters.set(d, nodes.find((n) => n.deviceId === d)?.name ?? deviceName.get(d) ?? d);
       }
     }
     // share of the period with data, per meter (estimated gap minutes count as covered, owner answer 19); a meter

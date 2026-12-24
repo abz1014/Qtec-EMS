@@ -1,5 +1,11 @@
 import { Link } from 'react-router-dom';
-import { balanceEstimatedNote, coverageNote, estimatedPart, toSiteIso } from '@qtech-ems/contracts';
+import {
+  balanceEstimatedNote,
+  coverageNote,
+  estimatedPart,
+  isIncomplete,
+  toSiteIso,
+} from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
@@ -45,6 +51,9 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
   const hour = period.grain === 'hour';
   const stamps = b.series.map((s) => Date.parse(s.ts));
   const labels = stamps.map((t) => (hour ? fmtSiteDateTime(t).slice(-5) : fmtSiteDate(t).slice(5)));
+  // an incomplete balance states no difference for the period, so not for its hours or days either (answers 18, 134)
+  const incomplete = isIncomplete(b.coverage);
+  const diffOf = (v: number | null) => (incomplete ? null : v);
   const option = buildBarOption({
     categories: labels,
     series: [
@@ -63,7 +72,7 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
   option.series.push({
     type: 'line',
     name: 'Difference',
-    data: b.series.map((s) => s.residualKwh),
+    data: b.series.map((s) => diffOf(s.residualKwh)),
     smooth: false,
     connectNulls: false,
     showSymbol: b.series.length <= 40,
@@ -198,7 +207,9 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
         },
       ],
       notes: [
-        'Totals cover the intervals where the incomer and at least one child have a reading.',
+        incomplete
+          ? 'Totals add up every interval each meter has a reading for.'
+          : 'Totals cover the intervals where the incomer and at least one child have a reading.',
         ...(balanceEstimatedNote(S) ? [`${balanceEstimatedNote(S)}.`] : []),
         ...(coverageNote(b.coverage)
           ? [`Difference left blank: ${coverageNote(b.coverage)}.`]
@@ -220,8 +231,8 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
           hour ? fmtSiteDateTime(stamps[i]!) : fmtSiteDate(stamps[i]!),
           s.incomerKwh,
           s.childrenKwh,
-          s.residualKwh,
-          s.residualPct,
+          diffOf(s.residualKwh),
+          diffOf(s.residualPct),
           s.quality,
         ]),
       },

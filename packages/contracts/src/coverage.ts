@@ -286,7 +286,9 @@ export function coverageShare(
   // settled time is clipped to the minutes available there (owner answers D2, D3); a day or month bucket of the
   // period in progress cannot count minutes that have not settled yet
   const covered = buckets.reduce((sum, b) => {
-    const t = new Date(b.ts).getTime();
+    // a day or month row cut at the period start carries the label of the whole day or month, while its expected
+    // minutes count only the part inside the period: measure it from the period start, not from the label
+    const t = Math.max(new Date(b.ts).getTime(), window.from);
     const len = (b.expectedMinutes > 0 ? b.expectedMinutes : 60) * 60_000;
     const inside = (Math.min(t + len, end) - Math.max(t, from)) / 60_000;
     return inside > 0 ? sum + Math.min(b.minutes, b.expectedMinutes, inside) : sum;
