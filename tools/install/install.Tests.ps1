@@ -1896,6 +1896,33 @@ Describe 'review B2: the release carries the documents it points to' {
     It 'build-release.ps1 ships the whole db\scripts folder' {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw) | Should Match "Copy-Item -LiteralPath \(Join-Path \`$repo 'db\\scripts'\) -Destination \(Join-Path \`$out 'db\\scripts'\) -Recurse"
     }
+    It 'the site documents and the drill script are copied when the source has them, and named when it has not' {
+        $src = Join-Path $env:TEMP ("f14b-opt-{0}" -f [guid]::NewGuid()); $dst = "$src-out"
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $src 'docs\ops'), (Join-Path $src 'docs\runbooks'), (Join-Path $src 'tools\rehearsal')
+        foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md') { Set-Content -LiteralPath (Join-Path $src $f) -Value 'x' }
+        $said = @()
+        function Write-Warn($m) { $script:warned += $m }
+        $script:warned = @()
+        Copy-ReleaseDocs $src $dst
+        $script:warned.Count | Should Be 3
+        ($script:warned -join ' ') | Should Match 'clean-install-checklist\.md'
+        Set-Content -LiteralPath (Join-Path $src 'docs\ops\clean-install-checklist.md') -Value '[a](install.md) [b](../backup-restore.md) [c](restore-drill-record.md)'
+        $script:warned = @()
+        Remove-Item -LiteralPath $dst -Recurse -Force
+        Copy-ReleaseDocs $src $dst
+        @(Get-BrokenDocLinks $dst).Count | Should Be 0
+        $script:warned.Count | Should Be 2
+        Set-Content -LiteralPath (Join-Path $src 'docs\ops\restore-drill-record.md') -Value '[a](install.md)'
+        Set-Content -LiteralPath (Join-Path $src 'tools\rehearsal\restore-drill.ps1') -Value '# drill'
+        $script:warned = @()
+        Remove-Item -LiteralPath $dst -Recurse -Force
+        Copy-ReleaseDocs $src $dst
+        $script:warned.Count | Should Be 0
+        Test-Path -LiteralPath (Join-Path $dst 'tools\rehearsal\restore-drill.ps1') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $dst 'docs\ops\restore-drill-record.md') | Should Be $true
+        @(Get-BrokenDocLinks $dst).Count | Should Be 0
+        Remove-Item -LiteralPath $src, $dst -Recurse -Force
+    }
     It 'build-release.ps1 runs both' {
         $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
         $t | Should Match 'Copy-ReleaseDocs \$repo \$out'

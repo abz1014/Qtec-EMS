@@ -1384,6 +1384,9 @@ function Get-FolderWriteWarning([string]$Path) {
 
 # ------------------------------------------------- documents of a release
 # The documents the scripts and each other point to, copied with the same layout as in the repo.
+# The next ones are copied when the source has them: what a site engineer needs on a PC without the repo. A missing
+# one is named and does not stop the build. The drill script keeps its folder, so that it finds db\scripts.
+$script:OptionalReleaseFiles = @('docs\ops\clean-install-checklist.md', 'docs\ops\restore-drill-record.md', 'tools\rehearsal\restore-drill.ps1')
 function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $Out 'docs\ops'), (Join-Path $Out 'docs\runbooks')
     foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md') {
@@ -1391,6 +1394,12 @@ function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
     }
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'docs\runbooks') -Filter *.md -File) {
         Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out "docs\runbooks\$($f.Name)")
+    }
+    foreach ($f in $script:OptionalReleaseFiles) {
+        $src = Join-Path $Repo $f
+        if (-not (Test-Path -LiteralPath $src)) { Write-Warn "NOT in this release (not in this source): $f"; continue }
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $Out $f))
+        Copy-Item -LiteralPath $src -Destination (Join-Path $Out $f)
     }
     [IO.File]::WriteAllText((Join-Path $Out 'INSTALL.md'), "Installing and upgrading: read [docs/ops/install.md](docs/ops/install.md). Backups and restoring: [docs/backup-restore.md](docs/backup-restore.md).`n")
 }
@@ -1404,7 +1413,10 @@ function Get-BrokenDocLinks([string]$Dir) {
         foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '\]\(([^)\s]+)\)')) {
             $target = ($m.Groups[1].Value -split '#')[0]
             if (-not $target -or $target -match '^[a-z]+:') { continue }
-            if (-not (Test-Path -LiteralPath (Join-Path $f.DirectoryName $target))) { $bad += "$($f.Name) -> $target" }
+            if (Test-Path -LiteralPath (Join-Path $f.DirectoryName $target)) { continue }
+            # a missing optional document is already named by Copy-ReleaseDocs
+            if (@($script:OptionalReleaseFiles | ForEach-Object { Split-Path -Leaf $_ }) -contains (Split-Path -Leaf $target)) { continue }
+            $bad += "$($f.Name) -> $target"
         }
     }
     $scripts = Join-Path $full 'install'
