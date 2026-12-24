@@ -79,6 +79,14 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(q.points).toEqual(main.points);
   });
 
+  it('reads apparent power (kVA) too', async () => {
+    const r = await call('/trends', { series: 'node:site1:s_total,mtr-10:s_total', ...range });
+    const [s, main] = r.body.series;
+    expect(s.error).toBeUndefined();
+    expect(s.unit).toBe('kVA');
+    expect(s.points).toEqual(main.points);
+  });
+
   it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
     const r = await call('/trends', {
       series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
@@ -93,35 +101,39 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
   });
 });
 
+/** Replaces the mock tree with one transformer per meter below the site's supply. */
+function putIncomers(deviceIds: string[]) {
+  const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
+    id,
+    parentId,
+    kind,
+    name: id,
+    deviceId,
+    isTotal: kind === 'meter',
+  });
+  const put = hierarchyHandler({
+    path: '/hierarchy',
+    url: new URL('http://x/api/v1/hierarchy'),
+    method: 'PUT',
+    headers: new Headers({ 'If-Match': `"${mockHierarchy().revision}"` }),
+    body: {
+      siteId: 'site1',
+      nodes: [
+        node('site1', null, 'site', null),
+        node('grid', 'site1', 'supply', null),
+        ...deviceIds.flatMap((d, i) => [
+          node(`tx${i}`, 'grid', 'transformer', null),
+          node(`in${i}`, `tx${i}`, 'meter', d),
+        ]),
+      ],
+    },
+  })!;
+  expect(put.status).toBe(200);
+}
+
 describe('mock GET /trends with two incomers', () => {
   it('adds them up bucket by bucket', async () => {
-    const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
-      id,
-      parentId,
-      kind,
-      name: id,
-      deviceId,
-      isTotal: kind === 'meter',
-    });
-    const rev = mockHierarchy().revision;
-    const put = hierarchyHandler({
-      path: '/hierarchy',
-      url: new URL('http://x/api/v1/hierarchy'),
-      method: 'PUT',
-      headers: new Headers({ 'If-Match': `"${rev}"` }),
-      body: {
-        siteId: 'site1',
-        nodes: [
-          node('site1', null, 'site', null),
-          node('grid', 'site1', 'supply', null),
-          node('tx1', 'grid', 'transformer', null),
-          node('tx2', 'grid', 'transformer', null),
-          node('in1', 'tx1', 'meter', 'mtr-10'),
-          node('in2', 'tx2', 'meter', 'mtr-11'),
-        ],
-      },
-    })!;
-    expect(put.status).toBe(200);
+    putIncomers(['mtr-10', 'mtr-11']);
     const r = await call('/trends', {
       series: 'node:site1:p_total,mtr-10:p_total,mtr-11:p_total',
       ...range,
@@ -131,6 +143,17 @@ describe('mock GET /trends with two incomers', () => {
     expect(sum.points).toHaveLength(a.points.length);
     const k = 100;
     expect(sum.points[k].avg).toBeCloseTo(a.points[k].avg + b.points[k].avg, 10);
+  });
+
+  it('counts only the live meter beside a retired one, with no sum note', async () => {
+    putIncomers(['mtr-10', 'mtr-9']);
+    expect(mockHierarchy().retired.map((d) => d.id)).toEqual(['mtr-9']);
+    const r = await call('/trends', { series: 'node:site1:p_total,mtr-10:p_total', ...range });
+    const [site, main] = r.body.series;
+    expect(site.error).toBeUndefined();
+    expect(site.note).toBeUndefined();
+    expect(site.deviceId).toBe('mtr-10');
+    expect(site.points).toEqual(main.points);
   });
 });
 
