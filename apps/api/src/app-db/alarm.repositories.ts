@@ -5,6 +5,8 @@ import {
   AlarmTransitionKind,
   AlarmView,
 } from '@qtech-ems/contracts';
+import { systemRuleUuid } from '../alarms/engine-map';
+import { SYSTEM_RULE_IDS } from '../alarms/engine/system-rules';
 
 /**
  * Alarm v2 repositories (Plan B rev 3 B1.6, AD-B13): rules, alarm instances (with transitions) and
@@ -457,6 +459,8 @@ export abstract class AlarmInstanceRepository {
     at: Date,
   ): Promise<AlarmInstanceRecord | null>;
   abstract setChattering(id: string, chattering: boolean): Promise<void>;
+  /** Merges `patch` into the row's detail (built-in facts that change while the alarm is open). */
+  abstract setDetail(id: string, patch: Record<string, unknown>): Promise<void>;
   /** Occurrences of the alarm of `id` (see the header: rows plus re-arm pick-ups). */
   abstract occurrences(id: string): Promise<number>;
   /**
@@ -880,7 +884,8 @@ export const priorityFromRank = (rank: number | null): AlarmDbPriority =>
 
 /** The counter query of AD-B3 over alias `a` (works on both engines; `falseLit` is `false` or `0`). */
 export function countsSql(d: SqlDialect): string {
-  const counted = `(a.state = 'active' OR a.acknowledged_at IS NULL) AND a.suppressed = ${d.falseLit}`;
+  // the data-gap record is informational: it is in no badge count (same rule as the engine's counters)
+  const counted = `(a.state = 'active' OR a.acknowledged_at IS NULL) AND a.suppressed = ${d.falseLit} AND (a.rule_id IS NULL OR a.rule_id <> '${systemRuleUuid(SYSTEM_RULE_IDS.lineGap)}')`;
   const notShelved = `(a.shelved_until IS NULL OR a.shelved_until <= ${d.ph(2)})`;
   const live = `${counted} AND ${notShelved}`;
   const n = (cond: string) => `SUM(CASE WHEN ${cond} THEN 1 ELSE 0 END)`;
