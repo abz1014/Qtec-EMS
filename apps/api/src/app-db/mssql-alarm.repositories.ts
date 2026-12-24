@@ -48,6 +48,7 @@ import {
   toIncidentRecord,
   toRuleRecord,
   toTransitionRecord,
+  parseJsonObject,
 } from './alarm.repositories';
 import { DuplicateError } from './app.repositories';
 
@@ -572,6 +573,18 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
 
   async setChattering(id: string, chattering: boolean): Promise<void> {
     await this.db.execute(`UPDATE app.alarm SET chattering = @p2 WHERE id = @p1`, [id, chattering]);
+  }
+
+  async setDetail(id: string, patch: Record<string, unknown>): Promise<void> {
+    const rows = await this.db.query<{ detail: unknown }>(
+      `SELECT detail FROM app.alarm WHERE id = @p1`,
+      [id],
+    );
+    if (!rows[0]) return;
+    await this.db.execute(`UPDATE app.alarm SET detail = @p2 WHERE id = @p1`, [
+      id,
+      json({ ...parseJsonObject(rows[0].detail), ...patch }),
+    ]);
   }
 
   async occurrences(id: string): Promise<number> {
