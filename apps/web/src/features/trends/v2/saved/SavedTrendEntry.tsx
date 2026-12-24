@@ -35,8 +35,7 @@ import {
 import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData } from '../parts';
 import { energyGrid } from '../stack';
 import { trendLineOption } from '../trendOption';
-import { docToExplorer } from '../../explorer/entities';
-import { batchNotes, mixesKwh, planBatch, resolveDoc, savedRange } from './api';
+import { batchNotes, docToBuilder, mixesKwh, planBatch, resolveDoc, savedRange } from './api';
 
 const NOTE_BOX = 'trends-warn';
 /** Periods that end in the past: the range never moves, so the clock need not tick. */
@@ -240,7 +239,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     headers: ['Time', ...rows.map((r) => (r.unit ? `${r.name} (${r.unit})` : r.name))],
     rows: aligned.times.map((t, k) => [fmtDateTime(t), ...rows.map((r) => csvNum(r.data[k]))]),
   });
-  const editable = hier.data ? docToExplorer(doc, hier.data) !== null : false;
+  const editable = docToBuilder(doc) !== null;
   const styles = [...new Set(doc.series.map((s) => s.style).filter((x) => x !== 'line'))];
   const notes = [
     ...(mixed
