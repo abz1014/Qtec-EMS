@@ -1,7 +1,9 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  SUB_HOUR_DAY_START_MESSAGE,
   averageBasis,
+  periodNeedsSubHourData,
   type CostResponse,
   type EnergyUsageReportDoc,
   type PeriodCut,
@@ -109,6 +111,8 @@ export function costQuery(
 
 export type EnergyReportState =
   | { state: 'loading' }
+  /** The period cannot be built from the hourly readings, so nothing is asked for; `message` says why. */
+  | { state: 'blocked'; message: string }
   | { state: 'error'; retry: () => void; tooBig: string | null }
   | {
       state: 'ready';
@@ -255,11 +259,13 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [nodesFailed, refetch, retryAverage]);
   const tooBig = avg.tooBig;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
+  const blocked = !!run?.cut && periodNeedsSubHourData(run.cut, run.from, run.to);
   return useMemo((): EnergyReportState => {
+    if (blocked) return { state: 'blocked', message: SUB_HOUR_DAY_START_MESSAGE };
     if (failed) return { state: 'error', retry, tooBig };
     if (!run || !doc) return { state: 'loading' };
     return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, retry, tooBig]);
+  }, [run, doc, factor, cost, overlap, failed, retry, tooBig, blocked]);
 }
 
 /**

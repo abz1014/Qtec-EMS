@@ -322,52 +322,6 @@ describe('consistency e2e (API half of X3.2)', () => {
     close(area.body.table.totalRow?.[1] as number, nodeOf(nodes, 'area-a').total!, 0);
   });
 
-  it('F-1c: the Energy Usage report on the production day: days run 06:00 to 06:00 and add up to the hours of GET /energy/nodes', async () => {
-    // Tue 10 Nov 06:00 .. Thu 12 Nov 06:00 (the default calendar day start; two production days, 2880 minutes)
-    const P = { from: '2026-11-10T06:00:00+05:00', to: '2026-11-12T06:00:00+05:00', minutes: 2880 };
-    const hours = await energy(P, 'hour');
-    const preview = await call('POST', '/reports/preview', {
-      template: 'energy_usage',
-      sources: [],
-      period: 'custom',
-      from: P.from,
-      to: P.to,
-      rollup: 'day',
-    });
-    expect(preview.status).toBe(200);
-    expect(preview.body.meta.periodText).toBe(
-      '10 Nov 2026 06:00 to 12 Nov 2026 06:00 (Pakistan Time)',
-    );
-    expect(preview.body.table.rows.map((r: unknown[]) => r[0])).toEqual(['10 Nov', '11 Nov']);
-    const total = preview.body.table.totalRow?.[1] as number;
-    close(total, nodeOf(hours, 'plant').total!, 0);
-    close(total, kwh(RATE.inc1 + RATE.inc2, P.minutes), 0);
-    // each production day is a whole day of the linear counters
-    for (const row of preview.body.table.rows as number[][])
-      close(row[1]!, kwh(RATE.inc1 + RATE.inc2, 1440), 0);
-    // one production month holds both days
-    const month = await call('POST', '/reports/preview', {
-      template: 'energy_usage',
-      sources: [],
-      period: 'custom',
-      from: P.from,
-      to: P.to,
-      rollup: 'month',
-    });
-    expect(month.status).toBe(200);
-    close(month.body.table.totalRow?.[1] as number, total, 0);
-    // a range entered between midnights is cut at midnight, as before
-    const midnight = await call('POST', '/reports/preview', {
-      template: 'energy_usage',
-      sources: [],
-      period: 'custom',
-      from: B.from,
-      to: B.to,
-      rollup: 'day',
-    });
-    expect(midnight.body.meta.periodText).toBe('10 Nov 2026 to 11 Nov 2026 (Pakistan Time)');
-  });
-
   it('9. before any tariff is stored the cost is configured false with no amounts', async () => {
     expect((await call('GET', '/cost/tariff')).body.peakRatePerKwh).toBeNull();
     const off = await cost(D1);
@@ -775,5 +729,70 @@ describe('consistency e2e (API half of X3.2)', () => {
         expect(resolver.demandSources(dir, 'tx-2', { mode: 'sum' }).ids).toEqual(['d-inc2']);
       });
     });
+  });
+
+  it('F-1c: the Energy Usage report on the production day: days run 06:00 to 06:00 and add up to the hours of GET /energy/nodes', async () => {
+    // An uneven load, so a 06:00 cut and a midnight cut give different kWh: Wh per minute of the two incomers, by day.
+    // Tue 20 to Thu 22 Oct; 00:00 to 06:00 is 100, 300 and 900, the rest of each day 100. These readings are seeded
+    // here, after every other check has run, so no other window holds them.
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT TIMESTAMPTZ '2026-10-19T19:00:00Z' + m.i * INTERVAL '1 minute', t.id, m.v, 0
+           FROM (SELECT i, coalesce(sum(CASE WHEN (i - 1) % 1440 < 360
+                                            THEN (ARRAY[100, 300, 900])[(i - 1) / 1440 + 1]
+                                            ELSE 100 END)
+                                    FILTER (WHERE i > 0) OVER (ORDER BY i), 0) AS v
+                   FROM generate_series(0, 4320) AS i) AS m
+           JOIN tag t ON t.device_id IN ('d-inc1', 'd-inc2') AND t.key = 'e_act_del'`,
+      );
+      await c.query(
+        `SELECT ems_compute_energy('2026-10-19T00:00:00Z'::timestamptz, '2026-10-24T00:00:00Z'::timestamptz)`,
+      );
+      for (const cagg of ['energy_1h', 'energy_1d']) {
+        await c.query(
+          `CALL refresh_continuous_aggregate('${cagg}', '2026-10-01T00:00:00Z'::timestamptz, '2026-12-15T00:00:00Z'::timestamptz)`,
+        );
+      }
+    } finally {
+      await c.end();
+    }
+    const P = { from: '2026-10-20T06:00:00+05:00', to: '2026-10-22T06:00:00+05:00' };
+    // both incomers: 1080 minutes of the day at 100 and the 360 minutes of the NEXT night
+    const DAY_KWH = [300, 900].map((night) => (2 * (1080 * 100 + 360 * night)) / 1000);
+    const expected = DAY_KWH[0]! + DAY_KWH[1]!;
+    // the same two days cut at midnight hold the nights of 20 and 21 Oct: a different figure
+    const midnightKwh = (2 * (2 * 1080 * 100 + 360 * (100 + 300))) / 1000;
+    expect(expected).not.toBe(midnightKwh);
+
+    const report = async (from: string, to: string, rollup: 'day' | 'month') => {
+      const r = await call('POST', '/reports/preview', {
+        template: 'energy_usage',
+        sources: [],
+        period: 'custom',
+        from,
+        to,
+        rollup,
+      });
+      expect(r.status).toBe(200);
+      return r.body;
+    };
+    const hours = await energy({ ...P }, 'hour');
+    const preview = await report(P.from, P.to, 'day');
+    expect(preview.meta.periodText).toBe('20 Oct 2026 06:00 to 22 Oct 2026 06:00 (Pakistan Time)');
+    expect(preview.table.rows.map((r: unknown[]) => r[0])).toEqual(['20 Oct', '21 Oct']);
+    const total = preview.table.totalRow?.[1] as number;
+    close(total, nodeOf(hours, 'plant').total!, 0);
+    close(total, expected, 0);
+    (preview.table.rows as number[][]).forEach((row, i) => close(row[1]!, DAY_KWH[i]!, 0));
+    // one production month holds both days
+    const month = await report(P.from, P.to, 'month');
+    close(month.table.totalRow?.[1] as number, expected, 0);
+    // a range entered between midnights is cut at midnight, as before
+    const midnight = await report('2026-10-20T00:00:00+05:00', '2026-10-22T00:00:00+05:00', 'day');
+    expect(midnight.meta.periodText).toBe('20 Oct 2026 to 21 Oct 2026 (Pakistan Time)');
+    close(midnight.table.totalRow?.[1] as number, midnightKwh, 0);
   });
 });

@@ -244,6 +244,17 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     // The pages agree (answer C2): the Plant Summary "This week" and the Energy Usage report for the same week show the
     // same kWh, to the whole kWh the CSV days are rounded to.
     expect(Math.abs(summaryWeek - report.total)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    // Day by day too, not only the week: each production day of the report is the same day of the Plant Summary.
+    const reportDays = (await report.doc.locator('table').first().locator('tbody tr').all()).slice(
+      0,
+      weekRows.length,
+    );
+    expect(reportDays).toHaveLength(weekRows.length);
+    for (const [i, row] of reportDays.entries()) {
+      const cells = await row.locator('td, th').allInnerTexts();
+      // one value rounded to the whole kWh on each side
+      expect(Math.abs(num(cells[1]!) - Number(weekRows[i]![2])), cells[0]).toBeLessThanOrEqual(1);
+    }
     // The Last 30 Days gadget is on midnight days until the daily bars move (C3), so it is the other window.
     expect(summaryWeek).not.toBe(last30Week);
   });

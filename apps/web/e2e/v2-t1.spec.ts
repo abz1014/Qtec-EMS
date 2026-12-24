@@ -62,109 +62,38 @@ test.describe('trends v2', () => {
     await expect(canvas(page)).toBeVisible();
   });
 
-  test('site, then preset, then one more parameter, then another range', async ({ page }) => {
+  test('builder: pick meters and a quantity, plot, export CSV', async ({ page }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(url('/trends/new'));
-    await expect(page.getByRole('heading', { level: 1, name: 'New trend' })).toBeVisible();
-    // Level 1: the site is selected on a bare link; level 2 lists the site presets.
-    await expect(page.getByRole('heading', { level: 2, name: 'Site presets' })).toBeVisible();
-    await page.getByRole('button', { name: 'Site Load', exact: true }).click();
-    await expect(page.getByRole('heading', { level: 2, name: 'Site Load' })).toBeVisible();
-    await expect(page).toHaveURL(/\/trends\/site-load/);
+    await expect(page.getByRole('heading', { level: 2, name: 'New trend' })).toBeVisible();
+    await expect(page.locator('.trends-cnt')).toHaveText('3 selected');
     await expect(canvas(page)).toBeVisible();
-    await expect(page.locator('.trends-chip')).toHaveCount(1);
-    // Level 3: add Frequency from the meter's own tags; kW and Hz are two axes, each labelled by unit.
-    const params = page.getByRole('group', { name: 'Parameters' });
-    await params.getByText('Frequency', { exact: true }).first().click();
-    await params.getByRole('checkbox', { name: /Frequency/ }).click();
-    await expect(page.locator('.trends-chip')).toHaveCount(2);
-    await expect(page).toHaveURL(/t=p_total%2Cfreq/);
-    await expect(page.getByText(/Custom: parameters changed from the preset/)).toBeVisible();
-    // The range.
-    await page.getByRole('combobox', { name: 'Period' }).selectOption('last_7d');
-    await expect(page).toHaveURL(/r=last_7d/);
-    await expect(page.locator('.g-sub')).toContainText('27 Nov 2026');
-    await expect(canvas(page)).toBeVisible();
-    // The same link reproduces the view after a reload.
-    await page.reload();
-    await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_7d');
-    await expect(page.locator('.trends-chip')).toHaveCount(2);
-    // CSV of what is drawn.
-    const dl = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Export CSV' }).click();
-    expect((await dl).suggestedFilename()).toMatch(/\.csv$/);
-  });
-
-  test('meter, then preset: Voltages L-N ticks the three phases', async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new?n=m02'));
-    await expect(page.getByRole('heading', { level: 2, name: 'Meter presets' })).toBeVisible();
-    await expect(
-      page.getByRole('button', {
-        name: /^(Load \(kW\)|Voltages L-L|Current per Phase|PF & Reactive|Demand|Energy|Power Quality|Frequency|Voltages L-N)$/,
-      }),
-    ).toHaveCount(9);
-    await page.getByRole('button', { name: 'Voltages L-N', exact: true }).click();
-    await expect(page).toHaveURL(/p=v-ln/);
-    await expect(page.getByRole('heading', { level: 2, name: 'Voltages L-N' })).toBeVisible();
     await expect(page.locator('.trends-chip')).toHaveCount(3);
+
+    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('vln');
+    await page.getByLabel('Stacked tiles (one chart per series)').check();
+    await page.getByRole('button', { name: 'Plot', exact: true }).click();
+    await expect(page.locator('.trends-tile')).toHaveCount(3);
+    await expect(page.locator('.g-sub')).toContainText('V L-N avg - ');
+
+    const dl = page.waitForEvent('download');
+    await page.locator('.trends-acts').getByRole('button', { name: 'Export CSV' }).click();
+    expect((await dl).suggestedFilename()).toBe('new-trend.csv');
+
+    // kWh comes from the energy counters (per hour, per day on long ranges), not from average kW.
+    await page.getByRole('combobox', { name: 'Quantity' }).selectOption('kwh');
+    await page.getByLabel('Stacked tiles (one chart per series)').uncheck();
+    await page.getByRole('combobox', { name: 'Period' }).last().selectOption('last_7d');
+    await page.getByRole('button', { name: 'Plot', exact: true }).click();
+    await expect(page.locator('.g-sub')).toContainText('kWh - ');
+    await expect(page.locator('.trends-chip b').first()).toContainText('kWh');
     await expect(canvas(page)).toBeVisible();
-  });
 
-  test('picking a meter in the tree: the tree has search, health dots and a Retired filter', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new'));
-    const tree = page.getByRole('tree', { name: 'Meters' });
-    await expect(tree.getByRole('treeitem', { name: /Main Incomer.*Online/ })).toBeVisible();
-    await tree.getByRole('treeitem', { name: /Main Incomer/ }).click();
-    await expect(page).toHaveURL(/n=m01/);
-    await expect(page.getByRole('heading', { level: 2, name: 'Meter presets' })).toBeVisible();
-    await page.getByRole('searchbox', { name: 'Search meters' }).fill('Area A');
-    await expect(tree.getByRole('treeitem', { name: /Area A/ }).first()).toBeVisible();
-    await page.getByRole('checkbox', { name: 'Retired' }).click();
-    await expect(page).toHaveURL(/retired=1/);
-  });
-
-  test('more than 8 series: the first 8 are drawn and the page says so', async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new?n=m02,m03,m04&p=v-ln'));
-    await expect(page.getByText(/Showing the first 8 of 9 series/)).toBeVisible();
-    await expect(page.locator('.trends-chip')).toHaveCount(8);
-    await expect(canvas(page)).toBeVisible();
-  });
-
-  test('energy with 10 meters keeps the same cap, says so, and Save stays available', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    const ids = ['m01', 'm02', 'm03', 'm04', 'm05', 'm06', 'm07', 'm08', 'm09', 'm10'];
-    await page.goto(url(`/trends/new?n=${ids.join(',')}&t=e_act_del`));
-    await expect(page.getByText(/Showing the first 8 of 10 meters/)).toBeVisible();
-    await expect(page.locator('.trends-chip')).toHaveCount(8);
-    await expect(page.getByRole('button', { name: 'Save as trend' })).toBeEnabled();
-  });
-
-  test('Energy by Meter: Last 24 Hours sticks, also after a reload', async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/energy-meter'));
-    const period = page.getByRole('combobox', { name: 'Period' });
-    await expect(period).toHaveValue('last_7d');
-    await period.selectOption('last_24h');
-    await expect(period).toHaveValue('last_24h');
-    await expect(page).toHaveURL(/r=last_24h/);
-    await page.reload();
-    await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_24h');
-  });
-
-  test('three different units: a clear message, nothing is drawn', async ({ page }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(url('/trends/new?n=m02&t=p_total,i_a,freq'));
-    await expect(
-      page.getByText(/Stacked charts, one panel per unit, come in Part 2/),
-    ).toBeVisible();
-    await expect(page.locator('#content canvas')).toHaveCount(0);
+    // Seven meters selected: only six are plotted, and the page says so.
+    const boxes = page.locator('.trends-meters input[type=checkbox]');
+    const n = await boxes.count();
+    for (let i = 0; i < n; i++) if (!(await boxes.nth(i).isChecked())) await boxes.nth(i).check();
+    await expect(page.locator('.trends-warn')).toContainText('Maximum 6 series');
   });
 
   test('alarm window link applies from, to and the setpoint', async ({ page }) => {
@@ -210,13 +139,6 @@ test.describe('trends v2', () => {
       }) => {
         await page.setViewportSize({ width: w, height: h });
         await page.goto(url(path));
-        const chartStep = page
-          .getByRole('navigation', { name: 'Steps' })
-          .getByRole('button', { name: '3 Chart' });
-        // the explorer shows its steps on phones; the old viewer has none
-        await page.getByRole('heading', { level: 1 }).waitFor();
-        await page.waitForLoadState('networkidle');
-        if (await chartStep.isVisible()) await chartStep.click();
         await expect(canvas(page)).toBeVisible();
         const res = await new AxeBuilder({ page }).include('#content').analyze();
         expect(
@@ -238,32 +160,33 @@ test.describe('trends v2', () => {
 
     test('powerTrendHref at: same meters, quantity and +/- 1 h window', async ({ page }) => {
       await page.goto(url(powerTrendHref({ deviceIds: ['m02', 'm04'], quantity: 'v', at: AT })));
-      await expect(page).toHaveURL(/\/trends\/new\?/);
+      await expect(page).toHaveURL(/\/trends\/new\?meters=m02%2Cm04&qty=v&at=/);
+      await expect(page.locator('.trends-cnt')).toHaveText('2 selected');
+      await expect(page.getByRole('combobox', { name: 'Quantity' })).toHaveValue('vln');
       await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('window');
       await expect(page.locator('.g-sub')).toHaveText(
-        '03 Dec 2026 12:00 – 03 Dec 2026 14:00 (Pakistan Time)',
+        'V L-N avg - 03 Dec 2026 12:00 – 03 Dec 2026 14:00 (Pakistan Time)',
       );
-      // two meters, the L-N average voltage each
       await expect(page.locator('.trends-chip')).toHaveCount(2);
-      await expect(page.locator('.trends-chip b').first()).toContainText('V');
       await expect(canvas(page)).toBeVisible();
     });
 
     test('powerTrendHref from/to: that window, kW by default', async ({ page }) => {
       await page.goto(url(powerTrendHref({ deviceIds: ['m02'], from: FROM, to: TO })));
+      await expect(page.locator('.trends-cnt')).toHaveText('1 selected');
       await expect(page.locator('.g-sub')).toHaveText(
-        '03 Dec 2026 12:36 – 03 Dec 2026 14:36 (Pakistan Time)',
+        'kW - 03 Dec 2026 12:36 – 03 Dec 2026 14:36 (Pakistan Time)',
       );
       await expect(page.locator('.trends-chip')).toHaveCount(1);
-      await expect(page.locator('.trends-chip b').first()).toContainText('kW');
     });
 
     test('unknown meter is dropped with a note; junk parameters are ignored', async ({ page }) => {
       await page.goto(url('/trends/power?meters=m02,gone-9,m12&qty=zzz&at=nope'));
-      await expect(page.locator('.trends-chip')).toHaveCount(1);
+      await expect(page.locator('.trends-cnt')).toHaveText('1 selected');
       await expect(page.locator('.trends-warn')).toContainText(
         '2 meters from the link are no longer',
       );
+      await expect(page.getByRole('combobox', { name: 'Quantity' })).toHaveValue('kw');
       await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('last_24h');
     });
 

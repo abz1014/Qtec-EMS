@@ -175,6 +175,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
 
       const notes = [
         ...(win.notice ? [win.notice] : []),
+        ...win.longPeriodNotes,
         ...scopeNotes(scope),
         ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
         ...(leftOut

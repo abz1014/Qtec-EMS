@@ -348,6 +348,7 @@ export function energyModelOf(
   i: Pick<EnergyUsageInput, 'cost' | 'factor' | 'now'> & {
     scope: Scope;
     notice: string | null;
+    longPeriodNotes?: readonly string[];
   },
 ): ReportModel {
   const grain = doc.rollup;
@@ -418,6 +419,7 @@ export function energyModelOf(
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...(i.longPeriodNotes ?? []),
     ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
@@ -591,7 +593,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         cost,
         generatedBy: requester?.name ?? 'Unknown',
       };
-      return energyModelOf(buildEnergyDoc(input), { ...input, notice: win.notice });
+      return energyModelOf(buildEnergyDoc(input), {
+        ...input,
+        notice: win.notice,
+        longPeriodNotes: win.longPeriodNotes,
+      });
     },
   };
 }

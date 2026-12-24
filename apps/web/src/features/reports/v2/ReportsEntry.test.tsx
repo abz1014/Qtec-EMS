@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
+import { DEFAULT_CALENDAR_RULE, SUB_HOUR_DAY_START_MESSAGE } from '@qtech-ems/contracts';
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReportsEntry } from './ReportsEntry';
@@ -111,5 +111,47 @@ describe('Reports tab template switch', () => {
     expect(await screen.findByRole('button', { name: 'Generate report' })).toBeTruthy();
     await new Promise((r) => setTimeout(r, 50));
     expect(previews).toBe(0);
+  });
+});
+
+describe('a day start that is not a whole hour', () => {
+  it('the Energy Usage report says why, instead of generating for ever', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const p = new URL(String(input), 'http://x').pathname;
+        if (p.endsWith('/sites')) return json([{ id: 'showcase', name: 'Plant' }]);
+        if (p.endsWith('/production-calendar'))
+          return json({
+            siteId: 'showcase',
+            timeZone: 'Asia/Karachi',
+            rules: [
+              {
+                ...DEFAULT_CALENDAR_RULE,
+                dayStart: '06:30',
+                shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+              },
+            ],
+          });
+        if (p.endsWith('/energy/nodes')) asked.push(p);
+        return json({}, 500);
+      }),
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reports/energy-usage']}>
+          <ReportsEntry />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Period preset' }), {
+      target: { value: 'this_week' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate report' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(SUB_HOUR_DAY_START_MESSAGE);
+    expect(screen.queryByText('Generating report…')).toBeNull();
+    expect(asked).toEqual([]);
   });
 });

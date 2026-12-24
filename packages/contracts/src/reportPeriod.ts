@@ -46,6 +46,10 @@ export const reportUsesProductionDay = (template: ReportTemplateId): boolean =>
  */
 export const REPORT_PRODUCTION_MAX_DAYS = 62;
 
+/** Why a window that needs less than whole hours has no figure (the F-1a rule). The server and the web show the same words. */
+export const SUB_HOUR_DAY_START_MESSAGE =
+  "The production day starts at a time that is not a whole hour, so this report cannot be built on it yet. Ask your administrator to set a whole-hour day start.";
+
 /** True when an instant is a site midnight. */
 export const isSiteMidnight = (ms: number): boolean => startOfSiteDay(ms) === ms;
 
@@ -81,6 +85,17 @@ export interface ReportPeriodWindow {
 }
 
 /**
+ * True when a range is cut on the production day: it starts on a production day start that is not a site midnight,
+ * or it starts on a midnight day start and ends on one that is not midnight (the day start was moved off 00:00
+ * inside the range; the screens then change over on that day, and so does the report).
+ */
+function cutOnProductionDay(c: PeriodCut, from: number, to: number): boolean {
+  if (!Number.isFinite(from)) return false;
+  if (startsProductionDay(c, from)) return true;
+  return productionDayAt(c.rules, c.timeZone, from).start === from && startsProductionDay(c, to);
+}
+
+/**
  * The period before the running period is clipped: the custom range as sent, or the preset resolved at `now` (cut on
  * the production day where the preset is one the production day changes). `production` is the calendar when the range
  * starts on a production day, else null. NaN bounds for a custom range without valid dates.
@@ -105,7 +120,7 @@ export function reportRawRange(
     from = r.from;
     to = r.to;
   }
-  const production = c && Number.isFinite(from) && startsProductionDay(c, from) ? c : null;
+  const production = c && cutOnProductionDay(c, from, to) ? c : null;
   return { from, to, production };
 }
 
