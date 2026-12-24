@@ -178,15 +178,45 @@ describe("entered dates", () => {
       27,
       "expected",
     ]);
-    expect(bill(s, "2027-01-10")[2]).toBe("calendarMonth");
-    expect(bill(s, "2026-10-10")[2]).toBe("calendarMonth");
+    // a date is typed, so no bill may say "bill dates not set"
+    for (const date of ["2027-01-10", "2026-10-10"]) {
+      expect(billingPeriodForDate(s, TZ, date)).toMatchObject({
+        status: "expected",
+        startSource: "expected",
+        label: null,
+      });
+    }
+  });
+
+  it("with no billing day, a late typed date lengthens the bill before it", () => {
+    const s = set(null, "2026-12-20");
+    expect(bill(s, "2026-12-19")[0]).toBe("2026-12-01..2026-12-19");
+    expect(bill(s, "2026-12-20")[0]).toBe("2026-12-20..2027-01-31");
+  });
+
+  it("billing day 31 with a date typed just after a month end", () => {
+    const s = set(31, "2027-01-02");
+    expect(bill(s, "2027-01-01")[0]).toBe("2026-11-30..2027-01-01");
+    expect(bill(s, "2027-01-02")[0]).toBe("2027-01-02..2027-01-30");
+  });
+
+  it("billing day 1 with typed dates is not the calendar month", () => {
+    const s = set(1, "2026-12-01", "2027-01-01");
+    expect(billingPeriodForDate(s, TZ, "2026-12-15")).toMatchObject({
+      status: "entered",
+      label: null,
+    });
+    expect(billingPeriodForDate(s, TZ, "2027-03-15")).toMatchObject({
+      status: "expected",
+      label: null,
+    });
   });
 
   it("a date half way between two expected dates replaces the earlier one", () => {
-    // billing day 1: 16 December is 15 days after 1 December and 16 before 1 January
-    expect(bill(set(1, "2026-12-16"), "2026-12-20")[0]).toBe(
-      "2026-12-16..2026-12-31",
-    );
+    // billing day 1: 16 November is 15 days after 1 November and 15 before 1 December
+    const s = set(1, "2026-11-16");
+    expect(bill(s, "2026-11-15")[0]).toBe("2026-10-01..2026-11-15");
+    expect(bill(s, "2026-11-16")[0]).toBe("2026-11-16..2026-11-30");
   });
 
   it("uses the entered date as the first day of the new bill", () => {
@@ -194,6 +224,22 @@ describe("entered dates", () => {
     expect(bill(set(5, "2027-01-06"), "2027-01-06")[0]).toMatch(
       /^2027-01-06\.\./,
     );
+  });
+
+  it("refuses a year outside 2000 to 2100", () => {
+    for (const date of ["1999-12-31", "2101-01-01", "0227-01-05"]) {
+      expect(() => bill(set(5, date), "2027-01-01")).toThrow(RangeError);
+      expect(() => bill(set(5), date)).toThrow(RangeError);
+    }
+    expect(bill(set(5), "2000-01-01")[0]).toBe("1999-12-05..2000-01-04");
+    expect(
+      billingPeriodsBetween(
+        set(5),
+        TZ,
+        utc("2100-12-10T00:00:00Z"),
+        utc("2100-12-20T00:00:00Z"),
+      ),
+    ).toHaveLength(1);
   });
 
   it("rejects something that is not a date", () => {
@@ -235,10 +281,25 @@ describe("periods between two instants", () => {
     ).toEqual([]);
   });
 
-  it("refuses an endless range", () => {
+  it("returns up to 600 bills and refuses more", () => {
+    // 50 years of calendar months
+    const from = "2000-01-01T00:00:00+05:00";
+    expect(list(set(null), from, "2050-01-01T00:00:00+05:00")).toHaveLength(600);
     expect(() =>
-      list(set(null), "1900-01-01T00:00:00Z", "2027-01-01T00:00:00Z"),
-    ).toThrow(RangeError);
+      list(set(null), from, "2050-01-01T00:00:00.001+05:00"),
+    ).toThrow(
+      "The range covers more than 600 bills. Choose a shorter range.",
+    );
+  });
+
+  it("refuses an end or start that is not an instant", () => {
+    const at = utc("2027-01-01T00:00:00Z");
+    expect(() => billingPeriodsBetween(set(null), TZ, at, NaN)).toThrow(
+      RangeError,
+    );
+    expect(() => billingPeriodsBetween(set(null), TZ, NaN, at)).toThrow(
+      RangeError,
+    );
   });
 });
 
@@ -256,6 +317,26 @@ describe("another time zone with clock changes", () => {
     const autumn = oneDay("2027-10-31");
     expect([spring.days, (spring.end - spring.start) / HOUR]).toEqual([1, 23]);
     expect([autumn.days, (autumn.end - autumn.start) / HOUR]).toEqual([1, 25]);
+  });
+
+  it("a bill does not start early when the clock jumps at midnight", () => {
+    // Cairo, 24 April 2026: 00:00 does not exist, the clock goes to 01:00
+    const s = set(24);
+    const start = utc("2026-04-24T01:00:00+03:00");
+    const p = billingPeriodForDate(s, "Africa/Cairo", "2026-04-24");
+    expect(p.start).toBe(start);
+    expect(billingPeriodAt(s, "Africa/Cairo", start - 1).end).toBe(start);
+  });
+
+  it("starts at the first midnight when midnight happens twice", () => {
+    for (const [zone, date, first] of [
+      ["Asia/Amman", "2021-10-29", "2021-10-29T00:00:00+03:00"],
+      ["America/Havana", "2026-11-01", "2026-11-01T00:00:00-04:00"],
+    ] as const) {
+      const s = set(Number(date.slice(8)));
+      expect(billingPeriodForDate(s, zone, date).start).toBe(utc(first));
+      expect(billingPeriodAt(s, zone, utc(first)).startDate).toBe(date);
+    }
   });
 
   it("starts each bill at local midnight either side of a change", () => {

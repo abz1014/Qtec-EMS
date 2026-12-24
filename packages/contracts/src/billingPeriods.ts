@@ -3,8 +3,9 @@
  * moment belong to, and from when to when does that bill run?
  *
  * - Only start dates are stored. A bill ends where the next one starts, so there are no gaps and no overlaps.
- * - Dates the engineer entered win. The billing day fills the other months, marked "expected". With neither, a
- *   bill is the calendar month, labelled as the owner worded it (`BILL_NOT_SET_LABEL`).
+ * - Dates the engineer entered win. The billing day, or the 1st without one, fills the other months, marked
+ *   "expected". With no date typed and no billing day (or day 1), a bill is the calendar month, labelled as the
+ *   owner worded it (`BILL_NOT_SET_LABEL`).
  * - Bills start at 00:00 in the site time zone. They never read the production calendar (the 06:00 day start).
  *
  * How entered dates and filled months meet: each month has one default start (the billing day, or the 1st). An
@@ -27,6 +28,10 @@ export const BILL_NOT_SET_LABEL =
 
 /** The most bills `billingPeriodsBetween` returns; a longer range throws a RangeError. */
 export const MAX_BILLING_PERIODS = 600;
+
+/** Typed and requested dates must be in these years, so that a mistyped year is refused. */
+export const MIN_BILLING_YEAR = 2000;
+export const MAX_BILLING_YEAR = 2100;
 
 export interface BillingSettings {
   /** Bill dates the engineer entered (meter-reading dates), in any order. */
@@ -53,16 +58,19 @@ export interface BillingPeriod {
   days: number;
   startSource: BillingDateSource;
   endSource: BillingDateSource;
-  /** `entered`: both dates entered. `calendarMonth`: nothing set for either end. Otherwise `expected`. */
+  /**
+   * `entered`: both dates typed. `calendarMonth`: no date is typed at all and the billing day is not set or is 1.
+   * Otherwise `expected`.
+   */
   status: BillingDateSource;
   /** `BILL_NOT_SET_LABEL` when `status` is `calendarMonth`, else null. */
   label: string | null;
 }
 
 /**
- * THE ONE PLACE that says which bill the meter-reading day belongs to. Working rule (open question to the
- * owner): the reading date, entered or expected, is the first day of the new bill. If it belongs to the old bill
- * instead, return `addLabelDays(readingDate, 1)`.
+ * THE ONE PLACE that says which bill the meter-reading day belongs to. Owner answer 4 of 2026-12-24
+ * (provisional): the new bill, from midnight, so the reading date, entered or expected, is its first day. If it
+ * belongs to the old bill instead, return `addLabelDays(readingDate, 1)`.
  */
 export function billStartFromReadingDate(readingDate: string): string {
   return readingDate;
@@ -82,11 +90,17 @@ function assertDate(date: string): void {
   ) {
     throw new RangeError(`not a date (YYYY-MM-DD): ${date}`);
   }
+  const year = Number(date.slice(0, 4));
+  if (year < MIN_BILLING_YEAR || year > MAX_BILLING_YEAR) {
+    throw new RangeError(
+      `the year must be ${MIN_BILLING_YEAR} to ${MAX_BILLING_YEAR}: ${date}`,
+    );
+  }
 }
 
 /**
- * The billing day in one month. Working rule (open question to the owner): day 29, 30 or 31 in a shorter month is
- * the last day of that month.
+ * The billing day in one month. Owner answer 5 of 2026-12-24 (provisional): day 29, 30 or 31 in a shorter month
+ * is the last day of that month.
  */
 function billingDayInMonth(month: number, billingDay: number): string {
   const y = Math.floor(month / 12);
@@ -115,14 +129,14 @@ function billStarts({ enteredDates, billingDay }: BillingSettings) {
 
   // billing day 1 with no dates is the calendar month too: nobody has set a bill date
   const calendarMonth =
-    billingDay === null || (billingDay === 1 && entered.length === 0);
+    entered.length === 0 && (billingDay === null || billingDay === 1);
   const source: BillingDateSource = calendarMonth
     ? "calendarMonth"
     : "expected";
   const defaultIn = (month: number) =>
     calendarMonth
       ? billingDayInMonth(month, 1)
-      : billStartFromReadingDate(billingDayInMonth(month, billingDay));
+      : billStartFromReadingDate(billingDayInMonth(month, billingDay ?? 1));
 
   /** The month whose default an entered date replaces: the nearest one, the earlier on a tie. */
   const replacedMonth = (date: string) => {
@@ -178,7 +192,15 @@ export function billingPeriodForDate(
   date: string,
 ): BillingPeriod {
   assertDate(date);
-  const starts = billStarts(settings);
+  return periodOf(billStarts(settings), tz, date);
+}
+
+/** No year check: the bill after one that ends in the last allowed year is still a bill. */
+function periodOf(
+  starts: ReturnType<typeof billStarts>,
+  tz: string,
+  date: string,
+): BillingPeriod {
   const from = starts.onOrBefore(date);
   const to = starts.after(date);
   const status =
@@ -220,17 +242,21 @@ export function billingPeriodsBetween(
   from: number,
   to: number,
 ): BillingPeriod[] {
+  if (Number.isNaN(from) || Number.isNaN(to)) {
+    throw new RangeError("billingPeriodsBetween: from and to must be instants");
+  }
   const out: BillingPeriod[] = [];
   if (to <= from) return out;
+  const starts = billStarts(settings);
   let period = billingPeriodAt(settings, tz, from);
   while (period.start < to) {
     if (out.length === MAX_BILLING_PERIODS) {
       throw new RangeError(
-        `billingPeriodsBetween: the range covers more than ${MAX_BILLING_PERIODS} bills; ask for a shorter range`,
+        `The range covers more than ${MAX_BILLING_PERIODS} bills. Choose a shorter range.`,
       );
     }
     out.push(period);
-    period = billingPeriodForDate(settings, tz, period.endDate);
+    period = periodOf(starts, tz, period.endDate);
   }
   return out;
 }
