@@ -7,10 +7,11 @@ paths:
       summary: Utility connections (bills) of a site (F-4)
       description: |
         `UtilityBillingResponse` (`@qtech-ems/contracts`): `connections` (name, `billingDay`, `revision`, assigned
-        and effective incomers, `billDates` as typed, dated `sanctionedLoads`, the value in force today and the
-        running bill), `incomers` (supply type, assignable, retirement date, connection), `unassignedDeviceIds` and
-        `warnings`. With one connection every utility incomer feeds it; with two or more only the assigned ones, and
-        the others are listed as unassigned. Bills are computed with `billingPeriods.ts`; no cost or demand here.
+        incomers, `demandCombination`, `billDates` as typed, dated `sanctionedLoads`, the value in force today, the
+        running bill and `incomerDeviceIds`, the meters that feed that running bill), `incomers` (supply type,
+        assignable, retirement date, connection), `unassignedDeviceIds` and `warnings`. `incomers` is every meter that
+        may be assigned, over all of history: never add their readings up. With one connection every utility incomer
+        feeds it; with two or more only the assigned ones, and the others are listed as unassigned. Bills are computed with `billingPeriods.ts`; no cost or demand here.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
       responses:
@@ -21,7 +22,11 @@ paths:
   /billing/sites/{siteId}/connections:
     post:
       summary: Add a utility connection (admin)
-      description: Body `{ name, billingDay? }`. 409 when the name is taken. Audited as `utility_connection_create`.
+      description: |
+        Body `{ name, billingDay?, demandCombination? }`. `demandCombination` is `coincident` (default: the incomers'
+        demand is added minute by minute) or `separatePeaks` (each incomer's own maximum added). `separatePeaks` is
+        stored only and changes no figure until the demand service can calculate it. 409 when the name is taken.
+        Audited as `utility_connection_create`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -40,7 +45,8 @@ paths:
     put:
       summary: Rename a connection or set its billing day (admin)
       description: |
-        Body `{ revision, name, billingDay }` (`billingDay` 1 to 31 or null). 409 when `revision` is stale.
+        Body `{ revision, name, billingDay, demandCombination? }` (`billingDay` 1 to 31 or null; `demandCombination`
+        left out = unchanged, and `separatePeaks` is stored but not used yet). 409 when `revision` is stale.
         Audited as `utility_connection_update`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
@@ -59,7 +65,8 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
     delete:
       summary: Delete a connection with its incomers, sanctioned loads and bill dates (admin)
-      description: 409 for the site's only connection. Audited as `utility_connection_delete` with all old values.
+      description: |
+        409 for the site's only connection and for one that still has meters assigned. Audited as `utility_connection_delete` with all old values.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }

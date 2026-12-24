@@ -35,7 +35,7 @@ const tables = async (c: Client) =>
 const connections = async (c: Client) =>
   (
     await c.query(
-      `SELECT u.site_id, u.name, u.billing_day, l.start_date, l.kw
+      `SELECT u.site_id, u.name, u.billing_day, u.demand_combination, l.start_date, l.kw
          FROM app.utility_connection u LEFT JOIN app.sanctioned_load l ON l.connection_id = u.id
         ORDER BY u.site_id`,
     )
@@ -66,9 +66,30 @@ describe('migration 0031 on a filled database', () => {
   });
 
   const expected = [
-    { site_id: 's1', name: 'Utility connection', billing_day: null, start_date: null, kw: 1100 },
-    { site_id: 's2', name: 'Utility connection', billing_day: null, start_date: null, kw: null },
-    { site_id: 's3', name: 'Utility connection', billing_day: null, start_date: null, kw: null },
+    {
+      site_id: 's1',
+      name: 'Utility connection',
+      billing_day: null,
+      demand_combination: 'coincident',
+      start_date: null,
+      kw: 1100,
+    },
+    {
+      site_id: 's2',
+      name: 'Utility connection',
+      billing_day: null,
+      demand_combination: 'coincident',
+      start_date: null,
+      kw: null,
+    },
+    {
+      site_id: 's3',
+      name: 'Utility connection',
+      billing_day: null,
+      demand_combination: 'coincident',
+      start_date: null,
+      kw: null,
+    },
   ];
 
   it('gives each site one connection, copies contract MDI 1100 and changes no setting', async () => {

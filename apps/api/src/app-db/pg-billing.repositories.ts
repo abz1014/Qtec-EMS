@@ -1,4 +1,4 @@
-import type { IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
+import type { DemandCombination, IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
 import { AppDbService, type AppTx } from './app-db.service';
 import { BillingRepository, type BillingTx, type ConnectionRow } from './billing.repositories';
 
@@ -6,7 +6,7 @@ import { BillingRepository, type BillingTx, type ConnectionRow } from './billing
 const LOCK = `SELECT pg_advisory_xact_lock(hashtextextended('utility_billing:' || $1, 0))`;
 
 /** One statement, so the connections and what hangs on them are one snapshot. */
-const LIST = `SELECT c.id, c.site_id, c.name, c.billing_day, c.revision,
+const LIST = `SELECT c.id, c.site_id, c.name, c.billing_day, c.demand_combination, c.revision,
   ARRAY(SELECT i.device_id FROM utility_incomer i WHERE i.connection_id = c.id
          ORDER BY i.device_id COLLATE "C") AS device_ids,
   ARRAY(SELECT to_char(b.reading_date, 'YYYY-MM-DD') FROM billing_period b WHERE b.connection_id = c.id
@@ -22,6 +22,7 @@ interface Row {
   site_id: string;
   name: string;
   billing_day: number | null;
+  demand_combination: DemandCombination;
   revision: number;
   device_ids: string[];
   bill_dates: string[];
@@ -33,6 +34,7 @@ const toRow = (r: Row): ConnectionRow => ({
   siteId: r.site_id,
   name: r.name,
   billingDay: r.billing_day,
+  demandCombination: r.demand_combination,
   revision: r.revision,
   deviceIds: r.device_ids,
   billDates: r.bill_dates,
@@ -48,19 +50,20 @@ const bind = (tx: AppTx, siteId: string): BillingTx => ({
     );
     return new Map(rows.map((r) => [r.device_id, r.connection_id]));
   },
-  async insertConnection(id, name, billingDay, by) {
+  async insertConnection(id, v, by) {
     await tx.execute(
-      `INSERT INTO utility_connection (id, site_id, name, billing_day, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $5)`,
-      [id, siteId, name, billingDay, by],
+      `INSERT INTO utility_connection (id, site_id, name, billing_day, demand_combination, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $6)`,
+      [id, siteId, v.name, v.billingDay, v.demandCombination, by],
     );
   },
-  async updateConnection(id, name, billingDay, by) {
+  async updateConnection(id, v, by) {
     await tx.execute(
       `UPDATE utility_connection
-          SET name = $2, billing_day = $3, revision = revision + 1, updated_at = now(), updated_by = $4
+          SET name = $2, billing_day = $3, demand_combination = $4, revision = revision + 1,
+              updated_at = now(), updated_by = $5
         WHERE id = $1`,
-      [id, name, billingDay, by],
+      [id, v.name, v.billingDay, v.demandCombination, by],
     );
   },
   async touch(id, by) {

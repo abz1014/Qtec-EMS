@@ -10,6 +10,8 @@ import {
   billingPeriodAt,
   billingSettingsOf,
   calendarDateProblem,
+  retiredIdsForWindow,
+  utilityIncomersInWindow,
   ConnectionCreateSchema,
   ConnectionIncomersSchema,
   connectionIncomerDeviceIds,
@@ -41,6 +43,20 @@ export interface Change {
   result: UtilityBillingResponse;
 }
 
+const BAD_DATE = 'Enter a real date (year 2000 to 2100).';
+const BAD_REQUEST = 'The request is not in the expected form. Reload the page and try again.';
+/** What to tell a person when a field is wrong. */
+const FIELD_PROBLEMS: Record<string, string> = {
+  name: 'Give the connection a name of 1 to 80 characters.',
+  billingDay: 'The billing day is a number from 1 to 31, or empty.',
+  demandCombination:
+    "Choose how demand is added: minute by minute, or each meter's own maximum added.",
+  deviceIds: 'Choose each meter once.',
+  startDate: BAD_DATE,
+  date: BAD_DATE,
+  kw: 'The sanctioned load is a number of kW above 0.',
+};
+
 /** The part of a contracts schema used here. */
 interface Schema<T> {
   safeParse(
@@ -54,9 +70,9 @@ function parse<T>(schema: Schema<T>, body: unknown): T {
   const p = schema.safeParse(body);
   if (!p.success) {
     throw new BadRequestException(
-      p.error.issues
-        .map((i) => `${i.path.map(String).join('.') || 'body'}: ${i.message}`)
-        .join('; '),
+      [
+        ...new Set(p.error.issues.map((i) => FIELD_PROBLEMS[String(i.path[0])] ?? BAD_REQUEST)),
+      ].join(' '),
     );
   }
   return p.data;
@@ -68,10 +84,13 @@ const siteDate = (ms: number, tz: string) => {
   return `${p.y}-${pad(p.m)}-${pad(p.d)}`;
 };
 
+const SUPPLY_WORDS = { generator: 'a generator', solar: 'a solar', utility: 'a utility' } as const;
+
 /** The stored values of a connection, as the audit log keeps them. */
 const snapshot = (c: ConnectionRow) => ({
   name: c.name,
   billingDay: c.billingDay,
+  demandCombination: c.demandCombination,
   deviceIds: c.deviceIds,
   billDates: c.billDates,
   sanctionedLoads: c.sanctionedLoads.map(({ startDate, kw }) => ({ startDate, kw })),
@@ -91,7 +110,7 @@ export class BillingService {
 
   private async zoneOf(siteId: string): Promise<string> {
     const site = (await this.hierarchy.listSites()).find((s) => s.id === siteId);
-    if (!site) throw new NotFoundException(`site "${siteId}" not found`);
+    if (!site) throw new NotFoundException('This site does not exist.');
     const tz = site.timezone || SITE_TIMEZONE;
     try {
       new Intl.DateTimeFormat('en-US', { timeZone: tz });
@@ -107,54 +126,78 @@ export class BillingService {
       this.repo.supplyTypes(siteId),
       this.history.listDevices(),
     ]);
-    const retired = devices
+    const windows = devices.map((d) => ({
+      id: d.id,
+      enabled: d.enabled,
+      retiredAt: d.retired_at ? new Date(d.retired_at).toISOString() : null,
+    }));
+    const retired = windows
       .filter((d) => !d.enabled)
-      .map((d) => ({
-        deviceId: d.id,
-        retiredAt: d.retired_at ? new Date(d.retired_at).toISOString() : null,
-      }));
+      .map((d) => ({ deviceId: d.id, retiredAt: d.retiredAt }));
+    const names = new Map(devices.map((d) => [d.id, d.name]));
     return {
+      /** Every meter that may be assigned: all of history, never to be summed. */
       found: siteIncomers(tree.nodes, supplies, retired),
+      /** The utility incomers that count in [from, to). */
+      counted: (from: number, to: number) =>
+        utilityIncomersInWindow(tree.nodes, supplies, retiredIdsForWindow(windows, from, to)),
       retired: new Map(retired.map((r) => [r.deviceId, r.retiredAt])),
+      /** The meter's name for a message. */
+      name: (id: string) => names.get(id) ?? id,
     };
   }
 
   async get(siteId: string, at: number = Date.now()): Promise<UtilityBillingResponse> {
     const timeZone = await this.zoneOf(siteId);
     const rows = await this.repo.list(siteId);
-    const { found, retired } = await this.incomersOf(siteId);
-    const utility = found.filter((i) => i.supplyType === 'utility').map((i) => i.deviceId);
+    const { found, counted, retired, name } = await this.incomersOf(siteId);
     const shape = rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds }));
     const today = siteDate(at, timeZone);
+    const running = new Set<string>();
 
-    const connections: UtilityConnection[] = rows.map((c) => ({
-      id: c.id,
-      name: c.name,
-      billingDay: c.billingDay,
-      revision: c.revision,
-      assignedDeviceIds: c.deviceIds,
-      incomerDeviceIds: connectionIncomerDeviceIds(utility, shape, c.id),
-      billDates: c.billDates,
-      sanctionedLoads: c.sanctionedLoads,
-      sanctionedLoadKw: sanctionedLoadOn(c.sanctionedLoads, today)?.kw ?? null,
-      currentBill: billingPeriodAt(billingSettingsOf(c), timeZone, at),
-    }));
+    const connections: UtilityConnection[] = rows.map((c) => {
+      const currentBill = billingPeriodAt(billingSettingsOf(c), timeZone, at);
+      const utility = counted(currentBill.start, currentBill.end);
+      for (const d of utility) running.add(d);
+      return {
+        id: c.id,
+        name: c.name,
+        billingDay: c.billingDay,
+        demandCombination: c.demandCombination,
+        revision: c.revision,
+        assignedDeviceIds: c.deviceIds,
+        incomerDeviceIds: connectionIncomerDeviceIds(utility, shape, c.id),
+        billDates: c.billDates,
+        sanctionedLoads: c.sanctionedLoads,
+        sanctionedLoadKw: sanctionedLoadOn(c.sanctionedLoads, today)?.kw ?? null,
+        currentBill,
+      };
+    });
 
-    const feeds = new Map(connections.flatMap((c) => c.incomerDeviceIds.map((d) => [d, c.id])));
+    const assignedTo = new Map(rows.flatMap((c) => c.deviceIds.map((d) => [d, c.id])));
+    const only = rows.length === 1 ? rows[0]!.id : null;
     const warnings: string[] = [];
     const incomers: BillingIncomer[] = found.map((i) => ({
       ...i,
       assignable: i.supplyType === 'utility',
-      connectionId: feeds.get(i.deviceId) ?? null,
+      connectionId: i.supplyType === 'utility' ? (assignedTo.get(i.deviceId) ?? only) : null,
     }));
     for (const c of rows) {
+      if (c.demandCombination === 'separatePeaks') {
+        warnings.push(
+          `"${c.name}" is set to add each meter's own maximum demand. This is saved but not used yet: ` +
+            'demand is still added minute by minute.',
+        );
+      }
       for (const d of c.deviceIds) {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType === 'utility') continue;
         warnings.push(
           i
-            ? `Meter "${d}" is assigned to "${c.name}" but is on a ${i.supplyType} supply: not counted`
-            : `Meter "${d}" is assigned to "${c.name}" but is not a counted incomer of this site`,
+            ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
+                'so no bill includes it.'
+            : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
+                'so no bill includes it.',
         );
         if (!i) {
           incomers.push({
@@ -167,16 +210,17 @@ export class BillingService {
         }
       }
     }
-    const unassignedDeviceIds = unassignedIncomerDeviceIds(utility, shape);
+    const unassignedDeviceIds = unassignedIncomerDeviceIds([...running].sort(), shape);
     for (const d of unassignedDeviceIds) {
-      warnings.push(`Utility incomer "${d}" is not assigned to a bill: it is in no bill`);
+      warnings.push(`${name(d)} is not assigned to any connection, so no bill includes it.`);
     }
     return { siteId, timeZone, connections, incomers, unassignedDeviceIds, warnings };
   }
 
   private connection(rows: ConnectionRow[], id: string): ConnectionRow {
     const c = rows.find((r) => r.id === id);
-    if (!c) throw new NotFoundException(`utility connection "${id}" not found`);
+    if (!c)
+      throw new NotFoundException('This utility connection no longer exists. Reload the page.');
     return c;
   }
 
@@ -195,8 +239,7 @@ export class BillingService {
   }
 
   private dateParam(raw: string): string {
-    if (calendarDateProblem(raw))
-      throw new BadRequestException('date: not a real date (YYYY-MM-DD)');
+    if (calendarDateProblem(raw)) throw new BadRequestException(BAD_DATE);
     return raw;
   }
 
@@ -215,11 +258,15 @@ export class BillingService {
 
   createConnection(siteId: string, body: unknown, by: string | null): Promise<Change> {
     const input = parse(ConnectionCreateSchema, body);
-    const after = { name: input.name, billingDay: input.billingDay ?? null };
+    const after = {
+      name: input.name,
+      billingDay: input.billingDay ?? null,
+      demandCombination: input.demandCombination ?? 'coincident',
+    };
     return this.change(siteId, async (tx) => {
       this.freeName(await tx.list(), after.name);
       const id = randomUUID();
-      await tx.insertConnection(id, after.name, after.billingDay, by);
+      await tx.insertConnection(id, after, by);
       return { action: 'utility_connection_create', targetId: id, detail: { after } };
     });
   }
@@ -231,24 +278,35 @@ export class BillingService {
       const c = this.connection(rows, id);
       this.current(c, input.revision);
       this.freeName(rows, input.name, id);
-      await tx.updateConnection(id, input.name, input.billingDay, by);
+      const after = {
+        name: input.name,
+        billingDay: input.billingDay,
+        demandCombination: input.demandCombination ?? c.demandCombination,
+      };
+      await tx.updateConnection(id, after, by);
+      const { name, billingDay, demandCombination } = c;
       return {
         action: 'utility_connection_update',
         targetId: id,
-        detail: {
-          before: { name: c.name, billingDay: c.billingDay },
-          after: { name: input.name, billingDay: input.billingDay },
-        },
+        detail: { before: { name, billingDay, demandCombination }, after },
       };
     });
   }
 
-  deleteConnection(siteId: string, id: string): Promise<Change> {
+  async deleteConnection(siteId: string, id: string): Promise<Change> {
+    await this.zoneOf(siteId);
+    const { name } = await this.incomersOf(siteId);
     return this.change(siteId, async (tx) => {
       const rows = await tx.list();
       const c = this.connection(rows, id);
       if (rows.length === 1) {
         throw new ConflictException('A site keeps at least one utility connection.');
+      }
+      if (c.deviceIds.length > 0) {
+        throw new ConflictException(
+          `"${c.name}" still has meters assigned (${c.deviceIds.map(name).join(', ')}). ` +
+            'Take them off it first, then delete it.',
+        );
       }
       await tx.deleteConnection(id);
       return { action: 'utility_connection_delete', targetId: id, detail: { before: snapshot(c) } };
@@ -258,7 +316,7 @@ export class BillingService {
   async setIncomers(siteId: string, id: string, body: unknown, by: string | null): Promise<Change> {
     const input = parse(ConnectionIncomersSchema, body);
     await this.zoneOf(siteId);
-    const { found } = await this.incomersOf(siteId);
+    const { found, name } = await this.incomersOf(siteId);
     return this.change(siteId, async (tx) => {
       const rows = await tx.list();
       const c = this.connection(rows, id);
@@ -267,19 +325,20 @@ export class BillingService {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType !== 'utility') {
           throw new BadRequestException(
-            `Meter "${d}" is on a ${i.supplyType} supply: generator and solar incomers cannot be assigned to a bill`,
+            `${name(d)} is on ${SUPPLY_WORDS[i.supplyType]} supply. ` +
+              'Generator and solar incoming meters cannot be assigned to a bill.',
           );
         }
         // a meter that stopped being counted stays where it is; it cannot be newly assigned
         if (!i && !c.deviceIds.includes(d)) {
-          throw new BadRequestException(`Meter "${d}" is not an incomer of this site`);
+          throw new BadRequestException(`${name(d)} is not an incoming meter of this site.`);
         }
       }
       for (const [d, other] of await tx.assignments(input.deviceIds)) {
         if (other === id) continue;
-        const name = rows.find((r) => r.id === other)?.name ?? 'another site';
+        const holder = rows.find((r) => r.id === other)?.name ?? 'another site';
         throw new ConflictException(
-          `Meter "${d}" is already assigned to "${name}": an incomer belongs to one bill at most`,
+          `${name(d)} is already assigned to "${holder}". A meter belongs to one bill at most.`,
         );
       }
       const after = [...input.deviceIds].sort();
@@ -305,7 +364,7 @@ export class BillingService {
 
   private load(c: ConnectionRow, loadId: string): SanctionedLoad {
     const l = c.sanctionedLoads.find((x) => x.id === loadId);
-    if (!l) throw new NotFoundException(`sanctioned load "${loadId}" not found`);
+    if (!l) throw new NotFoundException('This sanctioned load no longer exists. Reload the page.');
     return l;
   }
 

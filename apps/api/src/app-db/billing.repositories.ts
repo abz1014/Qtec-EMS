@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import type { IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
+import type { DemandCombination, IncomerSupplyType, SanctionedLoad } from '@qtech-ems/contracts';
 
 /** One stored utility connection with everything that hangs on it (migration 0031, PostgreSQL only). */
 export interface ConnectionRow {
@@ -7,30 +7,23 @@ export interface ConnectionRow {
   siteId: string;
   name: string;
   billingDay: number | null;
+  demandCombination: DemandCombination;
   revision: number;
   deviceIds: string[];
   billDates: string[];
   sanctionedLoads: SanctionedLoad[];
 }
 
+export type ConnectionValues = Pick<ConnectionRow, 'name' | 'billingDay' | 'demandCombination'>;
+
 /** The writes and reads of one change; all of them run in one transaction, one change per site at a time. */
 export interface BillingTx {
   list(): Promise<ConnectionRow[]>;
   /** Which connection (of any site) each of these meters is assigned to. */
   assignments(deviceIds: readonly string[]): Promise<Map<string, string>>;
-  insertConnection(
-    id: string,
-    name: string,
-    billingDay: number | null,
-    by: string | null,
-  ): Promise<void>;
-  /** Sets name and billing day and raises the revision. */
-  updateConnection(
-    id: string,
-    name: string,
-    billingDay: number | null,
-    by: string | null,
-  ): Promise<void>;
+  insertConnection(id: string, values: ConnectionValues, by: string | null): Promise<void>;
+  /** Sets name, billing day and demand choice, and raises the revision. */
+  updateConnection(id: string, values: ConnectionValues, by: string | null): Promise<void>;
   /** Raises the revision (something else of the connection changed). */
   touch(id: string, by: string | null): Promise<void>;
   deleteConnection(id: string): Promise<void>;

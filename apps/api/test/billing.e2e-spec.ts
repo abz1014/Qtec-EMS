@@ -147,10 +147,12 @@ describe('utility connections e2e (PostgreSQL)', () => {
     expect(s.connections).toHaveLength(1);
     expect(s.connections[0]).toMatchObject({
       billingDay: null,
+      demandCombination: 'coincident',
       billDates: [],
       sanctionedLoads: [],
       sanctionedLoadKw: null,
-      incomerDeviceIds: ['grid-a', 'grid-b', 'grid-old'],
+      // grid-old was retired on 1 November, before the running bill: offered below, but it feeds nothing now
+      incomerDeviceIds: ['grid-a', 'grid-b'],
     });
     expect(s.connections[0]!.currentBill.status).toBe('calendarMonth');
     expect(s.incomers.map((i) => [i.deviceId, i.supplyType, i.assignable])).toEqual([
@@ -250,8 +252,11 @@ describe('utility connections e2e (PostgreSQL)', () => {
     ).toBe(409);
     const s = await state();
     expect(s.connections.map((c) => c.incomerDeviceIds)).toEqual([[], []]);
-    expect(s.unassignedDeviceIds).toEqual(['grid-a', 'grid-b', 'grid-old']);
-    expect(s.warnings).toHaveLength(3);
+    expect(s.unassignedDeviceIds).toEqual(['grid-a', 'grid-b']);
+    expect(s.warnings).toEqual([
+      'Grid A is not assigned to any connection, so no bill includes it.',
+      'Grid B is not assigned to any connection, so no bill includes it.',
+    ]);
   });
 
   it('an incomer belongs to one connection; generator, solar and foreign meters are refused', async () => {
@@ -273,7 +278,8 @@ describe('utility connections e2e (PostgreSQL)', () => {
     // a retired incomer with a date still counts for its past, so it can be assigned
     expect((await put(b, ['grid-b', 'grid-old'])).status).toBe(200);
     expect((await state()).unassignedDeviceIds).toEqual([]);
-    expect((await second()).incomerDeviceIds).toEqual(['grid-b', 'grid-old']);
+    expect((await second()).incomerDeviceIds).toEqual(['grid-b']);
+    expect((await second()).assignedDeviceIds).toEqual(['grid-b', 'grid-old']);
   });
 
   it('a meter that stops counting stays stored, is reported and can be taken off', async () => {
@@ -281,7 +287,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
     let b = await second();
     expect(b.assignedDeviceIds).toEqual(['grid-b', 'grid-old']);
     expect(b.incomerDeviceIds).toEqual(['grid-b']);
-    expect((await state()).warnings.join(' ')).toContain('"grid-old" is assigned');
+    expect((await state()).warnings.join(' ')).toContain(
+      'Old incomer is assigned to "Second feed"',
+    );
     const url = `${URL}/connections/${b.id}/incomers`;
     expect(
       (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
@@ -333,6 +341,40 @@ describe('utility connections e2e (PostgreSQL)', () => {
     expect(assigned.map((r) => r.status).sort()).toEqual([200, 409]);
   });
 
+  it('stores how demand is added and says that the second way is not used yet', async () => {
+    const b = await second();
+    const url = `${URL}/connections/${b.id}`;
+    const body = { name: 'Second feed', billingDay: null };
+    expect(
+      (
+        await call('admin', 'PUT', url, {
+          ...body,
+          revision: b.revision,
+          demandCombination: 'other',
+        })
+      ).status,
+    ).toBe(400);
+    const saved = await call('admin', 'PUT', url, {
+      ...body,
+      revision: b.revision,
+      demandCombination: 'separatePeaks',
+    });
+    expect(saved.status).toBe(200);
+    expect((saved.body as UtilityBillingResponse).warnings.join(' ')).toContain('not used yet');
+    // left out = unchanged
+    const c = await second();
+    await call('admin', 'PUT', url, { ...body, revision: c.revision });
+    expect((await second()).demandCombination).toBe('separatePeaks');
+  });
+
+  it('will not delete a connection while meters are assigned to it', async () => {
+    const b = await second();
+    const res = await call('admin', 'DELETE', `${URL}/connections/${b.id}`);
+    expect(res.status).toBe(409);
+    expect(res.body.message).toContain('still has meters assigned');
+    expect((await second()).assignedDeviceIds.length).toBeGreaterThan(0);
+  });
+
   it('keeps two sites apart', async () => {
     const other = await state('/billing/sites/s2');
     expect(other.connections).toHaveLength(1);
@@ -365,7 +407,12 @@ describe('utility connections e2e (PostgreSQL)', () => {
       name: 'Second feed',
       billingDay: 7,
     });
-    await call('admin', 'DELETE', `${URL}/connections/${c.id}`);
+    const d = await second();
+    await call('admin', 'PUT', `${URL}/connections/${d.id}/incomers`, {
+      revision: d.revision,
+      deviceIds: [],
+    });
+    expect((await call('admin', 'DELETE', `${URL}/connections/${c.id}`)).status).toBe(200);
 
     const events = await app.get(AuditRepository).list({ limit: 500 });
     const of = (action: string) => events.filter((e) => e.action === action);

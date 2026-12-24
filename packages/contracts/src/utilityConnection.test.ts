@@ -8,6 +8,7 @@ import {
   sanctionedLoadsInPeriod,
   siteIncomers,
   unassignedIncomerDeviceIds,
+  utilityIncomersInWindow,
   type SanctionedLoad,
 } from "./utilityConnection";
 
@@ -78,6 +79,46 @@ describe("site incomers", () => {
 
   it("is empty without a site node", () => {
     expect(siteIncomers([], new Map(), [])).toEqual([]);
+  });
+});
+
+describe("a replaced main meter", () => {
+  const retired = (...ids: string[]) =>
+    ids.map((deviceId) => ({ deviceId, retiredAt: "2026-11-01T00:00:00Z" }));
+  const listed = (meters: string[], gone: string[]) =>
+    siteIncomers(
+      [
+        node("site", null, "site"),
+        node("s1", "site", "supply"),
+        ...meters.map((d, i) => node(`m${i}`, "s1", "meter", d)),
+      ],
+      new Map(),
+      retired(...gone),
+    ).map((i) => i.deviceId);
+
+  it("lists the old and the new one, whichever comes first", () => {
+    expect(listed(["old", "new"], ["old"])).toEqual(["new", "old"]);
+    expect(listed(["new", "old"], ["old"])).toEqual(["new", "old"]);
+  });
+
+  it("lists two retired main meters and the live one", () => {
+    expect(listed(["a", "b", "live"], ["a", "b"])).toEqual(["a", "b", "live"]);
+    expect(listed(["live", "a", "b"], ["a", "b"])).toEqual(["a", "b", "live"]);
+  });
+
+  it("counts only what is not gone in the window", () => {
+    const nodes = [
+      node("site", null, "site"),
+      node("s1", "site", "supply"),
+      node("m0", "s1", "meter", "old"),
+      node("m1", "s1", "meter", "new"),
+    ];
+    expect(utilityIncomersInWindow(nodes, new Map(), new Set(["old"]))).toEqual(
+      ["new"],
+    );
+    expect(
+      utilityIncomersInWindow(nodes, new Map([["s1", "solar"]]), new Set()),
+    ).toEqual([]);
   });
 });
 

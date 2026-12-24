@@ -4,7 +4,8 @@
 -- utility_connection: one bill. utility_incomer: the meters assigned to it (one connection per meter at most).
 -- sanctioned_load: kW from a start date (NULL = from the beginning). billing_period: the bill (meter-reading) dates
 -- as typed; only starts are stored, a bill ends where the next one starts.
--- Upgrade: every site gets one connection; today's contract MDI is copied as its sanctioned load. The contract MDI
+-- Upgrade: every site gets one connection; where a contract MDI is set, it is copied as its sanctioned load.
+-- The contract MDI
 -- setting is left in place and every screen still reads it, so no figure changes. No bill date and no billing day is
 -- set, so bills stay calendar months. A site added later gets its connection from the trigger.
 -- No Timescale objects, so no `-- ems:pause-jobs` marker.
@@ -15,6 +16,9 @@ CREATE TABLE app.utility_connection (
   site_id     text        NOT NULL REFERENCES site(id) ON DELETE CASCADE,
   name        text        NOT NULL CONSTRAINT utility_connection_name_chk CHECK (char_length(name) BETWEEN 1 AND 80),
   billing_day integer     CONSTRAINT utility_connection_billing_day_chk CHECK (billing_day BETWEEN 1 AND 31),
+  -- owner answer N-2: how a shared bill's incomer demand is added; separatePeaks is stored but not used yet
+  demand_combination text NOT NULL DEFAULT 'coincident'
+              CONSTRAINT utility_connection_demand_chk CHECK (demand_combination IN ('coincident', 'separatePeaks')),
   revision    integer     NOT NULL DEFAULT 1,
   created_at  timestamptz NOT NULL DEFAULT now(),
   created_by  text,

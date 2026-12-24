@@ -3,12 +3,13 @@
  * incomers feed it, its sanctioned load from a start date and its bill dates. Only dates are stored; the bills
  * themselves come from `billingPeriods.ts`. Nothing here calculates money or demand.
  *
- * Open questions to the owner, each kept in one place:
- * - which bill the reading day belongs to: `billStartFromReadingDate` (billingPeriods.ts);
- * - one tariff for the whole installation or one per connection: one, so a connection has no tariff field
- *   (`UtilityConnection` below);
- * - splitting the demand charge when the sanctioned load changes inside a bill: `sanctionedLoadsInPeriod` returns
- *   the dated values and splits nothing.
+ * Owner answers of 2026-12-24 (provisional), and where each one lives:
+ * - 4 and 5, the reading day starts the new bill and day 29-31 is the last day of a shorter month:
+ *   `billingPeriods.ts`;
+ * - 15, both connections of a site share the same prices: a connection has no tariff field, only its own bill
+ *   dates, billing day and sanctioned load;
+ * - 8, a sanctioned load that changes inside a bill splits the demand charge by days: `sanctionedLoadsInPeriod`
+ *   returns the dated values; the split itself belongs to the cost calculation (B5).
  */
 import { z } from "zod";
 import type { BillingPeriod, BillingSettings } from "./billingPeriods";
@@ -18,6 +19,14 @@ import { MDI_MAX_KW } from "./settings";
 
 export const CONNECTION_NAME_MAX = 80;
 export const DEFAULT_CONNECTION_NAME = "Utility connection";
+
+/**
+ * How the demand of a shared bill's incomers is added (owner answer N-2): minute by minute (default), or each
+ * incomer's own maximum added. `separatePeaks` is stored only: it changes no figure until the demand service can
+ * calculate it.
+ */
+export const DEMAND_COMBINATIONS = ["coincident", "separatePeaks"] as const;
+export type DemandCombination = (typeof DEMAND_COMBINATIONS)[number];
 
 export const INCOMER_SUPPLY_TYPES = ["utility", "generator", "solar"] as const;
 export type IncomerSupplyType = (typeof INCOMER_SUPPLY_TYPES)[number];
@@ -34,11 +43,12 @@ export interface UtilityConnection {
   name: string;
   /** Day of the month the bill is expected to be read (1-31), or null if not set. */
   billingDay: number | null;
+  demandCombination: DemandCombination;
   /** Send it back with every change of this connection; a stale one is refused with 409. */
   revision: number;
   /** The incomers an admin assigned (stored). */
   assignedDeviceIds: string[];
-  /** The incomers that feed this bill (see `connectionIncomerDeviceIds`). */
+  /** The incomers that feed the running bill (`currentBill`); a meter retired before it is not one. */
   incomerDeviceIds: string[];
   /** Entered bill (meter-reading) dates, `YYYY-MM-DD`, exactly as typed, oldest first. */
   billDates: string[];
@@ -50,7 +60,10 @@ export interface UtilityConnection {
   currentBill: BillingPeriod;
 }
 
-/** A meter that measures the site's supply, or one that is still assigned to a bill. */
+/**
+ * A meter that may be assigned to a bill, or still is. This list covers all of history (a retired meter and the
+ * meters that took over are both in it): never add their readings up.
+ */
 export interface BillingIncomer {
   deviceId: string;
   /** From the supply it sits under; a meter under no supply is utility. */
@@ -59,7 +72,7 @@ export interface BillingIncomer {
   assignable: boolean;
   /** Set for a retired meter with a retirement date (it still counts for time before it). */
   retiredAt: string | null;
-  /** The bill it feeds, or null. */
+  /** The connection it is assigned to (or the site's only one), or null. */
   connectionId: string | null;
 }
 
@@ -68,7 +81,7 @@ export interface UtilityBillingResponse {
   timeZone: string;
   connections: UtilityConnection[];
   incomers: BillingIncomer[];
-  /** Utility incomers that feed no bill (only with two or more connections). Never guessed. */
+  /** Incomers of the running bills that are on none (only with two or more connections). Never guessed. */
   unassignedDeviceIds: string[];
   warnings: string[];
 }
@@ -116,6 +129,25 @@ interface IncomerNode {
 }
 
 /**
+ * The utility incomers that count in one window. `gone` = the meters that count for no part of it
+ * (`retiredIdsForWindow`). The same rule as F-2's `utilityIncomerDeviceIds` (#325), which replaces this.
+ */
+export function utilityIncomersInWindow(
+  nodes: Parameters<typeof incomerDeviceIds>[0],
+  supplyTypes: ReadonlyMap<string, IncomerSupplyType>,
+  gone: ReadonlySet<string>,
+): string[] {
+  const root = (nodes as readonly IncomerNode[]).find((n) => n.kind === "site");
+  if (!root) return [];
+  const other = new Set(
+    [...supplyTypes]
+      .filter(([, type]) => type !== "utility")
+      .flatMap(([nodeId]) => incomerDeviceIds(nodes, nodeId, gone)),
+  );
+  return incomerDeviceIds(nodes, root.id, gone).filter((d) => !other.has(d));
+}
+
+/**
  * The site's incomers with their supply type: the live ones, plus retired ones with a retirement date (they count
  * for bills before that date). A meter retired with no date is never counted, so it is not listed.
  */
@@ -136,8 +168,26 @@ export function siteIncomers(
     new Set(retired.map((r) => r.deviceId)),
     new Set(retired.filter((r) => r.retiredAt === null).map((r) => r.deviceId)),
   ];
-  const under = (nodeId: string) =>
-    views.flatMap((gone) => incomerDeviceIds(nodes, nodeId, gone));
+  // of two Totals side by side only the first counts, so a replaced main meter is also looked at without the other
+  const meters = nodes as readonly IncomerNode[];
+  const alone = retired
+    .filter((r) => r.retiredAt !== null)
+    .flatMap(({ deviceId }) => {
+      const own = meters.find((n) => n.deviceId === deviceId && n.isTotal);
+      if (!own) return [];
+      const gone = new Set(retired.map((r) => r.deviceId));
+      for (const n of meters)
+        if (n.parentId === own.parentId && n.isTotal && n.deviceId)
+          gone.add(n.deviceId);
+      gone.delete(deviceId);
+      return [{ deviceId, gone }];
+    });
+  const under = (nodeId: string) => [
+    ...views.flatMap((gone) => incomerDeviceIds(nodes, nodeId, gone)),
+    ...alone.flatMap((a) =>
+      incomerDeviceIds(nodes, nodeId, a.gone).filter((d) => d === a.deviceId),
+    ),
+  ];
   const typeOf = new Map<string, IncomerSupplyType>();
   for (const [nodeId, type] of supplyTypes) {
     if (type !== "utility") for (const d of under(nodeId)) typeOf.set(d, type);
@@ -198,12 +248,23 @@ const name = /* @__PURE__ */ z.string().trim().min(1).max(CONNECTION_NAME_MAX);
 const billingDay = /* @__PURE__ */ z.number().int().min(1).max(31).nullable();
 const kw = /* @__PURE__ */ z.number().finite().positive().max(MDI_MAX_KW);
 const revision = /* @__PURE__ */ z.number().int().positive();
+const demandCombination = /* @__PURE__ */ z.enum(DEMAND_COMBINATIONS);
 
 export const ConnectionCreateSchema = /* @__PURE__ */ z
-  .object({ name, billingDay: billingDay.optional() })
+  .object({
+    name,
+    billingDay: billingDay.optional(),
+    demandCombination: demandCombination.optional(),
+  })
   .strict();
 export const ConnectionUpdateSchema = /* @__PURE__ */ z
-  .object({ revision, name, billingDay })
+  .object({
+    revision,
+    name,
+    billingDay,
+    /** Left out = unchanged. */
+    demandCombination: demandCombination.optional(),
+  })
   .strict();
 export const ConnectionIncomersSchema = /* @__PURE__ */ z
   .object({
