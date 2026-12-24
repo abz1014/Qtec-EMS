@@ -22,7 +22,7 @@ Before you start:
 
 ## Fix
 
-Order matters. The collector keeps readings in its local buffer while it is stopped, so nothing is lost during the upgrade.
+Order matters. A stopped collector reads no meters: readings of the time it is stopped are not recorded. Meter counters keep counting, so energy totals catch up; momentary values (power, voltage) of that time are missing. Keep the stop short.
 
 1. Stop the collector, then the API (admin PowerShell, paths as in the dev layout; adjust to the site). How the API runs as a service at a customer site is not stated in the repo - ask the developer.
 

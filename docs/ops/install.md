@@ -91,7 +91,7 @@ Open PowerShell **as Administrator** in the release folder.
 
    ```powershell
    .\install\install.ps1 -DbName <database-name> -CollectorConfig C:\secure\site.yaml `
-       -AdminPasswordFile C:\secure\pgadmin.txt
+       -AdminPasswordFile C:\secure\pgadmin.txt -BackupDir D:\Backups\ems
    ```
 
    Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it needs at least 16 characters.) Add `-BackupDir <folder>` so the nightly backup is scheduled (see "Nightly backup"). If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
@@ -129,7 +129,7 @@ A password you bring yourself (`-DbPasswordFile`) needs at least 16 characters. 
 | What happened | Services |
 |---|---|
 | No database migration was applied, or the failing one was rolled back, and the program files are whole | The services that ran before are started again (`upgrade.ps1` first puts the old program files back). |
-| A migration was applied (or the database state cannot be read), or `install.ps1` had only half copied the program | **Left stopped on purpose.** An older program on a newer database is worse than being down. The script says what to do. |
+| A migration was applied (or the database state cannot be read), or `install.ps1` had only half copied the program | **Left stopped on purpose.** An older program on a newer database is worse than being down. The script says what to do. They are still set to start automatically: a restart of the PC starts them, so do not restart it before the fault is fixed. While they are stopped no meter is read. |
 
 When they are left stopped: fix the error, then run `install\install.ps1 -DbName <database-name> -BackupDir <folder>` of the **new** release. To go back instead, follow "Restoring after a failed install" in [../backup-restore.md](../backup-restore.md). The services start automatically when the PC restarts, so do not restart the PC before this is fixed.
 
@@ -161,7 +161,11 @@ The same command can be run again at any time. It keeps what is right and fixes 
 
 ### Nightly backup
 
-With `-BackupDir` the installer schedules the task `QtecEMS-DB-Backup` (daily 02:00, `-BackupTime`, runs as SYSTEM). The dump uses its own read-only database login (`ems_backup`, `pg_read_all_data`); its random password is in `secrets\db-backup-password.txt`. A task that already exists is left as it is. Without `-BackupDir` (or with `-SkipDatabase`) nothing is scheduled and the run says so.
+With `-BackupDir` the installer schedules the task `QtecEMS-DB-Backup` (daily 02:00, `-BackupTime`, runs as SYSTEM). The dump uses its own read-only database login (`ems_backup`, `pg_read_all_data`); its random password is in `secrets\db-backup-password.txt`. **This also happens on a repair of an existing site run with `-BackupDir`**: the login and the task are created if they are not there. Without `-BackupDir` (or with `-SkipDatabase`) nothing is scheduled and the run says so.
+
+An existing task is never replaced. The installer checks the dump task and the copy task separately, makes the one that is missing, tests the stored backup password, and names in its summary every option it did not apply. A `-BackupDbUser` that is the administrator, the application login, or a role with more than read rights is refused. `-BackupCopyTo` must be `\\server\share` or a folder on a fixed local drive.
+
+The installer warns when users other than SYSTEM and Administrators can write to the backup folder. Restrict it: a replaced dump runs as the database superuser at a restore. Weekly copies kept 8 weeks and the 36-hour alert are not built yet.
 
 Second copy on a NAS (create the folder first; one folder per site and server):
 
@@ -184,8 +188,12 @@ Both cases, step by step, and how to test them: [../backup-restore.md](../backup
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems
    ```
 
-   An upgrade changes no settings and creates no backup login or task. Steps: check the release and the install → stop the collector, then the API → back up the database (`db\scripts\backup.ps1`, the D-2 backup; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. The collector keeps readings in its buffer while it is stopped. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
+   An upgrade changes no settings and creates no backup login or task. Steps: check the release and the install → stop the collector, then the API → back up the database (the new release's `db\scripts\backup.ps1`; nothing is pruned; the upgrade stops if the backup fails) → move the old `bin`, `api`, `web`, `db` to `previous\<time>` (the templates are copied there) and copy the new ones in → apply new migrations → start the API, then the collector → check `/api/v1/health` and `/healthz`. The health address comes from `config\api.env` (`API_HOST`, `API_PORT`; `https` when `TLS_CERT_FILE` is set). If the upgrade fails before anything was replaced (for example the backup fails), the services that were running are started again. A stopped collector reads no meters: readings of the time the services are stopped are **not recorded**. Meter counters keep counting, so energy totals catch up; power, voltage and other momentary values of that time are missing. Before anything is stopped the database state is read, and a database that cannot be read or is marked dirty is refused. `config`, `secrets`, `data`, `logs` and your own templates are not touched. Only the two newest `previous` folders are kept (`-KeepPrevious`).
 3. If a step fails, see "If an install or upgrade fails". After an applied migration the new program files stay, the old ones are in `previous\<time>`, and the services are left stopped. **The database is not rolled back** by the script: restore the backup taken in step 2 of the upgrade as in [../backup-restore.md](../backup-restore.md), with the developer's agreement. Read [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md) before a release that has migrations (the owner approves those first).
+
+### Interrupted upgrade (power cut)
+
+While the program files are being replaced, `previous\upgrade-in-progress.json` names the folder that holds the old ones. Run `upgrade.ps1` again (the same new release): it first puts the old files back, then upgrades. `install.ps1` refuses until that is done. By hand: stop both services; for each of `bin`, `api`, `web`, `db`, `node` that is still in `previous\<time>`, rename the folder of the same name in the install root and move the old one there; copy `previous\<time>\VERSION.json` and the content of `previous\<time>\templates` back; delete `previous\upgrade-in-progress.json`; start the services.
 
 ## Uninstall
 
@@ -196,7 +204,7 @@ Both cases, step by step, and how to test them: [../backup-restore.md](../backup
 .\install\uninstall.ps1 -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS   # also config, secrets, buffer, templates, logs
 ```
 
-The database and the nightly backup task are never removed by the script. To remove the task: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false`. To drop the database, use `psql` as the PostgreSQL administrator, only after you are sure you have a backup.
+The database, the backup tasks, the account `svc-qtec-backup`, its NAS login and the database login `ems_backup` are never removed by the script: see "Removing the backup setup" in [../backup-restore.md](../backup-restore.md). To drop the database, use `psql` as the PostgreSQL administrator, only after you are sure you have a backup.
 
 ## When something fails
 
@@ -206,7 +214,9 @@ The database and the nightly backup task are never removed by the script. To rem
 | `install.ps1 does not put a different version over an existing one` | Another version is installed. Use `upgrade.ps1` (it takes a backup). |
 | `does not work for the database login` | The stored password no longer matches. Put the login's password back, or use `-ResetDbPassword`. |
 | `SERVICES LEFT STOPPED on purpose` | A migration ran before the failure. Follow the two ways in the message. |
-| `has no git tag` / `Node.js ... exactly` (build PC) | Tag the commit, or use the Node.js version in `tools/install/node-version.txt`. |
+| `has no git tag` / `Node.js ... exactly` / `-SkipBuild is refused` (build PC) | Tag the commit, use the Node.js version in `tools/install/node-version.txt`, and build without `-SkipBuild`. |
+| `the database is marked dirty` / `could not read the state of the database` | Nothing was stopped. Start PostgreSQL, or ask the developer about the half-applied migration. |
+| `-BackupDbUser ... is refused` | Choose a new name; the installer makes a read-only login. |
 | `refusing to change the database login` | The login exists and the password would change or is not known. Read the message; `-ResetDbPassword` sets a new one on purpose. |
 | `TimescaleDB extension is not installed` / `not in shared_preload_libraries` | Install or enable TimescaleDB for your PostgreSQL version; the installer does not do it. |
 | `TCP port ... is already used` | Another program uses the API port; pass another `-ApiPort`. |

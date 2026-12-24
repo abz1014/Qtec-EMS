@@ -20,7 +20,7 @@ The full procedure is in [../backup-restore.md](../backup-restore.md). In short:
 3. Ask the owner/developer which dump to use. A restore returns the data to the time of that dump; later readings in the database are not in it.
 4. Is the same PostgreSQL major version (17) and TimescaleDB version installed as when the dump was taken?
 5. The nightly task also copies each dump to a second location (the `-CopyTo` path given to `install-nightly-backup.ps1`; ask the developer for it, it is not in the repo). If the local folder is gone, restore from that copy: it has the same `.dump` and `.sha256` files. Task "Last Result" 3 means last night's second copy failed (the local dump is fine) - tell the developer.
-6. Targets: you lose at most the data since the last nightly dump (RPO 24 hours, proposed - the owner has not confirmed it yet). Restore time is in the "Targets" section of [../backup-restore.md](../backup-restore.md) (RTO target 4 hours, proposed; the restore itself prints `done in N s`).
+6. Targets: you lose at most the data since the last nightly dump (RPO 24 hours, owner answers 5 and 188). Restore time is in the "Targets" section of [../backup-restore.md](../backup-restore.md) (RTO 4 hours, which needs a ready installer image or a spare PC; the restore itself prints `done in N s`).
 
 ## Fix
 
@@ -34,6 +34,8 @@ The restore always goes into a NEW database name. Provide the password with `-Pa
 .\db\scripts\restore.ps1 -Backup D:\Backups\ems\<database>-<yyyyMMdd-HHmmss>.dump `
     -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored -PasswordFile <password-file>
 ```
+
+**Warning: a restored database belongs to the administrator, not to `ems` (`--no-owner`). Do not start the services on it until that is fixed**: by reading the scripts (not yet tried), it refuses every new reading. The check query, which must return no rows, is in [../backup-restore.md](../backup-restore.md) ("Restoring after a failed install"); ask the developer to reassign the tables.
 
 It must print `checksum ok`, `schema_migrations version N ok` and `done in N s`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
 
