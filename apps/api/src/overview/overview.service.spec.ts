@@ -118,7 +118,8 @@ describe('OverviewService', () => {
     repo.lastGoodReadings.mockResolvedValue([
       { device_id: 'mtr-10', last_bucket: new Date('2026-12-02T09:00:00Z') },
       { device_id: 'mtr-11', last_bucket: new Date('2026-12-02T09:59:30Z') },
-      { device_id: 'mtr-12', last_bucket: new Date('2026-12-02T09:58:00Z') },
+      // 5 s old, inside the online threshold: a stored time must not make the meter online
+      { device_id: 'mtr-12', last_bucket: new Date('2026-12-02T10:00:05Z') },
     ]);
     repo.findTags.mockResolvedValue([
       { id: 3, device_id: 'mtr-12', key: 'e_act_del', unit: 'Wh', is_counter: true },
@@ -131,7 +132,7 @@ describe('OverviewService', () => {
     // newest row failed: last seen is known, but it is not online and today's energy stays hidden
     expect(c).toMatchObject({
       online: false,
-      last_seen: '2026-12-02T09:58:00.000Z',
+      last_seen: '2026-12-02T10:00:05.000Z',
       today_kwh: null,
       today_complete: false,
     });
