@@ -1,0 +1,401 @@
+import { randomBytes } from 'node:crypto';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import {
+  CSRF_HEADER,
+  CSRF_VALUE,
+  ROLES,
+  Role,
+  SESSION_COOKIE,
+  type UtilityBillingResponse,
+} from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { hashToken } from '../src/auth/auth.service';
+import { Fixture, createFixture } from './db-fixture';
+
+/** Utility connections (F-4) against PostgreSQL: incomers, sanctioned load, bill dates, rights, audit, two sites. */
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
+const URL = '/billing/sites/s1';
+
+describe('utility connections e2e (PostgreSQL)', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let db: Client;
+  const tokens = new Map<string, string>();
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    await db.query(`INSERT INTO site (id, name, timezone) VALUES ('s2', 'Second', 'Asia/Karachi')`);
+    await db.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+      ('grid-a', 's1', 'Grid A', 'generic', 1, 'tcp1', true),
+      ('grid-b', 's1', 'Grid B', 'generic', 2, 'tcp1', true),
+      ('genset', 's1', 'Generator', 'generic', 3, 'tcp1', true),
+      ('pv', 's1', 'Solar', 'generic', 4, 'tcp1', true),
+      ('grid-old', 's1', 'Old incomer', 'generic', 5, 'tcp1', false),
+      ('grid-s2', 's2', 'Grid S2', 'generic', 6, 'tcp1', true)`);
+    await db.query(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('grid-old', '2026-11-01T00:00:00Z')`,
+    );
+    // the column of migration 0025 (F-2, not merged yet); a no-op once it is there
+    await db.query('ALTER TABLE app.hierarchy_node ADD COLUMN IF NOT EXISTS supply_type text');
+    const node = (
+      site: string,
+      id: string,
+      parent: string | null,
+      kind: string,
+      device: string | null,
+    ) =>
+      db.query(
+        `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+         VALUES ($1, $2, $3, $4, $2, $5, $6, $7, $8)`,
+        [
+          site,
+          id,
+          parent,
+          kind,
+          device,
+          device !== null,
+          `/${site}/${parent ?? ''}/${id}/`,
+          parent ? 1 : 0,
+        ],
+      );
+    await node('s1', 'root', null, 'site', null);
+    for (const d of ['grid-a', 'grid-b', 'genset', 'pv', 'grid-old']) {
+      await node('s1', `sup-${d}`, 'root', 'supply', null);
+      await node('s1', `m-${d}`, `sup-${d}`, 'meter', d);
+    }
+    await node('s2', 'root', null, 'site', null);
+    await node('s2', 'sup', 'root', 'supply', null);
+    await node('s2', 'm', 'sup', 'meter', 'grid-s2');
+    await db.query(
+      `UPDATE app.hierarchy_node SET supply_type = 'generator' WHERE id = 'sup-genset'`,
+    );
+    await db.query(`UPDATE app.hierarchy_node SET supply_type = 'solar' WHERE id = 'sup-pv'`);
+
+    app = await createApp({
+      databaseUrl: fixture.dsn,
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+      auth: 'on',
+      liveUrl: undefined,
+      weatherEnabled: false,
+    });
+    const users = app.get(UserRepository);
+    const sessions = app.get(SessionRepository);
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    for (const role of ROLES) {
+      const u = await users.create({
+        username: `u-${role}`,
+        displayName: role,
+        role,
+        passwordHash: '!',
+      });
+      const token = randomBytes(32).toString('base64url');
+      await sessions.create({
+        tokenHash: hashToken(token),
+        userId: u.id,
+        expiresAt: new Date(Date.now() + 3_600_000),
+        ip: null,
+        userAgent: null,
+      });
+      tokens.set(role, token);
+    }
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await db?.end();
+    await fixture?.drop();
+  });
+
+  const call = async (
+    who: Role | null,
+    method: 'GET' | 'PUT' | 'POST' | 'DELETE',
+    url: string,
+    body?: unknown,
+  ) => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: {
+        ...CSRF,
+        ...(who ? { cookie: `${SESSION_COOKIE}=${tokens.get(who)}` } : {}),
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as any };
+  };
+
+  const state = async (url = URL) =>
+    (await call('viewer', 'GET', url)).body as UtilityBillingResponse;
+  const byName = async (name: string) => (await state()).connections.find((c) => c.name === name)!;
+  const main = () => byName('Utility connection');
+  const second = () => byName('Second feed');
+
+  it('one connection takes every utility incomer; generator and solar take none', async () => {
+    const s = await state();
+    expect(s.connections).toHaveLength(1);
+    expect(s.connections[0]).toMatchObject({
+      billingDay: null,
+      billDates: [],
+      sanctionedLoads: [],
+      sanctionedLoadKw: null,
+      incomerDeviceIds: ['grid-a', 'grid-b', 'grid-old'],
+    });
+    expect(s.connections[0]!.currentBill.status).toBe('calendarMonth');
+    expect(s.incomers.map((i) => [i.deviceId, i.supplyType, i.assignable])).toEqual([
+      ['genset', 'generator', false],
+      ['grid-a', 'utility', true],
+      ['grid-b', 'utility', true],
+      ['grid-old', 'utility', true],
+      ['pv', 'solar', false],
+    ]);
+    expect(s.incomers.find((i) => i.deviceId === 'grid-old')!.retiredAt).toBe(
+      '2026-11-01T00:00:00.000Z',
+    );
+    expect(s.unassignedDeviceIds).toEqual([]);
+  });
+
+  it('each role gets its rights and nothing more', async () => {
+    const id = (await main()).id;
+    const date = `${URL}/connections/${id}/bill-dates`;
+    expect((await call(null, 'GET', URL)).status).toBe(401);
+    for (const role of ['viewer', 'operator'] as const) {
+      expect((await call(role, 'GET', URL)).status).toBe(200);
+      expect((await call(role, 'POST', date, { date: '2026-10-05' })).status).toBe(403);
+    }
+    const adminOnly: [method: 'POST' | 'PUT' | 'DELETE', url: string][] = [
+      ['POST', `${URL}/connections`],
+      ['PUT', `${URL}/connections/${id}`],
+      ['DELETE', `${URL}/connections/${id}`],
+      ['PUT', `${URL}/connections/${id}/incomers`],
+      ['POST', `${URL}/connections/${id}/sanctioned-loads`],
+      ['PUT', `${URL}/connections/${id}/sanctioned-loads/x`],
+      ['DELETE', `${URL}/connections/${id}/sanctioned-loads/x`],
+    ];
+    for (const [method, url] of adminOnly) {
+      expect((await call('engineer', method, url, {})).status).toBe(403);
+    }
+    expect((await call('engineer', 'POST', date, { date: '2026-10-05' })).status).toBe(201);
+    expect(
+      (await call('engineer', 'PUT', `${date}/2026-10-05`, { date: '2026-10-06' })).status,
+    ).toBe(200);
+    expect((await call('engineer', 'DELETE', `${date}/2026-10-06`)).status).toBe(200);
+  });
+
+  it('keeps bill dates exactly as typed and cuts the running bill from them', async () => {
+    const id = (await main()).id;
+    const date = `${URL}/connections/${id}/bill-dates`;
+    for (const d of ['2026-12-07', '2026-11-05']) {
+      expect((await call('engineer', 'POST', date, { date: d })).status).toBe(201);
+    }
+    const c = await main();
+    expect(c.billDates).toEqual(['2026-11-05', '2026-12-07']);
+    expect((await call('engineer', 'POST', date, { date: '2026-11-05' })).status).toBe(409);
+    expect((await call('engineer', 'POST', date, { date: '2026-02-30' })).status).toBe(400);
+    expect(
+      (await call('engineer', 'PUT', `${date}/2026-11-05`, { date: '2026-12-07' })).status,
+    ).toBe(409);
+    expect((await call('engineer', 'DELETE', `${date}/2026-01-01`)).status).toBe(404);
+    expect((await call('engineer', 'DELETE', `${date}/nonsense`)).status).toBe(400);
+  });
+
+  it('adds sanctioned loads from a date, one per date, and corrects them with the revision', async () => {
+    const id = (await main()).id;
+    const loads = `${URL}/connections/${id}/sanctioned-loads`;
+    expect((await call('admin', 'POST', loads, { startDate: null, kw: 1100 })).status).toBe(201);
+    expect((await call('admin', 'POST', loads, { startDate: '2027-01-01', kw: 1400 })).status).toBe(
+      201,
+    );
+    expect((await call('admin', 'POST', loads, { startDate: '2027-01-01', kw: 1 })).status).toBe(
+      409,
+    );
+    expect((await call('admin', 'POST', loads, { startDate: null, kw: 1 })).status).toBe(409);
+    expect((await call('admin', 'POST', loads, { startDate: null, kw: -5 })).status).toBe(400);
+    const c = await main();
+    expect(c.sanctionedLoads.map((l) => [l.startDate, l.kw])).toEqual([
+      [null, 1100],
+      ['2027-01-01', 1400],
+    ]);
+    const later = c.sanctionedLoads[1]!;
+    const body = { startDate: '2027-02-01', kw: 1500 };
+    expect(
+      (await call('admin', 'PUT', `${loads}/${later.id}`, { ...body, revision: c.revision - 1 }))
+        .status,
+    ).toBe(409);
+    expect(
+      (await call('admin', 'PUT', `${loads}/${later.id}`, { ...body, revision: c.revision }))
+        .status,
+    ).toBe(200);
+    expect((await call('admin', 'DELETE', `${loads}/${later.id}`)).status).toBe(200);
+    expect((await call('admin', 'DELETE', `${loads}/${later.id}`)).status).toBe(404);
+  });
+
+  it('two connections: an unassigned incomer is reported, not guessed', async () => {
+    expect(
+      (await call('admin', 'POST', `${URL}/connections`, { name: 'Second feed' })).status,
+    ).toBe(201);
+    expect(
+      (await call('admin', 'POST', `${URL}/connections`, { name: 'second FEED' })).status,
+    ).toBe(409);
+    const s = await state();
+    expect(s.connections.map((c) => c.incomerDeviceIds)).toEqual([[], []]);
+    expect(s.unassignedDeviceIds).toEqual(['grid-a', 'grid-b', 'grid-old']);
+    expect(s.warnings).toHaveLength(3);
+  });
+
+  it('an incomer belongs to one connection; generator, solar and foreign meters are refused', async () => {
+    const a = await main();
+    const b = await second();
+    const put = (c: { id: string; revision: number }, deviceIds: string[]) =>
+      call('admin', 'PUT', `${URL}/connections/${c.id}/incomers`, {
+        revision: c.revision,
+        deviceIds,
+      });
+    expect((await put(a, ['grid-a'])).status).toBe(200);
+    const twice = await put(b, ['grid-a']);
+    expect(twice.status).toBe(409);
+    expect(twice.body.message).toContain('one bill at most');
+    for (const bad of ['genset', 'pv', 'grid-s2', 'mtr-10', 'nothing']) {
+      expect((await put(b, [bad])).status).toBe(400);
+    }
+    expect((await put(b, ['grid-b', 'grid-b'])).status).toBe(400);
+    // a retired incomer with a date still counts for its past, so it can be assigned
+    expect((await put(b, ['grid-b', 'grid-old'])).status).toBe(200);
+    expect((await state()).unassignedDeviceIds).toEqual([]);
+    expect((await second()).incomerDeviceIds).toEqual(['grid-b', 'grid-old']);
+  });
+
+  it('a meter that stops counting stays stored, is reported and can be taken off', async () => {
+    await db.query(`DELETE FROM app.device_retirement WHERE device_id = 'grid-old'`);
+    let b = await second();
+    expect(b.assignedDeviceIds).toEqual(['grid-b', 'grid-old']);
+    expect(b.incomerDeviceIds).toEqual(['grid-b']);
+    expect((await state()).warnings.join(' ')).toContain('"grid-old" is assigned');
+    const url = `${URL}/connections/${b.id}/incomers`;
+    expect(
+      (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
+        .status,
+    ).toBe(200);
+    b = await second();
+    expect(
+      (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b'] })).status,
+    ).toBe(200);
+    b = await second();
+    expect(
+      (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
+        .status,
+    ).toBe(400);
+  });
+
+  it('of two people saving at once, one wins and one is told', async () => {
+    const a = await main();
+    const rename = (name: string) =>
+      call('admin', 'PUT', `${URL}/connections/${a.id}`, {
+        revision: a.revision,
+        name,
+        billingDay: null,
+      });
+    const renamed = await Promise.all([rename('Utility connection'), rename('Utility connection')]);
+    expect(renamed.map((r) => r.status).sort()).toEqual([200, 409]);
+
+    const date = `${URL}/connections/${a.id}/bill-dates`;
+    const added = await Promise.all(
+      [0, 1].map(() => call('engineer', 'POST', date, { date: '2027-03-05' })),
+    );
+    expect(added.map((r) => r.status).sort()).toEqual([201, 409]);
+
+    // the same free meter to two connections at once
+    const a2 = await main();
+    await call('admin', 'PUT', `${URL}/connections/${a2.id}/incomers`, {
+      revision: a2.revision,
+      deviceIds: [],
+    });
+    const both = [await main(), await second()];
+    const assigned = await Promise.all(
+      both.map((c) =>
+        call('admin', 'PUT', `${URL}/connections/${c.id}/incomers`, {
+          revision: c.revision,
+          deviceIds: ['grid-a'],
+        }),
+      ),
+    );
+    expect(assigned.map((r) => r.status).sort()).toEqual([200, 409]);
+  });
+
+  it('keeps two sites apart', async () => {
+    const other = await state('/billing/sites/s2');
+    expect(other.connections).toHaveLength(1);
+    expect(other.connections[0]!.billDates).toEqual([]);
+    expect(other.connections[0]!.incomerDeviceIds).toEqual(['grid-s2']);
+    const s1 = (await main()).id;
+    for (const [method, url, body] of [
+      ['POST', `/billing/sites/s2/connections/${s1}/bill-dates`, { date: '2027-01-05' }],
+      ['DELETE', `/billing/sites/s2/connections/${s1}`, undefined],
+      ['POST', `/billing/sites/s2/connections/${s1}/sanctioned-loads`, { startDate: null, kw: 5 }],
+    ] as const) {
+      expect((await call('admin', method, url, body)).status).toBe(404);
+    }
+    expect((await call('admin', 'GET', '/billing/sites/nope')).status).toBe(404);
+    const only = other.connections[0]!.id;
+    expect((await call('admin', 'DELETE', `/billing/sites/s2/connections/${only}`)).status).toBe(
+      409,
+    );
+  });
+
+  it('writes an audit row with old and new values for every change', async () => {
+    const b = await second();
+    const date = `${URL}/connections/${b.id}/bill-dates`;
+    await call('engineer', 'POST', date, { date: '2027-04-05' });
+    await call('engineer', 'PUT', `${date}/2027-04-05`, { date: '2027-04-07' });
+    await call('engineer', 'DELETE', `${date}/2027-04-07`);
+    const c = await second();
+    await call('admin', 'PUT', `${URL}/connections/${c.id}`, {
+      revision: c.revision,
+      name: 'Second feed',
+      billingDay: 7,
+    });
+    await call('admin', 'DELETE', `${URL}/connections/${c.id}`);
+
+    const events = await app.get(AuditRepository).list({ limit: 500 });
+    const of = (action: string) => events.filter((e) => e.action === action);
+    for (const action of [
+      'utility_connection_create',
+      'utility_connection_update',
+      'utility_connection_delete',
+      'utility_incomers_update',
+      'sanctioned_load_create',
+      'sanctioned_load_update',
+      'sanctioned_load_delete',
+      'bill_date_create',
+      'bill_date_update',
+      'bill_date_delete',
+    ]) {
+      expect([action, of(action).length > 0]).toEqual([action, true]);
+    }
+    expect(of('bill_date_update')[0]).toMatchObject({
+      actorName: 'u-engineer',
+      targetId: c.id,
+      detail: { siteId: 's1', before: { date: '2027-04-05' }, after: { date: '2027-04-07' } },
+    });
+    expect(of('sanctioned_load_update')[0]!.detail).toMatchObject({
+      before: { startDate: '2027-01-01', kw: 1400 },
+      after: { startDate: '2027-02-01', kw: 1500 },
+    });
+    expect(of('utility_connection_delete')[0]!.detail).toMatchObject({
+      before: { name: 'Second feed', billingDay: 7 },
+    });
+    // a refused change leaves no row: only the successful creates
+    expect(of('utility_connection_create')).toHaveLength(1);
+  });
+});

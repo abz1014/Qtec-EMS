@@ -19,6 +19,7 @@ import {
   costRoutes,
   weatherRoutes,
   productionCalendarRoutes,
+  billingRoutes,
 } from "./routes";
 
 export const ROLES = ["viewer", "operator", "engineer", "admin"] as const;
@@ -63,6 +64,10 @@ export const PERMISSIONS = {
   "tariff.manage": "admin",
   /** Add, edit and delete production calendar rules: the day start and the shifts (F-1). */
   "calendar.manage": "admin",
+  /** Utility connections, their incomers, billing day and sanctioned load (F-4). */
+  "billing.manage": "admin",
+  /** Enter, move and delete bill dates (F-4, owner answer N-3). */
+  "billing.dates.write": "engineer",
   /** Read the audit log. */
   "audit.read": "admin",
 } as const satisfies Record<string, Role>;
@@ -103,6 +108,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   ...costRoutes,
   ...weatherRoutes,
   ...productionCalendarRoutes,
+  ...billingRoutes,
 };
 
 /** Minimum role for a route access rule ('public' -> null: no session needed). */
