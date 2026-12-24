@@ -11,6 +11,7 @@ import { downloadText as statusText, useReportDownload } from './useReportDownlo
 import { REPORT_TOO_LARGE_TO_SAVE, reportParams, tooLargeToSave } from './api';
 import { toSiteIso } from '@/features/energy/model';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
+import { useCalendarCut } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import { ParamsForm, initialForm, type FormState } from './ParamsForm';
 import { ReportDocument } from './ReportDocument';
@@ -106,6 +107,19 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
         : null,
     [rep, run.notice],
   );
+  if (rep.state === 'blocked')
+    return (
+      <div className="rep-gen">
+        <div className="rep-toolbar rep-noprint">
+          <button type="button" className="btn-ghost" onClick={onBack}>
+            Back to parameters
+          </button>
+        </div>
+        <div className="rep-error" role="alert">
+          The report could not be generated: {rep.message}
+        </div>
+      </div>
+    );
   if (rep.state === 'error')
     return (
       <div className="rep-gen">
@@ -301,12 +315,28 @@ export function ReportsEntry() {
   const [forms, setForms] = useState(0);
   const [run, setRun] = useState<Run | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  // The site's production calendar: the report period is cut on it (F-1c).
+  const calendar = useCalendarCut();
+  const cut = useMemo(
+    () => ({ rules: calendar.rules, timeZone: calendar.timeZone }),
+    [calendar.rules, calendar.timeZone],
+  );
 
   // A new template starts at its parameter card.
   useEffect(() => {
     setRun(null);
     setMessage(null);
   }, [slug]);
+
+  // Generate before the calendar has loaded waits for it: the period is cut on the site's day start.
+  const [asked, setAsked] = useState<{ save: boolean } | null>(null);
+  const startRef = useRef<(saveAfter: boolean) => void>(() => undefined);
+  useEffect(() => {
+    if (asked && calendar.settled) {
+      setAsked(null);
+      startRef.current(asked.save);
+    }
+  }, [asked, calendar.settled]);
 
   if (!tpl) return <Navigate to="/reports/energy-usage" replace />;
   const form = memory.get(tpl.id) ?? initialForm(now);
@@ -318,7 +348,13 @@ export function ReportsEntry() {
   void forms;
   const mayStore = can('library.write.private');
   const start = (saveAfter: boolean) => {
-    const base = reportRange(form.preset, Date.now(), { from: form.from, to: form.to });
+    const base = reportRange(
+      form.preset,
+      Date.now(),
+      { from: form.from, to: form.to },
+      cut,
+      tpl.id,
+    );
     if (!base) return;
     const t = Date.now();
     const r = clampToToday(base, t);
@@ -333,6 +369,7 @@ export function ReportsEntry() {
       preset: form.preset,
       from: r.from,
       to: r.to,
+      cut: r.cut ?? null,
       rollup,
       generatedBy: me?.user.displayName ?? 'Unknown',
       saveAfter,
@@ -342,6 +379,8 @@ export function ReportsEntry() {
           : null,
     });
   };
+
+  startRef.current = start;
 
   // A run belongs to the template it was started for: after a template switch it is never shown (the reset
   // effect above clears it a render later).
@@ -364,8 +403,8 @@ export function ReportsEntry() {
         tpl={tpl}
         form={form}
         onChange={change}
-        onGenerate={() => start(false)}
-        onSave={() => start(true)}
+        onGenerate={() => setAsked({ save: false })}
+        onSave={() => setAsked({ save: true })}
         saveReason={mayStore ? null : 'Your role cannot save reports'}
         message={message}
         now={now}
