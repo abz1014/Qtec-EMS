@@ -24,7 +24,7 @@ const RATES_A = {
   mdiRatePerKw: 1000,
   fixedChargePerMonth: 30000,
 };
-/** From 16 November. */
+/** From 21 November: 20 days at the old rates, 10 at the new ones. */
 const RATES_B = {
   ...RATES_A,
   peakRatePerKwh: 50,
@@ -134,19 +134,19 @@ describe('golden numbers (E-1)', () => {
       // 3: only two readings, 17:00 and 19:00, 120 kWh apart
       await run('gap', at(13, '17:00'), 0, 0, 0);
       await run('gap', at(13, '19:00'), 0, 120_000, 0);
-      // 4: the counter restarts from 0 at 10:30
+      // 4: the counter shows 5,029 kWh at 10:29 and restarts at 5 kWh at 10:30
       await run('reset', at(10, '10:00'), 29, 5_000_000, 1000);
-      await run('reset', at(10, '10:30'), 30, 0, 1000);
-      // 5: both meters run 10:00 to 11:00 on two days
+      await run('reset', at(10, '10:30'), 30, 5000, 1000);
+      // 5: both meters run 10:00 to 11:00 on 10 November and 00:00 to 01:00 on the 11th
       for (const dev of ['live', 'retired']) {
         await run(dev, at(10, '10:00'), 60, 0, 1000);
-        await run(dev, at(11, '10:00'), 60, 60_000, 1000);
+        await run(dev, at(11, '00:00'), 60, 60_000, 1000);
       }
       // 6: 120 kW for an hour under the old rates, 240 kW for an hour under the new ones
       await run('rate', at(10, '10:00'), 60, 0, 2000);
-      await run('rate', at(20, '10:00'), 60, 120_000, 4000);
+      await run('rate', at(22, '10:00'), 60, 120_000, 4000);
       await demand('rate', at(10, '10:00'), 120);
-      await demand('rate', at(20, '10:00'), 240);
+      await demand('rate', at(22, '10:00'), 240);
       // 7: incomer 100 kWh, feeders 60 and 30 kWh, over the same 100 minutes
       await run('inc', at(10, '10:00'), 100, 0, 1000);
       await run('f1', at(10, '10:00'), 100, 0, 600);
@@ -221,7 +221,7 @@ describe('golden numbers (E-1)', () => {
       { 'if-match': '0' },
     );
     await send('POST', '/cost/tariff/versions', { tariff: RATES_A });
-    await send('POST', '/cost/tariff/versions', { tariff: RATES_B, effectiveFrom: '2026-11-16' });
+    await send('POST', '/cost/tariff/versions', { tariff: RATES_B, effectiveFrom: '2026-11-21' });
     await send('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.5 });
   }, 180_000);
 
@@ -278,16 +278,18 @@ describe('golden numbers (E-1)', () => {
     expect(hours.series.map((b: { energyKwh: number }) => b.energyKwh)).toEqual(Array(24).fill(60));
   });
 
-  it('2. peak and off-peak: 240 kWh at 40 and 120 kWh at 30 = 13,200', async () => {
+  it('2. peak and off-peak: 240 kWh at 40 and 120 kWh at 30, total 14,200', async () => {
     const r = await cost('n-tou', at(12, '00:00'), at(13, '00:00'));
     expect(r).toMatchObject({ peakKwh: 240, offpeakKwh: 120 });
-    expect(r.totals).toMatchObject({ peak: 9600, offpeak: 3600 });
+    // total = energy 13,200 + one day of the fixed charge 1,000
+    expect(r.totals).toMatchObject({ peak: 9600, offpeak: 3600, fixed: 1000, total: 14200 });
   });
 
-  it('3. a gap across the peak start: 120 kWh split 60 off-peak and 60 peak = 4,200', async () => {
+  it('3. a gap across the peak start: 120 kWh split 60 off-peak and 60 peak, total 5,200', async () => {
     const r = await cost('n-gap', at(13, '00:00'), at(14, '00:00'));
     expect(r).toMatchObject({ peakKwh: 60, offpeakKwh: 60 });
-    expect(r.totals).toMatchObject({ peak: 2400, offpeak: 1800 });
+    // total = energy 4,200 + one day of the fixed charge 1,000
+    expect(r.totals).toMatchObject({ peak: 2400, offpeak: 1800, fixed: 1000, total: 5200 });
   });
 
   it('4. a counter reset: 59 kWh, the minute of the reset is not counted', async () => {
@@ -310,9 +312,9 @@ describe('golden numbers (E-1)', () => {
     expect(r.totals).toEqual({
       offpeak: 12000,
       peak: 0,
-      mdi: 264000,
-      fixed: 45000,
-      total: 321000,
+      mdi: 256000,
+      fixed: 40000,
+      total: 308000,
     });
   });
 

@@ -8,11 +8,19 @@ checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden
 again. If the sum is right, the program is wrong. If a rule has changed, the owner must have decided it: change
 the sum, the test and `docs/decisions.md` together.
 
+## Words used
+
+- **kvarh**: reactive energy, which loads such as motors draw but which does no useful work (kWh is the useful
+  energy).
+- **Lagging**: reactive energy drawn by loads such as motors and transformers.
+- **Leading**: reactive energy in the opposite direction, typically from capacitors.
+- **MDI**: maximum demand, the highest demand (kW) in the billing period, which has its own charge on the bill.
+
 ## The rates and settings used
 
 All times are Pakistan time, November 2026 (30 days). Peak hours are 18:00 to 22:00.
 
-| | 1 to 15 November | from 16 November |
+| | 1 to 20 November | from 21 November |
 |---|---|---|
 | Peak rate, PKR per kWh | 40 | 50 |
 | Off-peak rate, PKR per kWh | 30 | 35 |
@@ -38,7 +46,9 @@ A meter uses 60 kWh every hour from 17:00 to 23:00 on 12 November.
 - Peak hours are those starting at 18:00, 19:00, 20:00 and 21:00: 4 x 60 = **240 kWh**.
 - Off-peak hours are those starting at 17:00 and 22:00: 2 x 60 = **120 kWh**.
 - Peak cost: 240 x 40 = **9,600**.
-- Off-peak cost: 120 x 30 = **3,600**. Together 13,200.
+- Off-peak cost: 120 x 30 = **3,600**. Energy together: 9,600 + 3,600 = 13,200.
+- Fixed charge for one day of November: 30,000 / 30 = 1,000.
+- Total for the day: 13,200 + 1,000 = **14,200**. This meter has no demand reading, so there is no MDI charge.
 
 ## 3. A gap across the peak start
 
@@ -47,23 +57,25 @@ between, so the energy is shared evenly over the minutes of the gap.
 
 - The gap is 120 minutes: 120 kWh / 120 = 1 kWh per minute.
 - 17:00 to 18:00 is off-peak: **60 kWh** x 30 = **1,800**.
-- 18:00 to 19:00 is peak: **60 kWh** x 40 = **2,400**. Together 4,200.
+- 18:00 to 19:00 is peak: **60 kWh** x 40 = **2,400**. Energy together: 1,800 + 2,400 = 4,200.
+- Total for the day, with 30,000 / 30 = 1,000 of fixed charge and no MDI charge: **5,200**.
 
 ## 4. A counter reset
 
-On 10 November a meter counts 1 kWh a minute from 10:00. At 10:30 its counter starts again from 0 (a meter
-replaced or reset), and counts 1 kWh a minute up to 11:00.
+On 10 November a meter counts 1 kWh a minute from 10:00, when its counter shows 5,000 kWh. At 10:29 it shows
+5,029 kWh. At 10:30 it shows 5 kWh (a meter replaced or reset), and counts 1 kWh a minute up to 11:00, when it
+shows 35 kWh.
 
-- 10:00 to 10:29: 29 kWh.
+- 10:00 to 10:29: 5,029 - 5,000 = 29 kWh.
 - 10:29 to 10:30: the counter went backwards, so this minute cannot be measured. It counts nothing (never a
-  negative figure, never the old total).
-- 10:30 to 11:00: 30 kWh.
+  negative figure, and not the 5 kWh the counter shows).
+- 10:30 to 11:00: 35 - 5 = 30 kWh.
 - Total: 29 + 30 = **59 kWh**, and the day is marked as incomplete with one reset.
 
 ## 5. A retired meter
 
-Two meters in one area each use 60 kWh from 10:00 to 11:00, on 10 November and again on 11 November. One of
-them is retired at the start of 11 November (00:00).
+Two meters in one area each use 60 kWh from 10:00 to 11:00 on 10 November, and 60 kWh again from 00:00 to 01:00
+on 11 November. One of them is retired at the start of 11 November (00:00).
 
 - The meter still in use: 60 + 60 = 120 kWh.
 - The retired meter: 60 kWh for 10 November, nothing afterwards.
@@ -71,10 +83,10 @@ them is retired at the start of 11 November (00:00).
 
 ## 6. A rate change in the month, with fixed charge and MDI
 
-One meter, the whole month of November. The rates change on 16 November.
+One meter, the whole month of November. The rates change on 21 November.
 
 - 10 November: 10:00 to 11:00 at a steady 120 kW = 120 kWh.
-- 20 November: 10:00 to 11:00 at a steady 240 kW = 240 kWh.
+- 22 November: 10:00 to 11:00 at a steady 240 kW = 240 kWh.
 
 Energy (both hours are off-peak), each at the rate of its own day:
 
@@ -83,17 +95,17 @@ Energy (both hours are off-peak), each at the rate of its own day:
 - Energy: 360 kWh, **12,000**. Peak energy: none.
 
 MDI is the highest demand of the whole month, **240 kW**. There is one MDI for the month, not one for each
-rate. Its charge is shared by days: 15 days at the old rate and 15 days at the new one.
+rate. Its charge is shared by days: 20 days (1 to 20) at the old rate and 10 days (21 to 30) at the new one.
 
-- Old: 240 x 1,000 x 15/30 = 120,000.
-- New: 240 x 1,200 x 15/30 = 144,000.
-- MDI charge: **264,000**.
+- Old: 240 x 1,000 x 20/30 = 160,000.
+- New: 240 x 1,200 x 10/30 = 96,000.
+- MDI charge: **256,000**.
 
 Fixed charge, shared by days in the same way:
 
-- 30,000 x 15/30 + 60,000 x 15/30 = 15,000 + 30,000 = **45,000**.
+- 30,000 x 20/30 + 60,000 x 10/30 = 20,000 + 20,000 = **40,000**.
 
-Total: 12,000 + 264,000 + 45,000 = **321,000**.
+Total: 12,000 + 256,000 + 40,000 = **308,000**.
 
 ## 7. Energy balance
 
@@ -147,3 +159,12 @@ These are left out on purpose, because other work is changing them or has not bu
 - Bill meter-reading dates. Example 6 uses the calendar month.
 - Leading reactive energy. The owner decided (OD-12) that power factor uses lagging minus leading kvarh. The
   Power Factor report does not use the leading counter today, so no golden number for it is fixed here yet.
+
+Other numbers rules of the plan that no example here protects:
+
+| Plan item | Rule | Where it is tested today |
+|---|---|---|
+| C-1 | Bad-reading guard: an impossible jump of the counter is held for review. In progress. | No test yet; the guard is not built. |
+| C-7 | A cost period longer than 62 days counts no hour twice. | `apps/api/test/cost-chunks.e2e-spec.ts`, `apps/api/src/cost/cost.chunks.spec.ts` |
+| C-8 | Wh, kWh and MWh counters give the same kWh. | `packages/contracts/src/energyUnits.test.ts`, `apps/api/src/hierarchy/node-energy.spec.ts`, `edge/collector/test/dbschema/query/counter_units_test.go` |
+| C-9 | Readings that arrive late are counted again. | `edge/collector/test/dbschema/energy/late_test.go`, `late2_test.go`, `spread_late_test.go` |
