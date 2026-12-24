@@ -1,0 +1,190 @@
+// F-1d, owner answer C3: how the energy reads follow the new time ranges, and the screen ranges outside the
+// gadget presets (Energy page, detail view, audit log, old Trends links).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_CALENDAR_RULE,
+  resolvePeriod,
+  siteMidnight,
+  toSiteIso,
+  type EnergyBucket,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
+import { defaultCustom, resolveDetailPeriod } from '@/features/dashboards/detail/detailPeriod';
+import { trendsHref } from '@/features/dashboards/detail/trendsLink';
+import { customRange, presetRange } from '@/features/energy/model';
+import { auditRange } from '@/features/setup/audit/auditQuery';
+import { parseLegacyQuery } from '@/features/trends/v2/model';
+import { api } from './client';
+import { useNodeEnergy } from './energyQueries';
+import { hourReadFrom } from './queries';
+
+afterEach(() => vi.restoreAllMocks());
+
+const H = 3_600_000;
+const cut: PeriodCut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+const at = (y: number, m: number, d: number, h = 0, min = 0) =>
+  siteMidnight(y, m - 1, d) + h * H + min * 60_000;
+const iso = (t: number) => new Date(t).toISOString();
+
+const wrap = () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+  );
+};
+
+const bucket = (ts: number, kwh: number): EnergyBucket => ({
+  ts: iso(ts),
+  energy: String(kwh * 1000),
+  energyKwh: kwh,
+  nOk: 60,
+  nGap: 0,
+  nReset: 0,
+  minutes: 60,
+  expectedMinutes: 60,
+  complete: true,
+});
+const response = (series: EnergyBucket[]) =>
+  ({
+    siteId: null,
+    tagKey: 'e_act_del',
+    grain: 'month',
+    unit: 'kWh',
+    nodes: [],
+    unassigned: [],
+    warnings: [],
+    devices: [{ deviceId: 'm1', tagKey: 'e_act_del', unit: 'Wh', series, total: 1 }],
+  }) as never;
+
+describe('Last 24 h energy', () => {
+  it('reads whole hours only, so no more than 24 hours are added up', async () => {
+    const r = resolvePeriod('last_24h', at(2026, 12, 17, 14, 23), 'none', cut);
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response([]));
+    renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: toSiteIso(r.current.from),
+          to: toSiteIso(r.current.to),
+          grain: 'hour',
+        }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy.mock.calls[0]![0].from).toBe(iso(at(2026, 12, 16, 15)));
+    // a day read and a read that already starts on the hour are sent as they are
+    expect(hourReadFrom(toSiteIso(r.current.from), 'day')).toBe(toSiteIso(r.current.from));
+    expect(hourReadFrom('2026-12-16T15:00:00+05:00', 'hour')).toBe('2026-12-16T15:00:00+05:00');
+  });
+});
+
+describe('production months (This year, Last 12 months)', () => {
+  it('asks for each month from 06:00 on the 1st and makes one bucket of it', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(at(2026, 3, 10, 12));
+    const r = resolvePeriod('this_year', at(2026, 3, 10, 12), 'none', cut);
+    const spy = vi.spyOn(api, 'nodeEnergy').mockImplementation(async (p) => {
+      const from = Date.parse(p.from);
+      const month = new Date(from + 5 * H).getUTCMonth();
+      // the service cuts at midnight: the month from the 1st 06:00, then the first six hours of the next one
+      return response([
+        bucket(siteMidnight(2026, month, 1), 100),
+        bucket(siteMidnight(2026, month + 1, 1), 1),
+      ]);
+    });
+    const { result } = renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: toSiteIso(r.current.from),
+          to: toSiteIso(r.current.to),
+          grain: 'month',
+          cut: r.cut,
+        }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    // the whole window (totals), then January, February and the running March
+    expect(spy.mock.calls.map((c) => [Date.parse(c[0].from), Date.parse(c[0].to)])).toEqual([
+      [at(2026, 1, 1, 6), at(2027, 1, 1, 6)],
+      [at(2026, 1, 1, 6), at(2026, 2, 1, 6)],
+      [at(2026, 2, 1, 6), at(2026, 3, 1, 6)],
+      [at(2026, 3, 1, 6), at(2026, 4, 1, 6)],
+    ]);
+    const series = result.current.data!.devices[0]!.series;
+    expect(series.map((b) => [b.ts, b.energyKwh])).toEqual(
+      [at(2026, 1, 1, 6), at(2026, 2, 1, 6), at(2026, 3, 1, 6)].map((t) => [iso(t), 101]),
+    );
+  });
+});
+
+describe('custom ranges and the other screens start at 06:00', () => {
+  const now = at(2026, 12, 17, 3);
+
+  it('Energy page: Last 7 / 30 days and custom dates', () => {
+    expect(presetRange('7d', now, cut)).toMatchObject({
+      from: at(2026, 12, 10, 6),
+      to: at(2026, 12, 17, 6),
+    });
+    expect(presetRange('30d', now, cut).from).toBe(at(2026, 11, 17, 6));
+    expect(customRange('2026-12-01', '2026-12-05', cut)).toEqual({
+      from: at(2026, 12, 1, 6),
+      to: at(2026, 12, 6, 6),
+      cut,
+    });
+    // too long to add up from hours: the same window, midnight day bars
+    expect(customRange('2026-01-01', '2026-06-30', cut)).toEqual({
+      from: at(2026, 1, 1, 6),
+      to: at(2026, 7, 1, 6),
+    });
+    expect(customRange('2026-12-05', '2026-12-01', cut)).toBeNull();
+  });
+
+  it('detail view: custom dates, their default, and the link to Trends', () => {
+    expect(defaultCustom(now, cut)).toEqual({ from: '2026-12-10', to: '2026-12-16' });
+    const p = resolveDetailPeriod(
+      'custom',
+      now,
+      'previous',
+      { from: '2026-12-01', to: '2026-12-03' },
+      cut,
+    );
+    expect(p.current).toMatchObject({ from: at(2026, 12, 1, 6), to: at(2026, 12, 4, 6) });
+    expect(p.previous).toMatchObject({ from: at(2026, 11, 28, 6), to: at(2026, 12, 1, 6) });
+    expect(p.buckets).toEqual([1, 2, 3].map((d) => at(2026, 12, d, 6)));
+    expect(trendsHref('e_act_del', null, p)).toContain('from=2026-12-01&to=2026-12-03');
+  });
+
+  it('detail view: Last 24 h is rolling', () => {
+    const p = resolveDetailPeriod('last_24h', at(2026, 12, 17, 14, 23), 'none', undefined, cut);
+    expect(p.current.from).toBe(at(2026, 12, 16, 14, 24));
+    expect(p.buckets).toHaveLength(24);
+    expect(p.inProgressIndex).toBe(23);
+  });
+
+  it('audit log: last 7 days and custom dates', () => {
+    const f = { fromDate: '2026-12-01', toDate: '2026-12-02' };
+    expect(auditRange({ ...f, preset: 'custom' }, now, cut)).toEqual({
+      from: at(2026, 12, 1, 6),
+      to: at(2026, 12, 3, 6),
+    });
+    expect(auditRange({ preset: 'custom', fromDate: '', toDate: '' }, now, cut)).toEqual({
+      from: null,
+      to: null,
+    });
+    expect(auditRange({ ...f, preset: 'last_7d' }, now, cut)).toEqual({
+      from: at(2026, 12, 10, 6),
+      to: at(2026, 12, 17, 6),
+    });
+  });
+
+  it('old Trends link with custom dates', () => {
+    const q = 'preset=custom&from=2026-12-01&to=2026-12-03';
+    expect(parseLegacyQuery('energy', q, now, cut).window).toEqual({
+      from: at(2026, 12, 1, 6),
+      to: at(2026, 12, 4, 6),
+    });
+  });
+});

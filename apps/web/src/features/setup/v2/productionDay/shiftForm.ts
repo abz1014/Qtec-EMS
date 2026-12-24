@@ -82,7 +82,7 @@ export function checkRuleForm(f: RuleForm, minFrom: string, ctx?: ChangeContext)
     s.name === ''
       ? 'Give the shift a name.'
       : !Number.isInteger(s.lengthMinutes) || s.lengthMinutes < CALENDAR_STEP_MINUTES
-        ? 'Needs a length of at least a quarter of an hour.'
+        ? 'Needs a length of at least one hour.'
         : undefined,
   );
   const rowsOk = rowErrors.every((e) => e === undefined);

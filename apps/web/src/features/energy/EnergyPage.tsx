@@ -153,15 +153,14 @@ export function EnergyPage() {
   const [customTo, setCustomTo] = useState(() => dateParam('to', Date.now()));
 
   const info = metricInfo(metric);
-  // Today, yesterday and this month are cut on the production day of the site (F-1b); a custom range and the
-  // rolling 7 and 30 days keep their midnight cuts.
+  // Every range is cut on the production day of the site (F-1b, owner answer C3).
   const cut = usePeriodCut();
   const todayText = useTodayLabel();
   // The range only moves at the day start, so a fresh `now` per preset change is enough.
   const range: Range | null = useMemo(
     () =>
       preset === 'custom'
-        ? customRange(customFrom, customTo)
+        ? customRange(customFrom, customTo, cut)
         : presetRange(preset, Date.now(), cut),
     [preset, customFrom, customTo, cut],
   );

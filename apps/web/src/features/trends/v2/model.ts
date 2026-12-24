@@ -1,6 +1,8 @@
 import {
   ALARM_TREND_PAD_MS,
   resolvePeriod,
+  addLabelDays,
+  productionDayByLabel,
   siteMidnight,
   siteParts,
   type PeriodCut,
@@ -221,6 +223,7 @@ export function parseLegacyQuery(
   kind: 'power' | 'energy',
   search: string | URLSearchParams,
   _now: number, // kept for callers: no v1 parameter is relative to now any more (month is the live period)
+  cut?: PeriodCut,
 ): LegacyQuery {
   const q = typeof search === 'string' ? new URLSearchParams(search) : search;
   const out: LegacyQuery = { meters: [], qty: null, period: null, window: null, notes: [] };
@@ -271,7 +274,13 @@ export function parseLegacyQuery(
   else if (preset === 'custom') {
     const a = dateInput(q.get('from'));
     const b = dateInput(q.get('to'));
-    if (a !== null && b !== null) win(a, b + DAY, 'date range');
+    // custom dates run from day start to day start (owner answer C3)
+    const start = (date: string, add: number) =>
+      productionDayByLabel(cut!.rules, cut!.timeZone, addLabelDays(date, add)).start;
+    if (a !== null && b !== null) {
+      if (cut) win(start(q.get('from')!, 0), start(q.get('to')!, 1), 'date range');
+      else win(a, b + DAY, 'date range');
+    }
     else out.notes.push('The dates in the link are not usable, so the default period is shown.');
   }
   return out;

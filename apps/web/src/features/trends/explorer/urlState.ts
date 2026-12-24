@@ -1,3 +1,4 @@
+import type { PeriodCut } from '@qtech-ems/contracts';
 import { parseAlarmLink, parseLegacyQuery, QTY, type TrendPeriodId } from '../v2/model';
 import { findPreset } from './model';
 
@@ -72,11 +73,12 @@ const list = (v: string | null): string[] =>
 export function parseExplorerUrl(
   pathname: string,
   search: string | URLSearchParams,
+  cut?: PeriodCut,
 ): ExplorerState {
   const q = typeof search === 'string' ? new URLSearchParams(search) : search;
   const id = pathname.replace(/\/+$/, '').split('/').pop() ?? 'new';
   const energyRoute = id === 'energy-meter';
-  const legacy = parseLegacyQuery(energyRoute ? 'energy' : 'power', q, Date.now());
+  const legacy = parseLegacyQuery(energyRoute ? 'energy' : 'power', q, Date.now(), cut);
   const alarm = parseAlarmLink(q);
   const notes = [...legacy.notes];
 

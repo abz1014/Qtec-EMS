@@ -46,7 +46,8 @@ export function EnergyByMeter({
   const h = useHierarchy();
   // An old /trends/energy link (meters, metric, preset, from, to) opens the same view; read once per mount.
   const [params] = useSearchParams();
-  const [legacy] = useState(() => parseLegacyQuery('energy', params, Date.now()));
+  const cut = usePeriodCut();
+  const legacy = useMemo(() => parseLegacyQuery('energy', params, Date.now(), cut), [params, cut]);
   const allSources = useMemo(() => stackSources(h.data), [h.data]);
   // `meters` narrows the bars to the bar holding each linked meter (an area's own Total meter counts for the
   // meters below it). Meters that no longer exist or are retired are dropped; the user can undo the narrowing.
@@ -88,7 +89,6 @@ export function EnergyByMeter({
     legacy.period === 'today' || legacy.period === 'yesterday' ? 'hour' : 'day',
   );
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
-  const cut = usePeriodCut();
   const todayText = useTodayLabel();
   const range = useMemo(
     () => trendRange(period, now, customWindow, cut),

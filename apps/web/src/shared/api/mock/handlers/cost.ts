@@ -5,7 +5,9 @@ import {
   isTariffConfigured,
   siteMidnight,
   siteParts,
+  productionBucketStarts,
   startOfSiteDay,
+  startsProductionDay,
   startOfSiteMonth,
   TariffDocSchema,
   TariffVersionInputSchema,
@@ -16,6 +18,7 @@ import {
   type TariffDoc,
   type TariffVersion,
 } from '@qtech-ems/contracts';
+import { mockCalendarCut } from './productionCalendar';
 import { json, type MockHandler } from './types';
 
 const HOUR = 3_600_000;
@@ -188,11 +191,12 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
   }
   const buckets: CostBucket[] = [];
   if (grain !== 'total') {
-    const starts = bucketStarts(
-      grain === 'day' ? startOfSiteDay(from) : startOfSiteMonth(from),
-      to,
-      grain,
-    );
+    // as the API: a window that starts on a production day start has production-day buckets
+    const cut = mockCalendarCut();
+    const starts =
+      grain === 'day' && startsProductionDay(cut, from)
+        ? productionBucketStarts(from, to, 'day', cut)
+        : bucketStarts(grain === 'day' ? startOfSiteDay(from) : startOfSiteMonth(from), to, grain);
     starts.forEach((b0, i) => {
       const b1 =
         starts[i + 1] ??

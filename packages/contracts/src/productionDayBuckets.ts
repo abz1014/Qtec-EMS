@@ -93,6 +93,33 @@ function buildDays(
     });
 }
 
+/**
+ * Add the calendar-month buckets the service returns for one production-month window into one bucket (the window
+ * starts and ends at the day start, so it holds part of two calendar months). `expectedRows` is how many calendar
+ * months the elapsed part of the window touches: a missing row means missing data, so the bucket is not complete.
+ */
+export function sumToBucket(
+  rows: readonly EnergyBucket[],
+  ts: number,
+  expectedRows: number,
+): EnergyBucket | null {
+  if (rows.length === 0) return null;
+  const withEnergy = rows.filter((r) => r.energy !== null);
+  const out: EnergyBucket = {
+    ts: new Date(ts).toISOString(),
+    energy: withEnergy.length ? String(round(withEnergy.reduce((a, r) => a + Number(r.energy), 0))) : null,
+    nOk: sum(rows, "nOk"),
+    nGap: sum(rows, "nGap"),
+    nReset: sum(rows, "nReset"),
+    minutes: sum(rows, "minutes"),
+    expectedMinutes: sum(rows, "expectedMinutes"),
+    complete: rows.length >= expectedRows && rows.every((r) => r.complete),
+  };
+  if (withEnergy.length && withEnergy.every((r) => r.energyKwh !== undefined))
+    out.energyKwh = round(withEnergy.reduce((a, r) => a + (r.energyKwh as number), 0));
+  return out;
+}
+
 const sum = (rows: readonly EnergyBucket[], k: "nOk" | "nGap" | "nReset" | "minutes" | "expectedMinutes") =>
   rows.reduce((a, r) => a + r[k], 0);
 

@@ -5,12 +5,12 @@ import {
 } from '@qtech-ems/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { permissionReason, useAuth } from '@/app/auth';
-import { Button, Field, Skeleton, TextInput } from '@/design';
+import { Button, Field, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { useProductionCalendar } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../tariff/setupCard.css';
-import { useCalendarMutations } from './useProductionDay';
+import { useCalendarMutations, useWeekStartMutation } from './useProductionDay';
 import {
   DAY_MINUTES,
   checkRuleForm,
@@ -110,12 +110,12 @@ function RuleFormView({
           </Field>
           <Field
             label="Day starts at (site time)"
-            hint="The production day runs from this time to the same time next day."
+            hint="A whole hour. The production day runs from this time to the same time next day."
             error={err(check.dayStart)}
           >
             <TextInput
               type="time"
-              step={900}
+              step={3600}
               value={form.dayStart}
               onChange={(e) => setForm((f) => ({ ...f, dayStart: e.target.value }))}
             />
@@ -189,6 +189,72 @@ function RuleFormView({
         <Button onClick={onCancel}>Cancel</Button>
       </div>
     </form>
+  );
+}
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+/** The day the week starts on (owner answer C1): a site setting, saved on its own, not dated. */
+function WeekStart({ cal }: { cal: ProductionCalendarResponse }) {
+  const { can } = useAuth();
+  const reason = can('calendar.manage') ? null : permissionReason('calendar.manage');
+  const save = useWeekStartMutation(cal.siteId);
+  const [day, setDay] = useState(cal.weekStartDay);
+  useEffect(() => setDay(cal.weekStartDay), [cal.weekStartDay]);
+  return (
+    <section className="k2-card" aria-labelledby="k2-pd-week-h">
+      <h2 id="k2-pd-week-h" className="k2-h" style={{ marginTop: 0 }}>
+        Week start
+      </h2>
+      <p className="k2-note">
+        &quot;This week&quot; and &quot;last week&quot; start on this day at the day start. The change
+        applies at once, to past weeks on screen too.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate(day);
+        }}
+      >
+        <div className="k2-grid">
+          <Field label="The week starts on">
+            <Select
+              value={String(day)}
+              disabled={!!reason}
+              onChange={(e) => {
+                save.reset();
+                setDay(Number(e.target.value));
+              }}
+            >
+              {WEEKDAYS.map((name, i) => (
+                <option key={name} value={i + 1}>
+                  {name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        {save.isError && (
+          <p role="alert" className="k2-msg bad">
+            {errorText(save.error)}
+          </p>
+        )}
+        {save.isSuccess && (
+          <p role="status" className="k2-msg ok">
+            Week start saved.
+          </p>
+        )}
+        <div className="k2-actions">
+          <Button
+            type="submit"
+            disabled={save.isPending || day === cal.weekStartDay}
+            disabledReason={reason ?? undefined}
+          >
+            Save week start
+          </Button>
+        </div>
+      </form>
+    </section>
   );
 }
 
@@ -448,6 +514,7 @@ export function ProductionDayPage() {
         )}
       </section>
       {q.data && <Calendar cal={q.data} />}
+      {q.data && <WeekStart cal={q.data} />}
     </div>
   );
 }

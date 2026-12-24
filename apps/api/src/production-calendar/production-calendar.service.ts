@@ -12,7 +12,10 @@ import {
   calendarEditProblem,
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
+  SETTING_WEEK_START_DAY,
   SITE_TIMEZONE,
+  WeekStartUpdateSchema,
+  weekStartDayOf,
   productionDayAt,
   shiftAt,
   type CalendarRule,
@@ -21,7 +24,7 @@ import {
   type ProductionCalendarResponse,
   type ProductionDay,
 } from '@qtech-ems/contracts';
-import { HierarchyRepository } from '../app-db/app.repositories';
+import { HierarchyRepository, SettingsRepository } from '../app-db/app.repositories';
 import {
   CalendarStartTaken,
   ProductionCalendarRepository,
@@ -69,6 +72,7 @@ export class ProductionCalendarService {
     private readonly repo: ProductionCalendarRepository,
     private readonly sites: HierarchyRepository,
     private readonly audit: AuditService,
+    private readonly settings: SettingsRepository,
   ) {}
 
   private forget() {
@@ -176,8 +180,34 @@ export class ProductionCalendarService {
         dayStart: day.dayStart,
         shift: shift.name,
       },
+      weekStartDay: await this.weekStartDay(siteId),
       editable: this.repo.supported,
     };
+  }
+
+  private async weekStartDay(siteId: string): Promise<number> {
+    return weekStartDayOf((await this.settings.get(siteId, SETTING_WEEK_START_DAY))?.value);
+  }
+
+  /**
+   * The day the week starts on (owner answer C1), a plain site setting: it is not dated, so it applies to every
+   * week shown from now on. Stored like the other site settings; audited with the old and new value.
+   */
+  async setWeekStart(siteId: string, body: unknown, req: AuthedRequest): Promise<{ weekStartDay: number }> {
+    await this.zoneOf(siteId);
+    const p = WeekStartUpdateSchema.safeParse(body);
+    if (!p.success) {
+      throw new BadRequestException('weekStartDay must be a whole number from 1 (Monday) to 7 (Sunday)');
+    }
+    const before = await this.weekStartDay(siteId);
+    await this.settings.put(siteId, SETTING_WEEK_START_DAY, { v: p.data.weekStartDay });
+    await this.audit.record(req, {
+      action: 'settings_update',
+      targetType: 'site',
+      targetId: siteId,
+      detail: { weekStartDay: p.data.weekStartDay, before },
+    });
+    return { weekStartDay: p.data.weekStartDay };
   }
 
   private needWritable() {

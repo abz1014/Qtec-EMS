@@ -4,8 +4,12 @@
  * mode. Everything is site time (Asia/Karachi, fixed +05:00), so plain offset arithmetic is exact.
  */
 import {
+  addLabelDays,
   bucketStarts,
+  periodNeedsSubHourData,
   productionBucketStarts,
+  productionDayAt,
+  productionDayByLabel,
   resolvePeriod,
   PRODUCTION_DAY_PRESETS,
   siteMidnight,
@@ -102,7 +106,12 @@ export function toDateInput(ms: number): string {
   return `${p.y}-${String(p.m + 1).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
 }
 
-export function defaultCustom(now: number): CustomRange {
+/** The last 7 days up to today: production days when the calendar is given (at 03:00 "today" is yesterday's date). */
+export function defaultCustom(now: number, cut?: PeriodCut): CustomRange {
+  if (cut) {
+    const to = productionDayAt(cut.rules, cut.timeZone, now).label;
+    return { from: addLabelDays(to, -6), to };
+  }
   const today = startOfSiteDay(now);
   return { from: toDateInput(today - 6 * DAY), to: toDateInput(today) };
 }
@@ -122,77 +131,95 @@ function rangeFor(
   now: number,
   custom: CustomRange,
   cut?: PeriodCut,
-): { cur: PeriodRange; prev: PeriodRange; grain: PeriodGrain } {
+): { cur: PeriodRange; prev: PeriodRange; grain: PeriodGrain; production: boolean } {
   const today = startOfSiteDay(now);
-  // today, yesterday, this week and this month follow the production day of the site (F-1b)
-  if (cut && key !== 'custom' && PRODUCTION_DAY_PRESETS.includes(key)) {
+  // the presets follow the production day of the site (F-1b, C3); "Last 24 h" is rolling to the minute
+  if (cut && key !== 'custom' && (key === 'last_24h' || PRODUCTION_DAY_PRESETS.includes(key))) {
     const r = resolvePeriod(key, now, 'previous', cut);
-    return { cur: r.current, prev: r.previous!, grain: r.grain };
+    return { cur: r.current, prev: r.previous!, grain: r.grain, production: r.cut !== null };
   }
+  const plain = (cur: PeriodRange, prev: PeriodRange, grain: PeriodGrain) => ({
+    cur,
+    prev,
+    grain,
+    production: false,
+  });
   switch (key) {
     case 'today':
-      return {
-        cur: { from: today, to: today + DAY, label: 'Today' },
-        prev: { from: today - DAY, to: today, label: 'Yesterday' },
-        grain: 'hour',
-      };
+      return plain(
+        { from: today, to: today + DAY, label: 'Today' },
+        { from: today - DAY, to: today, label: 'Yesterday' },
+        'hour',
+      );
     case 'yesterday':
-      return {
-        cur: { from: today - DAY, to: today, label: 'Yesterday' },
-        prev: { from: today - 2 * DAY, to: today - DAY, label: 'Day before' },
-        grain: 'hour',
-      };
+      return plain(
+        { from: today - DAY, to: today, label: 'Yesterday' },
+        { from: today - 2 * DAY, to: today - DAY, label: 'Day before' },
+        'hour',
+      );
     case 'last_24h': {
       const end = startOfSiteHour(now) + HOUR;
-      return {
-        cur: { from: end - 24 * HOUR, to: end, label: 'Last 24 h' },
-        prev: { from: end - 48 * HOUR, to: end - 24 * HOUR, label: 'Previous 24 h' },
-        grain: 'hour',
-      };
+      return plain(
+        { from: end - 24 * HOUR, to: end, label: 'Last 24 h' },
+        { from: end - 48 * HOUR, to: end - 24 * HOUR, label: 'Previous 24 h' },
+        'hour',
+      );
     }
     case 'last_7d':
-      return {
-        cur: { from: today - 6 * DAY, to: today + DAY, label: 'Last 7 d' },
-        prev: { from: today - 13 * DAY, to: today - 6 * DAY, label: 'Previous 7 d' },
-        grain: 'day',
-      };
+      return plain(
+        { from: today - 6 * DAY, to: today + DAY, label: 'Last 7 d' },
+        { from: today - 13 * DAY, to: today - 6 * DAY, label: 'Previous 7 d' },
+        'day',
+      );
     case 'this_week': {
       const wk = startOfSiteWeek(now);
-      return {
-        cur: { from: wk, to: wk + 7 * DAY, label: 'This week' },
-        prev: { from: wk - 7 * DAY, to: wk, label: 'Last week' },
-        grain: 'day',
-      };
+      return plain(
+        { from: wk, to: wk + 7 * DAY, label: 'This week' },
+        { from: wk - 7 * DAY, to: wk, label: 'Last week' },
+        'day',
+      );
     }
     case 'this_month': {
       const p = siteParts(now);
       const start = startOfSiteMonth(now);
-      return {
-        cur: { from: start, to: siteMidnight(p.y, p.m + 1, 1), label: 'This month' },
-        prev: { from: siteMidnight(p.y, p.m - 1, 1), to: start, label: 'Last month' },
-        grain: 'day',
-      };
+      return plain(
+        { from: start, to: siteMidnight(p.y, p.m + 1, 1), label: 'This month' },
+        { from: siteMidnight(p.y, p.m - 1, 1), to: start, label: 'Last month' },
+        'day',
+      );
     }
     case 'last_30d':
-      return {
-        cur: { from: today - 29 * DAY, to: today + DAY, label: 'Last 30 d' },
-        prev: { from: today - 59 * DAY, to: today - 29 * DAY, label: 'Previous 30 d' },
-        grain: 'day',
-      };
+      return plain(
+        { from: today - 29 * DAY, to: today + DAY, label: 'Last 30 d' },
+        { from: today - 59 * DAY, to: today - 29 * DAY, label: 'Previous 30 d' },
+        'day',
+      );
     case 'custom': {
       const a = parseSiteDate(custom.from) ?? today - 6 * DAY;
       const b = Math.max(a, parseSiteDate(custom.to) ?? today);
       const days = Math.min(MAX_CUSTOM_DAYS, Math.round((b - a) / DAY) + 1);
       const end = a + days * DAY;
-      return {
-        cur: {
-          from: a,
-          to: end,
-          label: days === 1 ? custom.from : `${custom.from} to ${custom.to}`,
-        },
-        prev: { from: a - days * DAY, to: a, label: `Previous ${days} d` },
-        grain: days <= 2 ? 'hour' : 'day',
-      };
+      const grain: PeriodGrain = days <= 2 ? 'hour' : 'day';
+      const label = days === 1 ? custom.from : `${custom.from} to ${custom.to}`;
+      // owner answer C3: a custom range runs from day start to day start, unless a half-hour start cannot be read
+      if (cut) {
+        const first = toDateInput(a);
+        const startOf = (offset: number) =>
+          productionDayByLabel(cut.rules, cut.timeZone, addLabelDays(first, offset)).start;
+        if (!periodNeedsSubHourData(cut, startOf(-days), startOf(days))) {
+          return {
+            cur: { from: startOf(0), to: startOf(days), label },
+            prev: { from: startOf(-days), to: startOf(0), label: `Previous ${days} d` },
+            grain,
+            production: true,
+          };
+        }
+      }
+      return plain(
+        { from: a, to: end, label },
+        { from: a - days * DAY, to: a, label: `Previous ${days} d` },
+        grain,
+      );
     }
   }
 }
@@ -215,13 +242,12 @@ export function resolveDetailPeriod(
   key: DetailPeriodKey,
   now: number,
   compare: DetailCompare = 'none',
-  custom: CustomRange = defaultCustom(now),
+  custom?: CustomRange,
   cut?: PeriodCut,
 ): DetailPeriod {
-  const { cur, prev, grain } = rangeFor(key, now, custom, cut);
-  // the cut is used only when the window really was cut on the production day
-  const production = !!cut && key !== 'custom' && PRODUCTION_DAY_PRESETS.includes(key);
-  const step = grain === 'hour' ? HOUR : DAY;
+  // `production`: the window really was cut on the production day
+  const dates = custom ?? defaultCustom(now, cut);
+  const { cur, prev, grain, production } = rangeFor(key, now, dates, cut);
   const week = compare === 'week' && weekCompareAllowed(key);
   const previous: PeriodRange | null =
     compare === 'none'
@@ -231,13 +257,14 @@ export function resolveDetailPeriod(
         : prev;
   const buckets = production
     ? productionBucketStarts(cur.from, cur.to, grain, cut!)
-    : bucketStarts(cur.from, cur.to, grain);
+    : // a rolling window starts inside an hour; its hour buckets are the whole hours after that
+      bucketStarts(
+        grain === 'hour' ? Math.ceil(cur.from / HOUR) * HOUR : cur.from,
+        cur.to,
+        grain,
+      );
   const inProgressIndex =
-    now >= cur.from && now < cur.to
-      ? production
-        ? buckets.reduce((a, b, i) => (b <= now ? i : a), 0)
-        : Math.floor((now - cur.from) / step)
-      : -1;
+    now >= cur.from && now < cur.to ? buckets.reduce((a, b, i) => (b <= now ? i : a), 0) : -1;
   return {
     // nominal preset: the dashboard hooks only read grain, buckets and ranges
     preset: 'today_over_yesterday',

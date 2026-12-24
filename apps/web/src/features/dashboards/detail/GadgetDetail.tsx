@@ -216,13 +216,16 @@ function Resolved({
   const def = getGadgetDefinition(gadget.type);
   const spec = detailSpecFor(gadget);
   const valid = controls.key !== 'custom' || customProblem(controls.custom) === null;
-  const custom = valid ? controls.custom : defaultCustom(now);
+  const cut = usePeriodCut();
+  const custom = useMemo(
+    () => (valid ? controls.custom : defaultCustom(now, cut)),
+    [valid, controls.custom, now, cut],
+  );
   const compare = !spec.compare
     ? 'none'
     : controls.compare === 'week' && !weekCompareAllowed(controls.key)
       ? 'previous'
       : controls.compare;
-  const cut = usePeriodCut();
   const period = useMemo(
     () => resolveDetailPeriod(controls.key, now, compare, custom, cut),
     [controls.key, now, compare, custom, cut],
@@ -343,10 +346,13 @@ function Resolved({
 }
 
 function useControls(gadget: GadgetDoc, now: number): Controls {
+  const cut = usePeriodCut();
   const start = fromPreset(gadget.period, gadget.compare);
   const [key, setKeyState] = useState<DetailPeriodKey>(start?.key ?? 'today');
   const [compare, setCompare] = useState<DetailCompare>(start?.compare ?? 'none');
-  const [custom, setCustom] = useState<CustomRange>(() => defaultCustom(now));
+  // until the user picks dates, the default follows the production day (the calendar may still be loading)
+  const [picked, setCustom] = useState<CustomRange | null>(null);
+  const custom = useMemo(() => picked ?? defaultCustom(now, cut), [picked, now, cut]);
   const [unsupportedPeriod, setUnsupported] = useState(start === null);
   const setKey = (k: DetailPeriodKey) => {
     setUnsupported(false);
@@ -372,7 +378,13 @@ function WithHierarchy(props: {
     [props.gadget.sources, props.gadget.type, h.data],
   );
   if (h.isPending || (h.isError && props.gadget.sources.length > 0)) {
-    const period = resolveDetailPeriod(props.controls.key, props.now, 'none', undefined, cut);
+    const period = resolveDetailPeriod(
+      props.controls.key,
+      props.now,
+      'none',
+      props.controls.custom,
+      cut,
+    );
     return (
       <Frame
         gadget={props.gadget}

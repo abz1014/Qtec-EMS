@@ -50,6 +50,8 @@ export interface V2GadgetDefinition {
    * gadget: MDI stays a billing-period figure, owner answer). Its range line and "Today" tooltip then show midnight dates.
    */
   midnightPeriods?: boolean;
+  /** A cost card: its periods follow the production day except for the billing-month figures (owner answer C5). */
+  costPeriods?: boolean;
 }
 
 const defs = new Map<GadgetType, V2GadgetDefinition>();

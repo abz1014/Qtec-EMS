@@ -1,5 +1,7 @@
 import {
   AUDIT_ACTION_GROUPS,
+  addLabelDays,
+  productionDayByLabel,
   resolvePeriod,
   type PeriodCut,
   siteParts,
@@ -70,12 +72,21 @@ export function auditRange(
       last_week: 'this_week',
       this_month: 'this_month',
       last_month: 'last_month',
+      last_7d: 'last_7d',
     }[f.preset as string] as
-      'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | undefined;
+      'today' | 'yesterday' | 'this_week' | 'this_month' | 'last_month' | 'last_7d' | undefined;
     if (id) {
       const r = resolvePeriod(id, now, 'previous', cut);
       const w = f.preset === 'last_week' ? r.previous! : r.current;
       return { from: w.from, to: w.to };
+    }
+    // a custom range runs from day start to day start (owner answer C3)
+    if (f.preset === 'custom') {
+      const start = (date: string, add: number): number | null =>
+        /^\d{4}-\d{2}-\d{2}$/.test(date)
+          ? productionDayByLabel(cut.rules, cut.timeZone, addLabelDays(date, add)).start
+          : null;
+      return { from: start(f.fromDate, 0), to: start(f.toDate, 1) };
     }
   }
   switch (f.preset) {

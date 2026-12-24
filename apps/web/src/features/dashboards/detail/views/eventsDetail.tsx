@@ -104,7 +104,10 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
       period.buckets.length - 1,
       Math.max(
         0,
-        Math.floor((t - period.current.from) / (period.grain === 'hour' ? 3_600_000 : 86_400_000)),
+        // "Last 24 h" starts inside an hour: its hour bars are counted from the first whole hour
+        period.grain === 'hour'
+          ? Math.floor((t - (period.buckets[0] ?? period.current.from)) / 3_600_000)
+          : Math.floor((t - period.current.from) / 86_400_000),
       ),
     );
   const counts = SEVERITIES.map((s) => {

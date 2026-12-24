@@ -23,7 +23,10 @@ function useBalanceNode(doc: V2GadgetProps['doc']) {
 }
 
 function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
-  const period = useResolvedPeriod(doc, preset, 'last_30d');
+  // The balance service cuts its day bars at midnight: "Last 7 d" and "Last 30 d" stay midnight to midnight, as
+  // before, so no bar is a part day (follow-up: production-day balance buckets).
+  const shown = preset ?? doc.period ?? 'last_30d';
+  const period = useResolvedPeriod(doc, preset, 'last_30d', shown !== 'last_7d' && shown !== 'last_30d');
   return {
     period,
     from: toSiteIso(period.current.from),

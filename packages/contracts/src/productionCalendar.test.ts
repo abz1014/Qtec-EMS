@@ -344,7 +344,7 @@ describe("rule validation", () => {
     ).toMatch(/used twice/);
     expect(
       calendarRuleProblems("06:07", [s("A", "06:07", 1440)]).join(" "),
-    ).toMatch(/15 minutes/);
+    ).toMatch(/whole hour/);
     expect(calendarRuleProblems("06:00", [s("A", "06:00", 1440)])).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { TrendDocSchema } from '@qtech-ems/contracts';
+import { usePeriodCut } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { useScopedTags } from '@/shared/hierarchy/TagPicker';
 import { useMeterHealth } from '@/shared/live/useMeterState';
@@ -49,7 +50,9 @@ const STEPS = ['1 Meters', '2 Preset', '3 Chart'] as const;
 export function Explorer() {
   const { pathname, search } = useLocation();
   const nav = useNavigate();
-  const state = useMemo(() => parseExplorerUrl(pathname, search), [pathname, search]);
+  // an old link's custom dates run from day start to day start (owner answer C3)
+  const cut = usePeriodCut();
+  const state = useMemo(() => parseExplorerUrl(pathname, search, cut), [pathname, search, cut]);
   // A link that already says what to draw opens on the chart; a bare /trends/new starts at the tree.
   const [step, setStep] = useState<Step>(() => {
     const s = parseExplorerUrl(pathname, search);
