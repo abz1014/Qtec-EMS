@@ -171,3 +171,37 @@ describe('GET /api/v1/live with an unreachable collector', () => {
     expect(((await h.json()) as { live: string }).live).toBe('down');
   });
 });
+
+describe('GET /api/v1/live at shutdown', () => {
+  it('app.close() ends an open stream and returns quickly; no new stream opens', async () => {
+    const app = await createApp(
+      {
+        databaseUrl: 'postgres://u:p@127.0.0.1:1/none',
+        host: '127.0.0.1',
+        port: 0,
+        allowRemote: false,
+        auth: 'off',
+        liveUrl: 'http://127.0.0.1:1/live/stream',
+      },
+      false,
+    );
+    await app.listen(0, '127.0.0.1');
+    const base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}`;
+    const relay = app.get(LiveRelayServiceToken);
+    const a = await openLive(base);
+    await until(() => a.text.includes('event: snapshot'));
+    expect(relay.clientCount()).toBe(1);
+
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([
+      app.close().then(() => 'closed'),
+      new Promise((r) => (timer = setTimeout(() => r('still open'), 5000))),
+    ]);
+    clearTimeout(timer);
+    // without the fix the stream has to be dropped from here, or close() never ends
+    a.close();
+    expect(outcome).toBe('closed');
+    expect(relay.clientCount()).toBe(0);
+    expect(relay.subscribe({ send: () => true })).toBe(false);
+  }, 30_000);
+});
