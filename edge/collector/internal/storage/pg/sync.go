@@ -13,6 +13,7 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
@@ -138,10 +139,61 @@ ON CONFLICT (device_id, key) DO UPDATE SET
 const (
 	pendingUnitMeta   = "pending_unit"
 	pendingFactorMeta = "pending_factor"
+	// pendingModulusMeta is present only when the template gives rollover_bits;
+	// the correction then sets meta.rollover_modulus to it, else removes that.
+	pendingModulusMeta = "pending_rollover_modulus"
 )
 
 type heldCounter struct {
-	device, key, oldUnit, oldFactor, newUnit, newFactor string
+	device, key, oldUnit, oldFactor, newUnit, newFactor, newModulus string
+}
+
+// wantedCounters is what the spec says each counter of d is stored as.
+func wantedCounters(d storage.DeviceSpec) map[string]heldCounter {
+	want := map[string]heldCounter{}
+	for _, t := range d.Tags {
+		if t.IsCounter {
+			f, _ := t.Meta[registry.CounterFactorMeta].(string)
+			if f == "" {
+				f = "1"
+			}
+			mod, _ := t.Meta["rollover_modulus"].(string)
+			want[t.Key] = heldCounter{device: d.ID, key: t.Key, newUnit: t.Unit, newFactor: f, newModulus: mod}
+		}
+	}
+	return want
+}
+
+// ChangedCounters returns the counters whose database row is in another unit or
+// factor than spec reads them in. Right after a Sync these are the held ones.
+func (s *Store) ChangedCounters(ctx context.Context, spec storage.SyncSpec) (map[quality.Key]bool, error) {
+	want := map[quality.Key]heldCounter{}
+	for _, d := range spec.Devices {
+		for k, c := range wantedCounters(d) {
+			want[quality.Key{Device: d.ID, Tag: k}] = c
+		}
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT device_id, key, COALESCE(unit, ''), COALESCE(meta->>'counter_factor', '1') FROM tag WHERE is_counter`)
+	if err != nil {
+		return nil, s.scrub(fmt.Errorf("store: changed counters: %w", err))
+	}
+	defer rows.Close()
+	out := map[quality.Key]bool{}
+	for rows.Next() {
+		var k quality.Key
+		var unit, factor string
+		if err := rows.Scan(&k.Device, &k.Tag, &unit, &factor); err != nil {
+			return nil, s.scrub(fmt.Errorf("store: changed counters scan: %w", err))
+		}
+		if c, ok := want[k]; ok && (factor != c.newFactor || !sameUnit(unit, c.newUnit)) {
+			out[k] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, s.scrub(fmt.Errorf("store: changed counters: %w", err))
+	}
+	return out, nil
 }
 
 // holdChangedCounters finds the counters of d whose stored number would change
@@ -150,23 +202,15 @@ type heldCounter struct {
 // and factor as they are, and records one config_error event when the hold
 // starts or its target changes.
 func holdChangedCounters(ctx context.Context, tx pgx.Tx, d storage.DeviceSpec) ([]heldCounter, error) {
-	want := map[string]heldCounter{}
-	for _, t := range d.Tags {
-		if t.IsCounter {
-			f, _ := t.Meta[registry.CounterFactorMeta].(string)
-			if f == "" {
-				f = "1"
-			}
-			want[t.Key] = heldCounter{device: d.ID, key: t.Key, newUnit: t.Unit, newFactor: f}
-		}
-	}
+	want := wantedCounters(d)
 	if len(want) == 0 {
 		return nil, nil
 	}
 	// Only rows that differ are looked up in the history.
 	rows, err := tx.Query(ctx, `
 SELECT id, key, COALESCE(unit, ''), COALESCE(meta->>'counter_factor', '1'),
-       COALESCE(meta->>'pending_unit', ''), COALESCE(meta->>'pending_factor', '')
+       COALESCE(meta->>'pending_unit', ''), COALESCE(meta->>'pending_factor', ''),
+       COALESCE(meta->>'pending_rollover_modulus', '')
 FROM tag WHERE device_id = $1 AND is_counter`, d.ID)
 	if err != nil {
 		return nil, err
@@ -180,10 +224,10 @@ FROM tag WHERE device_id = $1 AND is_counter`, d.ID)
 	defer rows.Close()
 	for rows.Next() {
 		var (
-			id                                      int32
-			key, unit, factor, pendUnit, pendFactor string
+			id                                               int32
+			key, unit, factor, pendUnit, pendFactor, pendMod string
 		)
-		if err := rows.Scan(&id, &key, &unit, &factor, &pendUnit, &pendFactor); err != nil {
+		if err := rows.Scan(&id, &key, &unit, &factor, &pendUnit, &pendFactor, &pendMod); err != nil {
 			return nil, err
 		}
 		c, ok := want[key]
@@ -191,7 +235,7 @@ FROM tag WHERE device_id = $1 AND is_counter`, d.ID)
 			continue
 		}
 		c.oldUnit, c.oldFactor = unit, factor
-		diff = append(diff, changed{id, pendUnit == c.newUnit && pendFactor == c.newFactor, c})
+		diff = append(diff, changed{id, pendUnit == c.newUnit && pendFactor == c.newFactor && pendMod == c.newModulus, c})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -213,12 +257,14 @@ SELECT EXISTS(SELECT 1 FROM counter_reading WHERE tag_id = $1 AND value IS NOT N
 			continue
 		}
 		if _, err := tx.Exec(ctx,
-			`UPDATE tag SET meta = meta || jsonb_build_object($2::text, $3::text, $4::text, $5::text) WHERE id = $1`,
-			x.id, pendingUnitMeta, c.newUnit, pendingFactorMeta, c.newFactor); err != nil {
+			`UPDATE tag SET meta = (meta - $6::text) || jsonb_build_object($2::text, $3::text, $4::text, $5::text)
+			   || jsonb_strip_nulls(jsonb_build_object($6::text, NULLIF($7::text, ''))) WHERE id = $1`,
+			x.id, pendingUnitMeta, c.newUnit, pendingFactorMeta, c.newFactor, pendingModulusMeta, c.newModulus); err != nil {
 			return nil, err
 		}
 		ev := model.NewEvent(model.EventConfigError, &d.ID, map[string]any{
-			"reason": "counter held until the unit correction command has run", "tag": c.key,
+			"message": "Energy counter " + c.key + " is not being saved: its unit or scale changed. Run the unit correction.",
+			"reason":  "counter held until the unit correction command has run", "tag": c.key,
 			"saved_unit": c.oldUnit, "saved_factor": c.oldFactor, "new_unit": c.newUnit, "new_factor": c.newFactor,
 		})
 		detail, err := json.Marshal(ev.Detail)

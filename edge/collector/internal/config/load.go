@@ -193,6 +193,9 @@ func (c *Config) loadTemplates() error {
 			continue
 		}
 		c.Templates[d.Template] = t
+		for _, w := range t.Warnings {
+			c.warn("template "+t.Template, "%s", w)
+		}
 	}
 	return ve.err()
 }
@@ -227,7 +230,17 @@ func ParseTemplate(data []byte, path string) (*Template, error) {
 	if t.MaxBlock == 0 {
 		t.MaxBlock = MaxBlockRegisters
 	}
+	// An explicit scale: 0 cannot be told from an omitted one after decoding.
+	var raw struct {
+		Tags []struct {
+			Scale *float64 `yaml:"scale"`
+		} `yaml:"tags"`
+	}
+	_ = yaml.Unmarshal(data, &raw) // already decoded once, cannot fail structurally
 	for i := range t.Tags {
+		if i < len(raw.Tags) && raw.Tags[i].Scale != nil && *raw.Tags[i].Scale == 0 && t.Tags[i].Counter {
+			t.Warnings = append(t.Warnings, fmt.Sprintf("tags[%d].scale: tag %q: scale 0 is read as 1", i, t.Tags[i].Key))
+		}
 		if t.Tags[i].Scale == 0 {
 			t.Tags[i].Scale = 1
 		}

@@ -1,9 +1,11 @@
 package config
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
@@ -38,7 +40,11 @@ func TestConfigCheckRefusesUnknownCounterUnit(t *testing.T) {
 		}
 		err := tpl.validate()
 		if assert.Error(t, err, unit) {
-			assert.Contains(t, err.Error(), `tag "e_act_del": counter unit "`+unit+`" is not known; use Wh, kWh, MWh`)
+			want := `tag "e_act_del": counter unit "GWh" is not known; use Wh, kWh, MWh`
+			if unit == "" {
+				want = `tag "e_act_del": No unit is set; a counter needs Wh, kWh, MWh`
+			}
+			assert.Contains(t, err.Error(), want)
 		}
 		tpl.Tags[0].Unit = "kWh"
 		assert.NoError(t, tpl.validate())
@@ -46,4 +52,22 @@ func TestConfigCheckRefusesUnknownCounterUnit(t *testing.T) {
 		tpl.Tags[0].Unit, tpl.Tags[0].Counter = unit, false
 		assert.NoError(t, tpl.validate())
 	}
+}
+
+func TestCounterScaleWarnings(t *testing.T) {
+	tpl := func(scale string) []string {
+		x, err := ParseTemplate([]byte(`
+template: t
+addressing: zero_based
+blocks: [{name: energy, function: 3, start: 0, count: 2, rate: slow}]
+tags: [{key: e, block: energy, addr: 0, type: uint32, unit: kWh, counter: true`+scale+`}]
+`), "t.yaml")
+		require.NoError(t, err)
+		return x.Warnings
+	}
+	assert.Empty(t, tpl(""))
+	assert.Empty(t, tpl(", scale: 0.1"))
+	assert.Contains(t, strings.Join(tpl(", scale: 0"), ""), "scale 0 is read as 1")
+	assert.Contains(t, strings.Join(tpl(", scale: 100000"), ""), "check it")
+	assert.Contains(t, strings.Join(tpl(", scale: 0.0000000001"), ""), "check it")
 }

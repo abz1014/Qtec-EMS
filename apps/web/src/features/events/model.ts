@@ -5,6 +5,7 @@ import {
   RotateCcw,
   Settings2,
   Split,
+  TriangleAlert,
   Wifi,
   WifiOff,
   CircleHelp,
@@ -67,6 +68,12 @@ export const KIND_META: Record<string, KindMeta> = {
     severity: 'info',
     icon: Split,
     hint: 'A register read was split into smaller requests after the device rejected it.',
+  },
+  config_error: {
+    label: 'Configuration error',
+    severity: 'warn',
+    icon: TriangleAlert,
+    hint: 'A meter setting does not fit, so something is not read or saved. Expand to see its detail.',
   },
   config_changed: {
     label: 'Configuration changed',

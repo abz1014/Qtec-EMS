@@ -74,6 +74,7 @@ func TestCounterStoredAndLiveInWholeWh(t *testing.T) {
 		want  int64
 	}{
 		{config.Tag{Type: model.Uint32, Unit: "kWh"}, []uint16{0, 12345}, 12345000},
+		{config.Tag{Type: model.Int32, Unit: "kWh"}, []uint16{0xFFFF, 0xFFFE}, -2000},
 		{config.Tag{Type: model.Uint32, Unit: "kWh", Scale: 0.1}, []uint16{1, 0xE240}, 12345600}, // raw 123456
 		{config.Tag{Type: model.Int64, Unit: "MWh", Scale: 0.001}, []uint16{0, 0, 0, 7}, 7000},
 		{config.Tag{Type: model.Int64, Unit: "Wh"}, []uint16{0, 1, 0, 0}, 4294967296},
