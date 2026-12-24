@@ -205,6 +205,10 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
+    // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
+    // the run: a saved run is judged on this, never on today's plant tree.
+    const read = sources.flatMap((s) => s.deviceIds);
+    if (new Set(read).size === read.length) built.sourcesDisjoint = true;
     if (run.selection.length === 0 && built.sources[0]) {
       const s = sources[0]!;
       const meter = s.mode === 'total' ? hier.index.deviceNames.get(s.deviceIds[0]!) : undefined;

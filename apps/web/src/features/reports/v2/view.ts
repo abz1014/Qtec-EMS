@@ -131,6 +131,7 @@ const sumOrNull = (xs: (number | null)[]): number | null => {
  * Display model of a saved or generated Energy Usage document. Totals are the energy service's own numbers
  * (`sources[].total`, one per selected source; an ancestor wins so sources never overlap); the per-period
  * column only adds the sources' bucket values. Retired meters never reach the document (the resolver drops them).
+ * A saved run whose sources may overlap passes `noTotal`: then nothing adds the sources (see `savedTotalBlock`).
  */
 export function energyView(
   doc: EnergyUsageReportDoc,
@@ -138,6 +139,8 @@ export function energyView(
   factorKgPerKwh: number | null | undefined,
   /** True when the ticked sources overlapped; they were pruned (ancestor wins), so the total is right and a note says so. */
   overlap = false,
+  /** Why the sources must not be added (a saved run); each source then stands alone and there is no grand total. */
+  noTotal?: string,
 ): ReportView {
   const grain = doc.rollup;
   const from = Date.parse(doc.period.from);
@@ -226,6 +229,42 @@ export function energyView(
         ]
       : doc.notes,
   };
+  if (noTotal) {
+    const last = doc.buckets.reduce((m, b, i) => (b.values.some((v) => v !== null) ? i : m), -1);
+    const rows = doc.buckets.slice(0, last + 1).map((b) => ({
+      label: bucketText(Date.parse(b.ts), grain, { multiDay, multiYear }),
+      values: b.values,
+    }));
+    const dash = (l: string, u: string, n = ''): ReportKpi => ({ l, v: '—', u, n });
+    view.kpis = [
+      dash('Total energy', 'kWh', noTotal),
+      dash(avg.label, 'kWh'),
+      dash(`Highest ${unitWord}`, 'kWh'),
+      kpis[3]!, // cost: the cost service counts a nested meter once
+      dash('Carbon', 'tCO2e'),
+    ];
+    view.chart = {
+      kind: 'bar',
+      categories: rows.map((r) => r.label),
+      series: doc.sources.map((s, k) => ({
+        name: s.label,
+        data: rows.map((r) => r.values[k] ?? null),
+      })),
+      yName: 'kWh',
+      unit: 'kWh',
+    };
+    view.headers = ['Period', ...doc.sources.map((s) => `${s.label} (kWh)`)];
+    view.rows = rows.map((r) => [
+      r.label,
+      ...doc.sources.map((_, k) => {
+        const v = r.values[k] ?? null;
+        return v === null ? null : Math.round(v);
+      }),
+    ]);
+    delete view.shareCol;
+    delete view.totalRow;
+    view.notes = [...view.notes, noTotal];
+  }
   if (doc.sources.length > 1)
     view.sub = {
       title: 'By source',
