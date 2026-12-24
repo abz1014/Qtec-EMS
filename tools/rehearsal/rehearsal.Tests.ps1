@@ -100,6 +100,12 @@ Describe 'schedule' {
         foreach ($k in 'collector', 'meter') { (@($short | Where-Object { $_.kind -eq $k } | ForEach-Object { $_.day } | Sort-Object -Unique)).Count | Should Be 2 }
         (@($short | Where-Object { $_.offsetMin + $_.durationMin -gt 16 })).Count | Should Be 0
     }
+    It 'gives every drill of a short test a real length, not one rounded to 0' {
+        $short = New-Schedule -Days 2 -MinutesPerDay 20 -Meters 10
+        foreach ($d in $short) { ($d.durationMin -gt 1) | Should Be $true }
+        foreach ($d in @($short | Where-Object { $_.kind -eq 'network' })) { ($d.durationMin -ge 2) | Should Be $true }
+        @((New-Schedule -Days 7) | Where-Object { $_.kind -eq 'network' })[0].durationMin | Should Be 5
+    }
     It 'takes different meters off' {
         $u = @($s | Where-Object { $_.kind -eq 'meter' } | ForEach-Object { $_.unit })
         $u[0] | Should Not Be $u[1]
@@ -186,27 +192,53 @@ Describe 'verdict: gaps' {
     }
 }
 
+Describe 'sample file' {
+    It 'keeps the columns in place when the collector does not answer' {
+        $row = ConvertTo-SampleRow @('t', 0, $null, $null, $null, $null, $null, $null, 1, 42, 100)
+        $row.Split(',').Count | Should Be 11
+        $row.Split(',')[8] | Should Be '1'
+    }
+}
+
 Describe 'verdict: energy' {
-    $refs = @(Get-UnitIds 10 | ForEach-Object { [pscustomobject]@{ device = "mtr-$_"; startUtc = (At 0); endUtc = (At 60) } })
-    $sim = @(Get-UnitIds 10 | ForEach-Object {
-            [pscustomobject]@{ utc = (At 0); unit = [int]$_; wh = 1000000.0 }
-            [pscustomobject]@{ utc = (At 60); unit = [int]$_; wh = 1100000.0 }
-        })
+    $from = [pscustomobject]@{}; $to = [pscustomobject]@{}
+    foreach ($u in (Get-UnitIds 10)) { $from | Add-Member -MemberType NoteProperty -Name "$u" -Value 1000000; $to | Add-Member -MemberType NoteProperty -Name "$u" -Value 1100001 }
     function New-Api($kwh) { $h = @{}; foreach ($u in (Get-UnitIds 10)) { $h["mtr-$u"] = $kwh }; $h }
-    It 'passes when the API matches the counters within the tolerance' {
-        (Test-Energy -SimSamples $sim -Refs $refs -Api (New-Api 100.3) -Meters 10 -Limits $lim).verdict | Should Be 'PASS'
+    It 'passes only when the API equals the counters to the Wh, and shows each difference' {
+        $e = Test-Energy -From $from -To $to -Api (New-Api 100.001) -Meters 10 -Limits $lim
+        $e.Check.verdict | Should Be 'PASS'
+        $e.Rows.Count | Should Be 10
+        $e.Rows[0].differenceWh | Should Be 0
     }
-    It 'fails when one meter differs, and when the API has no figure' {
-        $a = New-Api 100.0; $a['mtr-13'] = 90.0
-        $c = Test-Energy -SimSamples $sim -Refs $refs -Api $a -Meters 10 -Limits $lim
-        $c.verdict | Should Be 'FAIL'
-        $c.detail | Should Match 'mtr-13'
+    It 'fails for 1 Wh, and when the API has no figure' {
+        $a = New-Api 100.001; $a['mtr-13'] = 100.0
+        $e = Test-Energy -From $from -To $to -Api $a -Meters 10 -Limits $lim
+        $e.Check.verdict | Should Be 'FAIL'
+        $e.Check.detail | Should Match 'mtr-13 differs by -1 Wh'
         $a['mtr-13'] = $null
-        (Test-Energy -SimSamples $sim -Refs $refs -Api $a -Meters 10 -Limits $lim).verdict | Should Be 'FAIL'
+        (Test-Energy -From $from -To $to -Api $a -Meters 10 -Limits $lim).Check.verdict | Should Be 'FAIL'
     }
-    It 'says NOT CHECKED, never PASS, when the counter was not recorded' {
-        $late = @($refs | ForEach-Object { $_.PSObject.Copy() }); $late[0].endUtc = At 90
-        (Test-Energy -SimSamples $sim -Refs $late -Api (New-Api 100) -Meters 10 -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    It 'says NOT CHECKED, never PASS, when the counters were not written down' {
+        (Test-Energy -From $null -To $to -Api (New-Api 100) -Meters 10 -Limits $lim).Check.verdict | Should Be 'NOT CHECKED'
+    }
+    It 'prints the table and the allowed difference in the result file' {
+        $e = Test-Energy -From $from -To $to -Api (New-Api 100.0) -Meters 10 -Limits $lim
+        $t = New-ResultText -Checks @($e.Check) -Info @{ Mode = 'Real' } -Limits $lim -EnergyRows $e.Rows
+        $t | Should Match 'Allowed difference: 0 Wh'
+        $t | Should Match '\| mtr-10 \| 100001 \| 100000 \| -1 \|'
+    }
+    It 'writes the counters down on a whole hour in a real run, with the meters still before and after' {
+        $m = New-EnergyMark -NowUtc (At 1) -Short $false
+        $m.at | Should Be (Format-Utc (At 60))
+        $m.quietFrom | Should Be (Format-Utc (At 57))
+        $m.until | Should Be (Format-Utc (At 63))
+        (New-EnergyMark -NowUtc (At 58) -Short $false).at | Should Be (Format-Utc (At 120))
+        (New-EnergyMark -NowUtc (At 1) -Short $true).at | Should Be (Format-Utc (At 4))
+    }
+    It 'reads the counters from the simulator status' {
+        $v = ConvertFrom-SimStatus 'ok unit 10 online p_total=0.000 kW e_act_del=1234567 Wh pf_raw=0.00 gap=false ; unit 11 offline p_total=0.000 kW e_act_del=5 Wh pf_raw=0.00 gap=false'
+        $v['10'] | Should Be 1234567
+        $v['11'] | Should Be 5
     }
 }
 
@@ -232,19 +264,27 @@ Describe 'verdict: memory, health, counts, drills, overall' {
     $meterDrill = [pscustomobject]@{ id = 1; day = 1; kind = 'meter'; unit = 11; status = 'done'; recovered = $true; note = ''; startedUtc = (Format-Utc (At 10)); recoveredUtc = (Format-Utc (At 40)) }
     function Ev($min, $dev, $kind) { [pscustomobject]@{ utc = (At $min); device = $dev; kind = $kind } }
     It 'passes a meter drill with comm_fail in time and comm_restored' {
-        (Test-DrillResult -Drill $meterDrill -Events @((Ev 10.2 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored')) -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+        (Test-DrillResult -Drill $meterDrill -Events @((Ev 10.2 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored')) -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
     }
     It 'fails a meter drill that is late, never restored, or hits other meters' {
         foreach ($ev in @(), @((Ev 12 'mtr-11' 'comm_fail')), @((Ev 10.1 'mtr-11' 'comm_fail')),
             @((Ev 10.1 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored'), (Ev 11 'mtr-12' 'comm_fail'))) {
-            (Test-DrillResult -Drill $meterDrill -Events $ev -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+            (Test-DrillResult -Drill $meterDrill -Events $ev -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+        }
+    }
+    It 'wants line_down and line_restored when every meter is silent' {
+        $n = $meterDrill.PSObject.Copy(); $n.kind = 'network'; $n.unit = $null
+        $good = @((Ev 12 '' 'line_down'), (Ev 39 '' 'line_restored'))
+        (Test-DrillResult -Drill $n -Events $good -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+        foreach ($ev in @(), @((Ev 30 '' 'line_down'), (Ev 39 '' 'line_restored')), @((Ev 12 '' 'line_down'))) {
+            (Test-DrillResult -Drill $n -Events $ev -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
         }
     }
     It 'never passes a drill that did not happen or did not recover' {
         $d = $meterDrill.PSObject.Copy(); $d.kind = 'database'
-        foreach ($s in 'pending', 'waiting', 'skipped') { $d.status = $s; (Test-DrillResult -Drill $d -Events @() -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED' }
+        foreach ($s in 'pending', 'waiting', 'skipped') { $d.status = $s; (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED' }
         $d.status = 'done'; $d.recovered = $false
-        (Test-DrillResult -Drill $d -Events @() -Meters 10 -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
     }
     It 'is FAIL over INCOMPLETE over PASS' {
         $p = New-Check a a 'PASS'; $n = New-Check b b 'NOT CHECKED'; $f = New-Check c c 'FAIL'

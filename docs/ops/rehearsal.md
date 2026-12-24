@@ -69,7 +69,7 @@ Start it in the morning (the power and cable drills then fall in working hours):
 
 It asks for the password of the user `rehearsal` (hidden). It keeps it encrypted, for your Windows user only, so that it can go on after a restart, and deletes it at the end.
 
-**Leave the window open** and do not use the PC for anything else.
+**Leave the window open** and do not use the PC for anything else. From time to time the simulated meters show zero load for a few minutes at the start and the end; that is intended.
 
 The script refuses to start when the computer name is wrong, the database is not a rehearsal database (`ems_demo` is always refused), the meter settings file is not exactly the simulator one, the database already knows other meters, or something that is not the simulator uses the simulator's port.
 
@@ -112,29 +112,34 @@ At the end the window shows each check and one line `OVERALL`. The same is in `C
 | No duplicates | no reading or event is stored twice |
 | No gaps | no missing minutes, except where the drill switched the meters or collector off |
 | No counter reset, no bad values | the readings are clean |
-| Energy matches | the energy the web page reports equals what the simulated meters counted |
+| Energy equals | the energy the web page reports equals what the simulated meters counted, to the watt-hour |
 | Drill 1, 2, ... | the system noticed the fault where it should and recovered in time |
 
 ## Pass limits
 
-**The owner has not decided these yet.** The values come from the 8-hour soak test ([../soak-test-2a.md](../soak-test-2a.md)) where it has one; those marked NEW do not. Change one for a run with `-Limits @{ EnergyTolerancePct = 1 }`. The values used are printed in the result file.
+The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexplained gaps, no doubled readings, memory use grows by 10 % at most, and energy equals what the practice meters produced. The other values are not decided by the owner: they come from the 8-hour soak test ([../soak-test-2a.md](../soak-test-2a.md)) where it has one; those marked NEW do not. Change one for a run with `-Limits @{ GapLimitSeconds = 120 }`. The values used are printed in the result file.
 
 | Setting | Value | Meaning | From |
 |---|---|---|---|
-| GapLimitSeconds | 90 | longest time between two readings | soak test |
-| CommFailLimitSeconds | 20 | a silent meter is noticed within this | soak test |
+| GapLimitSeconds | 90 | longest time between two readings outside a drill | soak test |
+| MaxDuplicates | 0 | doubled readings or events | owner |
+| MemoryGrowthPct | 10 | allowed memory growth after the first hour | owner, soak test |
+| EnergyToleranceWh | 0 | allowed difference between simulator and API energy, per meter | owner |
+| CommFailLimitSeconds | 20 | one silent meter is noticed within this | soak test |
+| LineDownLimitSeconds | 240 | when all meters are silent, "line down" is raised within this | NEW |
 | BufferDrainSeconds | 600 | after the database is back, the buffer is empty within this | soak test |
 | RecoverySeconds | 180 | everything else is healthy again within this | soak test (reboot) |
-| MemoryGrowthPct | 10 | allowed memory growth after the first hour | soak test |
 | MemoryWarmupMinutes | 60 | memory is compared with its value after this | soak test |
 | MemoryMinLifetimeMinutes | 90 | only programs that ran this long are judged | soak test |
 | MaxCounterResets | 0 | counter reset events | soak test |
 | MaxBadQualityRows | 0 | bad values | soak test |
 | MaxDroppedBufferRows | 0 | readings thrown away | soak test |
-| EnergyTolerancePct | 0.5 | allowed difference between simulator and API energy, per meter | NEW |
-| EnergyToleranceKwh | 0.05 | differences smaller than this always pass | NEW |
 | SettleMinutes | 30 | waiting time before the final comparison | NEW |
 | SampleSeconds | 60 | how often health and memory are recorded | NEW |
+
+### How the energy is compared
+
+The simulated meters count in whole watt-hours. Near the start and again near the end, on a full hour, the script holds them at zero load for 6 minutes, so their counters stand still, writes the counters down, and later asks the API for the energy between those two hours. The two must be **equal to the watt-hour**. The result file shows, for every meter, what the simulator produced, what the API reports and the difference. Because of these two quiet moments a run is up to 2 hours longer than 7 days.
 
 The drill lengths are those in the table at the top. The run is 7 days (`-Days`), with 12 simulated meters (`-Meters`, 10 to 20).
 

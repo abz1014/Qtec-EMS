@@ -13,21 +13,24 @@ $script:MinMeters = 10
 $script:MaxMeters = 20
 
 # ------------------------------------------------------------------- limits
-# Pass limits. None of these is an owner decision yet; see docs/ops/rehearsal.md for where each comes from.
+# Pass limits. Owner answer 67 (24 December 2026, provisional) sets the four aims: no unexplained gap, no
+# doubled reading, memory growth of at most 10 %, and energy equal to what the simulated meters produced.
+# The other numbers are not owner decisions; see docs/ops/rehearsal.md for where each comes from.
 function Get-DefaultLimits {
     [ordered]@{
         GapLimitSeconds         = 90    # soak test 2a: at most 1.5 x the 60 s counter interval
-        CommFailLimitSeconds    = 20    # soak test 2a F8b
+        MaxDuplicates           = 0     # owner answer 67
+        MemoryGrowthPct         = 10    # owner answer 67 (and soak test 2a F8a)
+        EnergyToleranceWh       = 0     # owner answer 67: equal. The counters are whole Wh, so 0 is possible
+        CommFailLimitSeconds    = 20    # soak test 2a F8b: one meter off is noticed within this
+        LineDownLimitSeconds    = 240   # NEW: all meters silent raise "line down" within this (3 failed cycles of up to 20 meters)
         BufferDrainSeconds      = 600   # soak test 2a 6.3: buffer empty within 10 min of the database returning
         RecoverySeconds         = 180   # soak test 2a 6.5: healthy within 3 min
-        MemoryGrowthPct         = 10    # soak test 2a F8a
         MemoryWarmupMinutes     = 60    # soak test 2a F8a: compare with the value after 1 h of uptime
         MemoryMinLifetimeMinutes = 90   # soak test 2a F8a: only judge processes that lived longer
         MaxCounterResets        = 0     # soak test 2a: simulator counters persist, so no reset is expected
         MaxBadQualityRows       = 0     # soak test 2a 3b: no bad_value / config_error
         MaxDroppedBufferRows    = 0     # soak test 2a: no eviction
-        EnergyTolerancePct      = 0.5   # NEW, not in soak test 2a
-        EnergyToleranceKwh      = 0.05  # NEW: floor for very small amounts
         SettleMinutes           = 30    # NEW: wait for the energy jobs before the final comparison
         SampleSeconds           = 60    # how often health and memory are recorded
     }
@@ -211,6 +214,10 @@ function New-Schedule {
             $id++
             $unit = $null
             if ($kind -eq 'meter') { $unit = $script:FirstUnit + (($meterNo * 7 + 1) % $Meters); $meterNo++ }
+            # [double]: with an int here PowerShell would round a short test's drill to 0 or 1 minute
+            $minutes = [math]::Min([double]$script:DrillMinutes[$kind], $slotLen / 2)
+            # a silent line is only reported after 3 failed cycles, so a short test needs this drill longer
+            if ($kind -eq 'network') { $minutes = [math]::Max($minutes, [math]::Min(2.5, 0.9 * $slotLen)) }
             $out += [pscustomobject]@{
                 id       = $id
                 day      = $d + 1
@@ -218,7 +225,7 @@ function New-Schedule {
                 unit     = $unit
                 manual   = ($kind -eq 'power' -or $kind -eq 'cable')
                 offsetMin   = [math]::Round($d * $MinutesPerDay + ($k + 1) * $slotLen, 3)
-                durationMin = [math]::Round([math]::Min($script:DrillMinutes[$kind], $slotLen / 2), 3)
+                durationMin = [math]::Round($minutes, 3)
                 status   = 'pending'      # pending, active, waiting, recovering, done, skipped
                 startedUtc  = $null
                 restoredUtc = $null
@@ -230,6 +237,12 @@ function New-Schedule {
         }
     }
     return , $out
+}
+
+# One line of samples.csv. A missing value keeps its place, so the columns never shift.
+function ConvertTo-SampleRow {
+    param([object[]]$Values)
+    return (@(foreach ($v in $Values) { if ($null -eq $v) { '' } else { [string]::Format($script:Ci, '{0}', $v) } }) -join ',')
 }
 
 function Get-DrillText {
@@ -358,50 +371,58 @@ function Test-Count {
     New-Check $Id $Name $(if ($Count -le $Max) { 'PASS' } else { 'FAIL' }) "found $Count, allowed $Max"
 }
 
-# Sim: {utc, unit, wh}. Refs: {device, startUtc, endUtc} (the readings the API window sums between).
-# Api: hashtable device -> kWh.
-function Get-SimAt {
-    param([object[]]$Samples, [datetime]$Utc, [int]$MaxSeconds = 90)
-    $best = $null; $bestDiff = [double]::MaxValue
-    foreach ($s in $Samples) {
-        $diff = [math]::Abs(($s.utc - $Utc).TotalSeconds)
-        if ($diff -lt $bestDiff) { $best = $s; $bestDiff = $diff }
+# The energy comparison is exact because the simulated meters are held at zero load for a few minutes at both
+# ends of the compared time: their counters stand still, so it does not matter in which second they were read.
+$script:QuietMinutes = 3
+
+# A moment at which the counters are written down. A real run uses whole hours (the API adds up whole hours);
+# a short test uses the start and the end of the run. -Hold keeps the meters still afterwards.
+function New-EnergyMark {
+    param([datetime]$NowUtc, [bool]$Short, [switch]$Hold)
+    $q = $script:QuietMinutes
+    if ($Short) { $from = $NowUtc; $at = $NowUtc.AddMinutes($q); $until = $at }
+    else {
+        $t = $NowUtc.AddMinutes($q)
+        $at = (New-Object DateTime($t.Year, $t.Month, $t.Day, $t.Hour, 0, 0, [DateTimeKind]::Utc)).AddHours(1)
+        $from = $at.AddMinutes(-$q); $until = $at.AddMinutes($q)
     }
-    if ($null -eq $best -or $bestDiff -gt $MaxSeconds) { return $null }
-    return $best
+    [pscustomobject]@{ quietFrom = (Format-Utc $from); at = (Format-Utc $at); until = (Format-Utc $until); hold = [bool]$Hold; wh = $null; done = $false }
 }
 
+# The simulator's status reply as unit -> Wh.
+function ConvertFrom-SimStatus {
+    param([string]$Reply)
+    $v = @{}
+    foreach ($m in [regex]::Matches($Reply, 'unit (\d+) .*?e_act_del=(\d+) Wh')) { $v["$($m.Groups[1].Value)"] = [long]$m.Groups[2].Value }
+    return $v
+}
+
+# From, To: the counters at the two marks (unit -> Wh). Api: device -> kWh. Returns the check and one row per meter.
 function Test-Energy {
-    param([object[]]$SimSamples, [object[]]$Refs, [hashtable]$Api, [int]$Meters, $Limits)
-    $byUnit = @{}
-    foreach ($s in @($SimSamples)) {
-        if (-not $s) { continue }
-        if (-not $byUnit.ContainsKey($s.unit)) { $byUnit[$s.unit] = New-Object System.Collections.ArrayList }
-        [void]$byUnit[$s.unit].Add($s)
-    }
-    $ref = @{}
-    foreach ($r in @($Refs)) { if ($r) { $ref[$r.device] = $r } }
-    $bad = @(); $unknown = @(); $worst = 0.0
+    param($From, $To, [hashtable]$Api, [int]$Meters, $Limits)
+    $name = "Energy from the API equals what the simulators counted"
+    $rows = @(); $bad = @(); $unknown = @(); $worst = 0.0
     foreach ($u in (Get-UnitIds $Meters)) {
         $id = "mtr-$u"
-        if (-not $ref.ContainsKey($id) -or -not $byUnit.ContainsKey([int]$u)) { $unknown += "$id (no readings)"; continue }
-        $a = Get-SimAt $byUnit[[int]$u] $ref[$id].startUtc
-        $b = Get-SimAt $byUnit[[int]$u] $ref[$id].endUtc
-        if ($null -eq $a -or $null -eq $b) { $unknown += "$id (simulator counter not recorded at that time)"; continue }
-        if (-not $Api.ContainsKey($id) -or $null -eq $Api[$id]) { $bad += "$id the API reports no energy"; continue }
-        $sim = ($b.wh - $a.wh) / 1000.0
+        $a = $null; $b = $null
+        if ($From) { $a = $From."$u" }
+        if ($To) { $b = $To."$u" }
+        if ($null -eq $a -or $null -eq $b) { $unknown += "$id (simulator counter not written down)"; continue }
+        $sim = [double]$b - [double]$a
+        $got = $null
+        if ($Api.ContainsKey($id) -and $null -ne $Api[$id]) { $got = [math]::Round([double]$Api[$id] * 1000, 3) }
+        $diff = $null
+        if ($null -ne $got) { $diff = [math]::Round($got - $sim, 3) }
+        $rows += [pscustomobject]@{ device = $id; simulatorWh = $sim; apiWh = $got; differenceWh = $diff }
         if ($sim -le 0) { $unknown += "$id (simulator counter did not move)"; continue }
-        $diff = [math]::Abs([double]$Api[$id] - $sim)
-        $pct = 100.0 * $diff / $sim
-        if ($pct -gt $worst) { $worst = $pct }
-        if ($pct -gt $Limits.EnergyTolerancePct -and $diff -gt $Limits.EnergyToleranceKwh) {
-            $bad += ('{0} simulator {1:F3} kWh, API {2:F3} kWh ({3:F2} %)' -f $id, $sim, [double]$Api[$id], $pct)
-        }
+        if ($null -eq $got) { $bad += "$id the API reports no energy"; continue }
+        if ([math]::Abs($diff) -gt $worst) { $worst = [math]::Abs($diff) }
+        if ([math]::Abs($diff) -gt $Limits.EnergyToleranceWh) { $bad += "$id differs by $diff Wh" }
     }
-    $name = "Energy from the API matches the simulators' counters"
-    if ($bad.Count) { return New-Check 'energy' $name 'FAIL' (($bad | Select-Object -First 10) -join '; ') }
-    if ($unknown.Count) { return New-Check 'energy' $name 'NOT CHECKED' (($unknown | Select-Object -First 10) -join '; ') }
-    return New-Check 'energy' $name 'PASS' ('largest difference {0:F3} %, allowed {1} %' -f $worst, $Limits.EnergyTolerancePct)
+    $check = if ($bad.Count) { New-Check 'energy' $name 'FAIL' (($bad | Select-Object -First 20) -join '; ') }
+    elseif ($unknown.Count) { New-Check 'energy' $name 'NOT CHECKED' (($unknown | Select-Object -First 20) -join '; ') }
+    else { New-Check 'energy' $name 'PASS' "largest difference $worst Wh, allowed $($Limits.EnergyToleranceWh) Wh" }
+    return @{ Check = $check; Rows = @($rows) }
 }
 
 # Lifetimes: samples {utc, start (process id/start), bytes}.
@@ -438,29 +459,35 @@ function Test-Health {
 
 # Events: {utc, device, kind}.
 function Test-DrillResult {
-    param($Drill, [object[]]$Events, [int]$Meters, [long]$MaxBufferRows, $Limits)
+    param($Drill, [object[]]$Events, [long]$MaxBufferRows, $Limits)
     $name = "Drill $($Drill.id), day $($Drill.day): $(Get-DrillText $Drill)"
     $id = "drill-$($Drill.id)"
     if ($Drill.status -eq 'skipped') { return New-Check $id $name 'NOT CHECKED' $Drill.note }
     if ($Drill.status -ne 'done') { return New-Check $id $name 'NOT CHECKED' "not finished ($($Drill.status)) $($Drill.note)".Trim() }
     if (-not $Drill.recovered) { return New-Check $id $name 'FAIL' "did not recover in time. $($Drill.note)".Trim() }
-    if ($Drill.kind -eq 'meter' -or $Drill.kind -eq 'network') {
-        $units = if ($Drill.kind -eq 'meter') { @($Drill.unit) } else { Get-UnitIds $Meters }
+    if ($Drill.kind -eq 'network') {
+        # every meter silent: the collector raises one "line down" for the whole line, not one alarm per meter
+        $from = ConvertTo-Utc $Drill.startedUtc
+        $to = (ConvertTo-Utc $Drill.recoveredUtc).AddSeconds($Limits.SampleSeconds)
+        $down = @(@($Events) | Where-Object { $_ -and $_.kind -eq 'line_down' -and $_.utc -ge $from -and $_.utc -le $to } | Sort-Object utc)
+        if (-not $down.Count -or ($down[0].utc - $from).TotalSeconds -gt $Limits.LineDownLimitSeconds) {
+            return New-Check $id $name 'FAIL' "no line_down within $($Limits.LineDownLimitSeconds) s"
+        }
+        if (-not @(@($Events) | Where-Object { $_ -and $_.kind -eq 'line_restored' -and $_.utc -gt $down[0].utc -and $_.utc -le $to }).Count) {
+            return New-Check $id $name 'FAIL' 'no line_restored'
+        }
+    }
+    if ($Drill.kind -eq 'meter') {
         $from = ConvertTo-Utc $Drill.startedUtc
         $to = ConvertTo-Utc $Drill.recoveredUtc
-        $slow = @(); $noRestore = @()
-        foreach ($u in $units) {
-            $fail = @(@($Events) | Where-Object { $_ -and $_.device -eq "mtr-$u" -and $_.kind -eq 'comm_fail' -and $_.utc -ge $from -and $_.utc -le $to } | Sort-Object utc)
-            if (-not $fail.Count -or ($fail[0].utc - $from).TotalSeconds -gt $Limits.CommFailLimitSeconds) { $slow += "mtr-$u"; continue }
-            $ok = @(@($Events) | Where-Object { $_ -and $_.device -eq "mtr-$u" -and $_.kind -eq 'comm_restored' -and $_.utc -gt $fail[0].utc -and $_.utc -le $to.AddSeconds($Limits.SampleSeconds) })
-            if (-not $ok.Count) { $noRestore += "mtr-$u" }
+        $me = "mtr-$($Drill.unit)"
+        $fail = @(@($Events) | Where-Object { $_ -and $_.device -eq $me -and $_.kind -eq 'comm_fail' -and $_.utc -ge $from -and $_.utc -le $to } | Sort-Object utc)
+        if (-not $fail.Count -or ($fail[0].utc - $from).TotalSeconds -gt $Limits.CommFailLimitSeconds) { return New-Check $id $name 'FAIL' "no comm_fail within $($Limits.CommFailLimitSeconds) s: $me" }
+        if (-not @(@($Events) | Where-Object { $_ -and $_.device -eq $me -and $_.kind -eq 'comm_restored' -and $_.utc -gt $fail[0].utc -and $_.utc -le $to.AddSeconds($Limits.SampleSeconds) }).Count) {
+            return New-Check $id $name 'FAIL' "no comm_restored: $me"
         }
-        if ($slow.Count) { return New-Check $id $name 'FAIL' "no comm_fail within $($Limits.CommFailLimitSeconds) s: $($slow -join ', ')" }
-        if ($noRestore.Count) { return New-Check $id $name 'FAIL' "no comm_restored: $($noRestore -join ', ')" }
-        if ($Drill.kind -eq 'meter') {
-            $others = @(@($Events) | Where-Object { $_ -and $_.kind -eq 'comm_fail' -and $_.device -ne "mtr-$($Drill.unit)" -and $_.utc -ge $from -and $_.utc -le $to } )
-            if ($others.Count) { return New-Check $id $name 'FAIL' "other meters also failed: $(@($others | ForEach-Object { $_.device } | Sort-Object -Unique) -join ', ')" }
-        }
+        $others = @(@($Events) | Where-Object { $_ -and $_.kind -eq 'comm_fail' -and $_.device -ne $me -and $_.utc -ge $from -and $_.utc -le $to })
+        if ($others.Count) { return New-Check $id $name 'FAIL' "other meters also failed: $(@($others | ForEach-Object { $_.device } | Sort-Object -Unique) -join ', ')" }
     }
     $detail = "recovered $($Drill.note)".Trim()
     if ($Drill.kind -eq 'database') { $detail += ", buffer reached $MaxBufferRows rows" }
@@ -475,13 +502,18 @@ function Get-OverallVerdict {
 }
 
 function New-ResultText {
-    param([object[]]$Checks, [hashtable]$Info, $Limits)
+    param([object[]]$Checks, [hashtable]$Info, $Limits, [object[]]$EnergyRows)
     $overall = Get-OverallVerdict $Checks
     $t = @("# Rehearsal result: $overall", '')
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }
     foreach ($k in @('Mode', 'Computer', 'Database', 'Meters', 'Days', 'Start', 'End')) { $t += "- ${k}: $($Info[$k])" }
     $t += @('', '| Result | Check | Detail |', '|---|---|---|')
     foreach ($c in @($Checks)) { $t += "| $($c.verdict) | $($c.name) | $($c.detail -replace '\|', '/') |" }
+    $rows = @($EnergyRows | Where-Object { $_ })
+    if ($rows.Count) {
+        $t += @('', '## Energy, meter by meter', '', "Allowed difference: $($Limits.EnergyToleranceWh) Wh.", '', '| Meter | Simulator produced (Wh) | API reports (Wh) | Difference (Wh) |', '|---|---|---|---|')
+        foreach ($r in $rows) { $t += "| $($r.device) | $($r.simulatorWh) | $($r.apiWh) | $($r.differenceWh) |" }
+    }
     $t += @('', 'PASS = all checks passed. FAIL = at least one failed. INCOMPLETE = nothing failed, but something was not checked.')
     $t += @('', '## Limits used', '', '| Limit | Value |', '|---|---|')
     foreach ($k in $Limits.Keys) { $t += "| $k | $($Limits[$k]) |" }

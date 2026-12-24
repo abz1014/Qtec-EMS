@@ -57,7 +57,6 @@ $ErrorActionPreference = 'Stop'
 
 $DataRoot = Join-Path $env:ProgramData 'QtecEMS-Rehearsal'
 $ResumeTask = 'QtecEmsRehearsalResume'
-$SimSampleSeconds = 5
 if (-not $SimExe) { $SimExe = Join-Path $PSScriptRoot 'emssim.exe' }
 
 function Log([string]$m) {
@@ -182,7 +181,6 @@ if (-not $RunFolder) {
 $RunFolder = (Resolve-Path -LiteralPath $RunFolder).Path
 $StateFile = Join-Path $RunFolder 'state.json'
 $SamplesFile = Join-Path $RunFolder 'samples.csv'
-$SimFile = Join-Path $RunFolder 'sim.csv'
 if (-not $Resume -and (Test-Path -LiteralPath $StateFile)) { Write-Host "REFUSED: $RunFolder already holds a run. Use -Resume, or another folder."; exit 2 }
 
 $mutex = New-Object Threading.Mutex($false, "Global\QtecEmsRehearsal_$SimPort")
@@ -224,14 +222,34 @@ function Start-Sim {
 function Stop-Sim {
     try { $null = Send-Sim 'q' } catch { }
 }
-function Write-SimSample {
-    try {
-        $reply = Send-Sim 's'
-        $v = @{}
-        foreach ($m in [regex]::Matches($reply, 'unit (\d+) .*?e_act_del=(\d+) Wh')) { $v[[int]$m.Groups[1].Value] = $m.Groups[2].Value }
-        $row = @((Format-Utc ([datetime]::UtcNow))) + @(Get-UnitIds $Meters | ForEach-Object { $v[[int]$_] })
-        Add-Content -LiteralPath $SimFile -Value ($row -join ',') -Encoding ascii
-    } catch { Log "could not read the simulator: $($_.Exception.Message)" }
+function Set-SimLoad([string]$load) { foreach ($u in (Get-UnitIds $Meters)) { $null = Send-Sim "load $u $load" } }
+
+# Holds the meters still around a mark and writes their counters down.
+$script:LastQuiet = [datetime]::MinValue
+function Step-Mark($mark) {
+    if ($mark.done) { return }
+    $now = [datetime]::UtcNow
+    if (-not $mark.wh) {
+        if (($now - (ConvertTo-Utc $mark.at)).TotalSeconds -gt 60) {
+            # the PC was off or the window closed at that moment: take the next one
+            $new = New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440) -Hold:$mark.hold
+            foreach ($p in 'quietFrom', 'at', 'until') { $mark.$p = $new.$p }
+            Log "the time for writing down the counters was missed; next one at $($mark.at)"
+        }
+        if ($now -ge (ConvertTo-Utc $mark.quietFrom) -and ($now - $script:LastQuiet).TotalSeconds -ge 10) { Set-SimLoad '0'; $script:LastQuiet = $now }
+        if ($now -ge (ConvertTo-Utc $mark.at)) {
+            $v = ConvertFrom-SimStatus (Send-Sim 's')
+            if ($v.Count -ne $Meters) { throw "the simulator reported $($v.Count) of $Meters meters" }
+            $mark.wh = [pscustomobject]$v
+            Log 'wrote down the simulator counters'
+            Save-State
+        }
+    } elseif ($mark.hold -or $now -ge (ConvertTo-Utc $mark.until)) {
+        if (-not $mark.hold) { Set-SimLoad 'auto' }
+        $mark.done = $true
+        $script:LastQuiet = [datetime]::MinValue
+        Save-State
+    }
 }
 
 # --------------------------------------------------- collector, API, database
@@ -311,15 +329,13 @@ function Write-Sample {
     $m = Get-Metrics
     $api = Test-ApiHealth
     $apiProc = Get-PortOwner $ApiPort
-    $row = @(
-        (Format-Utc ([datetime]::UtcNow)),
-        [int]($null -ne $m),
-        $(if ($m) { $m.start }), $(if ($m) { $m.rss }), $(if ($m) { $m.dbUp }), $(if ($m) { $m.buffer }), $(if ($m) { $m.dropped }), $(if ($m) { $m.online }),
-        [int]$api,
-        $(if ($apiProc) { $apiProc.Id }), $(if ($apiProc) { $apiProc.WorkingSet64 })
-    ) | ForEach-Object { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}', $_) }
+    $c = @{ start = $null; rss = $null; dbUp = $null; buffer = $null; dropped = $null; online = $null }
+    if ($m) { foreach ($k in @($c.Keys)) { $c[$k] = $m.$k } }
+    $procId = $null; $procBytes = $null
+    if ($apiProc) { $procId = $apiProc.Id; $procBytes = $apiProc.WorkingSet64 }
+    $row = ConvertTo-SampleRow @((Format-Utc ([datetime]::UtcNow)), [int]($null -ne $m), $c.start, $c.rss, $c.dbUp, $c.buffer, $c.dropped, $c.online, [int]$api, $procId, $procBytes)
     if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss' -Encoding ascii }
-    Add-Content -LiteralPath $SamplesFile -Value ($row -join ',') -Encoding ascii
+    Add-Content -LiteralPath $SamplesFile -Value $row -Encoding ascii
 }
 
 # ------------------------------------------------------------------- drills
@@ -392,6 +408,7 @@ function Step-Drills {
             }
         }
     }
+    if (-not $state.markA.done) { return }
     # one automatic drill at a time; a hand drill that waits does not hold the others up
     if (@($state.drills | Where-Object { $_.status -eq 'active' -or $_.status -eq 'recovering' }).Count) { return }
     $next = @($state.drills | Where-Object { $_.status -eq 'pending' -and $now -ge $start.AddMinutes($_.offsetMin) } | Sort-Object offsetMin) | Select-Object -First 1
@@ -426,12 +443,10 @@ function Step-Drills {
 function ConvertFrom-Epoch([string]$s) { [datetime]::SpecifyKind([datetime]'1970-01-01', 'Utc').AddSeconds([double]::Parse($s, [Globalization.CultureInfo]::InvariantCulture)) }
 function Get-HourFloor([datetime]$t) { New-Object DateTime($t.Year, $t.Month, $t.Day, $t.Hour, 0, 0, [DateTimeKind]::Utc) }
 
+$script:EnergyRows = @()
 function Get-Checks {
     $start = ConvertTo-Utc $state.startUtc
     $end = ConvertTo-Utc $state.endUtc
-    # The API adds up whole hours. A real run compares the whole hours inside it, a short test the hours around it.
-    $wa = Get-HourFloor $start; $wb = (Get-HourFloor $end).AddHours(1)
-    if ($MinutesPerDay -eq 1440) { $wa = $wa.AddHours(1); $wb = Get-HourFloor $end }
     $iso = { param($t) Format-Utc $t }
     $inRun = "time >= '$(& $iso $start)' AND time <= '$(& $iso $end)'"
     $drills = @($state.drills)
@@ -473,7 +488,7 @@ SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id 
      + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $inRun) b WHERE d < interval '1 second')
      + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $inRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
 "@
-    $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) 0
+    $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) $lim.MaxDuplicates
 
     $readings = "SELECT t.device_id, c.tag_id, c.time FROM counter_reading c JOIN tag t ON t.id = c.tag_id WHERE t.key = 'e_act_del' AND c.quality = 0"
     $gapRows = Invoke-Sql @"
@@ -491,38 +506,24 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
     $badq = Invoke-Sql "SELECT (SELECT count(*) FROM counter_reading WHERE quality IN (3,4) AND $inRun) + (SELECT count(*) FROM sample WHERE quality IN (3,4) AND $inRun);"
     $checks += Test-Count 'quality' 'No bad values or configuration errors' ([long]$badq[0][0]) $lim.MaxBadQualityRows
 
-    # energy: the readings the API window [wa, wb) adds up are the first at or after wa and the first at or after wb
-    $refRows = Invoke-Sql @"
-WITH r AS ($readings AND c.time >= '$(& $iso $wa)')
-SELECT device_id, extract(epoch FROM min(time)),
-       extract(epoch FROM coalesce(min(time) FILTER (WHERE time >= '$(& $iso $wb)'), max(time) FILTER (WHERE time < '$(& $iso $wb)'))) FROM r GROUP BY device_id;
-"@
-    $refs = @($refRows | Where-Object { $_[1] -and $_[2] } | ForEach-Object { [pscustomobject]@{ device = $_[0]; startUtc = ConvertFrom-Epoch $_[1]; endUtc = ConvertFrom-Epoch $_[2] } })
+    # energy: between the two moments the counters were written down
+    $wa = Get-HourFloor $start; $wb = (Get-HourFloor $end).AddHours(1)
+    if ($MinutesPerDay -eq 1440 -and $state.markA -and $state.markB) { $wa = ConvertTo-Utc $state.markA.at; $wb = ConvertTo-Utc $state.markB.at }
     $ids = @(Get-UnitIds $Meters | ForEach-Object { "mtr-$_" })
     $apiKwh = @{}
     try {
         $e = Get-Api "/energy/nodes?deviceId=$($ids -join ',')&from=$(& $iso $wa)&to=$(& $iso $wb)&grain=hour"
         foreach ($d in @($e.devices)) { $apiKwh[$d.deviceId] = $d.total }
-        # keep only the simulator records near the moments that are compared
-        $times = @($refs | ForEach-Object { $_.startUtc; $_.endUtc })
-        $sim = New-Object System.Collections.ArrayList
-        $units = @(Get-UnitIds $Meters)
-        foreach ($line in [IO.File]::ReadLines($SimFile)) {
-            $c = $line.Split(',')
-            $t = ConvertTo-Utc $c[0]
-            $near = $false
-            foreach ($x in $times) { if ([math]::Abs(($t - $x).TotalSeconds) -le 90) { $near = $true; break } }
-            if (-not $near) { continue }
-            for ($i = 0; $i -lt $units.Count; $i++) { if ($c[$i + 1]) { [void]$sim.Add([pscustomobject]@{ utc = $t; unit = [int]$units[$i]; wh = [double]$c[$i + 1] }) } }
-        }
-        $checks += Test-Energy -SimSamples @($sim) -Refs $refs -Api $apiKwh -Meters $Meters -Limits $lim
+        $energy = Test-Energy -From $state.markA.wh -To $state.markB.wh -Api $apiKwh -Meters $Meters -Limits $lim
+        $checks += $energy.Check
+        $script:EnergyRows = $energy.Rows
     } catch {
-        $checks += New-Check 'energy' "Energy from the API matches the simulators' counters" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
+        $checks += New-Check 'energy' "Energy from the API equals what the simulators counted" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
     }
 
-    $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored') AND $inRun;"
+    $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun;"
     $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
-    foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -Meters $Meters -MaxBufferRows $maxBuf -Limits $lim }
+    foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -MaxBufferRows $maxBuf -Limits $lim }
     return , $checks
 }
 
@@ -550,7 +551,7 @@ try {
         $now = [datetime]::UtcNow
         $state = [pscustomobject]@{
             mode = $mode; computerName = $env:COMPUTERNAME; startUtc = Format-Utc $now; endUtc = $null; finished = $false
-            lastHeartbeatUtc = Format-Utc $now; unplannedRestarts = @(); settings = $settings; limits = $lim; drills = $schedule
+            lastHeartbeatUtc = Format-Utc $now; markA = (New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440)); markB = $null; unplannedRestarts = @(); settings = $settings; limits = $lim; drills = $schedule
         }
         Save-State
         $state = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
@@ -574,20 +575,28 @@ try {
     }
 
     if ($mode -eq 'Real') { Log 'Leave this window open. Do not let the PC sleep.' }
-    $lastSample = [datetime]::MinValue; $lastSim = [datetime]::MinValue; $lastBeat = [datetime]::MinValue
+    $lastSample = [datetime]::MinValue; $lastBeat = [datetime]::MinValue
     $total = $Days * $MinutesPerDay
     $deadline = $null
     while ($true) {
         $now = [datetime]::UtcNow
-        if (($now - $lastSim).TotalSeconds -ge $SimSampleSeconds) { Write-SimSample; $lastSim = $now }
         if (($now - $lastSample).TotalSeconds -ge $lim.SampleSeconds) { Write-Sample; $lastSample = $now }
         if (-not $state.endUtc) {
+            try { Step-Mark $state.markA } catch { Log "could not reach the simulator, will try again: $($_.Exception.Message)" }
             try { Step-Drills } catch { Log "drill step failed, will try again: $($_.Exception.Message)" }
             $open = @($state.drills | Where-Object { 'pending', 'active', 'recovering' -contains $_.status })
-            if (($now - (ConvertTo-Utc $state.startUtc)).TotalMinutes -ge $total -and -not $open.Count) {
-                $state.endUtc = Format-Utc $now
-                Save-State
-                Log "drills and running time are over; waiting $($lim.SettleMinutes) min for the energy figures to settle"
+            if (($now - (ConvertTo-Utc $state.startUtc)).TotalMinutes -ge $total -and -not $open.Count -and $state.markA.done) {
+                if (-not $state.markB) {
+                    $state.markB = New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440) -Hold:($MinutesPerDay -ne 1440)
+                    Log "drills and running time are over; the meters are held still around $($state.markB.at) to write down their counters"
+                    Save-State
+                }
+                try { Step-Mark $state.markB } catch { Log "could not reach the simulator, will try again: $($_.Exception.Message)" }
+                if ($state.markB.done) {
+                    $state.endUtc = Format-Utc ([datetime]::UtcNow)
+                    Save-State
+                    Log "waiting $($lim.SettleMinutes) min for the energy figures to settle"
+                }
             }
         } else {
             if (-not $deadline) { $deadline = (ConvertTo-Utc $state.endUtc).AddMinutes($lim.SettleMinutes) }
@@ -600,8 +609,8 @@ try {
     $checks = Get-Checks
     $overall = Get-OverallVerdict $checks
     $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc }
-    Set-Content -LiteralPath (Join-Path $RunFolder 'result.md') -Value (New-ResultText -Checks $checks -Info $info -Limits $lim) -Encoding UTF8
-    [ordered]@{ overall = $overall; mode = $mode; checks = $checks; limits = $lim } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $RunFolder 'result.md') -Value (New-ResultText -Checks $checks -Info $info -Limits $lim -EnergyRows $script:EnergyRows) -Encoding UTF8
+    [ordered]@{ overall = $overall; mode = $mode; checks = $checks; energy = @($script:EnergyRows); limits = $lim } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Encoding UTF8
     $state.finished = $true
     Save-State
     Remove-Item -LiteralPath (Join-Path $RunFolder 'api-login.dat'), (Join-Path $RunFolder 'query.sql') -Force -ErrorAction SilentlyContinue
