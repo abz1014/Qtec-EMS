@@ -14,6 +14,7 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/app"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/winsvc"
 )
 
 // Service identity and recovery settings.
@@ -179,8 +180,9 @@ func statusText(s service.Status) string {
 	}
 }
 
-// runCollector loads the config, sets up logging and blocks in svc.Run until
-// the service is stopped (SCM) or Ctrl+C is pressed (interactive).
+// runCollector loads the config, sets up logging and blocks until the service
+// is stopped (SCM: stop, shutdown or pre-shutdown) or Ctrl+C is pressed
+// (interactive).
 func runCollector(configPath string) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -203,7 +205,7 @@ func runCollector(configPath string) error {
 			prg.svcLog = sl
 		}
 	}
-	if err := svc.Run(); err != nil {
+	if err := winsvc.Run(svc, serviceName, prg, stopWait); err != nil {
 		log.Error("service run failed", "err", err)
 		return err
 	}
