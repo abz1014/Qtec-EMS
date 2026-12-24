@@ -303,7 +303,7 @@ func all(mod ...func(*[]PointResult)) []PointResult {
 var fullFacts = Facts{NominalLN: f64p(230), NominalLL: f64p(400), Feeder: FeederImporting}
 
 func TestOverallPassWhenEverythingRuns(t *testing.T) {
-	v := Judge(&Report{Facts: fullFacts, Points: all()})
+	v := Judge(full(fullFacts, all()))
 	assert.Equal(t, StatusPass, v.Overall, v.Reasons)
 	assert.Zero(t, v.NotChecked())
 }
@@ -327,21 +327,25 @@ func TestFailWinsOverIncomplete(t *testing.T) {
 // F3: THD of current above 100 percent is a warning only.
 func TestTHDCurrentAbove100IsAWarning(t *testing.T) {
 	pts := all(func(p *[]PointResult) { *p = append(*p, pt("thd_i_a", "%", 120)) })
-	v := Judge(&Report{Facts: fullFacts, Points: pts})
+	r := full(fullFacts, pts)
+	v := Judge(r)
 	assert.Equal(t, StatusWarn, v.Points["thd_i_a"].Status)
 	assert.Equal(t, StatusWarn, check(v, "Current THD").Result)
 	assert.Equal(t, StatusPass, check(v, "No impossible values").Result, "not an impossible value")
 	assert.Equal(t, StatusPass, v.Overall, "a warning does not change the result")
 	assert.Zero(t, v.Failed)
-	assert.Contains(t, check(v, "Current THD").Detail, "CT primary not known", "no CT primary: the check is kept and the reason is given")
+	r.Identity = idents(500, CTPrimaryKey)
+	assert.Contains(t, check(Judge(r), "Current THD").Detail, "CT primary not known", "no CT primary: the check is kept and the reason is given")
 }
 
 func ctReport(thd, current float64, ct *float64) *Report {
-	r := &Report{Facts: fullFacts, Points: all(func(p *[]PointResult) {
+	r := full(fullFacts, all(func(p *[]PointResult) {
 		*p = append(*p, pt("thd_i_a", "%", thd), pt("i_a", "A", current))
-	})}
+	}))
 	if ct != nil {
-		r.Identity = []PointResult{pt(CTPrimaryKey, "A", *ct)}
+		r.Identity = idents(*ct)
+	} else {
+		r.Identity = idents(500, CTPrimaryKey)
 	}
 	return r
 }
@@ -349,14 +353,13 @@ func ctReport(thd, current float64, ct *float64) *Report {
 // F3: below 10 percent of the CT primary the THD-I check is skipped.
 func TestTHDCurrentSkippedAtLightLoad(t *testing.T) {
 	v := Judge(ctReport(120, 25, f64p(500))) // 5% of 500 A
-	assert.Equal(t, StatusNotChecked, v.Points["thd_i_a"].Status)
-	assert.Contains(t, v.Points["thd_i_a"].Detail, "not checked: light load")
+	assert.Equal(t, StatusNotApplicable, v.Points["thd_i_a"].Status)
+	assert.Contains(t, v.Points["thd_i_a"].Detail, "not applicable (light load)")
 	c := check(v, "Current THD")
-	assert.Equal(t, StatusNotChecked, c.Result)
-	assert.Contains(t, c.Detail, "not checked: light load")
-	assert.Equal(t, StatusIncomplete, v.Overall)
+	assert.Equal(t, StatusNotApplicable, c.Result)
+	assert.Contains(t, c.Detail, "not applicable (light load)")
 
-	for current, want := range map[float64]Status{49.9: StatusNotChecked, 50: StatusWarn, 250: StatusWarn} {
+	for current, want := range map[float64]Status{49.9: StatusNotApplicable, 50: StatusWarn, 250: StatusWarn} {
 		assert.Equal(t, want, Judge(ctReport(120, current, f64p(500))).Points["thd_i_a"].Status, "%v A of 500 A", current)
 	}
 	// An unknown CT primary never skips.
@@ -368,7 +371,7 @@ func TestZeroKWIsNotVerifiedAndIncomplete(t *testing.T) {
 	pts := all(func(p *[]PointResult) {
 		(*p)[7], (*p)[8], (*p)[9] = pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0)
 	})
-	v := Judge(&Report{Facts: fullFacts, Points: pts})
+	v := Judge(full(fullFacts, pts))
 	for _, name := range []string{"Per-phase kW sign", "Per-phase power factor"} {
 		c := check(v, name)
 		assert.Equal(t, StatusNotVerified, c.Result, name)
@@ -380,10 +383,151 @@ func TestZeroKWIsNotVerifiedAndIncomplete(t *testing.T) {
 	assert.Equal(t, "NOT VERIFIED", resultText(StatusNotVerified))
 
 	// Only the total is read: zero total is no load as well.
-	v = Judge(&Report{Facts: fullFacts, Points: append(all(func(p *[]PointResult) { *p = (*p)[:7] }), pt("p_total", "kW", 0))})
+	v = Judge(full(fullFacts, append(all(func(p *[]PointResult) { *p = (*p)[:7] }), pt("p_total", "kW", 0))))
 	assert.Equal(t, StatusNotChecked, check(v, "Per-phase kW sign").Result, "no per-phase kW: cannot run")
 
 	// A negative phase is a fail even if the others are zero.
 	pts = all(func(p *[]PointResult) { (*p)[8] = pt("p_b", "kW", -1); (*p)[7] = pt("p_a", "kW", 0) })
-	assert.Equal(t, StatusFail, Judge(&Report{Facts: fullFacts, Points: pts}).Overall)
+	assert.Equal(t, StatusFail, Judge(full(fullFacts, pts)).Overall)
+}
+
+// idents are the identity values of a meter whose registers are configured;
+// drop leaves some of them out.
+func idents(ct float64, drop ...string) []PointResult {
+	var out []PointResult
+next:
+	for _, k := range []string{"serial_number", CTPrimaryKey, "ct_secondary", "vt_primary", "vt_secondary", "wiring_mode"} {
+		for _, d := range drop {
+			if k == d {
+				continue next
+			}
+		}
+		v := 1.0
+		if k == CTPrimaryKey {
+			v = ct
+		}
+		out = append(out, pt(k, "", v))
+	}
+	return out
+}
+
+func full(f Facts, pts []PointResult) *Report {
+	return &Report{Facts: f, Points: pts, Identity: idents(500)}
+}
+
+// loaded is a report with all three phase currents, on a 500 A CT (5% = 25 A).
+func loaded(ia, ib, ic float64, mod ...func(*[]PointResult)) *Report {
+	return full(fullFacts, all(append([]func(*[]PointResult){func(p *[]PointResult) {
+		*p = append(*p, pt("i_a", "A", ia), pt("i_b", "A", ib), pt("i_c", "A", ic))
+	}}, mod...)...))
+}
+
+// Answer 13: below 5% of the CT primary a phase proves nothing; exactly 5% does.
+func TestLowLoadPhaseIsNotVerified(t *testing.T) {
+	v := Judge(loaded(25, 25, 25))
+	assert.Equal(t, StatusPass, v.Overall, "exactly 5%% is enough load: %v", v.Checks)
+
+	v = Judge(loaded(24.9, 100, 100))
+	for _, name := range []string{"Per-phase kW sign", "Per-phase power factor"} {
+		c := check(v, name)
+		assert.Equal(t, StatusNotVerified, c.Result, name)
+		assert.Contains(t, c.Detail, "not verified (low load)", name)
+	}
+	assert.Equal(t, StatusNotVerified, v.Points["p_a"].Status)
+	assert.Equal(t, StatusNotVerified, v.Points["pf_a"].Status)
+	assert.Equal(t, StatusPass, v.Points["p_b"].Status)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+
+	// A negative kW on a low-load phase is noise; on a loaded phase it is a fail.
+	neg := func(p *[]PointResult) { (*p)[7] = pt("p_a", "kW", -0.1) }
+	assert.Equal(t, StatusIncomplete, Judge(loaded(5, 100, 100, neg)).Overall)
+	assert.Equal(t, StatusFail, Judge(loaded(100, 100, 100, neg)).Overall)
+	// A PF spread between the loaded phases still fails.
+	spread := func(p *[]PointResult) { (*p)[11] = pt("pf_b", "", 0.6) }
+	assert.Equal(t, StatusFail, Judge(loaded(5, 100, 100, spread)).Overall)
+
+	// With a known CT primary the threshold replaces the exact-zero rule.
+	zero := func(p *[]PointResult) {
+		(*p)[7], (*p)[8], (*p)[9] = pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0)
+	}
+	assert.Equal(t, StatusPass, check(Judge(loaded(100, 100, 100, zero)), "Per-phase kW sign").Result)
+
+	// Unknown CT primary: no threshold is guessed, only exactly zero kW.
+	r := loaded(0.1, 0.1, 0.1)
+	r.Identity = idents(500, CTPrimaryKey)
+	assert.Equal(t, StatusPass, check(Judge(r), "Per-phase kW sign").Result)
+	r = loaded(100, 100, 100, zero)
+	r.Identity = idents(500, CTPrimaryKey)
+	assert.Contains(t, check(Judge(r), "Per-phase kW sign").Detail, "not verified (no load)")
+}
+
+// Answers 11 and 12: optional checks are shown and never change the result.
+func TestOptionalChecksNeverChangeTheResult(t *testing.T) {
+	withTHD := func(pts ...PointResult) *Verdict {
+		return Judge(full(fullFacts, all(func(p *[]PointResult) { *p = append(*p, pts...) })))
+	}
+	v := withTHD(pt("thd_i_a", "%", 150), pt("thd_v_an", "%", 60))
+	assert.True(t, check(v, "Current THD").Optional)
+	assert.Equal(t, StatusWarn, check(v, "Current THD").Result)
+	assert.True(t, check(v, "Voltage THD level").Optional)
+	assert.Equal(t, StatusInfo, check(v, "Voltage THD level").Result)
+	assert.Equal(t, StatusPass, v.Overall, "a high THD level is not judged")
+
+	none := func(p *PointResult) { p.Samples[0].Decoded = &Decoded{Quality: "bad_value"} }
+	v = withTHD(pt("thd_i_a", "%", 0, none), pt("thd_v_an", "%", 0, none))
+	assert.Equal(t, StatusNotChecked, check(v, "Current THD").Result)
+	assert.Equal(t, StatusNotChecked, check(v, "Voltage THD level").Result)
+	assert.Equal(t, StatusPass, v.Overall)
+	assert.Zero(t, v.NotChecked())
+
+	for _, c := range v.Checks {
+		assert.Equal(t, c.Name == "Current THD" || c.Name == "Voltage THD level", c.Optional, c.Name)
+	}
+}
+
+// Answer 14: THD of voltage above 100% is a reading error.
+func TestTHDVoltageAbove100Fails(t *testing.T) {
+	v := Judge(full(fullFacts, all(func(p *[]PointResult) { *p = append(*p, pt("thd_v_an", "%", 100.1)) })))
+	assert.Equal(t, StatusImpossible, v.Points["thd_v_an"].Status)
+	assert.Equal(t, StatusFail, v.Overall)
+	v = Judge(full(fullFacts, all(func(p *[]PointResult) { *p = append(*p, pt("thd_v_an", "%", 100)) })))
+	assert.Equal(t, StatusPass, v.Overall)
+}
+
+// Answers 10 and 11: the identity values are required, and the line at the top
+// appears only when register numbers are missing.
+func TestMissingRegistersLineAndIdentityChecks(t *testing.T) {
+	r := full(fullFacts, all())
+	v := Judge(r)
+	assert.Empty(t, v.Missing)
+	assert.Empty(t, v.MissingLine())
+	var md, js bytes.Buffer
+	r.Template = loadTemplate(t)
+	require.NoError(t, r.WriteMarkdown(&md))
+	assert.NotContains(t, md.String(), "register numbers not configured")
+	require.NoError(t, r.WriteJSON(&js))
+	assert.Contains(t, js.String(), `"missingRegisters": []`)
+
+	for drop, name := range map[string]string{"serial_number": "Serial number", "vt_primary": "CT/PT ratio", "wiring_mode": "Wiring mode"} {
+		r := full(fullFacts, all())
+		r.Identity = idents(500, drop)
+		v := Judge(r)
+		assert.Equal(t, StatusNotChecked, check(v, name).Result, drop)
+		assert.Equal(t, StatusIncomplete, v.Overall, drop)
+		assert.Len(t, v.Missing, 1, drop)
+	}
+
+	r = &Report{Facts: fullFacts, Points: all(func(p *[]PointResult) { *p = (*p)[:10] }), Template: loadTemplate(t)}
+	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor"
+	assert.Equal(t, line, Judge(r).MissingLine())
+	md.Reset()
+	require.NoError(t, r.WriteMarkdown(&md))
+	assert.Equal(t, "**"+line+"**", strings.Split(md.String(), "\n")[2], "one line at the top")
+
+	// Configured but not readable as a value: incomplete, but not "not configured".
+	r = full(fullFacts, all())
+	r.Identity[0].Samples[0].Decoded.Quality = "bad_value"
+	v = Judge(r)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+	assert.Empty(t, v.Missing)
 }

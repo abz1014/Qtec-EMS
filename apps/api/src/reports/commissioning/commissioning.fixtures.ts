@@ -44,6 +44,7 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     samples: 1,
     overall: 'fail',
     reasons: ['Frequency: 50.6 Hz'],
+    missingRegisters: [],
     readsOk: true,
     stoppedEarly: false,
     stopReason: '',
@@ -55,8 +56,20 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     },
     limits: { nominalVoltageLN: 230, nominalVoltageLL: null, feeder: '' },
     checks: [
-      { name: 'Frequency', limit: '49.5..50.5 Hz', result: 'fail', detail: '50.6 Hz' },
-      { name: 'Per-phase kW sign', limit: 'x', result: 'not_checked', detail: 'feeder not given' },
+      {
+        name: 'Frequency',
+        limit: '49.5..50.5 Hz',
+        result: 'fail',
+        detail: '50.6 Hz',
+        optional: false,
+      },
+      {
+        name: 'Per-phase kW sign',
+        limit: 'x',
+        result: 'not_checked',
+        detail: 'feeder not given',
+        optional: false,
+      },
     ],
     identity: [
       point({

@@ -308,6 +308,10 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	ew := &errWriter{w: w}
 	p := ew.printf
 	p("# Commissioning report: %s\n\n", cell(f.DeviceID))
+	vd := Judge(r)
+	if line := vd.MissingLine(); line != "" {
+		p("**%s**\n\n", cell(line))
+	}
 	p("Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.\n\n")
 
 	p("## Connection facts\n\n| Item | Value |\n|---|---|\n")
@@ -370,18 +374,21 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	if len(failedBlocks) > 0 || !r.AllReadsOK() {
 		p("- Exit code of this command is 1 because at least one block or point read failed.\n")
 	}
-	vd := Judge(r)
-	p("- Result: **%s** (%d point(s) failed or impossible, %d check(s) not checked or not verified)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	p("- Result: **%s** (%d point(s) failed or impossible, %d required check(s) not checked or not verified)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
 	if vd.Overall == StatusIncomplete {
-		p("  - INCOMPLETE: nothing failed, but at least one check was not checked or not verified (see the table below). It is not a pass.\n")
+		p("  - INCOMPLETE: nothing failed, but at least one required check was not checked or not verified (see the table below). It is not a pass.\n")
 	}
 	for _, why := range vd.Reasons {
 		p("  - %s\n", cell(why))
 	}
 
-	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass.\n\n| Check | Limit | Result | Detail |\n|---|---|---|---|\n")
+	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass. Optional checks (power quality) are shown but never change the result.\n\n| Check | Counts | Limit | Result | Detail |\n|---|---|---|---|---|\n")
 	for _, c := range vd.Checks {
-		p("| %s | %s | %s | %s |\n", cell(c.Name), cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
+		counts := "required"
+		if c.Optional {
+			counts = "optional"
+		}
+		p("| %s | %s | %s | %s | %s |\n", cell(c.Name), counts, cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
 	}
 
 	if len(r.Identity) > 0 {

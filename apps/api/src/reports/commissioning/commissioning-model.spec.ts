@@ -51,8 +51,15 @@ describe('commissioning report', () => {
             limit: 'x',
             result: 'not_verified',
             detail: 'not verified (no load)',
+            optional: false,
           },
-          { name: 'Current THD', limit: 'y', result: 'warn', detail: '1 point(s) above 100 %' },
+          {
+            name: 'Current THD',
+            limit: 'y',
+            result: 'warn',
+            detail: '1 point(s) above 100 %',
+            optional: true,
+          },
         ],
       }),
     );
@@ -61,11 +68,54 @@ describe('commissioning report', () => {
     expect(m.notes).toContain('Not verified: Per-phase kW sign. not verified (no load)');
     expect(m.notes.some((n) => n.startsWith('Warning: Current THD'))).toBe(true);
     expect(m.kpis[2]).toMatchObject({ value: '1' });
-    expect(m.subTables[0]?.rows.map((r) => r[2])).toEqual(['NOT VERIFIED', 'WARNING']);
+    expect(m.subTables[0]?.rows.map((r) => r[3])).toEqual(['NOT VERIFIED', 'WARNING']);
     expect(m.subTables[m.subTables.length - 1]?.rows).toEqual([
       ['Engineer: Site engineer', 'E. Engineer', '', ''],
       ['Client representative', 'C. Client', '', ''],
     ]);
+  });
+
+  it('does not count optional checks as not run, and shows THD at light load as not applicable', () => {
+    const m = commissioningModel(
+      report({
+        overall: 'pass',
+        checks: [
+          {
+            name: 'Current THD',
+            limit: 'y',
+            result: 'not_applicable',
+            detail: 'not applicable (light load)',
+            optional: true,
+          },
+          {
+            name: 'Voltage THD level',
+            limit: 'no limit',
+            result: 'not_checked',
+            detail: '',
+            optional: true,
+          },
+          { name: 'Frequency', limit: 'x', result: 'pass', detail: '', optional: false },
+        ],
+      }),
+    );
+    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 1' });
+    expect(m.subTables[0]?.rows.map((r) => [r[1], r[3]])).toEqual([
+      ['optional', 'NOT APPLICABLE'],
+      ['optional', 'NOT CHECKED'],
+      ['required', 'PASS'],
+    ]);
+  });
+
+  it('has the missing-register line at the top only when registers are missing', async () => {
+    expect(commissioningModel(report()).banner).toBeUndefined();
+    const m = commissioningModel(report({ missingRegisters: ['serial number', 'wiring mode'] }));
+    const line = 'INCOMPLETE: register numbers not configured for: serial number, wiring mode';
+    expect(m.banner).toBe(line);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await renderXlsx(m)) as unknown as ExcelJS.Buffer);
+    const ws = wb.getWorksheet('Report') as ExcelJS.Worksheet;
+    expect(ws.getRow(2).getCell(1).value).toBe(line);
+    expect((await renderPdf(m)).subarray(0, 5).toString()).toBe('%PDF-');
   });
 
   it('reads a JSON file without the sign-off roles (older collector) as empty roles', () => {

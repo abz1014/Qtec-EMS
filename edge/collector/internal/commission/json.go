@@ -22,6 +22,7 @@ type jsonDoc struct {
 	Samples       int           `json:"samples"`
 	Overall       string        `json:"overall"`
 	Reasons       []string      `json:"reasons"`
+	Missing       []string      `json:"missingRegisters"`
 	ReadsOK       bool          `json:"readsOk"`
 	StoppedEarly  bool          `json:"stoppedEarly"`
 	StopReason    string        `json:"stopReason"`
@@ -69,10 +70,11 @@ type jsonLimits struct {
 }
 
 type jsonCheck struct {
-	Name   string `json:"name"`
-	Limit  string `json:"limit"`
-	Result string `json:"result"`
-	Detail string `json:"detail"`
+	Name     string `json:"name"`
+	Limit    string `json:"limit"`
+	Result   string `json:"result"`
+	Detail   string `json:"detail"`
+	Optional bool   `json:"optional"`
 }
 
 type jsonPoint struct {
@@ -138,6 +140,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		Samples:       f.Samples,
 		Overall:       string(vd.Overall),
 		Reasons:       append([]string{}, vd.Reasons...),
+		Missing:       append([]string{}, vd.Missing...),
 		ReadsOK:       r.AllReadsOK(),
 		StoppedEarly:  r.StoppedEarly,
 		StopReason:    r.StopReason,
@@ -149,7 +152,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		Blocks:        []jsonBlock{},
 	}
 	for _, c := range vd.Checks {
-		doc.Checks = append(doc.Checks, jsonCheck{Name: c.Name, Limit: c.Limit, Result: string(c.Result), Detail: c.Detail})
+		doc.Checks = append(doc.Checks, jsonCheck{Name: c.Name, Limit: c.Limit, Result: string(c.Result), Detail: c.Detail, Optional: c.Optional})
 	}
 	for _, it := range r.Identity {
 		doc.Identity = append(doc.Identity, jsonPointOf(it, PointVerdict{Status: StatusInfo}))

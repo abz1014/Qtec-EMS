@@ -14,6 +14,7 @@ const Result = z.enum([
   "impossible",
   "not_checked",
   "not_verified",
+  "not_applicable",
   "warn",
   "info",
 ]);
@@ -60,6 +61,7 @@ export const CommissioningReportSchema = z.object({
   samples: z.number().int().min(1),
   overall: z.enum(["pass", "fail", "incomplete"]),
   reasons: z.array(Text(500)).max(100),
+  missingRegisters: z.array(Text(200)).max(50).default([]),
   readsOk: z.boolean(),
   stoppedEarly: z.boolean(),
   stopReason: Text(500),
@@ -81,6 +83,7 @@ export const CommissioningReportSchema = z.object({
         limit: Text(300),
         result: Result,
         detail: Text(500),
+        optional: z.boolean().default(false),
       }),
     )
     .max(100),

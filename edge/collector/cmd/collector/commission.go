@@ -69,13 +69,15 @@ commission flags:
 Both commands refuse to run while the collector service is running (two masters must never share a line),
 and refuse to overwrite an existing output file unless -force is given. A dump reads at most 2000 registers
 and a single read at most 125. The commission result is PASS, FAIL or INCOMPLETE: FAIL when any value fails
-(limits are fixed, see the guide) or a read failed; INCOMPLETE when nothing failed but a check was not
-checked or not verified (for example no nominal voltage given, or zero kW so CT polarity cannot be proven).
-THD of current above 100 % is only a warning, and is not checked below 10 % of the CT primary.
+(limits are fixed, see the guide) or a read failed; INCOMPLETE when nothing failed but a REQUIRED check was
+not checked or not verified (for example no nominal voltage given, a register number not configured, or a
+phase below 5 % of the CT primary so CT polarity cannot be proven).
+Power quality checks (THD) are optional and never change the result. THD of current above 100 % is only a
+warning, and is not applicable below 10 % of the CT primary.
 Output files are checked before the meter is read.
-Exit code: 0 every read succeeded and the result is pass; 1 a read failed, the result is fail or
-incomplete, or the run could not start (bad config, bad flag value, unwritable or existing file, collector
-running or its state unreadable); 2 only when the command line cannot be parsed.
+Exit code: 0 PASS (every read succeeded); 1 FAIL (a read failed or the result is fail), or the run could
+not start (bad config, bad flag value, unwritable or existing file, collector running or its state
+unreadable); 2 command line usage error; 3 INCOMPLETE.
 `
 
 type probeFlags struct {
@@ -483,11 +485,22 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 	}
 	vd := commission.Judge(rep)
 	_, _ = fmt.Fprintf(stdout, "Result: %s\n", strings.ToUpper(string(vd.Overall)))
-	if vd.Overall == commission.StatusPass {
-		return 0
+	switch vd.Overall {
+	case commission.StatusPass:
+		return exitPass
+	case commission.StatusIncomplete:
+		return exitIncomplete
 	}
-	return 1
+	return exitFail
 }
+
+// Exit codes of the commission command (owner answer 9); 2 is the usage error
+// every command already returns.
+const (
+	exitPass       = 0
+	exitFail       = 1
+	exitIncomplete = 3
+)
 
 func fail(stderr io.Writer, cmd string, err error) int {
 	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)

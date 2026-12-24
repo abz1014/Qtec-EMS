@@ -13,6 +13,7 @@ const RESULT_TEXT: Record<Result, string> = {
   impossible: 'IMPOSSIBLE VALUE',
   not_checked: 'NOT CHECKED',
   not_verified: 'NOT VERIFIED',
+  not_applicable: 'NOT APPLICABLE',
   warn: 'WARNING',
   info: '-',
 };
@@ -51,7 +52,8 @@ const utc = (iso: string): string => {
  */
 export function commissioningModel(r: CommissioningReport): ReportModel {
   const failed = r.points.filter((p) => p.result === 'fail' || p.result === 'impossible').length;
-  const notRun = r.checks.filter(
+  const required = r.checks.filter((c) => !c.optional);
+  const notRun = required.filter(
     (c) => c.result === 'not_checked' || c.result === 'not_verified',
   ).length;
   const notes: string[] = [];
@@ -60,12 +62,13 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     notes.push(`The run stopped early because the meter stopped answering: ${r.stopReason}`);
   if (r.overall === 'incomplete')
     notes.push(
-      'Result INCOMPLETE: nothing failed, but at least one check was not checked or not verified. It is not a pass.',
+      'Result INCOMPLETE: nothing failed, but at least one required check was not checked or not verified. It is not a pass.',
     );
   for (const c of r.checks) {
     if (c.result === 'not_checked') notes.push(`Not checked: ${c.name}. ${c.detail}`);
     if (c.result === 'not_verified') notes.push(`Not verified: ${c.name}. ${c.detail}`);
     if (c.result === 'warn') notes.push(`Warning: ${c.name}. ${c.detail}`);
+    if (c.result === 'not_applicable') notes.push(`Not applicable: ${c.name}. ${c.detail}`);
   }
   notes.push(
     'Limits applied: voltage within +/-10% of nominal, phases within 2%, frequency 49.5 to 50.5 Hz, per-phase kW not negative on an importing feeder, per-phase PF within about 0.1.',
@@ -84,6 +87,11 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
 
   const model: ReportModel = {
     title: `Commissioning report: ${r.device.id}`,
+    ...(r.missingRegisters.length > 0
+      ? {
+          banner: `INCOMPLETE: register numbers not configured for: ${r.missingRegisters.join(', ')}`,
+        }
+      : {}),
     subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. Result: ${r.overall.toUpperCase()}.`,
     generatedAt: r.finishedAt,
     generatedBy: r.signoff.engineer || 'collector commission',
@@ -100,7 +108,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
       {
         label: 'Checks not checked or not verified',
         value: String(notRun),
-        unit: `of ${r.checks.length}`,
+        unit: `of ${required.length}`,
       },
       { label: 'All reads worked', value: r.readsOk ? 'Yes' : 'No', unit: '' },
     ],
@@ -127,8 +135,14 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     subTables: [
       {
         title: 'Pass/fail checks',
-        headers: ['Check', 'Limit', 'Result', 'Detail'],
-        rows: r.checks.map((c) => [c.name, c.limit, RESULT_TEXT[c.result], c.detail || null]),
+        headers: ['Check', 'Counts', 'Limit', 'Result', 'Detail'],
+        rows: r.checks.map((c) => [
+          c.name,
+          c.optional ? 'optional' : 'required',
+          c.limit,
+          RESULT_TEXT[c.result],
+          c.detail || null,
+        ]),
       },
     ],
     notes,

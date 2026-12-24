@@ -78,7 +78,7 @@ func TestCommissionEndToEnd(t *testing.T) {
 			csvPath := filepath.Join(b.dir, dev+".csv")
 			mdPath := filepath.Join(b.dir, dev+".md")
 			code, out, errs := b.run("commission", "-config", b.cfg, "-device", dev, "-out", mdPath, "-csv", csvPath)
-			require.Equal(t, 1, code, errs+out+" (no site inputs given and no per-phase PF: INCOMPLETE is not a pass)")
+			require.Equal(t, 3, code, errs+out+" (no site inputs given and no per-phase PF: INCOMPLETE is not a pass)")
 			assert.Contains(t, out, "Result: INCOMPLETE")
 			assert.Contains(t, out, "Commissioning report written to")
 			md, err := os.ReadFile(mdPath)
@@ -101,7 +101,7 @@ func TestCommissionEndToEnd(t *testing.T) {
 func TestCommissionSamples(t *testing.T) {
 	b := newBench(t)
 	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-samples", "2", "-interval", "10ms")
-	require.Equal(t, 1, code, errs)
+	require.Equal(t, 3, code, errs)
 	assert.Contains(t, out, "Result: INCOMPLETE")
 	assert.Contains(t, out, "Samples per point | 2 (interval 10ms)")
 	assert.Contains(t, out, "| ok | good | 2/2 |")
@@ -215,7 +215,7 @@ func TestDumpBlockAndDirectFlags(t *testing.T) {
 
 	tpl := filepath.Join("..", "..", "templates", "schneider_pm5500.yaml")
 	code, out, errs = b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl)
-	require.Equal(t, 1, code, errs)
+	require.Equal(t, 3, code, errs)
 	assert.Contains(t, out, "Result: INCOMPLETE")
 	assert.Contains(t, out, "direct-unit-10")
 	assert.Zero(t, b.sim.WriteAttempts())
@@ -323,7 +323,7 @@ func TestOutputFilesNeedForceToOverwrite(t *testing.T) {
 	got, _ := os.ReadFile(out)
 	assert.Equal(t, "old", string(got), "the file is untouched")
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", out, "-force")
-	assert.Contains(t, []int{0, 1}, code, errs)
+	assert.Contains(t, []int{1, 3}, code, errs)
 	got, _ = os.ReadFile(out)
 	assert.Contains(t, string(got), "# Commissioning report")
 }
@@ -334,7 +334,7 @@ func TestCommissionJSONAndLimitFlags(t *testing.T) {
 	code, out, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-json", js,
 		"-nominal-voltage", "230", "-feeder", "importing", "-engineer", "E", "-engineer-role", "Site engineer",
 		"-client-rep", "C", "-client-rep-role", "Plant manager")
-	require.Contains(t, []int{0, 1}, code, errs)
+	require.Contains(t, []int{1, 3}, code, errs)
 	assert.Contains(t, out, "Result: ")
 	j, err := os.ReadFile(js)
 	require.NoError(t, err)
@@ -378,7 +378,7 @@ func TestFailedRunLeavesNoFileAndRetryWorks(t *testing.T) {
 	_, err = os.Stat(md)
 	assert.True(t, os.IsNotExist(err), "no file left behind")
 	code, _, errs = b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md)
-	assert.Contains(t, []int{0, 1}, code, errs)
+	assert.Contains(t, []int{1, 3}, code, errs)
 	_, err = os.Stat(md)
 	assert.NoError(t, err)
 }
@@ -452,7 +452,7 @@ func TestSignoffNeedsNameAndRole(t *testing.T) {
 
 	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md,
 		"-engineer", "E. Engineer", "-engineer-role", "Commissioning engineer")
-	assert.Equal(t, 1, code, errs) // INCOMPLETE, not a refusal
+	assert.Equal(t, 3, code, errs) // INCOMPLETE, not a refusal
 	got, err := os.ReadFile(md)
 	require.NoError(t, err)
 	assert.Contains(t, string(got), "| Engineer: Commissioning engineer | E. Engineer |")
@@ -592,4 +592,53 @@ func TestForceRunKeepsOldReportWhenReportWriteFails(t *testing.T) {
 	for _, e := range entries {
 		assert.NotContains(t, e.Name(), ".tmp-", "no temporary file left")
 	}
+}
+
+// Answer 9: 0 PASS, 1 FAIL, 2 usage error, 3 INCOMPLETE. The PASS run needs a
+// template with the identity and per-phase PF registers the PM5500 one lacks;
+// the addresses here are the simulator's, not real ones.
+func TestCommissionExitCodes(t *testing.T) {
+	b := newBench(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	text := strings.ReplaceAll(string(src), "\r\n", "\n")
+	i := strings.Index(text, "  - {key: p_a,")
+	require.Positive(t, i)
+	pf := ""
+	for n, k := range []string{"pf_a", "pf_b", "pf_c"} {
+		addr := 3078 + 2*n
+		pf += fmt.Sprintf("  - {key: %s, block: basic, addr: %d, type: float32, unit: \"\"}\n", k, addr)
+		b.sim.SetFloat32(10, uint16(addr), 0.95)
+	}
+	text = text[:i] + pf + text[i:] + "\nidentity:\n"
+	for n, k := range []string{"serial_number", "ct_primary", "ct_secondary", "vt_primary", "vt_secondary", "wiring_mode"} {
+		addr := 3090 + n
+		text += fmt.Sprintf("  - {key: %s, label: %s, addr: %d, type: uint16}\n", k, k, addr)
+		b.sim.SetRaw(10, uint16(addr), 100)
+	}
+	tpl := filepath.Join(b.dir, "full.yaml")
+	require.NoError(t, os.WriteFile(tpl, []byte(text), 0o600))
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	run := func(extra ...string) (int, string, string) {
+		return b.run(append([]string{"commission", "-type", "modbus_tcp", "-host", host, "-port", port,
+			"-unit", "10", "-template-file", tpl}, extra...)...)
+	}
+	inputs := []string{"-nominal-voltage", "230", "-nominal-voltage-ll", "400", "-feeder", "importing"}
+
+	code, out, errs := run(inputs...)
+	assert.Equal(t, 0, code, errs+out)
+	assert.Contains(t, out, "Result: PASS")
+	assert.NotContains(t, out, "register numbers not configured")
+
+	code, out, _ = run()
+	assert.Equal(t, 3, code, out)
+	assert.Contains(t, out, "Result: INCOMPLETE")
+
+	b.sim.SetFloat32(10, 3110, 60)
+	code, out, _ = run(inputs...)
+	assert.Equal(t, 1, code, out)
+	assert.Contains(t, out, "Result: FAIL")
+
+	code, _, _ = run("-no-such-flag")
+	assert.Equal(t, 2, code)
 }

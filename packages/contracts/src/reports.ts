@@ -218,6 +218,8 @@ export type ReportChart = z.infer<typeof ReportChartSchema>;
  */
 export const ReportModelSchema = /* @__PURE__ */ z.object({
   title: /* @__PURE__ */ z.string().max(200),
+  /** One line shown above the subtitle, such as why a commissioning report is incomplete. */
+  banner: /* @__PURE__ */ z.string().max(500).optional(),
   subtitle: /* @__PURE__ */ z.string().max(500),
   generatedAt: /* @__PURE__ */ z.string().min(10).max(40),
   generatedBy: /* @__PURE__ */ z.string().max(200),

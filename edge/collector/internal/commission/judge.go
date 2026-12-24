@@ -5,6 +5,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 // The sign-off limits are the owner's (answer 126, F-13). They are constants on
@@ -39,14 +41,21 @@ const (
 	// StatusNotVerified is a check that ran but cannot prove anything, because
 	// there is no load (owner F6). Like NotChecked it makes the result INCOMPLETE.
 	StatusNotVerified Status = "not_verified"
+	// StatusNotApplicable is a check that does not apply to this run (THD of
+	// current at light load, owner answer 11). It never changes the result.
+	StatusNotApplicable Status = "not_applicable"
 	// StatusIncomplete is only an overall result: nothing failed, but at least one
-	// check was not checked or not verified (owner F2).
+	// required check was not checked or not verified (owner F2, answer 11).
 	StatusIncomplete Status = "incomplete"
 )
 
 // LightLoadPct is the share of the CT primary below which the THD-of-current
 // check is skipped: at light load THD-I is high and meaningless (owner F3).
 const LightLoadPct = 10.0
+
+// LowLoadPct is the share of the CT primary below which a phase proves nothing
+// about CT polarity or power factor (owner answer 13).
+const LowLoadPct = 5.0
 
 // CTPrimaryKey is the identity key the report looks for to know the CT primary.
 // No template lists it yet (the register numbers come from the owner, F1); until
@@ -74,6 +83,9 @@ type Check struct {
 	Limit  string
 	Result Status
 	Detail string
+	// Optional checks (power quality) are shown but never change the overall
+	// result (owner answer 11).
+	Optional bool
 }
 
 // Verdict is the judgement of a whole report.
@@ -83,6 +95,18 @@ type Verdict struct {
 	Failed  int                     // points that failed or have an impossible value
 	Overall Status                  // pass, fail or incomplete
 	Reasons []string                // what made the overall result fail
+	// Missing names the required items whose register numbers the template does
+	// not configure; empty when nothing is missing (owner answer 10).
+	Missing []string
+}
+
+// MissingLine is the line printed at the top of a report, or "" when no
+// register number is missing (owner answer 10).
+func (v *Verdict) MissingLine() string {
+	if len(v.Missing) == 0 {
+		return ""
+	}
+	return "INCOMPLETE: register numbers not configured for: " + strings.Join(v.Missing, ", ")
 }
 
 // valueOf is the decoded value of the point's last good read; when the decoder
@@ -142,7 +166,7 @@ func Judge(r *Report) *Verdict {
 		byKey[p.Tag.Key] = p
 		v.Points[p.Tag.Key] = PointVerdict{Status: StatusInfo}
 	}
-	rank := map[Status]int{StatusInfo: 0, StatusNotChecked: 1, StatusNotVerified: 1, StatusPass: 2, StatusWarn: 3, StatusFail: 4, StatusImpossible: 4}
+	rank := map[Status]int{StatusInfo: 0, StatusNotChecked: 1, StatusNotVerified: 1, StatusNotApplicable: 1, StatusPass: 2, StatusWarn: 3, StatusFail: 4, StatusImpossible: 4}
 	join := func(a, b string) string {
 		switch {
 		case a == "" || a == b:
@@ -214,6 +238,9 @@ func Judge(r *Report) *Verdict {
 		add(Check{Name: name, Limit: limit, Result: StatusNotChecked, Detail: why})
 	}
 
+	v.Missing = missingRegisters(r, byKey)
+	identityChecks(r, add)
+
 	// noLoad is true when the meter shows zero kW: on all three phases when they
 	// are read, else on the total. Without a kW reading the load is unknown.
 	noLoad := func() bool {
@@ -226,6 +253,25 @@ func Judge(r *Report) *Verdict {
 		return false
 	}
 	const noLoadWhy = "not verified (no load): CT polarity and phase order can only be proven under load"
+	// unproven says why phase ph ("a") proves nothing about CT polarity and power
+	// factor, or "". With a known CT primary the rule is a phase current below 5%
+	// of it (answer 13). Without one no threshold is guessed: only a meter at
+	// exactly zero kW is not verified.
+	ct, ctKnown := ctPrimary(r)
+	unproven := func(ph string) string {
+		if ctKnown {
+			if cur, miss := readings("i_" + ph); len(miss) == 0 {
+				if cur["i_"+ph] < ct*LowLoadPct/100 {
+					return fmt.Sprintf("not verified (low load): current below %s%% of the CT primary; CT polarity and phase order can only be proven under load", fnum(LowLoadPct))
+				}
+				return ""
+			}
+		}
+		if noLoad() {
+			return noLoadWhy
+		}
+		return ""
+	}
 
 	// Voltage against the nominal.
 	voltage := func(name string, nominal *float64, keys []string, nomWord string) {
@@ -318,7 +364,7 @@ func Judge(r *Report) *Verdict {
 		add(c)
 	}
 
-	// Per-phase kW on an importing feeder.
+	// Per-phase kW on an importing feeder (the CT polarity check).
 	{
 		keys := []string{"p_a", "p_b", "p_c"}
 		limit := "per-phase kW not negative on an importing feeder"
@@ -326,13 +372,23 @@ func Judge(r *Report) *Verdict {
 			notChecked("Per-phase kW sign", limit, "feeder direction not given (-feeder importing)", keys...)
 		} else {
 			vals, missing := readings(keys...)
-			bad := 0
+			bad, why := 0, ""
+			var low []string
 			for _, k := range keys {
-				if val, ok := vals[k]; ok {
-					if val < 0 {
-						set(k, StatusFail, limit, fnum(val)+" kW: reversed CT or CT/PT phase mix-up")
-						bad++
-					}
+				val, ok := vals[k]
+				if !ok {
+					continue
+				}
+				if w := unproven(strings.TrimPrefix(k, "p_")); w != "" {
+					set(k, StatusNotVerified, limit, w)
+					low, why = append(low, k), w
+					continue
+				}
+				if val < 0 {
+					set(k, StatusFail, limit, fnum(val)+" kW: reversed CT or CT/PT phase mix-up")
+					bad++
+				} else {
+					set(k, StatusPass, limit, "")
 				}
 			}
 			c := Check{Name: "Per-phase kW sign", Limit: limit, Result: StatusPass}
@@ -341,28 +397,16 @@ func Judge(r *Report) *Verdict {
 				c.Result, c.Detail = StatusFail, fmt.Sprintf("%d phase(s) negative: reversed CT or CT/PT phase mix-up", bad)
 			case len(vals) == 0:
 				c.Result, c.Detail = StatusNotChecked, strings.Join(missing, ", ")
-			case noLoad():
-				for _, k := range keys {
-					if _, ok := vals[k]; ok {
-						set(k, StatusNotVerified, limit, noLoadWhy)
-					}
-				}
-				c.Result, c.Detail = StatusNotVerified, noLoadWhy
+			case len(low) > 0:
+				c.Result, c.Detail = StatusNotVerified, why+" ("+strings.Join(low, ", ")+")"
 			case len(missing) > 0:
 				c.Detail = "not read: " + strings.Join(missing, ", ")
-			}
-			if c.Result == StatusPass {
-				for _, k := range keys {
-					if _, ok := vals[k]; ok {
-						set(k, StatusPass, limit, "")
-					}
-				}
 			}
 			add(c)
 		}
 	}
 
-	// Per-phase PF within about 0.1 of each other.
+	// Per-phase PF within about 0.1 of each other, on the phases that carry load.
 	{
 		keys := []string{"pf_a", "pf_b", "pf_c"}
 		limit := fmt.Sprintf("per-phase PF within %s of each other", fnum(PFSpread))
@@ -370,24 +414,29 @@ func Judge(r *Report) *Verdict {
 		if len(vals) < len(keys) {
 			add(Check{Name: "Per-phase power factor", Limit: limit, Result: StatusNotChecked, Detail: "needs all three phases: " + strings.Join(missing, ", ")})
 		} else {
+			why := ""
+			var loaded, low []string
 			lo, hi := math.Inf(1), math.Inf(-1)
 			for _, k := range keys {
+				if w := unproven(strings.TrimPrefix(k, "pf_")); w != "" {
+					set(k, StatusNotVerified, limit, w)
+					low, why = append(low, k), w
+					continue
+				}
+				loaded = append(loaded, k)
 				lo, hi = math.Min(lo, vals[k]), math.Max(hi, vals[k])
 			}
 			c := Check{Name: "Per-phase power factor", Limit: limit, Result: StatusPass}
-			if noLoad() {
-				// At zero kW the per-phase PF is noise, so it proves nothing.
-				for _, k := range keys {
-					set(k, StatusNotVerified, limit, noLoadWhy)
-				}
-				c.Result, c.Detail = StatusNotVerified, noLoadWhy
-			} else if hi-lo > PFSpread {
+			switch {
+			case len(loaded) > 1 && hi-lo > PFSpread:
 				c.Result, c.Detail = StatusFail, fmt.Sprintf("spread %s: one phase's PF is very different (CT/PT phase mix-up)", fnum(hi-lo))
-				for _, k := range keys {
+				for _, k := range loaded {
 					set(k, StatusFail, limit, c.Detail)
 				}
-			} else {
-				for _, k := range keys {
+			case len(low) > 0:
+				c.Result, c.Detail = StatusNotVerified, why+" ("+strings.Join(low, ", ")+")"
+			default:
+				for _, k := range loaded {
 					set(k, StatusPass, limit, "")
 				}
 			}
@@ -399,6 +448,7 @@ func Judge(r *Report) *Verdict {
 	// light load (a phase current below 10% of the CT primary) THD-I is high and
 	// meaningless, so that point is skipped.
 	thdCurrent(r, v, byKey, readings, set, add)
+	thdVoltageLevel(r, add)
 
 	// Totals.
 	for _, p := range r.Points {
@@ -408,7 +458,7 @@ func Judge(r *Report) *Verdict {
 	}
 	v.Overall = StatusPass
 	for _, c := range v.Checks {
-		if c.Result == StatusFail {
+		if c.Result == StatusFail && !c.Optional {
 			v.Overall = StatusFail
 			v.Reasons = append(v.Reasons, c.Name+": "+c.Detail)
 		}
@@ -425,12 +475,12 @@ func Judge(r *Report) *Verdict {
 	return v
 }
 
-// NotChecked counts the checks that could not be run or could not be verified
-// (no load); they make the overall result INCOMPLETE.
+// NotChecked counts the required checks that could not be run or verified; they
+// make the overall result INCOMPLETE.
 func (v *Verdict) NotChecked() int {
 	n := 0
 	for _, c := range v.Checks {
-		if c.Result == StatusNotChecked || c.Result == StatusNotVerified {
+		if !c.Optional && (c.Result == StatusNotChecked || c.Result == StatusNotVerified) {
 			n++
 		}
 	}
@@ -463,7 +513,7 @@ func thdCurrent(r *Report, v *Verdict, byKey map[string]PointResult,
 	if len(keys) == 0 {
 		return
 	}
-	limit := fmt.Sprintf("THD of current above 100 %% is a warning; not checked below %s%% of the CT primary", fnum(LightLoadPct))
+	limit := fmt.Sprintf("THD of current above 100 %% is a warning; not applicable below %s%% of the CT primary", fnum(LightLoadPct))
 	ct, ctKnown := ctPrimary(r)
 	var notes, skipped []string
 	if !ctKnown {
@@ -478,7 +528,7 @@ func thdCurrent(r *Report, v *Verdict, byKey map[string]PointResult,
 		if ctKnown {
 			curKey := "i_" + strings.TrimPrefix(k, "thd_i_")
 			if cur, miss := readings(curKey); len(miss) == 0 && cur[curKey] < ct*LightLoadPct/100 {
-				set(k, StatusNotChecked, limit, "not checked: light load")
+				set(k, StatusNotApplicable, limit, "not applicable (light load)")
 				skipped = append(skipped, k)
 				continue
 			}
@@ -492,18 +542,17 @@ func thdCurrent(r *Report, v *Verdict, byKey map[string]PointResult,
 		}
 	}
 	if len(skipped) > 0 {
-		notes = append(notes, "not checked: light load ("+strings.Join(skipped, ", ")+")")
+		notes = append(notes, "not applicable (light load) ("+strings.Join(skipped, ", ")+")")
 	}
-	c := Check{Name: "Current THD", Limit: limit, Result: StatusPass, Detail: strings.Join(notes, "; ")}
+	c := Check{Name: "Current THD", Limit: limit, Result: StatusPass, Detail: strings.Join(notes, "; "), Optional: true}
 	switch {
 	case warn > 0:
 		c.Result = StatusWarn
 		c.Detail = join2(fmt.Sprintf("%d point(s) above 100 %%", warn), c.Detail)
+	case pass == 0 && len(skipped) > 0:
+		c.Result = StatusNotApplicable
 	case pass == 0:
-		c.Result = StatusNotChecked
-		if len(skipped) == 0 {
-			c.Detail = join2("no THD of current value read", c.Detail)
-		}
+		c.Result, c.Detail = StatusNotChecked, join2("no THD of current value read", c.Detail)
 	}
 	add(c)
 }
@@ -513,4 +562,96 @@ func join2(a, b string) string {
 		return a
 	}
 	return a + "; " + b
+}
+
+// identityChecks adds the required identity checks (answer 11). There is no
+// expected value to compare with, so a value the meter gave passes; the
+// engineer compares it with the meter screen and the site drawing.
+func identityChecks(r *Report, add func(Check)) {
+	have := map[string]PointResult{}
+	for _, it := range r.Identity {
+		have[it.Tag.Key] = it
+	}
+	for _, g := range identityGroups {
+		c := Check{Name: g.check, Limit: "read from the meter (compare with the meter screen and drawing)", Result: StatusPass}
+		var unconfigured, unread []string
+		for _, k := range g.keys {
+			it, ok := have[k]
+			if !ok {
+				unconfigured = append(unconfigured, k)
+				continue
+			}
+			s, ok := it.lastGood()
+			if !ok || s.Decoded == nil || s.Decoded.Quality != model.QualityGood.String() {
+				unread = append(unread, k)
+			}
+		}
+		switch {
+		case len(unconfigured) > 0:
+			c.Result, c.Detail = StatusNotChecked, "register number not configured: "+strings.Join(unconfigured, ", ")
+		case len(unread) > 0:
+			c.Result, c.Detail = StatusNotChecked, "no usable value read: "+strings.Join(unread, ", ")
+		}
+		add(c)
+	}
+}
+
+var identityGroups = []struct {
+	check string
+	keys  []string
+}{
+	{"Serial number", []string{"serial_number"}},
+	{"CT/PT ratio", []string{CTPrimaryKey, "ct_secondary", "vt_primary", "vt_secondary"}},
+	{"Wiring mode", []string{"wiring_mode"}},
+}
+
+// missingRegisters names the required items the template has no register for.
+func missingRegisters(r *Report, points map[string]PointResult) []string {
+	identity := map[string]bool{}
+	for _, it := range r.Identity {
+		identity[it.Tag.Key] = true
+	}
+	var out []string
+	need := func(label string, has func(string) bool, keys ...string) {
+		for _, k := range keys {
+			if !has(k) {
+				out = append(out, label)
+				return
+			}
+		}
+	}
+	id := func(k string) bool { return identity[k] }
+	pt := func(k string) bool { _, ok := points[k]; return ok }
+	need("serial number", id, "serial_number")
+	need("CT ratio", id, CTPrimaryKey, "ct_secondary")
+	need("VT/PT ratio", id, "vt_primary", "vt_secondary")
+	need("wiring mode", id, "wiring_mode")
+	need("voltage L-N", pt, "v_an", "v_bn", "v_cn")
+	need("voltage L-L", pt, "v_ab", "v_bc", "v_ca")
+	need("frequency", pt, "freq")
+	need("per-phase kW (CT polarity)", pt, "p_a", "p_b", "p_c")
+	need("per-phase power factor", pt, "pf_a", "pf_b", "pf_c")
+	return out
+}
+
+// thdVoltageLevel lists the THD voltage level: an optional check with no limit.
+// (A value above 100 % is a reading error and fails "No impossible values".)
+func thdVoltageLevel(r *Report, add func(Check)) {
+	points, read := 0, 0
+	for _, p := range r.Points {
+		if strings.HasPrefix(p.Tag.Key, "thd_v_") {
+			points++
+			if _, ok := valueOf(p); ok {
+				read++
+			}
+		}
+	}
+	if points == 0 {
+		return
+	}
+	c := Check{Name: "Voltage THD level", Limit: "no limit: shown only", Result: StatusInfo, Detail: fmt.Sprintf("%d of %d value(s) read", read, points), Optional: true}
+	if read == 0 {
+		c.Result = StatusNotChecked
+	}
+	add(c)
 }
