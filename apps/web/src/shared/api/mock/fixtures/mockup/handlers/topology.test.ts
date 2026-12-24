@@ -145,6 +145,8 @@ describe('fixture settings', () => {
       siteId: 'site1',
       contractMdiKw: d.contractMdiKw,
       emissionFactorKgPerKwh: 0.4,
+      demandIntervalMin: 30,
+      demandMethod: 'fixed',
     });
     expect(settingsHandler(ctx('/settings/site/other'))!.status).toBe(404);
   });

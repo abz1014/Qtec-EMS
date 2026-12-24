@@ -71,6 +71,13 @@ export interface UnallocatedRecord {
   energy: string;
 }
 
+/** One minute of the summed demand counters (F-2): see `HistoryRepository.demandMinutes`. */
+export interface DemandMinuteRecord {
+  ts: Date;
+  kwh: number;
+  n_ok: number;
+}
+
 export interface EventRecord {
   id: string;
   /** UTC with microsecond precision, so (time, id) cursors are exact. */
@@ -161,6 +168,19 @@ export abstract class HistoryRepository {
    * 0021, C-2). Engines without the table return nothing.
    */
   unallocated(_tagIds: number[], _from: Date, _to: Date): Promise<UnallocatedRecord[]> {
+    return Promise.resolve([]);
+  }
+  /**
+   * Per minute of [from, to): the energy in kWh summed over the given counter tags (each converted with its own
+   * factor) and how many of those tags had an OK reading for that minute (energy_1m status 0; a gap, reset or missing
+   * minute is not counted, F-2). A minute with no row at all is absent. Engines without energy_1m return nothing.
+   */
+  demandMinutes(
+    _tagIds: number[],
+    _kwhFactors: number[],
+    _from: Date,
+    _to: Date,
+  ): Promise<DemandMinuteRecord[]> {
     return Promise.resolve([]);
   }
   /**
