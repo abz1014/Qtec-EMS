@@ -14,7 +14,12 @@ export type HealthOf = (deviceId: string) => Health | undefined;
 
 export function Dot({ health }: { health: Health | undefined }) {
   return health ? (
-    <span className={`ts-dot ${health.tone}`} role="img" aria-label={health.text} title={health.text} />
+    <span
+      className={`ts-dot ${health.tone}`}
+      role="img"
+      aria-label={health.text}
+      title={health.text}
+    />
   ) : (
     <span className="ts-dot none" />
   );
@@ -154,8 +159,9 @@ export function ForList({
         </>
       )}
       <p className="ts-hint">
-        <span className="ts-dot ok" aria-hidden /> green live · <span className="ts-dot stale" aria-hidden />{' '}
-        amber late · <span className="ts-dot off" aria-hidden /> red offline ·{' '}
+        <span className="ts-dot ok" aria-hidden /> green live ·{' '}
+        <span className="ts-dot stale" aria-hidden /> amber late ·{' '}
+        <span className="ts-dot off" aria-hidden /> red offline ·{' '}
         <span className="ts-dot gr" aria-hidden /> grey off or retired.
         {retired.length > 0 && (
           <button type="button" className="ts-lnk" onClick={() => setShowRetired((v) => !v)}>

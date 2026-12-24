@@ -100,7 +100,9 @@ export function SaveForm({
       <button type="submit" className="ts-btn" disabled={!name.trim() || busy}>
         {editing ? 'Save as new' : 'Save trend'}
       </button>
-      <p className="ts-hint">Save keeps what you see now: the sentence, the range and any compared lines.</p>
+      <p className="ts-hint">
+        Save keeps what you see now: the sentence, the range and any compared lines.
+      </p>
       {error && (
         <p className="ts-hint" role="alert">
           {error}

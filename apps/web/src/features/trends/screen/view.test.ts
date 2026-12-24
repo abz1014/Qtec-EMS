@@ -89,17 +89,18 @@ describe('old links keep working', () => {
       phases: true,
       more: [],
     });
-    expect(parseView('/trends/new', '?n=air-m1,unassigned:u1&t=p_total,pf_total&r=today'))
-      .toMatchObject({
-        src: 'air-m1',
-        q: 'power',
-        period: 'today',
-        more: [
-          { src: 'air-m1', q: 'pf' },
-          { src: 'dev:u1', q: '' },
-          { src: 'dev:u1', q: 'pf' },
-        ],
-      });
+    expect(
+      parseView('/trends/new', '?n=air-m1,unassigned:u1&t=p_total,pf_total&r=today'),
+    ).toMatchObject({
+      src: 'air-m1',
+      q: 'power',
+      period: 'today',
+      more: [
+        { src: 'air-m1', q: 'pf' },
+        { src: 'dev:u1', q: '' },
+        { src: 'dev:u1', q: 'pf' },
+      ],
+    });
     expect(parseView('/trends/new', '?p=demand-mdi')).toMatchObject({ q: 'demand', src: '' });
   });
 
@@ -137,7 +138,9 @@ describe('ranges', () => {
 });
 
 describe('saved trends', () => {
-  const series = [{ source: { kind: 'node' as const, id: 'site' }, tagKey: 'p_total', axis: 'left' as const }];
+  const series = [
+    { source: { kind: 'node' as const, id: 'site' }, tagKey: 'p_total', axis: 'left' as const },
+  ];
 
   it('saves a doc the API accepts and opens it again exactly', () => {
     const view: View = { ...routeView('new'), period: 'today', reactive: true };

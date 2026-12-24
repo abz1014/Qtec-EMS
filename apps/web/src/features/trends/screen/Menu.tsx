@@ -43,7 +43,9 @@ export function Menu({
   useEffect(() => {
     if (!open) return;
     const items = panel.current?.querySelectorAll<HTMLElement>(ITEMS);
-    const current = panel.current?.querySelector<HTMLElement>('[data-autofocus], [aria-current="true"]');
+    const current = panel.current?.querySelector<HTMLElement>(
+      '[data-autofocus], [aria-current="true"]',
+    );
     (current ?? items?.[0])?.focus();
     const outside = (e: Event) => {
       if (!wrap.current?.contains(e.target as Node)) setOpen(false);
@@ -65,7 +67,8 @@ export function Menu({
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
     const at = e.target as HTMLElement;
     // text fields keep their own caret keys (Home, End), dates their own arrows
-    if (at instanceof HTMLInputElement && !['checkbox', 'radio', 'search'].includes(at.type)) return;
+    if (at instanceof HTMLInputElement && !['checkbox', 'radio', 'search'].includes(at.type))
+      return;
     if (at instanceof HTMLSelectElement) return;
     if (at instanceof HTMLInputElement && (e.key === 'Home' || e.key === 'End')) return;
     const items = [...(panel.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];

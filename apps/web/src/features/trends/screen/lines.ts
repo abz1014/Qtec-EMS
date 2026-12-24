@@ -294,12 +294,7 @@ export function planLines(
   };
 }
 
-function planView(
-  view: View,
-  plant: Plant,
-  tags: Tags,
-  wiring: ReadonlyMap<string, Wiring>,
-): Plan {
+function planView(view: View, plant: Plant, tags: Tags, wiring: ReadonlyMap<string, Wiring>): Plan {
   const c: Ctx = { view, plant, tags, wiring, notes: new Set(), narrowed: false };
   const energy = view.q === 'energy';
   const primary =
@@ -321,7 +316,8 @@ function planView(
     }
     return linesOf(c, l, i, view.phases && !energy);
   });
-  const earlier = view.src === EACH ? [] : view.ago.flatMap((ago) => primary.map((l) => ({ ...l, ago })));
+  const earlier =
+    view.src === EACH ? [] : view.ago.flatMap((ago) => primary.map((l) => ({ ...l, ago })));
 
   const units: string[] = [];
   const lines: PlotLine[] = [];

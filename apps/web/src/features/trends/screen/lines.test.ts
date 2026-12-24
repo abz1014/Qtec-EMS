@@ -31,12 +31,32 @@ const h = {
 } as unknown as HierarchyResponse;
 const plant = plantOf(h);
 
-const ALL = ['p_total', 'pf_total', 'v_ln_avg', 'v_ll_avg', 'v_an', 'v_bn', 'v_cn', 'v_ab', 'v_bc', 'v_ca', 'i_avg', 'p_a', 'p_b', 'p_c', 'q_total', 's_total', 'freq', 'e_act_del'];
+const ALL = [
+  'p_total',
+  'pf_total',
+  'v_ln_avg',
+  'v_ll_avg',
+  'v_an',
+  'v_bn',
+  'v_cn',
+  'v_ab',
+  'v_bc',
+  'v_ca',
+  'i_avg',
+  'p_a',
+  'p_b',
+  'p_c',
+  'q_total',
+  's_total',
+  'freq',
+  'e_act_del',
+];
 const tags: Tags = new Map(
   ['main', 'a', 'b'].map((id) => [id, new Map(ALL.map((k) => [k, null]))]),
 );
 const wiring = new Map<string, Wiring>([['b', 3]]);
-const plan = (patch: Partial<View>) => planLines({ ...routeView('new'), ...patch }, plant, tags, wiring);
+const plan = (patch: Partial<View>) =>
+  planLines({ ...routeView('new'), ...patch }, plant, tags, wiring);
 
 describe('the site and its meters', () => {
   it('reads the one incomer for the whole site', () => {
@@ -97,7 +117,12 @@ describe('lines', () => {
       ['s_total', 0],
       ['pf_total', 1],
     ]);
-    const full = plan({ more: [{ src: '=', q: 'pf' }, { src: '=', q: 'voltage' }] });
+    const full = plan({
+      more: [
+        { src: '=', q: 'pf' },
+        { src: '=', q: 'voltage' },
+      ],
+    });
     expect(full.lines.map((l) => l.tag)).toEqual(['p_total', 'pf_total']);
     expect(full.notes.join()).toContain('room for 2 units');
     expect(addBlocked(full, 'current')).toContain('2 units');
@@ -105,7 +130,12 @@ describe('lines', () => {
   });
 
   it('a retired or unknown meter is left out with a note', () => {
-    const p = plan({ more: [{ src: 'dev:old', q: '' }, { src: 'dev:zzz', q: '' }] });
+    const p = plan({
+      more: [
+        { src: 'dev:old', q: '' },
+        { src: 'dev:zzz', q: '' },
+      ],
+    });
     expect(p.lines).toHaveLength(1);
     expect(p.notes).toHaveLength(2);
   });

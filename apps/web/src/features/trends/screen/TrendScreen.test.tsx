@@ -2,7 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_CALENDAR_RULE, type HierarchyResponse, type PeriodCut } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  type HierarchyResponse,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 
 const state = vi.hoisted(() => ({
   batch: [] as Array<{ series: string; from: string; to: string }>,
@@ -183,7 +187,9 @@ const open = (url: string) => render(ui(url, client()));
 const where = () => screen.getByTestId('where').textContent!;
 const menu = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }));
 const pick = (dialog: string, name: RegExp) =>
-  fireEvent.click(within(screen.getByRole('dialog', { name: dialog })).getByRole('button', { name }));
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: dialog })).getByRole('button', { name }),
+  );
 
 describe('the default view', () => {
   it('opens on the site, reading its incomer, with a chart and four numbers', async () => {
@@ -223,9 +229,7 @@ describe('the sentence', () => {
     menu('Over: the last 24 hours');
     pick('Periods', /^Today \(since 06:00\)/);
     expect(where()).toBe('/trends/site-load?r=today');
-    await waitFor(() =>
-      expect(state.batch.at(-1)!.from).toBe('2026-12-02T01:00:00.000Z'),
-    );
+    await waitFor(() => expect(state.batch.at(-1)!.from).toBe('2026-12-02T01:00:00.000Z'));
     menu('Show: Power');
     pick('Quantities', /Power factor/);
     expect(where()).toBe('/trends/new?q=pf&r=today');

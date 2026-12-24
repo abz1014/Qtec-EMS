@@ -30,8 +30,7 @@ const HOUR = 3_600_000;
 
 /* ---------- quantities ---------- */
 
-export type QuantityId =
-  'power' | 'demand' | 'energy' | 'pf' | 'voltage' | 'current' | 'frequency';
+export type QuantityId = 'power' | 'demand' | 'energy' | 'pf' | 'voltage' | 'current' | 'frequency';
 
 export interface Quantity {
   id: QuantityId;
@@ -121,12 +120,7 @@ export function lastNight(now: number): Window {
 }
 
 /** The range of a period at `now`; day, week and month cuts follow the production day where the other pickers do. */
-export function rangeOf(
-  period: Period,
-  now: number,
-  win: Window | null,
-  cut?: PeriodCut,
-): Range {
+export function rangeOf(period: Period, now: number, win: Window | null, cut?: PeriodCut): Range {
   if (period === 'window' && win) return { ...win, live: false, shownTo: win.to };
   if (period === 'last_night') {
     const n = lastNight(now);
@@ -379,8 +373,7 @@ export function viewSearch(
   for (const k of [...VIEW_KEYS, 'doc']) out.delete(k);
   if (v.src !== base.src) out.set('for', v.src);
   if (v.q !== base.q) out.set('q', v.q);
-  if (!sameLines(v.more, base.more))
-    out.set('add', v.more.map((l) => `${l.src}|${l.q}`).join(','));
+  if (!sameLines(v.more, base.more)) out.set('add', v.more.map((l) => `${l.src}|${l.q}`).join(','));
   if (v.ago.length) out.set('ago', v.ago.join(','));
   if (v.period !== base.period) out.set('r', v.period);
   if (v.period === 'window' && v.win) {
@@ -404,9 +397,7 @@ export function viewSearch(
 /** Whether the question itself (what and where) is still the route's: if not, the view belongs on `/trends/new`. */
 export function isRouteQuestion(v: View, routeId: string): boolean {
   const base = routeView(routeId);
-  return (
-    v.src === base.src && v.q === base.q && sameLines(v.more, base.more) && v.ago.length === 0
-  );
+  return v.src === base.src && v.q === base.q && sameLines(v.more, base.more) && v.ago.length === 0;
 }
 
 /* ---------- saved trends ---------- */
@@ -453,14 +444,19 @@ export function docToView(doc: TrendDoc, rootId: string | null, id: string): Doc
   const notes: string[] = [];
   const styles = [...new Set(doc.series.map((s) => s.style).filter((x) => x !== 'line'))];
   if (styles.length)
-    notes.push(`Series style ${styles.join(' and ')} is not drawn here: every series is a plain line.`);
+    notes.push(
+      `Series style ${styles.join(' and ')} is not drawn here: every series is a plain line.`,
+    );
   if (doc.showQuality) notes.push('Data quality marks are not drawn here.');
   if (doc.compare !== 'none')
     notes.push('This trend compares with the previous period; only the current period is drawn.');
   if (
-    ['today_over_yesterday', 'week_over_week', 'this_week_over_last', 'last_12m_over_prev'].includes(
-      doc.period,
-    )
+    [
+      'today_over_yesterday',
+      'week_over_week',
+      'this_week_over_last',
+      'last_12m_over_prev',
+    ].includes(doc.period)
   )
     notes.push('This period is a comparison; only its current period is drawn.');
   const win = doc.window

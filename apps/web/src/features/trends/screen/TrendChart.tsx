@@ -438,7 +438,8 @@ export function TrendChart(p: TrendChartProps) {
         <ul className="ts-also" aria-label="Compared lines">
           {view.more.map((entry, i) => {
             const l = resolveLine(view, entry);
-            const what = quantityOf(l.q)?.label ?? plan.lines.find((x) => x.from === i)?.what ?? l.q;
+            const what =
+              quantityOf(l.q)?.label ?? plan.lines.find((x) => x.from === i)?.what ?? l.q;
             const where = placeName(plant, l.src);
             return (
               <li key={`${entry.src}|${entry.q}`}>
@@ -584,13 +585,7 @@ function Headline({
   const demand = view.q === 'demand';
   const power = !!line && (line.tag === 'p_total' || demand);
   const counted = !plan.energy && !demand && !!line && !line.tag.startsWith('~');
-  const stat = useDeviceStat(
-    plot.deviceOf[0] ?? null,
-    line?.tag ?? '',
-    range,
-    range.live,
-    counted,
-  );
+  const stat = useDeviceStat(plot.deviceOf[0] ?? null, line?.tag ?? '', range, range.live, counted);
   const nowReading = useNowReading(plan.energy || demand ? undefined : line);
   const used = useEnergyUsed(line?.devices ?? [], range, cut, power);
   if (!line) return null;

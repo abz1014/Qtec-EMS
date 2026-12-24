@@ -463,6 +463,10 @@ button.ts-live {
   .ts-mi {
     min-height: 40px;
   }
+  .ts-mi input {
+    width: 24px;
+    height: 24px;
+  }
   .ts-chart,
   .ts-empty {
     flex: none;
