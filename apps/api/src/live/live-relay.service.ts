@@ -114,6 +114,14 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     this.countsTimer = undefined;
     this.countsPending = undefined;
     this.abort?.abort();
+    // An open stream keeps the HTTP server, and so app.close(), waiting for ever: end each one.
+    for (const c of this.clients) {
+      try {
+        c.close?.();
+      } catch (err) {
+        this.log.warn(`closing a live client failed: ${(err as Error).message}`);
+      }
+    }
     this.clients.clear();
     this.listeners.clear();
   }
@@ -192,6 +200,11 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     return this.connected ? 'up' : 'down';
   }
 
+  /** True once the relay is shutting down: no new stream is accepted. */
+  closing(): boolean {
+    return this.stopped;
+  }
+
   clientCount(): number {
     return this.clients.size;
   }
@@ -206,9 +219,9 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Registers a client and sends it the cached snapshot. False when the client cap is reached. */
+  /** Registers a client and sends it the cached snapshot. False when the cap is reached or closing. */
   subscribe(client: LiveClient): boolean {
-    if (this.clients.size >= this.maxClients) return false;
+    if (this.stopped || this.clients.size >= this.maxClients) return false;
     this.clients.add(client);
     if (!client.send(frame('snapshot', this.snapshot()))) {
       this.clients.delete(client);
