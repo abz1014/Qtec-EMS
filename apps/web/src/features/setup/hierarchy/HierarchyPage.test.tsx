@@ -260,6 +260,20 @@ describe('409 conflict', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull();
   });
 
+  it('counts a change of supply type as a difference', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Utility Supply');
+    fireEvent.change(await screen.findByLabelText('Supply type'), {
+      target: { value: 'generator' },
+    });
+    bumpMockHierarchyRevision();
+    fireEvent.click(btn('Save'));
+    const alert = await screen.findByTestId('conflict');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Review differences' }));
+    await waitFor(() => expect(alert).toHaveTextContent('Changed differently: Utility Supply'));
+  });
+
   it('can keep my edits and overwrite on the new revision', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);
@@ -338,6 +352,21 @@ describe('import and export', () => {
 });
 
 describe('supply, transformer, ratings and icons', () => {
+  it('sends a changed supply type with the save', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Utility Supply');
+    fireEvent.change(await screen.findByLabelText('Supply type'), {
+      target: { value: 'solar' },
+    });
+    fireEvent.click(btn('Save'));
+    expect(await screen.findByText('Saved as revision 2.')).toBeInTheDocument();
+    const put = calls.find((c) => c.method === 'PUT' && c.path === '/hierarchy')!;
+    const sent = (put.body as { nodes: Record<string, unknown>[] }).nodes;
+    expect(sent.find((x) => x.name === 'Utility Supply')).toMatchObject({ supplyType: 'solar' });
+  });
+
   it('adds supply then transformer, sets ratings, saves, and keeps them', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);

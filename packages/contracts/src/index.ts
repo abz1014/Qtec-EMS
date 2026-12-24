@@ -40,3 +40,4 @@ export * from "./weather";
 export * from "./routes";
 export * from "./productionCalendar";
 export * from "./productionDayBuckets";
+export * from "./demand";
