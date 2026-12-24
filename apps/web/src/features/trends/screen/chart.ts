@@ -93,6 +93,9 @@ export interface ExploreIn {
   withZoom?: boolean;
 }
 
+/** Axis titles whose scale follows the readings instead of starting at zero. */
+const NARROW_BAND = ['V', 'Hz', 'Power factor'];
+
 /** Series name prefix of the low/high band: never listed in the tooltip. */
 const BAND = '__band';
 
@@ -211,7 +214,8 @@ export function exploreOption(i: ExploreIn, C: PresetColors = readPresetColors()
     type: 'value',
     name: i.axisTitles[k] ?? '',
     position: k === 1 ? 'right' : 'left',
-    scale: false,
+    // voltage, frequency and power factor move in a narrow band: from zero they would be a flat line
+    scale: NARROW_BAND.includes(i.axisTitles[k] ?? ''),
     nameTextStyle: { color: '#6b7280' },
     axisLabel: { color: '#6b7280', fontSize: 11 },
     splitLine: { show: k === 0 },

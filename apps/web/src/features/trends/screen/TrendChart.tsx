@@ -41,6 +41,12 @@ import {
 
 const HOUR = 3_600_000;
 const NARROW = '(max-width: 700px)';
+/** The phone's sentence is short (design D). */
+const SHORT_PERIOD: Partial<Record<string, string>> = {
+  last_24h: 'last 24 h',
+  last_7d: 'last 7 days',
+  last_30d: 'last 30 days',
+};
 
 function useNarrow(): boolean {
   const match = () => typeof matchMedia === 'function' && matchMedia(NARROW).matches;
@@ -366,7 +372,7 @@ export function TrendChart(p: TrendChartProps) {
           name="Periods"
           label={`Over: ${periodText}`}
           className="ts-dd"
-          trigger={<>{periodText} ▾</>}
+          trigger={<>{narrow ? (SHORT_PERIOD[view.period] ?? periodText) : periodText} ▾</>}
         >
           {(close) => (
             <PeriodList
@@ -547,7 +553,7 @@ export function TrendChart(p: TrendChartProps) {
                 />
                 <span>
                   {s.name}
-                  {s.unit ? `, ${s.unit}` : ''}
+                  {s.unit && !s.reference ? `, ${s.unit}` : ''}
                 </span>
                 {all.length > 1 && !s.reference && k >= 0 && <b>{fmtNum(s.points[k]!.v, s.dp)}</b>}
               </li>

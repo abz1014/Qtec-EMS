@@ -34,7 +34,7 @@
   position: relative;
   display: inline-block;
 }
-.ts-dd {
+.ts-card .ts-dd {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -48,26 +48,26 @@
   border-radius: 6px 6px 0 0;
   cursor: pointer;
 }
-.ts-dd:hover {
+.ts-card .ts-dd:hover {
   background: #dfeee1;
 }
-.ts-cmp,
-.ts-more {
+.ts-card .ts-cmp,
+.ts-card .ts-more {
   background: none;
   border: 0;
   font-size: 14px;
   padding: 4px 6px;
   cursor: pointer;
 }
-.ts-cmp {
+.ts-card .ts-cmp {
   color: #2f6b36;
   font-weight: 600;
 }
-.ts-more {
+.ts-card .ts-more {
   color: #596273;
   font-size: 13px;
 }
-.ts-btn {
+.ts-card .ts-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -80,17 +80,17 @@
   color: #1f2937;
   cursor: pointer;
 }
-.ts-btn.pri {
+.ts-card .ts-btn.pri {
   background: #377d3f;
   border-color: #377d3f;
   color: #fff;
   font-weight: 600;
 }
-.ts-btn:disabled {
+.ts-card .ts-btn:disabled {
   opacity: 0.55;
   cursor: default;
 }
-.ts-live {
+.ts-card .ts-live {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -102,10 +102,10 @@
   border-radius: 999px;
   padding: 3px 10px;
 }
-button.ts-live {
+.ts-card button.ts-live {
   cursor: pointer;
 }
-.ts-live.off {
+.ts-card .ts-live.off {
   color: #4b5563;
   background: #eef0f3;
   border-color: #d5dbe6;
@@ -138,7 +138,7 @@ button.ts-live {
 .ts-sheet-close {
   display: none;
 }
-.ts-mi {
+.ts-card .ts-mi {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -152,19 +152,19 @@ button.ts-live {
   text-decoration: none;
   cursor: pointer;
 }
-.ts-mi:hover:not(:disabled):not(.off) {
+.ts-card .ts-mi:hover:not(:disabled):not(.off) {
   background: #f5faf6;
 }
-.ts-mi[aria-current='true'] {
+.ts-card .ts-mi[aria-current='true'] {
   background: #ecf4ed;
   font-weight: 600;
   color: #2f6b36;
 }
-.ts-mi:disabled {
+.ts-card .ts-mi:disabled {
   color: #6b7480;
   cursor: default;
 }
-.ts-mi.off {
+.ts-card .ts-mi.off {
   color: #596273;
   cursor: default;
 }
@@ -236,7 +236,7 @@ button.ts-live {
 .ts-dot.gr {
   background: #9aa5b4;
 }
-.ts-lnk {
+.ts-card .ts-lnk {
   background: none;
   border: 0;
   padding: 0 0 0 8px;
@@ -299,7 +299,7 @@ button.ts-live {
   padding-right: 10px;
   font-size: 12px;
 }
-.ts-icon {
+.ts-card .ts-icon {
   min-width: 28px;
   min-height: 28px;
   border: 0;
@@ -308,7 +308,7 @@ button.ts-live {
   color: #4b5563;
   cursor: pointer;
 }
-.ts-icon:disabled {
+.ts-card .ts-icon:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -430,7 +430,7 @@ button.ts-live {
     font-size: 15px;
     row-gap: 10px;
   }
-  .ts-dd {
+  .ts-card .ts-dd {
     font-size: 15px;
     padding: 4px 8px;
   }
@@ -460,10 +460,10 @@ button.ts-live {
     padding: 6px 14px;
     font: inherit;
   }
-  .ts-mi {
+  .ts-card .ts-mi {
     min-height: 40px;
   }
-  .ts-mi input {
+  .ts-card .ts-mi input {
     width: 24px;
     height: 24px;
   }

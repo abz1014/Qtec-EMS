@@ -17,14 +17,8 @@ export type TrendSeriesStyle = (typeof TREND_SERIES_STYLES)[number];
 export const TREND_AXES = ["left", "right"] as const;
 
 export const TrendSourceSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
-  /* @__PURE__ */ z.object({
-    kind: /* @__PURE__ */ z.literal("device"),
-    id: /* @__PURE__ */ z.string().min(1).max(64),
-  }),
-  /* @__PURE__ */ z.object({
-    kind: /* @__PURE__ */ z.literal("node"),
-    id: /* @__PURE__ */ z.string().min(1).max(64),
-  }),
+  /* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.literal("device"), id: /* @__PURE__ */ z.string().min(1).max(64) }),
+  /* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.literal("node"), id: /* @__PURE__ */ z.string().min(1).max(64) }),
 ]);
 export type TrendSource = z.infer<typeof TrendSourceSchema>;
 
@@ -40,47 +34,33 @@ export type TrendSeries = z.infer<typeof TrendSeriesSchema>;
 
 /** A custom time window of a saved trend (period `window`): ISO instants, `from` before `to`. */
 export const TrendWindowSchema = /* @__PURE__ */ z
-  .object({
-    from: /* @__PURE__ */ z.iso.datetime({ offset: true }),
-    to: /* @__PURE__ */ z.iso.datetime({ offset: true }),
-  })
-  .refine((w) => Date.parse(w.from) < Date.parse(w.to), {
-    message: "from must be before to",
-    path: ["to"],
-  });
+  .object({ from: /* @__PURE__ */ z.iso.datetime({ offset: true }), to: /* @__PURE__ */ z.iso.datetime({ offset: true }) })
+  .refine((w) => Date.parse(w.from) < Date.parse(w.to), { message: "from must be before to", path: ["to"] });
 export type TrendWindow = z.infer<typeof TrendWindowSchema>;
 
-export const TrendDocSchema = /* @__PURE__ */ z
-  .object({
-    schemaVersion: /* @__PURE__ */ z.literal(TREND_SCHEMA_VERSION),
-    series: /* @__PURE__ */ z
-      .array(TrendSeriesSchema)
-      .min(1)
-      .max(TREND_MAX_SERIES),
-    /** A preset, or `window` for a custom range stored in `window`. */
-    period: /* @__PURE__ */ z
-      .union([PeriodPresetSchema, /* @__PURE__ */ z.literal("window")])
-      .default("last_24h"),
-    window: TrendWindowSchema.optional(),
-    compare: CompareModeSchema.default("none"),
-    /** Append live ticks (only meaningful for periods up to 6 h). */
-    live: /* @__PURE__ */ z.boolean().default(false),
-    /** Axis titles, left then right; absent = derived from the series units. */
-    yAxes: /* @__PURE__ */ z
-      .object({
-        left: /* @__PURE__ */ z.string().trim().max(60).optional(),
-        right: /* @__PURE__ */ z.string().trim().max(60).optional(),
-      })
-      .default({}),
-    showQuality: /* @__PURE__ */ z.boolean().default(false),
-    /** The query of the Trends screen (what the sentence and its options say); `series` stays the plain list of lines. */
-    view: /* @__PURE__ */ z.string().max(4000).optional(),
-  })
-  .strict()
-  .refine((d) => d.period !== "window" || d.window !== undefined, {
-    message: "window is required when period is window",
-    path: ["window"],
-  });
+export const TrendDocSchema = /* @__PURE__ */ z.object({
+  schemaVersion: /* @__PURE__ */ z.literal(TREND_SCHEMA_VERSION),
+  series: /* @__PURE__ */ z.array(TrendSeriesSchema).min(1).max(TREND_MAX_SERIES),
+  /** A preset, or `window` for a custom range stored in `window`. */
+  period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("window")]).default("last_24h"),
+  window: TrendWindowSchema.optional(),
+  compare: CompareModeSchema.default("none"),
+  /** Append live ticks (only meaningful for periods up to 6 h). */
+  live: /* @__PURE__ */ z.boolean().default(false),
+  /** Axis titles, left then right; absent = derived from the series units. */
+  yAxes: /* @__PURE__ */ z
+    .object({
+      left: /* @__PURE__ */ z.string().trim().max(60).optional(),
+      right: /* @__PURE__ */ z.string().trim().max(60).optional(),
+    })
+    .default({}),
+  showQuality: /* @__PURE__ */ z.boolean().default(false),
+  /** The query of the Trends screen (what the sentence and its options say); `series` stays the plain list of lines. */
+  view: /* @__PURE__ */ z.string().max(4000).optional(),
+}).strict().refine((d) => d.period !== "window" || d.window !== undefined, {
+  message: "window is required when period is window",
+  path: ["window"],
+});
 export type TrendDoc = z.infer<typeof TrendDocSchema>;
 
 export function parseTrendDoc(input: unknown): TrendDoc {
@@ -109,8 +89,7 @@ export function parseTrendSeriesParam(
 ): { source: TrendSource; tagKey: string; axis: "left" | "right" }[] | null {
   const parts = raw.split(",").filter((s) => s.length > 0);
   if (parts.length === 0 || parts.length > TREND_MAX_SERIES) return null;
-  const out: { source: TrendSource; tagKey: string; axis: "left" | "right" }[] =
-    [];
+  const out: { source: TrendSource; tagKey: string; axis: "left" | "right" }[] = [];
   for (const part of parts) {
     const seg = part.split(":");
     let kind: "device" | "node" = "device";
@@ -136,13 +115,7 @@ export interface TrendSeriesResult {
   unit: string | null;
   /** Set on computed (virtual) series. */
   note?: string;
-  points: {
-    ts: string;
-    avg: number | null;
-    min: number | null;
-    max: number | null;
-    nGood: number;
-  }[];
+  points: { ts: string; avg: number | null; min: number | null; max: number | null; nGood: number }[];
   error?: "not_found" | "no_total_meter";
 }
 
