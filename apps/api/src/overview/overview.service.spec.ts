@@ -40,6 +40,7 @@ function make(opts: { thresholdS?: number; rules?: CalendarRule[] } = {}) {
         rec({ device_id: 'mtr-11', time: new Date('2026-12-02T09:59:00Z') }),
         rec({ device_id: 'mtr-12', quality: 2, value: null }),
       ]),
+    lastGoodReadings: jest.fn().mockResolvedValue([]),
     findTags: jest.fn().mockResolvedValue([
       { id: 1, device_id: 'mtr-10', key: 'e_act_del', unit: 'Wh', is_counter: true },
       { id: 2, device_id: 'mtr-11', key: 'e_act_del', unit: 'Wh', is_counter: true },
@@ -110,6 +111,30 @@ describe('OverviewService', () => {
     // the production day: 06:00 to 06:00 site time, not the calendar day
     expect(from.toISOString()).toBe('2026-12-02T01:00:00.000Z');
     expect(to.toISOString()).toBe('2026-12-03T01:00:00.000Z');
+  });
+
+  it('F-17b: last_seen is the newer of the current good value and the stored time', async () => {
+    const { svc, repo } = make();
+    repo.lastGoodReadings.mockResolvedValue([
+      { device_id: 'mtr-10', last_bucket: new Date('2026-12-02T09:00:00Z') },
+      { device_id: 'mtr-11', last_bucket: new Date('2026-12-02T09:59:30Z') },
+      { device_id: 'mtr-12', last_bucket: new Date('2026-12-02T09:58:00Z') },
+    ]);
+    repo.findTags.mockResolvedValue([
+      { id: 3, device_id: 'mtr-12', key: 'e_act_del', unit: 'Wh', is_counter: true },
+    ]);
+    repo.energy.mockResolvedValue(hourRows(3, '2026-12-02T01:00:00Z', 10, 500));
+    const [a, b, c] = (await svc.overview(new Date('2026-12-02T10:00:10Z'))).devices;
+    expect(repo.lastGoodReadings).toHaveBeenCalledWith(['mtr-10', 'mtr-11', 'mtr-12']);
+    expect(a!.last_seen).toBe('2026-12-02T10:00:00.000Z');
+    expect(b!.last_seen).toBe('2026-12-02T09:59:30.000Z');
+    // newest row failed: last seen is known, but it is not online and today's energy stays hidden
+    expect(c).toMatchObject({
+      online: false,
+      last_seen: '2026-12-02T09:58:00.000Z',
+      today_kwh: null,
+      today_complete: false,
+    });
   });
 
   it.each([

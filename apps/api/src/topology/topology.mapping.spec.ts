@@ -61,6 +61,7 @@ function input(over: Partial<BuildInput> = {}): BuildInput {
       rec('c', 'p', 2, ago(5)),
       rec('gone', 'p', 0, ago(1)),
     ],
+    lastGood: [],
     alarmsByDevice: new Map([['a', 2]]),
     specConnections: parseSpecConnections(SPEC),
     configAppliedAt: ago(3600),
@@ -113,6 +114,25 @@ describe('buildTopology with connections[] in the config', () => {
       configAppliedAt: ago(3600).toISOString(),
     });
     expect(t.server).toEqual({ version: '1.2.3', online: true });
+  });
+
+  it('F-17b: lastSeen is the newer of the current good value and the stored time', () => {
+    const r = buildTopology(
+      input({
+        lastGood: [
+          { device_id: 'a', last_bucket: ago(3600) },
+          { device_id: 'b', last_bucket: ago(120) },
+          { device_id: 'c', last_bucket: ago(90) },
+        ],
+      }),
+    );
+    const d = new Map(r.connections.flatMap((c) => c.devices).map((x) => [x.id, x]));
+    expect(d.get('a')!.lastSeen).toBe(ago(10).toISOString());
+    expect(d.get('b')!.lastSeen).toBe(ago(120).toISOString());
+    // every newest row of c failed: it has been seen, but it is not answering now
+    expect(d.get('c')).toMatchObject({ online: false, lastSeen: ago(90).toISOString() });
+    // a stored time does not make the collector look alive
+    expect(r.collector.lastSeen).toBe(ago(10).toISOString());
   });
 
   it('a device that has no stored value has null quality and is offline', () => {
