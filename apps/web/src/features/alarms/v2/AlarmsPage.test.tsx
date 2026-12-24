@@ -1079,6 +1079,11 @@ describe('the data-gap record and its line alarm (F-12b)', () => {
     const list = within(dlg).getByRole('list', { name: 'Data gap per meter' });
     expect(list).toHaveTextContent('Chiller 1: 12 min');
     expect(list).toHaveTextContent('Chiller 2: not back yet');
+    expect(
+      within(dlg).getByText(
+        "The title gives the length of the line outage; the list gives each meter's own time. The list shows every meter of the line.",
+      ),
+    ).toBeVisible();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
     expect(await within(dlg).findByRole('heading', { name: 'Line or gateway down' })).toBeVisible();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Show the data gap record' }));

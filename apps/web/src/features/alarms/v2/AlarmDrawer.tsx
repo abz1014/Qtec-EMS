@@ -180,7 +180,7 @@ export function AlarmDrawer({
               <dd>
                 <p className="alarms-count">
                   The title gives the length of the line outage; the list gives each meter&apos;s
-                  own time.
+                  own time. The list shows every meter of the line.
                 </p>
                 <ul aria-label="Data gap per meter">
                   {meters.map((m) => (

@@ -43,7 +43,7 @@ export function buildRecentEvents(
     .filter((e) => deviceIds === null || e.deviceId === null || deviceIds.includes(e.deviceId))
     .slice(0, limit)
     .map((e) => {
-      const m = kindMeta(e.kind);
+      const m = kindMeta(e.kind, e.detail);
       return {
         id: e.id,
         time: e.time,

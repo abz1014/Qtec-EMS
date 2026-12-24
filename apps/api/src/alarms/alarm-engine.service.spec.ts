@@ -4344,6 +4344,73 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     ]);
   });
 
+  it('writes the suppression of an alarm that joined a stored row on that row', async () => {
+    const { f } = await setup();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    const commRule = systemRuleUuid('sys.comm_lost');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (held || i.ruleId !== commRule) return { kind: 'opened', alarm: { id: i.id } };
+      held = true;
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    // the line is reported down while the meter's pick-up is still being written
+    inner(f).history.eventsSince.mockResolvedValueOnce([
+      ev(1, T0 + 16_000, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+    ]);
+    f.now.t = T0 + 16_000;
+    await f.host.pollEvents(f.now.t);
+    release();
+    await f.host.flush();
+    expect(f.instances['setSuppressed']!.mock.calls.map((c) => [c[0], c[1]])).toContainEqual([
+      stored,
+      true,
+    ]);
+  });
+
+  it('writes the later meter times of a data-gap record on the stored row it joined', async () => {
+    const { f } = await setup();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    const gapRule = systemRuleUuid('sys.line_gap');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (i.ruleId !== gapRule) return { kind: 'opened', alarm: { id: i.id } };
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+    };
+    const line = (n: number, t: number, kind: string) =>
+      ev(n, t, kind, null, { connection: 'gw1', devices: ['m1', 'm2'] });
+    f.now.t = T0 + MIN;
+    await poll([line(1, T0 + MIN, 'line_down')]);
+    f.now.t = T0 + 13 * MIN;
+    await poll([line(2, T0 + 13 * MIN, 'line_restored')]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 14 * MIN);
+    // a meter is seen back while the record's pick-up is still being written
+    f.now.t = T0 + 20 * MIN;
+    f.device('m2', true);
+    release();
+    await f.host.flush();
+    const lists = f.instances['setDetail']!.mock.calls.filter((c) => 'meters' in (c[1] as object));
+    expect(lists.length).toBeGreaterThan(0);
+    expect(lists.map((c) => c[0])).toEqual(lists.map(() => stored));
+  });
+
   it('a catch-up never announces the data-gap record, whatever its priority', async () => {
     const notified: [string, string][] = [];
     const { f } = await setup({
@@ -4414,6 +4481,30 @@ describe('an alarm that ends and starts again before its rows are written', () =
     const [first, second] = pickups(f);
     expect(second).not.toBe(first);
     expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([first, second]);
+  });
+
+  it('acknowledges nothing when the new pick-up joins the same row (the drop-out write failed)', async () => {
+    const f = await make();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) =>
+      i.ruleId === RULE_ID
+        ? { kind: 'existing', alarm: { id: stored } }
+        : { kind: 'opened', alarm: { id: i.id } },
+    );
+    // a constraint error: the write is given up at once, the row stays open
+    f.instances['dropout']!.mockRejectedValue(
+      Object.assign(new Error('refused'), { code: '23514' }),
+    );
+    jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+    jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined);
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    await f.host.flush();
+    expect(pickups(f)).toHaveLength(2);
+    expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    expect(f.instances['ack']).not.toHaveBeenCalled();
   });
 
   it('sends every queued write of an alarm that joined a stored row to that row, then forgets it', async () => {

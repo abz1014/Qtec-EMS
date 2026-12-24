@@ -1,7 +1,7 @@
 import type { EventItem } from '@qtech-ems/contracts';
 import type { AlarmV2Dto } from './contract';
 import { fmtDateTime } from './model';
-import { isHousekeeping } from '@/features/events/model';
+import { isHousekeeping, isPartialOffline, kindMeta } from '@/features/events/model';
 
 export interface SystemEvent {
   /** Epoch ms. */
@@ -33,11 +33,9 @@ export function eventsFromFeed(items: readonly EventItem[]): SystemEvent[] {
     .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
     .filter((e) => !isHousekeeping(e))
     .map((e) => {
-      const [cat, dot, base] = KIND_CAT[e.kind] ?? [
-        'System',
-        '' as const,
-        e.kind.replace(/_/g, ' '),
-      ];
+      const [cat, dot, base]: [string, SystemEvent['dot'], string] = isPartialOffline(e)
+        ? ['Data', '', kindMeta(e.kind, e.detail).label]
+        : (KIND_CAT[e.kind] ?? ['System', '', e.kind.replace(/_/g, ' ')]);
       const msg = e.detail?.['message'];
       const text =
         typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;
