@@ -21,9 +21,8 @@ export const CONNECTION_NAME_MAX = 80;
 export const DEFAULT_CONNECTION_NAME = "Utility connection";
 
 /**
- * How the demand of a shared bill's incomers is added (owner answer N-2): minute by minute (default), or each
- * incomer's own maximum added. `separatePeaks` is stored only: it changes no figure until the demand service can
- * calculate it.
+ * How the demand of a shared bill's incomers is to be added (owner answer N-2): minute by minute (default), or
+ * each incomer's own maximum added. The choice is saved; it changes no figure yet.
  */
 export const DEMAND_COMBINATIONS = ["coincident", "separatePeaks"] as const;
 export type DemandCombination = (typeof DEMAND_COMBINATIONS)[number];

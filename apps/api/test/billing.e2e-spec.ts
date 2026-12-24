@@ -224,6 +224,11 @@ describe('utility connections e2e (PostgreSQL)', () => {
     );
     expect((await call('admin', 'POST', loads, { startDate: null, kw: 1 })).status).toBe(409);
     expect((await call('admin', 'POST', loads, { startDate: null, kw: -5 })).status).toBe(400);
+    const huge = await call('admin', 'POST', loads, { startDate: '2028-01-01', kw: 10_000_001 });
+    expect([huge.status, huge.body.message]).toEqual([
+      400,
+      'The sanctioned load is a number of kW above 0, up to 10,000,000.',
+    ]);
     const c = await main();
     expect(c.sanctionedLoads.map((l) => [l.startDate, l.kw])).toEqual([
       [null, 1100],
@@ -360,7 +365,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
       demandCombination: 'separatePeaks',
     });
     expect(saved.status).toBe(200);
-    expect((saved.body as UtilityBillingResponse).warnings.join(' ')).toContain('not used yet');
+    expect((saved.body as UtilityBillingResponse).warnings.join(' ')).toContain(
+      'saved but changes no figure yet',
+    );
     // left out = unchanged
     const c = await second();
     await call('admin', 'PUT', url, { ...body, revision: c.revision });

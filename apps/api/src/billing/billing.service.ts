@@ -54,7 +54,7 @@ const FIELD_PROBLEMS: Record<string, string> = {
   deviceIds: 'Choose each meter once.',
   startDate: BAD_DATE,
   date: BAD_DATE,
-  kw: 'The sanctioned load is a number of kW above 0.',
+  kw: 'The sanctioned load is a number of kW above 0, up to 10,000,000.',
 };
 
 /** The part of a contracts schema used here. */
@@ -185,8 +185,7 @@ export class BillingService {
     for (const c of rows) {
       if (c.demandCombination === 'separatePeaks') {
         warnings.push(
-          `"${c.name}" is set to add each meter's own maximum demand. This is saved but not used yet: ` +
-            'demand is still added minute by minute.',
+          `"${c.name}" is set to add each meter's own maximum demand. This is saved but changes no figure yet.`,
         );
       }
       for (const d of c.deviceIds) {

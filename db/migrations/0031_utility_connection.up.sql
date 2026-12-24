@@ -16,7 +16,7 @@ CREATE TABLE app.utility_connection (
   site_id     text        NOT NULL REFERENCES site(id) ON DELETE CASCADE,
   name        text        NOT NULL CONSTRAINT utility_connection_name_chk CHECK (char_length(name) BETWEEN 1 AND 80),
   billing_day integer     CONSTRAINT utility_connection_billing_day_chk CHECK (billing_day BETWEEN 1 AND 31),
-  -- owner answer N-2: how a shared bill's incomer demand is added; separatePeaks is stored but not used yet
+  -- owner answer N-2: how a shared bill's incomer demand is added; the choice is saved but changes no figure yet
   demand_combination text NOT NULL DEFAULT 'coincident'
               CONSTRAINT utility_connection_demand_chk CHECK (demand_combination IN ('coincident', 'separatePeaks')),
   revision    integer     NOT NULL DEFAULT 1,

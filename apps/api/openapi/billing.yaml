@@ -24,8 +24,8 @@ paths:
       summary: Add a utility connection (admin)
       description: |
         Body `{ name, billingDay?, demandCombination? }`. `demandCombination` is `coincident` (default: the incomers'
-        demand is added minute by minute) or `separatePeaks` (each incomer's own maximum added). `separatePeaks` is
-        stored only and changes no figure until the demand service can calculate it. 409 when the name is taken.
+        demand is to be added minute by minute) or `separatePeaks` (each incomer's own maximum added). The choice is
+        saved but changes no figure yet. 409 when the name is taken.
         Audited as `utility_connection_create`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
@@ -46,7 +46,7 @@ paths:
       summary: Rename a connection or set its billing day (admin)
       description: |
         Body `{ revision, name, billingDay, demandCombination? }` (`billingDay` 1 to 31 or null; `demandCombination`
-        left out = unchanged, and `separatePeaks` is stored but not used yet). 409 when `revision` is stale.
+        left out = unchanged; the choice is saved but changes no figure yet). 409 when `revision` is stale.
         Audited as `utility_connection_update`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
