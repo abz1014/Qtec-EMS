@@ -64,10 +64,15 @@ function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettin
  */
 export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
   const r = /^\/devices\/([^/]+)\/retirement$/.exec(path);
-  if (r && method === 'PUT') {
+  if (r && (method === 'PUT' || method === 'GET')) {
     const id = decodeURIComponent(r[1]!);
     if (!engine.getDevice(id)) return notFound(`device "${id}" not found`);
+    if (method === 'GET') return json({ deviceId: id, lastGoodAt: null });
     const at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
+    if (at !== null && Date.parse(at) > Date.now()) {
+      const message = 'a retirement date cannot be in the future';
+      return json({ statusCode: 400, error: 'Bad Request', message }, 400);
+    }
     return json({ deviceId: id, retiredAt: at });
   }
   const m = /^\/devices\/([^/]+)\/settings$/.exec(path);

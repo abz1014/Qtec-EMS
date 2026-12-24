@@ -485,6 +485,34 @@ export class PgHierarchyRepository implements HierarchyRepository {
     return { status: 'ok', previous: r.previous ?? null };
   }
 
+  async lastGoodReading(deviceId: string): Promise<Date | null | 'not_found'> {
+    const [dev] = await this.db.query<{ stored: boolean }>(
+      `SELECT to_regclass('public.device_last_good') IS NOT NULL AS stored
+         FROM public.device WHERE id = $1`,
+      [deviceId],
+    );
+    if (!dev) return 'not_found';
+    // the stored value of migration 0026 (F-17), when that table is there and has a row for the meter
+    if (dev.stored) {
+      const [row] = await this.db.query<{ at: Date }>(
+        'SELECT last_good_at AS at FROM public.device_last_good WHERE device_id = $1',
+        [deviceId],
+      );
+      if (row) return row.at;
+    }
+    // no stored value: the newest minute with a good analog reading, one index probe per tag
+    const [found] = await this.db.query<{ at: Date | null }>(
+      `SELECT MAX(f.bucket) AS at
+         FROM public.tag t
+        CROSS JOIN LATERAL (SELECT s.bucket FROM public.sample_1m s
+                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket <= now()
+                             ORDER BY s.bucket DESC LIMIT 1) f
+        WHERE t.device_id = $1 AND NOT t.is_counter`,
+      [deviceId],
+    );
+    return found?.at ?? null;
+  }
+
   async getCurrent(siteId: string): Promise<HierarchyState> {
     const rev = await this.db.query<{ id: string }>(
       'SELECT id FROM hierarchy_revision WHERE site_id = $1 ORDER BY id DESC LIMIT 1',

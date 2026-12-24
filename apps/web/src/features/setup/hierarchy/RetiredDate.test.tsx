@@ -1,17 +1,67 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../testBackend';
-import { RetiredDate, toLocalInput } from './RetiredDate';
+import { RetiredDate, fromSiteInput, toSiteInput } from './RetiredDate';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+const box = () => screen.getByLabelText('Retirement date of Meter 10') as HTMLInputElement;
+const save = () => screen.getByRole('button', { name: 'Save date for Meter 10' });
 
 const ui = (retiredAt: string | null) => (
   <RetiredDate deviceId="mtr-10" name="Meter 10" siteId="s1" retiredAt={retiredAt} />
 );
 
 describe('RetiredDate (C-4, OD-05)', () => {
-  it('toLocalInput writes the local time in the datetime-local format', () => {
-    expect(toLocalInput(new Date(2026, 11, 16, 9, 5))).toBe('2026-12-16T09:05');
+  it('writes and reads the datetime-local value on the clock of the given zone', () => {
+    const at = new Date('2026-12-16T04:05:00Z');
+    expect(toSiteInput(at, 'Asia/Karachi')).toBe('2026-12-16T09:05');
+    expect(fromSiteInput('2026-12-16T09:05', 'Asia/Karachi')?.toISOString()).toBe(at.toISOString());
+    expect(fromSiteInput('', 'Asia/Karachi')).toBeNull();
+  });
+
+  it('a browser in another time zone shows and saves the site time (answer 90)', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    expect(new Date('2026-12-10T00:00:00Z').getTimezoneOffset()).toBe(300);
+    const { qc, calls } = backend('admin');
+    wrap(qc, ui('2026-12-09T03:30:00.000Z'));
+    expect(box().value).toBe('2026-12-09T08:30');
+    fireEvent.change(box(), { target: { value: '2026-12-10T08:30' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      retiredAt: '2026-12-10T03:30:00.000Z',
+    });
+  });
+
+  it('refuses a date in the future (answer 87)', () => {
+    const { qc } = backend('admin');
+    wrap(qc, ui(null));
+    fireEvent.change(box(), { target: { value: '2099-01-01T00:00' } });
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('cannot be in the future');
+  });
+
+  it('suggests the last good reading; the box stays empty until the admin takes it', async () => {
+    const { qc, calls } = backend('admin', (method, path) =>
+      method === 'GET' && path === '/devices/mtr-10/retirement'
+        ? Response.json({ deviceId: 'mtr-10', lastGoodAt: '2026-12-01T03:15:00.000Z' })
+        : undefined,
+    );
+    wrap(qc, ui(null));
+    const use = await screen.findByRole('button', { name: 'Use last good reading for Meter 10' });
+    expect(box().value).toBe('');
+    expect(save()).toBeDisabled();
+    fireEvent.click(use);
+    expect(box().value).toBe('2026-12-01T08:15');
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      retiredAt: '2026-12-01T03:15:00.000Z',
+    });
   });
 
   it('says a meter with no date is not counted, and an admin can set it', async () => {
@@ -33,16 +83,22 @@ describe('RetiredDate (C-4, OD-05)', () => {
     // keyboard focus stays on the date box after Save (not on the page body)
     expect(screen.getByLabelText('Retirement date of Meter 10')).toHaveFocus();
     expect(screen.getByTestId('retired-zone-mtr-10')).toHaveTextContent('Time zone:');
-    expect((put.body as { retiredAt: string }).retiredAt).toBe(
-      new Date(2026, 11, 10, 8, 30).toISOString(),
-    );
+    expect((put.body as { retiredAt: string }).retiredAt).toBe('2026-12-10T03:30:00.000Z');
   });
 
   it('an admin can clear a date; a viewer only sees it', async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, ui('2026-12-10T03:30:00.000Z'));
     expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent('counted in totals before');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear retirement date of Meter 10' }));
+    const clear = () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Clear retirement date of Meter 10' }));
+    clear();
+    // nothing is sent until the admin confirms (answer 93)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    clear();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear date' }));
     await waitFor(() =>
       expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent('No retirement date'),
     );
@@ -52,6 +108,7 @@ describe('RetiredDate (C-4, OD-05)', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Retirement date cleared.');
     // the Clear button is gone; focus goes to the date box, not to the page
     expect(screen.getByLabelText('Retirement date of Meter 10')).toHaveFocus();
+    expect(box().value).toBe('');
   });
 
   it('hides the date form when the server keeps no dates', () => {

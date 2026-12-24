@@ -415,6 +415,37 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       expect((await put('g-ret', {})).status).toBe(400);
     });
 
+    it('refuses a date in the future (400) and writes nothing (answer 87)', async () => {
+      const before = (await get('/hierarchy')).body.retired;
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+      expect((await put('g-ret', { retiredAt: tomorrow })).status).toBe(400);
+      expect((await get('/hierarchy')).body.retired).toEqual(before);
+    });
+
+    it('suggests the last good reading, read from history, then from the stored value', async () => {
+      const at = async (id: string) => (await get(`/devices/${id}/retirement`)).body.lastGoodAt;
+      expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z');
+      expect((await get('/devices/nope/retirement')).status).toBe(404);
+      const c = new Client({ connectionString: fixture.dsn });
+      await c.connect();
+      try {
+        const had = await c.query(`SELECT to_regclass('public.device_last_good') AS t`);
+        // migration 0026 (F-17) is not on this branch yet: stand its table in, as that migration makes it
+        if (had.rows[0].t === null) {
+          await c.query(
+            `CREATE TABLE device_last_good (device_id text PRIMARY KEY, last_good_at timestamptz NOT NULL)`,
+          );
+        }
+        await c.query(`DELETE FROM device_last_good WHERE device_id = 'g-ret'`);
+        expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z'); // no row: the history search
+        await c.query(`INSERT INTO device_last_good VALUES ('g-ret', '2025-03-14T10:00:00Z')`);
+        expect(await at('g-ret')).toBe('2025-03-14T10:00:00.000Z');
+        if (had.rows[0].t === null) await c.query('DROP TABLE device_last_good');
+      } finally {
+        await c.end();
+      }
+    });
+
     it('writes an audit row', async () => {
       const c = new Client({ connectionString: fixture.dsn });
       await c.connect();
@@ -435,6 +466,57 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         await c.end();
       }
     });
+  });
+
+  it('off and on again keeps the record; totals are those of a live meter, as before (answer 93)', async () => {
+    const ALL =
+      '/energy/hierarchy?siteId=s1&grain=day&from=2025-03-10T00:00:00Z&to=2025-03-20T00:00:00Z';
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    const sql = (q: string) => c.query(q);
+    const history = async () =>
+      (
+        await sql(
+          `SELECT retired_at FROM app.device_retirement_history WHERE device_id = 'g-ret' ORDER BY id`,
+        )
+      ).rows.map((r) => (r.retired_at as Date).toISOString());
+    try {
+      await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
+      const live = (await get(ALL)).body;
+      // the kept record changes nothing: the same answer with the record taken away
+      await sql(`CREATE TEMP TABLE keep AS SELECT * FROM app.device_retirement_history`);
+      await sql(`DELETE FROM app.device_retirement_history`);
+      expect((await get(ALL)).body).toEqual(live);
+      await sql(`INSERT INTO app.device_retirement_history SELECT * FROM keep`);
+      expect((await get(ALL)).body).toEqual(live);
+      const first = await history();
+      expect(first.length).toBeGreaterThan(0);
+      // retired a second time, with another date, then back on: both records stay
+      await sql(`UPDATE device SET enabled = false WHERE id = 'g-ret'`);
+      await sql(`SELECT * FROM app.device_retirement_set('g-ret', '2025-03-17T00:00:00Z', 'u1')`);
+      await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
+      expect(await history()).toEqual([...first, '2025-03-17T00:00:00.000Z']);
+      expect((await get(ALL)).body).toEqual(live);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('lists a retired meter that is not placed in the tree (answer 88)', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('g-loose', 's1', 'Loose', 'generic', 91, 'tcp1', false)`,
+      );
+    } finally {
+      await c.end();
+    }
+    const h = (await get('/hierarchy')).body;
+    expect(h.retiredUnplaced).toContainEqual({ id: 'g-loose', name: 'Loose', enabled: false });
+    expect(h.retiredUnplaced.map((d: { id: string }) => d.id)).not.toContain('g-nodate');
+    expect(h.unassigned.map((d: { id: string }) => d.id)).not.toContain('g-loose');
   });
 
   it('turning a meter back on clears its date (so a later retirement starts without one)', async () => {

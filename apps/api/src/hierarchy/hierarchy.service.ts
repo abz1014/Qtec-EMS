@@ -145,6 +145,9 @@ export class HierarchyService {
                 : null,
           nodeId: placed.get(d.id)!,
         })),
+      retiredUnplaced: devices
+        .filter((d) => !d.enabled && !placed.has(d.id))
+        .map((d) => ({ id: d.id, name: d.name, enabled: d.enabled })),
     };
   }
 

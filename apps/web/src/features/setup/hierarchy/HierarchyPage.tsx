@@ -908,6 +908,11 @@ export function HierarchyEditor({
                   </ul>
                 </>
               )}
+              {(server.retiredUnplaced ?? []).map((d) => (
+                <p key={d.id} className="m-0 text-sm text-bad-text">
+                  Retired meter not placed in the tree: {d.name}
+                </p>
+              ))}
             </Panel>
           </div>
         </div>
