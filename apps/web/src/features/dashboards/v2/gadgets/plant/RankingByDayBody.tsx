@@ -1,3 +1,4 @@
+import { SUB_HOUR_DAY_START_MESSAGE } from '@qtech-ems/contracts';
 import { useMemo } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors } from '@/design/charts/presets';
@@ -33,7 +34,7 @@ export function RankingByDayBody(props: V2GadgetProps) {
   const { doc, sources, period: preset } = props;
   const period = useResolvedPeriod(doc, preset, 'last_7d');
   const { picks, waiting } = usePicks(props);
-  const { query, node, energy } = usePlantEnergy(period, 'day');
+  const { query, node, energy, blocked } = usePlantEnergy(period, 'day');
   const h = useHierarchy();
   const retired = h.index?.retiredDeviceIds;
 
@@ -73,6 +74,7 @@ export function RankingByDayBody(props: V2GadgetProps) {
   );
   useGadgetCsv(csv);
 
+  if (blocked) return <PlantState kind="empty" message={SUB_HOUR_DAY_START_MESSAGE} />;
   if (waiting || query.isPending) return <PlantState kind="loading" />;
   if (query.isError)
     return (

@@ -6,7 +6,7 @@ import {
   bucketIndex,
   listScope,
   modelShell,
-  reportWindow,
+  reportWindowFor,
   siteDateTimeText,
   type AlarmPage,
   type AlarmRow,
@@ -44,7 +44,7 @@ async function build(
   requester?: ReportRequester,
 ): Promise<ReportModel> {
   const now = ports.now();
-  const w = reportWindow(params, now);
+  const w = await reportWindowFor(ports, params, now, signal);
   const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
   const scope = listScope(snap, params.sources);
   const explicit = params.sources.length > 0;
