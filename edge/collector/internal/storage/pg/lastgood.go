@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -35,41 +36,60 @@ ON CONFLICT (device_id) DO UPDATE SET last_good_at = EXCLUDED.last_good_at
 const markLastGoodTimeout = 5 * time.Second
 
 // lastGoodPause is how long the update is skipped after a timeout or with migration 0026 missing, so that a long lock
-// costs the flush loop one wait a minute, not one per batch (waiting on every batch could overflow the buffer).
+// costs the flush loop one wait a minute, not one per batch (waiting on every batch could overflow the buffer). It is
+// also the shortest time between two warnings about any other error.
 var lastGoodPause = time.Minute
 
-// pauseState is the skip after such a failure. The zero value is "not paused".
-type pauseState struct {
+// lastGoodState remembers the failures of the update since it last worked. The zero value is "working".
+type lastGoodState struct {
 	mu     sync.Mutex
-	until  time.Time
-	logged bool // the current outage has been reported
+	until  time.Time // skipped until then
+	paused bool      // a pause has been reported
+	warned time.Time // the last warning
 }
 
-func (p *pauseState) active() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return time.Now().Before(p.until)
+func (st *lastGoodState) skip() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return time.Now().Before(st.until)
 }
 
-// start pauses the update and reports whether this is the first failure of the outage, the one to log.
-func (p *pauseState) start() (first bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	first, p.logged = !p.logged, true
-	p.until = time.Now().Add(lastGoodPause)
-	return first
+// pause skips the update and reports whether to warn: once until it works again.
+func (st *lastGoodState) pause() (warn bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.until = time.Now().Add(lastGoodPause)
+	if st.paused {
+		return false
+	}
+	st.paused, st.warned = true, time.Now()
+	return true
 }
 
-func (p *pauseState) clear() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.logged, p.until = false, time.Time{}
+// failed is for an error that does not pause the update: it reports whether to warn, at most once per lastGoodPause.
+func (st *lastGoodState) failed() (warn bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if time.Since(st.warned) < lastGoodPause {
+		return false
+	}
+	st.warned = time.Now()
+	return true
+}
+
+// worked forgets the failures and reports whether one had been warned about.
+func (st *lastGoodState) worked() (recovered bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	recovered = !st.warned.IsZero()
+	st.until, st.paused, st.warned = time.Time{}, false, time.Time{}
+	return recovered
 }
 
 // markLastGood records the newest good minute of each meter in a stored batch: one statement per batch that holds
 // 1-minute rows, none otherwise. It runs after the batch is committed, so a failure loses nothing of that batch, but
-// while it waits it holds the flush loop. After a timeout or with the table missing it is skipped for lastGoodPause and
-// only the first such failure is returned. A meter's value is put right only by a later batch with good data from it: a
+// while it waits it holds the flush loop. After a timeout or with the table missing it is skipped for lastGoodPause.
+// An error is returned only when it should be logged (see lastGoodState); success after one is logged here. A meter's value is put right only by a later batch with good data from it: a
 // meter that stops right after a failed or skipped update keeps the older time.
 func (s *Store) markLastGood(ctx context.Context, rows []model.Aggregate, live bool) error {
 	var (
@@ -81,23 +101,28 @@ func (s *Store) markLastGood(ctx context.Context, rows []model.Aggregate, live b
 			buckets, devices, keys = append(buckets, g.Bucket.UTC()), append(devices, g.DeviceID), append(keys, g.TagKey)
 		}
 	}
-	if len(buckets) == 0 || s.lastGood.active() {
+	if len(buckets) == 0 || s.lastGood.skip() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, markLastGoodTimeout)
 	defer cancel()
 	_, err := s.pool.Exec(ctx, markLastGoodSQL, buckets, devices, keys, live)
 	if err == nil {
-		s.lastGood.clear()
+		if s.lastGood.worked() {
+			slog.Info("'last seen' time is updated again")
+		}
 		return nil
 	}
 	var pgErr *pgconn.PgError
 	missing := errors.As(err, &pgErr) && pgErr.Code == undefinedTable
-	if !missing && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return s.scrub(fmt.Errorf("store: last good reading: %w", err))
+	if missing || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if !s.lastGood.pause() {
+			return nil
+		}
+		return s.scrub(fmt.Errorf("store: last good reading (update paused, tried again every %s): %w", lastGoodPause, err))
 	}
-	if !s.lastGood.start() {
+	if !s.lastGood.failed() {
 		return nil
 	}
-	return s.scrub(fmt.Errorf("store: last good reading (update paused, tried again every %s): %w", lastGoodPause, err))
+	return s.scrub(fmt.Errorf("store: last good reading: %w", err))
 }

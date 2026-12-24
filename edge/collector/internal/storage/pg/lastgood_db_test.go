@@ -164,7 +164,7 @@ func TestWriteNotBlockedByLockedLastGood(t *testing.T) {
 		}
 		return time.Since(start)
 	}
-	warnings := func() int { return strings.Count(logged.String(), "last good reading not updated") }
+	warnings := func() int { return strings.Count(logged.String(), lastGoodWarning) }
 
 	if took := write(0); took < 4*time.Second || took > 20*time.Second {
 		t.Fatalf("first write under lock took %v, want the 5 s limit", took)
@@ -195,6 +195,81 @@ func TestWriteNotBlockedByLockedLastGood(t *testing.T) {
 	if want := base.Add(4 * time.Minute); !at.Equal(want) {
 		t.Fatalf("after the lock: last good = %v, want %v", at.UTC(), want)
 	}
+	if n := strings.Count(logged.String(), lastGoodRecovered); n != 1 {
+		t.Fatalf("%d recovery lines, want 1:\n%s", n, logged.String())
+	}
+
+	// a new outage after the recovery is reported again
+	again, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = again.Rollback(context.Background()) }()
+	if _, err := again.Exec(ctx, `LOCK TABLE device_last_good IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	write(5)
+	if n := warnings(); n != 2 {
+		t.Fatalf("%d warnings after a second lock, want 2:\n%s", n, logged.String())
+	}
+}
+
+const (
+	lastGoodWarning   = "only the 'last seen' time is not updated"
+	lastGoodRecovered = "time is updated again"
+)
+
+func TestLastGoodPauseIsOneMinute(t *testing.T) {
+	if got := pg.LastGoodPause(); got != time.Minute {
+		t.Fatalf("pause = %v, want 1m", got)
+	}
+}
+
+// An error that is neither a timeout nor a missing table (a refused statement) does not pause the update, and is
+// reported at most once per pause.
+func TestWriteLastGoodOtherErrorDoesNotPause(t *testing.T) {
+	s, conn := newStore(t)
+	ctx := context.Background()
+	if err := s.Sync(ctx, spec("mtr-10")); err != nil {
+		t.Fatal(err)
+	}
+	const pause = 3 * time.Second
+	t.Cleanup(pg.SetLastGoodPause(pause))
+	logged := captureLog(t)
+	if _, err := conn.Exec(ctx, `ALTER TABLE device_last_good ADD CONSTRAINT refuse CHECK (false) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC)
+	write := func(minute int) {
+		t.Helper()
+		r, err := s.Write(ctx, aggBatch(base.Add(time.Duration(minute)*time.Minute), "mtr-10"), storage.PathLive)
+		if err != nil || r.Aggregates != 2 {
+			t.Fatalf("write %d: %+v, %v", minute, r, err)
+		}
+	}
+	warnings := func() int { return strings.Count(logged.String(), lastGoodWarning) }
+	for m := 0; m < 3; m++ {
+		write(m)
+	}
+	if n := warnings(); n != 1 {
+		t.Fatalf("%d warnings for 3 batches, want 1:\n%s", n, logged.String())
+	}
+	time.Sleep(pause)
+	write(3)
+	if n := warnings(); n != 2 {
+		t.Fatalf("%d warnings after the pause, want 2:\n%s", n, logged.String())
+	}
+	// not paused: the very next batch writes
+	if _, err := conn.Exec(ctx, `ALTER TABLE device_last_good DROP CONSTRAINT refuse`); err != nil {
+		t.Fatal(err)
+	}
+	write(4)
+	if n := count(t, conn, `SELECT count(*) FROM device_last_good`); n != 1 {
+		t.Fatalf("the next batch did not write: %d rows", n)
+	}
+	if n := strings.Count(logged.String(), lastGoodRecovered); n != 1 {
+		t.Fatalf("%d recovery lines, want 1:\n%s", n, logged.String())
+	}
 }
 
 // The readings are kept even when the last-good value cannot be written (a database without migration 0026), and
@@ -221,7 +296,7 @@ func TestWriteSurvivesMissingLastGoodTable(t *testing.T) {
 	if n := count(t, conn, `SELECT count(*) FROM sample_1m`); n != 6 {
 		t.Fatalf("sample_1m rows = %d, want 6", n)
 	}
-	if n := strings.Count(logged.String(), "last good reading not updated"); n != 1 {
+	if n := strings.Count(logged.String(), lastGoodWarning); n != 1 {
 		t.Fatalf("%d warnings, want 1:\n%s", n, logged.String())
 	}
 }

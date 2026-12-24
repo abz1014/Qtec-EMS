@@ -8,3 +8,6 @@ func SetLastGoodPause(d time.Duration) (undo func()) {
 	lastGoodPause = d
 	return func() { lastGoodPause = old }
 }
+
+// LastGoodPause is the pause in force.
+func LastGoodPause() time.Duration { return lastGoodPause }
