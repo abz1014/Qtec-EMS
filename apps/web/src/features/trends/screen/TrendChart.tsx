@@ -247,6 +247,14 @@ export function TrendChart(p: TrendChartProps) {
   const quantityText = quantityOf(view.q)?.label ?? plan.lines[0]?.what ?? view.q;
   const placeText = placeName(plant, view.src);
   const periodText = periodWords(view.period, view.win);
+  const chooseSupply = (id: string) => {
+    const from = plan.choose?.from ?? null;
+    const src = `dev:${id}`;
+    onChange(
+      from === null ? { src } : { more: view.more.map((m, k) => (k === from ? { ...m, src } : m)) },
+    );
+  };
+  const shownPeriod = narrow ? (SHORT_PERIOD[view.period] ?? periodText) : periodText;
   const setQuantity = (q: string) =>
     onChange({
       q,
@@ -306,16 +314,19 @@ export function TrendChart(p: TrendChartProps) {
   const savedList = (close: () => void) => (
     <SavedList current={p.editing?.id ?? null} onGo={close} />
   );
-  const saveForm = (close: () => void) => (
-    <SaveForm
-      doc={doc}
-      editing={p.editing}
-      onSaved={(m) => {
-        p.onSaved(m);
-        close();
-      }}
-    />
-  );
+  const saveForm = (close: () => void) =>
+    !doc?.series.length && plan.choose ? (
+      <p>Choose an incoming supply first.</p>
+    ) : (
+      <SaveForm
+        doc={doc}
+        editing={p.editing}
+        onSaved={(m) => {
+          p.onSaved(m);
+          close();
+        }}
+      />
+    );
 
   const notes = [...new Set([...view.notes, ...p.notes, ...plan.notes, ...plot.notes])];
   const narrowed = plan.narrowed;
@@ -370,9 +381,9 @@ export function TrendChart(p: TrendChartProps) {
         <span>over</span>
         <Menu
           name="Periods"
-          label={`Over: ${periodText}`}
+          label={`Over: ${shownPeriod}`}
           className="ts-dd"
-          trigger={<>{narrow ? (SHORT_PERIOD[view.period] ?? periodText) : periodText} ▾</>}
+          trigger={<>{shownPeriod} ▾</>}
         >
           {(close) => (
             <PeriodList
@@ -515,7 +526,18 @@ export function TrendChart(p: TrendChartProps) {
         </div>
       )}
 
-      {plot.error ? (
+      {plan.choose && (
+        <div className="ts-choose" role="group" aria-label="Choose an incoming supply">
+          <p>Choose an incoming supply</p>
+          {plan.choose.ids.map((id) => (
+            <button key={id} type="button" className="ts-btn" onClick={() => chooseSupply(id)}>
+              {plant.names.get(id) ?? id}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {plan.choose && plan.lines.length === 0 ? null : plot.error ? (
         <div className="ts-empty" role="alert">
           Trend data could not be loaded.
         </div>

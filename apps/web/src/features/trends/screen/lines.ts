@@ -75,6 +75,11 @@ export interface Plan {
   fellBack?: boolean;
   /** Only the bars of an old link's meters are shown. */
   narrowed: boolean;
+  /**
+   * Voltage or power factor of a site with several incoming supplies (owner 2026-12-24): there is no one figure,
+   * so the person picks a supply. `from` is the compared line's index, null for the first.
+   */
+  choose?: { from: number | null; ids: string[] };
 }
 
 const RAW_WHAT: Record<string, string> = {
@@ -132,6 +137,7 @@ interface Ctx {
   notes: Set<string>;
   /** An old link's meters left only some of the bars. */
   narrowed: boolean;
+  choose?: Plan['choose'];
 }
 
 const reports = (c: Ctx, ids: readonly string[], tag: string): boolean =>
@@ -183,6 +189,11 @@ function linesOf(c: Ctx, line: Line, from: number | null, phases: boolean): Draf
   }
   const { ids } = read;
   const q = quantityOf(line.q);
+  const perSupply = q?.id === 'voltage' || q?.id === 'pf' || /^(v|pf)_/.test(line.q);
+  if (perSupply && ids.length > 1 && isSiteSrc(c.plant, line.src)) {
+    c.choose ??= { from, ids };
+    return [];
+  }
   const w3 = isThreeWire(c, ids);
   let tags: string[] = [];
   if (phases && q && PHASE_TAGS[q.id]) {
@@ -288,7 +299,7 @@ export function planLines(
   wiring: ReadonlyMap<string, Wiring>,
 ): Plan {
   const plan = planView(view, plant, tags, wiring);
-  if (plan.lines.length || !view.fallback) return plan;
+  if (plan.lines.length || plan.choose || !view.fallback) return plan;
   const site = planView({ ...view, src: SITE, more: [] }, plant, tags, wiring);
   return {
     ...site,
@@ -350,7 +361,7 @@ function planView(view: View, plant: Plant, tags: Tags, wiring: ReadonlyMap<stri
     c.notes.add(
       `A chart has room for ${MAX_UNITS} units (${units.map(groupWords).join(' and ')} are on it). Left out: ${[...thirdUnit].join(', ')}.`,
     );
-  return { lines, energy, notes: [...c.notes], units, narrowed: c.narrowed };
+  return { lines, energy, notes: [...c.notes], units, narrowed: c.narrowed, choose: c.choose };
 }
 
 /** Why "+ Compare" cannot add a line of this quantity, or null when it can. */

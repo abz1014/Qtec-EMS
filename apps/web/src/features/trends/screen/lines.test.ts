@@ -158,3 +158,35 @@ describe('lines', () => {
     expect(p.notes.join()).toContain('2 meters from the link are no longer available');
   });
 });
+
+describe('a site with several incoming supplies', () => {
+  // two parallel feeds: two transformers, each with its own incomer
+  const two = plantOf({
+    ...h,
+    nodes: [
+      ...h.nodes,
+      node('tx2', 'grid', 'transformer'),
+      node('main2', 'tx2', 'meter', 'main2', true),
+    ],
+  } as HierarchyResponse);
+  const planTwo = (patch: Partial<View>) =>
+    planLines({ ...routeView('new'), ...patch }, two, tags, wiring);
+
+  it('asks for a supply instead of one voltage or power factor', () => {
+    for (const q of ['voltage', 'pf']) {
+      const got = planTwo({ q });
+      expect(got.lines).toEqual([]);
+      expect(got.choose).toEqual({ from: null, ids: ['main', 'main2'] });
+    }
+  });
+
+  it('still adds up power, and asks for the compared line only', () => {
+    const got = planTwo({ more: [{ src: '=', q: 'pf' }] });
+    expect(got.lines.map((l) => l.tag)).toEqual(['p_total']);
+    expect(got.choose).toEqual({ from: 0, ids: ['main', 'main2'] });
+  });
+
+  it('a site with one supply is not asked', () => {
+    expect(plan({ q: 'pf' }).choose).toBeUndefined();
+  });
+});

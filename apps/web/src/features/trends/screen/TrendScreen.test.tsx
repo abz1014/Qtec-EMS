@@ -395,3 +395,31 @@ describe('saved trends', () => {
     expect(screen.getByText('Your role cannot save trends.')).toBeTruthy();
   });
 });
+
+describe('several incoming supplies', () => {
+  // two parallel feeds: each incomer sits under its own transformer
+  const before = hier.nodes;
+  beforeEach(() => {
+    hier.nodes = [
+      ...before.filter((n) => n.id !== 'main'),
+      node('tx1', 'site', 'transformer', 'Transformer 1'),
+      node('tx2', 'site', 'transformer', 'Transformer 2'),
+      node('main', 'tx1', 'meter', 'Main Incomer', 'main', true),
+      node('main2', 'tx2', 'meter', 'Second Incomer', 'main2', true),
+    ] as typeof before;
+  });
+  afterEach(() => {
+    hier.nodes = before;
+  });
+
+  it('power factor offers the supplies, and one click draws it', async () => {
+    open('/trends/new?q=pf');
+    const group = await screen.findByRole('group', { name: 'Choose an incoming supply' });
+    expect(state.batch).toHaveLength(0);
+    expect(screen.queryByText('No data in this period.')).toBeNull();
+    fireEvent.click(within(group).getByRole('button', { name: 'Second Incomer' }));
+    expect(where()).toBe('/trends/new?for=dev%3Amain2&q=pf');
+    await screen.findByTestId('chart');
+    expect(screen.queryByRole('group', { name: 'Choose an incoming supply' })).toBeNull();
+  });
+});
