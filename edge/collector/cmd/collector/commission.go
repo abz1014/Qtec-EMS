@@ -77,10 +77,12 @@ warning, and is not applicable below 10 % of the CT primary.
 Output files are checked before the meter is read.
 An output file may not be the site config (or the -template-file) in use, not even with -force.
 Sign-off names and roles are at most 200 characters each.
-Exit code: 0 PASS (every read succeeded); 1 FAIL (a meter read failed or the result is fail), or a report
-could not be written after the read; 2 command or usage error: the run could not start (bad config or
-template, bad flag or value, no or unknown device, a name without a role, an output file that exists or
-cannot be written, collector running or its state unreadable); 3 INCOMPLETE.
+Every reading is judged (-samples N): one bad reading fails that check. A phase with exactly 0 kW shows
+"not verified", whatever its current.
+Exit code: 0 PASS (every read succeeded); 1 FAIL (a meter read failed or the result is fail); 2 the check
+was not completed: the run could not start (command or usage error, bad config or template, bad flag or
+value, no or unknown device, a name without a role, an output file that exists or cannot be written,
+collector running or its state unreadable) or the report could not be saved after the read; 3 INCOMPLETE.
 `
 
 type probeFlags struct {
@@ -201,31 +203,31 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	tgt, err := resolveTarget(f, set)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return exitUsage
+		return exitNotCompleted
 	}
 	// Check the values of the flags before anything else touches a file or the line.
 	if name == "dump" && f.count > commission.MaxDumpRegisters {
 		_, _ = fmt.Fprintf(stderr, "collector dump: a dump reads at most %d registers (asked for %d); dump in several parts\n", commission.MaxDumpRegisters, f.count)
-		return exitUsage
+		return exitNotCompleted
 	}
 	if err := checkDistinctOutputs(f.out, f.csvPath, f.jsonPath); err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return exitUsage
+		return exitNotCompleted
 	}
 	if name == "commission" && f.samples < 1 {
 		_, _ = fmt.Fprintf(stderr, "collector commission: -samples must be at least 1\n")
-		return exitUsage
+		return exitNotCompleted
 	}
 	if name == "commission" {
 		if err := checkLimitFlags(f, set, &tgt); err != nil {
 			_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-			return exitUsage
+			return exitNotCompleted
 		}
 	}
 	// -force must never replace the file the run is configured by.
 	if err := checkNotInUse(tgt.inUse, f.out, f.csvPath, f.jsonPath); err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return exitUsage
+		return exitNotCompleted
 	}
 	// Two masters on one line collide: refuse while the collector service runs
 	// (owner answer 129). Nothing has been sent to the meter yet.
@@ -234,12 +236,12 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	if running, err := collectorServiceRunning(); err != nil {
 		if !f.stoppedConfirmed {
 			_, _ = fmt.Fprintf(stderr, "collector %s: could not check whether the %s service is running (%v). Nothing was read. Stop the service and check it by hand, then run again with --collector-stopped-confirmed.\n", name, serviceName, err)
-			return exitUsage
+			return exitNotCompleted
 		}
 		_, _ = fmt.Fprintf(stderr, "collector %s: warning: could not check whether the %s service is running (%v); continuing because --collector-stopped-confirmed was given\n", name, serviceName, err)
 	} else if running {
 		_, _ = fmt.Fprintf(stderr, "collector %s: the %s service is running. Stop it first (collector stop, in an administrator terminal), run this command, then start it again (collector start). Nothing was read.\n", name, serviceName)
-		return exitUsage
+		return exitNotCompleted
 	}
 	// Check the output files before the meter is read, so a typo in a path
 	// does not waste a run on site; an existing file is refused without -force
@@ -247,13 +249,13 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	for _, p := range []string{f.out, f.csvPath, f.jsonPath} {
 		if err := checkWritable(p, f.force); err != nil {
 			_, _ = fmt.Fprintf(stderr, "collector %s: cannot write output file: %v\n", name, err)
-			return exitUsage
+			return exitNotCompleted
 		}
 	}
 	reader, err := driver.New(tgt.opts)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
-		return exitUsage
+		return exitNotCompleted
 	}
 	defer func() { _ = reader.Close() }()
 	q := &commission.Requester{
@@ -440,7 +442,7 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 	}
 	res.Device = t.facts.DeviceID
 	if err := res.WriteTable(stdout); err != nil {
-		return fail(stderr, "dump", err)
+		return unsaved(stderr, "dump", err)
 	}
 	code := 0
 	for _, r := range res.Rows {
@@ -451,13 +453,13 @@ func runDump(ctx context.Context, q *commission.Requester, t target, f probeFlag
 	}
 	if f.csvPath != "" {
 		if err := writeFile(f.csvPath, res.WriteCSV); err != nil {
-			return fail(stderr, "dump", err)
+			return unsaved(stderr, "dump", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "\nCSV written to %s\n", f.csvPath)
 	}
 	if f.jsonPath != "" {
 		if err := writeFile(f.jsonPath, res.WriteJSON); err != nil {
-			return fail(stderr, "dump", err)
+			return unsaved(stderr, "dump", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "JSON written to %s\n", f.jsonPath)
 	}
@@ -479,22 +481,22 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 	if f.out != "" {
 		err = writeFile(f.out, rep.WriteMarkdown)
 		if err != nil {
-			return fail(stderr, "commission", err)
+			return unsaved(stderr, "commission", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "Commissioning report written to %s (%d point(s), %d request(s), %d retries)\n",
 			f.out, len(rep.Points), rep.Stats.Attempts, rep.Stats.RetriesUsed)
 	} else if err := rep.WriteMarkdown(stdout); err != nil {
-		return fail(stderr, "commission", err)
+		return unsaved(stderr, "commission", err)
 	}
 	if f.csvPath != "" {
 		if err := writeFile(f.csvPath, rep.WriteCSV); err != nil {
-			return fail(stderr, "commission", err)
+			return unsaved(stderr, "commission", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "CSV written to %s\n", f.csvPath)
 	}
 	if f.jsonPath != "" {
 		if err := writeFile(f.jsonPath, rep.WriteJSON); err != nil {
-			return fail(stderr, "commission", err)
+			return unsaved(stderr, "commission", err)
 		}
 		_, _ = fmt.Fprintf(stdout, "JSON written to %s\n", f.jsonPath)
 	}
@@ -509,19 +511,26 @@ func runCommission(ctx context.Context, q *commission.Requester, t target, f pro
 	return exitFail
 }
 
-// Exit codes (owner answer 9). exitUsage is every case where the run could not
-// start; exitFail is a failed result, which includes a failed meter read.
+// Exit codes (owner answer 9, and answer 53 of 24 December). exitFail is a
+// failed result, which includes a failed meter read; exitNotCompleted is every
+// case where the check was not completed: the run could not start, or its report
+// could not be saved.
 const (
-	exitPass       = 0
-	exitFail       = 1
-	exitUsage      = 2
-	exitIncomplete = 3
+	exitPass         = 0
+	exitFail         = 1
+	exitNotCompleted = 2
+	exitIncomplete   = 3
 )
 
 // refuse reports why the run could not start.
 func refuse(stderr io.Writer, cmd string, err error) int {
-	fail(stderr, cmd, err)
-	return exitUsage
+	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)
+	return exitNotCompleted
+}
+
+// unsaved reports output that could not be written after the meter was read.
+func unsaved(stderr io.Writer, cmd string, err error) int {
+	return refuse(stderr, cmd, fmt.Errorf("the report could not be saved, so the check was not completed: %w", err))
 }
 
 // checkNotInUse refuses an output path that is one of the files the run reads
@@ -549,11 +558,6 @@ func sameFile(a, b string) bool {
 	sa, errA := os.Stat(a)
 	sb, errB := os.Stat(b)
 	return errA == nil && errB == nil && os.SameFile(sa, sb)
-}
-
-func fail(stderr io.Writer, cmd string, err error) int {
-	_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", cmd, err)
-	return 1
 }
 
 // checkDistinctOutputs refuses one path for two outputs: the second write would

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/commission"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/rtubridge"
 	"github.com/abz1014/Qtec-EMS/edge/collector/test/simserver"
 )
@@ -726,7 +731,8 @@ func TestBadTemplateIsAUsageErrorAndASilentMeterIsAFail(t *testing.T) {
 // --help says what the exit codes are.
 func TestHelpExitCodes(t *testing.T) {
 	_, out, _ := newBench(t).run("commission", "--help")
-	assert.Contains(t, out, "2 command or usage error")
+	assert.Contains(t, out, "2 the check\nwas not completed")
+	assert.Contains(t, out, "report could not be saved")
 	assert.Contains(t, out, "1 FAIL (a meter read failed or the result is fail)")
 }
 
@@ -769,4 +775,78 @@ func TestPM5500RunWritesTheReportFields(t *testing.T) {
 	assert.Equal(t, []string{"serial number", "CT ratio", "VT/PT ratio", "wiring mode", "per-phase power factor"}, doc.Missing)
 	assert.Equal(t, "Site engineer", doc.Signoff.EngineerRole)
 	assert.Equal(t, "Plant manager", doc.Signoff.ClientRepRole)
+}
+
+// hookWriter runs a function at the first write, then fails if asked to.
+type hookWriter struct {
+	hook func()
+	err  error
+}
+
+func (w *hookWriter) Write(p []byte) (int, error) {
+	if w.hook != nil {
+		w.hook()
+		w.hook = nil
+	}
+	return len(p), w.err
+}
+
+// Answer 53: a report that cannot be saved after a good read means the check was
+// not completed (2), not that the meter failed (1).
+func TestUnsavedReportIsNotCompleted(t *testing.T) {
+	b := newBench(t)
+	var errb bytes.Buffer
+	code := run([]string{"commission", "-config", b.cfg, "-device", "mtr-tcp"}, &hookWriter{err: fmt.Errorf("pipe closed")}, &errb)
+	assert.Equal(t, 2, code, "printing the report failed")
+	assert.Contains(t, errb.String(), "the check was not completed")
+
+	// The folder of a later output disappears after the meter was read.
+	for _, args := range [][]string{
+		{"commission", "-out", filepath.Join(b.dir, "a.md"), "-json"},
+		{"commission", "-out", filepath.Join(b.dir, "b.md"), "-csv"},
+		{"dump", "-start", "3000", "-count", "2", "-json"},
+		{"dump", "-start", "3000", "-count", "2", "-csv"},
+	} {
+		gone := filepath.Join(b.dir, "gone")
+		require.NoError(t, os.MkdirAll(gone, 0o700))
+		args = append(args, filepath.Join(gone, "x.out"), "-config", b.cfg, "-device", "mtr-tcp")
+		errb.Reset()
+		code = run(args, &hookWriter{hook: func() { require.NoError(t, os.RemoveAll(gone)) }}, &errb)
+		assert.Equal(t, 2, code, args)
+		assert.Contains(t, errb.String(), "the check was not completed", args)
+	}
+
+	// The Markdown file itself.
+	r, err := driver.New(driver.Options{Type: config.TypeModbusTCP, Host: "127.0.0.1", Port: simPort(t, b), Timeout: time.Second})
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+	tpl, err := config.LoadTemplate(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	errb.Reset()
+	code = runCommission(context.Background(), &commission.Requester{Reader: r, Unit: 10}, target{tpl: tpl},
+		probeFlags{samples: 1, out: filepath.Join(b.dir, "no-such-dir", "r.md")}, io.Discard, &errb)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, errb.String(), "the check was not completed")
+}
+
+func simPort(t *testing.T, b *bench) int {
+	t.Helper()
+	_, p, err := net.SplitHostPort(b.sim.Addr())
+	require.NoError(t, err)
+	n, err := strconv.Atoi(p)
+	require.NoError(t, err)
+	return n
+}
+
+// Answer 56: a report with no sign-off names is made, to be signed by hand.
+func TestReportWithoutSignoffNamesIsAllowed(t *testing.T) {
+	code, out, errs := newBenchRun(t, "commission")
+	assert.Equal(t, 3, code, errs)
+	assert.Contains(t, out, "| Engineer |  |  |  |")
+}
+
+func newBenchRun(t *testing.T, cmd string) (int, string, string) {
+	t.Helper()
+	b := newBench(t)
+	return b.run(cmd, "-config", b.cfg, "-device", "mtr-tcp")
 }

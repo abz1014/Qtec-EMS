@@ -454,7 +454,8 @@ func TestLowLoadPhaseIsNotVerified(t *testing.T) {
 	zero := func(p *[]PointResult) {
 		(*p)[7], (*p)[8], (*p)[9] = pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0)
 	}
-	assert.Equal(t, StatusPass, check(Judge(loaded(100, 100, 100, zero)), "Per-phase kW sign").Result)
+	assert.Equal(t, StatusNotVerified, check(Judge(loaded(100, 100, 100, zero)), "Per-phase kW sign").Result,
+		"exactly 0 kW proves nothing about direction (answer 51), whatever the current")
 
 	// Unknown CT primary: no threshold is guessed, only exactly zero kW.
 	r := loaded(0.1, 0.1, 0.1)
@@ -639,7 +640,7 @@ func TestOneIdlePhaseIsNotNoLoad(t *testing.T) {
 		r := full(fullFacts, all(set(i, key, "kW", 0)))
 		r.Identity = idents(500, CTPrimaryKey)
 		v := Judge(r)
-		assert.Equal(t, StatusPass, check(v, "Per-phase kW sign").Result, key)
+		assert.Equal(t, StatusNotVerified, v.Points[key].Status, key)
 		assert.Equal(t, StatusPass, check(v, "Per-phase power factor").Result, key)
 	}
 }
@@ -654,4 +655,105 @@ func TestResultWords(t *testing.T) {
 	for s, want := range map[Status]string{StatusInfo: "INFO", StatusWarn: "WARNING", StatusImpossible: "IMPOSSIBLE VALUE", StatusNotChecked: "NOT CHECKED"} {
 		assert.Equal(t, want, resultText(s))
 	}
+}
+
+// readings gives point i of all() a second reading, before or after the good one.
+func twoReadings(i int, v float64, first bool) func(*[]PointResult) {
+	return func(p *[]PointResult) {
+		bad := pt((*p)[i].Tag.Key, (*p)[i].Tag.Unit, v).Samples[0]
+		if first {
+			(*p)[i].Samples = []Sample{bad, (*p)[i].Samples[0]}
+		} else {
+			(*p)[i].Samples = append((*p)[i].Samples, bad)
+		}
+	}
+}
+
+// Answer 50: every reading is judged; one bad reading fails that check.
+func TestEveryReadingIsJudged(t *testing.T) {
+	for _, first := range []bool{true, false} {
+		for name, mod := range map[string]func(*[]PointResult){
+			"Frequency":                   twoReadings(6, 60, first),
+			"Voltage L-N against nominal": twoReadings(0, 300, first),
+			"Per-phase kW sign":           twoReadings(iPA, -1, first),
+			"Per-phase power factor":      twoReadings(10, 0.5, first),
+			"No impossible values":        twoReadings(6, -1, first),
+		} {
+			v := Judge(full(fullFacts, all(mod)))
+			c := check(v, name)
+			assert.Equal(t, StatusFail, c.Result, name)
+			want := "reading 2 of 2"
+			if first {
+				want = "reading 1 of 2"
+			}
+			assert.Contains(t, c.Detail, want, name)
+			assert.Equal(t, StatusFail, v.Overall, name)
+		}
+		v := Judge(full(fullFacts, all(twoReadings(6, 60, first))))
+		assert.Equal(t, StatusFail, v.Points["freq"].Status)
+		assert.Equal(t, 1, v.Failed)
+		// One reading at low load leaves CT polarity not verified.
+		v = Judge(full(fullFacts, all(twoReadings(iIA, 1, first))))
+		assert.Equal(t, StatusNotVerified, check(v, "Per-phase kW sign").Result)
+		assert.Equal(t, StatusIncomplete, v.Overall)
+	}
+	// A reading without a value is not covered by the other one.
+	v := Judge(full(fullFacts, all(func(p *[]PointResult) {
+		(*p)[6].Samples = append((*p)[6].Samples, Sample{Outcome: Outcome{Class: ClassOK}, Decoded: &Decoded{Quality: "bad_value"}})
+	})))
+	assert.Equal(t, StatusNotChecked, check(v, "Frequency").Result)
+	// Good readings stay a pass, and say nothing about reading numbers.
+	v = Judge(full(fullFacts, all(twoReadings(6, 50, false))))
+	assert.Equal(t, StatusPass, v.Overall)
+	assert.Empty(t, check(v, "Frequency").Detail)
+}
+
+// Answer 51: exactly 0 kW proves nothing about direction, even with 100 A.
+func TestExactlyZeroKWIsNotVerifiedWhateverTheCurrent(t *testing.T) {
+	zero := func(p *[]PointResult) {
+		(*p)[iPA], (*p)[iPB], (*p)[iPC] = pt("p_a", "kW", 0), pt("p_b", "kW", 0), pt("p_c", "kW", 0)
+	}
+	v := Judge(loaded(100, 100, 100, zero))
+	c := check(v, "Per-phase kW sign")
+	assert.Equal(t, StatusNotVerified, c.Result)
+	assert.Contains(t, c.Detail, "zero kW")
+	assert.Equal(t, StatusNotVerified, v.Points["p_b"].Status)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+	// The 5% rule stays: a small but non-zero kW on a light phase proves nothing either.
+	assert.Equal(t, StatusNotVerified, check(Judge(loaded(1, 100, 100)), "Per-phase kW sign").Result)
+}
+
+// Answer 52: a zero serial number is not checked; zero is a real wiring setting.
+func TestZeroSerialNumberAndZeroWiringMode(t *testing.T) {
+	with := func(key string) *Verdict {
+		r := full(fullFacts, all())
+		for i := range r.Identity {
+			if r.Identity[i].Tag.Key == key {
+				r.Identity[i] = pt(key, "", 0)
+			}
+		}
+		return Judge(r)
+	}
+	v := with("serial_number")
+	assert.Equal(t, StatusNotChecked, check(v, "Serial number").Result)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+	v = with("wiring_mode")
+	assert.Equal(t, StatusPass, check(v, "Wiring mode").Result)
+	assert.Equal(t, StatusPass, v.Overall)
+}
+
+// Answers 54 and 55: a failed read of a distortion value fails the report, and
+// a FAIL report with registers missing keeps its INCOMPLETE top line.
+func TestFailedTHDReadFailsAndKeepsTheTopLine(t *testing.T) {
+	r := full(fullFacts, all(func(p *[]PointResult) {
+		*p = append(*p, PointResult{Tag: config.Tag{Key: "thd_i_a", Unit: "%"}, Samples: []Sample{{Outcome: Outcome{Class: ClassTimeout}}}})
+	}))
+	v := Judge(r)
+	assert.Equal(t, StatusFail, v.Overall)
+	r.Identity = idents(500, "wiring_mode")
+	r.Template = loadTemplate(t)
+	var md bytes.Buffer
+	require.NoError(t, r.WriteMarkdown(&md))
+	assert.Contains(t, md.String(), "**INCOMPLETE: register numbers not configured for: wiring mode**")
+	assert.Contains(t, md.String(), "- Result: **FAIL**")
 }

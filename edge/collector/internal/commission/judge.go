@@ -158,7 +158,72 @@ func impossible(p PointResult, v float64) string {
 
 // Judge applies the owner's limits to a finished report. It never changes the
 // report and never invents a limit: with a missing input the check is NotChecked.
+// Every reading is judged, not only the last one: the worst result of a check or
+// point over all readings is its result (owner answer 50 of 24 December).
 func Judge(r *Report) *Verdict {
+	n := 1
+	for _, p := range r.Points {
+		n = max(n, len(p.Samples))
+	}
+	all := make([]*Verdict, n)
+	for i := range all {
+		all[i] = judgeReading(sampleOf(r, i))
+	}
+	v := all[0]
+	// Every reading gives the same checks in the same order.
+	for j := range v.Checks {
+		worst, differ := 0, false
+		for i := range all {
+			differ = differ || all[i].Checks[j].Result != all[0].Checks[j].Result
+			if severity[all[i].Checks[j].Result] > severity[all[worst].Checks[j].Result] {
+				worst = i
+			}
+		}
+		c := all[worst].Checks[j]
+		if differ {
+			c.Detail = join2(fmt.Sprintf("reading %d of %d", worst+1, n), c.Detail)
+		}
+		v.Checks[j] = c
+	}
+	for k := range v.Points {
+		first, worst, differ := v.Points[k], 0, false
+		for i := 1; i < n; i++ {
+			differ = differ || all[i].Points[k].Status != first.Status
+			if severity[all[i].Points[k].Status] > severity[all[worst].Points[k].Status] {
+				worst = i
+			}
+		}
+		pv := all[worst].Points[k]
+		if differ {
+			pv.Detail = join2(fmt.Sprintf("reading %d of %d", worst+1, n), pv.Detail)
+		}
+		v.Points[k] = pv
+	}
+	conclude(r, v)
+	return v
+}
+
+// severity orders results from harmless to worst, to keep the worst reading.
+var severity = map[Status]int{StatusNotApplicable: 0, StatusInfo: 1, StatusPass: 2, StatusNotVerified: 3,
+	StatusNotChecked: 4, StatusWarn: 5, StatusFail: 6, StatusImpossible: 7}
+
+// sampleOf is r with only reading i of each point (a point with fewer readings,
+// after an early stop, keeps its last one).
+func sampleOf(r *Report, i int) *Report {
+	one := *r
+	one.Points = make([]PointResult, len(r.Points))
+	for j, p := range r.Points {
+		if len(p.Samples) > 0 {
+			k := min(i, len(p.Samples)-1)
+			p.Samples = p.Samples[k : k+1]
+		}
+		one.Points[j] = p
+	}
+	return &one
+}
+
+// judgeReading judges a report that holds one reading of each point.
+func judgeReading(r *Report) *Verdict {
 	lim := Limits{NominalLN: r.Facts.NominalLN, NominalLL: r.Facts.NominalLL, Feeder: r.Facts.Feeder}
 	v := &Verdict{Points: map[string]PointVerdict{}}
 	byKey := map[string]PointResult{}
@@ -276,6 +341,7 @@ func Judge(r *Report) *Verdict {
 		}
 		return "", false
 	}
+	const zeroKWWhy = "not verified (zero kW): exactly 0 kW proves nothing about direction"
 	addWhy := func(all, w string) string {
 		if strings.Contains(all, w) {
 			return all
@@ -402,7 +468,11 @@ func Judge(r *Report) *Verdict {
 				if !ok {
 					continue
 				}
-				if w, unknown := unproven(strings.TrimPrefix(k, "p_")); w != "" && !(unknown && val < 0) {
+				w, unknown := unproven(strings.TrimPrefix(k, "p_"))
+				if w == "" && val == 0 {
+					w = zeroKWWhy
+				}
+				if w != "" && !(unknown && val < 0) {
 					set(k, StatusNotVerified, limit, w)
 					low, why = append(low, k), addWhy(why, w)
 					continue
@@ -476,6 +546,11 @@ func Judge(r *Report) *Verdict {
 	thdCurrent(r, v, byKey, readings, set, add)
 	thdVoltageLevel(r, add)
 
+	return v
+}
+
+// conclude counts the failed points and sets the overall result.
+func conclude(r *Report, v *Verdict) {
 	// Totals.
 	for _, p := range r.Points {
 		if s := v.Points[p.Tag.Key].Status; s == StatusFail || s == StatusImpossible {
@@ -498,7 +573,6 @@ func Judge(r *Report) *Verdict {
 	if v.Overall == StatusPass && v.NotChecked() > 0 {
 		v.Overall = StatusIncomplete
 	}
-	return v
 }
 
 // NotChecked counts the required checks that could not be run or verified; they
@@ -613,6 +687,14 @@ func identityChecks(r *Report, add func(Check)) {
 				continue
 			}
 			// A CT or VT value of 0 or less is not a ratio.
+			// A serial number of zero is not a serial number (answer 52 of 24
+			// December). Zero is a real wiring setting in the maker's list, so
+			// the wiring mode is not tested for it.
+			if k == "serial_number" {
+				if val, ok := valueOf(it); ok && val == 0 {
+					unread = append(unread, k)
+				}
+			}
 			if ratioKeys[k] {
 				if val, ok := valueOf(it); !ok || val <= 0 {
 					unread = append(unread, k)
