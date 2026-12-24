@@ -838,7 +838,7 @@ export function HierarchyEditor({
                   {sel.kind === 'supply' && (
                     <span className="q-hed-sub">
                       Only incomers on a utility supply count for billing demand. Generator and
-                      solar supplies never do.
+                      solar supplies never do. Not used by the screens, reports, cost or alarms yet; they switch in the next update.
                     </span>
                   )}
                   {takesIcon(sel.kind) && (

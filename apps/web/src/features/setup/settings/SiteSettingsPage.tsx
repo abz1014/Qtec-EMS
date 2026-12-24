@@ -116,7 +116,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       </Field>
       <Field
         label="Demand interval"
-        hint="Set it to match the utility meter's programming or the bill. The default is 30 minutes."
+        hint="Set it to match the utility meter's programming or the bill. The default is 30 minutes. Not used by the screens, reports, cost or alarms yet; they switch in the next update."
       >
         <select
           className="q-input"
@@ -133,7 +133,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       </Field>
       <Field
         label="Demand method"
-        hint="Fixed blocks start on the clock (00:00, 00:30, ...); sliding looks at the last interval every minute."
+        hint="Fixed blocks start on the clock (00:00, 00:30, ...); sliding looks at the last interval every minute. Not used by the screens, reports, cost or alarms yet; they switch in the next update."
       >
         <select
           className="q-input"

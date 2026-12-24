@@ -4,6 +4,10 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 
 | Date | Decision | Reason | Who decided |
 |---|---|---|---|
+| 2026-12-24 | (Provisional) After an incoming meter is retired, demand stops counting it at its retirement date; the energy before stays (question 59) | owner accepted the suggestion | owner |
+| 2026-12-24 | (Provisional) A site Total meter that also measures a generator is counted as utility; generator meters are placed under a generator supply in Setup (question 24) | owner accepted the suggestion | owner |
+| 2026-12-24 | (Provisional) With the sliding method, "intervals not measured" counts every affected window (question 25) | owner accepted the suggestion | owner |
+| 2026-12-24 | (Provisional) A stop longer than 31 days before the shown period may appear as "not measured" instead of zero (question 26); the demand read now finds such a stretch and shows zero | owner accepted the suggestion | owner |
 | 2026-12-01 | Phase 2a plan approved (tasks T0 to T22) and the build started | Agreed scope before building | owner |
 | 2026-12-02 | EMS is meter-agnostic: any Modbus meter through a register template; the owner states which meter serves which system; the PM5500 is the first validated template, not the target | Correction to the first requirements document | owner |
 | 2026-12-02 | Phase A defaults accepted: local accounts (AD/LDAP later), four roles, TLS certificate files plus a self-signed script, configurable-lite dashboards, 12 h idle / 7 d absolute session, 5-try / 15 min lockout | Standard defaults for a first release | owner |

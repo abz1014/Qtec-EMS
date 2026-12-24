@@ -5,8 +5,10 @@ import {
   DEMAND_CHECK_UNREADABLE_REASON,
   DEMAND_COUNTER_KEY,
   demandLabel,
+  DemandMinute,
   demandText,
   DemandResult,
+  retirementCutAt,
   retiredIdsForWindow,
   utilityIncomerDeviceIds,
 } from '@qtech-ems/contracts';
@@ -62,45 +64,89 @@ export class DemandService {
     const label = demandLabel(setup, 'Max demand');
 
     const nodes = (await this.hierarchy.getCurrent(siteId)).nodes;
-    const devices = await this.history.listDevices();
-    const retired = retiredIdsForWindow(
-      devices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
-      q.from,
-      q.to,
-    );
-    const src = utilityIncomerDeviceIds(nodes, retired);
-    for (const e of src.excluded)
-      warnings.push(
-        `Incomer "${e.deviceId}" is on a ${e.supplyType} supply: not counted for billing demand`,
-      );
-    if (src.utility.length === 0) warnings.push('No utility incomer meter found in the hierarchy');
+    const devices = (await this.history.listDevices()).map((d) => ({
+      id: d.id,
+      enabled: d.enabled,
+      retiredAt: d.retired_at,
+    }));
+    // The meters that are expected change at a retirement date: each part of the range between two dates has its own
+    // (a retired meter counts only before its date, OD-05).
+    const cuts = devices.flatMap((d) => {
+      const at = retirementCutAt(d, q.to)?.getTime();
+      return at !== undefined && at > q.from.getTime() ? [at] : [];
+    });
+    const edges = [q.from.getTime(), ...[...new Set(cuts)].sort((a, b) => a - b), q.to.getTime()];
+    const retiring = new Set(devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id));
+    const parts = edges.slice(1).map((end, i) => {
+      const start = edges[i]!;
+      const retired = retiredIdsForWindow(devices, start, end);
+      return { start, end, src: utilityIncomerDeviceIds(nodes, retired, retiring) };
+    });
 
     const tags = await this.history.findTags(
-      src.utility.map((d) => [d, DEMAND_COUNTER_KEY] as const),
+      [...new Set(parts.flatMap((p) => p.src.utility))].map(
+        (d) => [d, DEMAND_COUNTER_KEY] as const,
+      ),
     );
-    const byDevice = new Map(tags.map((t) => [t.device_id, t]));
-    const tagIds: number[] = [];
-    const factors: number[] = [];
-    const noCounter: string[] = [];
-    for (const d of src.utility) {
-      const t = byDevice.get(d);
-      const f = t && t.is_counter ? counterKwhFactor(t.unit) : null;
-      if (!t || f === null) {
-        noCounter.push(d);
-        warnings.push(
-          `Incomer "${d}" has no usable "${DEMAND_COUNTER_KEY}" kWh counter: its intervals are not measured`,
-        );
-        continue;
-      }
-      tagIds.push(t.id);
-      factors.push(f);
+    const counters = new Map<string, { id: number; factor: number }>();
+    for (const t of tags) {
+      const factor = t.is_counter ? counterKwhFactor(t.unit) : null;
+      if (factor !== null) counters.set(t.device_id, { id: t.id, factor });
     }
 
-    const rows =
-      tagIds.length > 0 ? await this.history.demandMinutes(tagIds, factors, q.from, q.to) : [];
+    const sources = new Set<string>();
+    const noCounter = new Set<string>();
+    const excluded = new Map<string, string>();
+    const mixed = new Map<string, string>();
+    const unmetered = new Map<string, string>();
+    const minutes: DemandMinute[] = [];
+    for (const { start, end, src } of parts) {
+      for (const d of src.utility) {
+        sources.add(d);
+        if (!counters.has(d)) noCounter.add(d);
+      }
+      for (const e of src.excluded) excluded.set(e.deviceId, e.supplyType);
+      for (const m of src.mixed) mixed.set(m.deviceId, m.supplyType);
+      for (const u of src.unmetered) unmetered.set(u.nodeId, u.name);
+      // no partial sum: a branch without a Total, or a meter without a counter, leaves the part not measured
+      const usable =
+        src.utility.length > 0 &&
+        src.unmetered.length === 0 &&
+        src.utility.every((d) => counters.has(d));
+      if (!usable) continue;
+      const rows = await this.history.demandMinutes(
+        src.utility.map((d) => counters.get(d)!.id),
+        src.utility.map((d) => counters.get(d)!.factor),
+        new Date(start),
+        new Date(end),
+      );
+      for (const r of rows)
+        if (r.n_ok === src.utility.length)
+          minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: 1 });
+    }
+
+    for (const [d, type] of excluded)
+      warnings.push(`Incomer "${d}" is on a ${type} supply: not counted for billing demand`);
+    for (const [d, type] of mixed)
+      warnings.push(
+        `Total meter "${d}" sits above a ${type} supply: the figure may include ${type} energy`,
+      );
+    for (const name of unmetered.values())
+      warnings.push(
+        `"${name}" has meters but no Total meter: no demand figure is given (feeders never equal the bill)`,
+      );
+    if (sources.size === 0) warnings.push('No utility incomer meter found in the hierarchy');
+    for (const d of noCounter)
+      warnings.push(
+        `Incomer "${d}" has no usable "${DEMAND_COUNTER_KEY}" kWh counter: its intervals are not measured`,
+      );
+    for (const d of sources)
+      if ((counters.get(d)?.factor ?? 0) >= 1000)
+        warnings.push(`Incomer "${d}" counts in MWh: the steps are too coarse for a demand figure`);
+
     const calc = calcDemand(
-      rows.map((r) => ({ ms: r.ts.getTime(), kwh: r.kwh, nOk: r.n_ok })),
-      src.utility.length,
+      minutes,
+      1,
       setup,
       q.from.getTime(),
       q.to.getTime(),
@@ -113,7 +159,12 @@ export class DemandService {
       to: q.to.toISOString(),
       setup,
       label,
-      sources: { deviceIds: src.utility, excluded: src.excluded, noCounter },
+      sources: {
+        deviceIds: [...sources].sort(),
+        excluded: [...excluded].map(([deviceId, supplyType]) => ({ deviceId, supplyType })),
+        unmetered: [...unmetered].map(([nodeId, name]) => ({ nodeId, name })),
+        noCounter: [...noCounter],
+      },
       intervals: { total: calc.total, measured: calc.total - calc.skipped, skipped: calc.skipped },
       peak: calc.peak
         ? { kw: calc.peak.kw!, start: iso(calc.peak.startMs), end: iso(calc.peak.endMs) }

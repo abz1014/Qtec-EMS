@@ -20,9 +20,10 @@ describe("demandLabel and demandText", () => {
     expect(demandLabel({ intervalMin: 15, method: "sliding" }, "Max demand")).toBe("Max demand (15-min sliding)");
   });
   it("says how many intervals were not measured", () => {
-    expect(demandText("Max demand", 512.2, 3)).toBe("Max demand 512 kW (3 intervals not measured)");
-    expect(demandText("Max demand", 512, 1)).toBe("Max demand 512 kW (1 interval not measured)");
-    expect(demandText("Max demand", 512, 0)).toBe("Max demand 512 kW");
+    expect(demandText("Max demand", 512.2, 3)).toBe("Max demand 512.2 kW (3 intervals not measured)");
+    expect(demandText("Max demand", 512, 1)).toBe("Max demand 512.0 kW (1 interval not measured)");
+    expect(demandText("Max demand", 512, 0)).toBe("Max demand 512.0 kW");
+    expect(demandText("Max demand", 0.4, 0)).toBe("Max demand 0.4 kW");
     expect(demandText("Max demand", null, 2)).toBe("Max demand no measured interval (2 intervals not measured)");
   });
 });
@@ -82,7 +83,7 @@ describe("calcDemand", () => {
 
 describe("utilityIncomerDeviceIds", () => {
   const n = (id: string, parentId: string | null, kind: HierarchyKind, deviceId: string | null = null, isTotal = false, supplyType?: SupplyType) => ({
-    id, parentId, kind, deviceId, isTotal, ...(supplyType ? { supplyType } : {}),
+    id, parentId, kind, name: `Name ${id}`, deviceId, isTotal, ...(supplyType ? { supplyType } : {}),
   });
   const tree = (genType?: SupplyType) => [
     n("site", null, "site"),
@@ -106,5 +107,38 @@ describe("utilityIncomerDeviceIds", () => {
     const nodes = [n("site", null, "site"), n("t", "site", "meter", "D-T", true)];
     expect(utilityIncomerDeviceIds(nodes).utility).toEqual(["D-T"]);
     expect(utilityIncomerDeviceIds(nodes, new Set(["D-T"])).utility).toEqual([]);
+  });
+  it("never makes a branch up from its feeders: it is listed as without a Total", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("u", "site", "supply"),
+      n("iu", "u", "meter", "D-U", true),
+      n("a", "site", "area"),
+      n("m1", "a", "meter", "D-1"),
+      n("m2", "a", "meter", "D-2"),
+    ];
+    expect(utilityIncomerDeviceIds(nodes)).toMatchObject({
+      utility: ["D-U"],
+      unmetered: [{ nodeId: "a", name: "Name a" }],
+    });
+    // nothing live left below: not a missing branch
+    expect(utilityIncomerDeviceIds(nodes, new Set(["D-1", "D-2"])).unmetered).toEqual([]);
+  });
+  it("of two Totals in one place the one with a retirement date is in service until that date", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("new", "site", "meter", "D-NEW", true),
+      n("old", "site", "meter", "D-OLD", true),
+    ];
+    expect(utilityIncomerDeviceIds(nodes, new Set(), new Set(["D-OLD"])).utility).toEqual(["D-OLD"]);
+    expect(utilityIncomerDeviceIds(nodes, new Set(["D-OLD"])).utility).toEqual(["D-NEW"]);
+  });
+  it("says when a counted Total sits above a generator supply", () => {
+    const nodes = [
+      n("site", null, "site"),
+      n("t", "site", "meter", "D-T", true),
+      n("g", "site", "supply", null, false, "generator"),
+    ];
+    expect(utilityIncomerDeviceIds(nodes).mixed).toEqual([{ deviceId: "D-T", supplyType: "generator" }]);
   });
 });

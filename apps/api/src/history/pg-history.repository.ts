@@ -243,20 +243,36 @@ export class PgHistoryRepository extends HistoryRepository {
     to: Date,
   ): Promise<DemandMinuteRecord[]> {
     if (tagIds.length === 0) return [];
-    // status 0 only: an estimated (gap), reset or rollover minute is never used for demand. A measured-zero stretch is
-    // one status 0 row of span_minutes; it is spread over its minutes (delta is 0 there). The look-back of 31 days
-    // only bounds the chunks read for such a stretch that began before the window.
+    // A retired meter is read only up to its retirement date (OD-05), like `energy`.
+    const cuts = await this.retirementCuts(tagIds, to);
+    const upto = tagIds.map((id) => cuts.get(id) ?? to.toISOString());
+    // Status 0 only: an estimated (gap), reset or rollover minute is never used for demand. Rows are read from the
+    // window itself. A measured-zero stretch is one status 0 row of span_minutes, spread over its minutes; one that
+    // began before the window is found through energy_zero_stretch (0021), however long it is.
     const rows = await this.db.query<{ ts: Date; kwh: number; n_ok: number }>(
-      `SELECT g.minute AS ts, sum(e.delta::float8 * f.factor / e.span_minutes)::float8 AS kwh, count(*)::int AS n_ok
-         FROM unnest($1::integer[], $2::float8[]) AS f(tag_id, factor)
-         JOIN energy_1m e ON e.tag_id = f.tag_id
-        CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
-        WHERE e.status = 0
-          AND e.bucket >= $3::timestamptz - INTERVAL '31 days' AND e.bucket < $4::timestamptz
-          AND g.minute >= $3::timestamptz AND g.minute < $4::timestamptz
-        GROUP BY g.minute
-        ORDER BY g.minute`,
-      [tagIds, kwhFactors, from.toISOString(), to.toISOString()],
+      `WITH f AS (
+         SELECT * FROM unnest($1::integer[], $2::float8[], $5::timestamptz[]) AS f(tag_id, factor, upto)
+       ), m AS (
+         SELECT g.minute, e.delta::float8 * f.factor / e.span_minutes AS kwh
+           FROM f
+           JOIN energy_1m e ON e.tag_id = f.tag_id
+          CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE e.status = 0 AND e.bucket >= $3::timestamptz AND e.bucket < $4::timestamptz
+            AND g.minute < f.upto
+         UNION ALL
+         SELECT g.minute, 0
+           FROM f
+           JOIN energy_zero_stretch z
+             ON z.tag_id = f.tag_id AND z.cur_time > $3::timestamptz AND z.bucket < $3::timestamptz
+          CROSS JOIN LATERAL generate_series(
+                  z.bucket, z.bucket + (z.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE g.minute >= $3::timestamptz AND g.minute < f.upto
+       )
+       SELECT minute AS ts, sum(kwh)::float8 AS kwh, count(*)::int AS n_ok
+         FROM m
+        GROUP BY minute
+        ORDER BY minute`,
+      [tagIds, kwhFactors, from.toISOString(), to.toISOString(), upto],
     );
     return rows.map((r) => ({ ts: r.ts, kwh: Number(r.kwh), n_ok: Number(r.n_ok) }));
   }

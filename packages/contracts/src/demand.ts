@@ -33,43 +33,96 @@ export function demandLabel(setup: DemandSetup, base: string): string {
   return `${base} (${setup.intervalMin}-min${setup.method === "sliding" ? " sliding" : ""})`;
 }
 
-/** "Max demand 512 kW (3 intervals not measured)" (A4); the note is left out when nothing was skipped. */
+/** "Max demand 512.0 kW (3 intervals not measured)" (A4, 1 decimal: answer 12); the note is left out when nothing was skipped. */
 export function demandText(
   label: string,
   kw: number | null,
   skipped: number,
 ): string {
-  const v = kw === null ? "no measured interval" : `${Math.round(kw).toLocaleString("en-US")} kW`;
+  const v = kw === null ? "no measured interval" : `${kw.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kW`;
   if (skipped <= 0) return `${label} ${v}`;
   return `${label} ${v} (${skipped} ${skipped === 1 ? "interval" : "intervals"} not measured)`;
 }
 
+export interface DemandSources {
+  /** The Total meters whose sum is the billing demand. */
+  utility: string[];
+  /** Total meters under a generator or solar supply: never counted (A3). */
+  excluded: { deviceId: string; supplyType: string }[];
+  /** Branches with meters but no Total meter of their own: feeders never equal the bill, so no figure is given. */
+  unmetered: { nodeId: string; name: string }[];
+  /** Counted Total meters that sit above a generator or solar supply, so they may include its energy. */
+  mixed: { deviceId: string; supplyType: string }[];
+}
+
+type SourceNode = Pick<
+  HierarchyNode,
+  "id" | "parentId" | "kind" | "name" | "deviceId" | "isTotal" | "supplyType"
+>;
+
 /**
- * The incomer devices that feed billing demand (A3): the incomers of the site (see `incomerDeviceIds`) without those
- * that sit under a supply marked generator or solar. A supply with no type is utility; an incomer that is not under
- * any supply (a Total meter straight under the site) counts as utility.
+ * The meters that feed billing demand (A3, owner answers 20 and 133): only Total meters. From the site down, a node
+ * with its own Total is that Total; otherwise each child is a branch of its own, and a branch that has live meters
+ * but no Total is listed in `unmetered` instead of being made up from its feeders. A supply marked generator or solar
+ * is left out; a supply with no type is utility, and so is a Total that is not under any supply.
+ * `retired` are the devices out of service; `retiring` those that carry a retirement date: of two Totals in one place
+ * the retiring one is the meter in service until its date.
  */
 export function utilityIncomerDeviceIds(
-  nodes: readonly Pick<
-    HierarchyNode,
-    "id" | "parentId" | "kind" | "deviceId" | "isTotal" | "supplyType"
-  >[],
+  nodes: readonly SourceNode[],
   retired: ReadonlySet<string> = new Set(),
-): { utility: string[]; excluded: { deviceId: string; supplyType: string }[] } {
+  retiring: ReadonlySet<string> = new Set(),
+): DemandSources {
+  const out: DemandSources = { utility: [], excluded: [], unmetered: [], mixed: [] };
   const root = nodes.find((n) => n.kind === "site");
-  if (!root) return { utility: [], excluded: [] };
-  const all = incomerDeviceIds(nodes, root.id, retired);
-  const excluded = new Map<string, string>();
-  for (const s of nodes) {
-    if (s.kind !== "supply") continue;
-    const t = s.supplyType ?? DEFAULT_SUPPLY_TYPE;
-    if (t === DEFAULT_SUPPLY_TYPE) continue;
-    for (const d of incomerDeviceIds(nodes, s.id, retired)) excluded.set(d, t);
+  if (!root) return out;
+  const children = new Map<string, SourceNode[]>();
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const list = children.get(n.parentId) ?? [];
+    list.push(n);
+    children.set(n.parentId, list);
   }
-  return {
-    utility: all.filter((d) => !excluded.has(d)),
-    excluded: all.filter((d) => excluded.has(d)).map((d) => ({ deviceId: d, supplyType: excluded.get(d)! })),
+  const notUtility = (n: SourceNode): string | null =>
+    n.kind === "supply" && (n.supplyType ?? DEFAULT_SUPPLY_TYPE) !== DEFAULT_SUPPLY_TYPE
+      ? (n.supplyType ?? null)
+      : null;
+  const otherSupplyBelow = (id: string): string | null => {
+    for (const k of children.get(id) ?? []) {
+      const t = notUtility(k) ?? otherSupplyBelow(k.id);
+      if (t) return t;
+    }
+    return null;
   };
+  const seen = new Set<string>();
+  const walk = (node: SourceNode): void => {
+    if (seen.has(node.id)) return;
+    seen.add(node.id);
+    const kids = children.get(node.id) ?? [];
+    const live = kids.filter(
+      (k) => k.kind === "meter" && k.deviceId && !retired.has(k.deviceId),
+    );
+    const totals = live.filter((k) => k.isTotal);
+    const total = totals.find((k) => retiring.has(k.deviceId!)) ?? totals[0];
+    if (total) {
+      out.utility.push(total.deviceId!);
+      const other = otherSupplyBelow(node.id);
+      if (other) out.mixed.push({ deviceId: total.deviceId!, supplyType: other });
+      return;
+    }
+    if (live.length > 0) out.unmetered.push({ nodeId: node.id, name: node.name });
+    for (const k of kids) {
+      if (k.kind === "meter") continue;
+      const other = notUtility(k);
+      if (other) {
+        for (const d of incomerDeviceIds(nodes, k.id, retired))
+          out.excluded.push({ deviceId: d, supplyType: other });
+      } else walk(k);
+    }
+  };
+  walk(root);
+  out.utility = [...new Set(out.utility)].sort();
+  return out;
 }
 
 /** One minute of the summed utility incomers: the energy and how many incomers had a measured (ok) reading for it. */
@@ -172,6 +225,8 @@ export interface DemandResult {
   sources: {
     deviceIds: string[];
     excluded: { deviceId: string; supplyType: string }[];
+    /** Branches with meters but no Total meter: the figure is withheld while there is one. */
+    unmetered: { nodeId: string; name: string }[];
     /** Utility incomers without a usable kWh counter (left out of the sum would understate it, so the figure is withheld). */
     noCounter: string[];
   };
