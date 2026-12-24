@@ -1,9 +1,14 @@
+import { LIMIT_DEFAULTS } from '@qtech-ems/contracts';
 import type { Condition, DemandMdiRule, EvalCtx } from './state';
 import { goodValue } from './derived';
 import { levelStatus } from './evaluate-threshold';
 
 export const MDI_DEADBAND_POINTS = 2;
-export const MDI_DEFAULTS = { tagKey: 'p_dmd_present', warnPct: 90, highPct: 100 } as const;
+export const MDI_DEFAULTS = {
+  tagKey: 'p_dmd_present',
+  warnPct: LIMIT_DEFAULTS.mdiAlarmPct,
+  highPct: 100,
+} as const;
 
 /**
  * Demand as a share of the contract MDI (`warn` and `high` levels). The host resolves a node scope to
@@ -14,7 +19,7 @@ export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
   const levels: { level: string; pct: number | null; priority: Condition['priority'] }[] = [];
   levels.push({
     level: 'warn',
-    pct: rule.warnPct ?? MDI_DEFAULTS.warnPct,
+    pct: rule.warnPct ?? ctx.info.mdiAlarmPct ?? MDI_DEFAULTS.warnPct,
     priority: rule.warnPriority ?? rule.priority,
   });
   if (rule.highPct !== undefined)

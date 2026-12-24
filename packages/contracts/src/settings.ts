@@ -3,12 +3,13 @@
  * Contract MDI is the maximum demand the site agreed with its utility; the Plant Summary uses it as a limit.
  */
 import { z } from "zod";
+import { LIMIT_BOUNDS, type LimitName, type SiteLimits } from "./limits";
 
 export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
 export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
 
 /** GET and PUT /api/v1/settings/site/:id. A value that was never set is null (never 0). */
-export interface SiteSettings {
+export interface SiteSettings extends SiteLimits {
   siteId: string;
   contractMdiKw: number | null;
   emissionFactorKgPerKwh: number | null;
@@ -29,11 +30,26 @@ export const EMISSION_FACTOR_MAX = 10;
 const nullablePositive = (max: number) =>
   z.number().finite().positive().max(max).nullable();
 
+const limit = (name: LimitName) => {
+  const b = LIMIT_BOUNDS[name];
+  const n = z.number().finite().positive().max(b.max);
+  return (b.min === undefined ? n : n.min(b.min)).nullable().optional();
+};
+
 /** PUT /settings/site/:id body. Omitted keys are left unchanged; null clears a value. */
 export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
   .object({
     contractMdiKw: nullablePositive(MDI_MAX_KW).optional(),
     emissionFactorKgPerKwh: nullablePositive(EMISSION_FACTOR_MAX).optional(),
+    vlnNominalV: limit("vlnNominalV"),
+    vllNominalV: limit("vllNominalV"),
+    voltageAlarmPct: limit("voltageAlarmPct"),
+    vUnbalanceAlarmPct: limit("vUnbalanceAlarmPct"),
+    freqNominalHz: limit("freqNominalHz"),
+    freqWarnHz: limit("freqWarnHz"),
+    iUnbalanceAlarmPct: limit("iUnbalanceAlarmPct"),
+    pfAlarmMin: limit("pfAlarmMin"),
+    mdiAlarmPct: limit("mdiAlarmPct"),
   })
   .strict();
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;

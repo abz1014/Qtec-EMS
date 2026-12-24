@@ -159,12 +159,12 @@ test('operator sees the hierarchy read-only with the reason', async ({ page }) =
   await page.goto('/setup/settings');
   await settle(page);
   await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveAttribute('readonly', '');
-  await expect(page.getByText('Engineers can change this').first()).toBeVisible();
+  await expect(page.getByText('Admins can change this').first()).toBeVisible();
   expect(seen.consoleEntries).toEqual([]);
 });
 
-test('engineer changes the site settings', async ({ page }) => {
-  await page.goto('/setup/settings');
+test('admin changes the limits and targets', async ({ page }) => {
+  await page.goto('/setup/settings?mockRole=admin');
   await settle(page);
   await page.getByLabel('Contract maximum demand (kW)').fill('1800');
   await page.getByLabel('Emission factor (kg CO2 per kWh)').fill('0.41');
@@ -217,7 +217,7 @@ test.describe('v1 SetupLayout (?ui=v1)', () => {
     const sub = page.getByRole('navigation', { name: 'Setup' });
     await expect(sub.getByRole('link')).toHaveText([
       'Hierarchy',
-      'Site settings',
+      'Limits and targets',
       'Alarm rules',
       'Users',
       'Audit',

@@ -45,7 +45,8 @@ import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { CatchUpHistory } from './catchup-history';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
-import { NO_REFS, refsFromTags, type DeviceRefs } from './device-refs';
+import { NO_REFS, refsFromTags, withSiteLimits, type DeviceRefs } from './device-refs';
+import { readSiteLimits } from '../settings/site-limits';
 import {
   baseRuleId,
   dbDirection,
@@ -820,7 +821,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
       const refs = new Map<string, DeviceRefs>();
       for (const id of dir.enabledIds) refs.set(id, await this.refsOf(id, now));
-      const refsOf = (id: string): DeviceRefs => refs.get(id) ?? NO_REFS;
+      const siteLimits = await readSiteLimits(this.settings, siteId);
+      const refsOf = (id: string): DeviceRefs => withSiteLimits(refs.get(id) ?? NO_REFS, siteLimits);
 
       const legacy = users.filter((r) => r.legacy);
       const legacyDevices = this.resolver.resolveLegacy(dir, legacy);
@@ -829,6 +831,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           { ...r, kind: r.kind as never, name: r.name, category: r.category },
           legacyDevices.get(r.id) ?? [],
           refsOf,
+          siteLimits.mdiAlarmPct ?? undefined,
         );
         for (const e0 of eng) {
           // demand over several incomers: one rule that sums them (the alarm carries the first incomer)
@@ -887,7 +890,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
       const mdi = settingNumber((await this.settings.get(siteId, SETTING_CONTRACT_MDI_KW))?.value);
       for (const id of dir.devices.keys()) {
-        info[id] = { contractMdiKw: mdi, kwFactor: refsOf(id).kwFactor };
+        info[id] = {
+          contractMdiKw: mdi,
+          mdiAlarmPct: siteLimits.mdiAlarmPct,
+          kwFactor: refsOf(id).kwFactor,
+        };
       }
       for (const id of dir.retiredIds) retired.add(id);
     }

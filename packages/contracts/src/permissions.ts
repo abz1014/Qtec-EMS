@@ -39,8 +39,10 @@ export const PERMISSIONS = {
   "library.write.shared": "engineer",
   /** Save the hierarchy. */
   "hierarchy.write": "engineer",
-  /** Change site settings (contract MDI, emission factor). */
+  /** Change site inputs: tariff settings, weather location, KPI inputs. */
   "settings.write": "engineer",
+  /** Change "Limits and targets" (contract MDI, emission factor, the limits readings are compared against). */
+  "limits.write": "admin",
   /** Acknowledge alarms. */
   "alarms.ack": "operator",
   /** Create/edit/delete alarm rules. */

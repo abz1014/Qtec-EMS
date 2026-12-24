@@ -8,7 +8,15 @@ import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
 import { Val } from './Kpi';
 import { buildDeviceTrendOption } from './charts';
-import { STATUS_TEXT, pfStatus, rangeStatus, type Limits, type Status } from './limits';
+import {
+  STATUS_TEXT,
+  pfStatus,
+  rangeStatus,
+  refSourceText,
+  type Limits,
+  type RefSource,
+  type Status,
+} from './limits';
 import { hasValues, trendPoints, unbalanceSeries } from './pqSeries';
 import { TAG_LABELS, phaseBalance, usable, type Readings } from './readings';
 
@@ -90,7 +98,7 @@ function sourceKeys(s: ChartSpec, readings: Readings): { keys: string[]; calcula
 }
 
 function limitsFor(s: ChartSpec, lim: Limits): { lines: Limit[]; text: string } {
-  const src = (r: { source: string }) => (r.source === 'default' ? ' (default)' : '');
+  const src = (r: { source: RefSource }) => refSourceText(r.source);
   switch (s.id) {
     case 'unbalance-v':
       return {

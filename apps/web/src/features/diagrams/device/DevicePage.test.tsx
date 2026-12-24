@@ -107,6 +107,38 @@ afterEach(() => vi.unstubAllGlobals());
 const goHref = (path: string) => path;
 
 describe('DevicePage', () => {
+  it('uses the "Limits and targets" values and marks only the others as defaults', async () => {
+    const json = (b: unknown) =>
+      new Response(JSON.stringify(b), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        routes({
+          '/api/v1/hierarchy': () =>
+            json({ siteId: 'site1', revision: 1, nodes: [], retired: [] }),
+          '/api/v1/settings/site/site1': () =>
+            json({ siteId: 'site1', vlnNominalV: 240, voltageAlarmPct: 5, pfAlarmMin: 0.95 }),
+        }),
+      ),
+    );
+    renderPage();
+
+    const kpis = await screen.findByRole('region', { name: 'Key values' });
+    const volt = within(kpis).getByRole('group', { name: 'Voltage L-N average' });
+    await waitFor(() =>
+      expect(
+        within(volt).getByText(/nominal 240\.0 V ±5 % \(set for this site\)/),
+      ).toBeVisible(),
+    );
+    const pf = within(kpis).getByRole('group', { name: 'Power factor' });
+    expect(within(pf).getByText(/minimum 0\.95 \(set for this site\)/)).toBeVisible();
+    const freq = within(kpis).getByRole('group', { name: 'Frequency' });
+    expect(within(freq).getByText(/default, not set for this site/)).toBeVisible();
+  });
+
   it('shows header, phase table, KPI tiles, bullet and trend from the API', async () => {
     vi.stubGlobal('fetch', vi.fn(routes()));
     renderPage();
@@ -132,7 +164,7 @@ describe('DevicePage', () => {
     // frequency with its reference band, 2 dp
     const freq = within(kpis).getByRole('group', { name: 'Frequency' });
     expect(within(freq).getByText('50.02')).toBeVisible();
-    expect(within(freq).getByText(/50 ± 0\.5 Hz \(default\)/)).toBeVisible();
+    expect(within(freq).getByText(/50 ± 0\.5 Hz \(default, not set for this site\)/)).toBeVisible();
     // PF 2 dp, with the 0.90 reference and lag flag
     const pf = within(kpis).getByRole('group', { name: 'Power factor' });
     expect(within(pf).getByText('0.96')).toBeVisible();
@@ -140,7 +172,7 @@ describe('DevicePage', () => {
     expect(within(pf).getByText('lag')).toBeVisible();
     // voltage average falls back to the mean of usable phases (230, 231); nominal context, no deviation text under 2 %
     const volt = within(kpis).getByRole('group', { name: 'Voltage L-N average' });
-    expect(within(volt).getByText(/nominal 230\.0 V ±10 % \(default\)/)).toBeVisible();
+    expect(within(volt).getByText(/nominal 230\.0 V ±10 % \(default, not set for this site\)/)).toBeVisible();
     expect(within(volt).queryByText(/vs nominal/)).toBeNull();
 
     // phase table: L3 voltage is bad quality -> dash and a plain reason, never 0

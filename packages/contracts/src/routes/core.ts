@@ -32,7 +32,7 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "GET /hierarchy/revisions/:revision": "data.read",
   "GET /nodes/:id/energy-balance": "data.read",
   "GET /settings/site/:id": "data.read",
-  "PUT /settings/site/:id": "settings.write",
+  "PUT /settings/site/:id": "limits.write",
   "GET /library": "data.read",
   "GET /library/items/:id": "data.read",
   // Scope 'shared' additionally needs library.write.shared (checked against the body / stored item).

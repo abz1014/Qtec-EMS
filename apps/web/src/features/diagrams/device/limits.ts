@@ -1,9 +1,19 @@
+import {
+  DEFAULT_NOT_SET_TEXT,
+  resolveLimit,
+  type LimitName,
+  type SiteLimits,
+} from '@qtech-ems/contracts';
 import type { DeviceTag } from '@/shared/api/types';
 import { fmtSignedPct } from '@/shared/lib/format';
 import { usable, type Readings } from './readings';
 
 /** Where a reference value came from. Defaults are always shown as such in the UI. */
-export type RefSource = 'device' | 'default';
+export type RefSource = 'device' | 'site' | 'default';
+
+/** Words added after a value that is not the meter's own. */
+export const refSourceText = (s: RefSource): string =>
+  s === 'default' ? ` (${DEFAULT_NOT_SET_TEXT})` : s === 'site' ? ' (set for this site)' : '';
 
 export interface Ref {
   value: number;
@@ -28,18 +38,7 @@ export interface Limits {
   iUnbalanceMax: Ref;
 }
 
-const DEFAULTS = {
-  vln: 230,
-  vll: 400,
-  vTolPct: 10,
-  freqNominal: 50,
-  freqTol: 0.5,
-  pfMin: 0.9,
-  vUnbalanceMax: 2,
-  iUnbalanceMax: 10,
-};
-
-function metaNumber(tags: DeviceTag[] | undefined, keys: string[], field: string): number | null {
+function metaNumber(tags: readonly DeviceTag[] | undefined, keys: string[], field: string): number | null {
   for (const k of keys) {
     const v = tags?.find((t) => t.key === k)?.meta?.[field];
     if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
@@ -49,22 +48,28 @@ function metaNumber(tags: DeviceTag[] | undefined, keys: string[], field: string
 
 /**
  * Reference values come from device/tag metadata (`meta.nominal`, `meta.rated`, ...) when the template
- * provides them, otherwise from the defaults above, flagged `source: 'default'`.
+ * provides them, else from the site's "Limits and targets", else from the built-in defaults.
  */
-export function deviceLimits(tags: DeviceTag[] | undefined): Limits {
-  const pick = (value: number | null, fallback: number): Ref =>
-    value === null ? { value: fallback, source: 'default' } : { value, source: 'device' };
-  const rated = metaNumber(tags, ['i_a', 'i_b', 'i_c', 'i_avg'], 'rated');
+export function deviceLimits(
+  tags: readonly DeviceTag[] | undefined,
+  site?: Partial<SiteLimits> | null,
+): Limits {
+  const pick = (name: LimitName, meter: number | null): Ref => {
+    const r = resolveLimit(name, site, meter);
+    return { value: r.value, source: r.source === 'meter' ? 'device' : r.source };
+  };
+  const meta = (keys: string[], field: string) => metaNumber(tags, keys, field);
+  const rated = meta(['i_a', 'i_b', 'i_c', 'i_avg'], 'rated');
   return {
-    vln: pick(metaNumber(tags, ['v_an', 'v_bn', 'v_cn', 'v_ln_avg'], 'nominal'), DEFAULTS.vln),
-    vll: pick(metaNumber(tags, ['v_ab', 'v_bc', 'v_ca', 'v_ll_avg'], 'nominal'), DEFAULTS.vll),
-    vTolPct: pick(metaNumber(tags, ['v_an', 'v_ln_avg'], 'tolerance_pct'), DEFAULTS.vTolPct),
+    vln: pick('vlnNominalV', meta(['v_an', 'v_bn', 'v_cn', 'v_ln_avg'], 'nominal')),
+    vll: pick('vllNominalV', meta(['v_ab', 'v_bc', 'v_ca', 'v_ll_avg'], 'nominal')),
+    vTolPct: pick('voltageAlarmPct', meta(['v_an', 'v_ln_avg'], 'tolerance_pct')),
     rated: rated === null ? null : { value: rated, source: 'device' },
-    freqNominal: pick(metaNumber(tags, ['freq'], 'nominal'), DEFAULTS.freqNominal),
-    freqTol: pick(metaNumber(tags, ['freq'], 'tolerance'), DEFAULTS.freqTol),
-    pfMin: pick(metaNumber(tags, ['pf_total'], 'min'), DEFAULTS.pfMin),
-    vUnbalanceMax: pick(metaNumber(tags, ['v_unbalance'], 'max'), DEFAULTS.vUnbalanceMax),
-    iUnbalanceMax: pick(metaNumber(tags, ['i_unbalance'], 'max'), DEFAULTS.iUnbalanceMax),
+    freqNominal: pick('freqNominalHz', meta(['freq'], 'nominal')),
+    freqTol: pick('freqWarnHz', meta(['freq'], 'tolerance')),
+    pfMin: pick('pfAlarmMin', meta(['pf_total'], 'min')),
+    vUnbalanceMax: pick('vUnbalanceAlarmPct', meta(['v_unbalance'], 'max')),
+    iUnbalanceMax: pick('iUnbalanceAlarmPct', meta(['i_unbalance'], 'max')),
   };
 }
 

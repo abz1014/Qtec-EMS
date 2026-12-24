@@ -125,6 +125,17 @@ describe('quantity trends', () => {
     const m = buildQuantity('v_unbalance', res([a]), ['x'], 1.5);
     expect(m.lines[1]!.name).toBe('Limit 1.5 %');
   });
+  it('uses the site limits where the card sets none', () => {
+    const site = { vUnbalanceAlarmPct: 3, freqNominalHz: 60, freqWarnHz: 1 };
+    const name = (limit?: number) =>
+      buildQuantity('v_unbalance', res([a]), ['x'], limit, site).lines[1]!.name;
+    expect(name()).toBe('Limit 3 %');
+    expect(name(1.5)).toBe('Limit 1.5 %');
+    const f = dev('freq', [pt(DAY0, 50.02)]);
+    expect(
+      buildQuantity('freq', res([f]), ['Frequency'], undefined, site).lines.map((l) => l.name),
+    ).toEqual(['Frequency', 'Upper limit 61', 'Lower limit 59']);
+  });
   it('centres the frequency limits on the nominal 50 or 60 Hz', () => {
     const f = dev('freq', [pt(DAY0, 50.02), pt(DAY0 + HOUR, 49.98)]);
     expect(buildQuantity('freq', res([f]), ['Frequency']).lines.map((l) => l.name)).toEqual([

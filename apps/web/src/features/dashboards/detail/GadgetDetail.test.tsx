@@ -410,11 +410,11 @@ describe('Carbon detail', () => {
     expect(csv()[1].split('\r\n')[0]).toBe('Day,Energy (kWh),Carbon (kgCO₂e)');
   });
 
-  it('without a factor it asks for one in Site settings instead of showing 0', async () => {
+  it('without a factor it asks for one in Limits and targets instead of showing 0', async () => {
     stubApi(carbon(null));
     renderDetail(doc());
-    expect(await screen.findByText('Set emission factor in Site settings')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+    expect(await screen.findByText('Set emission factor in Limits and targets')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Limits and targets' })).toHaveAttribute(
       'href',
       '/setup/settings',
     );

@@ -43,12 +43,12 @@ describe('Carbon gadget', () => {
     expect(calls.some((c) => c.pathname.endsWith('/energy'))).toBe(false);
   });
 
-  it('without a factor it says so and links to Site settings, never showing 0', async () => {
+  it('without a factor it says so and links to Limits and targets, never showing 0', async () => {
     stubApi(routes(null));
     renderGadget(doc());
     expect(await screen.findByText('Emission factor not set')).toBeInTheDocument();
-    expect(screen.getByText('Set emission factor in Site settings')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+    expect(screen.getByText('Set emission factor in Limits and targets')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Limits and targets' })).toHaveAttribute(
       'href',
       '/setup/settings',
     );

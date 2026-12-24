@@ -1,7 +1,6 @@
 import { PageHead } from '@/features/setup/v2/PageHead';
 import {
-  EMISSION_FACTOR_MAX,
-  MDI_MAX_KW,
+  DEFAULT_NOT_SET_TEXT,
   type SiteSettings,
   type SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -14,33 +13,53 @@ import { api } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
+import { FIELDS, GROUPS, type FieldName, type LimitField } from './fields';
 
 const settingsKey = (siteId: string) => ['site-settings', siteId] as const;
 
-/** Blank means "not set" (null); otherwise a positive number up to `max`. */
-function parse(text: string, max: number): { value: number | null; error?: string } {
+/** Blank means "not set" (null); otherwise a positive number within the field's bounds. */
+function parse(text: string, f: LimitField): { value: number | null; error?: string } {
   const t = text.trim();
   if (t === '') return { value: null };
   const n = Number(t);
   if (!Number.isFinite(n) || n <= 0)
     return { value: null, error: 'Enter a number above 0, or leave blank' };
-  if (n > max) return { value: null, error: `Must be at most ${max}` };
+  if (f.min !== undefined && n < f.min) return { value: null, error: `Must be at least ${f.min}` };
+  if (n > f.max) return { value: null, error: `Must be at most ${f.max}` };
   return { value: n };
 }
 
-const show = (n: number | null) => (n === null ? '' : String(n));
+const show = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n));
+
+/** What an empty field means, under the field. */
+function hintOf(f: LimitField, text: string): string | undefined {
+  const unset =
+    text.trim() === '' && f.fallback !== undefined
+      ? `Using ${f.fallback}${f.unit ? ` ${f.unit}` : ''} (${DEFAULT_NOT_SET_TEXT}).`
+      : undefined;
+  return [unset, f.hint].filter(Boolean).join(' ') || undefined;
+}
 
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
-  const reason = useDisabledReason('settings.write');
-  const [mdi, setMdi] = useState(show(data.contractMdiKw));
-  const [ef, setEf] = useState(show(data.emissionFactorKgPerKwh));
+  const reason = useDisabledReason('limits.write');
+  const [text, setText] = useState(
+    () => Object.fromEntries(FIELDS.map((f) => [f.name, show(data[f.name])])) as Record<
+      FieldName,
+      string
+    >,
+  );
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const pm = parse(mdi, MDI_MAX_KW);
-  const pe = parse(ef, EMISSION_FACTOR_MAX);
-  const dirty = pm.value !== data.contractMdiKw || pe.value !== data.emissionFactorKgPerKwh;
-  const invalid = !!pm.error || !!pe.error;
+  const parsed = FIELDS.map((f) => ({ f, ...parse(text[f.name], f) }));
+  // only the changed fields are sent, so the audit log names exactly what changed
+  const changes: SiteSettingsUpdate = Object.fromEntries(
+    parsed
+      .filter((p) => !p.error && p.value !== (data[p.f.name] ?? null))
+      .map((p) => [p.f.name, p.value]),
+  );
+  const dirty = Object.keys(changes).length > 0;
+  const invalid = parsed.some((p) => !!p.error);
 
   const m = useMutation({
     mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
@@ -54,7 +73,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     e.preventDefault();
     setMsg(null);
     if (reason || invalid || !dirty) return;
-    m.mutate({ contractMdiKw: pm.value, emissionFactorKgPerKwh: pe.value });
+    m.mutate(changes);
   };
   const saveReason =
     reason ?? (invalid ? 'Fix the highlighted fields first' : !dirty ? 'No changes to save' : null);
@@ -66,32 +85,32 @@ function SettingsForm({ data }: { data: SiteSettings }) {
           <b>{reason}.</b> You can read the values but not edit them.
         </p>
       )}
-      <Field
-        label="Contract maximum demand (kW)"
-        hint="The demand your utility contract allows. The Plant Summary gauges compare against it."
-        error={pm.error}
-      >
-        <TextInput
-          inputMode="decimal"
-          value={mdi}
-          readOnly={!!reason}
-          onChange={(e) => setMdi(e.target.value)}
-          placeholder="Not set"
-        />
-      </Field>
-      <Field
-        label="Emission factor (kg CO2 per kWh)"
-        hint="Used to convert energy to carbon emissions."
-        error={pe.error}
-      >
-        <TextInput
-          inputMode="decimal"
-          value={ef}
-          readOnly={!!reason}
-          onChange={(e) => setEf(e.target.value)}
-          placeholder="Not set"
-        />
-      </Field>
+      <p className="m-0 text-sm text-muted">
+        Readings are compared against these numbers. A value that comes from the meter itself wins,
+        and so does a number typed into an alarm rule. Otherwise the value here is used, and an empty
+        field means the built-in default. Alarms pick up a change within 5 minutes.
+      </p>
+      {GROUPS.map((g) => (
+        <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">
+          <legend className="mb-1 p-0 text-sm font-semibold">{g.title}</legend>
+          {g.fields.map((f) => (
+            <Field
+              key={f.name}
+              label={f.label}
+              hint={hintOf(f, text[f.name])}
+              error={parse(text[f.name], f).error}
+            >
+              <TextInput
+                inputMode="decimal"
+                value={text[f.name]}
+                readOnly={!!reason}
+                onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
+                placeholder="Not set"
+              />
+            </Field>
+          ))}
+        </fieldset>
+      ))}
       {msg && (
         <p
           role={msg.ok ? 'status' : 'alert'}
@@ -127,7 +146,7 @@ export function SiteSettingsPage({ v2 = false }: { v2?: boolean } = {}) {
     >
       <PageHead
         v2={v2}
-        title="Site settings"
+        title="Limits and targets"
         legacyRow="flex flex-wrap items-baseline gap-x-3 gap-y-1"
         extra={site && <span className="text-sm text-muted">{site.name}</span>}
       />

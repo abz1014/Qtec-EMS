@@ -1,5 +1,4 @@
 import {
-  ALARM_FALLBACKS,
   ALARM_KINDS,
   isTariffConfigured,
   type AlarmKind,
@@ -10,6 +9,8 @@ import {
   type TariffDoc,
   type UserDto,
   type WeatherLocation,
+  resolveLimit,
+  type SiteLimits,
 } from '@qtech-ems/contracts';
 
 const NUM = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 3 });
@@ -116,22 +117,26 @@ export function delayText(s: number): string {
   return `${Math.round((s / 3600) * 10) / 10} h`;
 }
 
-export function ruleCondition(r: AlarmRule, contractMdiKw: number | null | undefined): string {
+export function ruleCondition(
+  r: AlarmRule,
+  contractMdiKw: number | null | undefined,
+  site?: Partial<SiteLimits>,
+): string {
   const p = r.params;
   switch (r.kind) {
     case 'voltage_ln': {
-      const tol = p.tolPct ?? ALARM_FALLBACKS.tolPct;
+      const tol = p.tolPct ?? resolveLimit('voltageAlarmPct', site).value;
       return `Outside ${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} % of nominal`;
     }
     case 'frequency': {
-      const nom = p.nominalHz ?? ALARM_FALLBACKS.nominalHz;
-      const tol = p.tolHz ?? ALARM_FALLBACKS.tolHz;
+      const nom = p.nominalHz ?? resolveLimit('freqNominalHz', site).value;
+      const tol = p.tolHz ?? resolveLimit('freqWarnHz', site).value;
       return `Outside ${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
     }
     case 'power_factor':
-      return `Below ${fmtNum(p.min ?? ALARM_FALLBACKS.pfMin)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}`;
+      return `Below ${fmtNum(p.min ?? resolveLimit('pfAlarmMin', site).value)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}`;
     case 'demand_mdi': {
-      const pct = p.pct ?? ALARM_FALLBACKS.mdiPct;
+      const pct = p.pct ?? resolveLimit('mdiAlarmPct', site).value;
       return contractMdiKw
         ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)`
         : `Above ${fmtNum(pct)} % of the contract MDI (not set)`;
@@ -173,6 +178,7 @@ export function ruleRows(
   rules: readonly AlarmRule[],
   contractMdiKw: number | null | undefined,
   demandDocs: readonly AlarmRule[] = [],
+  site?: Partial<SiteLimits>,
 ): RuleRow[] {
   const order = (k: AlarmKind) => ALARM_KINDS.indexOf(k);
   return [...rules, ...demandDocs]
@@ -180,7 +186,7 @@ export function ruleRows(
     .map((r) => ({
       id: r.id,
       rule: RULE_LABEL[r.kind],
-      condition: ruleCondition(r, contractMdiKw),
+      condition: ruleCondition(r, contractMdiKw, site),
       priority: PRIORITY_TEXT[r.priority] ?? r.priority,
       enabled: r.enabled,
     }));

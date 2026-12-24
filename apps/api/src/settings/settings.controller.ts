@@ -19,9 +19,9 @@ export class SettingsController {
     return this.settings.getSite(id);
   }
 
-  /** Engineer or admin. Omitted keys stay as they are; null clears one. */
+  /** Admin only. Omitted keys stay as they are; null clears one. */
   @Put('site/:id')
-  @Requires('settings.write')
+  @Requires('limits.write')
   async put(
     @Param('id') id: string,
     @Body() body: unknown,

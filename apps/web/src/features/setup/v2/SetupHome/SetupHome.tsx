@@ -157,7 +157,7 @@ function SiteSettingsCard() {
     ['Currency', 'PKR'],
   ];
   return (
-    <Card title="Site settings" sub="Contract, emissions and tariff">
+    <Card title="Limits and targets" sub="Contract, emissions and tariff">
       <div className="set-pad">
         <dl className="rep-params set-kv">
           {kv.map(([k, v]) => (
@@ -200,6 +200,7 @@ function AlarmRulesCard() {
     rules.data?.rules ?? [],
     s.data?.contractMdiKw,
     demandDocRules(all.data?.rules),
+    s.data,
   );
   const cls = (p: string) => (p === 'High' ? 'bad' : p === 'Medium' ? 'warn' : '');
   return (

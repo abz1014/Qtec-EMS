@@ -2,6 +2,7 @@
 import {
   hasMissing,
   QUANTITY_KEYS,
+  LIMIT_DEFAULTS,
   SITE_OFFSET_MS,
   phaseUnbalancePct,
   siteParts,
@@ -11,6 +12,7 @@ import {
   type BalanceBucket,
   type EnergyBalance,
   type MeterCoverage,
+  type SiteLimits,
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
@@ -27,10 +29,10 @@ const p2 = (n: number) => String(n).padStart(2, '0');
  * option (`QuantityTrendOptions.limit`) overrides the one that applies.
  */
 export const LIMITS = {
-  vUnbPct: 2,
-  iUnbPct: 10,
-  pf: 0.9,
-  hzTol: 0.5,
+  vUnbPct: LIMIT_DEFAULTS.vUnbalanceAlarmPct,
+  iUnbPct: LIMIT_DEFAULTS.iUnbalanceAlarmPct,
+  pf: LIMIT_DEFAULTS.pfAlarmMin,
+  hzTol: LIMIT_DEFAULTS.freqWarnHz,
   vThdPct: 8,
   mdiWarn: 0.85,
   mdiCrit: 0.9,
@@ -214,6 +216,8 @@ export function buildQuantity(
   res: TrendBatchResponse,
   names: readonly string[],
   limit?: number,
+  /** "Limits and targets" of the site: used where the card sets no limit of its own. */
+  site?: Partial<SiteLimits>,
 ): QuantityModel {
   const live = res.series.filter((s) => !s.error);
   const axis = live[0]?.points.map((p) => Date.parse(p.ts)) ?? [];
@@ -226,21 +230,26 @@ export function buildQuantity(
   const note = live.find((s) => s.note)?.note ?? null;
   const values = lines.flatMap((l) => l.data.filter((v): v is number => v !== null));
   if (kind === 'pf') {
-    lines.push(limitLine(`Minimum ${limit ?? LIMITS.pf}`, n, limit ?? LIMITS.pf));
+    const min = limit ?? site?.pfAlarmMin ?? LIMITS.pf;
+    lines.push(limitLine(`Minimum ${min}`, n, min));
     const lo = values.length ? Math.floor(Math.min(...values) * 20) / 20 : 0.8;
     return {
       categories,
       lines,
       unit: '',
       yName: 'Power factor',
-      yAxis: { min: Math.min(lo, limit ?? LIMITS.pf), max: 1 },
+      yAxis: { min: Math.min(lo, min), max: 1 },
       resolution: res.resolution,
       note,
     };
   }
   if (kind === 'freq') {
-    const nom = values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : 50;
-    const tol = limit ?? LIMITS.hzTol;
+    const nom =
+      site?.freqNominalHz ??
+      (values.length
+        ? Math.round(values.reduce((a, b) => a + b, 0) / values.length)
+        : LIMIT_DEFAULTS.freqNominalHz);
+    const tol = limit ?? site?.freqWarnHz ?? LIMITS.hzTol;
     lines.push(limitLine(`Upper limit ${nom + tol}`, n, nom + tol));
     lines.push(limitLine(`Lower limit ${nom - tol}`, n, nom - tol));
     return {
@@ -253,7 +262,11 @@ export function buildQuantity(
       note,
     };
   }
-  const lim = limit ?? (kind === 'i_unbalance' ? LIMITS.iUnbPct : LIMITS.vUnbPct);
+  const lim =
+    limit ??
+    (kind === 'i_unbalance'
+      ? (site?.iUnbalanceAlarmPct ?? LIMITS.iUnbPct)
+      : (site?.vUnbalanceAlarmPct ?? LIMITS.vUnbPct));
   lines.push(limitLine(`Limit ${lim} %`, n, lim));
   return {
     categories,

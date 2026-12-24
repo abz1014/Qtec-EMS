@@ -5,7 +5,8 @@
  * peaks (an upper bound of the coincident peak), the same as the cost service and the demand gadget, and the
  * header says so. The contract percentage appears only for the site total.
  */
-import { siteParts, toSiteIso, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
+import {
+  resolveLimit, siteParts, toSiteIso, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
 import { COST_DEMAND_KEYS, toKw } from '../../cost/cost.service';
 import { type ReportRequester, type ReportTemplate } from '../report.model';
 import {
@@ -27,8 +28,6 @@ import {
   type ReportDataPorts,
 } from './report-scope';
 
-/** Share of the contract MDI above which a period counts in "Periods above 90 %". */
-export const DEMAND_WARN_PCT = 90;
 
 /** The first demand key with a maximum and a supported unit, with the time of that maximum. */
 export function pickPeak(
@@ -74,6 +73,8 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
+      // share of the contract MDI above which a period counts: the site's MDI warning level, else 90 %
+      const warnPct = resolveLimit('mdiAlarmPct', { mdiAlarmPct: settings.mdiAlarmPct ?? null }).value;
       const devices = scope.deviceIds;
       const multi = devices.length > 1;
 
@@ -131,7 +132,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         null,
       );
       const above = bins.filter(
-        (b) => b.kw !== null && mdi !== null && (100 * b.kw) / mdi > DEMAND_WARN_PCT,
+        (b) => b.kw !== null && mdi !== null && (100 * b.kw) / mdi > warnPct,
       );
       const mdiNote = !scope.siteTotal
         ? 'The contract MDI applies to the site total only'
@@ -164,13 +165,13 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
           : { label: 'Peak vs contract', value: '—', unit: '%', note: mdiNote },
         mdi !== null
           ? {
-              label: `Periods above ${DEMAND_WARN_PCT} %`,
+              label: `Periods above ${warnPct} %`,
               value: String(above.length),
               unit: 'periods',
               note: `of ${bins.filter((b) => b.kw !== null).length} with data`,
             }
           : {
-              label: `Periods above ${DEMAND_WARN_PCT} %`,
+              label: `Periods above ${warnPct} %`,
               value: '—',
               unit: 'periods',
               note: mdiNote,

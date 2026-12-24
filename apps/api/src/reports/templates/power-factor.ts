@@ -4,7 +4,13 @@
  * (total kWh against total kvarh), never the plain mean of the periods. No cost.
  */
 import type { EnergyBucket, NodeEnergy, ReportModel, ReportParams } from '@qtech-ems/contracts';
-import { siteParts, toSiteIso, unallocatedExcludedNote } from '@qtech-ems/contracts';
+import {
+  LIMIT_DEFAULTS,
+  resolveLimit,
+  siteParts,
+  toSiteIso,
+  unallocatedExcludedNote,
+} from '@qtech-ems/contracts';
 import {
   ReportError,
   throwIfAborted,
@@ -30,14 +36,16 @@ import {
 import { ENERGY_TAG, bucketValue } from './energy-usage';
 
 export const REACTIVE_TAG = 'e_react_del';
-export const PF_DEFAULT_THRESHOLD = 0.9;
 export const PF_MIN_THRESHOLD = 0.5;
 export const PF_MAX_THRESHOLD = 1;
 
-/** `options.threshold`: absent = 0.90, otherwise a number from 0.5 to 1. */
-export function pfThreshold(options: ReportParams['options']): number {
+/** `options.threshold`: absent = `fallback` (the site's PF minimum, else 0.90), otherwise a number from 0.5 to 1. */
+export function pfThreshold(
+  options: ReportParams['options'],
+  fallback: number = LIMIT_DEFAULTS.pfAlarmMin,
+): number {
   const raw = options.threshold;
-  if (raw === undefined || raw === null) return PF_DEFAULT_THRESHOLD;
+  if (raw === undefined || raw === null) return fallback;
   if (
     typeof raw !== 'number' ||
     !Number.isFinite(raw) ||
@@ -97,7 +105,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       signal: AbortSignal,
       requester?: ReportRequester,
     ): Promise<ReportModel> {
-      const threshold = pfThreshold(params.options);
+      pfThreshold(params.options); // a bad option is refused before any data is read
       const now = ports.now();
       const win = reportWindow(params, now);
       const site = snapshotForWindow(
@@ -106,6 +114,11 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         win.to,
       );
       const scope = resolveScope(site, params.sources);
+      const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
+      const threshold = pfThreshold(
+        params.options,
+        resolveLimit('pfAlarmMin', { pfAlarmMin: settings.pfAlarmMin ?? null }).value,
+      );
       const query = (tagKey: string) =>
         abortable(signal, () =>
           ports.nodeEnergy(

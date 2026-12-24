@@ -1,7 +1,15 @@
-import { SiteSettingsUpdateSchema, type SiteSettings } from '@qtech-ems/contracts';
+import {
+  LIMIT_NAMES,
+  SiteSettingsUpdateSchema,
+  type SiteLimits,
+  type SiteSettings,
+} from '@qtech-ems/contracts';
 import { json, notFound, type MockHandler } from '../../../handlers/types';
 import { getMockupData } from '../demo-data';
 import { FIXTURE_EMISSION_FACTOR, FIXTURE_SITE_ID } from './topology';
+
+/** The limits a new site has: none entered. */
+const NOT_SET = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])) as SiteLimits;
 
 let edits: Partial<SiteSettings> = {};
 
@@ -23,6 +31,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
     edits = { ...edits, ...parsed.data };
   } else if (method !== 'GET') return undefined;
   const settings: SiteSettings = {
+    ...NOT_SET,
     siteId,
     contractMdiKw: getMockupData().contractMdiKw,
     emissionFactorKgPerKwh: FIXTURE_EMISSION_FACTOR,
