@@ -27,12 +27,15 @@ param(
     [string]$TaskName = 'QtecEMS-DB-Backup',
     [string]$RunAs = 'SYSTEM',
     # workgroup PC: the second copy is made by a separate task that runs as this local account
-    [pscredential]$CopyCredential
+    [pscredential]$CopyCredential,
+    # register only the copy task (the dump task exists already and is left as it is); needs -CopyCredential
+    [switch]$CopyTaskOnly
 )
 $ErrorActionPreference = 'Stop'
 
 if ($Dsn -notmatch '^postgres(ql)?://') { throw 'Dsn must be a postgres:// URI' }
 $database = ''
+if ($CopyTaskOnly -and -not $CopyCredential) { throw '-CopyTaskOnly needs -CopyCredential' }
 if ($CopyCredential) {
     if (-not $CopyTo) { throw '-CopyCredential needs -CopyTo' }
     if ($Dsn -notmatch '^postgres(ql)?://[^/]+/([A-Za-z_][A-Za-z0-9_]*)(\?|$)') { throw 'with -CopyCredential the Dsn must end in /<database>' }
@@ -41,7 +44,7 @@ if ($CopyCredential) {
 if ($Dsn -match '^[a-z]+://[^/@]*:[^@]+@' -or $Dsn -match '(?i)[?&]password=') { throw 'Dsn contains a password. Remove it and use -PasswordFile instead.' }
 foreach ($v in @($Dsn, $Dir, $PasswordFile, $CopyTo)) { if ($v -and $v.Contains('"')) { throw 'quotes are not allowed in the arguments' } }
 $backup = Join-Path $PSScriptRoot 'backup.ps1'
-if (-not (Test-Path $backup)) { throw "backup.ps1 not found next to this script: $backup" }
+if (-not (Test-Path -LiteralPath $backup)) { throw "backup.ps1 not found next to this script: $backup" }
 
 if (-not (Test-Path -LiteralPath $PasswordFile)) {
     Write-Warning "password file not found yet: $PasswordFile (create it before the first run)"
@@ -58,8 +61,10 @@ function Format-Arg([string]$v) { '"' + ($v -replace '(\\+)$', '$1$1') + '"' }
 $argText = '-NoProfile -ExecutionPolicy Bypass -File {0} -Dsn {1} -Dir {2} -Keep {3} -PasswordFile {4}' -f (Format-Arg $backup), (Format-Arg $Dsn), (Format-Arg $Dir), $Keep, (Format-Arg $PasswordFile)
 if ($CopyTo -and -not $CopyCredential) { $argText += ' -CopyTo {0}' -f (Format-Arg $CopyTo) }
 
-Write-Host "Task      : $TaskName (daily $Time, run as $RunAs)"
-Write-Host "Command   : powershell.exe $argText"
+if (-not $CopyTaskOnly) {
+    Write-Host "Task      : $TaskName (daily $Time, run as $RunAs)"
+    Write-Host "Command   : powershell.exe $argText"
+}
 $copyTask = "$TaskName-Copy"
 if ($CopyCredential) {
     # 2 hours after the dump: the dump task is stopped after 2 hours, so it is finished by then
@@ -71,16 +76,18 @@ if ($CopyCredential) {
 if ($RunAs -ne 'SYSTEM') { Write-Host "Note      : Windows will ask for the password of $RunAs; it is stored by Task Scheduler, not by this script." }
 
 if ($PSCmdlet.ShouldProcess($TaskName, "register nightly backup at $Time as $RunAs")) {
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argText
-    $trigger = New-ScheduledTaskTrigger -Daily -At $Time
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
-    if ($RunAs -eq 'SYSTEM') {
-        $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-    } else {
-        $cred = Get-Credential -UserName $RunAs -Message "Password of $RunAs for the scheduled task (kept by Task Scheduler only)"
-        Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
-            -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
+    if (-not $CopyTaskOnly) {
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argText
+        $trigger = New-ScheduledTaskTrigger -Daily -At $Time
+        if ($RunAs -eq 'SYSTEM') {
+            $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+        } else {
+            $cred = Get-Credential -UserName $RunAs -Message "Password of $RunAs for the scheduled task (kept by Task Scheduler only)"
+            Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
+                -User $cred.UserName -Password $cred.GetNetworkCredential().Password -RunLevel Highest -Force | Out-Null
+        }
     }
     if ($CopyCredential) {
         $copyAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $copyArgs
