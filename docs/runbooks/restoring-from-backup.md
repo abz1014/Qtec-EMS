@@ -28,7 +28,7 @@ Important: readings written to the live database after the time of the backup ar
 
 If the old database still accepts writes, stop the collector first (`Stop-Service QtechEmsCollector`) so it is not adding data while you work.
 
-The restore always goes into a NEW database name. Provide the password with `-PasswordFile <file>` (see the Passwords note in [README.md](README.md)) or `$env:PGPASSWORD = Read-Host 'DB password'` (then `Remove-Item Env:PGPASSWORD` afterwards). `restore.ps1` checks the `.sha256`, creates the database, restores with the TimescaleDB steps and checks the migration version:
+Use an elevated (Administrator) PowerShell: the backup folder is locked to administrators. The restore always goes into a NEW database name. Provide the password with `-PasswordFile <file>` (see the Passwords note in [README.md](README.md)) or `$env:PGPASSWORD = Read-Host 'DB password'` (then `Remove-Item Env:PGPASSWORD` afterwards). `restore.ps1` checks the `.sha256`, creates the database, restores with the TimescaleDB steps and checks the migration version:
 
 ```powershell
 .\db\scripts\restore.ps1 -Backup D:\Backups\ems\<database>-<yyyyMMdd-HHmmss>.dump `

@@ -61,7 +61,8 @@ db/scripts/backup.sh -d postgres://postgres@localhost:5432/ems_dev -o /var/backu
 - If the second location is missing, full, or the copy does not verify: an error line is printed, nothing partial is left there, and the exit code is **3**. The local backup is still good and kept. Exit 1 means the dump itself failed.
 - A warning is printed (the backup still succeeds) when the second location is on the same disk or volume as the first: that does not protect against a disk failure.
 - No NAS password goes in a script or on a command line. SYSTEM reaches a share as the computer account on a domain PC; a workgroup PC needs the local account described under "Second copy on a NAS".
-- **Protect the backup folders, local and remote.** Dumps hold all data in clear text. Worse than reading: anyone who can write to a backup folder can delete a dump, or replace a dump together with its `.sha256`, and a restore runs that file as the database superuser. The checksum proves the file was not damaged, not who wrote it. The installer warns when users other than SYSTEM and Administrators can write to the folder; it does not lock it (not decided). On Windows, new folders on a second drive are often writable by every user.
+- **Protect the backup folders, local and remote.** Dumps hold all data in clear text. Worse than reading: anyone who can write to a backup folder can delete a dump, or replace a dump together with its `.sha256`, and a restore runs that file as the database superuser. The checksum proves the file was not damaged, not who wrote it.
+  `install.ps1` **locks** the local backup folder (and a second copy on a local disk): only SYSTEM, Administrators and, on a workgroup PC, `svc-qtec-backup` (read only) can open it. Rights added by hand are removed. Restoring therefore needs an **elevated** (Administrator) PowerShell. The folder must be on a local NTFS or ReFS drive, not a whole drive, and hold nothing but EMS dumps; the installer stops otherwise. **The NAS share is not locked by the installer: set its rights on the NAS.** `upgrade.ps1` changes no rights; it warns when others can write to the folder.
 
 ## Nightly schedule (Windows Task Scheduler)
 
@@ -97,15 +98,15 @@ Create the folder first, one per site and server: `\\nas\qtec-ems\<site>\<server
 SYSTEM cannot sign in to a NAS without a domain, so the copy runs as the local account `svc-qtec-backup`.
 
 1. On the NAS, create a user that may write to that folder only.
-2. Install with the same options. Choose a password for `svc-qtec-backup` when asked. This registers `QtecEMS-DB-Backup` (dump, SYSTEM) and `QtecEMS-DB-Backup-Copy` (copy, 2 hours later), and lets the account read the backup folder.
-3. Store the NAS login in that account's Credential Manager. Both passwords are typed at prompts, never on the command line (`<nas>` is the server name exactly as in the path):
+2. Install with the same options. For a new `svc-qtec-backup` the installer makes a long random password that never expires and **shows it once** on screen: put it in your password safe before you press Enter. For an existing account it asks for its password. This registers `QtecEMS-DB-Backup` (dump, SYSTEM) and `QtecEMS-DB-Backup-Copy` (copy, 2 hours later), and lets the account read the backup folder.
+3. Store the NAS login in that account's Credential Manager. Both passwords are typed (or pasted) at prompts, never on the command line (`<nas>` is the server name exactly as in the path):
    ```powershell
    runas /user:.\svc-qtec-backup "cmdkey /add:<nas> /user:<nas-user> /pass"
    ```
 4. Test both: run `QtecEMS-DB-Backup`, wait until it has finished, then run `QtecEMS-DB-Backup-Copy`. Both need Last Result 0 and the dump must be on the NAS.
 5. If the copy task does not start (error `0x80070569`), give `svc-qtec-backup` the right "Log on as a batch job" (`secpol.msc`, Local Policies, User Rights Assignment).
 
-The copy task ends with an error (3) when the copy fails or the newest dump is older than 36 hours. When the newest dump is older than 24 hours (the PC was off at night, so both tasks start together) or a dump is being written, it first waits up to an hour for the new one. A PC that stays off all night can still leave the NAS a day behind. If the account's password or the NAS password changes, repeat steps 3 and 4 (and for the account password, remove the copy task and run the installer again).
+The copy task ends with an error (3) when the copy fails or the newest dump is older than 36 hours. When the newest dump is older than 24 hours (the PC was off at night, so both tasks start together) or a dump is being written, it first waits up to an hour for the new one. A PC that stays off all night can still leave the NAS a day behind. If the account's password or the NAS password changes, repeat steps 3 and 4 (and for the account password, remove the copy task and run the installer again). If the account password is lost, set a new one yourself (`Set-LocalUser -Name svc-qtec-backup -Password (Read-Host -AsSecureString)`), then do the same.
 
 PowerShell module logging, when a site has it switched on, may record the password given to Task Scheduler for `svc-qtec-backup`: check the logging policy, and change that password if it was recorded.
 

@@ -84,7 +84,7 @@ Open PowerShell **as Administrator** in the release folder.
 
    ```powershell
    Set-ExecutionPolicy -Scope Process Bypass
-   .\install\install.ps1 -DbName <database-name> -CollectorConfig C:\secure\site.yaml -WhatIf
+   .\install\install.ps1 -DbName <database-name> -CollectorConfig C:\secure\site.yaml -BackupDir D:\Backups\ems -WhatIf
    ```
 
 2. Install:
@@ -94,7 +94,7 @@ Open PowerShell **as Administrator** in the release folder.
        -AdminPasswordFile C:\secure\pgadmin.txt -BackupDir D:\Backups\ems
    ```
 
-   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it needs at least 16 characters.) Add `-BackupDir <folder>` so the nightly backup is scheduled (see "Nightly backup"). If the database already holds data (a repair, or another release over an existing install), add `-BackupDir <folder>`: the services are stopped and the D-2 backup is taken before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
+   Leave out `-AdminPasswordFile` to be asked for the administrator password. Normally do **not** pass `-DbPasswordFile`: the application login then gets a random password. (`-DbPasswordFile` is only for a password you must choose yourself; it needs at least 16 characters.) `-BackupDir <folder>` is required (see "Nightly backup"). If the database already holds data (a repair), the services are stopped and the D-2 backup is taken into that folder before anything changes (`-NoBackup` if you have your own checked backup). For a new release use `upgrade.ps1`. Other options: `-InstallRoot`, `-PgHost`, `-PgPort`, `-DbUser` (default `ems`), `-ResetDbPassword` (see "Database password"), `-ApiPort` (default 3000), `-ApiSettings @{ KEY = 'value' }` (extra API settings, see below), `-NodePath`, `-SkipDatabase`, `-SkipServices`, `-NoStart`, `-RepairAcl`. `Get-Help .\install\install.ps1 -Full` lists them all.
 
    What it does, in order: refuses when another version is installed (see "One version per install") → checks the release and the PC (Node.js, psql, free API port) → creates the folders and locks them → checks PostgreSQL and TimescaleDB, decides what happens to the application login's password (and refuses before anything is stopped when it would change one silently), creates the application login, the group role `ems_app_rw` (granted to the login) and the database, creates the `timescaledb` extension → stores the application password in `secrets\db-password.txt` → applies the migrations → copies the program files → writes `config\api.env` (only if it does not exist) and `config\site.yaml` → registers and starts the services → waits for both health addresses → prints a summary and the log file name (`logs\install-<time>.log`).
 
@@ -129,9 +129,9 @@ A password you bring yourself (`-DbPasswordFile`) needs at least 16 characters. 
 | What happened | Services |
 |---|---|
 | No database migration was applied, or the failing one was rolled back, and the program files are whole | The services that ran before are started again (`upgrade.ps1` first puts the old program files back). |
-| A migration was applied (or the database state cannot be read), or `install.ps1` had only half copied the program | **Left stopped on purpose.** An older program on a newer database is worse than being down. The script says what to do. They are still set to start automatically: a restart of the PC starts them, so do not restart it before the fault is fixed. While they are stopped no meter is read. |
+| A migration was applied (or the database state cannot be read), or `install.ps1` had only half copied the program | **Left stopped on purpose.** An older program on a newer database is worse than being down. The script says what to do. They are set to **start by hand**, so a restart of the PC does not start them; a later successful install or upgrade sets them back to automatic, and both say so on screen. While they are stopped no meter is read. |
 
-When they are left stopped: fix the error, then run `install\install.ps1 -DbName <database-name> -BackupDir <folder>` of the **new** release. To go back instead, follow "Restoring after a failed install" in [../backup-restore.md](../backup-restore.md). The services start automatically when the PC restarts, so do not restart the PC before this is fixed.
+When they are left stopped: fix the error, then run `install\install.ps1 -DbName <database-name> -BackupDir <folder>` of the **new** release. To go back instead, follow "Restoring after a failed install" in [../backup-restore.md](../backup-restore.md). The services are set to start by hand until then; if you go back by hand, run `Set-Service <name> -StartupType Automatic` for both.
 
 ### One version per install
 
@@ -165,7 +165,9 @@ With `-BackupDir` the installer schedules the task `QtecEMS-DB-Backup` (daily 02
 
 An existing task is never replaced. The installer checks the dump task and the copy task separately, makes the one that is missing, tests the stored backup password, and names in its summary every option it did not apply. A `-BackupDbUser` that is the administrator, the application login, or a role with more than read rights is refused. `-BackupCopyTo` must be `\\server\share` or a folder on a fixed local drive.
 
-The installer warns when users other than SYSTEM and Administrators can write to the backup folder. Restrict it: a replaced dump runs as the database superuser at a restore. Weekly copies kept 8 weeks and the 36-hour alert are not built yet.
+**A backup folder is required** (`-BackupDir`): the installer stops before it changes anything without one. This holds with `-NoBackup` (no backup is taken before the change; the nightly one is still set up) and with `-SkipDatabase` (the folder must be given, but no login or task is set up and nothing is locked).
+
+The installer locks the backup folder: only SYSTEM, Administrators and the backup account can read it (details and the NAS: [../backup-restore.md](../backup-restore.md)). Weekly copies kept 8 weeks and the 36-hour alert are not built yet.
 
 Second copy on a NAS (create the folder first; one folder per site and server):
 
