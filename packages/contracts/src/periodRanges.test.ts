@@ -7,6 +7,7 @@ import {
   siteMidnight,
   startOfSiteWeek,
   weekStartLabel,
+  windowOnProductionDay,
   type PeriodCut,
   type PeriodPreset,
 } from "./periods";
@@ -219,5 +220,49 @@ describe("a production month bucket", () => {
     expect(sumToBucket([row("10")], at(2026, 11, 1, 6), 2)!.complete).toBe(false);
     expect(sumToBucket([row(null)], at(2026, 11, 1, 6), 1)!.energy).toBeNull();
     expect(sumToBucket([], at(2026, 11, 1, 6), 1)).toBeNull();
+  });
+});
+
+describe("a day start moved to 00:00 and back (06:00, 00:00, 06:00)", () => {
+  const moved: PeriodCut = {
+    rules: [
+      DEFAULT_CALENDAR_RULE,
+      oneShift("2026-03-01", "00:00"),
+      oneShift("2026-09-01", "06:00"),
+    ],
+    timeZone: "Asia/Karachi",
+  };
+
+  it("a window that starts on a midnight day start is still cut on the production day", () => {
+    const year = resolvePeriod("last_12m_over_prev", at(2026, 12, 17, 12), "none", moved);
+    expect(year.buckets).toHaveLength(12);
+    expect(windowOnProductionDay(moved, year.current.from, year.current.to)).toBe(true);
+    expect(windowOnProductionDay(moved, at(2026, 8, 20), at(2026, 9, 10, 6))).toBe(true);
+  });
+
+  it("a bill month cut at midnight and a site at midnight only are not", () => {
+    expect(windowOnProductionDay(cut, at(2026, 12, 1), at(2027, 1, 1))).toBe(false);
+    const flat: PeriodCut = { rules: [oneShift(null, "00:00")], timeZone: "Asia/Karachi" };
+    expect(windowOnProductionDay(flat, at(2026, 12, 1), at(2027, 1, 1))).toBe(false);
+  });
+});
+
+describe("a time zone with a half-hour offset", () => {
+  const india: PeriodCut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: "Asia/Kolkata" };
+
+  it.each(["last_7d", "last_30d", "this_year", "last_12m_over_prev"] as const)(
+    "keeps a figure for %s: midnight cuts",
+    (preset) => {
+      const r = resolvePeriod(preset, at(2026, 12, 17, 12), "none", india);
+      expect(r.cut).toBeNull();
+      expect(r.current.from).toBe(
+        resolvePeriod(preset, at(2026, 12, 17, 12), "none").current.from,
+      );
+    },
+  );
+
+  it("cost periods stay at midnight too", () => {
+    for (const preset of ["today", "this_week", "last_7d"] as const)
+      expect(costPeriodCut(preset, at(2026, 12, 17, 12), india)).toBeUndefined();
   });
 });

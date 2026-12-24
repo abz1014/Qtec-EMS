@@ -6,9 +6,9 @@ import {
   isTariffConfigured,
   periodNeedsSubHourData,
   retiredForWindow,
-  startsProductionDay,
   TariffDocSchema,
   unallocatedNote,
+  windowOnProductionDay,
   type CostResponse,
   type PeriodCut,
   type TariffDoc,
@@ -286,7 +286,7 @@ export class CostService {
   }
 
   /**
-   * The site calendar when the asked window starts on a production day start: its day buckets are production days
+   * The site calendar when the asked window is cut on the production day: its day buckets are production days
    * (owner answer C5). A midnight window (bills, reports) and a half-hour day start keep midnight buckets.
    */
   private async productionCut(
@@ -295,7 +295,9 @@ export class CostService {
     to: number,
   ): Promise<{ cut?: PeriodCut }> {
     const cut: PeriodCut = await this.calendar.calendarOf(siteId);
-    return startsProductionDay(cut, from) && !periodNeedsSubHourData(cut, from, to) ? { cut } : {};
+    return windowOnProductionDay(cut, from, to) && !periodNeedsSubHourData(cut, from, to)
+      ? { cut }
+      : {};
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */

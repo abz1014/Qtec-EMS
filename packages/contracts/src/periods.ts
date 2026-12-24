@@ -8,13 +8,14 @@
 import {
   addLabelDays,
   DEFAULT_WEEK_START_DAY,
-  hasPartHourStart,
   productionDayAt,
   productionDayByLabel,
   productionDaysBetween,
   productionMonthAt,
   productionMonthByLabel,
+  hasPartHourStart,
   needsSubHourData,
+  zoneOffsetMs,
   type CalendarRule,
 } from "./productionCalendar";
 
@@ -165,11 +166,9 @@ export function costPeriodCut(
   cut: PeriodCut | null | undefined,
 ): PeriodCut | undefined {
   if (!cut || BILLING_COST_PRESETS.includes(preset)) return undefined;
-  if (hasPartHourStart(cut.rules)) {
-    const r = resolvePeriod(preset, now, "none", cut).current;
-    if (periodNeedsSubHourData(cut, r.from, r.to)) return undefined;
-  }
-  return cut;
+  // decided on the days themselves: a part hour comes from a half-hour start or from a half-hour time zone
+  const r = resolvePeriod(preset, now, "none", cut).current;
+  return periodNeedsSubHourData(cut, r.from, r.to) ? undefined : cut;
 }
 
 /** Epoch ms of site-local midnight for a calendar date (month may overflow, as in Date.UTC). */
@@ -245,7 +244,6 @@ export function resolvePeriod(
   if (
     production &&
     MIDNIGHT_ON_PART_HOUR.includes(preset) &&
-    hasPartHourStart(cut!.rules) &&
     periodNeedsSubHourData(cut!, production.prev.from, production.cur.to)
   )
     production = null;
@@ -579,12 +577,43 @@ export function startsProductionDay(cut: PeriodCut, ms: number): boolean {
   return productionDayAt(cut.rules, cut.timeZone, ms).start === ms && ms !== startOfSiteDay(ms);
 }
 
+/**
+ * True when the day or month buckets of [from, to) are cut on the production day: the window starts on a production
+ * day start and, at its start or anywhere later, a day does not start at midnight (the day start can be moved to
+ * 00:00 and back). A window that ends on a midnight which is no day start was cut at midnight (a bill month).
+ */
+export function windowOnProductionDay(
+  cut: PeriodCut,
+  from: number,
+  to: number,
+): boolean {
+  if (!Number.isFinite(from)) return false;
+  if (startsProductionDay(cut, from)) return true;
+  // a site whose day always starts at 00:00 has no production day to cut on
+  if (!(to > from) || cut.rules.every((r) => r.dayStart === "00:00")) return false;
+  const startOfDay = (ms: number) =>
+    productionDayAt(cut.rules, cut.timeZone, ms).start;
+  if (startOfDay(from) !== from) return false;
+  if (to === startOfSiteDay(to) && startOfDay(to) !== to) return false;
+  return productionDaysBetween(cut.rules, cut.timeZone, from, to).some((d) =>
+    startsProductionDay(cut, d.start),
+  );
+}
+
 /** True when the presets cut with this calendar need minute data the hourly rollups do not have. */
 export function periodNeedsSubHourData(
   cut: PeriodCut,
   from: number,
   to: number,
 ): boolean {
+  // Cheap answer first (this runs on every render, over up to two years of days): whole-hour starts in a zone
+  // on whole hours need no finer data. The zone is looked at once a month across the window.
+  if (!hasPartHourStart(cut.rules)) {
+    const month = 30 * DAY;
+    let t = from;
+    while (t < to && zoneOffsetMs(t, cut.timeZone) % HOUR === 0) t += month;
+    if (t >= to && zoneOffsetMs(to, cut.timeZone) % HOUR === 0) return false;
+  }
   return productionDaysBetween(cut.rules, cut.timeZone, from, to).some((d) =>
     needsSubHourData(cut.rules, cut.timeZone, d.label),
   );

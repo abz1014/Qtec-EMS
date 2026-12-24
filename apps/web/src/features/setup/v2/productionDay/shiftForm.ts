@@ -93,6 +93,18 @@ export function checkRuleForm(f: RuleForm, minFrom: string, ctx?: ChangeContext)
       if (/day start/i.test(p)) dayStart = p;
       else general.push(p);
     }
+    // a part-hour day start moves every shift off the hour: that is one mistake, so the shifts are checked as if
+    // the day started on the hour
+    const start = timeToMinutes(f.dayStart);
+    if (dayStart && Number.isFinite(start) && start % CALENDAR_STEP_MINUTES !== 0) {
+      const whole = minutesToTime(start - (start % CALENDAR_STEP_MINUTES));
+      general.length = 0;
+      general.push(
+        ...calendarRuleProblems(whole, formShifts({ ...f, dayStart: whole })).filter(
+          (p) => !/day start/i.test(p),
+        ),
+      );
+    }
   }
   let from: string | undefined;
   const dateProblem = calendarDateProblem(f.from);

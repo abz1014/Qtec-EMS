@@ -55,6 +55,8 @@ export interface ReportMeta {
   generatedText: string;
   sourcesText: string;
   periodText: string;
+  /** A line under the period: see `reportMidnightNote`. */
+  periodNote?: string | null;
   rollupText: string;
 }
 
@@ -274,6 +276,7 @@ export function modelMeta(m: ReportModel, title: string, preview: boolean): Repo
     generatedText: `Generated ${dateTimeText(Date.parse(m.generatedAt))} (Pakistan Time)`,
     sourcesText: m.meta.sourcesText,
     periodText: m.meta.periodText,
+    periodNote: m.meta.periodNote ?? null,
     rollupText: m.meta.rollupText,
   };
 }

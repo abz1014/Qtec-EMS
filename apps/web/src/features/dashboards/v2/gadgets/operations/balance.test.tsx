@@ -212,11 +212,96 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
         await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
       ).toBeVisible();
       expect(document.body.textContent).toMatch(/loss\s*—not available: a meter is missing/);
-      // the server makes these bars midnight to midnight, and the card says so
+      // the server makes these bars midnight to midnight, and the card says why
       expect(
-        screen.getByText('Days here are cut at midnight, not at the day start.'),
+        screen.getByText(
+          preset === 'last_7d'
+            ? 'Days on this card run from midnight to midnight. Other cards count days from 06:00, so totals can differ a little.'
+            : 'The total runs from 06:00 to 06:00. The bars are cut at midnight, so the first and last bars are part days.',
+        ),
       ).toBeVisible();
       expect(screen.queryByText(/kWh loss/)).toBeNull();
     },
   );
+});
+
+describe('Balance cards: windows and notes', () => {
+  const full = {
+    siteId: 'showcase',
+    nodeId: 'area-lab',
+    tagKey: 'e_act_del',
+    grain: 'day',
+    from: '',
+    to: '',
+    incomer: { nodeId: 'lab-total', name: 'Lab total', kind: 'meter', deviceIds: ['m1'] },
+    children: [{ nodeId: 'sub', name: 'Sub area', kind: 'area', deviceIds: ['m2'] }],
+    series: [],
+    summary: {
+      incomerKwh: 100,
+      childrenKwh: 60,
+      residualKwh: 40,
+      residualPct: 40,
+      coveredBuckets: 1,
+      totalBuckets: 1,
+      quality: 'good',
+    },
+    warnings: [],
+  };
+  const NOTE =
+    'Days on this card run from midnight to midnight. Other cards count days from 06:00, so totals can differ a little.';
+  const renderByArea = (period: 'last_7d' | 'this_week' | 'last_24h') => {
+    calls = stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => full,
+      '/nodes/sub/energy-balance': () => ({ ...full, nodeId: 'sub', children: [] }),
+    });
+    const doc = gadgetDoc({
+      type: 'balance_by_area',
+      title: 'Balance by Area',
+      period,
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <BalanceByAreaBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+  const froms = () =>
+    calls
+      .filter((u) => u.pathname.endsWith('/energy-balance'))
+      .map((u) => u.searchParams.get('from')!);
+
+  it('Balance by area says so for the midnight periods and reads from midnight', async () => {
+    renderByArea('last_7d');
+    expect(await screen.findByText(NOTE)).toBeVisible();
+    expect(froms().every((f) => f.endsWith('T00:00:00+05:00'))).toBe(true);
+  });
+
+  it('This week reads from 06:00 and has no such line', async () => {
+    renderByArea('this_week');
+    await screen.findByRole('table');
+    expect(screen.queryByText(NOTE)).toBeNull();
+    expect(froms().every((f) => f.endsWith('T06:00:00+05:00'))).toBe(true);
+  });
+
+  it('Last 24 h: the areas are read over the same whole hours as the top meter', async () => {
+    renderByArea('last_24h');
+    await screen.findByRole('table');
+    expect(froms().length).toBeGreaterThanOrEqual(2);
+    // 18:53 now: the top meter and every area start at 19:00 the day before
+    expect(new Set(froms().map((f) => Date.parse(f)))).toEqual(
+      new Set([NOW - 24 * 3_600_000 + 7 * 60_000]),
+    );
+  });
 });

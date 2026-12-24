@@ -1,14 +1,14 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import {
-  productionDayAt,
+  offMidnightDayStart,
   startOfSiteDay,
   toSiteIso,
   type EnergyBalance,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
-import { useEnergyBalance, usePeriodCut } from '@/shared/api/queries';
+import { hourReadFrom, useEnergyBalance, usePeriodCut } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -20,8 +20,13 @@ import './operations.css';
 
 const TAG = 'e_act_del';
 
-const MidnightNote = () => (
-  <div className="op-cov">Days here are cut at midnight, not at the day start.</div>
+/** Why this card's days differ from the others': the whole card at midnight, or only its day bars. */
+const MidnightNote = ({ start, barsOnly }: { start: string; barsOnly?: boolean }) => (
+  <div className="op-cov op-midnight">
+    {barsOnly
+      ? `The total runs from ${start} to ${start}. The bars are cut at midnight, so the first and last bars are part days.`
+      : `Days on this card run from midnight to midnight. Other cards count days from ${start}, so totals can differ a little.`}
+  </div>
 );
 
 /** The node a balance gadget reads: its first node source, else the site root (empty selection = site). */
@@ -37,11 +42,12 @@ function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
   const midnight = BALANCE_MIDNIGHT_PRESETS.includes(preset ?? doc.period ?? 'last_30d');
   const cut = usePeriodCut();
   // said on the card only when the other cards' days do not start at midnight
-  const today = productionDayAt(cut.rules, cut.timeZone, Date.now()).start;
+  const start = offMidnightDayStart(cut, Date.now());
   const period = useResolvedPeriod(doc, preset, 'last_30d', !midnight);
   return {
     period,
-    midnightNote: midnight && startOfSiteDay(today) !== today,
+    start,
+    midnightNote: midnight && start !== null,
     // "This week" / "This month" start at the day start while the service still cuts the day bars at midnight
     partDayBars:
       !midnight &&
@@ -58,7 +64,7 @@ const kwhCell = (v: number | null) => fmtNumber(v, 0);
 export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to, midnightNote, partDayBars } = useRange(doc, preset);
+  const { period, from, to, start, midnightNote, partDayBars } = useRange(doc, preset);
   const q = useEnergyBalance(
     node
       ? { nodeId: node, ...(siteId ? { siteId } : {}), tagKey: TAG, from, to, grain: period.grain }
@@ -130,7 +136,8 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
-        {(midnightNote || partDayBars) && <MidnightNote />}
+        {midnightNote && <MidnightNote start={start!} />}
+        {partDayBars && <MidnightNote start={start ?? '00:00'} barsOnly />}
       </div>
       <div className="op-bal-chart">
         <Fill
@@ -157,7 +164,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to, midnightNote } = useRange(doc, preset);
+  const { period, from, to, start, midnightNote } = useRange(doc, preset);
   const base = {
     ...(siteId ? { siteId } : {}),
     tagKey: TAG,
@@ -170,7 +177,9 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   const subs = useQueries({
     queries: kids.map(({ c }) => ({
       queryKey: ['energy-balance', { nodeId: c.nodeId, ...base }] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) => api.energyBalance(c.nodeId, base, signal),
+      // the same hours as the top meter: see `useEnergyBalance`
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.energyBalance(c.nodeId, { ...base, from: hourReadFrom(base.from) }, signal),
       enabled: c.kind !== 'meter',
       refetchInterval: 60_000,
     })),
@@ -251,7 +260,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     v !== null && table.incomer ? (100 * v) / table.incomer : null;
   return (
     <div className="op-st-wrap" tabIndex={0} role="region" aria-label="Balance by area">
-      {midnightNote && <MidnightNote />}
+      {midnightNote && <MidnightNote start={start!} />}
       <table className="op-tbl">
         <thead>
           <tr>

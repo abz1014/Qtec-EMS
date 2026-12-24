@@ -844,9 +844,54 @@ describe('Recent events detail', () => {
     expect(lines[1]).toContain('Back online,Feeder B,Recovered,Was offline for');
   });
 
+  it('Last 24 h: the events of the part hour before the first whole one have a bar of their own', async () => {
+    // now 16:25; the window starts 16:25 the day before, the whole-hour bars at 17:00
+    stubApi({
+      ...base,
+      '/events': () => ({
+        items: [ev('1', 'comm_fail', 'a', 23 * 60), ev('2', 'comm_fail', 'a', 23 * 60 + 50)],
+        nextCursor: null,
+      }),
+    });
+    renderDetail(gadgetDoc({ type: 'recent_events', title: 'Recent events', period: 'last_24h' }));
+    await summaryList();
+    const o = lastOption();
+    expect(o.xAxis.data).toHaveLength(25);
+    expect(o.xAxis.data.slice(0, 2)).toEqual(['16:00', '17:00']);
+    expect(o.series[0].data.slice(0, 3)).toEqual([1, 1, 0]);
+  });
+
   it('no-data path: no events in the period', async () => {
     stubApi({ ...base, '/events': () => ({ items: [], nextCursor: null }) });
     renderDetail(gadget());
     expect(await screen.findByText('No events were recorded in today.')).toBeInTheDocument();
   });
+});
+
+describe('Balance detail', () => {
+  it.each(['last_7d', 'last_30d'] as const)(
+    'asks for midnight days, as the card does (%s)',
+    async (period) => {
+      const calls: URL[] = [];
+      stubApi({
+        ...base,
+        '/hierarchy': () => testHierarchy(),
+        '/nodes/s/energy-balance': (u) => {
+          calls.push(u);
+          return { incomer: null, children: [], series: [], warnings: ['nothing'] };
+        },
+      });
+      renderDetail(
+        gadgetDoc({
+          type: 'energy_balance',
+          title: 'Balance',
+          period,
+          sources: [{ kind: 'node', id: 's' }],
+          measurement: 'e_act_del',
+        }),
+      );
+      await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+      expect(calls[0]!.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
+    },
+  );
 });

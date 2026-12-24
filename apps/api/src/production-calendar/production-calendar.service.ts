@@ -13,6 +13,7 @@ import {
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
   SETTING_WEEK_START_DAY,
+  WEEKDAY_NAMES,
   SITE_TIMEZONE,
   WeekStartUpdateSchema,
   weekStartDayOf,
@@ -211,7 +212,11 @@ export class ProductionCalendarService {
       action: 'settings_update',
       targetType: 'site',
       targetId: siteId,
-      detail: { weekStartDay: p.data.weekStartDay, before },
+      // day names, so the audit log reads without a key
+      detail: {
+        weekStartDay: WEEKDAY_NAMES[p.data.weekStartDay - 1],
+        before: WEEKDAY_NAMES[before - 1],
+      },
     });
     return { weekStartDay: p.data.weekStartDay };
   }

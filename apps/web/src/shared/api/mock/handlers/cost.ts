@@ -7,7 +7,7 @@ import {
   siteParts,
   productionBucketStarts,
   startOfSiteDay,
-  startsProductionDay,
+  windowOnProductionDay,
   startOfSiteMonth,
   TariffDocSchema,
   TariffVersionInputSchema,
@@ -194,7 +194,7 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
     // as the API: a window that starts on a production day start has production-day buckets
     const cut = mockCalendarCut();
     const starts =
-      grain === 'day' && startsProductionDay(cut, from)
+      grain === 'day' && windowOnProductionDay(cut, from, to)
         ? productionBucketStarts(from, to, 'day', cut)
         : bucketStarts(grain === 'day' ? startOfSiteDay(from) : startOfSiteMonth(from), to, grain);
     starts.forEach((b0, i) => {

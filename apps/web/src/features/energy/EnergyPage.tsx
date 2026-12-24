@@ -31,7 +31,11 @@ import {
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
-import { productionRangeBlocked, useNodeEnergy } from '@/shared/api/energyQueries';
+import {
+  productionRangeBlocked,
+  readsMonthByMonth,
+  useNodeEnergy,
+} from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -222,10 +226,25 @@ export function EnergyPage() {
     return (node.data?.unassigned ?? []).map((id) => names.get(id) ?? id);
   }, [node.data, devices.data]);
 
+  // month bars read one production month at a time start at the day start: the axis must start there too
+  const cutMonths =
+    !!range &&
+    readsMonthByMonth({
+      grain: effGrain,
+      from: toSiteIso(range.from),
+      to: toSiteIso(range.to),
+      cut: range.cut ?? null,
+    });
   const model = useMemo(
     () =>
-      range ? buildEnergyModel(energyData, selected, { range, grain: effGrain, metric }) : null,
-    [energyData, selected, range, effGrain, metric],
+      range
+        ? buildEnergyModel(energyData, selected, {
+            range: cutMonths ? { ...range, cutMonths } : range,
+            grain: effGrain,
+            metric,
+          })
+        : null,
+    [energyData, selected, range, cutMonths, effGrain, metric],
   );
 
   const pickPreset = (k: PresetKey) => {

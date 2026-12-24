@@ -170,6 +170,9 @@ export function ReportDocument({
               <div key={k}>
                 <dt>{k}</dt>
                 <dd>{v}</dd>
+                {k === 'Period' && meta.periodNote && (
+                  <dd className="rep-pnote">{meta.periodNote}</dd>
+                )}
               </div>
             ))}
           </dl>

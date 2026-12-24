@@ -298,6 +298,11 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.ems-v2 .rep-params dd.rep-pnote {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
 .ems-v2 .rep-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

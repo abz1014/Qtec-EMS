@@ -2,6 +2,7 @@ import {
   addLabelDays,
   type CalendarRuleRecord,
   type ProductionCalendarResponse,
+  WEEKDAY_NAMES,
 } from '@qtech-ems/contracts';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { permissionReason, useAuth } from '@/app/auth';
@@ -192,8 +193,6 @@ function RuleFormView({
   );
 }
 
-const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
 /** The day the week starts on (owner answer C1): a site setting, saved on its own, not dated. */
 function WeekStart({ cal }: { cal: ProductionCalendarResponse }) {
   const { can } = useAuth();
@@ -207,8 +206,9 @@ function WeekStart({ cal }: { cal: ProductionCalendarResponse }) {
         Week start
       </h2>
       <p className="k2-note">
-        &quot;This week&quot; and &quot;last week&quot; start on this day at the day start. The
-        change applies at once, to past weeks on screen too.
+        &quot;This week&quot; on dashboards, trends, alarms and the audit log starts on this day, at
+        the day start. The change applies at once, also to past weeks on screen. Reports still start
+        the week on Monday.
       </p>
       <form
         onSubmit={(e) => {
@@ -226,7 +226,7 @@ function WeekStart({ cal }: { cal: ProductionCalendarResponse }) {
                 setDay(Number(e.target.value));
               }}
             >
-              {WEEKDAYS.map((name, i) => (
+              {WEEKDAY_NAMES.map((name, i) => (
                 <option key={name} value={i + 1}>
                   {name}
                 </option>

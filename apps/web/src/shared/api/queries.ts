@@ -309,12 +309,12 @@ export interface BalanceParams {
 }
 
 /**
- * An hour-grain energy read starts on a whole hour. "Last 24 h" starts inside an hour (now minus 24 h), but the
- * hourly roll-ups cannot split that hour: without this the whole of it would be added, more than 24 hours.
+ * An energy read starts on a whole hour. "Last 24 h" starts inside an hour (now minus 24 h), but the hourly
+ * roll-ups cannot split that hour: without this the whole of it would be added, more than 24 hours.
  */
-export function hourReadFrom(from: string, grain: string): string {
+export function hourReadFrom(from: string): string {
   const t = Date.parse(from);
-  if (grain !== 'hour' || !(t % 3_600_000)) return from;
+  if (!(t % 3_600_000)) return from;
   return new Date(Math.ceil(t / 3_600_000) * 3_600_000).toISOString();
 }
 
@@ -324,7 +324,7 @@ export function useEnergyBalance(p: BalanceParams | null) {
     queryKey: ['energy-balance', p] as const,
     queryFn: ({ signal }) => {
       const { nodeId, ...q } = p as BalanceParams;
-      return api.energyBalance(nodeId, { ...q, from: hourReadFrom(q.from, q.grain) }, signal);
+      return api.energyBalance(nodeId, { ...q, from: hourReadFrom(q.from) }, signal);
     },
     enabled: p !== null,
     refetchInterval: 60_000,

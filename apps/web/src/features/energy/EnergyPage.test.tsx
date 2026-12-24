@@ -429,3 +429,56 @@ describe('EnergyPage with a day start that is not a whole hour', () => {
     expect(screen.queryByRole('status', { name: 'Loading energy' })).toBeNull();
   });
 });
+
+describe('EnergyPage month bars on the production day (A1)', () => {
+  it('a range from the 1st at 06:00 keeps its month bar, and the bar is the total', async () => {
+    let csv = '';
+    vi.stubGlobal(
+      'Blob',
+      class {
+        constructor(parts: string[]) {
+          csv = parts.join('');
+        }
+      },
+    );
+    URL.createObjectURL = () => 'blob:x';
+    URL.revokeObjectURL = () => undefined;
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    setup((u) => {
+      if (u.pathname.endsWith('/sites')) return json([{ id: 'site', name: 'Plant' }]);
+      if (u.pathname.endsWith('/devices')) return json(devices);
+      if (u.pathname.endsWith('/energy/nodes')) {
+        // days are cut at the day start (the window's own start); months at midnight, as the service does
+        const from = Date.parse(u.searchParams.get('from')!);
+        const site = new Date(from + 5 * 3_600_000);
+        const monthly = u.searchParams.get('grain') === 'month';
+        const start = monthly
+          ? Date.UTC(site.getUTCFullYear(), site.getUTCMonth(), 1) - 5 * 3_600_000
+          : from;
+        return json({
+          ...energyFor(u),
+          devices: ['a', 'b'].map((id) => ({
+            deviceId: id,
+            tagKey: 'e_act_del',
+            unit: 'Wh',
+            series: [bucket(start, 101_000, true)],
+            total: 101,
+            complete: true,
+          })),
+        });
+      }
+      return json({}, 404);
+    }, '?preset=month');
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      const lines = csv.trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain('101.000,101.000,202.000');
+    });
+    click.mockRestore();
+  });
+});

@@ -2,7 +2,7 @@ import {
   CostQuerySchema,
   EMPTY_TARIFF,
   productionDaysBetween,
-  startsProductionDay,
+  windowOnProductionDay,
   type CostBucket,
   type CostComponents,
   type CostResponse,
@@ -94,7 +94,7 @@ export const costHandler: MockHandler = ({ path, method, url }) => {
   const cut = mockCalendarCut();
   const real = { from: fromF1(range.from), to: fromF1(range.to) };
   const bins =
-    grain === 'day' && startsProductionDay(cut, real.from)
+    grain === 'day' && windowOnProductionDay(cut, real.from, real.to)
       ? productionDaysBetween(cut.rules, cut.timeZone, real.from, real.to).map((day) => {
           const t = toF1(day.start);
           const t0 = Math.max(t, range.from);

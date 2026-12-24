@@ -6,8 +6,8 @@ import {
   productionMonthsBetween,
   rebucketManyToProductionPeriods,
   siteParts,
-  startsProductionDay,
   sumToBucket,
+  windowOnProductionDay,
   type EnergyBucket,
   type PeriodCut,
 } from '@qtech-ems/contracts';
@@ -56,7 +56,9 @@ export function productionRangeBlocked(
   fromMs: number,
   toMs: number,
 ): boolean {
-  return !!cut && startsProductionDay(cut, fromMs) && periodNeedsSubHourData(cut, fromMs, toMs);
+  return (
+    !!cut && windowOnProductionDay(cut, fromMs, toMs) && periodNeedsSubHourData(cut, fromMs, toMs)
+  );
 }
 
 /** True when a month-grain request is read as hours and added up per production month (reports). */
@@ -79,12 +81,14 @@ function productionDaysBlocked(p: { from: string; to: string; cut?: PeriodCut | 
 export function readsMonthByMonth(p: {
   grain: EnergyGrain;
   from: string;
+  to: string;
   cut?: PeriodCut | null;
 }): boolean {
   if (!p.cut || p.grain !== 'month') return false;
   const t = Date.parse(p.from);
   return (
-    startsProductionDay(p.cut, t) && productionMonthAt(p.cut.rules, p.cut.timeZone, t).start === t
+    productionMonthAt(p.cut.rules, p.cut.timeZone, t).start === t &&
+    windowOnProductionDay(p.cut, t, Date.parse(p.to))
   );
 }
 
@@ -193,7 +197,7 @@ export function useNodeEnergy(
           cut!,
         );
       return api.nodeEnergy(
-        hours ? { ...rest, grain: 'hour' } : { ...rest, from: hourReadFrom(rest.from, rest.grain) },
+        { ...rest, from: hourReadFrom(rest.from), ...(hours ? { grain: 'hour' as const } : {}) },
         signal,
       );
     },
@@ -232,7 +236,7 @@ export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } 
         api.nodeEnergy({ deviceId: ids, tagKey: p.tagKey, from, to, grain }, signal);
       return monthly
         ? fetchProductionMonths(read, p.from, p.to, cut!)
-        : read(hourReadFrom(p.from, grain), p.to);
+        : read(hourReadFrom(p.from), p.to);
     },
     select,
     enabled: ids.length > 0 && !blocked,

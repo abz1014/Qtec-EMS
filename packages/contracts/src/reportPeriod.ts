@@ -20,7 +20,7 @@ import {
   type PeriodCut,
   type PeriodGrain,
 } from "./periods";
-import { productionDayAt } from "./productionCalendar";
+import { productionDayAt, zonedParts } from "./productionCalendar";
 import { productionMonthBucketStarts } from "./productionDayBuckets";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
 import type { ReportParams, ReportTemplateId } from "./reports";
@@ -60,6 +60,34 @@ const dateText = (ms: number): string => {
 const dateTimeText = (ms: number): string =>
   `${dateText(ms)} ${p2(siteParts(ms).h)}:${p2(new Date(ms + SITE_OFFSET_MS).getUTCMinutes())}`;
 
+/** "06:00": when the site's production day that holds `now` started; null on a site whose day starts at 00:00. */
+export function offMidnightDayStart(cut: PeriodCut, now: number): string | null {
+  const p = zonedParts(productionDayAt(cut.rules, cut.timeZone, now).start, cut.timeZone);
+  return p.h === 0 && p.min === 0 ? null : `${p2(p.h)}:${p2(p.min)}`;
+}
+
+/** The report presets that run from midnight while the screens count days from the day start. */
+const NOTED_PRESETS: readonly string[] = ["last_7d", "last_30d", "this_year", "custom"];
+
+/**
+ * The line under a report's period when its days run from midnight to midnight and the dashboards' days do not;
+ * null otherwise. `from` and `to` are the report's window.
+ */
+export function reportMidnightNote(
+  preset: string,
+  from: number,
+  to: number,
+  cut: PeriodCut | null | undefined,
+  now: number,
+): string | null {
+  if (!cut || !NOTED_PRESETS.includes(preset) || !isSiteMidnight(from) || !isSiteMidnight(to))
+    return null;
+  const start = offMidnightDayStart(cut, now);
+  return start === null
+    ? null
+    : `Days in this report run from midnight to midnight. Dashboards count days from ${start}, so totals can differ a little.`;
+}
+
 /**
  * The period of a report as printed in its header, end exclusive. A range between site midnights reads
  * "04 Nov 2026 to 03 Dec 2026" (the last day). A range cut on the production day shows its times:
@@ -97,8 +125,11 @@ function cutOnProductionDay(c: PeriodCut, from: number, to: number): boolean {
 
 const REPORT_PRODUCTION_PRESETS: readonly string[] = [
   "today",
+  "today_over_yesterday",
   "yesterday",
   "this_week",
+  "week_over_week",
+  "this_week_over_last",
   "last_week",
   "this_month",
   "last_month",

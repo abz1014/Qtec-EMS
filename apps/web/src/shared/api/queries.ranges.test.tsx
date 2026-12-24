@@ -19,8 +19,8 @@ import { customRange, presetRange } from '@/features/energy/model';
 import { auditRange } from '@/features/setup/audit/auditQuery';
 import { parseLegacyQuery } from '@/features/trends/v2/model';
 import { api } from './client';
-import { useNodeEnergy } from './energyQueries';
-import { hourReadFrom } from './queries';
+import { useEnergy, useNodeEnergy } from './energyQueries';
+import { hourReadFrom, useEnergyBalance } from './queries';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -76,9 +76,47 @@ describe('Last 24 h energy', () => {
     );
     await waitFor(() => expect(spy).toHaveBeenCalled());
     expect(spy.mock.calls[0]![0].from).toBe(iso(at(2026, 12, 16, 15)));
-    // a day read and a read that already starts on the hour are sent as they are
-    expect(hourReadFrom(toSiteIso(r.current.from), 'day')).toBe(toSiteIso(r.current.from));
-    expect(hourReadFrom('2026-12-16T15:00:00+05:00', 'hour')).toBe('2026-12-16T15:00:00+05:00');
+    // a read that already starts on the hour is sent as it is
+    expect(hourReadFrom('2026-12-16T15:00:00+05:00')).toBe('2026-12-16T15:00:00+05:00');
+  });
+
+  it.each(['day', 'month'] as const)(
+    'a read at %s grain starts on the same whole hour',
+    async (grain) => {
+      const r = resolvePeriod('last_24h', at(2026, 12, 17, 14, 23), 'none', cut);
+      const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response([]));
+      renderHook(
+        () =>
+          useNodeEnergy({
+            tagKey: 'e_act_del',
+            from: toSiteIso(r.current.from),
+            to: toSiteIso(r.current.to),
+            grain,
+          }),
+        { wrapper: wrap() },
+      );
+      await waitFor(() => expect(spy).toHaveBeenCalled());
+      expect(spy.mock.calls[0]![0].from).toBe(iso(at(2026, 12, 16, 15)));
+    },
+  );
+
+  it('useEnergy and useEnergyBalance start on the whole hour too', async () => {
+    const r = resolvePeriod('last_24h', at(2026, 12, 17, 14, 23), 'none', cut);
+    const from = toSiteIso(r.current.from);
+    const to = toSiteIso(r.current.to);
+    const energy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response([]));
+    const balance = vi.spyOn(api, 'energyBalance').mockResolvedValue({} as never);
+    renderHook(
+      () => {
+        useEnergy({ deviceIds: ['m1'], tagKey: 'e_act_del', from, to, grain: 'hour' });
+        useEnergyBalance({ nodeId: 'n1', tagKey: 'e_act_del', from, to, grain: 'hour' });
+      },
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(energy).toHaveBeenCalled());
+    await waitFor(() => expect(balance).toHaveBeenCalled());
+    expect(energy.mock.calls[0]![0].from).toBe(iso(at(2026, 12, 16, 15)));
+    expect(balance.mock.calls[0]![1].from).toBe(iso(at(2026, 12, 16, 15)));
   });
 });
 

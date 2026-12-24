@@ -174,6 +174,16 @@ export function hasPartHourStart(rules: readonly CalendarRule[]): boolean {
 /** Site setting key (app.site_setting) of the week-start day, stored as `{"v": 1..7}` (1 = Monday). */
 export const SETTING_WEEK_START_DAY = "week_start_day";
 export const DEFAULT_WEEK_START_DAY = 1;
+/** Names of the week-start day, in the order of its value: 1 (Monday) to 7 (Sunday). */
+export const WEEKDAY_NAMES = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+] as const;
 
 /** The stored week-start day, or Monday when it was never set or is not 1 to 7. */
 export function weekStartDayOf(value: unknown): number {

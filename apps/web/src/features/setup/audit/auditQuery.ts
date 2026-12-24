@@ -14,13 +14,13 @@ import {
 
 const DAY = 86_400_000;
 
-/** Period presets of the viewer. Weeks start on Monday; every boundary is Pakistan time. */
+/** Period presets of the viewer. Weeks start on the site's week-start day; every boundary is Pakistan time. */
 export const AUDIT_PRESETS = [
   { id: 'today', label: 'Today' },
   { id: 'yesterday', label: 'Yesterday' },
   { id: 'last_7d', label: 'Last 7 days' },
-  { id: 'this_week', label: 'This week (Mon-Sun)' },
-  { id: 'last_week', label: 'Last week (Mon-Sun)' },
+  { id: 'this_week', label: 'This week' },
+  { id: 'last_week', label: 'Last week' },
   { id: 'this_month', label: 'This month' },
   { id: 'last_month', label: 'Last month' },
   { id: 'all', label: 'All time' },

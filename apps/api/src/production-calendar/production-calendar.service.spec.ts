@@ -184,7 +184,7 @@ describe('ProductionCalendarService', () => {
     expect((await svc.get('s1', NOW)).weekStartDay).toBe(7);
     expect(audit.record).toHaveBeenCalledWith(
       req,
-      expect.objectContaining({ detail: { weekStartDay: 7, before: 1 } }),
+      expect.objectContaining({ detail: { weekStartDay: 'Sunday', before: 'Monday' } }),
     );
     for (const bad of [0, 8, 1.5, '2', undefined])
       await expect(svc.setWeekStart('s1', { weekStartDay: bad }, req)).rejects.toBeInstanceOf(
