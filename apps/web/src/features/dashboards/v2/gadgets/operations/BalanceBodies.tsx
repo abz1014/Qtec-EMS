@@ -42,6 +42,11 @@ function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
   return {
     period,
     midnightNote: midnight && startOfSiteDay(today) !== today,
+    // "This week" / "This month" start at the day start while the service still cuts the day bars at midnight
+    partDayBars:
+      !midnight &&
+      period.grain !== 'hour' &&
+      startOfSiteDay(period.current.from) !== period.current.from,
     from: toSiteIso(period.current.from),
     to: toSiteIso(Math.min(period.current.to, period.now)),
   };
@@ -53,7 +58,7 @@ const kwhCell = (v: number | null) => fmtNumber(v, 0);
 export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to, midnightNote } = useRange(doc, preset);
+  const { period, from, to, midnightNote, partDayBars } = useRange(doc, preset);
   const q = useEnergyBalance(
     node
       ? { nodeId: node, ...(siteId ? { siteId } : {}), tagKey: TAG, from, to, grain: period.grain }
@@ -125,7 +130,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
-        {midnightNote && <MidnightNote />}
+        {(midnightNote || partDayBars) && <MidnightNote />}
       </div>
       <div className="op-bal-chart">
         <Fill
