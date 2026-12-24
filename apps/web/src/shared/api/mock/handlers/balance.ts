@@ -110,7 +110,8 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     ...children.filter((c) => c.kind !== 'unmeasured'),
   ])
     for (const d of s.deviceIds)
-      if (!meters.has(d)) meters.set(d, s.deviceIds.length === 1 ? s.name : (names.get(d) ?? d));
+      if (!meters.has(d))
+        meters.set(d, h.nodes.find((n) => n.deviceId === d)?.name ?? names.get(d) ?? d);
   const hasData = (d: string) => (perDevice.get(d)?.size ?? 0) > 0;
   // the share of the period per meter, by the same rule as the API
   const shareOf = (d: string) =>

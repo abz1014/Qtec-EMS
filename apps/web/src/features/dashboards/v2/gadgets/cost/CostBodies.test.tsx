@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +12,7 @@ import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { getV2Gadget } from '../registry';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { costNote } from './CostViews';
 
 const chart = vi.hoisted(() => ({
   calls: [] as Array<{
@@ -334,11 +335,57 @@ describe('cost gadgets', () => {
       }),
     );
     mount(doc({ type: 'cost_total', period: 'last_30d', options: { view: 'by_area' } }));
-    expect(
-      await screen.findByText(
-        /Unmetered \/ losses: not available, incomplete data \(data from \d+ of \d+ meters? \(Alpha/,
-      ),
-    ).toBeInTheDocument();
+    const note = await screen.findByTestId('cost-warnings');
+    fireEvent.click(note);
+    expect(note.textContent).toMatch(
+      /Unmetered \/ losses: not available, incomplete data \(data from \d+ of \d+ meters? \(Alpha/,
+    );
+  });
+
+  it('by_area: an area with a cost built on a low meter leaves no loss, and is named, also in the CSV', async () => {
+    hier.value = { data: testHierarchy() };
+    const sentence = 'The total is partial: data from 1 of 2 meters (X: 19% of period).';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = new URL(String(input), 'http://localhost');
+        const r = costResponse(u, true);
+        const node = u.searchParams.get('nodeIds');
+        if (!node) r.totals = parts(70);
+        if (node === 'a' || !node) {
+          r.incomplete = true;
+          r.warnings = ['Energy data is incomplete for part of the period', sentence];
+        }
+        return new Response(JSON.stringify(r), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    const reported: Array<{ rows: unknown[][] } | null> = [];
+    mount(doc({ type: 'cost_total', period: 'last_30d', options: { view: 'by_area' } }), (_k, c) =>
+      reported.push(c as never),
+    );
+    const note = await screen.findByTestId('cost-warnings');
+    // short on the card; the generic sentence is dropped next to the one that names the meters
+    expect(note.textContent).toBe(
+      'The total is partial: data from 1 of 2 meters. Unmetered / losses: not available, incomplete data.',
+    );
+    fireEvent.click(note);
+    expect(note.textContent).toBe(
+      `${sentence} Unmetered / losses: not available, incomplete data (Alpha).`,
+    );
+    const chartData = chart.calls.at(-1)!.data as { categories: string[] };
+    expect(chartData.categories).not.toContain('Unmetered / losses');
+    const rows = reported.filter(Boolean).at(-1)!.rows;
+    expect(rows.map((r) => r[0])).toContain('Alpha (incomplete data)');
+    expect(rows.at(-1)).toEqual(['Unmetered / losses: not available, incomplete data', null]);
+  });
+
+  it('a lone "Energy data is incomplete" warning gets its full stop', () => {
+    expect(costNote(['Energy data is incomplete for part of the period']).full).toBe(
+      'Energy data is incomplete for part of the period.',
+    );
   });
 
   it('shows an error with Retry when GET /cost fails', async () => {

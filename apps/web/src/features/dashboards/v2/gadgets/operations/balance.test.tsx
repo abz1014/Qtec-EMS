@@ -1,5 +1,6 @@
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
@@ -314,5 +315,68 @@ describe('F-10: an incomplete balance states no loss per day either', () => {
     const low = { expected: 2, withData: 2, missing: [], low: [{ name: 'A', reason: null }] };
     expect(buildBalance(bal(low)).lossPct).toEqual([null]);
     expect(buildBalance(bal({ expected: 2, withData: 2, missing: [] })).lossPct).toEqual([40]);
+  });
+});
+
+describe('F-10: the balance CSV of an incomplete period', () => {
+  it('leaves the loss kWh and % empty', async () => {
+    const meter = (id: string) => ({ nodeId: id, name: id, kind: 'meter', deviceIds: [id] });
+    stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: meter('m1'),
+        children: [meter('m2')],
+        series: [
+          {
+            ts: '2026-12-02T01:00:00.000Z',
+            incomerKwh: 100,
+            childrenKwh: 60,
+            residualKwh: 40,
+            residualPct: 40,
+            byChild: [60],
+          },
+        ],
+        summary: { incomerKwh: 100, childrenKwh: 60, residualKwh: null, residualPct: null },
+        coverage: {
+          expected: 2,
+          withData: 2,
+          missing: [],
+          low: [{ name: 'm2', reason: null }],
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'B',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    let csv: { rows: unknown[][] } | null = null;
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <GadgetCsvContext.Provider value={((_k: string, c: never) => (csv = c ?? csv)) as never}>
+            <EnergyBalanceBody
+              doc={doc}
+              period={doc.period ?? null}
+              maximized={false}
+              sources={resolveGadgetSources(doc.sources, hier)}
+            />
+          </GadgetCsvContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(csv?.rows).toHaveLength(1));
+    expect(csv!.rows[0]!.slice(1)).toEqual([100, 60, null, null]);
   });
 });

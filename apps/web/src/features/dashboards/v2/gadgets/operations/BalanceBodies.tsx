@@ -194,6 +194,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       rows,
       incomer: inc,
       children: top.data.summary.childrenKwh,
+      childrenEstimated: top.data.summary.childrenEstimatedKwh ?? null,
       loss: top.data.summary.residualKwh,
       name: top.data.incomer?.name ?? 'Incomer',
       coverage: top.data.coverage ?? null,
@@ -284,8 +285,14 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
                 <CoverageNote coverage={r.coverage} className="op-cov" />
               </td>
               <td className="op-n">{r.meters}</td>
-              <td className="op-n">{kwhCell(r.sumKwh)}</td>
-              <td className="op-n">{kwhCell(r.areaKwh)}</td>
+              <td className="op-n">
+                {kwhCell(r.sumKwh)}
+                <EstimatedMark kwh={r.sumEstimatedKwh ?? null} />
+              </td>
+              <td className="op-n">
+                {kwhCell(r.areaKwh)}
+                <EstimatedMark kwh={r.areaEstimatedKwh ?? null} />
+              </td>
               <td className="op-n">{fmtNumber(r.diffKwh, 1)}</td>
               <td className="op-n">{fmtNumber(r.share, 1)}</td>
             </tr>
@@ -294,7 +301,10 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>Sum of areas</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.children)}</td>
+            <td className="op-n">
+              {kwhCell(table.children)}
+              <EstimatedMark kwh={table.childrenEstimated} />
+            </td>
             <td />
             <td className="op-n">{fmtNumber(pct(table.children), 1)}</td>
           </tr>

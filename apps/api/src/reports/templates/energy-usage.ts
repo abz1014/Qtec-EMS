@@ -510,7 +510,9 @@ async function costTile(
       ports.cost({ nodeIds, from: new Date(from), to: new Date(to) }, signal),
     );
     if (c.configured && c.totals.total !== null) {
-      const partial = c.warnings?.find((w) => w.startsWith('The total is partial:'));
+      const partial = c.warnings
+        ?.find((w) => w.startsWith('The total is partial:'))
+        ?.replace('The total is', 'The energy cost is');
       return { state: 'value', total: c.totals.total, note: '', ...(partial ? { partial } : {}) };
     }
     // a tariff is set but the only meters were retired before the period: not "Set tariff"

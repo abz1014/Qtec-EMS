@@ -59,11 +59,13 @@ describe('measuredFrom (F-10, same start as data health #286)', () => {
         return [
           { device_id: 'd-a', enabled_at: at('2026-12-10T00:00:00Z') },
           { device_id: 'd-b', enabled_at: null },
+          { device_id: 'd-d', enabled_at: at('2026-12-14T00:00:00Z') },
         ];
       },
       firstAnalogSamples: async () => [
         { device_id: 'd-a', first_bucket: at('2026-12-12T00:00:00Z') },
         { device_id: 'd-b', first_bucket: at('2026-12-11T00:00:00Z') },
+        { device_id: 'd-d', first_bucket: at('2026-12-12T00:00:00Z') },
       ],
     }) as unknown as HistoryRepository;
 
@@ -101,5 +103,20 @@ describe('measuredFrom (F-10, same start as data health #286)', () => {
     await measuredFrom(hist(c1), ['d-a'], new Date(), now);
     await measuredFrom(hist(c2), ['d-a'], new Date(), now);
     expect([c1.n, c2.n]).toEqual([1, 1]);
+  });
+});
+
+describe('measuredFrom: enabled again after the first reading', () => {
+  it('takes enabled_at when it is the later one', async () => {
+    const hist = {
+      analogTagCounts: async () => [
+        { device_id: 'd', enabled_at: new Date('2026-12-14T00:00:00Z') },
+      ],
+      firstAnalogSamples: async () => [
+        { device_id: 'd', first_bucket: new Date('2026-12-12T00:00:00Z') },
+      ],
+    } as unknown as HistoryRepository;
+    const m = await measuredFrom(hist, ['d'], new Date('2026-12-16T00:00:00Z'));
+    expect(m.get('d')).toBe(Date.parse('2026-12-14T00:00:00Z'));
   });
 });

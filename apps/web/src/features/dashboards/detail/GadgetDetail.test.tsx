@@ -815,6 +815,13 @@ describe('Ranking detail', () => {
     expect(item('Data quality').getByText('50.0%')).toBeInTheDocument();
   });
 
+  it('a source without data is named in the totals note (F-10)', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000, ['b']) });
+    renderDetail(gadget({ period: 'last_7d' }));
+    await summaryList();
+    expect(screen.getByText(/The totals are partial: data from 1 of 2 meters/)).toBeInTheDocument();
+  });
+
   it('no-data path', async () => {
     stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderDetail(gadget({ period: 'last_7d' }));

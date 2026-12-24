@@ -4,6 +4,7 @@ import {
   AlarmRule,
   HierarchyNode,
   HierarchyIcon,
+  SupplyType,
   HierarchyKind,
   LibraryKind,
   LibraryScope,
@@ -417,6 +418,7 @@ interface NodeRow {
   icon: HierarchyIcon | null;
   rating_kv: number | null;
   rating_kva: number | null;
+  supply_type: SupplyType | null;
   path: string;
   depth: number;
 }
@@ -491,7 +493,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
       [siteId],
     );
     const rows = await this.db.query<NodeRow>(
-      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth
          FROM hierarchy_node WHERE site_id = $1 ORDER BY depth, sort_order, id`,
       [siteId],
     );
@@ -507,6 +509,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
         ...(r.icon !== null ? { icon: r.icon } : {}),
         ...(r.rating_kv !== null ? { ratingKv: Number(r.rating_kv) } : {}),
         ...(r.rating_kva !== null ? { ratingKva: Number(r.rating_kva) } : {}),
+        ...(r.supply_type !== null ? { supplyType: r.supply_type } : {}),
       })),
     );
     return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
@@ -537,8 +540,8 @@ export class PgHierarchyRepository implements HierarchyRepository {
         // `nodes` is parents-first, so the self-FK is satisfied row by row.
         await tx.execute(
           `INSERT INTO hierarchy_node
-             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
           [
             siteId,
             n.id,
@@ -551,6 +554,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
             n.icon ?? null,
             n.ratingKv ?? null,
             n.ratingKva ?? null,
+            n.supplyType ?? null,
             n.path,
             n.depth,
           ],

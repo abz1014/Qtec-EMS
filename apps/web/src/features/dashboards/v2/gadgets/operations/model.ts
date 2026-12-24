@@ -14,6 +14,7 @@ import {
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
+import { isHousekeeping, kindMeta } from '@/features/events/model';
 import { isCountedAd3 } from '@/shared/alarms/counts';
 import { isThdReported } from '@/shared/metrics/thd';
 
@@ -451,6 +452,9 @@ export interface AreaRow {
   areaKwh: number | null;
   diffKwh: number | null;
   share: number | null;
+  /** The estimated (gap) part of the two kWh figures; a meter's own row has none (the API gives none per child). */
+  sumEstimatedKwh?: number;
+  areaEstimatedKwh?: number;
   /** Meters behind this area's figures and which have no data (B-2). */
   coverage: MeterCoverage | null;
 }
@@ -490,10 +494,15 @@ export function areaRow(
         ? 0
         : area - sum
       : null;
+  const belowEst = bal.series.reduce((a, b) => a + (b.childrenEstimatedKwh ?? 0), 0);
+  const sumEst = bal.incomer ? (bal.summary.childrenEstimatedKwh ?? 0) : belowEst;
+  const areaEst = bal.incomer ? (bal.summary.incomerEstimatedKwh ?? 0) : belowEst;
   return {
     id: child.nodeId,
     name: child.name,
     meters,
+    sumEstimatedKwh: sumEst,
+    areaEstimatedKwh: areaEst,
     sumKwh: sum,
     areaKwh: area,
     diffKwh: diff,
@@ -591,7 +600,11 @@ export interface CommTimelineRow {
 const COMM_LOSS_TEXT = 'No response from meter (timeout)';
 
 /** Event feed items that are not communication entries: the communication alarms already carry those. */
-const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind);
+const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind) && !isHousekeeping(e);
+
+/** A feed event without its own message: the partial reads by their label, the rest by their kind. */
+const systemText = (kind: string) =>
+  kind.startsWith('partial_read') ? kindMeta(kind).label : kind.replace(/_/g, ' ');
 
 /**
  * Communication Events (mockup): the period's communication-loss alarms and system events (device-event feed)
@@ -635,7 +648,7 @@ export function commTimeline(
       active: false,
       durationMs: null,
       deviceId: e.deviceId,
-      text: typeof msg === 'string' && msg ? msg : e.kind.replace(/_/g, ' '),
+      text: typeof msg === 'string' && msg ? msg : systemText(e.kind),
     });
   }
   return rows.sort((a, b) => b.at - a.at);

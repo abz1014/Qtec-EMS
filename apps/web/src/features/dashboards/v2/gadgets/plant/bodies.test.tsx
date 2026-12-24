@@ -650,3 +650,11 @@ describe('plant gadgets with a day start that is not a whole hour', () => {
     expect(await screen.findByText(SUB_HOUR_DAY_START_MESSAGE)).toBeInTheDocument();
   });
 });
+
+describe('Meter Ranking by Day: a meter without data (F-10)', () => {
+  it('names it next to the totals', async () => {
+    const h = serve({ totals: { ...TOTALS, b1: null } });
+    renderBody(RankingByDayBody, { type: 'ranking_by_day', title: 'R', period: 'last_7d' }, h);
+    expect((await screen.findByTestId('coverage-note')).textContent).toMatch(/data from \d+ of/);
+  });
+});

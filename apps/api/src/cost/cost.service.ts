@@ -3,6 +3,7 @@ import {
   buildCoverage,
   COVERAGE_MISSING_BELOW,
   coverageNote,
+  isIncomplete,
   coverageShare,
   CostQuerySchema,
   isTariffConfigured,
@@ -287,7 +288,21 @@ export class CostService {
         };
       }),
     );
-    const covNote = coverageNote(cov);
+    // answers 19, 200: below 100% is already partial data and the cost says so. Such a meter (95% or more) is neither
+    // missing nor "low", so it does not hide a loss (answer 18): `incomplete` below stays false for it
+    const under = sel.deviceIds.filter((id) => (shareOf.get(id) ?? 1) < 1);
+    const covNote =
+      coverageNote(cov) ??
+      coverageNote({
+        expected: cov.expected,
+        withData: cov.expected,
+        missing: [],
+        low: under.map((id) => ({
+          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          reason: null,
+          pct: shareOf.get(id)!,
+        })),
+      });
     if (covNote) warnings.push(`The total is partial: ${covNote}.`);
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
@@ -312,7 +327,7 @@ export class CostService {
             (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
           ),
         }
-      : cost;
+      : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */

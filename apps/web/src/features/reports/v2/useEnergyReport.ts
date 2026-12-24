@@ -81,7 +81,9 @@ export function useReportCost(
     if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
     if (isError || !data) return { state: 'error' };
-    const partial = data.warnings?.find((w) => w.startsWith('The total is partial:'));
+    const partial = data.warnings
+      ?.find((w) => w.startsWith('The total is partial:'))
+      ?.replace('The total is', 'The energy cost is');
     const flag = partial ? { partial } : {};
     if (data.configured && data.totals.total !== null)
       return { state: 'value', total: data.totals.total, note: '', ...flag };

@@ -337,8 +337,17 @@ describe('CostService: B-2 partial total', () => {
     expect(near.warnings).toContain(
       'The total is partial: incomplete data (Feeder C: 93% of period).',
     );
-    const fine = await make({ 'd-c': { minutes: 58 } }, ['d-a', 'd-c']).cost(q as never);
-    expect(fine.warnings.join(' ')).not.toContain('The total is partial');
+    expect(near.incomplete).toBe(true);
+    const full = await make({}, ['d-a', 'd-c']).cost(q as never);
+    expect(full.warnings.join(' ')).not.toContain('The total is partial');
+    expect(full.incomplete).toBeUndefined();
+  });
+  it('F-10: at 95% to 99% the cost says it is partial, but does not hide a loss (answers 18, 19, 200)', async () => {
+    const r = await make({ 'd-c': { minutes: 58 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: incomplete data (Feeder C: 96% of period).',
+    );
+    expect(r.incomplete).toBeUndefined();
   });
   it("F-10: over several 62-day chunks a meter gets one share and one reason, not the last chunk's", async () => {
     // 75 days = two chunks; d-c has energy only in the first, d-a in both
@@ -362,6 +371,33 @@ describe('CostService: B-2 partial total', () => {
     expect(note).not.toContain('no data in period');
     // asked once for the whole period, not once per meter per chunk
     expect(calls.reasons).toHaveLength(1);
+  });
+  it('F-10: the last 62-day chunk counts too', async () => {
+    // d-c has energy only in the second chunk: it must not read as "no data in period"
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0 + 3_600_000) };
+    const svc = make({}, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: (x: never) => Promise<unknown> } })
+      .energy;
+    const base = energy.nodeEnergy.bind(energy);
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date }) => {
+      const r = (await base(x as never)) as { devices: { series: { energy: string | null }[] }[] };
+      if (x.deviceIds[0] === 'd-c' && x.from.getTime() === from)
+        r.devices[0]!.series[0]!.energy = null;
+      return r;
+    };
+    const r = await svc.cost(long as never);
+    const note = r.warnings.find((w) => w.startsWith('The total is partial'))!;
+    expect(note).toContain('% of period');
+    expect(note).not.toContain('data from 1 of 2 meters (Feeder C)');
+    expect(note).not.toContain('no data');
+  });
+  it('F-10: an unsupported unit is named as a setup problem', async () => {
+    const warns = 'tag "e_act_del" of device "d-c" has unsupported unit "kJ"';
+    const r = await make({ 'd-c': { warns } }, ['d-a']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: unit not supported).',
+    );
   });
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);
