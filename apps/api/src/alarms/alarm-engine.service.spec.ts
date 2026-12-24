@@ -4299,6 +4299,51 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     });
   });
 
+  it('two outages of one line in one poll: the old record ends with its text, the new row has its own', async () => {
+    const { f } = await setup();
+    // rows as the repositories keep them: one open row per rule and source, a second pick-up renames it
+    type Row = { id: string; ruleId: string; deviceId: string; open: boolean; name: unknown };
+    const rows: Row[] = [];
+    type In = { id: string; ruleId: string; deviceId: string; detail: Record<string, unknown> };
+    f.instances['pickup']!.mockImplementation(async (i: In) => {
+      const open = rows.find((r) => r.open && r.ruleId === i.ruleId && r.deviceId === i.deviceId);
+      if (open) open.name = i.detail['ruleName'];
+      else rows.push({ ...i, open: true, name: i.detail['ruleName'] });
+      return { kind: open ? 'existing' : 'opened', alarm: { id: open?.id ?? i.id } };
+    });
+    f.instances['dropout']!.mockImplementation(async (id: string) => {
+      const row = rows.find((r) => r.id === id);
+      if (row) row.open = false;
+      return null;
+    });
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+      await f.host.flush();
+    };
+    const line = (n: number, t: number, kind: string) =>
+      ev(n, t, kind, null, { connection: 'gw1', devices: ['m1', 'm2'] });
+    f.now.t = T0 + MIN;
+    await poll([line(1, T0 + MIN, 'line_down')]);
+    f.now.t = T0 + 13 * MIN;
+    await poll([line(2, T0 + 13 * MIN, 'line_restored')]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 14 * MIN);
+    await f.host.flush();
+    f.now.t = T0 + 26 * MIN;
+    await poll([line(3, T0 + 20 * MIN, 'line_down'), line(4, T0 + 25 * MIN, 'line_restored')]);
+    const records = rows.filter((r) => r.ruleId === systemRuleUuid('sys.line_gap'));
+    expect(records.map((r) => [r.open, r.name])).toEqual([
+      [false, 'Data gap after line outage: 2 meters, 12 min'],
+      [true, 'Data gap after line outage: 2 meters, 5 min'],
+    ]);
+  });
+
   it('a catch-up never announces the data-gap record, whatever its priority', async () => {
     const notified: [string, string][] = [];
     const { f } = await setup({
