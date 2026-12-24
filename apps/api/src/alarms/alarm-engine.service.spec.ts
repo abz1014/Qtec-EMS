@@ -3966,3 +3966,250 @@ describe('F-12b: meter-offline messages are held for 60 s (owner answer G4)', ()
     ]);
   });
 });
+
+describe('F-12b review: held messages, restarts and the live stream', () => {
+  const MIN = 60_000;
+  const COMM_ID = '99999999-9999-4999-8999-999999999971';
+  const LINE_ID = '99999999-9999-4999-8999-999999999972';
+  const GAP_ID = '99999999-9999-4999-8999-999999999973';
+  const sysRow = (id: string, rule: string, deviceId: string, over: Record<string, unknown> = {}) =>
+    storedRow({
+      id,
+      kind: 'system',
+      ruleId: systemRuleUuid(rule),
+      deviceId,
+      level: '',
+      category: 'system_health',
+      tagKey: null,
+      direction: 'none',
+      detail: { ruleName: rule },
+      ...over,
+    });
+  const commRow = () =>
+    sysRow(COMM_ID, 'sys.comm_lost', 'm1', {
+      kind: 'comm_loss',
+      direction: 'lost',
+      detail: { ruleName: 'Meter communication lost' },
+    });
+  const ev = (n: number, t: number, kind: string, device: string | null, detail: unknown = {}) => ({
+    id: `aaaaaaaa-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`,
+    time: new Date(t).toISOString(),
+    kind,
+    device_id: device,
+    detail,
+  });
+  type F = Awaited<ReturnType<typeof make>>;
+  const inner = (f: F) =>
+    f.host as unknown as {
+      live: { status: () => string };
+      history: { eventsSince: jest.Mock };
+      settings: { put: jest.Mock };
+      onUpstream: (s: 'up' | 'down') => void;
+    };
+  const tickAt = async (f: F, t: number) => {
+    f.now.t = t;
+    await f.host.tick(t);
+  };
+  const lost = (f: F, ...meters: string[]) => {
+    for (const m of meters) {
+      f.device(m, true);
+      f.device(m, false);
+    }
+  };
+  const setup = async (extra: Parameters<typeof make>[0] = {}) => {
+    const notifiedDto: AlarmV2Dto[] = [];
+    const notifiedIncidents: string[] = [];
+    const puts: [string, unknown][] = [];
+    const f = await make({
+      devices: ['m1', 'm2'],
+      notifiedDto,
+      notifiedIncidents,
+      puts,
+      ...extra,
+    });
+    const held = () =>
+      puts.filter(([k]) => k === HELD_KEY).at(-1)?.[1] as {
+        items: { id: string; due: number }[];
+        incidents?: { ids: string[] }[];
+      };
+    return { f, notifiedDto, notifiedIncidents, puts, held };
+  };
+
+  it('a held message waits while the live stream is down and shortly after it is back', async () => {
+    const { f, notifiedDto } = await setup({
+      held: { items: [{ id: COMM_ID, due: T0 - 5 * MIN }] },
+      activeRows: [commRow()],
+    });
+    inner(f).live.status = () => 'down';
+    await tickAt(f, T0 + MIN);
+    expect(notifiedDto).toHaveLength(0);
+    inner(f).live.status = () => 'up';
+    inner(f).onUpstream('up');
+    await tickAt(f, T0 + MIN + 9_000);
+    expect(notifiedDto).toHaveLength(0);
+    await tickAt(f, T0 + MIN + 10_000);
+    expect(notifiedDto.map((a) => a.id)).toEqual([COMM_ID]);
+  });
+
+  it('a dropped stream does not release the meters of a data-gap record', async () => {
+    const { f } = await setup({
+      noWait: true,
+      lineEvents: [
+        ev(1, T0 - 30 * MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+        ev(2, T0 - 18 * MIN, 'line_restored', null, { connection: 'gw1' }),
+      ],
+    });
+    await f.host.ready;
+    f.device('m1', true);
+    f.device('m2', true);
+    inner(f).live.status = () => 'down';
+    f.device('m1', false);
+    f.device('m2', false);
+    inner(f).onUpstream('down');
+    inner(f).live.status = () => 'up';
+    inner(f).onUpstream('up');
+    await tickAt(f, T0 + 5 * MIN);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 5 * MIN);
+    expect(alarmFrames(f, 'data_health')).toHaveLength(0);
+  });
+
+  it('the held message follows its row to another id, and leaves the record once sent', async () => {
+    const other = '99999999-9999-4999-8999-999999999974';
+    const { f, notifiedDto, held } = await setup();
+    f.instances['pickup']!.mockImplementation(async (i: { kind: string; id: string }) => ({
+      kind: 'existing',
+      alarm: { id: i.kind === 'comm_loss' ? other : i.id },
+    }));
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    await f.host.flush();
+    await tickAt(f, T0 + 75_000);
+    await f.host.flush();
+    expect(notifiedDto.map((a) => a.id)).toEqual([other]);
+    expect(held()).toEqual({ items: [] });
+  });
+
+  it('a meter that joins an incident after its first one came back is announced', async () => {
+    const { f, notifiedIncidents } = await setup();
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    f.now.t = T0 + 40_000;
+    f.device('m1', true);
+    await tickAt(f, T0 + 76_000);
+    expect(notifiedIncidents).toHaveLength(0);
+    lost(f, 'm2');
+    await tickAt(f, T0 + 92_000);
+    await tickAt(f, T0 + 92_000 + MIN);
+    expect(notifiedIncidents).toHaveLength(1);
+  });
+
+  it('a held incident goes out when only the meter that joined it is still lost', async () => {
+    const { f, notifiedIncidents } = await setup();
+    lost(f, 'm1', 'm2');
+    await tickAt(f, T0 + 15_000);
+    f.now.t = T0 + 40_000;
+    f.device('m1', true);
+    await tickAt(f, T0 + 75_000);
+    expect(notifiedIncidents).toHaveLength(1);
+  });
+
+  it('a held incident is kept over a restart', async () => {
+    const first = await setup();
+    lost(first.f, 'm1');
+    await tickAt(first.f, T0 + 15_000);
+    await first.f.host.flush();
+    const value = first.held();
+    expect(value.incidents).toHaveLength(1);
+    const second = await setup({
+      held: value as unknown as Record<string, unknown>,
+      activeRows: [{ ...commRow(), id: value.items[0]!.id }],
+    });
+    await tickAt(second.f, T0 + 75_000);
+    expect(second.notifiedIncidents).toHaveLength(1);
+  });
+
+  it('the held messages are read before the line events: a line found down cancels them', async () => {
+    const { f, held } = await setup({
+      held: { items: [{ id: COMM_ID, due: T0 + MIN }] },
+      activeRows: [commRow()],
+      lineEvents: [
+        ev(1, T0 - MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+      ],
+    });
+    await f.host.flush();
+    expect(held()).toEqual({ items: [] });
+  });
+
+  it('a stop waits for the held messages to be stored', async () => {
+    const { f } = await setup();
+    let stored = false;
+    inner(f).settings.put.mockImplementation(async (_s: string, key: string) => {
+      if (key !== HELD_KEY) return;
+      await new Promise((r) => setTimeout(r, 30));
+      stored = true;
+    });
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    await f.host.onModuleDestroy();
+    expect(stored).toBe(true);
+  });
+
+  it('the live poll asks for the meters losses and returns', async () => {
+    const { f } = await setup();
+    inner(f).history.eventsSince.mockClear();
+    await f.host.pollEvents(f.now.t);
+    expect(inner(f).history.eventsSince.mock.calls[0]![2]).toEqual(
+      expect.arrayContaining(['comm_fail', 'comm_restored']),
+    );
+  });
+
+  it('a partial read reported while the API was away is raised at the start', async () => {
+    const { f } = await setup({
+      lineEvents: [ev(1, T0 - MIN, 'partial_read', 'm1', { blocks: ['energy'] })],
+    });
+    expect(f.host.engine.snapshot('sys.partial_read|m1|on')?.state).toBe('active_unacked');
+  });
+
+  it('the stored link of an alarm is still there after a restart', async () => {
+    const { f } = await setup({
+      activeRows: [
+        sysRow(LINE_ID, 'sys.line_down', 'gw1', {
+          detail: { ruleName: 'Line or gateway down', linkedAlarmId: GAP_ID },
+        }),
+      ],
+      lineEvents: [
+        ev(1, T0 - MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+      ],
+    });
+    f.host.applyAck(LINE_ID, { by: 'x', actorId: null }, null);
+    expect(alarmFrames(f).at(-1)?.alarm.detail['linkedAlarmId']).toBe(GAP_ID);
+  });
+
+  it('a catch-up never announces the data-gap record, whatever its priority', async () => {
+    const notified: [string, string][] = [];
+    const { f } = await setup({
+      notified,
+      heartbeat: T0 - MIN,
+      history: () => [],
+      pending: { windows: [], notify: [GAP_ID, LINE_ID] },
+      activeRows: [
+        sysRow(GAP_ID, 'sys.line_gap', 'gw1', { priority: 'high' }),
+        sysRow(LINE_ID, 'sys.line_down', 'gw2', { priority: 'high' }),
+      ],
+      lineEvents: [
+        ev(1, T0 - 20 * MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+        ev(2, T0 - 5 * MIN, 'line_restored', null, { connection: 'gw1' }),
+        ev(3, T0 - 2 * MIN, 'line_down', null, { connection: 'gw2', devices: ['m1', 'm2'] }),
+      ],
+    });
+    await f.host.flush();
+    expect(notified.map((n) => n[1])).toContain(LINE_ID);
+    expect(notified.map((n) => n[1])).not.toContain(GAP_ID);
+  });
+});

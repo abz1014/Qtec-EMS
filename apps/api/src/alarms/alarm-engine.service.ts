@@ -69,7 +69,7 @@ import {
   replayWindow,
   type CatchUpWindow,
 } from './engine/catchup';
-import { AlarmEngineCore, RULE_REMOVED_NOTE } from './engine/engine';
+import { AlarmEngineCore, COMM_HOLD_MS, RULE_REMOVED_NOTE } from './engine/engine';
 import {
   PRIORITY_ORDER,
   isActiveState,
@@ -105,13 +105,15 @@ export const CATCHUP_APPLY_BATCH = 500;
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
 /** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
 export const PENDING_KEY = 'alarm_catchup_pending';
-/** Site setting that holds the meter-offline notifications still being held (`{ items: [{ id, due }] }`). */
+/** Site setting with the meter-offline messages still held (`{ items: [{ id, due }], incidents: [...] }`). */
 export const HELD_KEY = 'alarm_notify_held';
 /**
  * A meter-offline notification waits this long (owner answer G4), so that it can fold into a line or gateway alarm:
  * when the line alarm comes, or the meter answers again, within the time, nothing is sent for the meter.
  */
-export const COMM_NOTIFY_HOLD_MS = 60_000;
+export const COMM_NOTIFY_HOLD_MS = COMM_HOLD_MS;
+/** A held message waits this long after the live stream is back: the meters' own status has to arrive first. */
+export const HELD_LIVE_GRACE_MS = 10_000;
 /** Incident ids a catch-up derives (see `incId`) carry version 5 and variant 8; random ids are version 4. */
 const isCatchUpIncidentId = (id: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8/.test(id);
@@ -360,7 +362,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** Meter-offline notifications being held, by engine key. */
   private held = new Map<string, { id: string; due: number }>();
   /** Incidents a meter-offline alarm opened: announced after the same hold, if one of those meters is still out. */
-  private heldIncidents = new Map<string, { dto: IncidentDto; keys: Set<string>; due: number }>();
+  /**
+   * (`due` null: its time came with every meter back; a meter that joins it starts a new hold. A closed incident
+   * takes no more meters.)
+   */
+  private heldIncidents = new Map<
+    string,
+    { dto: IncidentDto; keys: Set<string>; due: number | null; closed?: boolean }
+  >();
+  /** Since when the live stream is up. */
+  private liveSince = 0;
   private heldSave: Promise<unknown> = Promise.resolve();
   /** Windows still to replay (on record in `PENDING_KEY`), oldest first. */
   private pendingWindows: PendingWindow[] = [];
@@ -493,6 +504,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.started = true;
       // restart notice: evaluation was not running while the API was down (acceptance B1.6: "evaluation paused")
       this.pausedNotice = true;
+      this.liveSince = now;
       this.handle(this.engine.setEnginePaused(true, now));
       this.handle(this.engine.setUpstream(this.live.status() === 'up', now));
       this.onSnapshot(this.live.snapshot());
@@ -556,7 +568,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private onDevice(deviceId: string, online: boolean): void {
     this.flushDeltas();
-    this.handle(this.engine.deviceStatus(deviceId, online, this.now()));
+    // the relay reports every meter offline when it loses the stream: that says nothing about the meter
+    this.handle(
+      this.engine.deviceStatus(deviceId, online, this.now(), this.live.status() !== 'up'),
+    );
   }
 
   private onSnapshot(snap: {
@@ -575,6 +590,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   private onUpstream(status: 'up' | 'down'): void {
+    if (status === 'up') this.liveSince = this.now();
     this.flushDeltas();
     this.handle(this.engine.setUpstream(status === 'up', this.now()));
   }
@@ -2079,6 +2095,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** Sends the held meter-offline messages whose time is up and whose alarm still stands. */
   private sendHeld(now: number): void {
+    // without the stream nobody knows whether the meter is back
+    if (this.live.status() !== 'up' || now < this.liveSince + HELD_LIVE_GRACE_MS) return;
     let changed = false;
     for (const [key, h] of [...this.held]) {
       if (now < h.due) continue;
@@ -2091,12 +2109,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.notify(() => this.notifier?.onPickup(dto));
     }
     for (const [id, h] of [...this.heldIncidents]) {
-      if (now < h.due) continue;
-      this.heldIncidents.delete(id);
+      if (h.due === null || now < h.due) continue;
+      changed = true;
       const out = [...h.keys].some((key) => {
         const s = this.engine.snapshot(key);
         return s !== undefined && !s.suppressed && isActiveState(s.state);
       });
+      if (!out && !h.closed) {
+        h.due = null;
+        continue;
+      }
+      this.heldIncidents.delete(id);
       if (out) this.notify(() => this.notifier?.onIncidentOpen(h.dto));
     }
     if (changed) this.saveHeld();
@@ -2105,13 +2128,33 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** The held messages survive a restart. Writes keep their order; `putAll` logs its own failures. */
   private saveHeld(): void {
     const items = [...this.held.values()].map((h) => ({ id: h.id, due: h.due }));
-    this.heldSave = this.heldSave.then(() => this.putAll(HELD_KEY, { items }));
+    const incidents = [...this.heldIncidents.values()].map((h) => ({
+      dto: h.dto,
+      ids: [...h.keys].flatMap((k) => this.meta.get(k)?.id ?? []),
+      due: h.due,
+    }));
+    const value = incidents.length > 0 ? { items, incidents } : { items };
+    this.heldSave = this.heldSave.then(() => this.putAll(HELD_KEY, value));
   }
 
   private async loadHeld(): Promise<void> {
     for (const siteId of this.dirs.keys()) {
       const v = (await this.settings.get(siteId, HELD_KEY))?.value as
-        { items?: unknown } | undefined;
+        { items?: unknown; incidents?: unknown } | undefined;
+      if (Array.isArray(v?.incidents))
+        for (const x of v.incidents as { dto?: IncidentDto; ids?: unknown; due?: unknown }[]) {
+          if (typeof x?.dto?.id !== 'string' || !Array.isArray(x.ids)) continue;
+          const keys = x.ids.flatMap((i) => this.idToKey.get(String(i)) ?? []);
+          const due = typeof x.due === 'number' ? x.due : null;
+          if (keys.length > 0)
+            // the start-up closes the open incidents: no meter joins this one any more
+            this.heldIncidents.set(x.dto.id, {
+              dto: x.dto,
+              keys: new Set(keys),
+              due,
+              closed: true,
+            });
+        }
       if (!Array.isArray(v?.items)) continue;
       for (const x of v.items as { id?: unknown; due?: unknown }[]) {
         if (typeof x?.id !== 'string' || typeof x.due !== 'number') continue;
@@ -2414,6 +2457,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.idToKey.delete(from);
     m.id = to;
     this.idToKey.set(to, key);
+    // the held message follows its row
+    const h = this.held.get(key);
+    if (h?.id === from) {
+      h.id = to;
+      this.saveHeld();
+    }
   }
 
   /** A meter-offline incident waits like its meter's message; anything else is announced at once. */
@@ -2425,20 +2474,28 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const offline = key !== undefined && this.engine.snapshot(key)?.ruleType === 'comm_loss';
     const held = this.heldIncidents.get(dto.id);
     if (c.op === 'open') {
-      if (offline)
+      if (offline) {
         this.heldIncidents.set(dto.id, {
           dto,
           keys: new Set([key]),
           due: this.now() + COMM_NOTIFY_HOLD_MS,
         });
-      else this.notify(() => this.notifier?.onIncidentOpen(dto));
+        this.saveHeld();
+      } else this.notify(() => this.notifier?.onIncidentOpen(dto));
     } else if (held && c.op === 'attach') {
       held.dto = dto;
-      if (offline) held.keys.add(key);
-      else {
+      if (offline) {
+        held.keys.add(key);
+        held.due ??= this.now() + COMM_NOTIFY_HOLD_MS;
+      } else {
         this.heldIncidents.delete(dto.id);
         this.notify(() => this.notifier?.onIncidentOpen(dto));
       }
+      this.saveHeld();
+    } else if (held && c.op === 'close') {
+      if (held.due === null) this.heldIncidents.delete(dto.id);
+      else held.closed = true;
+      this.saveHeld();
     }
   }
 
