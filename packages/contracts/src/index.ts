@@ -12,6 +12,7 @@ export * from "./library";
 export * from "./live";
 export * from "./overview";
 export * from "./periods";
+export * from "./powerFactor";
 export * from "./retirement";
 export * from "./periodSchemas";
 export * from "./sites";
