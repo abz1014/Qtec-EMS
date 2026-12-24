@@ -89,8 +89,8 @@ try {
     if ($marker) {
         Write-Head 'Interrupted upgrade'
         if ($WhatIfPreference) { Write-Host "  [WHATIF] would: deal with the unfinished upgrade (step '$($marker.Phase)', old files in $($marker.PrevDir))" -ForegroundColor Yellow }
-        elseif ($marker.Phase -eq 'done') {
-            # the upgrade itself was good: only the automatic start was not set
+        elseif ($marker.Phase -eq 'done' -or ($marker.Phase -eq 'start' -and -not (Get-ManualStartNote))) {
+            # the upgrade itself was good (or was cut off right after the last step): only the marker or the start type is left
             Assert-InstallRootSafe $Root
             $auto = Restore-ServicesStartAutomatic -Names $marker.Manual
             if ($auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
@@ -314,7 +314,7 @@ try {
         $both = @($script:ApiService, $script:CollectorService)
         $state = { @(foreach ($n in $both) { $t = Get-ServiceStatusText $n; if ($t) { "$n is $t" } }) -join ', ' }
         if ($unrepaired) {
-            Set-Result 'Interrupted' "NOT repaired: nothing was started. Fix the error above and run upgrade.ps1 again; do not start the services before that."
+            Set-Result 'Interrupted' "NOT repaired: this run started nothing. Fix the error above and run upgrade.ps1 again; do not start stopped services before that."
         }
         if ($moved.Count -eq 0 -and -not $forward -and -not $unrepaired -and -not $WhatIfPreference) {
             # nothing was replaced: set the start type back, then the marker of this run has nothing to repair

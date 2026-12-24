@@ -147,8 +147,8 @@ $logFile = $null
 $transcriptOn = $false
 $adminPw = $null; $dbPw = $null
 # what answer H2 needs to know when a run fails
-$run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false; Dumped = $false }
-$setByHand = @(); $interrupted = $null
+$run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false; Dumped = $false; SetByHand = @() }
+$interrupted = $null
 $taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @(); $newAccountPw = $null
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
@@ -202,7 +202,12 @@ try {
     if ($WhatIfPreference -and -not (Test-Elevated)) {
         Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
     } else {
-        Initialize-InstallLayout $Root -Force:$RepairAcl -BeforeQuarantine { $run.Quarantined = $true; Stop-EmsServices }
+        Initialize-InstallLayout $Root -Force:$RepairAcl -BeforeQuarantine {
+            $run.Quarantined = $true; Stop-EmsServices
+            # the program folders are about to be emptied: they must not be started by a restart of the PC
+            $run.SetByHand = @($run.SetByHand) + @(Set-ServicesStartByHandForReplace)
+            Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.'
+        }
     }
     Set-Result 'Folders' $(if ($WhatIfPreference -and -not (Test-Elevated)) { 'not checked (preview without elevation)' } else { 'ok (created locked or checked)' })
     if (-not $WhatIfPreference) {
@@ -397,6 +402,7 @@ try {
                 }
             }
             AlterRole = {
+                Write-Warn 'Changing the database password. If the power fails now, EMS may not be able to log in: run install.ps1 -ResetDbPassword again.'
                 Invoke-Act "set the NEW password of login role $DbUser (-ResetDbPassword)" {
                     $null = Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Hide @($dbPw) -Sql ($script:QuietSql + "ALTER ROLE $uq PASSWORD $(ConvertTo-SqlLiteral $dbPw);")
                 }
@@ -446,8 +452,8 @@ GRANT ems_app_rw TO $uq;
             Write-Host "  [WHATIF] would: apply pending migrations from $ReleaseDir\db\migrations to $DbName (as $DbUser)" -ForegroundColor Yellow
         } else {
             Stop-EmsServices   # never migrate under running services
-            $setByHand = @($setByHand) + @(Set-ServicesStartByHandForReplace)
-            if ($setByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
+            $run.SetByHand = @($run.SetByHand) + @(Set-ServicesStartByHandForReplace)
+            if ($run.SetByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
             Write-Info 'applying pending migrations (up)'
             $run.SchemaBefore = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
             if (-not $run.SchemaBefore) { throw "cannot read the schema version of $DbName; no migration was run" }
@@ -462,8 +468,8 @@ GRANT ems_app_rw TO $uq;
     Write-Head 'Files'
     Stop-EmsServices
     if (-not $WhatIfPreference) {
-        $setByHand = @($setByHand) + @(Set-ServicesStartByHandForReplace)
-        if ($setByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
+        $run.SetByHand = @($run.SetByHand) + @(Set-ServicesStartByHandForReplace)
+        if ($run.SetByHand.Count) { Write-Warn 'If the power fails now, EMS will not start by itself: run install.ps1 again.' }
     }
     $run.FilesStarted = $true
     Install-ReleaseFiles $ReleaseDir $Root -Force:([bool]$interrupted)
@@ -509,7 +515,7 @@ GRANT ems_app_rw TO $uq;
     if ($SkipServices) {
         Set-Result 'Services' 'skipped (-SkipServices)'
         # what this run set to start by hand goes back; a service an earlier failure left so stays (see the end)
-        if ($setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
+        if ($run.SetByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $run.SetByHand; if ($auto) { Set-Result 'Start type' $auto } }
         if ($interrupted -and -not $WhatIfPreference -and -not (Get-ManualStartNote)) { Clear-UpgradeMarker $Root }
     } else {
         Write-Head 'Services'
@@ -601,7 +607,7 @@ GRANT ems_app_rw TO $uq;
         if ($text) { Set-Result 'After failure' $text }
         # intact files and database: the services start with the PC again, as before this run
         $intact = (-not $run.Quarantined) -and ((-not $run.FilesStarted) -or $run.FilesDone) -and (Test-DatabaseIntact $run.MigrationStarted $run.SchemaBefore $after)
-        if ($intact -and $setByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $setByHand; if ($auto) { Set-Result 'Start type' $auto } }
+        if ($intact -and $run.SetByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $run.SetByHand; if ($auto) { Set-Result 'Start type' $auto } }
     }
 } finally {
     $adminPw = $null; $dbPw = $null

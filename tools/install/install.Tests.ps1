@@ -1278,7 +1278,7 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
         $run = @{ WasRunning = $wasRunning; Quarantined = $false; FilesStarted = $filesStarted; FilesDone = $filesDone
             MigrationStarted = $migrationStarted; SchemaBefore = $before; Healthy = $healthy; Dumped = $true }
         $WhatIfPreference = $false; $failed = $false; $psql = 'psql'; $dbPw = 'x'; $DbUser = 'ems'; $PgHost = 'h'; $PgPort = 5432; $DbName = 'd'; $BackupDir = 'X:\bk'
-        $setByHand = @()
+        $run.SetByHand = @()
         try { throw 'boom' } catch { . $installCatch }
         return ($script:did -join ',')
     }
@@ -2452,12 +2452,23 @@ Describe 'review A2: the gaps a power cut could fall into (the real upgrade.ps1 
         (Invoke-Harness $s 'upgrade.ps1' $stoppedByHand).Code | Should Be 0
         txt $s 'api\f.txt' | Should Be 'new'
     }
+    It 'a cut right after the last step leaves nothing to repair: a newer release goes straight on' {
+        $s = New-Site 'lastcut'
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $s.Root 'previous\20260101-000000')
+        Set-UpgradeMarker $s.Root (Join-Path $s.Root 'previous\20260101-000000') @('bin') '23/false' -Phase start -Release 'earlier'
+        $r = Invoke-Harness $s 'upgrade.ps1'
+        $r.Code | Should Be 0
+        marker $s | Should Be $false
+    }
+    It 'program folders moved aside by install.ps1 do not start with the PC' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw) | Should Match '(?s)-BeforeQuarantine \{.{0,300}Set-ServicesStartByHandForReplace'
+    }
     It 'a run that fails before it can repair starts nothing and says so, with no empty path' {
         $s = New-Site 'norepair'
         (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
         setDb $s ''
         $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
-        $r.Out | Should Match 'NOT repaired: nothing was started'
+        $r.Out | Should Match 'NOT repaired: this run started nothing'
         $r.Out | Should Match 'STILL ON MANUAL START'
         $r.Out | Should Not Match 'kept in *STILL'
         ($r.Log -join ',') | Should Not Match 'start:'
