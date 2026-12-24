@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"path/filepath"
 	"sync"
 	"time"
@@ -125,6 +126,12 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		}
 	}()
 
+	if n, err := buf.ConvertCounters(context.Background(), counterFactors(reg)); err != nil {
+		return nil, fmt.Errorf("app: %w", err)
+	} else if n > 0 {
+		log.Info("converted buffered counter rows to whole Wh", "rows", n)
+	}
+
 	var sinkStore sink.Store
 	password, perr := cfg.Database.Password()
 	if perr != nil {
@@ -134,6 +141,9 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		st, err := storage.Open(context.Background(), cfg.Database, password)
 		if err != nil {
 			return nil, fmt.Errorf("app: %w", err)
+		}
+		if l, ok := st.(interface{ SetLogger(*slog.Logger) }); ok {
+			l.SetLogger(log)
 		}
 		a.st = st
 		sinkStore = st
@@ -188,6 +198,22 @@ func counterKeys(reg *registry.Registry) map[quality.Key]bool {
 			for _, t := range b.Tags {
 				if t.Counter {
 					out[quality.Key{Device: d.ID, Tag: t.Key}] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// counterFactors returns, for every counter tag, the factor from the raw
+// register value to the stored one.
+func counterFactors(reg *registry.Registry) map[quality.Key]*big.Rat {
+	out := map[quality.Key]*big.Rat{}
+	for _, d := range reg.AllDevices() {
+		for _, b := range d.Blocks {
+			for _, t := range b.Tags {
+				if t.Spec.Counter != nil {
+					out[quality.Key{Device: d.ID, Tag: t.Key}] = t.Spec.Counter
 				}
 			}
 		}

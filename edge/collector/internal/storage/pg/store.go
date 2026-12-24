@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -25,7 +26,11 @@ type Store struct {
 	pool     *pgxpool.Pool
 	password string
 	desc     string
+	log      *slog.Logger // nil = slog.Default
 }
+
+// SetLogger sets where Sync reports held counters.
+func (s *Store) SetLogger(l *slog.Logger) { s.log = l }
 
 // New builds a Store for the configured database. It does not connect: the
 // pool dials lazily, so the collector can start (and buffer) while the

@@ -136,6 +136,7 @@ WITH r AS (
 ), ins AS (
   INSERT INTO counter_reading (time, tag_id, value, quality)
   SELECT time, tag_id, value::numeric, quality FROM j WHERE tag_id IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM tag h WHERE h.id = j.tag_id AND h.meta ? 'pending_unit') -- held counter, see sync.go
   ON CONFLICT (tag_id, time) DO NOTHING
   RETURNING 1
 )

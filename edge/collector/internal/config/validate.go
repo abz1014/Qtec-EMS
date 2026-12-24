@@ -411,6 +411,10 @@ func (t *Template) validate() error {
 			default:
 				ve.add(f("counter"), "tag %q: counter tags must use an integer type (got %q)", tg.Key, tg.Type)
 			}
+			if _, _, ok := CounterUnit(tg.Unit); !ok {
+				ve.add(f("unit"), "tag %q: counter unit %q is not known; use Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh "+
+					"(the letter case of k and M matters)", tg.Key, tg.Unit)
+			}
 		}
 		if tg.RolloverBits != nil {
 			switch {
@@ -470,6 +474,35 @@ func (t *Template) validate() error {
 		}
 	}
 	return ve.err()
+}
+
+// counterUnits maps every accepted counter unit to the unit the collector
+// stores and the number of those in one template unit (owner answers 67, 70,
+// 71). Only the letter case of "var" is free; k and M are exact because m
+// means milli.
+var counterUnits = func() map[string]counterUnit {
+	m := map[string]counterUnit{}
+	for prefix, factor := range map[string]int64{"": 1, "k": 1000, "M": 1000000} {
+		m[prefix+"Wh"] = counterUnit{"Wh", factor}
+		m[prefix+"VAh"] = counterUnit{"VAh", factor}
+		for _, v := range []string{"var", "VAr", "VAR"} {
+			m[prefix+v+"h"] = counterUnit{"VARh", factor}
+		}
+	}
+	return m
+}()
+
+type counterUnit struct {
+	stored string
+	factor int64
+}
+
+// CounterUnit looks up a counter tag's template unit. stored is the unit the
+// collector stores the counter in (Wh, VARh or VAh) and factor is how many of
+// them make one template unit. ok is false for an empty or unknown unit.
+func CounterUnit(unit string) (stored string, factor int64, ok bool) {
+	u, ok := counterUnits[unit]
+	return u.stored, u.factor, ok
 }
 
 // serialPortKey normalises a serial port name so that two spellings of the

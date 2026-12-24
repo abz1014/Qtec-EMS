@@ -204,18 +204,21 @@ Event kinds in 2a: `service_start`, `service_stop`, `comm_fail`, `comm_restored`
 
 ## 10. Energy counters
 
-- Counters are stored **raw and cumulative**. Interval energy is computed later (Phase 3) as differences.
+- Counters are stored **cumulative, as whole Wh, VARh or VAh**: register value x `scale` x unit (answer 67). Interval energy is computed later (Phase 3) as differences. The live value is converted the same way. Halves round away from zero; a result outside int64 is `bad_value`.
+- A counter's template `unit` must be Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh ("var" in any of var/VAr/VAR; the case of k and M matters). Anything else, or no unit, fails the config check (answer 71). A factor other than 1 is recorded in `tag.meta.counter_factor`.
+- **Held counters.** If the database already has history for a counter and its stored unit or factor would change, the config sync keeps the saved `unit`, adds `meta.pending_unit` and `meta.pending_factor`, logs an error and writes one `config_error` event. No readings of that counter are stored while `pending_unit` is present. The unit correction command rescales the history by `pending_factor / counter_factor` (absent = 1), sets `unit = pending_unit` and `meta.counter_factor = pending_factor`, and removes both pending keys, in one step. Storing resumes without a restart.
+- Counter rows buffered by an older collector are converted once at startup (`rows.counter_whole` marks the converted ones).
 - The reset detector keeps the last good value per counter tag. It is seeded at startup from the database (`max(time)` row) when reachable; otherwise the first reading is the baseline.
-- A lower value than the last emits `counter_reset {tag, prev, new}` and the raw value is still stored. The collector never corrects, clamps or back-fills.
+- A lower value than the last emits `counter_reset {tag, prev, new}` and the value is still stored. The collector never corrects, clamps or back-fills.
 
 **Reset vs rollover.** The DB interval-energy function labels a drop as status 2
 (reset: counter went backwards, delta NULL) or status 3 (rollover: the counter
 wrapped at `tag.meta->>'rollover_modulus'`, delta = new + modulus - prev). A tag
 declares its wrap point with the optional template field `rollover_bits`
 (16, 32 or 64; counter tags only, anything else fails validation). The registry
-writes `meta.rollover_modulus` as the decimal string of 2^bits (for example
-`4294967296` for 32; 64 gives `18446744073709551616`, effectively never
-reached). Unset means no modulus, so every drop is a reset; PM5500 INT64 counters
+writes `meta.rollover_modulus` as the decimal string of 2^bits in the stored
+unit, 2^bits x scale x unit (for example `4294967296` for 32-bit Wh and
+`4294967296000` for 32-bit kWh; 64-bit is effectively never reached). Unset means no modulus, so every drop is a reset; PM5500 INT64 counters
 leave it unset. DB sync rebuilds tag meta from the template on every run, so
 manual meta edits are overwritten: configure rollover in the template.
 
