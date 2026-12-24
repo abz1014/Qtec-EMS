@@ -99,8 +99,8 @@ describe('ruleRows', () => {
       1100,
     );
     expect(rows.map((r) => r.rule)).toEqual(['Voltage L-N', 'Demand / MDI', 'Communication loss']);
-    expect(rows[0]!.condition).toBe('Outside 90 % to 110 % of nominal');
-    expect(rows[1]!.condition).toBe('Above 90 % of 1,100 kW (990 kW)');
+    expect(rows[0]!.condition).toBe('Outside 90 % to 110 % of nominal (warning outside 94 % to 106 %)');
+    expect(rows[1]!.condition).toBe('Above 90 % of 1,100 kW (990 kW) (warning above 85 %)');
     expect(rows[2]!.condition).toBe('No reply for 5 min');
   });
   it('says so when the contract MDI is not set', () => {

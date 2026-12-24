@@ -10,16 +10,22 @@ import { hasPermission, ROUTE_ACCESS } from "./permissions";
 import { SiteSettingsUpdateSchema } from "./settings";
 
 describe("limits and targets", () => {
-  it("has the built-in numbers that were fixed in code before", () => {
+  it("has the built-in numbers (N-12 for the two levels)", () => {
     expect(LIMIT_DEFAULTS).toEqual({
       vlnNominalV: 230,
       vllNominalV: 400,
+      voltageWarnPct: 6,
       voltageAlarmPct: 10,
       vUnbalanceAlarmPct: 2,
       freqNominalHz: 50,
       freqWarnHz: 0.5,
+      freqAlarmHz: 1,
       iUnbalanceAlarmPct: 10,
+      thdVWarnPct: 5,
+      thdVAlarmPct: 8,
+      pfWarnMin: 0.92,
       pfAlarmMin: 0.9,
+      mdiWarnPct: 85,
       mdiAlarmPct: 90,
     });
   });
