@@ -57,7 +57,7 @@ describe('Power Factor template', () => {
     expect(m.table.headers).toEqual(['Period', 'Energy (kWh)', 'Reactive (kvarh)', 'Power factor']);
     expect(m.table.rows).toEqual([
       ['01 Dec', 100, 0, 1],
-      ['02 Dec', 300, 300, 0.707],
+      ['02 Dec', 300, 300, expect.closeTo(0.707, 3)],
     ]);
     expect(kpi(m, 'Lowest period')).toMatchObject({ value: '0.707', note: '02 Dec' });
     expect(kpi(m, 'Periods below 0.90').value).toBe('1');
@@ -80,7 +80,7 @@ describe('Power Factor template', () => {
   it('an empty selection reads the site total meter once', async () => {
     const m = await run([]);
     // day 1: 1000 kWh, 400 kvarh
-    expect(m.table.rows[0]).toEqual(['01 Dec', 1000, 400, 0.928]);
+    expect(m.table.rows[0]).toEqual(['01 Dec', 1000, 400, expect.closeTo(0.928, 3)]);
   });
 
   it('counts an ancestor and its descendant once', async () => {
@@ -104,7 +104,7 @@ describe('Power Factor template', () => {
     expect(mix.table.rows).toEqual(m3.table.rows);
     expect(mix.notes.some((n) => n.includes('Old pump') && n.includes('not counted'))).toBe(true);
     const sole = await run([{ kind: 'node', id: 'm4' }]);
-    expect(sole.table.rows[0]).toEqual(['01 Dec', 50, 10, 0.981]);
+    expect(sole.table.rows[0]).toEqual(['01 Dec', 50, 10, expect.closeTo(0.981, 3)]);
     expect(sole.notes.some((n) => n.includes('showing its own history'))).toBe(true);
   });
 
@@ -113,7 +113,7 @@ describe('Power Factor template', () => {
       reactive: { D1: [100_000, 150_000, 120_000] },
     });
     // D2 has active energy but no reactive: left out of PF, with a note
-    expect(m.table.rows[0]).toEqual(['01 Dec', 300, 100, 0.949]);
+    expect(m.table.rows[0]).toEqual(['01 Dec', 300, 100, expect.closeTo(0.949, 3)]);
     expect(m.notes.some((n) => n.includes('left out of the power factor'))).toBe(true);
     const none = await run([], { reactive: {} });
     expect(none.table.rows.every((r) => r[2] === null && r[3] === null)).toBe(true);

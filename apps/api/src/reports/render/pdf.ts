@@ -7,10 +7,16 @@ import {
   type ReportModel,
   type ReportRenderer,
 } from '../report.model';
-import { cellText, cellTextDp, decimalsFor, dropMinusZero, pktText } from './format';
+import {
+  reportCellText,
+  reportShareText,
+  reportTableDecimals,
+  type ReportCell,
+} from '@qtech-ems/contracts';
+import { pktText } from './format';
 import { drawChart } from './pdf-chart';
 
-export { cellText, pktText };
+export { pktText };
 
 /**
  * Assets sit next to the compiled output (`dist/reports/assets`, copied by scripts/copy-assets.mjs). They are
@@ -49,15 +55,6 @@ const ROW_H = 15;
  * synchronous stretch near 25 ms at worst (the shared 500-row default pushed the event-loop lag far over the budget).
  */
 const PDF_YIELD_ROWS = 10;
-
-function shareText(pct: number | null | undefined): string {
-  if (pct === null || pct === undefined || !Number.isFinite(pct)) return '-';
-  if (pct > 0 && pct < 0.05) return '<0.1';
-  if (pct < 100 && pct >= 99.95) return '>99.9';
-  return dropMinusZero(
-    pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-  );
-}
 
 /**
  * Draws one line of text clipped with "..." to `width`. pdfkit ignores `lineBreak: false` when a width is given and
@@ -149,6 +146,7 @@ export async function columnWidths(
   t: Table,
   total: number,
   yieldToLoop: () => Promise<void>,
+  decimals: (row: readonly ReportCell[], i: number) => number | null,
 ): Promise<number[]> {
   const want: number[] = [];
   for (let i = 0; i < t.headers.length; i++) {
@@ -164,8 +162,8 @@ export async function columnWidths(
       const c = all[r]?.[i];
       const text =
         i === t.shareCol && (typeof c === 'number' || c === null)
-          ? shareText(c)
-          : cellTextDp(c, decimalsFor(t.headers, all[r] ?? [], i));
+          ? reportShareText(c)
+          : reportCellText(c, decimals(all[r] ?? [], i));
       w = Math.max(w, doc.widthOfString(text));
     }
     want.push(Math.min(Math.max(w + 10, 36), 260));
@@ -351,7 +349,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   throwIfAborted(opts.signal);
 
   const drawTable = async (t: Table, title?: string): Promise<void> => {
-    const widths = await columnWidths(doc, t, contentW, yieldToLoop);
+    const decimals = reportTableDecimals(t, model.meta.rollupText);
+    const widths = await columnWidths(doc, t, contentW, yieldToLoop, decimals);
     // A column is right-aligned when any of its cells is a finite number (not just the first rows).
     const numeric = t.headers.map((_, i) =>
       [...t.rows, t.totalRow ?? []].some((r) => typeof r[i] === 'number' && Number.isFinite(r[i])),
@@ -378,8 +377,8 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         const c = cells[i];
         const text =
           i === t.shareCol && (typeof c === 'number' || c === null)
-            ? shareText(c)
-            : cellTextDp(c, decimalsFor(t.headers, cells, i));
+            ? reportShareText(c)
+            : reportCellText(c, decimals(cells, i));
         doc
           .font(bold ? B : R)
           .fontSize(8)

@@ -89,7 +89,7 @@ async function build(
               ? siteDateTimeText(Date.parse(st.lastSeen))
               : null
           : null,
-        pct,
+        a ? a.pct : null,
       ] as (string | number | null)[],
     };
   });

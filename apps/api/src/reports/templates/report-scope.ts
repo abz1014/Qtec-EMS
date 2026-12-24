@@ -2,6 +2,7 @@ import {
   bucketStarts,
   isNonMeteredKind,
   reportRollup,
+  reportNumberText,
   resolvePeriod,
   siteParts,
   startOfSiteDay,
@@ -24,7 +25,6 @@ import {
   type ReportParams,
   retirementShare,
 } from '@qtech-ems/contracts';
-import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
   ReportError,
@@ -407,11 +407,7 @@ export function bucketLabel(
 }
 
 export const numText = (v: number | null, dp = 0): string =>
-  v === null
-    ? '—'
-    : dropMinusZero(
-        v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp }),
-      );
+  v === null ? '—' : reportNumberText(v, dp);
 
 // ---------------------------------------------------------------------------------------------- the period
 

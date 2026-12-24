@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { pdfText } from '../../../test/pdf-text';
-import { decimalsFor } from '../render/format';
+import { reportTableDecimals } from '@qtech-ems/contracts';
 import PDFDocument from 'pdfkit';
 import { FONT_REGULAR_PATH, FONT_SEMIBOLD_PATH, columnWidths, renderPdf } from '../render/pdf';
 import { renderXlsx } from '../render/xlsx';
@@ -41,7 +41,7 @@ describe('commissioning report decimals (answer 12)', () => {
   it('gives the Excel cells the same decimals', async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await renderXlsx(model())) as unknown as ExcelJS.Buffer);
-    const ws = wb.getWorksheet('Report')!;
+    const ws = wb.getWorksheet('Table')!;
     const fmts = new Map<string, string>();
     ws.eachRow((row) => {
       const k = row.getCell(1).value;
@@ -78,7 +78,7 @@ describe('PDF column widths use the row decimals', () => {
         headers: ['Point', 'Register', 'Value', 'Unit'],
         rows: [['freq', '3110', 1000000000.5, unit]],
       };
-      return columnWidths(doc, t, 700, () => Promise.resolve());
+      return columnWidths(doc, t, 700, () => Promise.resolve(), reportTableDecimals(t, ''));
     };
     const hz = await widths('Hz');
     const none = await widths('');
@@ -88,7 +88,10 @@ describe('PDF column widths use the row decimals', () => {
 
 describe('which rows are power factor', () => {
   const H = ['Point', 'Register', 'Value', 'Unit'];
-  const dp = (label: string, unit = '') => decimalsFor(H, [label, '1', 1, unit], 2);
+  const dp = (label: string, unit = '') => {
+    const row = [label, '1', 1, unit];
+    return reportTableDecimals({ headers: H, rows: [row] }, '')(row, 2);
+  };
   it('matches the keys and labels the collector prints', () => {
     expect(dp('pf_total')).toBe(3);
     expect(dp('pf')).toBe(3);

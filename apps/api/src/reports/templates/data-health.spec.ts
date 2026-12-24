@@ -61,7 +61,7 @@ describe('Data Health template', () => {
     const names = m.table.rows.map((r) => r[0]);
     expect(names).toEqual(['Chiller', 'Main incomer', 'Press 1', 'Press 2', 'Spare']);
     expect(names).not.toContain('Old pump');
-    expect(m.table.rows[0]).toEqual(['Chiller', 'Utilities', 'gw-2', 'Online', 'Now', 60.3]);
+    expect(m.table.rows[0]).toEqual(['Chiller', 'Utilities', 'gw-2', 'Online', 'Now', 60.25]);
     expect(m.table.rows[1]?.[1]).toBe('Demo site');
     expect(m.table.rows[2]).toEqual(['Press 1', 'Production', 'gw-1', 'Online', 'Now', 80]);
     // no availability figure: a dash (null), never 0

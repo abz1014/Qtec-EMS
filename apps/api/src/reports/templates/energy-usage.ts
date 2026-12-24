@@ -422,14 +422,11 @@ export function energyModelOf(
   ];
   const table: ReportModel['table'] = {
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
-    rows: bins.map((b) => [
-      b.label,
-      // A period with no data is a dash, never 0.
-      b.v === null ? null : Math.round(b.v),
-      sharePct(b.v, total),
-    ]),
+    // Unrounded: the CSV writes them as they are, every other output rounds by the shared column rule.
+    // A period with no data is a dash, never 0.
+    rows: bins.map((b) => [b.label, b.v, sharePct(b.v, total)]),
     shareCol: 2,
-    totalRow: ['Total', total === null ? null : Math.round(total), sharePct(total, total)],
+    totalRow: ['Total', total, sharePct(total, total)],
   };
   return {
     title: 'Energy Usage',
@@ -458,10 +455,7 @@ export function energyModelOf(
             {
               title: 'By source',
               headers: ['Source', 'Energy (kWh)'],
-              rows: doc.sources.map((s) => [
-                clip(s.label),
-                s.total === null ? null : Math.round(s.total),
-              ]),
+              rows: doc.sources.map((s) => [clip(s.label), s.total]),
             },
           ]
         : [],

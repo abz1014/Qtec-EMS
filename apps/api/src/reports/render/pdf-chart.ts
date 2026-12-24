@@ -1,8 +1,7 @@
 import * as echarts from 'echarts';
 import type PDFDocument from 'pdfkit';
 import svgToPdf from 'svg-to-pdfkit';
-import type { ReportChart } from '@qtech-ems/contracts';
-import { cellText } from './format';
+import { reportCellText, type ReportChart } from '@qtech-ems/contracts';
 
 /**
  * Charts for the PDF: ECharts server-side rendering to an SVG string (no DOM, no canvas), placed on the page by
@@ -97,7 +96,7 @@ export function chartOption(chart: ReportChart, dec: Decimals = {}): echarts.ECh
             color: INK,
             show: true,
             position: 'right',
-            formatter: (p: { value: number }) => cellText(p.value),
+            formatter: (p: { value: number }) => reportCellText(p.value),
             fontSize: 9,
           },
         },

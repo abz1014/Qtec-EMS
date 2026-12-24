@@ -50,11 +50,10 @@ describe('commissioning report', () => {
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await renderXlsx(m)) as unknown as ExcelJS.Buffer);
-    const ws = wb.getWorksheet('Report') as ExcelJS.Worksheet;
     const labels: unknown[] = [];
-    ws.eachRow((row) => labels.push(row.getCell(1).value));
+    wb.eachSheet((ws) => ws.eachRow((row) => labels.push(row.getCell(1).value)));
     expect(labels).toContain('Run');
-    expect(labels).toContain('Sign-off');
+    expect(wb.worksheets.map((w) => w.name)).toContain('Sign-off');
     expect(labels).toContain('Client representative');
   });
 });

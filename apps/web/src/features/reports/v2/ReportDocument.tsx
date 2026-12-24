@@ -1,3 +1,4 @@
+import { reportTableDecimals } from '@qtech-ems/contracts';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { EChart } from '@/design/charts';
 import {
@@ -60,17 +61,24 @@ function Table({
   totalRow,
   shareCol,
   label,
+  rollupText,
 }: {
   headers: string[];
   rows: Cell[][];
   totalRow?: Cell[];
   shareCol?: number;
   label: string;
+  /** The report's rollup: it sets the decimals of kWh columns. */
+  rollupText: string;
 }) {
+  // The same column rule as the PDF and the Excel file.
+  const decimals = reportTableDecimals({ headers, rows, totalRow }, rollupText);
   const numeric = (i: number) => i > 0 && typeof (rows[0] ?? [])[i] === 'number';
-  const td = (c: Cell, k: string, i: number) => (
+  const td = (r: Cell[], c: Cell, k: string, i: number) => (
     <td key={k} className={typeof c === 'number' ? 'num' : undefined}>
-      {i === shareCol && (typeof c === 'number' || c === null) ? shareText(c) : cellText(c)}
+      {i === shareCol && (typeof c === 'number' || c === null)
+        ? shareText(c)
+        : cellText(c, decimals(r, i))}
     </td>
   );
   return (
@@ -86,7 +94,7 @@ function Table({
       </thead>
       <tbody>
         {rows.map((r, ri) => (
-          <tr key={ri}>{r.map((c, i) => td(c, `${ri}-${i}`, i))}</tr>
+          <tr key={ri}>{r.map((c, i) => td(r, c, `${ri}-${i}`, i))}</tr>
         ))}
         {rows.length === 0 && (
           <tr>
@@ -96,7 +104,7 @@ function Table({
       </tbody>
       {totalRow && (
         <tfoot>
-          <tr>{totalRow.map((c, i) => td(c, `t-${i}`, i))}</tr>
+          <tr>{totalRow.map((c, i) => td(totalRow, c, `t-${i}`, i))}</tr>
         </tfoot>
       )}
     </table>
@@ -199,6 +207,7 @@ export function ReportDocument({
               totalRow={view.totalRow}
               shareCol={view.shareCol}
               label={`${meta.title} table`}
+              rollupText={meta.rollupText}
             />
           </div>
           {[...(view.sub ? [view.sub] : []), ...(view.moreSubs ?? [])].map((sub) => (
@@ -210,7 +219,12 @@ export function ReportDocument({
                 role="group"
                 aria-label={`${sub.title}, scrollable`}
               >
-                <Table headers={sub.headers} rows={sub.rows} label={sub.title} />
+                <Table
+                  headers={sub.headers}
+                  rows={sub.rows}
+                  label={sub.title}
+                  rollupText={meta.rollupText}
+                />
               </div>
             </Fragment>
           ))}

@@ -1,79 +1,98 @@
-import { cellText, cellTextDp, decimalsFor, headerDecimals } from './format';
+import {
+  reportCellText,
+  reportTableDecimals,
+  unitDecimals,
+  type ReportCell,
+} from '@qtech-ems/contracts';
 import { numText } from '../templates/report-scope';
 import { numberFormat } from './xlsx';
 
-describe('fixed decimals per unit (owner answer 12)', () => {
+/** Decimals of column 0 of a one-column table. */
+const dp = (header: string, values: ReportCell[], rollup = 'Daily'): number | null => {
+  const t = { headers: [header], rows: values.map((v) => [v]) };
+  return reportTableDecimals(t, rollup)(t.rows[0] ?? [], 0);
+};
+
+describe('one number of decimals per column (answer 12, E2)', () => {
   it.each([
     ['Peak demand (kW)', 1],
     ['Peak demand (kW, sum of meter peaks)', 1],
     ['Apparent (kVA)', 1],
     ['Reactive (kVAR)', 1],
+    ['Reactive (kvarh)', 1],
     ['Voltage (V)', 1],
     ['Current (A)', 1],
     ['Frequency (Hz)', 2],
     ['Power factor', 3],
+    ['Emissions (tCO2e)', 3],
     ['Cost (PKR)', 0],
+    ['Cost (USD)', 0],
     ['Share of total (%)', 1],
     ['% of contract', 1],
-  ])('%s has %d decimals', (header, dp) => {
-    expect(headerDecimals(header)).toBe(dp);
+  ])('%s has %d decimals', (header, n) => {
+    expect(dp(header, [120.456, 3])).toBe(n);
   });
 
-  it('leaves kWh, kvarh, tCO2e and plain text on the old rule', () => {
-    for (const h of ['Energy (kWh)', 'Reactive (kvarh)', 'Emissions (tCO2e)', 'Period', 'Message'])
-      expect(headerDecimals(h)).toBeNull();
+  it('gives kWh 1 decimal in an hourly report and none otherwise, whatever the values', () => {
+    for (const values of [[5, 7], [1.25, 1234.5], [null]]) {
+      expect(dp('Energy (kWh)', values, 'Hourly')).toBe(1);
+      for (const r of ['Daily', 'Monthly', 'Shift']) expect(dp('Energy (kWh)', values, r)).toBe(0);
+    }
   });
 
-  it('prints every cell of a unit column with the same decimals in the PDF', () => {
-    expect(cellText(120, 'Peak demand (kW)')).toBe('120.0');
-    expect(cellText(120.456, 'Peak demand (kW)')).toBe('120.5');
-    expect(cellText(0.8912, 'Power factor')).toBe('0.891');
-    expect(cellText(50, 'Frequency (Hz)')).toBe('50.00');
+  it('shows no decimals when every number of the column is whole (E4: 120, not 120.0)', () => {
+    expect(dp('Peak demand (kW)', [120, 80.04, null, -0.01])).toBe(0);
+    expect(dp('Peak demand (kW)', [120, 80.5])).toBe(1);
+    expect(dp('Power factor', [1, 1])).toBe(3);
+    expect(dp('Frequency (Hz)', [50])).toBe(2);
   });
 
-  it('gives the Excel column the same number format', () => {
-    expect(numberFormat('Peak demand (kW)', false, 120)).toBe('#,##0.0');
-    expect(numberFormat('Power factor', false, 1)).toBe('#,##0.000');
-    expect(numberFormat('Cost (PKR)', false, 12.5)).toBe('#,##0');
+  it('counts the total row', () => {
+    const t = { headers: ['Peak (kW)'], rows: [[120]], totalRow: [120.5] };
+    expect(reportTableDecimals(t, 'Daily')(t.rows[0]!, 0)).toBe(1);
   });
-});
 
-describe('minus zero in the PDF (owner answer 122)', () => {
-  it('prints "0" for -0 and for a small negative that rounds to zero', () => {
-    expect(cellText(-0)).toBe('0');
-    expect(cellText(-0.0001)).toBe('0.000');
-    expect(cellText(-0.04, 'Peak demand (kW)')).toBe('0.0');
-    expect(cellText(-5)).toBe('-5');
+  it('only reads the unit in the last brackets of a header', () => {
+    expect(dp('Peak (kW) at site', [1.25])).toBe(3);
+    expect(dp('Peak at site (kW)', [1.25])).toBe(1);
   });
 });
 
-describe('header unit text (the anchor)', () => {
-  it('ignores a bracketed unit in the middle of a header', () => {
-    expect(headerDecimals('Peak (kW) at site')).toBeNull();
-    expect(headerDecimals('Peak at site (kW)')).toBe(1);
+describe('minus zero and empty values', () => {
+  it('never prints a minus sign for a value that shows as zero', () => {
+    expect(reportCellText(-0, 0)).toBe('0');
+    expect(reportCellText(-0.04, 1)).toBe('0.0');
+    expect(reportCellText(-1e-9, 3)).toBe('0.000');
+    expect(reportCellText(-5, 1)).toBe('-5.0');
+    expect(numText(-0.04, 1)).toBe('0.0');
+    expect(numText(-0.4)).toBe('0');
+  });
+
+  it('prints a dash for no value', () => {
+    for (const v of [null, undefined, NaN, Infinity]) expect(reportCellText(v, 1)).toBe('-');
+  });
+
+  it('gives Excel a sign-free second section only where the value would read "-0.0"', () => {
+    expect(numberFormat(-0.04, 1)).toBe('#,##0.0;#,##0.0');
+    expect(numberFormat(-0.4, 0)).toBe('#,##0;#,##0');
+    expect(numberFormat(-0.05, 1)).toBe('#,##0.0');
+    expect(numberFormat(0, 1)).toBe('#,##0.0');
+    expect(numberFormat(-5, 0)).toBe('#,##0');
   });
 });
 
 describe('mixed-unit Value column (commissioning report)', () => {
   const H = ['Point', 'Register', 'Value', 'Unit', 'Value on meter screen'];
-  const row = (label: string, v: number, unit: string) => [label, '3110', v, unit, ''];
-  it('takes the decimals from the row unit: 50.46 and 50.54 Hz stay different', () => {
-    const a = row('Frequency', 50.46, 'Hz');
-    const b = row('Frequency', 50.54, 'Hz');
-    expect(cellTextDp(50.46, decimalsFor(H, a, 2))).toBe('50.46');
-    expect(cellTextDp(50.54, decimalsFor(H, b, 2))).toBe('50.54');
-    expect(cellTextDp(230.04, decimalsFor(H, row('Voltage L1', 230.04, 'V'), 2))).toBe('230.0');
-  });
-  it('prints a power factor of 1 as 1.000 even with no unit', () => {
-    expect(cellTextDp(1, decimalsFor(H, row('Power factor total', 1, ''), 2))).toBe('1.000');
-    expect(cellTextDp(1, decimalsFor(H, row('Serial', 1, ''), 2))).toBe('1');
-  });
-});
-
-describe('PDF key figures and shares never print minus zero', () => {
-  it('numText', () => {
-    expect(numText(-0.04, 1)).toBe('0.0');
-    expect(numText(-0.4)).toBe('0');
-    expect(numText(-5)).toBe('-5');
+  const text = (label: string, v: number, unit: string): string => {
+    const row = [label, '3110', v, unit, ''];
+    return reportCellText(v, reportTableDecimals({ headers: H, rows: [row] }, '')(row, 2));
+  };
+  it('takes the decimals from the row unit', () => {
+    expect(text('Frequency', 50.46, 'Hz')).toBe('50.46');
+    expect(text('Frequency', 50.54, 'Hz')).toBe('50.54');
+    expect(text('Voltage L1', 230.04, 'V')).toBe('230.0');
+    expect(text('Power factor total', 1, '')).toBe('1.000');
+    expect(text('Serial', 1, '')).toBe('1');
+    expect(unitDecimals('kWh')).toBeNull();
   });
 });

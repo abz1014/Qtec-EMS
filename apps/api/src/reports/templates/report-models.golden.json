@@ -1197,7 +1197,7 @@
       "rows": [
         ["01 Dec", 700, "01 Dec 10:00", 87.5],
         ["02 Dec", 760, "02 Dec 11:40", 95],
-        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+        ["03 Dec", 650, "03 Dec 05:00", 81.25]
       ]
     },
     "subTables": [],
@@ -1887,7 +1887,7 @@
       "rows": [
         ["01 Dec", 700, "01 Dec 10:00", 87.5],
         ["02 Dec", 760, "02 Dec 11:40", 95],
-        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+        ["03 Dec", 650, "03 Dec 05:00", 81.25]
       ]
     },
     "subTables": [],
@@ -2070,7 +2070,7 @@
       "rows": [
         ["01 Dec", 700, "01 Dec 10:00", 87.5],
         ["02 Dec", 760, "02 Dec 11:40", 95],
-        ["03 Dec", 650, "03 Dec 05:00", 81.3]
+        ["03 Dec", 650, "03 Dec 05:00", 81.25]
       ]
     },
     "subTables": [],
@@ -2161,30 +2161,30 @@
     "table": {
       "headers": ["Period", "Peak demand (kW)", "Occurred at", "% of contract"],
       "rows": [
-        ["00:00", 106, "02 Dec 00:06", 13.3],
-        ["01:00", 106, "02 Dec 01:02", 13.3],
-        ["02:00", 106, "02 Dec 02:05", 13.3],
-        ["03:00", 106, "02 Dec 03:01", 13.3],
-        ["04:00", 106, "02 Dec 04:04", 13.3],
-        ["05:00", 106, "02 Dec 05:00", 13.3],
-        ["06:00", 106, "02 Dec 06:03", 13.3],
-        ["07:00", 106, "02 Dec 07:06", 13.3],
-        ["08:00", 106, "02 Dec 08:02", 13.3],
-        ["09:00", 106, "02 Dec 09:05", 13.3],
-        ["10:00", 106, "02 Dec 10:01", 13.3],
+        ["00:00", 106, "02 Dec 00:06", 13.25],
+        ["01:00", 106, "02 Dec 01:02", 13.25],
+        ["02:00", 106, "02 Dec 02:05", 13.25],
+        ["03:00", 106, "02 Dec 03:01", 13.25],
+        ["04:00", 106, "02 Dec 04:04", 13.25],
+        ["05:00", 106, "02 Dec 05:00", 13.25],
+        ["06:00", 106, "02 Dec 06:03", 13.25],
+        ["07:00", 106, "02 Dec 07:06", 13.25],
+        ["08:00", 106, "02 Dec 08:02", 13.25],
+        ["09:00", 106, "02 Dec 09:05", 13.25],
+        ["10:00", 106, "02 Dec 10:01", 13.25],
         ["11:00", 760, "02 Dec 11:40", 95],
-        ["12:00", 106, "02 Dec 12:00", 13.3],
-        ["13:00", 106, "02 Dec 13:03", 13.3],
-        ["14:00", 106, "02 Dec 14:06", 13.3],
-        ["15:00", 106, "02 Dec 15:02", 13.3],
-        ["16:00", 106, "02 Dec 16:05", 13.3],
-        ["17:00", 106, "02 Dec 17:01", 13.3],
-        ["18:00", 106, "02 Dec 18:04", 13.3],
-        ["19:00", 106, "02 Dec 19:00", 13.3],
-        ["20:00", 106, "02 Dec 20:03", 13.3],
-        ["21:00", 106, "02 Dec 21:06", 13.3],
-        ["22:00", 106, "02 Dec 22:02", 13.3],
-        ["23:00", 106, "02 Dec 23:05", 13.3]
+        ["12:00", 106, "02 Dec 12:00", 13.25],
+        ["13:00", 106, "02 Dec 13:03", 13.25],
+        ["14:00", 106, "02 Dec 14:06", 13.25],
+        ["15:00", 106, "02 Dec 15:02", 13.25],
+        ["16:00", 106, "02 Dec 16:05", 13.25],
+        ["17:00", 106, "02 Dec 17:01", 13.25],
+        ["18:00", 106, "02 Dec 18:04", 13.25],
+        ["19:00", 106, "02 Dec 19:00", 13.25],
+        ["20:00", 106, "02 Dec 20:03", 13.25],
+        ["21:00", 106, "02 Dec 21:06", 13.25],
+        ["22:00", 106, "02 Dec 22:02", 13.25],
+        ["23:00", 106, "02 Dec 23:05", 13.25]
       ]
     },
     "subTables": [],
@@ -2243,9 +2243,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 1000, 400, 0.928],
-        ["02 Dec", 1100, 600, 0.878],
-        ["03 Dec", 900, 500, 0.874]
+        ["01 Dec", 1000, 400, 0.9284766908852592],
+        ["02 Dec", 1100, 600, 0.8778955729143844],
+        ["03 Dec", 900, 500, 0.8741572761215378]
       ]
     },
     "subTables": [],
@@ -2301,9 +2301,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 500, 180, 0.941],
-        ["02 Dec", 350, 150, 0.919],
-        ["03 Dec", 430, 190, 0.915]
+        ["01 Dec", 500, 180, 0.9408874118687268],
+        ["02 Dec", 350, 150, 0.9191450300180579],
+        ["03 Dec", 430, 190, 0.9146866040947615]
       ]
     },
     "subTables": [],
@@ -2359,9 +2359,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 500, 180, 0.941],
-        ["02 Dec", 350, 150, 0.919],
-        ["03 Dec", 430, 190, 0.915]
+        ["01 Dec", 500, 180, 0.9408874118687268],
+        ["02 Dec", 350, 150, 0.9191450300180579],
+        ["03 Dec", 430, 190, 0.9146866040947615]
       ]
     },
     "subTables": [],
@@ -2417,9 +2417,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 450, 120, 0.966],
-        ["02 Dec", 510, 180, 0.943],
-        ["03 Dec", 390, 145, 0.937]
+        ["01 Dec", 450, 120, 0.9662349396012464],
+        ["02 Dec", 510, 180, 0.9429903335828894],
+        ["03 Dec", 390, 145, 0.9373131582767309]
       ]
     },
     "subTables": [],
@@ -2475,9 +2475,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 50, 10, 0.981],
-        ["02 Dec", 40, 10, 0.97],
-        ["03 Dec", 30, 10, 0.949]
+        ["01 Dec", 50, 10, 0.9805806756909201],
+        ["02 Dec", 40, 10, 0.9701425001453319],
+        ["03 Dec", 30, 10, 0.9486832980505138]
       ]
     },
     "subTables": [],
@@ -2533,9 +2533,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 150, 20, 0.991],
-        ["02 Dec", 160, 30, 0.983],
-        ["03 Dec", 140, 25, 0.984]
+        ["01 Dec", 150, 20, 0.9912279006826348],
+        ["02 Dec", 160, 30, 0.9828721869343219],
+        ["03 Dec", 140, 25, 0.9844275755084819]
       ]
     },
     "subTables": [],
@@ -2591,9 +2591,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 10, 5, 0.894],
-        ["02 Dec", 10, 5, 0.894],
-        ["03 Dec", 10, 5, 0.894]
+        ["01 Dec", 10, 5, 0.8944271909999159],
+        ["02 Dec", 10, 5, 0.8944271909999159],
+        ["03 Dec", 10, 5, 0.8944271909999159]
       ]
     },
     "subTables": [],
@@ -2649,9 +2649,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 310, 105, 0.947],
-        ["02 Dec", 360, 155, 0.918],
-        ["03 Dec", 260, 125, 0.901]
+        ["01 Dec", 310, 105, 0.947144575627813],
+        ["02 Dec", 360, 155, 0.9184839101729229],
+        ["03 Dec", 260, 125, 0.9012524245251862]
       ]
     },
     "subTables": [],
@@ -2707,9 +2707,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 50, 10, 0.981],
-        ["02 Dec", 40, 10, 0.97],
-        ["03 Dec", 30, 10, 0.949]
+        ["01 Dec", 50, 10, 0.9805806756909201],
+        ["02 Dec", 40, 10, 0.9701425001453319],
+        ["03 Dec", 30, 10, 0.9486832980505138]
       ]
     },
     "subTables": [],
@@ -2825,9 +2825,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 300, 100, 0.949],
-        ["02 Dec", 350, 150, 0.919],
-        ["03 Dec", 250, 120, 0.902]
+        ["01 Dec", 300, 100, 0.9486832980505138],
+        ["02 Dec", 350, 150, 0.9191450300180579],
+        ["03 Dec", 250, 120, 0.9015230574682737]
       ]
     },
     "subTables": [],
@@ -2883,9 +2883,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 1000, 400, 0.928],
-        ["02 Dec", 1100, 600, 0.878],
-        ["03 Dec", 900, 500, 0.874]
+        ["01 Dec", 1000, 400, 0.9284766908852592],
+        ["02 Dec", 1100, 600, 0.8778955729143844],
+        ["03 Dec", 900, 500, 0.8741572761215378]
       ]
     },
     "subTables": [],
@@ -2995,9 +2995,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 300, 100, 0.949],
-        ["02 Dec", 350, 150, 0.919],
-        ["03 Dec", 250, 120, 0.902]
+        ["01 Dec", 300, 100, 0.9486832980505138],
+        ["02 Dec", 350, 150, 0.9191450300180579],
+        ["03 Dec", 250, 120, 0.9015230574682737]
       ]
     },
     "subTables": [],
@@ -3053,9 +3053,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
       "rows": [
-        ["01 Dec", 1000, 400, 0.928],
-        ["02 Dec", 1100, 600, 0.878],
-        ["03 Dec", 900, 500, 0.874]
+        ["01 Dec", 1000, 400, 0.9284766908852592],
+        ["02 Dec", 1100, 600, 0.8778955729143844],
+        ["03 Dec", 900, 500, 0.8741572761215378]
       ]
     },
     "subTables": [],
@@ -3110,7 +3110,7 @@
     },
     "table": {
       "headers": ["Period", "Energy (kWh)", "Reactive (kvarh)", "Power factor"],
-      "rows": [["00:00", 1100, 600, 0.878]]
+      "rows": [["00:00", 1100, 600, 0.8778955729143844]]
     },
     "subTables": [],
     "notes": []
@@ -3161,7 +3161,7 @@
     "table": {
       "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
       "rows": [
-        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.25],
         ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
         ["Press 1", "Production", "gw-1", "Online", "Now", 80],
         ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
@@ -3316,7 +3316,7 @@
     "table": {
       "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
       "rows": [
-        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.25],
         ["Press 1", "Production", "gw-1", "Online", "Now", 80]
       ]
     },
@@ -3465,7 +3465,7 @@
     },
     "table": {
       "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
-      "rows": [["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3]]
+      "rows": [["Chiller", "Utilities", "gw-2", "Online", "Now", 60.25]]
     },
     "subTables": [],
     "notes": ["1 retired meter in the selection was left out."]
@@ -3764,7 +3764,7 @@
     "table": {
       "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
       "rows": [
-        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.25],
         ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
         ["Press 1", "Production", "gw-1", "Online", "Now", 80],
         ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
@@ -3819,7 +3819,7 @@
     "table": {
       "headers": ["Meter", "Area", "Gateway", "Status", "Last seen", "Availability (%)"],
       "rows": [
-        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.3],
+        ["Chiller", "Utilities", "gw-2", "Online", "Now", 60.25],
         ["Main incomer", "Demo site", "gw-1", "Online", "Now", 99.5],
         ["Press 1", "Production", "gw-1", "Online", "Now", 80],
         ["Press 2", "Production", "gw-2", "Offline", "08 Dec 2026 15:00", 95],
@@ -5119,11 +5119,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 1234.567, 0.565],
-        ["02 Dec", 2000.5, 0.915],
-        ["03 Dec", 300, 0.137]
+        ["01 Dec", 1234.567, 0.5645674891],
+        ["02 Dec", 2000.5, 0.9148286499999999],
+        ["03 Dec", 300, 0.13719]
       ],
-      "totalRow": ["Total", 3535.067, 1.617]
+      "totalRow": ["Total", 3535.067, 1.6165861390999998]
     },
     "subTables": [],
     "notes": []
@@ -5178,11 +5178,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 110, 0.05],
-        ["02 Dec", 20, 0.009],
-        ["03 Dec", 80, 0.037]
+        ["01 Dec", 110, 0.050303],
+        ["02 Dec", 20, 0.009146],
+        ["03 Dec", 80, 0.036584]
       ],
-      "totalRow": ["Total", 210, 0.096]
+      "totalRow": ["Total", 210, 0.09603300000000001]
     },
     "subTables": [],
     "notes": []
@@ -5237,11 +5237,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 110, 0.05],
-        ["02 Dec", 20, 0.009],
-        ["03 Dec", 80, 0.037]
+        ["01 Dec", 110, 0.050303],
+        ["02 Dec", 20, 0.009146],
+        ["03 Dec", 80, 0.036584]
       ],
-      "totalRow": ["Total", 210, 0.096]
+      "totalRow": ["Total", 210, 0.09603300000000001]
     },
     "subTables": [],
     "notes": ["Some selected meters are already included in a parent total and were counted once."]
@@ -5296,11 +5296,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 107, 0.049],
-        ["02 Dec", 8, 0.004],
-        ["03 Dec", 59, 0.027]
+        ["01 Dec", 107, 0.0489311],
+        ["02 Dec", 8, 0.0036584],
+        ["03 Dec", 59, 0.0269807]
       ],
-      "totalRow": ["Total", 174, 0.08]
+      "totalRow": ["Total", 174, 0.0795702]
     },
     "subTables": [],
     "notes": []
@@ -5355,11 +5355,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 40, 0.018],
+        ["01 Dec", 40, 0.018292],
         ["02 Dec", null, null],
         ["03 Dec", null, null]
       ],
-      "totalRow": ["Total", 40, 0.018]
+      "totalRow": ["Total", 40, 0.018292]
     },
     "subTables": [],
     "notes": ["Old pump is retired; showing its own data."]
@@ -5414,11 +5414,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 40, 0.018],
+        ["01 Dec", 40, 0.018292],
         ["02 Dec", null, null],
         ["03 Dec", null, null]
       ],
-      "totalRow": ["Total", 40, 0.018]
+      "totalRow": ["Total", 40, 0.018292]
     },
     "subTables": [],
     "notes": ["Old pump is retired; showing its own data."]
@@ -5473,11 +5473,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 7, 0.003],
-        ["02 Dec", 8, 0.004],
-        ["03 Dec", 9, 0.004]
+        ["01 Dec", 7, 0.0032010999999999997],
+        ["02 Dec", 8, 0.0036584],
+        ["03 Dec", 9, 0.004115699999999999]
       ],
-      "totalRow": ["Total", 24, 0.011]
+      "totalRow": ["Total", 24, 0.0109752]
     },
     "subTables": [],
     "notes": ["1 retired meter is not counted."]
@@ -5532,11 +5532,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 5, 0.002],
+        ["01 Dec", 5, 0.0022865],
         ["02 Dec", null, null],
         ["03 Dec", null, null]
       ],
-      "totalRow": ["Total", 5, 0.002]
+      "totalRow": ["Total", 5, 0.0022865]
     },
     "subTables": [],
     "notes": ["Some periods have incomplete meter data; their energy may be understated."]
@@ -5591,11 +5591,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 1239.567, 0.567],
-        ["02 Dec", 2000.5, 0.915],
-        ["03 Dec", 300, 0.137]
+        ["01 Dec", 1239.567, 0.5668539891000001],
+        ["02 Dec", 2000.5, 0.9148286499999999],
+        ["03 Dec", 300, 0.13719]
       ],
-      "totalRow": ["Total", 3540.067, 1.619]
+      "totalRow": ["Total", 3540.067, 1.6188726391000001]
     },
     "subTables": [],
     "notes": ["Some periods have incomplete meter data; their energy may be understated."]
@@ -5650,11 +5650,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 40, 0.018],
+        ["01 Dec", 40, 0.018292],
         ["02 Dec", null, null],
         ["03 Dec", null, null]
       ],
-      "totalRow": ["Total", 40, 0.018]
+      "totalRow": ["Total", 40, 0.018292]
     },
     "subTables": [],
     "notes": ["Old pump is retired; showing its own data."]
@@ -5777,11 +5777,11 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 1234.567, 0.565],
-        ["02 Dec", 2000.5, 0.915],
-        ["03 Dec", 300, 0.137]
+        ["01 Dec", 1234.567, 0.5645674891],
+        ["02 Dec", 2000.5, 0.9148286499999999],
+        ["03 Dec", 300, 0.13719]
       ],
-      "totalRow": ["Total", 3535.067, 1.617]
+      "totalRow": ["Total", 3535.067, 1.6165861390999998]
     },
     "subTables": [],
     "notes": ["Some selected meters are already included in a parent total and were counted once."]
@@ -5846,9 +5846,9 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["01 Dec", 1234.567, 0.565],
-        ["02 Dec", 2000.5, 0.915],
-        ["03 Dec", 300, 0.137],
+        ["01 Dec", 1234.567, 0.5645674891],
+        ["02 Dec", 2000.5, 0.9148286499999999],
+        ["03 Dec", 300, 0.13719],
         ["04 Dec", null, null],
         ["05 Dec", null, null],
         ["06 Dec", null, null],
@@ -5856,7 +5856,7 @@
         ["08 Dec", null, null],
         ["09 Dec", null, null]
       ],
-      "totalRow": ["Total", 3535.067, 1.617]
+      "totalRow": ["Total", 3535.067, 1.6165861390999998]
     },
     "subTables": [],
     "notes": []
@@ -5961,7 +5961,7 @@
     "table": {
       "headers": ["Period", "Energy (kWh)", "Emissions (tCO2e)"],
       "rows": [
-        ["00:00", 2000.5, 0.915],
+        ["00:00", 2000.5, 0.9148286499999999],
         ["01:00", null, null],
         ["02:00", null, null],
         ["03:00", null, null],
@@ -5984,9 +5984,9 @@
         ["20:00", null, null],
         ["21:00", null, null],
         ["22:00", null, null],
-        ["23:00", 300, 0.137]
+        ["23:00", 300, 0.13719]
       ],
-      "totalRow": ["Total", 2300.5, 1.052]
+      "totalRow": ["Total", 2300.5, 1.05201865]
     },
     "subTables": [],
     "notes": []

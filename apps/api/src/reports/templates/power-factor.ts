@@ -230,12 +230,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         },
         table: {
           headers: ['Period', 'Energy (kWh)', 'Reactive (kvarh)', 'Power factor'],
-          rows: bins.map((b) => [
-            b.label,
-            b.kwh === null ? null : round(b.kwh, 1),
-            b.kvarh === null ? null : round(b.kvarh, 1),
-            b.pf === null ? null : round(b.pf, 3),
-          ]),
+          rows: bins.map((b) => [b.label, b.kwh, b.kvarh, b.pf]),
         },
         subTables: [],
         notes: notes.map((n) => clip(n, 500)),

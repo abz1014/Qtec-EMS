@@ -69,12 +69,12 @@ describe('pdf renderer', () => {
     }
     const total = lines.indexOf('Total');
     expect(total).toBeGreaterThan(0);
-    expect(lines.slice(total, total + 4)).toEqual(['Total', '1,222.3', '45,678', '-']);
+    expect(lines.slice(total, total + 4)).toEqual(['Total', '1,222', '45,678', '-']);
     // null shows as a dash, never 0
     expect(lines.slice(lines.indexOf('2026-12-01'), lines.indexOf('2026-12-01') + 5)).toEqual([
       '2026-12-01',
       'Main incomer',
-      '1,234.5',
+      '1,235', // kWh of a daily report has no decimals
       '45,678',
       '-',
     ]);

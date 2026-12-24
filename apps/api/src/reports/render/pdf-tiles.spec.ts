@@ -55,7 +55,8 @@ describe('PDF table decimals per unit (owner answer 12)', () => {
     expect(text).toContain('120.5');
     expect(text).toContain('0.891');
     expect(text).toContain('0.900');
-    expect(text).toContain('88.0');
+    expect(text).toContain('88'); // every number of the % column is whole, so no ".0"
+    expect(text).not.toContain('88.0');
     expect(text).not.toContain('-0.0');
   });
 });

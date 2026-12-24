@@ -89,12 +89,12 @@ describe('CO2 template', () => {
     const kwh = 1234.567 + 2000.5 + 300;
     const tonnes = (kwh * 0.4573) / 1000; // toCarbon(kwh, factor) kg as the gadget has it, in tonnes (the web function is not importable here)
     expect(toTonnes(kwh, 0.4573)).toBeCloseTo(tonnes, 12);
-    expect(m.table.totalRow).toEqual(['Total', 3535.067, Math.round(tonnes * 1000) / 1000]);
+    expect(m.table.totalRow).toEqual(['Total', 3535.067, expect.closeTo(tonnes, 9)]);
     expect(m.table.totalRow?.[2]).toBeCloseTo(tonnes, 3);
     expect(m.table.rows).toEqual([
-      ['01 Dec', 1234.567, 0.565],
-      ['02 Dec', 2000.5, 0.915],
-      ['03 Dec', 300, 0.137],
+      ['01 Dec', 1234.567, expect.closeTo(0.565, 3)],
+      ['02 Dec', 2000.5, expect.closeTo(0.915, 3)],
+      ['03 Dec', 300, expect.closeTo(0.137, 3)],
     ]);
     expect(m.table.headers).toEqual(['Period', 'Energy (kWh)', 'Emissions (tCO2e)']);
   });
@@ -173,7 +173,7 @@ describe('CO2 template', () => {
     );
     expect(m.table.rows.map((r) => r[1])).toEqual([100, null, 50]);
     expect(m.table.rows[1]).toEqual(['02 Dec', null, null]);
-    expect(m.table.totalRow).toEqual(['Total', 150, 0.069]);
+    expect(m.table.totalRow).toEqual(['Total', 150, expect.closeTo(0.068595, 9)]);
   });
 
   it('B-2: a meter without data is named in a note; with full data there is no such note', async () => {
@@ -243,7 +243,7 @@ describe('CO2 template', () => {
         makePorts(),
         params({ template: 'co2', sources: [{ kind: 'device', id: 'd6' }] }),
       );
-      expect(m.table.rows[0]).toEqual(['01 Dec', 5, 0.002]);
+      expect(m.table.rows[0]).toEqual(['01 Dec', 5, expect.closeTo(0.0022865, 9)]);
       expect(m.notes.join(' ')).toMatch(/incomplete meter data/);
     });
 
@@ -258,7 +258,7 @@ describe('CO2 template', () => {
           ],
         }),
       );
-      expect(m.table.totalRow).toEqual(['Total', 150, 0.069]);
+      expect(m.table.totalRow).toEqual(['Total', 150, expect.closeTo(0.068595, 9)]);
       expect(m.notes).toContain('Meter "d4": tag "e_act_del" not found on device "d4"');
     });
 

@@ -7,10 +7,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { REPORT_MAX_FILE_BYTES, REPORT_TEMPLATE_IDS, type ReportModel } from '@qtech-ems/contracts';
+import { reportCellText, reportTableDecimals } from '@qtech-ems/contracts';
 import ExcelJS from 'exceljs';
 import { pdfText } from '../../../test/pdf-text';
 import { csvRenderer } from './csv';
-import { cellText } from './format';
 import { pdfRenderer, renderPdf } from './pdf';
 import { xlsxRenderer } from './xlsx';
 
@@ -43,16 +43,17 @@ function modelOf(template: string): { model: ReportModel; hole: [number, number]
 async function sheet(
   buf: Buffer,
   first: string,
-): Promise<{ ws: ExcelJS.Worksheet; header: number }> {
+): Promise<{ details: ExcelJS.Worksheet; ws: ExcelJS.Worksheet; header: number }> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
-  const ws = wb.getWorksheet('Report') as ExcelJS.Worksheet;
+  const details = wb.getWorksheet('Report') as ExcelJS.Worksheet;
+  const ws = wb.getWorksheet('Table') as ExcelJS.Worksheet;
   let header = 0;
   ws.eachRow((row, n) => {
     const f = row.getCell(1).fill as ExcelJS.FillPattern | undefined;
     if (!header && row.getCell(1).value === first && f?.fgColor?.argb === 'FF377D3F') header = n;
   });
-  return { ws, header };
+  return { details, ws, header };
 }
 
 const SAMPLES = process.env.B4_SAMPLES_DIR;
@@ -75,9 +76,9 @@ describe('B-4: CSV, PDF and XLSX from one model, for every template', () => {
     it('writes an XLSX: numbers as numbers, missing as an empty cell, units in the headers', async () => {
       const buf = await xlsxRenderer.render(model, {});
       if (SAMPLES) writeFileSync(resolve(SAMPLES, `${template}.xlsx`), buf);
-      const { ws, header } = await sheet(buf, model.table.headers[0]!);
-      expect(header).toBeGreaterThan(0);
-      expect(ws.getCell('A1').value).toBe(model.title);
+      const { details, ws, header } = await sheet(buf, model.table.headers[0]!);
+      expect(header).toBe(1);
+      expect(details.getCell('A1').value).toBe(model.title);
       model.table.headers.forEach((h, i) => expect(ws.getRow(header).getCell(i + 1).value).toBe(h));
       model.table.rows.forEach((row, r) =>
         row.forEach((v, c) => {
@@ -116,12 +117,18 @@ describe('B-4: CSV, PDF and XLSX from one model, for every template', () => {
       const other = model.table.rows
         .flat()
         .find((v): v is number => typeof v === 'number' && Number.isFinite(v));
-      if (other !== undefined) expect(text).toContain(cellText(other));
+      const decimals = reportTableDecimals(model.table, model.meta.rollupText);
+      const cellsOf = (row: (string | number | null)[]) =>
+        row.map((v, c) => reportCellText(v, decimals(row, c)));
+      if (other !== undefined) {
+        const r = model.table.rows.find((x) => x.includes(other))!;
+        expect(text).toContain(cellsOf(r)[r.indexOf(other)]);
+      }
       // the blanked cell is a dash inside its own data row (not a notes bullet): the row's cells come out as
       // consecutive lines, the first and last other cells match, and the hole holds a lone "-"
       const lines = text.split('\n').map((l) => l.trim());
       const row = model.table.rows[hole[0]]!;
-      const want = row.map((v) => cellText(v));
+      const want = cellsOf(row);
       const others = row.map((_, c) => c).filter((c) => c !== hole[1]);
       const lo = others[0]!;
       const hi = others[others.length - 1]!;

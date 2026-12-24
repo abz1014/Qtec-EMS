@@ -1,4 +1,8 @@
 import {
+  csvNumber,
+  reportCellText,
+  reportNumberText,
+  reportShareText,
   savedAverageFigure,
   unallocatedNote,
   type EnergyUsageReportDoc,
@@ -83,13 +87,8 @@ export function dateTimeText(ms: number): string {
   return `${siteDate(ms)} ${p2(p.h)}:${p2(new Date(ms + 5 * 3_600_000).getUTCMinutes())}`;
 }
 
-/** Table cell text of the mockup: integers plain, others to 3 decimals under 10 and 1 above. */
-export function cellText(c: Cell): string {
-  if (c === null) return '-';
-  if (typeof c === 'string') return c;
-  const dp = c % 1 ? (Math.abs(c) < 10 ? 3 : 1) : 0;
-  return c.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
-}
+/** Table cell text: the shared report rule (`reportTableDecimals` gives the column's decimals). */
+export const cellText = (c: Cell, dp: number | null = null): string => reportCellText(c, dp);
 
 /** A part as a percentage of the total (full precision); null for no data or a total that is zero, negative or missing. */
 export function sharePct(part: number | null, total: number | null): number | null {
@@ -97,20 +96,11 @@ export function sharePct(part: number | null, total: number | null): number | nu
   return (100 * part) / total;
 }
 
-/** On-screen share text: 1 decimal; "<0.1" for a tiny positive share (a negative share prints its signed value; one that rounds to zero prints "0.0"); ">99.9" for a part that is not the whole; dash for none. */
-export function shareText(pct: number | null): string {
-  if (pct === null) return '-';
-  // A negative share that rounds to zero prints "0.0", never "-0.0".
-  if (pct <= 0 && pct > -0.05) return '0.0';
-  if (pct > 0 && pct < 0.05) return '<0.1';
-  if (pct < 100 && pct >= 99.95) return '>99.9';
-  return pct.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-}
+/** On-screen share text, the same as in the PDF. */
+export const shareText = (pct: number | null): string => reportShareText(pct);
 
 export const kwhText = (v: number | null, dp = 0): string =>
-  v === null
-    ? '—'
-    : v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  v === null ? '—' : reportNumberText(v, dp);
 
 /** What the Energy cost tile shows. */
 export type CostTile =
@@ -211,14 +201,10 @@ export function energyView(
       legend: false,
     },
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
-    rows: bins.map((b) => [
-      b.label,
-      // A period with no data is a dash, never 0.
-      b.v === null ? null : Math.round(b.v),
-      sharePct(b.v, total),
-    ]),
+    // Unrounded: the CSV writes them, the screen rounds by the shared column rule. No data is a dash, never 0.
+    rows: bins.map((b) => [b.label, b.v, sharePct(b.v, total)]),
     shareCol: 2,
-    totalRow: ['Total', total === null ? null : Math.round(total), sharePct(total, total)],
+    totalRow: ['Total', total, sharePct(total, total)],
     notes: overlap
       ? [
           ...doc.notes,
@@ -230,16 +216,16 @@ export function energyView(
     view.sub = {
       title: 'By source',
       headers: ['Source', 'Energy (kWh)'],
-      rows: doc.sources.map((s) => [s.label, s.total === null ? null : Math.round(s.total)]),
+      rows: doc.sources.map((s) => [s.label, s.total]),
     };
   return view;
 }
 
-/** Rows of a view as CSV rows (the total row last). */
-export const csvRows = (v: ReportView): Cell[][] => [
-  ...v.rows,
-  ...(v.totalRow ? [v.totalRow] : []),
-];
+/** Rows of a view as CSV rows (the total row last), numbers to up to 4 decimals. */
+export const csvRows = (v: ReportView): Cell[][] =>
+  [...v.rows, ...(v.totalRow ? [v.totalRow] : [])].map((r) =>
+    r.map((c) => (typeof c === 'number' && Number.isFinite(c) ? Number(csvNumber(c)) : c)),
+  );
 
 /**
  * Display model of a server report (`POST /reports/preview`, templates 2 to 6): the server's `ReportModel`

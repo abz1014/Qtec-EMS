@@ -229,9 +229,9 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
           ],
           rows: bins.map((b) => [
             b.label,
-            b.kw === null ? null : round(b.kw, 1),
+            b.kw,
             b.at === null ? null : dateTimeLabel(Date.parse(b.at)),
-            pctOf(b.kw),
+            b.kw === null || mdi === null ? null : (100 * b.kw) / mdi,
           ]),
         },
         subTables: [],

@@ -122,11 +122,11 @@ async function build(
   const totalT = hasFactor && totalKwh !== null ? round(toTonnes(totalKwh, factor), 3) : null;
   const days = Math.max(1, (Math.min(w.to, now) - w.from) / 86_400_000);
 
-  const rows = shown.map((i, k) => [
-    w.labels[i] as string,
-    kwhShown[k] === null ? null : round(kwhShown[k] as number, 3),
-    tOf(kwhShown[k] ?? null),
-  ]);
+  // Table cells are unrounded (the CSV writes them); the chart keeps its 3 decimals.
+  const rows = shown.map((i, k) => {
+    const v = kwhShown[k] ?? null;
+    return [w.labels[i] as string, v, hasFactor && v !== null ? toTonnes(v, factor) : null];
+  });
 
   return {
     ...modelShell(
@@ -159,9 +159,7 @@ async function build(
     chart: {
       kind: 'bar',
       categories: shown.map((i) => w.labels[i] as string),
-      series: [
-        { name: 'Emissions', data: rows.map((r) => r[2] as number | null), color: CO2_BRAND_GREEN },
-      ],
+      series: [{ name: 'Emissions', data: kwhShown.map(tOf), color: CO2_BRAND_GREEN }],
       yName: 'tCO2e',
       unit: 'tCO2e',
       legend: false,
@@ -169,7 +167,11 @@ async function build(
     table: {
       headers: ['Period', 'Energy (kWh)', 'Emissions (tCO2e)'],
       rows,
-      totalRow: ['Total', totalKwh === null ? null : round(totalKwh, 3), totalT],
+      totalRow: [
+        'Total',
+        totalKwh,
+        hasFactor && totalKwh !== null ? toTonnes(totalKwh, factor) : null,
+      ],
     },
     subTables: [],
     notes,

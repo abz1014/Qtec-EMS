@@ -30,7 +30,7 @@ describe('non-finite numbers in a model', () => {
   it('XLSX: empty cells, never a number cell holding NaN', async () => {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load((await renderXlsx(m)) as unknown as ExcelJS.Buffer);
-    const ws = wb.getWorksheet('Report') as ExcelJS.Worksheet;
+    const ws = wb.getWorksheet('Table') as ExcelJS.Worksheet;
     let found = 0;
     ws.eachRow((row) => {
       if (['nan', 'inf'].includes(String(row.getCell(1).value))) {

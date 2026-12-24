@@ -54,7 +54,7 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(total).toBeGreaterThan(0);
     expect(doc.sources[0]!.total).toBe(Math.round(total * 1000) / 1000);
     expect(num(view.kpis[0]!.v)).toBe(Math.round(total));
-    expect(view.totalRow).toEqual(['Total', Math.round(total), 100]);
+    expect(view.totalRow).toEqual(['Total', expect.closeTo(total, 2), 100]);
     // the per-period rows add up to the service's total (to the rounding of each row)
     const rows = view.rows.reduce((a, r) => a + (r[1] as number), 0);
     expect(Math.abs(rows - total)).toBeLessThanOrEqual(view.rows.length / 2 + 1);
