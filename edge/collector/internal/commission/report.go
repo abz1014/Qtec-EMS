@@ -22,6 +22,7 @@ type Facts struct {
 	Platform        string
 	DeviceID        string
 	DeviceName      string
+	SiteName        string // the site config's site name, "" without a config
 	ConnID          string
 	ConnType        string
 	Endpoint        string // host:port, or serial settings
@@ -44,6 +45,19 @@ type Facts struct {
 	// The sign-off roles, free text; a name is only accepted with its role (F6).
 	EngineerRole  string
 	ClientRepRole string
+}
+
+// identityWriteIns are the rows of the identity table that the engineer fills
+// in by hand when the template has no register for them.
+var identityWriteIns = []struct{ key, label string }{
+	{"serial_number", "Serial number"},
+	{"ct_primary", "CT primary"},
+	{"ct_secondary", "CT secondary"},
+	{"vt_primary", "VT/PT primary"},
+	{"vt_secondary", "VT/PT secondary"},
+	{"wiring_mode", "Wiring mode"},
+	{"", "Meter model (exact, from the label)"},
+	{"", "Firmware version"},
 }
 
 // MaxSignoffLength is the longest sign-off name or role the PDF and Excel
@@ -329,6 +343,9 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	if f.DeviceName != "" {
 		dev += " (" + f.DeviceName + ")"
 	}
+	if f.SiteName != "" {
+		row("Site", f.SiteName)
+	}
 	row("Device", dev)
 	row("Template", fmt.Sprintf("%s (%s %s), word order %s, addressing %s", tpl.Template, tpl.Vendor, tpl.Model, tpl.WordOrder, tpl.Addressing))
 	row("Connection", fmt.Sprintf("%s: %s %s", f.ConnID, f.ConnType, f.Endpoint))
@@ -403,9 +420,12 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		p("| %s | %s | %s | %s | %s |\n", cell(c.Name), counts, cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
 	}
 
-	if len(r.Identity) > 0 {
-		p("\n## Meter identity (serial number, CT/PT ratios, wiring mode)\n\nRead from the meter once. Compare each with the meter's screen.\n\n| Item | Register | Raw hex | Value | Unit | Read |\n|---|---|---|---|---|---|\n")
+	// Always printed: what has no register is written in by hand (answer 132).
+	{
+		p("\n## Meter identity (serial number, CT/PT ratios, wiring mode, model, firmware)\n\nCompare each value read with the meter's screen, and write in the others.\n\n| Item | Register | Raw hex | Value | Unit | Read | Written from the meter |\n|---|---|---|---|---|---|---|\n")
+		read := map[string]bool{}
 		for _, it := range r.Identity {
+			read[it.Tag.Key] = true
 			s := it.lastTried()
 			show := s
 			if g, ok := it.lastGood(); ok {
@@ -415,7 +435,12 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 			if show.Decoded != nil {
 				value = dash(show.Decoded.Text)
 			}
-			p("| %s | %d | %s | %s | %s | %s |\n", cell(it.Label), it.Tag.Addr, dash(hexWords(show.Words)), cell(value), cell(it.Tag.Unit), cell(s.Outcome.Code()))
+			p("| %s | %d | %s | %s | %s | %s |  |\n", cell(it.Label), it.Tag.Addr, dash(hexWords(show.Words)), cell(value), cell(it.Tag.Unit), cell(s.Outcome.Code()))
+		}
+		for _, w := range identityWriteIns {
+			if !read[w.key] {
+				p("| %s | - | - | - | - | - |  |\n", w.label)
+			}
 		}
 	}
 
@@ -454,8 +479,9 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 
 	p("\nA block that gets exception 02 is split by the collector while polling; the table shows the single request.\n")
 	p("\n## Not decided by this report\n\n")
-	p("- Whether CT/PT ratios and wiring mode in the meter are correct: compare them with the meter screen and the site drawing.\n")
+	p("- Whether the serial number, CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.\n")
 	p("- Faults that can pass every check above, so look for them by hand:\n")
+	p("  - a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load);\n")
 	p("  - all three CTs moved by one phase (the L1 CT on L2, and so on);\n")
 	p("  - a kW scale 1000 times too high;\n")
 	p("  - a total kW that does not fit the three phases;\n")

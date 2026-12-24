@@ -323,7 +323,9 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 		}
 		cc = *c
 		// Also the site config in the default place when -config names another.
-		t.inUse = []string{abs, defaultConfigPath(exeDir())}
+		t.inUse = append([]string{abs}, installedFiles(executableDir())...)
+		t.inUse = append(t.inUse, yamlFiles(cfg.TemplatesDir)...)
+		t.facts.SiteName = cfg.Site.Name
 		for _, d := range cfg.Devices {
 			t.inUse = append(t.inUse, filepath.Join(cfg.TemplatesDir, d.Template+".yaml"))
 		}
@@ -346,9 +348,9 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 			}
 			t.tpl = tpl
 		}
-		// The site config in the default place belongs to the installed
-		// service, also when this run does not read it.
-		for _, p := range []string{f.templateFile, f.cfgPath, defaultConfigPath(exeDir())} {
+		// The installed service's files are protected also when this run does
+		// not read them.
+		for _, p := range append([]string{f.templateFile, f.cfgPath}, installedFiles(executableDir())...) {
 			if p != "" {
 				t.inUse = append(t.inUse, p)
 			}
@@ -394,7 +396,7 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 	t.retries, t.delay = cc.Retries, cc.InterRequestDelay
 	t.facts = commission.Facts{
 		Version: version, Platform: fmt.Sprintf("%s/%s", goos(), goarch()),
-		DeviceID: t.facts.DeviceID, DeviceName: t.facts.DeviceName,
+		DeviceID: t.facts.DeviceID, DeviceName: t.facts.DeviceName, SiteName: t.facts.SiteName,
 		ConnID: cc.ID, ConnType: cc.Type, Endpoint: endpointText(cc), UnitID: t.unit,
 		Timeout: cc.Timeout, Retries: cc.Retries, Delay: cc.InterRequestDelay,
 		Samples: f.samples, Interval: f.interval, MaxCommFailures: f.maxFail,
@@ -538,6 +540,39 @@ func refuse(stderr io.Writer, cmd string, err error) int {
 // unsaved reports output that could not be written after the meter was read.
 func unsaved(stderr io.Writer, cmd string, err error) int {
 	return refuse(stderr, cmd, fmt.Errorf("the report could not be saved, so the check was not completed: %w", err))
+}
+
+// executableDir is replaced by tests that lay out an install folder.
+var executableDir = exeDir
+
+// installedFiles are the site config and templates of the installation this
+// program belongs to: next to the program (source layout), or beside its bin
+// folder (the installer's layout, <root>\bin, <root>\config, <root>\templates).
+func installedFiles(dir string) []string {
+	var out []string
+	for _, base := range []string{dir, filepath.Dir(dir)} {
+		path := defaultConfigPath(base)
+		out = append(out, path)
+		out = append(out, yamlFiles(filepath.Join(base, "templates"))...)
+		if cfg, err := config.Load(path); err == nil {
+			out = append(out, yamlFiles(cfg.TemplatesDir)...)
+		}
+	}
+	return out
+}
+
+func yamlFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.EqualFold(filepath.Ext(e.Name()), ".yaml") {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
 }
 
 // checkNotInUse refuses an output path that is one of the files the run reads

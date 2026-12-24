@@ -33,7 +33,7 @@ describe('commissioning report', () => {
     expect(m.table.rows[1]?.[m.table.headers.indexOf('Result')]).toBe('FAIL');
     expect(m.subTables.map((t) => t.title)).toEqual([
       'Pass/fail checks',
-      'Meter identity: serial number, CT/PT ratios, wiring mode',
+      'Meter identity: serial number, CT/PT ratios, wiring mode, model, firmware',
       'Sign-off',
     ]);
     expect(m.subTables[2]?.rows).toEqual([
@@ -143,8 +143,8 @@ describe('commissioning report', () => {
 
   it('says so when the template has no identity registers', () => {
     const m = commissioningModel(report({ identity: [] }));
-    expect(m.subTables.map((t) => t.title)).not.toContain(
-      'Meter identity: serial number, CT/PT ratios, wiring mode',
+    expect(m.subTables.map((t) => t.title)).toContain(
+      'Meter identity: serial number, CT/PT ratios, wiring mode, model, firmware',
     );
     expect(m.notes.some((n) => n.includes('lists no serial number'))).toBe(true);
   });
@@ -283,12 +283,49 @@ describe('only a full pass is printed as PASS', () => {
     expect(serial(1234567, '1.234567e+06')).toBe('1234567');
     expect(serial(1234567, '1234567')).toBe('1234567');
     expect(serial(5, 'SN-5e2')).toBe('SN-5e2');
+    expect(serial(500, '5e2')).toBe('5e2');
   });
 
   it('says that a 3-wire meter can never pass', () => {
     expect(commissioningModel(passed()).notes).toContain(
       'A 3-wire meter that gives no phase-to-neutral values can never reach PASS.',
     );
+  });
+
+  it('puts the warnings an engineer acts on into the PDF and Excel files', async () => {
+    const m = commissioningModel(report({ overall: 'incomplete', reasons: [] }));
+    const wanted = [
+      'frequency 49.5 to 50.5 Hz',
+      'It is not a pass.',
+      'is for the engineer to confirm',
+      'a kWh counter that stands still',
+      'all three CTs moved by one phase',
+    ];
+    const pdf = (await pdfOf(m)).replace(/\s+/g, ' '); // long notes wrap
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await renderXlsx(m)) as unknown as ExcelJS.Buffer);
+    const excel: unknown[] = []; // the notes have a sheet of their own
+    wb.getWorksheet('Notes')!.eachRow((row) => excel.push(...(row.values as unknown[])));
+    for (const text of [pdf, excel.join(' ')])
+      for (const want of wanted) expect(text).toContain(want);
+  });
+
+  it('always has a place for the identity, model and firmware', () => {
+    for (const identity of [[], passed().identity]) {
+      const t = commissioningModel(passed({ identity })).subTables.find((x) =>
+        x.title.startsWith('Meter identity'),
+      )!;
+      const items = t.rows.map((r) => r[0]);
+      expect(items).toEqual(
+        expect.arrayContaining(['CT primary', 'Wiring mode', 'Firmware version']),
+      );
+      expect(items.filter((i) => i === 'Serial number')).toHaveLength(1);
+    }
+  });
+
+  it('names the site', () => {
+    const device = { ...passed().device, siteName: 'Plant A' };
+    expect(commissioningModel(passed({ device })).subtitle).toContain('Site: Plant A.');
   });
 
   it('lists the faults that can pass every check', () => {

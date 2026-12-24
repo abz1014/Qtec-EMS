@@ -923,3 +923,50 @@ func TestStoppedEarlyIsInTheJSON(t *testing.T) {
 	assert.Contains(t, string(raw), `"stoppedEarly": true`)
 	assert.NotContains(t, string(raw), `"stopReason": ""`)
 }
+
+// The installer's layout: the program in <root>\bin, the config and the
+// templates beside it. Neither may be replaced by a report.
+func TestOutputMayNotBeTheInstalledFiles(t *testing.T) {
+	b := newBench(t)
+	root := t.TempDir()
+	was := executableDir
+	executableDir = func() string { return filepath.Join(root, "bin") }
+	t.Cleanup(func() { executableDir = was })
+	cfg, err := os.ReadFile(b.cfg)
+	require.NoError(t, err)
+	tpl, err := filepath.Abs(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	installed := []string{filepath.Join(root, "config", "site.yaml"), filepath.Join(root, "templates", "other.yaml")}
+	for _, p := range installed {
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, cfg, 0o600))
+	}
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	for _, out := range append(installed, b.cfg) {
+		for _, args := range [][]string{
+			{"-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl, "-config", b.cfg},
+			{"-config", b.cfg, "-device", "mtr-tcp"},
+		} {
+			code, _, errs := b.run(append([]string{"commission", "-out", out, "-force"}, args...)...)
+			assert.Equal(t, 2, code, "%s %v: %s", out, args, errs)
+			assert.Contains(t, errs, "in use")
+		}
+		got, err := os.ReadFile(out)
+		require.NoError(t, err)
+		assert.Equal(t, string(cfg), string(got), out)
+	}
+	assert.Empty(t, b.sim.Requests())
+}
+
+func TestReportNamesTheSiteAndHelpSaysIncomplete(t *testing.T) {
+	b := newBench(t)
+	md, js := filepath.Join(b.dir, "r.md"), filepath.Join(b.dir, "r.json")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", md, "-json", js)
+	require.Equal(t, 3, code, errs)
+	for path, want := range map[string]string{md: "| Site | Bench |", js: `"siteName": "Bench"`} {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), want)
+	}
+	assert.Contains(t, commissionUsage, "3 INCOMPLETE")
+}

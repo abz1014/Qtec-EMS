@@ -93,6 +93,18 @@ function noValueNote(r: CommissioningReport): string[] {
   return [all.length <= 500 ? all : `${all.slice(0, 480)}... (see the table)`];
 }
 
+/** The identity rows the engineer fills in by hand when there is no register (answer 132). */
+const IDENTITY_WRITE_INS: [key: string, label: string][] = [
+  ['serial_number', 'Serial number'],
+  ['ct_primary', 'CT primary'],
+  ['ct_secondary', 'CT secondary'],
+  ['vt_primary', 'VT/PT primary'],
+  ['vt_secondary', 'VT/PT secondary'],
+  ['wiring_mode', 'Wiring mode'],
+  ['', 'Meter model (exact, from the label)'],
+  ['', 'Firmware version'],
+];
+
 /** Reads the collector's commissioning JSON; throws a message the engineer can act on. */
 export function parseCommissioningReport(text: string): CommissioningReport {
   let raw: unknown;
@@ -152,8 +164,8 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
   }
   notes.push(
     'Limits applied: voltage within +/-10% of nominal, phases within 2%, frequency 49.5 to 50.5 Hz, per-phase kW not negative on an importing feeder, per-phase PF within about 0.1.',
-    'Whether CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
-    "These can pass every check, so look for them by hand: all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the phases; a current far above the CT primary; a very small kW; a wiring mode code that is not in the maker's list.",
+    'Whether the serial number, CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
+    "These can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the phases; a current far above the CT primary; a very small kW; a wiring mode code that is not in the maker's list.",
     'A 3-wire meter that gives no phase-to-neutral values can never reach PASS.',
     'Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.',
   );
@@ -174,7 +186,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
           banner: `INCOMPLETE: register numbers not configured for: ${r.missingRegisters.join(', ')}`,
         }
       : {}),
-    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. Result: ${overall.toUpperCase()}.`,
+    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. ${r.device.siteName ? `Site: ${r.device.siteName}. ` : ''}Result: ${overall.toUpperCase()}.`,
     generatedAt: r.finishedAt,
     generatedBy: r.signoff.engineer || 'collector commission',
     meta: {
@@ -230,25 +242,25 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     ],
     notes,
   };
-  if (r.identity.length > 0)
-    model.subTables.push({
-      title: 'Meter identity: serial number, CT/PT ratios, wiring mode',
-      headers: ['Item', 'Register', 'Value', 'Unit', 'Value on meter screen', 'Read'],
-      rows: r.identity.map((p) => {
-        const row = withScreen(p, [p.read]);
-        // A serial number is a name, not a quantity: text, so it gets no thousands separators.
-        // An older collector wrote large serial numbers as "1.234567e+06": print the number then.
-        if (p.key === 'serial_number' && p.value !== null)
-          row[2] =
-            p.valueText && !/^-?\d+(\.\d+)?e[+-]?\d+$/i.test(p.valueText)
-              ? p.valueText
-              : String(p.value);
-        return row;
-      }),
-    });
-  else
+  const identity = r.identity.map((p) => {
+    const row = withScreen(p, [p.read]);
+    // A serial number is a name, not a quantity: text, so it gets no thousands separators.
+    // An older collector wrote large serial numbers as "1.234567e+06": print the number then.
+    if (p.key === 'serial_number' && p.value !== null)
+      row[2] =
+        p.valueText && !/^-?\d(\.\d+)?e\+\d{2}$/.test(p.valueText) ? p.valueText : String(p.value);
+    return row;
+  });
+  for (const [key, label] of IDENTITY_WRITE_INS)
+    if (!r.identity.some((p) => p.key === key)) identity.push([label, '', null, '', '', '']);
+  model.subTables.push({
+    title: 'Meter identity: serial number, CT/PT ratios, wiring mode, model, firmware',
+    headers: ['Item', 'Register', 'Value', 'Unit', 'Value on meter screen', 'Read'],
+    rows: identity,
+  });
+  if (r.identity.length === 0)
     notes.push(
-      'This meter template lists no serial number, CT/PT ratio or wiring mode register, so none was read. Write them from the meter screen on the sign-off sheet.',
+      'This meter template lists no serial number, CT/PT ratio or wiring mode register, so none was read. Write them from the meter screen in the meter identity table.',
     );
   model.subTables.push({
     title: 'Sign-off',

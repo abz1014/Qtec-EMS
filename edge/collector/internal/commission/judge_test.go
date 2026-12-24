@@ -802,3 +802,39 @@ func TestPointWithNoValueInALaterReadingIsNamed(t *testing.T) {
 	r := &Report{Points: []PointResult{{Tag: config.Tag{Key: "freq"}, Samples: []Sample{good, none, good}}}}
 	assert.Equal(t, []string{"freq"}, pointsWithNoValue(r))
 }
+
+func TestMeterWithNoValueAtAll(t *testing.T) {
+	v := Judge(full(fullFacts, all(func(p *[]PointResult) {
+		for i := range *p {
+			noValue(i)(p)
+		}
+	})))
+	assert.Equal(t, StatusNotChecked, check(v, "No impossible values").Result)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+}
+
+// The engineer's copy: a dead phase is named, the identity table has a place
+// for what was not read, and the texts that warn him are there.
+func TestMarkdownForTheEngineer(t *testing.T) {
+	r := full(fullFacts, all(set(1, "v_bn", "V", 0), noValue(6)))
+	r.Template, r.Identity = loadTemplate(t), nil
+	var md bytes.Buffer
+	require.NoError(t, r.WriteMarkdown(&md))
+	for _, want := range []string{
+		"v_bn 0 V",
+		"| Serial number | - | - | - | - | - |  |",
+		"| Meter model (exact, from the label) |",
+		"| Firmware version |",
+		"a kWh counter that stands still",
+		"a kW scale 1000 times too high",
+		"A 3-wire meter that gives no phase-to-neutral values can never reach PASS.",
+		"is for the engineer to confirm",
+	} {
+		assert.Contains(t, md.String(), want)
+	}
+	r = full(fullFacts, all(noValue(6)))
+	r.Template = loadTemplate(t)
+	md.Reset()
+	require.NoError(t, r.WriteMarkdown(&md))
+	assert.Contains(t, md.String(), "It is not a pass.")
+}

@@ -3,6 +3,7 @@ package commission
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -298,6 +299,9 @@ func judgeReading(r *Report) *Verdict {
 		}
 	}
 	impChk := Check{Name: "No impossible values", Limit: "no negative energy counter, voltage, current, frequency or THD; |PF| at most 1; THD of voltage at most 100 %", Result: StatusPass}
+	if !slices.ContainsFunc(r.Points, func(p PointResult) bool { _, ok := valueOf(p); return ok }) {
+		impChk.Result, impChk.Detail = StatusNotChecked, "the meter gave no value"
+	}
 	if nImp > 0 {
 		impChk.Result, impChk.Detail = StatusFail, fmt.Sprintf("%d point(s) have an impossible value", nImp)
 	}
@@ -391,6 +395,7 @@ func judgeReading(r *Report) *Verdict {
 		limit := fmt.Sprintf("%s..%s V (%s V +/-10%%)", fnum(lo), fnum(hi), fnum(*nominal))
 		vals, missing := readings(keys...)
 		res, bad := StatusPass, 0
+		var outside []string // named in the check's line, so a dead phase is seen at once
 		for _, k := range keys {
 			val, ok := vals[k]
 			if !ok {
@@ -399,6 +404,7 @@ func judgeReading(r *Report) *Verdict {
 			if val < lo || val > hi {
 				set(k, StatusFail, limit, fmt.Sprintf("%s V is outside the limit", fnum(val)))
 				bad++
+				outside = append(outside, fmt.Sprintf("%s %s V", k, fnum(val)))
 			} else {
 				set(k, StatusPass, limit, "")
 			}
@@ -414,7 +420,7 @@ func judgeReading(r *Report) *Verdict {
 		c := Check{Name: name, Limit: limit, Result: res}
 		switch {
 		case bad > 0:
-			c.Result, c.Detail = StatusFail, fmt.Sprintf("%d value(s) outside the limit", bad)
+			c.Result, c.Detail = StatusFail, fmt.Sprintf("%d value(s) outside the limit: %s", bad, strings.Join(outside, ", "))
 		case len(vals) == 0:
 			c.Result, c.Detail = StatusNotChecked, "no voltage value read: "+strings.Join(missing, ", ")
 		case phasesMissing:

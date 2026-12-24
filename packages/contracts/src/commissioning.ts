@@ -43,6 +43,7 @@ export const CommissioningReportSchema = z.object({
   device: z.object({
     id: Text(100),
     name: Text(200),
+    siteName: Text(200).optional(),
     unitId: z.number().int(),
     connection: Text(100),
     connectionType: Text(50),

@@ -38,6 +38,7 @@ type jsonDoc struct {
 type jsonDevice struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
+	SiteName       string `json:"siteName,omitempty"`
 	UnitID         int    `json:"unitId"`
 	Connection     string `json:"connection"`
 	ConnectionType string `json:"connectionType"`
@@ -133,7 +134,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 	f, tpl := r.Facts, r.Template
 	doc := jsonDoc{
 		SchemaVersion: JSONSchemaVersion,
-		Device:        jsonDevice{ID: f.DeviceID, Name: f.DeviceName, UnitID: int(f.UnitID), Connection: f.ConnID, ConnectionType: f.ConnType, Endpoint: f.Endpoint},
+		Device:        jsonDevice{ID: f.DeviceID, Name: f.DeviceName, SiteName: f.SiteName, UnitID: int(f.UnitID), Connection: f.ConnID, ConnectionType: f.ConnType, Endpoint: f.Endpoint},
 		Template:      jsonTemplate{Name: tpl.Template, Vendor: tpl.Vendor, Model: tpl.Model, WordOrder: string(tpl.WordOrder), Addressing: string(tpl.Addressing)},
 		Collector:     jsonCollector{Version: f.Version, Platform: f.Platform},
 		StartedAt:     r.Started.Format(time.RFC3339),
