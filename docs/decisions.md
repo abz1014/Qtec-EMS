@@ -379,3 +379,6 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
 | 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged with who, when and a note | billing decisions need a record | owner |
 | 2026-12-24 | Engineers and admins enter Max kW; only admins change the energy guard tolerance (on "Limits and targets") | answer 41 to the question file, provisional | owner |
+| 2026-12-24 | Answer 40 (provisional): the automatic Max kW uses only a line voltage entered for that meter; otherwise 5,000 kW (narrows I-2) | another voltage figure may be line to neutral | owner |
+| 2026-12-24 | Answer 43 (provisional): the same limit protects the reactive and apparent energy counters | a bad reading hurts those totals too | owner |
+| 2026-12-24 | Answer 45 (provisional): suspicious jumps from before the guard are listed to read only; nothing is changed | past figures stay as they are | owner |
