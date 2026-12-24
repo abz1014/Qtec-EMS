@@ -144,9 +144,10 @@ $transcriptOn = $false
 $adminPw = $null; $dbPw = $null
 # what answer H2 needs to know when a run fails
 $run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false }
-$scheduleBackup = $false; $backupLogin = $null; $copyPlan = $null; $copyCred = $null
+$taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @()
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
+$givenOptions = @($PSBoundParameters.Keys)   # which options were typed (the others are defaults)
 
 try {
     if (-not $WhatIfPreference -and -not (Test-Elevated)) {
@@ -159,12 +160,18 @@ try {
     $LogDir = Join-Path $Root 'logs'
     Write-Host "Q-Tech EMS installer  (WhatIf=$WhatIfPreference)"
     Write-Host "Release: $ReleaseDir   Install root: $Root"
+    # an upgrade that was cut off (power cut) left program folders half copied: upgrade.ps1 puts them back first
+    if (Test-Path -LiteralPath (Join-Path $Root $script:UpgradeMarkerName)) {
+        throw "an upgrade of this install was interrupted. Run upgrade.ps1 (of the release you were upgrading to): it puts the previous program files back first. Nothing was changed."
+    }
     # answer 164: read-only check, before any folder, file, service or database is touched
     $conflict = Get-VersionConflict $Root (Get-ReleaseInfo $ReleaseDir).version
     if ($conflict) { throw $conflict }
     if ($BackupCopyTo -and -not $BackupDir) { throw '-BackupCopyTo needs -BackupDir (the local backup folder)' }
     if ($BackupDir) { $BackupDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BackupDir) }   # the task needs a full path
     if ($BackupDbUser -eq $DbUser) { throw '-BackupDbUser must not be the application login: the backup login is read-only' }
+    if ($BackupCopyTo) { $p = Get-CopyTargetProblem $BackupCopyTo; if ($p) { throw $p } }
+    if ($ResetBackupPassword -and (-not $BackupDir -or $SkipDatabase)) { throw '-ResetBackupPassword needs -BackupDir and the database (not -SkipDatabase). Nothing was changed.' }
     $run.WasRunning = @(foreach ($n in @($script:ApiService, $script:CollectorService)) {
         $s = Get-Service -Name $n -ErrorAction SilentlyContinue
         if ($s -and $s.Status -ne 'Stopped') { $n }
@@ -231,6 +238,7 @@ try {
     $secretFile = Join-Path $Root 'secrets\db-password.txt'
     if ($SkipDatabase) {
         Set-Result 'Database' 'skipped (-SkipDatabase)'
+        if ($BackupDir) { Set-Result 'Nightly backup' 'NOT scheduled: -SkipDatabase sets up no backup login or task' }
     } else {
         Write-Head 'Database'
         $adminPw = Read-SecretValue $AdminPasswordFile "PostgreSQL password of '$AdminUser' (hidden)"
@@ -267,35 +275,48 @@ try {
             'Alter'  { 'exists, a NEW password is set (-ResetDbPassword)' }
         }))
 
-        # The nightly backup (answers 158, H1): decided before anything is stopped. An existing task is left as it is (H4).
+        # The nightly backup (answers 158, H1): decided and checked before anything is stopped. An existing task is
+        # never replaced; each of the two tasks is checked on its own and what was not applied is reported.
         if ($BackupDir) {
-            if (Get-ScheduledTask -TaskName $script:BackupTask -ErrorAction SilentlyContinue) {
-                Write-Info "the backup task $($script:BackupTask) exists: kept as it is (remove it and run again to set it up anew)"
-            } else {
-                $scheduleBackup = $true
-                if ($BackupCopyTo -and -not (Test-Path -LiteralPath $BackupCopyTo -PathType Container)) {
-                    Write-Warn "the account running this installer cannot see $BackupCopyTo; the backup task needs the folder to exist and be writable"
-                }
-                $cs = Get-CimInstance -ClassName Win32_ComputerSystem
-                $copyPlan = Get-BackupCopyPlan -CopyTo $BackupCopyTo -PartOfDomain ([bool]$cs.PartOfDomain) -Domain $cs.Domain -ComputerName $env:COMPUTERNAME
+            $cs = Get-CimInstance -ClassName Win32_ComputerSystem
+            $copyPlan = Get-BackupCopyPlan -CopyTo $BackupCopyTo -PartOfDomain ([bool]$cs.PartOfDomain) -Domain $cs.Domain -ComputerName $env:COMPUTERNAME
+            $taskPlan = Get-BackupTaskPlan -Root $Root -BackupDir $BackupDir -CopyTo $BackupCopyTo -CopyMode $copyPlan.Mode `
+                -KeepBackups $KeepBackups -BackupTime $BackupTime -Dsn (Get-DbUrl $BackupDbUser $PgHost $PgPort $DbName) `
+                -Given $givenOptions `
+                -DumpTask (Get-ScheduledTask -TaskName $script:BackupTask -ErrorAction SilentlyContinue) `
+                -CopyTask (Get-ScheduledTask -TaskName "$($script:BackupTask)-Copy" -ErrorAction SilentlyContinue)
+            if ($taskPlan.Stop) { throw $taskPlan.Stop }
+            $backupNotes = @($taskPlan.Notes)
+            if ($ResetBackupPassword -and -not $taskPlan.UseLogin) { throw '-ResetBackupPassword has no effect: the existing backup task does not use the login of this install. Nothing was changed.' }
+            # a server that does not answer makes Test-Path fail with an error, not say "no"
+            $seen = $false; if ($BackupCopyTo) { try { $seen = Test-Path -LiteralPath $BackupCopyTo -PathType Container } catch { $seen = $false } }
+            if (($taskPlan.RegisterDump -or $taskPlan.RegisterCopy) -and $BackupCopyTo -and -not $seen) {
+                Write-Warn "the account running this installer cannot see $BackupCopyTo; the backup task needs the folder to exist and be writable"
+            }
+            if ($taskPlan.UseLogin) {
+                $p = Get-BackupRoleProblem -Query $q -AdminUser $AdminUser -AdminPassword $adminPw -DbUser $DbUser -Role $BackupDbUser
+                if ($p) { throw $p }
                 $buExists = (Invoke-PsqlSql @q -User $AdminUser -Db 'postgres' -Password $adminPw -Sql "SELECT 1 FROM pg_roles WHERE rolname=$(ConvertTo-SqlLiteral $BackupDbUser);") -eq '1'
                 $buFile = Join-Path $Root $script:BackupSecretName
                 $buState = Get-PathState $buFile
                 if ($buState -eq 'denied' -and -not $WhatIfPreference) { throw "cannot look at ${buFile}: run in an elevated PowerShell" }
+                # this also tests a stored password that is kept, whether or not a task has to be made
                 $backupLogin = Resolve-DbPassword -RoleExists $buExists -SecretState $buState -SecretFile $buFile -DbPasswordFile '' `
                     -DbUser $BackupDbUser -Reset ([bool]$ResetBackupPassword) -Preview ([bool]$WhatIfPreference) `
                     -SecretName $script:BackupSecretName -ResetSwitch '-ResetBackupPassword' `
                     -Probe { param($pw) $null = Invoke-PsqlSql @q -User $BackupDbUser -Db $probeDb -Password $pw -Sql 'SELECT 1;' }
-                if ($copyPlan.Mode -eq 'Account' -and -not $WhatIfPreference) {
-                    $have = [bool](Get-LocalUser -Name $script:BackupAccount -ErrorAction SilentlyContinue)
-                    $p1 = Read-Host -Prompt "Password of the local account $($script:BackupAccount) $(if ($have) { '(it exists)' } else { '(choose one)' }) (hidden)" -AsSecureString
-                    $copyCred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$($script:BackupAccount)", $p1)
-                    if (-not $have) {
-                        $p2 = Read-Host -Prompt 'The same password again (hidden)' -AsSecureString
-                        $again = New-Object Management.Automation.PSCredential('x', $p2)
-                        if ($copyCred.GetNetworkCredential().Password -cne $again.GetNetworkCredential().Password) { throw 'the two passwords differ; nothing was changed' }
-                    }
-                    if ($p1.Length -eq 0) { throw 'an empty password is not accepted' }
+            }
+            if ($taskPlan.RegisterCopy -and -not $WhatIfPreference) {
+                $have = [bool](Get-LocalUser -Name $script:BackupAccount -ErrorAction SilentlyContinue)
+                $p1 = Read-Host -Prompt "Password of the local account $($script:BackupAccount) $(if ($have) { '(it exists)' } else { '(choose one)' }) (hidden)" -AsSecureString
+                if ($p1.Length -eq 0) { throw 'an empty password is not accepted' }
+                $copyCred = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\$($script:BackupAccount)", $p1)
+                if (-not $have) {
+                    $p2 = Read-Host -Prompt 'The same password again (hidden)' -AsSecureString
+                    $again = New-Object Management.Automation.PSCredential('x', $p2)
+                    if ($copyCred.GetNetworkCredential().Password -cne $again.GetNetworkCredential().Password) { throw 'the two passwords differ; nothing was changed' }
+                } elseif (-not (Test-LocalAccountPassword $copyCred)) {
+                    throw "that is not the password of the local account $($script:BackupAccount). Nothing was changed."
                 }
             }
         }
@@ -305,12 +326,15 @@ try {
         if ($hasData) {
             Write-Info "database $DbName already holds data"
             if (-not $BackupDir -and -not $NoBackup) { throw "database $DbName already holds data: pass -BackupDir <folder> for the backup taken first (or -NoBackup if you have your own checked backup). For a new release use upgrade.ps1." }
+            # read before anything is stopped: a dirty or unreadable database is refused
+            $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw)
+            if ($p) { throw $p }
             Stop-EmsServices
             if ($BackupDir) {
                 Invoke-Act "back up $DbName into $BackupDir before changing anything (db\scripts\backup.ps1)" {
                     $env:PGPASSWORD = $adminPw
                     try {
-                        & (Join-Path $ReleaseDir 'db\scripts\backup.ps1') -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Dir $BackupDir -Keep $KeepBackups
+                        & (Join-Path $ReleaseDir 'db\scripts\backup.ps1') -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Dir $BackupDir -NoPrune
                         if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "backup.ps1 failed (exit $LASTEXITCODE)" }
                     } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
                 }
@@ -369,7 +393,7 @@ GRANT ems_app_rw TO $uq;
             Write-Host "  [WHATIF] would: create the timescaledb extension in $DbName (after the database exists)" -ForegroundColor Yellow
         }
 
-        if ($scheduleBackup) {
+        if ($backupLogin) {
             Save-BackupLogin -Resolved $backupLogin -Query $q -AdminUser $AdminUser -AdminPassword $adminPw `
                 -BackupUser $BackupDbUser -SecretFile (Join-Path $Root $script:BackupSecretName)
         }
@@ -471,19 +495,28 @@ GRANT ems_app_rw TO $uq;
     }
 
     # ----------------------------------------------------------- Nightly backup
-    if ($scheduleBackup) {
+    if ($taskPlan) {
         Write-Head 'Nightly backup'
-        if ($copyPlan.Mode -eq 'Account') { Initialize-BackupAccount -Password $(if ($copyCred) { $copyCred.Password }) -BackupDir $BackupDir }
-        Invoke-Act "register the nightly backup task $($script:BackupTask) (daily $BackupTime, SYSTEM) into $BackupDir" {
-            $t = @{ Dsn = (Get-DbUrl $BackupDbUser $PgHost $PgPort $DbName); Dir = $BackupDir; Keep = $KeepBackups; Time = $BackupTime
-                PasswordFile = (Join-Path $Root $script:BackupSecretName) }
-            if ($BackupCopyTo) { $t.CopyTo = $BackupCopyTo }
-            if ($copyCred) { $t.CopyCredential = $copyCred }
-            & (Join-Path $Root 'db\scripts\install-nightly-backup.ps1') @t
+        if ($taskPlan.RegisterDump -or $taskPlan.RegisterCopy) {
+            if ($taskPlan.RegisterCopy) { Initialize-BackupAccount -Password $(if ($copyCred) { $copyCred.Password }) -BackupDir $taskPlan.Dir }
+            $what = @(); if ($taskPlan.RegisterDump) { $what += $script:BackupTask }; if ($taskPlan.RegisterCopy) { $what += "$($script:BackupTask)-Copy" }
+            Invoke-Act "register $($what -join ' and ') (daily, dump at $($taskPlan.Time)) for $($taskPlan.Dir)" {
+                $t = @{ Dsn = (Get-DbUrl $BackupDbUser $PgHost $PgPort $DbName); Dir = $taskPlan.Dir; Keep = $KeepBackups; Time = $taskPlan.Time
+                    PasswordFile = (Join-Path $Root $script:BackupSecretName) }
+                # in workgroup mode the dump task never copies: the copy task does
+                if ($BackupCopyTo -and ($copyPlan.Mode -ne 'Account' -or $copyCred)) { $t.CopyTo = $BackupCopyTo }
+                if ($copyCred) { $t.CopyCredential = $copyCred; if (-not $taskPlan.RegisterDump) { $t.CopyTaskOnly = $true } }
+                & (Join-Path $Root 'db\scripts\install-nightly-backup.ps1') @t
+            }
+            if ($copyPlan.Mode -eq 'Computer') { Write-Info "give $($copyPlan.Writer) write access to $BackupCopyTo (on the NAS: share and folder permissions)" }
+            if ($taskPlan.RegisterCopy) { Write-Info "NEXT: store the NAS login in the Credential Manager of $($copyPlan.Writer) (docs\backup-restore.md, 'Workgroup PC')" }
+        } else {
+            Write-Info 'the backup task(s) exist: none was replaced'
         }
-        if ($copyPlan.Mode -eq 'Computer') { Write-Info "give $($copyPlan.Writer) write access to $BackupCopyTo (on the NAS: share and folder permissions)" }
-        if ($copyPlan.Mode -eq 'Account') { Write-Info "NEXT: store the NAS login in the Credential Manager of $($copyPlan.Writer) (docs\backup-restore.md, 'Workgroup PC')" }
-        Set-Result 'Nightly backup' 'ok (test it once: docs\backup-restore.md)'
+        foreach ($f in @($taskPlan.Dir, $(if ($copyPlan.Mode -eq 'Direct') { $BackupCopyTo }))) {
+            if ($f) { $w = Get-FolderWriteWarning $f; if ($w) { $backupNotes += $w } }
+        }
+        Set-Result 'Nightly backup' $(if (@($taskPlan.Notes).Count) { 'NOT AS ASKED: read the lines below' } else { 'ok (test it once: docs\backup-restore.md)' })
     } elseif (-not $BackupDir -and -not $SkipDatabase) {
         Write-Warn 'no -BackupDir: this run did not schedule a nightly backup'
     }
@@ -498,13 +531,15 @@ GRANT ems_app_rw TO $uq;
             -FilesIntact ((-not $run.Quarantined) -and ((-not $run.FilesStarted) -or $run.FilesDone)) `
             -DatabaseIntact (Test-DatabaseIntact $run.MigrationStarted $run.SchemaBefore $after) `
             -SchemaBefore $run.SchemaBefore -SchemaAfter $after -BackupDir $BackupDir `
-            -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 }
+            -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 } `
+            -AlreadyStopped @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ($run.WasRunning -notcontains $n -and (Get-ServiceStatusText $n) -eq 'Stopped') { $n } })
         if ($text) { Set-Result 'After failure' $text }
     }
 } finally {
     $adminPw = $null; $dbPw = $null
     Write-Head 'Summary'
     foreach ($k in $results.Keys) { Write-Host ('  {0,-14} {1}' -f $k, $results[$k]) }
+    foreach ($t in $backupNotes) { Write-Warn $t }
     if ($failed) { Write-Host '  The install stopped on an error. Fix the cause and run the script again: it repairs, it does not duplicate.' -ForegroundColor Red }
     elseif ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
     else {

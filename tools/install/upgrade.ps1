@@ -4,10 +4,13 @@
   Upgrades an installed Q-Tech EMS to a new release folder: stop, back up, replace, migrate, start, check, and
   put the old program files back if the check fails. Plan item D-1, gap G4.
 .DESCRIPTION
-  Order (the collector keeps its readings in its local buffer while stopped, so nothing is lost):
+  A stopped collector reads no meters: readings of the time the services are stopped are NOT recorded. Meter counters
+  keep counting, so energy totals catch up; power, voltage and other momentary values of that time are missing.
+  Order:
     1. checks   elevated, release complete (SHA256SUMS), install present
-    2. stop     collector, then API (the API needs up to about 35 s to finish a catch-up)
-    3. backup   db\scripts\backup.ps1 (D-2) into -BackupDir; the upgrade stops if it fails
+    2. stop     collector, then API (the API needs up to about 35 s to finish a catch-up). Before that the database
+                state is read; a database that cannot be read or is marked dirty is refused.
+    3. backup   db\scripts\backup.ps1 of the new release into -BackupDir (nothing is pruned); stops if it fails
     4. replace  the old bin\ api\ web\ db\ folders are MOVED to previous\<time>\ and the new ones are copied in
     5. migrate  apply pending database migrations (the new release's db\migrations)
     6. start    API, then collector
@@ -18,6 +21,8 @@
   with migrations, restore the backup taken in step 3 (docs\backup-restore.md).
   The config, secrets, data and logs are never touched, and no backup login or task is created or changed
   (answer H4: existing sites keep their settings). Older folders in previous\ beyond -KeepPrevious are deleted.
+  If an earlier upgrade was cut off while it replaced the program files (power cut), this script first puts the
+  previous files back (previous\upgrade-in-progress.json names them).
   -WhatIf shows every step and changes nothing. It reads config\api.env, which only Administrators can read: without
   elevation the preview warns and uses placeholder settings. It never reads the database password.
 .PARAMETER ReleaseDir
@@ -33,7 +38,6 @@ param(
     [string]$InstallRoot = (Join-Path $env:ProgramData 'QtecEMS'),
     [Parameter(Mandatory = $true)][string]$BackupDir,
     [string]$CopyTo,
-    [ValidateRange(1, 100000)][int]$KeepBackups = 14,
     [ValidateRange(0, 100)][int]$KeepPrevious = 2
 )
 $ErrorActionPreference = 'Stop'
@@ -55,20 +59,6 @@ $apiPort = '3000'
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
 
-function Restore-PreviousFiles {
-    param([string]$Root)
-    Write-Warn 'putting the previous program files back'
-    foreach ($n in @($script:CollectorService, $script:ApiService)) { try { Stop-ServiceWait $n 90 } catch { Write-Warn "could not stop ${n}: $($_.Exception.Message)" } }
-    foreach ($d in $moved) {
-        $cur = Join-Path $Root $d; $old = Join-Path $prevDir $d
-        if (Test-Path $cur) { Remove-Item -LiteralPath $cur -Recurse -Force }
-        if (Test-Path $old) { Move-Item -LiteralPath $old -Destination $cur }
-    }
-    # the version record goes back with the files, or it would name the release that is not installed
-    $vf = Join-Path $prevDir 'VERSION.json'
-    if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force }
-}
-
 try {
     if (-not $WhatIfPreference -and -not (Test-Elevated)) {
         Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview (a full preview also needs elevation: the settings are readable by Administrators only).' -ForegroundColor Red
@@ -80,6 +70,25 @@ try {
     Write-Host "Q-Tech EMS upgrade  (WhatIf=$WhatIfPreference)   Release: $ReleaseDir   Install root: $Root"
     # VERSION.json is readable by everyone: when it is missing there is no install here (nothing is created or checked)
     if ((Get-PathState (Join-Path $Root 'VERSION.json')) -ne 'present') { throw "not an installed EMS (no VERSION.json in $Root): run install.ps1 first" }
+    # an upgrade that was cut off while it replaced the files: put the previous ones back before anything else
+    $marker = Get-UpgradeMarker $Root
+    $servicesUp = @(foreach ($n in @($script:CollectorService, $script:ApiService)) { if ((Get-ServiceStatusText $n) -notin '', 'Stopped') { $n } })
+    if ($marker) {
+        Write-Head 'Interrupted upgrade'
+        if ($WhatIfPreference) { Write-Host "  [WHATIF] would: put the previous program files back from $($marker.PrevDir)" -ForegroundColor Yellow }
+        else {
+            Assert-InstallRootSafe $Root
+            foreach ($d in (Join-Path $Root 'previous'), $marker.PrevDir) {
+                $bad = @(Get-FolderTrustProblems $d)
+                if ($bad.Count) { throw "$d is not as the installer left it ($($bad -join '; ')). $(Get-RestoreSteps $Root $marker.PrevDir)" }
+            }
+            Stop-EmsServices
+            try { Restore-PreviousFiles -Root $Root -PrevDir $marker.PrevDir -Dirs $marker.Dirs }
+            catch { throw "could not put the previous files back: $($_.Exception.Message) $(Get-RestoreSteps $Root $marker.PrevDir)" }
+            Clear-UpgradeMarker $Root
+            Set-Result 'Interrupted' "the previous program files were put back from $($marker.PrevDir)"
+        }
+    }
     Write-Head 'Folders'
     if ($WhatIfPreference -and -not (Test-Elevated)) {
         Write-Warn 'folder permission checks skipped in this preview: they need an elevated PowerShell (private folders cannot be read otherwise)'
@@ -115,29 +124,35 @@ try {
     $healthUrl = Get-ApiHealthUrl $settings $apiPort    # also used by the rollback after an early failure
     $siteYaml = Join-Path $Root 'config\site.yaml'
     $haveCollector = [bool](Get-Service -Name $script:CollectorService -ErrorAction SilentlyContinue)
-    # the password is read when it is needed (not at all in -WhatIf)
+    # read the database state before anything is stopped (the password is not read in -WhatIf)
     $dbPw = $null
+    if (-not $WhatIfPreference) {
+        $psql = Get-PsqlPath
+        $dbPw = (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim()
+        $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw)
+        if ($p) { throw $p }
+    }
     Set-Result 'Checks' 'ok'
 
     # -------------------------------------------------------------------- stop
     Write-Head 'Stop'
-    foreach ($n in @($script:CollectorService, $script:ApiService)) {
-        $sv = Get-Service -Name $n -ErrorAction SilentlyContinue
-        if ($sv -and $sv.Status -ne 'Stopped') { $wasRunning += $n }
-    }
+    $wasRunning = $servicesUp
     Stop-EmsServices
     Set-Result 'Stop' 'ok'
 
     # ------------------------------------------------------------------ backup
     Write-Head 'Backup'
-    $backup = Join-Path $Root 'db\scripts\backup.ps1'
+    # the new release's script: the installed one may not know -NoPrune
+    $backup = Join-Path $ReleaseDir 'db\scripts\backup.ps1'
     if ($WhatIfPreference -and (Get-PathState $pwFile) -ne 'present') { $pwFile = '<secrets\db-password.txt>' }
-    Invoke-Act "back up the database into $BackupDir (db\scripts\backup.ps1)" {
-        $a = @{ Dsn = $dsn; Dir = $BackupDir; Keep = $KeepBackups; PasswordFile = $pwFile }
+    Invoke-Act "back up the database into $BackupDir (db\scripts\backup.ps1, nothing is pruned)" {
+        $a = @{ Dsn = $dsn; Dir = $BackupDir; NoPrune = $true; PasswordFile = $pwFile }
         if ($CopyTo) { $a.CopyTo = $CopyTo }
         & $backup @a
         if ($LASTEXITCODE -ne 0 -and $null -ne $LASTEXITCODE) { throw "backup.ps1 failed (exit $LASTEXITCODE)" }
     }
+    $w = Get-FolderWriteWarning $BackupDir
+    if ($w) { Write-Host "  $w" -ForegroundColor Yellow }
     Set-Result 'Backup' 'ok'
 
     # ----------------------------------------------------------------- replace
@@ -150,6 +165,10 @@ try {
     Invoke-Act "move the old $($replaceDirs -join ', ') folders to $prevDir" {
         New-LockedFolder -Path $prevDir -Mode Program
         Copy-Item -LiteralPath (Join-Path $Root 'VERSION.json') -Destination (Join-Path $prevDir 'VERSION.json') -Force
+        # shipped templates are overwritten by the copy below: keep the old ones for the way back
+        if (Test-Path -LiteralPath (Join-Path $Root 'templates')) { Copy-Tree (Join-Path $Root 'templates') (Join-Path $prevDir 'templates') }
+        # from here until the new files are complete, a power cut is repaired from $prevDir
+        Set-UpgradeMarker $Root $prevDir $replaceDirs
         foreach ($d in $replaceDirs) {
             Move-Item -LiteralPath (Join-Path $Root $d) -Destination (Join-Path $prevDir $d)
             $script:moved += $d
@@ -159,6 +178,7 @@ try {
     }
     Invoke-Act 'install the new program files' {
         Install-ReleaseFiles $ReleaseDir $Root
+        Clear-UpgradeMarker $Root
     }
     if (Get-BundledNode $ReleaseDir) {
         $img = Get-ServiceImagePath $script:ApiService
@@ -170,11 +190,9 @@ try {
 
     # ----------------------------------------------------------------- migrate
     Write-Head 'Migrate'
-    if (-not $WhatIfPreference) { $dbPw = (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim() }
     if ($WhatIfPreference) {
         Write-Host '  [WHATIF] would: apply pending migrations (db\migrations of the new release)' -ForegroundColor Yellow
     } else {
-        $psql = Get-PsqlPath
         $schemaBefore = Get-SchemaState -Psql $psql -Dsn $dsn -Password $dbPw
         if (-not $schemaBefore) { throw 'cannot read the schema version of the database; no migration was run' }
         $migrationStarted = $true
@@ -204,50 +222,60 @@ try {
     $upgraded = $true
 
     # ------------------------------------------------------------------- prune
-    if (-not $WhatIfPreference) {
-        $dirs = @(Get-ChildItem -LiteralPath (Join-Path $Root 'previous') -Directory | Sort-Object Name -Descending)
-        for ($i = $KeepPrevious; $i -lt $dirs.Count -and $upgraded; $i++) {
-            Write-Info "delete old previous\$($dirs[$i].Name)"
-            try { Remove-Item -LiteralPath $dirs[$i].FullName -Recurse -Force } catch { Write-Warn "could not delete it: $($_.Exception.Message)" }
-        }
-    }
+    if (-not $WhatIfPreference) { Remove-OldPrevious $Root $KeepPrevious $(if ($KeepPrevious -gt 0) { $prevDir }) }
 } catch {
     Write-Host "  ERROR: $($_.Exception.Message)" -ForegroundColor Red
-    $failed = $true
-    # answer H2
-    $after = ''
-    if ($migrationStarted) {
-        $pwNow = if (Test-Path -LiteralPath $pwFile) { (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim() } else { '' }
-        $after = Get-SchemaState -Psql (Get-PsqlPath) -Dsn $dsn -Password $pwNow
-        $pwNow = $null
-    }
-    $dbIntact = Test-DatabaseIntact $migrationStarted $schemaBefore $after
-    if ($moved.Count -eq 0 -and $wasRunning.Count -gt 0 -and -not $WhatIfPreference) {
-        # nothing was replaced: put the services back as they were (API first, then the collector)
-        foreach ($n in @($script:ApiService, $script:CollectorService)) {
-            if ($wasRunning -contains $n) {
-                try { Start-Service -Name $n; Write-Info "restarted $n" } catch { Write-Warn "could not restart ${n}: $($_.Exception.Message)" }
+    if ($upgraded) {
+        # the new release is installed and healthy: a failing clean-up must not undo it
+        Set-Result 'Clean-up' "failed ($($_.Exception.Message)); the upgrade itself is done and running"
+    } else {
+        $failed = $true
+        # answer H2
+        $after = ''
+        if ($migrationStarted) {
+            try {
+                $pwNow = if (Test-Path -LiteralPath $pwFile) { (Get-Content -LiteralPath $pwFile -TotalCount 1).Trim() } else { '' }
+                $after = Get-SchemaState -Psql (Get-PsqlPath) -Dsn $dsn -Password $pwNow
+            } catch { Write-Warn "cannot read the database state: $($_.Exception.Message)" }
+            $pwNow = $null
+        }
+        $dbIntact = Test-DatabaseIntact $migrationStarted $schemaBefore $after
+        $both = @($script:ApiService, $script:CollectorService)
+        $state = { @(foreach ($n in $both) { $t = Get-ServiceStatusText $n; if ($t) { "$n is $t" } }) -join ', ' }
+        if ($moved.Count -eq 0 -and -not $WhatIfPreference) {
+            # nothing was replaced: put the services back as they were (API first, then the collector)
+            foreach ($n in $both) {
+                if ($wasRunning -contains $n) {
+                    try { Start-Service -Name $n } catch { Write-Warn "could not restart ${n}: $($_.Exception.Message)" }
+                }
             }
+            Set-Result 'Rollback' "no program file was replaced. Now: $(& $state)"
         }
-        Set-Result 'Rollback' 'nothing was changed; the services that were running were started again'
-    }
-    if ($moved.Count -gt 0 -and -not $WhatIfPreference -and $dbIntact) {
-        try {
-            Restore-PreviousFiles $Root
-            Start-Service -Name $script:ApiService
-            if ($haveCollector) { Start-Service -Name $script:CollectorService }
-            $ok = Wait-HttpOk $healthUrl 90
-            Set-Result 'Rollback' "no database change: old program files restored and started (API healthy: $ok)"
-        } catch {
-            Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Old files are in $prevDir"
+        if ($moved.Count -gt 0 -and -not $WhatIfPreference -and $dbIntact) {
+            try {
+                Write-Warn 'putting the previous program files back'
+                # never move folders under a running service: a stop that fails aborts the way back
+                foreach ($n in @($script:CollectorService, $script:ApiService)) { Stop-ServiceWait $n 90 }
+                Set-UpgradeMarker $Root $prevDir $moved
+                Restore-PreviousFiles -Root $Root -PrevDir $prevDir -Dirs $moved
+                Clear-UpgradeMarker $Root
+                Start-Service -Name $script:ApiService
+                if ($haveCollector) { Start-Service -Name $script:CollectorService }
+                $ok = Wait-HttpOk $healthUrl 90
+                Set-Result 'Rollback' "no database change: old program files restored (API healthy: $ok). Now: $(& $state)"
+            } catch {
+                Set-Result 'Rollback' "FAILED: $($_.Exception.Message). Now: $(& $state). $(Get-RestoreSteps $Root $prevDir)"
+            }
+        } elseif ($moved.Count -gt 0 -and -not $WhatIfPreference) {
+            # the new files stay: they are the ones that match the database
+            $installed = @($script:ApiService); if ($haveCollector) { $installed += $script:CollectorService }
+            Set-Result 'Services' (Restore-ServicesAfterFailure -WasRunning $installed -FilesIntact $false -DatabaseIntact $false `
+                -SchemaBefore $schemaBefore -SchemaAfter $after -BackupDir $BackupDir `
+                -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 })
+            Set-Result 'Old files' "kept in $prevDir"
         }
-    } elseif ($moved.Count -gt 0 -and -not $WhatIfPreference) {
-        # the new files stay: they are the ones that match the database
-        $installed = @($script:ApiService); if ($haveCollector) { $installed += $script:CollectorService }
-        Set-Result 'Services' (Restore-ServicesAfterFailure -WasRunning $installed -FilesIntact $false -DatabaseIntact $false `
-            -SchemaBefore $schemaBefore -SchemaAfter $after -BackupDir $BackupDir `
-            -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 })
-        Set-Result 'Old files' "kept in $prevDir"
+        $stopped = @(foreach ($n in $both) { if ($wasRunning -notcontains $n -and (Get-ServiceStatusText $n) -eq 'Stopped') { $n } })
+        if ($stopped.Count) { Set-Result 'Not running' "$($stopped -join ', ') (stopped before this run too). If an earlier run left them stopped, do not start them until that fault is fixed." }
     }
 } finally {
     $dbPw = $null

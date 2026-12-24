@@ -1210,9 +1210,9 @@ Describe 'F-14 H5: untagged builds are refused (real git in a scratch repository
         build 'o2' | Should Match 'changes that are not in the tag v9\.9\.9'
         Remove-Item -LiteralPath (Join-Path $repo 'extra.txt')
     }
-    It 'a clean tagged commit passes the check (it then stops at the missing build output)' {
+    It 'a clean tagged commit passes the check, and -SkipBuild is then refused (old output must not get the tag)' {
         $o = build 'o3'
-        $o | Should Match 'missing build output'
+        $o | Should Match '-SkipBuild is refused'
         $o | Should Not Match 'git tag'
     }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
@@ -1254,17 +1254,22 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
     }
     $installCatch = catchBody 'install.ps1'
     $upgradeCatch = catchBody 'upgrade.ps1'
-    function Start-Service { param($Name) $script:did += "start:$Name" }
-    function Stop-ServiceWait { param($Name, $Seconds) $script:did += "stop:$Name" }
+    function Start-Service { param($Name) $script:did += "start:$Name"; $script:svc[$Name] = 'Running' }
+    function Stop-ServiceWait { param($Name, $Seconds) $script:did += "stop:$Name"; $script:svc[$Name] = 'Stopped' }
+    function Get-ServiceStatusText($Name) { "$($script:svc[$Name])" }
+    function Set-UpgradeMarker { param($Root, $PrevDir, $Dirs) }
+    function Clear-UpgradeMarker { param($Root) }
     function Get-PsqlPath { 'psql' }
     function Get-SchemaState { param($Psql, $Dsn, $Password) $script:after }
     function Restore-PreviousFiles { param($Root) $script:did += 'restore-files' }
     function Wait-HttpOk { param($Url, $Seconds) $true }
     function Set-Result($Step, $Text) { $script:results[$Step] = $Text }
     $both = @('QtechEmsApi', 'QtechEmsCollector')
+    $script:svc = @{}
 
     function failInstall($wasRunning, $migrationStarted, $before, $after, $filesStarted, $filesDone, $healthy) {
         $script:did = @(); $script:results = @{}; $script:after = $after
+        $script:svc = @{}; foreach ($n in $both) { $script:svc[$n] = $(if ($wasRunning -contains $n) { 'Running' } else { 'Stopped' }) }
         $run = @{ WasRunning = $wasRunning; Quarantined = $false; FilesStarted = $filesStarted; FilesDone = $filesDone
             MigrationStarted = $migrationStarted; SchemaBefore = $before; Healthy = $healthy }
         $WhatIfPreference = $false; $failed = $false; $psql = 'psql'; $dbPw = 'x'; $DbUser = 'ems'; $PgHost = 'h'; $PgPort = 5432; $DbName = 'd'; $BackupDir = 'X:\bk'
@@ -1280,7 +1285,19 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
     }
     It 'install: only the services that were running are started' {
         failInstall @('QtechEmsCollector') $false '' '' $false $false $false | Should Be 'start:QtechEmsCollector'
-        failInstall @() $true '1/false' '2/false' $false $false $false | Should Be ''
+    }
+    It 'install: a second failed run still says that the services are stopped' {
+        failInstall @() $true '24/false' '24/false' $false $false $false | Should Be ''
+        $script:results['After failure'] | Should Match 'NOT RUNNING: QtechEmsApi, QtechEmsCollector'
+        failInstall @() $true '1/false' '2/false' $false $false $false | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi'
+        $script:results['After failure'] | Should Match 'LEFT STOPPED'
+    }
+    It 'install: a service that does not come up is not reported as started' {
+        function Start-Service { param($Name) $script:did += "start:$Name" }
+        $script:did = @(); $script:svc = @{ QtechEmsApi = 'Stopped'; QtechEmsCollector = 'Stopped' }
+        $text = Restore-ServicesAfterFailure -WasRunning $both -FilesIntact $true -DatabaseIntact $true -Start { param($n) Start-Service -Name $n } -Stop { param($n) }
+        $text | Should Match 'COULD NOT start: QtechEmsApi \(it is Stopped\)'
+        $text | Should Not Match 'started again'
     }
     It 'install: a rolled back migration starts them; an applied one leaves them stopped and says what to do' {
         failInstall $both $true '23/false' '23/false' $false $false $false | Should Be 'start:QtechEmsApi,start:QtechEmsCollector'
@@ -1297,6 +1314,8 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
 
     function failUpgrade($migrationStarted, $before, $after, $moved) {
         $script:did = @(); $script:results = @{}; $script:after = $after
+        $script:svc = @{ QtechEmsApi = 'Stopped'; QtechEmsCollector = 'Stopped' }
+        $upgraded = $false
         $WhatIfPreference = $false; $failed = $false; $schemaBefore = $before; $wasRunning = $both; $haveCollector = $true
         $healthUrl = 'http://x'; $Root = 'X:\r'; $prevDir = 'X:\r\previous\1'; $BackupDir = 'X:\bk'; $dsn = 'postgres://u@h/d'
         $pwFile = Join-Path $env:TEMP ("f14b-none-{0}" -f [guid]::NewGuid())
@@ -1304,13 +1323,26 @@ Describe 'F-14 H2: what install.ps1 and upgrade.ps1 do with the services after a
         return ($script:did -join ',')
     }
     It 'upgrade: no database change puts the old files back and starts them' {
-        failUpgrade $false '' '' @('bin') | Should Be 'restore-files,start:QtechEmsApi,start:QtechEmsCollector'
-        failUpgrade $true '23/false' '23/false' @('bin') | Should Be 'restore-files,start:QtechEmsApi,start:QtechEmsCollector'
+        failUpgrade $false '' '' @('bin') | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi,restore-files,start:QtechEmsApi,start:QtechEmsCollector'
+        failUpgrade $true '23/false' '23/false' @('bin') | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi,restore-files,start:QtechEmsApi,start:QtechEmsCollector'
     }
     It 'upgrade: after a migration the old files are NOT put back and nothing is started' {
         failUpgrade $true '23/false' '24/false' @('bin') | Should Be 'stop:QtechEmsCollector,stop:QtechEmsApi'
         $script:results['Services'] | Should Match 'LEFT STOPPED'
         $script:results['Old files'] | Should Match 'previous'
+    }
+    It 'upgrade: a failing clean-up after a healthy upgrade rolls nothing back (A13)' {
+        $script:did = @(); $script:results = @{}; $upgraded = $true; $failed = $false; $WhatIfPreference = $false
+        try { throw 'boom' } catch { . $upgradeCatch }
+        $script:did.Count | Should Be 0
+        $failed | Should Be $false
+        $script:results['Clean-up'] | Should Match 'done and running'
+    }
+    It 'upgrade: the summary says what really runs when a service does not start (A4)' {
+        function Start-Service { param($Name) throw 'cannot start' }
+        $null = failUpgrade $false '' '' @()
+        $script:results['Rollback'] | Should Match 'QtechEmsApi is Stopped'
+        $script:results['Rollback'] | Should Not Match 'started again'
     }
     It 'upgrade: a failure before anything was replaced restarts what ran' {
         failUpgrade $false '' '' @() | Should Be 'start:QtechEmsApi,start:QtechEmsCollector'
@@ -1443,7 +1475,7 @@ Describe 'F-14 H1: backup.ps1 -CopyOnly (temp folders, no database)' {
         if (-not $NoSum) { [IO.File]::WriteAllText((Join-Path $src "$n.sha256"), "$((Get-Sha256Hex (Join-Path $src $n)).ToLower())  $n`n") }
         return $n
     }
-    function copyOnly($to) { Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-CopyOnly', '-Database', 'ems_site', '-Dir', $src, '-CopyTo', $to) }
+    function copyOnly($to) { Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-CopyOnly', '-Database', 'ems_site', '-Dir', $src, '-CopyTo', $to, '-WaitMinutes', '0') }
     It 'fails when there is no complete dump' {
         (copyOnly $nas).Code | Should Be 3
     }
@@ -1475,9 +1507,367 @@ Describe 'F-14 H4: existing sites keep their settings' {
         $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw
         $t | Should Not Match 'Write-Utf8NoBom|install-nightly-backup|Save-BackupLogin|CREATE ROLE|Register-ScheduledTask'
     }
-    It 'install.ps1 sets up the backup only when no task exists yet' {
+    It 'install.ps1 decides about each task with Get-BackupTaskPlan and registers nothing on its own' {
         $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
-        $t | Should Match 'if \(Get-ScheduledTask -TaskName \$script:BackupTask'
-        @([regex]::Matches($t, '\$scheduleBackup = \$true')).Count | Should Be 1
+        $t | Should Match 'Get-BackupTaskPlan'
+        $t | Should Not Match 'Register-ScheduledTask|Unregister-ScheduledTask'
     }
+}
+
+# ---------------------------------------------------------------- review round on #328
+Describe 'review A1: retention never deletes good dumps (the real backup.ps1, fake PostgreSQL tools)' {
+    $base = Join-Path $env:TEMP ("f14b-ret-{0}" -f [guid]::NewGuid())
+    $tools = Join-Path $base 'tools'
+    $null = New-Item -ItemType Directory -Force -Path $tools
+    Set-Content -LiteralPath (Join-Path $tools 'psql.cmd') -Value "@echo off`r`necho ems_site" -Encoding Ascii
+    Set-Content -LiteralPath (Join-Path $tools 'pg_dump.cmd') -Encoding Ascii -Value "@echo off`r`n:next`r`nif `"%~1`"==`"-f`" goto write`r`nshift`r`ngoto next`r`n:write`r`necho data> `"%~2`"`r`nexit /b 0"
+    Set-Content -LiteralPath (Join-Path $tools 'pg_restore.cmd') -Encoding Ascii -Value "@echo off`r`nexit /b %FAKE_RESTORE_RC%"
+    $script = Join-Path $PSScriptRoot '..\..\db\scripts\backup.ps1'
+    function newDir([string]$name) { $d = Join-Path $base $name; $null = [IO.Directory]::CreateDirectory($d); return $d }
+    function old([string]$dir, [string]$stamp, [switch]$NoSum, [switch]$Part) {
+        $n = "ems_site-$stamp.dump" + $(if ($Part) { '.part' })
+        [IO.File]::WriteAllText((Join-Path $dir $n), 'x')
+        if (-not $NoSum -and -not $Part) { [IO.File]::WriteAllText((Join-Path $dir "$n.sha256"), "00  $n`n") }
+        return $n
+    }
+    function backup([string]$dir, [string[]]$more, [int]$restoreRc = 0) {
+        $was = $env:PATH; $env:PATH = "$tools;$env:PATH"; $env:FAKE_RESTORE_RC = "$restoreRc"
+        try { return Invoke-Native 'powershell.exe' (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-Dsn', 'postgres://u@127.0.0.1:5432/ems_site', '-Dir', $dir) + $more) }
+        finally { $env:PATH = $was; Remove-Item Env:\FAKE_RESTORE_RC }
+    }
+    function dumps([string]$dir) { @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -like '*.dump' } | Sort-Object Name | ForEach-Object { $_.Name }) }
+    It 'half-written dumps are not counted: the good ones stay' {
+        $d = newDir 'half'
+        $a = old $d '20200101-020000'; $b = old $d '20200102-020000'
+        $h1 = old $d '20990101-020000' -NoSum; $null = old $d '20990102-020000' -NoSum
+        (backup $d @('-Keep', '3')).Code | Should Be 0
+        $left = dumps $d
+        ($left -contains $a) | Should Be $true
+        ($left -contains $b) | Should Be $true
+        ($left -contains $h1) | Should Be $true
+        $left.Count | Should Be 5
+    }
+    It 'with the clock set back the dump just made is kept' {
+        $d = newDir 'clock'
+        $null = old $d '20990101-020000'; $null = old $d '20990102-020000'; $null = old $d '20990103-020000'
+        (backup $d @('-Keep', '2')).Code | Should Be 0
+        $left = dumps $d
+        $left.Count | Should Be 2
+        @($left | Where-Object { $_ -notmatch '-2099' }).Count | Should Be 1
+        ($left -contains 'ems_site-20990103-020000.dump') | Should Be $true
+    }
+    It '-NoPrune (before an upgrade or install) removes nothing, locally and in the copy' {
+        $d = newDir 'noprune'; $c = newDir 'noprune-copy'
+        1..3 | ForEach-Object { $null = old $d "2020010$_-020000"; $null = old $c "2020010$_-020000" }
+        (backup $d @('-Keep', '1', '-NoPrune', '-CopyTo', $c)).Code | Should Be 0
+        (dumps $d).Count | Should Be 4
+        (dumps $c).Count | Should Be 4
+    }
+    It 'a dump that pg_restore cannot list is not kept as a backup (A10)' {
+        $d = newDir 'bad'
+        (backup $d @() 1).Code | Should Not Be 0
+        @(Get-ChildItem -LiteralPath $d -File).Count | Should Be 0
+    }
+    It 'works in a folder with brackets in its name (A12), leaves no .part, and drops an old .part' {
+        $d = newDir 'bk [1]'
+        $p = old $d '20200101-020000' -Part
+        [IO.File]::SetLastWriteTime((Join-Path $d $p), (Get-Date).AddDays(-2))
+        (backup $d @('-Keep', '2')).Code | Should Be 0
+        @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -like '*.part' }).Count | Should Be 0
+        @(dumps $d).Count | Should Be 1
+        @(Get-ChildItem -LiteralPath $d -File | Where-Object { $_.Name -like '*.sha256' }).Count | Should Be 1
+    }
+    It 'the copy step waits for the new dump when the newest one is from yesterday (A9)' {
+        $d = newDir 'wait'; $c = newDir 'wait-copy'
+        $null = old $d ((Get-Date).AddHours(-30).ToString('yyyyMMdd-HHmmss'))
+        $new = 'ems_site-{0}.dump' -f (Get-Date).ToString('yyyyMMdd-HHmmss')
+        $job = Start-Job -ScriptBlock { param($dir, $n)
+            Start-Sleep -Seconds 8
+            [IO.File]::WriteAllText("$dir\$n", 'new')
+            [IO.File]::WriteAllText("$dir\$n.sha256", ((Get-FileHash -LiteralPath "$dir\$n" -Algorithm SHA256).Hash.ToLower() + "  $n`n")) } -ArgumentList $d, $new
+        $r = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script, '-CopyOnly', '-Database', 'ems_site', '-Dir', $d, '-CopyTo', $c, '-WaitMinutes', '2', '-PollSeconds', '1')
+        $null = Wait-Job $job; Remove-Job $job
+        $r.Code | Should Be 0
+        Test-Path -LiteralPath (Join-Path $c $new) | Should Be $true
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'review A2/A6: the way back, on real folders' {
+    $base = Join-Path $env:TEMP ("f14b-back-{0}" -f [guid]::NewGuid())
+    function layout([string]$name) {
+        $root = Join-Path $base $name; $prev = Join-Path $root 'previous\20260101-000000'
+        foreach ($d in 'bin', 'api') {
+            $null = New-Item -ItemType Directory -Force -Path (Join-Path $root $d), (Join-Path $prev $d)
+            Set-Content -LiteralPath (Join-Path $root "$d\f.txt") -Value 'new'
+            Set-Content -LiteralPath (Join-Path $prev "$d\f.txt") -Value 'old'
+        }
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'templates'), (Join-Path $prev 'templates')
+        Set-Content -LiteralPath (Join-Path $root 'templates\shipped.yaml') -Value 'new'
+        Set-Content -LiteralPath (Join-Path $root 'templates\mine.yaml') -Value 'site'
+        Set-Content -LiteralPath (Join-Path $prev 'templates\shipped.yaml') -Value 'old'
+        Set-Content -LiteralPath (Join-Path $root 'VERSION.json') -Value '{"version":"new"}'
+        Set-Content -LiteralPath (Join-Path $prev 'VERSION.json') -Value '{"version":"old"}'
+        return @{ Root = $root; Prev = $prev }
+    }
+    function read($p) { (Get-Content -LiteralPath $p -Raw).Trim() }
+    It 'puts back the folders, the shipped templates and VERSION.json, and keeps a site template' {
+        $l = layout 'ok'
+        Restore-PreviousFiles -Root $l.Root -PrevDir $l.Prev -Dirs @('bin', 'api')
+        read (Join-Path $l.Root 'bin\f.txt') | Should Be 'old'
+        read (Join-Path $l.Root 'api\f.txt') | Should Be 'old'
+        read (Join-Path $l.Root 'templates\shipped.yaml') | Should Be 'old'
+        read (Join-Path $l.Root 'templates\mine.yaml') | Should Be 'site'
+        (Get-ReleaseInfo $l.Root).version | Should Be 'old'
+        @(Get-ChildItem -LiteralPath $l.Prev -Filter '_new-*').Count | Should Be 0
+    }
+    It 'nothing is deleted when a folder cannot be moved, and running it again finishes' {
+        $l = layout 'locked'
+        $h = [IO.File]::Open((Join-Path $l.Root 'api\f.txt'), 'Open', 'Read', 'None')
+        try { { Restore-PreviousFiles -Root $l.Root -PrevDir $l.Prev -Dirs @('bin', 'api') } | Should Throw }
+        finally { $h.Dispose() }
+        read (Join-Path $l.Root 'api\f.txt') | Should Be 'new'
+        read (Join-Path $l.Prev 'api\f.txt') | Should Be 'old'
+        read (Join-Path $l.Root 'bin\f.txt') | Should Be 'old'
+        Restore-PreviousFiles -Root $l.Root -PrevDir $l.Prev -Dirs @('bin', 'api')
+        read (Join-Path $l.Root 'api\f.txt') | Should Be 'old'
+        read (Join-Path $l.Root 'bin\f.txt') | Should Be 'old'
+    }
+    It 'the marker of an interrupted upgrade names the folder and the folders, and goes when cleared' {
+        $l = layout 'marker'
+        Get-UpgradeMarker $l.Root | Should Be $null
+        Set-UpgradeMarker $l.Root $l.Prev @('bin', 'api')
+        $m = Get-UpgradeMarker $l.Root
+        $m.PrevDir | Should Be $l.Prev
+        ($m.Dirs -join ',') | Should Be 'bin,api'
+        Clear-UpgradeMarker $l.Root
+        Get-UpgradeMarker $l.Root | Should Be $null
+        Set-Content -LiteralPath (Join-Path $l.Root 'previous\upgrade-in-progress.json') -Value '{"previous":"..\\..","dirs":["config"]}'
+        { Get-UpgradeMarker $l.Root } | Should Throw 'damaged'
+    }
+    It 'install.ps1 refuses while an upgrade is interrupted (preview run, scratch folders)' {
+        $l = layout 'refuse'
+        Set-UpgradeMarker $l.Root $l.Prev @('bin')
+        $rel = Join-Path $base 'rel'; $null = New-Item -ItemType Directory -Force -Path $rel
+        Set-Content -LiteralPath (Join-Path $rel 'VERSION.json') -Value '{"version":"new"}'
+        $out = & powershell.exe -NoProfile -File (Join-Path $PSScriptRoot 'install.ps1') -ReleaseDir $rel -InstallRoot $l.Root -DbName x -BackupDir (Join-Path $base 'bk') -WhatIf 2>&1 | Out-String
+        ($out -replace '\s+', ' ') | Should Match 'was interrupted'
+    }
+    It 'upgrade.ps1 writes the marker before the first move, clears it after the copy, and recovers before anything else' {
+        $t = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw) -replace "`r", ''
+        $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs') | Should BeGreaterThan 0
+        $t.IndexOf('Set-UpgradeMarker $Root $prevDir $replaceDirs') | Should BeLessThan $t.IndexOf('Move-Item -LiteralPath (Join-Path $Root $d)')
+        $t.IndexOf('Install-ReleaseFiles $ReleaseDir $Root') | Should BeLessThan $t.IndexOf("Clear-UpgradeMarker `$Root`n    }`n    if (Get-BundledNode")
+        $t.IndexOf('Restore-PreviousFiles -Root $Root -PrevDir $marker.PrevDir') | Should BeLessThan $t.IndexOf('Initialize-InstallLayout')
+    }
+    It 'old previous folders are deleted for real, never the one of this run' {
+        $root = Join-Path $base 'prune'
+        foreach ($n in '20260101-000000', '20260102-000000', '20260103-000000', '19990101-000000') { $null = New-Item -ItemType Directory -Force -Path (Join-Path $root "previous\$n\bin") }
+        Remove-OldPrevious $root 2 (Join-Path $root 'previous\19990101-000000')
+        (@(Get-ChildItem -LiteralPath (Join-Path $root 'previous') | Sort-Object Name | ForEach-Object { $_.Name }) -join ',') | Should Be '19990101-000000,20260102-000000,20260103-000000'
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'review A8: the database state is read before anything is stopped' {
+    It 'refuses a dirty or unreadable database, with its own message for each' {
+        Get-DatabaseStateProblem $null | Should Match 'could not read'
+        Get-DatabaseStateProblem '23/true' | Should Match 'marked dirty'
+        Get-DatabaseStateProblem '23/false' | Should Be $null
+        Get-DatabaseStateProblem '0/false' | Should Be $null
+    }
+    It 'upgrade.ps1 and install.ps1 ask before they stop the services' {
+        $u = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'upgrade.ps1') -Raw
+        $u.IndexOf('Get-DatabaseStateProblem') | Should BeGreaterThan 0
+        $u.IndexOf('Get-DatabaseStateProblem') | Should BeLessThan $u.IndexOf('$wasRunning = $servicesUp')
+        $i = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw
+        $i.IndexOf('Get-DatabaseStateProblem') | Should BeGreaterThan 0
+        $i.IndexOf('Get-DatabaseStateProblem') | Should BeLessThan $i.IndexOf('-NoPrune')
+    }
+}
+
+# Runs the real backup blocks of install.ps1 (decide, then register) with every system command replaced.
+Describe 'review B1/B6: the backup tasks, run after run (real install.ps1 blocks and real task script, fake Windows)' {
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$null, [ref]$null)
+    function block($condition, $contains) {
+        $b = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] }, $true) |
+            Where-Object { $_.Clauses[0].Item1.Extent.Text -eq $condition -and $_.Extent.Text -match $contains })[0]
+        return [scriptblock]::Create($b.Extent.Text)
+    }
+    $decide = block '$BackupDir' 'Get-BackupTaskPlan'
+    $register = block '$taskPlan' "Write-Head 'Nightly backup'"
+    $script:root = Join-Path $env:TEMP ("f14b-inst-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:root 'db\scripts'), (Join-Path $script:root 'secrets')
+    foreach ($f in 'install-nightly-backup.ps1', 'backup.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "..\..\db\scripts\$f") -Destination (Join-Path $script:root "db\scripts\$f") }
+
+    function Get-ScheduledTask { param($TaskName, $ErrorAction) $global:f14bReg[$TaskName] }
+    function New-ScheduledTaskAction { param($Execute, $Argument) @{ Execute = $Execute; Arguments = $Argument } }
+    function New-ScheduledTaskTrigger { param([switch]$Daily, $At) @{ StartBoundary = "2026-01-01T$($At):00" } }
+    function New-ScheduledTaskSettingsSet { param([switch]$StartWhenAvailable, $ExecutionTimeLimit, $MultipleInstances) @{} }
+    function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) @{ UserId = $UserId } }
+    function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, $Principal, $User, $Password, $RunLevel, [switch]$Force)
+        if ($User -and $Password -cne $global:f14bAccountPw) { throw 'The user name or password is incorrect.' }
+        $p = if ($Principal) { $Principal } else { @{ UserId = $User } }
+        $global:f14bReg[$TaskName] = [pscustomobject]@{ Actions = @($Action); Triggers = @($Trigger); Principal = $p; State = 'Ready' }
+        $global:f14bMade += $TaskName }
+    function Get-CimInstance { param($ClassName) @{ PartOfDomain = $false; Domain = 'WORKGROUP' } }
+    function Get-LocalUser { param($Name, $ErrorAction) if ($global:f14bAccountPw) { @{ Name = $Name } } }
+    function Initialize-BackupAccount { param($Password, $BackupDir) if (-not $global:f14bAccountPw) { $global:f14bAccountPw = (New-Object Management.Automation.PSCredential('x', $Password)).GetNetworkCredential().Password } }
+    function Test-LocalAccountPassword { param($Credential) $Credential.GetNetworkCredential().Password -ceq $global:f14bAccountPw }
+    function Read-Host { param($Prompt, [switch]$AsSecureString)
+        $s = New-Object Security.SecureString; $global:f14bTyped.ToCharArray() | ForEach-Object { $s.AppendChar($_) }; $s }
+    function Get-FolderWriteWarning { param($Path) '' }
+    function Set-Result($Step, $Text) { $global:f14bResults[$Step] = $Text }
+    function Set-InstallAcl { param($Path, $Mode) }
+    function Set-AdminOwner { param($Path) }
+    function Invoke-PsqlSql { param($Psql, $HostName, $Port, $User, $Db, $Password, $Sql, $Hide)
+        if ($Sql -match 'concat_ws') { return $global:f14bRoleWhy }
+        if ($User -eq 'ems_backup' -and $Password -cne $global:f14bDbPw) { throw 'password authentication failed' }
+        if ($Sql -match 'FROM pg_roles') { if ($global:f14bDbPw) { return '1' } else { return '' } }
+        if ($Sql -match "(CREATE|ALTER) ROLE .*PASSWORD '([^']*)'") { $global:f14bDbPw = $Matches[2] }
+        return '' }
+
+    function reset {
+        $global:f14bReg = @{}; $global:f14bDbPw = ''; $global:f14bAccountPw = ''; $global:f14bRoleWhy = ''
+        Get-ChildItem -LiteralPath (Join-Path $script:root 'secrets') | Remove-Item -Force
+    }
+    # one run of the installer's backup part
+    function installRun([hashtable]$o = @{}, [string]$typed = 'Account-Pw-1') {
+        $global:f14bMade = @(); $global:f14bResults = @{}; $global:f14bTyped = $typed
+        $Root = $script:root; $BackupDir = 'D:\bk'; $BackupCopyTo = '\\nas\qtec-ems\s\pc'; $KeepBackups = 14; $BackupTime = '02:00'; $BackupDbUser = 'ems_backup'
+        $ResetBackupPassword = $false; $PgHost = '127.0.0.1'; $PgPort = 5432; $DbName = 'ems_site'; $DbUser = 'ems'; $AdminUser = 'postgres'; $adminPw = 'a'
+        $q = @{ Psql = 'psql'; HostName = '127.0.0.1'; Port = 5432 }; $probeDb = 'ems_site'; $WhatIfPreference = $false; $SkipDatabase = $false
+        $taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @()
+        foreach ($k in $o.Keys) { Set-Variable -Name $k -Value $o[$k] }
+        $givenOptions = @($o.Keys)
+        . $decide
+        if ($backupLogin) { Save-BackupLogin -Resolved $backupLogin -Query $q -AdminUser $AdminUser -AdminPassword $adminPw -BackupUser $BackupDbUser -SecretFile (Join-Path $Root $script:BackupSecretName) }
+        . $register
+        $global:f14bNotes = @($backupNotes)
+    }
+    $dump = 'QtecEMS-DB-Backup'; $copy = 'QtecEMS-DB-Backup-Copy'
+
+    It 'the stubs are in place (no real task, account or prompt)' {
+        (Get-Command Register-ScheduledTask).CommandType | Should Be 'Function'
+        (Get-Command Read-Host).CommandType | Should Be 'Function'
+    }
+    It 'installing twice: the second run replaces nothing and reports nothing' {
+        reset; installRun
+        ($global:f14bMade -join ',') | Should Be "$dump,$copy"
+        installRun
+        $global:f14bMade.Count | Should Be 0
+        $global:f14bNotes.Count | Should Be 0
+    }
+    It 'a wrong password of an existing account stops the run before anything is registered; the next run works' {
+        reset; $global:f14bAccountPw = 'Account-Pw-1'
+        { installRun @{} 'wrong-password' } | Should Throw 'not the password'
+        $global:f14bReg.Count | Should Be 0
+        installRun
+        ($global:f14bMade -join ',') | Should Be "$dump,$copy"
+    }
+    It 'removing the copy task and running again makes exactly the copy task' {
+        reset; installRun
+        $global:f14bReg.Remove($copy)
+        installRun
+        ($global:f14bMade -join ',') | Should Be $copy
+        $global:f14bReg[$copy].Actions[0].Arguments | Should Match '-CopyOnly'
+    }
+    It 'a NAS added later: the copy task is made, the existing dump task is not touched' {
+        reset; installRun @{ BackupCopyTo = '' }
+        ($global:f14bMade -join ',') | Should Be $dump
+        $before = $global:f14bReg[$dump].Actions[0].Arguments
+        installRun
+        ($global:f14bMade -join ',') | Should Be $copy
+        $global:f14bReg[$dump].Actions[0].Arguments | Should Be $before
+    }
+    It 'a kept task with a stored password that no longer works stops the run; -ResetBackupPassword repairs it' {
+        reset; installRun; $global:f14bDbPw = 'changed-by-hand'
+        { installRun } | Should Throw '-ResetBackupPassword'
+        installRun @{ ResetBackupPassword = $true }
+        $stored = (Get-Content -LiteralPath (Join-Path $script:root 'secrets\db-backup-password.txt') -TotalCount 1)
+        $stored | Should Be $global:f14bDbPw
+    }
+    It 'after uninstall -RemoveData the kept tasks do not hide the missing password' {
+        reset; installRun
+        Remove-Item -LiteralPath (Join-Path $script:root 'secrets\db-backup-password.txt')
+        { installRun } | Should Throw '-ResetBackupPassword'
+        installRun @{ ResetBackupPassword = $true }
+        Test-Path -LiteralPath (Join-Path $script:root 'secrets\db-backup-password.txt') | Should Be $true
+    }
+    It 'options that a kept task does not get are named in the summary' {
+        reset; installRun
+        installRun @{ BackupDir = 'E:\other'; BackupTime = '03:00'; KeepBackups = 30 }
+        $global:f14bMade.Count | Should Be 0
+        $n = $global:f14bNotes -join ' '
+        $n | Should Match 'NOT APPLIED'
+        $n | Should Match '-BackupDir'
+        $n | Should Match '-BackupTime'
+        $n | Should Match '-KeepBackups'
+        $global:f14bResults['Nightly backup'] | Should Match 'NOT AS ASKED'
+    }
+    It 'a task that is not SYSTEM or not this install is reported and left alone' {
+        reset
+        $global:f14bReg[$dump] = [pscustomobject]@{ Actions = @(@{ Arguments = '-File "C:\old\backup.ps1" -Dir "D:\bk"' }); Triggers = @(@{ StartBoundary = '' }); Principal = @{ UserId = 'PC\someone' }; State = 'Ready' }
+        installRun
+        $global:f14bMade.Count | Should Be 0
+        $global:f14bDbPw | Should Be ''
+        ($global:f14bNotes -join ' ') | Should Match 'not made by this install \(it runs as PC\\someone, not SYSTEM'
+    }
+    It 'a -BackupDbUser with more than read rights is refused before anything is made' {
+        reset; $global:f14bRoleWhy = 'is a superuser'
+        { installRun } | Should Throw 'is a superuser'
+        $global:f14bReg.Count | Should Be 0
+        $global:f14bDbPw | Should Be ''
+    }
+    Remove-Item -LiteralPath $script:root -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Variable -Scope Global -Name f14bReg, f14bMade, f14bResults, f14bTyped, f14bNotes, f14bDbPw, f14bAccountPw, f14bRoleWhy -ErrorAction SilentlyContinue
+}
+
+Describe 'review B6/B10/B3: login, copy target and folder checks' {
+    It '-BackupDbUser may not be the administrator, the application login or a pg_ role (no database needed)' {
+        Get-BackupRoleProblem -Query @{} -AdminUser 'postgres' -DbUser 'ems' -Role 'postgres' | Should Match 'administrator'
+        Get-BackupRoleProblem -Query @{} -AdminUser 'postgres' -DbUser 'ems' -Role 'ems' | Should Match 'application login'
+        Get-BackupRoleProblem -Query @{} -AdminUser 'postgres' -DbUser 'ems' -Role 'pg_monitor' | Should Match 'pg_'
+    }
+    It '-BackupCopyTo is \\server\share or a folder on a fixed local drive' {
+        function Get-DriveKind($r) { @{ 'C:\' = 'Fixed'; 'Z:\' = 'Network'; 'F:\' = 'Removable' }[$r] }
+        Get-CopyTargetProblem '\\nas\qtec-ems\s\pc' | Should Be $null
+        Get-CopyTargetProblem 'C:\ems-copy' | Should Be $null
+        foreach ($bad in 'Z:\ems', 'F:\ems', '\\nas', '\\?\C:\x', 'ems-copy', '\ems') { Get-CopyTargetProblem $bad | Should Match 'BackupCopyTo' }
+    }
+    It 'warns when other users can change the backup folder, and not otherwise' {
+        $d = Join-Path $env:TEMP ("f14b-warn-{0}" -f [guid]::NewGuid()); $null = New-Item -ItemType Directory -Force -Path $d
+        $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $script:ExtraTrust = @($me)
+        try {
+            $null = & icacls.exe $d /inheritance:r /grant "*${me}:(OI)(CI)F" /Q
+            Get-FolderWriteWarning $d | Should Be ''
+            Get-FolderWriteWarning (Join-Path $d 'not\made\yet') | Should Be ''
+            $null = & icacls.exe $d /grant '*S-1-5-32-545:(OI)(CI)M' /Q
+            Get-FolderWriteWarning $d | Should Match 'superuser'
+        } finally { $script:ExtraTrust = @(); Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+}
+
+Describe 'review B2: the release carries the documents it points to' {
+    $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $out = Join-Path $env:TEMP ("f14b-docs-{0}" -f [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $out 'install')
+    foreach ($f in 'install.ps1', 'upgrade.ps1', 'uninstall.ps1', 'lib.ps1') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $out "install\$f") }
+    Copy-ReleaseDocs $repo $out
+    It 'no broken link and no missing docs file named by a script' {
+        (@(Get-BrokenDocLinks $out) -join '; ') | Should Be ''
+        Test-Path -LiteralPath (Join-Path $out 'docs\backup-restore.md') | Should Be $true
+        Test-Path -LiteralPath (Join-Path $out 'docs\runbooks\restoring-from-backup.md') | Should Be $true
+    }
+    It 'the check does find a missing file' {
+        Remove-Item -LiteralPath (Join-Path $out 'docs\backup-restore.md')
+        (@(Get-BrokenDocLinks $out) -join '; ') | Should Match 'backup-restore\.md'
+    }
+    It 'build-release.ps1 runs both' {
+        $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
+        $t | Should Match 'Copy-ReleaseDocs \$repo \$out'
+        $t | Should Match 'Get-BrokenDocLinks \$out'
+    }
+    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
 }

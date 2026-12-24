@@ -960,6 +960,96 @@ function Initialize-InstallLayout {
     } finally { $script:ExtraTrust = @() }
 }
 
+# ------------------------------------------------- service and database state
+# 'Running', 'Stopped', ...; '' when the service is not installed or cannot be read.
+function Get-ServiceStatusText([string]$Name) {
+    $s = Get-Service -Name $Name -ErrorAction SilentlyContinue
+    if (-not $s) { return '' }
+    return "$($s.Status)"
+}
+
+# Checked before anything is stopped. $State is Get-SchemaState: "version/dirty" or $null. Returns $null when fine.
+function Get-DatabaseStateProblem([string]$State) {
+    if (-not $State) {
+        return 'could not read the state of the database (is PostgreSQL running, and can this login connect?). Nothing was stopped or changed.'
+    }
+    if ($State -match '/(t|true)$') {
+        return "the database is marked dirty ($State): an earlier migration stopped half way. Do not install or upgrade over it; ask the developer, or restore a backup (docs\backup-restore.md). Nothing was stopped or changed."
+    }
+    return $null
+}
+
+# ------------------------------------------------- interrupted upgrade, way back
+# While program files are being replaced, previous\upgrade-in-progress.json names the folder that holds the old
+# ones. A power cut leaves it there; the next upgrade puts the old files back before it does anything else.
+$script:UpgradeMarkerName = 'previous\upgrade-in-progress.json'
+$script:ProgramDirs = @('bin', 'api', 'web', 'db', 'node')
+
+function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs) {
+    $o = [ordered]@{ previous = (Split-Path -Leaf $PrevDir); dirs = @($Dirs) }
+    Write-Utf8NoBom (Join-Path $Root $script:UpgradeMarkerName) (($o | ConvertTo-Json) + "`n")
+}
+
+# $null when there is none. Throws when it cannot be trusted to say which folders to move.
+function Get-UpgradeMarker([string]$Root) {
+    $f = Join-Path $Root $script:UpgradeMarkerName
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    $o = try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { $null }
+    $name = if ($o) { "$($o.previous)" } else { '' }
+    $dirs = if ($o) { @($o.dirs | ForEach-Object { "$_" }) } else { @() }
+    if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0) {
+        throw "$f is damaged. Put the folders of the newest previous\<time> back by hand (docs\ops\install.md, 'Interrupted upgrade'), then delete the file."
+    }
+    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs }
+}
+
+function Clear-UpgradeMarker([string]$Root) {
+    $f = Join-Path $Root $script:UpgradeMarkerName
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+}
+
+# Puts the old program folders, meter templates and VERSION.json back from $PrevDir. A new folder is renamed aside
+# first, the old one is moved back, and the new one is deleted only when everything is back. Safe to run again
+# after it was cut off: a folder that is no longer in $PrevDir is already back and is left alone.
+function Restore-PreviousFiles {
+    param([string]$Root, [string]$PrevDir, [string[]]$Dirs = @())
+    $aside = @()
+    foreach ($d in $Dirs) {
+        $cur = Join-Path $Root $d; $old = Join-Path $PrevDir $d
+        if (-not (Test-Path -LiteralPath $old)) { continue }
+        if (Test-Path -LiteralPath $cur) {
+            $to = Join-Path $PrevDir ("_new-{0}-{1}" -f $d, [guid]::NewGuid().ToString('N').Substring(0, 8))
+            Move-Item -LiteralPath $cur -Destination $to -ErrorAction Stop
+            $aside += $to
+        }
+        Move-Item -LiteralPath $old -Destination $cur -ErrorAction Stop
+    }
+    # shipped templates were copied over: copy the old ones back (templates added since then stay)
+    $oldTemplates = Join-Path $PrevDir 'templates'
+    if (Test-Path -LiteralPath $oldTemplates) { Copy-Tree $oldTemplates (Join-Path $Root 'templates') }
+    # the version record goes back with the files, or it would name the release that is not installed
+    $vf = Join-Path $PrevDir 'VERSION.json'
+    if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force -ErrorAction Stop }
+    foreach ($a in $aside) {
+        try { Remove-Item -LiteralPath $a -Recurse -Force -ErrorAction Stop } catch { Write-Warn "could not delete ${a}: $($_.Exception.Message). Delete it by hand." }
+    }
+}
+
+function Get-RestoreSteps([string]$Root, [string]$PrevDir) {
+    return "Put them back by hand: stop both services; for each folder that is still in $PrevDir (bin, api, web, db, node), rename the folder of the same name in $Root and move the old one there; copy $PrevDir\VERSION.json and the content of $PrevDir\templates back; delete $Root\$($script:UpgradeMarkerName); start the services."
+}
+
+# Keeps the $Keep newest previous\<time> folders and never removes $Protect (the one of this run, even when the PC
+# clock was set back).
+function Remove-OldPrevious([string]$Root, [int]$Keep, [string]$Protect) {
+    $dirs = @(Get-ChildItem -LiteralPath (Join-Path $Root 'previous') -Directory | Sort-Object Name -Descending)
+    for ($i = $Keep; $i -lt $dirs.Count; $i++) {
+        if ($Protect -and $dirs[$i].Name -eq (Split-Path -Leaf $Protect)) { continue }
+        Write-Info "delete old previous\$($dirs[$i].Name)"
+        try { Remove-Item -LiteralPath $dirs[$i].FullName -Recurse -Force -ErrorAction Stop } catch { Write-Warn "could not delete it: $($_.Exception.Message)" }
+    }
+}
+
 # ------------------------------------------------- failed install (answer H2)
 # The schema as "version/dirty" ("0/false": no migration yet), or $null when it cannot be read.
 function Get-SchemaState {
@@ -994,17 +1084,29 @@ function Test-DatabaseIntact {
 # program files and the database are intact; otherwise stops them and says what to do. Returns the text for the summary.
 function Restore-ServicesAfterFailure {
     param([string[]]$WasRunning = @(), [bool]$FilesIntact, [bool]$DatabaseIntact, [string]$BackupDir,
-        [string]$SchemaBefore, [string]$SchemaAfter, [scriptblock]$Start, [scriptblock]$Stop)
-    if (@($WasRunning).Count -eq 0) { return '' }
+        [string]$SchemaBefore, [string]$SchemaAfter, [scriptblock]$Start, [scriptblock]$Stop,
+        # services that are installed but were already stopped before this run (an earlier failed run, or by hand)
+        [string[]]$AlreadyStopped = @())
+    $stoppedNote = ''
+    if (@($AlreadyStopped).Count) {
+        $stoppedNote = "NOT RUNNING: $($AlreadyStopped -join ', ') (already stopped before this run, and not started by it). If an earlier run left them stopped, do not start them until that fault is fixed."
+    }
+    if (@($WasRunning).Count -eq 0 -and ($stoppedNote -eq '' -or ($FilesIntact -and $DatabaseIntact))) { return $stoppedNote }
     if ($FilesIntact -and $DatabaseIntact) {
         $done = @(); $bad = @()
         foreach ($n in @($script:ApiService, $script:CollectorService)) {
             if ($WasRunning -notcontains $n) { continue }
-            try { & $Start $n; $done += $n } catch { $bad += "$n ($($_.Exception.Message))" }
+            try {
+                & $Start $n
+                # report what really runs
+                $now = Get-ServiceStatusText $n
+                if ($now -and $now -ne 'Running') { $bad += "$n (it is $now)" } else { $done += $n }
+            } catch { $bad += "$n ($($_.Exception.Message))" }
         }
         $text = 'the previous version and the database are intact'
         if ($done.Count) { $text += "; started again: $($done -join ', ')" }
         if ($bad.Count) { $text += "; COULD NOT start: $($bad -join ', '). Start them by hand with Start-Service." }
+        if ($stoppedNote) { $text += "`n    $stoppedNote" }
         return $text
     }
     $notStopped = @()
@@ -1035,6 +1137,186 @@ function Get-BackupCopyPlan {
     if (-not $CopyTo.StartsWith('\\')) { return [pscustomobject]@{ Mode = 'Direct'; Writer = 'SYSTEM' } }
     if ($PartOfDomain) { return [pscustomobject]@{ Mode = 'Computer'; Writer = "$Domain\$ComputerName`$" } }
     return [pscustomobject]@{ Mode = 'Account'; Writer = "$ComputerName\$($script:BackupAccount)" }
+}
+
+# The value of one argument inside the argument text of a scheduled task made by install-nightly-backup.ps1.
+function Get-TaskArgument([string]$ArgText, [string]$Name) {
+    if ($ArgText -match "(?:^| )-$Name `"([^`"]*)`"") { return ($Matches[1] -replace '(\\+)\1$', '$1') }
+    if ($ArgText -match "(?:^| )-$Name (\S+)") { return $Matches[1] }
+    return ''
+}
+
+# The same file or folder, however it is written (long or 8.3 short names, trailing backslash).
+function Test-SamePath([string]$A, [string]$B) {
+    if (-not $A -or -not $B) { return $A -eq $B }
+    $x = try { [IO.Path]::GetFullPath($A) } catch { $A }
+    $y = try { [IO.Path]::GetFullPath($B) } catch { $B }
+    return $x.TrimEnd('\') -eq $y.TrimEnd('\')
+}
+
+# What to do about the two backup tasks. Pure decision (the tasks are passed in). Each task is checked on its own:
+# an existing task is never replaced, and every option that therefore has no effect is reported.
+#   RegisterDump / RegisterCopy : register this task
+#   UseLogin : the dump task uses (or will use) this installer's read-only login: create or test it
+#   Stop     : the run must stop (nothing changed yet)
+#   Notes    : options not applied and tasks that are not right, for the Summary
+#   Dir, Time : folder and dump time the copy task has to follow
+function Get-BackupTaskPlan {
+    param($DumpTask, $CopyTask, [string]$Root, [string]$BackupDir, [string]$CopyTo, [string]$CopyMode,
+        [int]$KeepBackups, [string]$BackupTime, [string]$Dsn, [string[]]$Given = @())
+    $script_ = Join-Path $Root 'db\scripts\backup.ps1'
+    $secret = Join-Path $Root $script:BackupSecretName
+    $plan = @{ RegisterDump = $false; RegisterCopy = $false; UseLogin = $false; Stop = ''; Notes = @(); Dir = $BackupDir; Time = $BackupTime }
+    $remove = { param($n) "remove it (Unregister-ScheduledTask -TaskName $n) and run again" }
+    $ours = $true
+    if (-not $DumpTask) { $plan.RegisterDump = $true; $plan.UseLogin = $true }
+    else {
+        $n = $script:BackupTask
+        $a = "$(@($DumpTask.Actions)[0].Arguments)"
+        $user = "$($DumpTask.Principal.UserId)"
+        $why = @()
+        if ($user -notin 'SYSTEM', 'NT AUTHORITY\SYSTEM', 'S-1-5-18') { $why += "it runs as $user, not SYSTEM" }
+        if (-not (Test-SamePath (Get-TaskArgument $a 'File') $script_)) { $why += "it does not run $script_" }
+        if (-not (Test-SamePath (Get-TaskArgument $a 'PasswordFile') $secret)) { $why += 'it does not use the stored password of this install' }
+        if ($why.Count) {
+            $ours = $false
+            $plan.Notes += "the task $n was not made by this install ($($why -join '; ')): left as it is, and NONE of the backup options of this run were applied to it. To let the installer make it, $(& $remove $n)."
+        } else {
+            $plan.UseLogin = $true
+            $taskDsn = Get-TaskArgument $a 'Dsn'
+            $taskUser = if ($taskDsn -match '://([^@/]*)@') { [Uri]::UnescapeDataString($Matches[1]) } else { '' }
+            $wantUser = if ($Dsn -match '://([^@/]*)@') { [Uri]::UnescapeDataString($Matches[1]) } else { '' }
+            if ($taskUser -cne $wantUser) { $plan.Stop = "the task $n logs in as '$taskUser', not '$wantUser': pass -BackupDbUser $taskUser, or $(& $remove $n). Nothing was changed."; return [pscustomobject]$plan }
+            $diff = @()
+            if ($taskDsn -cne $Dsn) { $diff += "database or server (the task has $taskDsn)" }
+            $dir = Get-TaskArgument $a 'Dir'
+            if (-not (Test-SamePath $dir $BackupDir)) { $diff += "-BackupDir (the task writes to $dir)"; $plan.Dir = $dir }
+            $keep = Get-TaskArgument $a 'Keep'
+            if ($Given -contains 'KeepBackups' -and $keep -ne "$KeepBackups") { $diff += "-KeepBackups (the task keeps $keep)" }
+            $start = "$(@($DumpTask.Triggers)[0].StartBoundary)"
+            $time = if ($start -match 'T(\d\d:\d\d)') { $Matches[1] } else { '' }
+            if ($time) { $plan.Time = $time }
+            if ($Given -contains 'BackupTime' -and $time -ne $BackupTime) { $diff += "-BackupTime (the task runs at $time)" }
+            $has = Get-TaskArgument $a 'CopyTo'
+            if ($CopyMode -in 'Direct', 'Computer' -and $has -ne $CopyTo) { $diff += "-BackupCopyTo (the task $(if ($has) { "copies to $has" } else { 'makes no second copy' }))" }
+            if ($CopyMode -eq 'Account' -and $has) { $diff += "the task itself copies to $has as SYSTEM, which cannot sign in to a share on this PC" }
+            if ($diff.Count) { $plan.Notes += "NOT APPLIED to the existing task ${n}: $($diff -join '; '). To apply, $(& $remove $n)." }
+        }
+        if ("$($DumpTask.State)" -eq 'Disabled') { $plan.Notes += "the task $n is DISABLED: no nightly backup is made." }
+    }
+
+    $n = "$($script:BackupTask)-Copy"
+    if ($CopyTask) {
+        $a = "$(@($CopyTask.Actions)[0].Arguments)"
+        $user = "$($CopyTask.Principal.UserId)"
+        $why = @()
+        if (($user -split '\\')[-1] -ne $script:BackupAccount) { $why += "it runs as $user, not $($script:BackupAccount)" }
+        if (-not (Test-SamePath (Get-TaskArgument $a 'File') $script_) -or $a -notmatch ' -CopyOnly ') { $why += "it does not run $script_ -CopyOnly" }
+        if (-not (Test-SamePath (Get-TaskArgument $a 'Dir') $plan.Dir)) { $why += "it copies from $(Get-TaskArgument $a 'Dir')" }
+        if ($CopyTo -and (Get-TaskArgument $a 'CopyTo') -ne $CopyTo) { $why += "it copies to $(Get-TaskArgument $a 'CopyTo')" }
+        if ($CopyTo -and $CopyMode -ne 'Account') { $why += 'this setup does not use a copy task' }
+        if ("$($CopyTask.State)" -eq 'Disabled') { $why += 'it is disabled' }
+        if ($why.Count) { $plan.Notes += "the existing task $n was left as it is, but: $($why -join '; '). To have it made anew, $(& $remove $n)." }
+    } elseif ($CopyMode -eq 'Account') {
+        if ($ours) { $plan.RegisterCopy = $true }
+        else { $plan.Notes += "no copy task was made, because the dump task is not this installer's: NO second copy of the new options is set up." }
+    }
+    return [pscustomobject]$plan
+}
+
+# Is this the password of a local account? (Task Scheduler would only refuse it after the dump task is registered.)
+function Test-LocalAccountPassword {
+    param([pscredential]$Credential)
+    Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+    $ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext([System.DirectoryServices.AccountManagement.ContextType]::Machine)
+    try { return $ctx.ValidateCredentials(($Credential.UserName -split '\\')[-1], $Credential.GetNetworkCredential().Password) }
+    finally { $ctx.Dispose() }
+}
+
+# The backup login must be a plain read-only login. Returns $null when it is fine or does not exist yet, else why
+# it is refused. $Query is the psql splat (Psql, HostName, Port).
+function Get-BackupRoleProblem {
+    param([hashtable]$Query, [string]$AdminUser, [string]$AdminPassword, [string]$DbUser, [string]$Role)
+    $no = "-BackupDbUser '$Role' is refused"
+    if ($Role -eq $AdminUser) { return "${no}: it is the database administrator. The backup login is read-only. Nothing was changed." }
+    if ($Role -eq $DbUser) { return "${no}: it is the application login. The backup login is read-only. Nothing was changed." }
+    if ($Role -like 'pg_*') { return "${no}: names that start with pg_ belong to PostgreSQL. Nothing was changed." }
+    $sql = "SELECT concat_ws(', ', CASE WHEN r.rolsuper THEN 'is a superuser' END, CASE WHEN r.rolcreaterole THEN 'may create roles' END, " +
+        "CASE WHEN r.rolcreatedb THEN 'may create databases' END, CASE WHEN r.rolreplication THEN 'has replication rights' END, " +
+        "CASE WHEN r.rolbypassrls THEN 'bypasses row security' END, (SELECT 'is a member of ' || string_agg(g.rolname, ', ' ORDER BY g.rolname) " +
+        "FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid WHERE m.member = r.oid AND g.rolname <> 'pg_read_all_data')) " +
+        "FROM pg_roles r WHERE r.rolname = $(ConvertTo-SqlLiteral $Role);"
+    $why = "$(Invoke-PsqlSql @Query -User $AdminUser -Db 'postgres' -Password $AdminPassword -Sql $sql)".Trim()
+    if ($why) { return "${no}: that login already $why. Choose a new name: the installer makes a read-only login. Nothing was changed." }
+    return $null
+}
+
+# test seam: 'Fixed', 'Network', 'Removable', ...
+function Get-DriveKind([string]$DriveRoot) { return "$((New-Object IO.DriveInfo($DriveRoot)).DriveType)" }
+
+# -BackupCopyTo must be \\server\share[...] or a folder on a fixed local drive. Returns $null when it is.
+function Get-CopyTargetProblem([string]$CopyTo) {
+    if ($CopyTo -match '^\\\\[^\\/?.][^\\/]*\\[^\\/]+') { return $null }
+    if ($CopyTo -match '^[A-Za-z]:\\') {
+        $kind = Get-DriveKind $CopyTo.Substring(0, 3)
+        if ($kind -eq 'Fixed') { return $null }
+        return "-BackupCopyTo $CopyTo is on a $kind drive. Use \\server\share (a mapped drive letter is not visible to a task) or a folder on a fixed local drive. Nothing was changed."
+    }
+    return "-BackupCopyTo $CopyTo must be \\server\share or a folder on a fixed local drive (such as E:\ems). Nothing was changed."
+}
+
+# Who besides SYSTEM and Administrators can change what is in a backup folder. Returns '' when nobody can, else the
+# warning. The installer does not lock the folder. A folder that does not exist yet is judged by the one above it.
+function Get-FolderWriteWarning([string]$Path) {
+    $p = $Path
+    while ($p -and -not (Test-Path -LiteralPath $p)) { $p = Split-Path -Parent $p }
+    if (-not $p) { return '' }
+    $acl = try { (Get-Item -LiteralPath $p -Force).GetAccessControl() } catch { return "WARNING: cannot read the permissions of ${Path}: check by hand who can change the backups." }
+    $trusted = @($script:SidSystem, $script:SidAdmins, $script:SidCreatorOwner) + @($script:ExtraTrust)
+    $rights = [int]$script:WriteRights -bor 0x50000000   # also GENERIC_WRITE and GENERIC_ALL
+    $who = @()
+    foreach ($r in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ($r.AccessControlType -ne 'Allow' -or $r.IdentityReference.Value -in $trusted) { continue }
+        if (([int]$r.FileSystemRights -band $rights) -ne 0) { $who += ConvertTo-AccountName $r.IdentityReference.Value }
+    }
+    if ($who.Count -eq 0) { return '' }
+    return "WARNING: $Path can be changed by: $(($who | Select-Object -Unique) -join ', '). Anyone who can write there can delete a backup, or replace a dump together with its .sha256 file, and a restore runs the dump as the database superuser. The installer does not lock the folder: restrict it by hand."
+}
+
+# ------------------------------------------------- documents of a release
+# The documents the scripts and each other point to, copied with the same layout as in the repo.
+function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $Out 'docs\ops'), (Join-Path $Out 'docs\runbooks')
+    foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md') {
+        Copy-Item -LiteralPath (Join-Path $Repo $f) -Destination (Join-Path $Out $f)
+    }
+    foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'docs\runbooks') -Filter *.md -File) {
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out "docs\runbooks\$($f.Name)")
+    }
+    [IO.File]::WriteAllText((Join-Path $Out 'INSTALL.md'), "Installing and upgrading: read [docs/ops/install.md](docs/ops/install.md). Backups and restoring: [docs/backup-restore.md](docs/backup-restore.md).`n")
+}
+
+# Relative links of the .md files, and documents under docs that the scripts name, that do not exist in the folder.
+function Get-BrokenDocLinks([string]$Dir) {
+    $bad = @()
+    $full = (Get-Item -LiteralPath $Dir).FullName
+    $md = @(Get-ChildItem -LiteralPath (Join-Path $full 'docs') -Recurse -File -Filter *.md) + @(Get-ChildItem -LiteralPath $full -File -Filter *.md)
+    foreach ($f in $md) {
+        foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), '\]\(([^)\s]+)\)')) {
+            $target = ($m.Groups[1].Value -split '#')[0]
+            if (-not $target -or $target -match '^[a-z]+:') { continue }
+            if (-not (Test-Path -LiteralPath (Join-Path $f.DirectoryName $target))) { $bad += "$($f.Name) -> $target" }
+        }
+    }
+    $scripts = Join-Path $full 'install'
+    if (Test-Path -LiteralPath $scripts) {
+        foreach ($f in Get-ChildItem -LiteralPath $scripts -File -Filter *.ps1) {
+            foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), 'docs\\[A-Za-z0-9\\._-]+\.md')) {
+                if (-not (Test-Path -LiteralPath (Join-Path $full $m.Value))) { $bad += "$($f.Name) -> $($m.Value)" }
+            }
+        }
+    }
+    return $bad
 }
 
 # The read-only database login of the dump (pg_read_all_data), with its password stored for SYSTEM and

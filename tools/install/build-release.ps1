@@ -20,7 +20,7 @@
   The node.exe to bundle. Default: the node.exe on PATH. It must be a stand-alone Node.js (the nodejs.org zip or an install
   of it), and exactly the version in tools\install\node-version.txt.
 .PARAMETER SkipBuild
-  Use the build output that already exists (apps\api\dist, apps\web\dist) instead of building it again.
+  Refused: build output that is already there could be older than the tag.
 .EXAMPLE
   .\build-release.ps1 -OutDir D:\Releases\ems-2026-12-16
 #>
@@ -71,13 +71,13 @@ try {
     try { $version = ((& git describe --tags --exact-match HEAD 2>$null) -join '').Trim() } finally { $ErrorActionPreference = $prevEap }
     $tagProblem = Get-ReleaseTagProblem $version ([bool]$dirty)
     if ($tagProblem) { throw $tagProblem }
+    # build output of another commit would be released under this tag
+    if ($SkipBuild) { throw '-SkipBuild is refused: a release is always built from the tagged source, never from output that is already there' }
 
-    if (-not $SkipBuild) {
-        Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }
-        Invoke-Checked 'contracts' { pnpm --filter '@qtech-ems/contracts' build }
-        Invoke-Checked 'api' { pnpm --filter '@qtech-ems/api' build }
-        Invoke-Checked 'web' { pnpm --filter '@qtech-ems/web' build }
-    }
+    Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }
+    Invoke-Checked 'contracts' { pnpm --filter '@qtech-ems/contracts' build }
+    Invoke-Checked 'api' { pnpm --filter '@qtech-ems/api' build }
+    Invoke-Checked 'web' { pnpm --filter '@qtech-ems/web' build }
     foreach ($f in 'apps\api\dist\main.js', 'apps\web\dist\index.html') { if (-not (Test-Path (Join-Path $repo $f))) { throw "missing build output: $f" } }
 
     # Go programs (windows/amd64, same flags as edge/collector/scripts/build.ps1)
@@ -125,7 +125,9 @@ try {
     foreach ($f in 'install.ps1', 'upgrade.ps1', 'uninstall.ps1', 'lib.ps1', 'ems-cli.ps1') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $out "install\$f")
     }
-    Copy-Item -LiteralPath (Join-Path $repo 'docs\ops\install.md') -Destination (Join-Path $out 'INSTALL.md')
+    Copy-ReleaseDocs $repo $out
+    $broken = @(Get-BrokenDocLinks $out)
+    if ($broken.Count -gt 0) { throw ("documents of the release point to files that are not in it:`n    " + ($broken -join "`n    ")) }
 
     $info = [ordered]@{ version = $version; commit = "$commit$dirty"; built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); node = '>=22'; bundledNode = $nodeVersion }
     [IO.File]::WriteAllText((Join-Path $out 'VERSION.json'), (($info | ConvertTo-Json) + "`n"), (New-Object Text.UTF8Encoding($false)))
