@@ -96,7 +96,7 @@ The installer does **not** set this up: after the install, the EMS can only be o
 - [ ] **F2. Take the first backup now:** `schtasks /Run /TN "QtecEMS-DB-Backup"`, wait, then `schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST`. You should see: "Last Result: 0".
 - [ ] **F3. [#328] Workgroup PC with a NAS only:** after F2, run `schtasks /Run /TN "QtecEMS-DB-Backup-Copy"` and query it the same way. You should see: "Last Result: 0".
 - [ ] **F4. The files are in both places.** Open `D:\Backups\ems` and the second place. You should see: in each, a new file ending `.dump` and one ending `.dump.sha256`.
-- [ ] **F5. Restore drill.** Follow [restore-drill-record.md](restore-drill-record.md). You should see: `RESULT : PASS`.
+- [ ] **F5. Restore drill.** Follow [restore-drill-record.md](restore-drill-record.md). You should see: `Row counts : match` and `Energy totals : match`. Until the "Known gap" in that document is fixed you will also see `EMS can run on it: NO` and `RESULT : FAIL`; write that down and tell the developer. After the fix: `RESULT : PASS`.
 
 ## G. Finish
 

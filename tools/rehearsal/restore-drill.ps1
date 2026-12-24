@@ -8,13 +8,19 @@
   It refuses a target that is named ems_demo or that already exists, so it never writes into a database with data.
   It never passes -Force or -SkipChecksum to restore.ps1.
 
+  Matching numbers are not enough: it then checks, on the scratch copy, that the EMS could run on it as the application
+  login (-AppUser): the login owns the restored objects, the collector and API can write, a schema change (what an
+  upgrade does) works, and every background job (energy, compression, retention) runs. The login is taken on with
+  SET ROLE, so -AdminDsn must be a superuser and no password for the login is needed.
+
   Result:
-    PASS        restore worked, row counts and energy totals match the source, and it was inside the time target.
-    FAIL        anything went wrong, the numbers differ, or it took longer than the target.
+    PASS        restore worked, row counts and energy totals match the source, the EMS could run on the copy,
+                and it was inside the time target.
+    FAIL        anything went wrong, the numbers differ, the EMS could not run on the copy, or it took too long.
     INCOMPLETE  everything that was checked passed, but energy totals were not compared (-Scope app).
   Exit code: 0 = PASS, 1 = FAIL or refused, 2 = INCOMPLETE.
 
-  It does NOT check that the application can run on the restored copy.
+  It does not start the API or collector services against the copy; it checks the database rights they need.
 
   Password: -PasswordFile (first line) or PGPASSWORD. A DSN that contains a password is refused.
 .PARAMETER Backup
@@ -26,6 +32,8 @@
 .PARAMETER Scope
   all (default): row counts and energy totals. The source must not have changed since the backup.
   app: settings tables only, for a live source that has moved on. The result can then only be INCOMPLETE.
+.PARAMETER AppUser
+  The database login the API and collector use (installer default: ems).
 .PARAMETER RecordFile
   A markdown file to add one table row to.
 .PARAMETER ScriptsDir
@@ -42,6 +50,7 @@ param(
     [Parameter(Mandatory = $true)][string]$AdminDsn,
     [ValidatePattern('^[A-Za-z0-9_]+$')][string]$Target = 'ems_drill',
     [ValidateSet('all', 'app')][string]$Scope = 'all',
+    [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*$')][string]$AppUser = 'ems',
     [string]$PasswordFile,
     [string]$RecordFile,
     [string]$ScriptsDir,
@@ -85,6 +94,56 @@ try {
         @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
     }
 
+    # Returns one plain sentence for each reason the EMS could not run on the restored copy. Changes only the scratch copy.
+    function Get-AppProblems([string]$dsn) {
+        $mine = "'$AppUser'"
+        if (-not (Invoke-DrillPsql $dsn @('-c', "SELECT 1 FROM pg_roles WHERE rolname = $mine"))) { return "the login $AppUser does not exist on this server" }
+        $asApp = @('-c', "SET ROLE `"$AppUser`"")
+
+        $foreign = @(Invoke-DrillPsql $dsn @('-c', @"
+SELECT count(*) FROM (
+  SELECT c.relowner AS o FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'app') AND c.relkind IN ('r', 'v', 'm', 'S')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+  UNION ALL
+  SELECT p.proowner FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname IN ('public', 'app')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+) x WHERE pg_get_userbyid(o) <> $mine
+"@))[0]
+        if ($foreign -ne '0') { "$foreign restored tables, views and functions are not owned by $AppUser" }
+
+        # what the collector (first nine) and the API (the rest) write
+        $noWrite = @(Invoke-DrillPsql $dsn ($asApp + @('-c', @"
+SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public.config_revision', 'public.counter_reading',
+    'public.sample', 'public.sample_1m', 'public.event', 'public.collector_heartbeat',
+    'app.app_user', 'app.user_session', 'app.audit_event']) t
+ WHERE to_regclass(t) IS NULL OR NOT has_table_privilege(current_user, to_regclass(t), 'INSERT')
+    OR NOT has_table_privilege(current_user, to_regclass(t), 'UPDATE')
+"@)))
+        if ($noWrite.Count -gt 0) { "$AppUser cannot write to: $($noWrite -join ', ')" }
+
+        # an upgrade runs its migrations as the application login; try the same kinds of change and undo them
+        $probe = 'BEGIN; ALTER TABLE public.device ADD COLUMN e2_drill_probe int; ALTER TABLE app.app_user ADD COLUMN e2_drill_probe int; ' +
+            'CREATE TABLE public.e2_drill_probe (x int); CREATE TABLE app.e2_drill_probe (x int); ROLLBACK'
+        try { Invoke-DrillPsql $dsn ($asApp + @('-c', $probe)) | Out-Null }
+        catch { "$AppUser cannot change the schema, so the next upgrade would fail: $(Get-FirstError $_.Exception.Message)" }
+
+        $jobs = @(Invoke-DrillPsql $dsn @('-c', "SELECT job_id || ' ' || proc_name || ' ' || owner::text FROM timescaledb_information.jobs WHERE job_id >= 1000 ORDER BY job_id"))
+        if ($jobs.Count -eq 0) { 'no background jobs were restored' }
+        $otherOwner = 0; $failed = @()
+        foreach ($j in $jobs) {
+            $id, $name, $owner = $j -split ' ', 3
+            if ($owner.Trim('"') -cne $AppUser) { $otherOwner++ }
+            try { Invoke-DrillPsql $dsn ($asApp + @('-c', "CALL run_job($([int]$id))")) | Out-Null }
+            catch { $failed += "$name (job $id)"; Write-Host "[drill] job $id $name failed: $(Get-FirstError $_.Exception.Message)" }
+        }
+        if ($otherOwner -gt 0) { "$otherOwner background jobs belong to another login than $AppUser" }
+        if ($failed.Count -gt 0) { "$($failed.Count) of $($jobs.Count) background jobs fail when run as ${AppUser}: $($failed -join ', ')" }
+    }
+
+    function Get-FirstError([string]$text) { if ($text -match 'ERROR:\s+([^\r\n]*?)(\s+(DETAIL|HINT|CONTEXT|LINE \d+):|$)') { $Matches[1] } else { $text } }
+
     # Case-insensitive on purpose: a name that differs only in capitals is too easy to confuse with a real database.
     try { $found = Invoke-DrillPsql $AdminDsn @('-c', "SELECT datname FROM pg_database WHERE lower(datname) = lower('$Target')") }
     catch { Stop-Drill "cannot look at the database server, so nothing was restored. $($_.Exception.Message)" }
@@ -94,6 +153,7 @@ try {
     Write-Host "[drill] copy at: $($dump.DirectoryName)"
     $problem = $null
     $counts = 'not reached'; $energy = 'not reached'; $energyLines = @()
+    $canRun = 'not checked'; $appProblems = @()
     $restoreSeconds = $null
     $total = [System.Diagnostics.Stopwatch]::StartNew()
     try {
@@ -119,7 +179,15 @@ try {
         $problem = $_.Exception.Message
         if ($null -eq $restoreSeconds) { $counts = 'restore failed'; $energy = 'restore failed' }
     }
-    $total.Stop()
+    $total.Stop()   # the time target covers restore and compare, not the checks below
+    if ($null -ne $restoreSeconds) {
+        Write-Host "[drill] checking that the EMS could run on the copy, as the login $AppUser"
+        try {
+            $appProblems = @(Get-AppProblems $restoredDsn)
+            $canRun = if ($appProblems.Count -eq 0) { 'yes' } else { 'NO' }
+        } catch { $canRun = 'NOT CHECKED'; $appProblems = @("could not check whether the EMS can run: $($_.Exception.Message)") }
+        if ($appProblems.Count -gt 0) { $problem = (@($problem) + $appProblems | Where-Object { $_ }) -join '; ' }
+    }
     $totalSeconds = [int][math]::Ceiling($total.Elapsed.TotalSeconds)
 
     if (-not $problem -and $energy -eq 'NONE FOUND') { $problem = 'no energy totals were found to compare' }
@@ -140,16 +208,17 @@ try {
     Write-Host "Row counts       : $counts"
     Write-Host "Energy totals    : $energy"
     $energyLines | ForEach-Object { Write-Host "    $_" }
+    Write-Host "EMS can run on it: $canRun"
+    $appProblems | ForEach-Object { Write-Host "    - $_" }
     if ($problem) { Write-Host "Problem          : $problem" }
     $colour = switch ($result) { 'PASS' { 'Green' } 'FAIL' { 'Red' } default { 'Yellow' } }
     Write-Host "RESULT           : $result" -ForegroundColor $colour
-    Write-Host 'Not checked      : whether the application can run on the restored copy.'
 
     if ($RecordFile) {
         try {
             $note = if ($problem) { ($problem -replace '[\r\n|]+', ' ') } else { '' }
-            $row = '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} |' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'),
-                $dump.Name, $dump.DirectoryName, $dump.Length, $restoreText, $totalSeconds, $counts, $energy, $result, $note
+            $row = '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} |' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'),
+                $dump.Name, $dump.DirectoryName, $dump.Length, $restoreText, $totalSeconds, $counts, $energy, $canRun, $result, $note
             Add-Content -LiteralPath $RecordFile -Value $row -Encoding UTF8
             Write-Host "[drill] row added to $RecordFile"
         } catch {
