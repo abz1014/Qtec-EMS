@@ -14,7 +14,9 @@ import {
   bucketIndex,
   modelShell,
   numText,
-  reportWindow,
+  energyReadGrain,
+  reportWindowFor,
+  shapeDevice,
   round,
   sumScope,
   snapshotForWindow,
@@ -38,7 +40,7 @@ async function build(
   requester?: ReportRequester,
 ): Promise<ReportModel> {
   const now = ports.now();
-  const w = reportWindow(params, now);
+  const w = await reportWindowFor(ports, params, now, signal);
   const snap = snapshotForWindow(
     await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
     w.from,
@@ -58,18 +60,20 @@ async function build(
   if (scope.deviceIds.length > 0 && end > w.from) {
     const ids = scope.deviceIds;
     const results = await mapLimit(ids, ENERGY_CONCURRENCY, signal, (deviceId) =>
-      abortable(signal, () =>
-        ports.deviceEnergy(
+      abortable(signal, async () => {
+        // a production window's days and months are added up from hours (F-1c)
+        const r = await ports.deviceEnergy(
           {
             siteId: snap.siteId,
             deviceId,
             from: new Date(w.from),
             to: new Date(end),
-            grain: w.grain,
+            grain: energyReadGrain(w),
           },
           signal,
-        ),
-      ),
+        );
+        return { ...r, device: shapeDevice(w, r.device) };
+      }),
     );
     // B-2: a meter with no energy at all in the period is named next to the total (the report has no live link state)
     // a meter retired before the period (a dated retirement) is out of scope, never listed as missing (OD-11)

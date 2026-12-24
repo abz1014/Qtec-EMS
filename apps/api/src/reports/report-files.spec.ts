@@ -1,4 +1,9 @@
-import { REPORT_FORMATS, REPORT_TEMPLATE_IDS, type ReportParams } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  REPORT_FORMATS,
+  REPORT_TEMPLATE_IDS,
+  type ReportParams,
+} from '@qtech-ems/contracts';
 import { REPORT_FILE_NAME, reportFileName, reportPeriodStart } from './report-files';
 
 const START = Date.parse('2026-12-01T00:00:00+05:00');
@@ -44,5 +49,19 @@ describe('report file names', () => {
     expect(reportPeriodStart(p, Date.parse('2026-12-09T10:00:00+05:00'))).toBe(
       Date.parse('2026-12-09T00:00:00+05:00'),
     );
+  });
+
+  it('names a preset by the production day it starts on (F-1c)', () => {
+    const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+    // 03:00 on 10 Dec is still the production day that started on 9 Dec at 06:00
+    const at = Date.parse('2026-12-10T03:00:00+05:00');
+    const p = { template: 'energy_usage', period: 'today' } as ReportParams;
+    expect(reportPeriodStart(p, at, cut)).toBe(Date.parse('2026-12-09T06:00:00+05:00'));
+    expect(reportFileName('energy_usage', reportPeriodStart(p, at, cut), 'csv')).toBe(
+      'energy-usage-2026-12-09.csv',
+    );
+    // the Demand report keeps midnight
+    const mdi = { template: 'demand_mdi', period: 'today' } as ReportParams;
+    expect(reportPeriodStart(mdi, at, cut)).toBe(Date.parse('2026-12-10T00:00:00+05:00'));
   });
 });
