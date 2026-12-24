@@ -8,6 +8,8 @@ export interface CountableAlarm {
   /** ISO time until which the alarm is shelved. */
   shelvedUntil?: string | null;
   suppressed?: boolean;
+  /** `notCounted`: an informational record (the data gap after a line outage) that is in no count. */
+  detail?: Record<string, unknown> | null;
 }
 
 type Ad3State = 'counted' | 'shelved' | 'no';
@@ -17,7 +19,7 @@ function ad3State(a: CountableAlarm, now: number): Ad3State {
   const active = a.state === 'active';
   const rtnUnacked = a.state === 'cleared' && !a.acknowledgedAt;
   if (!active && !rtnUnacked) return 'no';
-  if (a.suppressed) return 'no';
+  if (a.suppressed || a.detail?.['notCounted'] === true) return 'no';
   return a.shelvedUntil && Date.parse(a.shelvedUntil) > now ? 'shelved' : 'counted';
 }
 

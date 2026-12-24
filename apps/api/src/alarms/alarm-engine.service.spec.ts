@@ -8,6 +8,7 @@ import {
   AlarmEngineService,
   DEFAULT_QUEUE_LIMITS,
   HEARTBEAT_KEY,
+  HELD_KEY,
   PENDING_KEY,
   MAX_EXTREME_HISTORY,
   QUEUE_HARD_CAP,
@@ -126,6 +127,10 @@ async function make(
     puts?: [string, unknown][];
     /** Every alarm the notifier hook received. */
     notifiedDto?: AlarmV2Dto[];
+    /** Titles of the incidents the notifier hook received. */
+    notifiedIncidents?: string[];
+    /** Held meter-offline messages an earlier run left on record (`alarm_notify_held`). */
+    held?: Record<string, unknown>;
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -157,6 +162,7 @@ async function make(
     'unshelve',
     'setSuppressed',
     'setChattering',
+    'setDetail',
   ]) {
     mk(n, () => null);
   }
@@ -227,6 +233,7 @@ async function make(
       get: jest.fn(async (_site: string, key: string) => {
         if (opts.failSettingsGet && (key === HEARTBEAT_KEY || key === PENDING_KEY))
           throw new Error('database blip');
+        if (key === HELD_KEY) return opts.held ? { value: opts.held } : null;
         return key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
           : key === PENDING_KEY
@@ -254,7 +261,9 @@ async function make(
           : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
       ),
       eventsSince: jest.fn(async (_t: string, _i: string, kinds: readonly string[]) =>
-        kinds.includes('line_down') && kinds.length === 2 ? (opts.lineEvents ?? []) : [],
+        kinds.includes('line_down') && !kinds.includes('counter_reset')
+          ? (opts.lineEvents ?? [])
+          : [],
       ),
     } as never,
     { dataHealth: jest.fn(async () => []) } as never,
@@ -265,7 +274,9 @@ async function make(
         opts.notified?.push([a.priority, a.id]);
         opts.notifiedDto?.push(a);
       },
-      onIncidentOpen: () => undefined,
+      onIncidentOpen: (i: { title: string }) => {
+        opts.notifiedIncidents?.push(i.title);
+      },
     } as never,
     opts.history
       ? ({
@@ -313,6 +324,44 @@ async function step(f: Fixture, device: string, tag: string, v: number, dtMs = T
   f.feed(device, tag, v);
   await f.host.tick(f.now.t);
 }
+
+const storedRow = (over: Record<string, unknown> = {}) => ({
+  id: '22222222-2222-4222-8222-222222222222',
+  siteId: 's1',
+  ruleId: RULE_ID,
+  ruleRevision: 3,
+  kind: 'threshold',
+  level: 'hi',
+  category: 'power_quality',
+  deviceId: 'm1',
+  tagKey: 'v_an',
+  priority: 'high',
+  state: 'active',
+  ackState: 'active_unacked',
+  startedAt: new Date(T0 - 60_000),
+  lastPickupAt: new Date(T0 - 60_000),
+  lastPickupKey: new Date(T0 - 60_000).toISOString(),
+  clearedAt: null,
+  lastValue: 130,
+  setpoint: 100,
+  unit: 'V',
+  direction: 'high',
+  detail: {},
+  extremeValue: 140,
+  extremeAt: new Date(T0 - 30_000),
+  extremePhase: null,
+  acknowledgedAt: null,
+  acknowledgedBy: null,
+  ackNote: null,
+  shelvedUntil: null,
+  shelvedBy: null,
+  shelveNote: null,
+  suppressed: false,
+  incidentId: null,
+  chattering: false,
+  revision: 5,
+  ...over,
+});
 
 describe('AlarmEngineService', () => {
   afterEach(() => jest.useRealTimers());
@@ -613,43 +662,7 @@ describe('AlarmEngineService', () => {
   });
 
   describe('start-up', () => {
-    const row = (over: Record<string, unknown> = {}) => ({
-      id: '22222222-2222-4222-8222-222222222222',
-      siteId: 's1',
-      ruleId: RULE_ID,
-      ruleRevision: 3,
-      kind: 'threshold',
-      level: 'hi',
-      category: 'power_quality',
-      deviceId: 'm1',
-      tagKey: 'v_an',
-      priority: 'high',
-      state: 'active',
-      ackState: 'active_unacked',
-      startedAt: new Date(T0 - 60_000),
-      lastPickupAt: new Date(T0 - 60_000),
-      lastPickupKey: new Date(T0 - 60_000).toISOString(),
-      clearedAt: null,
-      lastValue: 130,
-      setpoint: 100,
-      unit: 'V',
-      direction: 'high',
-      detail: {},
-      extremeValue: 140,
-      extremeAt: new Date(T0 - 30_000),
-      extremePhase: null,
-      acknowledgedAt: null,
-      acknowledgedBy: null,
-      ackNote: null,
-      shelvedUntil: null,
-      shelvedBy: null,
-      shelveNote: null,
-      suppressed: false,
-      incidentId: null,
-      chattering: false,
-      revision: 5,
-      ...over,
-    });
+    const row = storedRow;
 
     it('restores active alarms with their stored id and occurrence count', async () => {
       const f = await make({ activeRows: [row()] });
@@ -1005,7 +1018,7 @@ describe('AlarmEngineService', () => {
           lineEvents: [down('aaaaaaaa-0000-4000-8000-000000000034', T0 - 9 * D)],
         });
         const call = (f.host as any).history.eventsSince.mock.calls.find(
-          (c: unknown[][]) => (c[2] as string[]).length === 2,
+          (c: unknown[][]) => !(c[2] as string[]).includes('counter_reset'),
         );
         expect(Date.parse(call[0] as string)).toBeLessThanOrEqual(T0 - 10 * D);
         expect(f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_down')?.state).toBe(
@@ -2355,8 +2368,10 @@ describe('AlarmEngineService', () => {
     ]);
     await f.host.pollEvents(f.now.t + 6000);
     await f.host.pollEvents(f.now.t + 7000);
-    // the start-up line reconcile (F-12a) reads the two line kinds; the poll reads all of its own
-    const polls = eventsSince.mock.calls.filter((c) => c[2].length > 2);
+    // the start-up reconcile (F-12a) replays its own kinds; only the poll asks for counter_reset
+    const polls = eventsSince.mock.calls.filter((c) =>
+      (c as unknown as string[][])[2]!.includes('counter_reset'),
+    );
     expect(polls[0]![0]).toBe(new Date(T0).toISOString());
     expect(polls[0]![1]).toBe('00000000-0000-0000-0000-000000000000');
     expect(polls[1]![0]).toBe(new Date(T0 + 5000).toISOString());
@@ -3709,5 +3724,245 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(f.published.filter((p) => p.event === 'alarm').map((p) => p.data.alarm.detail)).toEqual(
       expect.arrayContaining([expect.objectContaining({ foundOnCatchUp: true })]),
     );
+  });
+});
+
+describe('F-12b: meter-offline messages are held for 60 s (owner answer G4)', () => {
+  const MIN = 60_000;
+  const line = (id: string, t: number, devices: string[]) => ({
+    id,
+    time: new Date(t).toISOString(),
+    kind: 'line_down',
+    device_id: null,
+    detail: { connection: 'gw1', devices },
+  });
+  const up = (id: string, t: number) => ({
+    id,
+    time: new Date(t).toISOString(),
+    kind: 'line_restored',
+    device_id: null,
+    detail: { connection: 'gw1' },
+  });
+  type F = Awaited<ReturnType<typeof make>>;
+  const poll = async (f: F, events: unknown[]) => {
+    (
+      f.host as unknown as { history: { eventsSince: jest.Mock } }
+    ).history.eventsSince.mockResolvedValueOnce(events);
+    await f.host.pollEvents(f.now.t);
+  };
+  const tickAt = async (f: F, t: number) => {
+    f.now.t = t;
+    await f.host.tick(t);
+  };
+  /** The meters go offline; their alarms pick up after the 15 s delay. */
+  const offline = async (f: F, ...meters: string[]) => {
+    for (const m of meters) {
+      f.device(m, true);
+      f.device(m, false);
+    }
+    await tickAt(f, T0 + 15_000);
+    return T0 + 15_000;
+  };
+  const setup = async (
+    devices: string[] = ['m1', 'm2'],
+    extra: Parameters<typeof make>[0] = {},
+  ) => {
+    const notifiedDto: AlarmV2Dto[] = [];
+    const notifiedIncidents: string[] = [];
+    const f = await make({ devices, notifiedDto, notifiedIncidents, ...extra });
+    return { f, notifiedDto, notifiedIncidents };
+  };
+
+  it('the alarm is on screen at once; the message goes at 60 s, not before', async () => {
+    const { f, notifiedDto, notifiedIncidents } = await setup();
+    const at = await offline(f, 'm1');
+    expect(alarmFrames(f, 'comm_loss')).toHaveLength(1);
+    await tickAt(f, at + 59_999);
+    expect(notifiedDto).toHaveLength(0);
+    expect(notifiedIncidents).toHaveLength(0);
+    await tickAt(f, at + 60_000);
+    expect(notifiedDto.map((a) => a.kind)).toEqual(['comm_loss']);
+    expect(notifiedIncidents).toHaveLength(1);
+    await tickAt(f, at + 2 * MIN);
+    expect(notifiedDto).toHaveLength(1);
+  });
+
+  it('a meter that answers again within the time sends nothing', async () => {
+    const { f, notifiedDto, notifiedIncidents } = await setup();
+    const at = await offline(f, 'm1');
+    f.now.t = at + 30_000;
+    f.device('m1', true);
+    await tickAt(f, at + 60_000);
+    expect(notifiedDto).toHaveLength(0);
+    expect(notifiedIncidents).toHaveLength(0);
+  });
+
+  it('a line alarm within the time: only the line is announced', async () => {
+    const { f, notifiedDto, notifiedIncidents } = await setup();
+    const at = await offline(f, 'm1', 'm2');
+    f.now.t = at + 40_000;
+    await poll(f, [line('aaaaaaaa-0000-4000-8000-0000000000f1', at + 30_000, ['m1', 'm2'])]);
+    await tickAt(f, at + 2 * MIN);
+    expect(notifiedDto.map((a) => a.kind)).toEqual(['system']);
+    expect(notifiedIncidents).toHaveLength(0);
+  });
+
+  it('a restart in the middle of a hold still sends it, at the time it was due', async () => {
+    const puts: [string, unknown][] = [];
+    const first = await setup(['m1', 'm2'], { puts });
+    const at = await offline(first.f, 'm1');
+    await first.f.host.flush();
+    const held = puts.filter(([k]) => k === HELD_KEY).at(-1)![1] as {
+      items: { id: string; due: number }[];
+    };
+    expect(held.items).toEqual([{ id: expect.stringMatching(UUID_RE), due: at + 60_000 }]);
+    const stored = first.f.instances['pickup']!.mock.calls.map(
+      (c) => c[0] as { id: string; kind: string; ruleId: string },
+    );
+    const comm = stored.find((p) => p.kind === 'comm_loss')!;
+    await first.f.host.onModuleDestroy();
+
+    const second = await setup(['m1', 'm2'], {
+      held,
+      activeRows: [
+        storedRow({
+          id: comm.id,
+          kind: 'comm_loss',
+          ruleId: comm.ruleId,
+          deviceId: 'm1',
+          level: '',
+          category: 'system_health',
+          priority: 'high',
+          tagKey: null,
+          direction: 'lost',
+          detail: { ruleName: 'Meter communication lost' },
+        }),
+      ],
+    });
+    await tickAt(second.f, at + 59_999);
+    expect(second.notifiedDto).toHaveLength(0);
+    await tickAt(second.f, at + 60_000);
+    expect(second.notifiedDto.map((a) => a.id)).toEqual([comm.id]);
+  });
+
+  it('the data-gap record: linked both ways, each meter listed, never announced', async () => {
+    const { f, notifiedDto } = await setup(['m1', 'm2'], {
+      // even raised to High by an engineer, it only explains the line alarm: no message
+      rules: [
+        {
+          ...ruleRec(),
+          name: 'sys.line_gap',
+          isSystemOverride: true,
+          priority: 'high',
+          enabled: true,
+        },
+      ],
+    });
+    f.now.t = T0 + MIN;
+    await poll(f, [line('aaaaaaaa-0000-4000-8000-0000000000f2', T0 + MIN, ['m1', 'm2'])]);
+    f.now.t = T0 + 13 * MIN;
+    await poll(f, [up('aaaaaaaa-0000-4000-8000-0000000000f3', T0 + 13 * MIN)]);
+    f.device('m1', true);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 14 * MIN);
+    await f.host.flush();
+    const picked = f.instances['pickup']!.mock.calls.map(
+      (c) => c[0] as { id: string; ruleId: string; detail: Record<string, unknown> },
+    );
+    const lineAlarm = picked.find((p) => p.ruleId === systemRuleUuid('sys.line_down'))!;
+    const record = picked.find((p) => p.ruleId === systemRuleUuid('sys.line_gap'))!;
+    expect(record.detail).toMatchObject({
+      linkedAlarmId: lineAlarm.id,
+      notCounted: true,
+      meters: [
+        { deviceId: 'm1', name: 'Meter m1', minutes: 12 },
+        { deviceId: 'm2', name: 'Meter m2', minutes: null },
+      ],
+    });
+    expect(f.instances['setDetail']).toHaveBeenCalledWith(lineAlarm.id, {
+      linkedAlarmId: record.id,
+    });
+    expect(f.instances['ack']).toHaveBeenCalledWith(
+      record.id,
+      expect.objectContaining({ by: 'system' }),
+      null,
+    );
+    expect(notifiedDto.map((a) => a.id)).toEqual([lineAlarm.id]);
+    // a later return updates the stored list
+    f.now.t = T0 + 20 * MIN;
+    f.device('m2', true);
+    await f.host.flush();
+    expect(f.instances['setDetail']).toHaveBeenLastCalledWith(
+      record.id,
+      expect.objectContaining({
+        meters: [
+          expect.objectContaining({ deviceId: 'm1', minutes: 12 }),
+          expect.objectContaining({ deviceId: 'm2', minutes: 19 }),
+        ],
+      }),
+    );
+  });
+
+  it('a restart in the middle of a fold keeps each meter time and releases one offline again', async () => {
+    const ev = (id: string, t: number, kind: string, device: string) => ({
+      id,
+      time: new Date(t).toISOString(),
+      kind,
+      device_id: device,
+      detail: {},
+    });
+    const healthRow = (id: string, dev: string) =>
+      storedRow({
+        id,
+        kind: 'data_health',
+        ruleId: systemRuleUuid('sys.data_health'),
+        deviceId: dev,
+        level: '',
+        category: 'system_health',
+        priority: 'medium',
+        tagKey: null,
+        direction: 'low',
+        suppressed: true,
+        detail: { ruleName: 'Data health below 90 % (1 h)' },
+      });
+    const { f } = await setup(['m1', 'm2'], {
+      activeRows: [
+        healthRow('99999999-9999-4999-8999-999999999981', 'm1'),
+        healthRow('99999999-9999-4999-8999-999999999982', 'm2'),
+      ],
+      lineEvents: [
+        line('aaaaaaaa-0000-4000-8000-0000000000a1', T0 - 30 * MIN, ['m1', 'm2']),
+        ev('aaaaaaaa-0000-4000-8000-0000000000a2', T0 - 18 * MIN, 'comm_restored', 'm1'),
+        up('aaaaaaaa-0000-4000-8000-0000000000a3', T0 - 18 * MIN),
+        ev('aaaaaaaa-0000-4000-8000-0000000000a4', T0 - 15 * MIN, 'comm_restored', 'm2'),
+        ev('aaaaaaaa-0000-4000-8000-0000000000a5', T0 - 10 * MIN, 'comm_fail', 'm2'),
+      ],
+    });
+    await f.host.flush();
+    // m2 went offline again: its data-health alarm is visible; m1 stays folded
+    expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+      '99999999-9999-4999-8999-999999999982',
+      false,
+      expect.any(Date),
+    );
+    expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+      '99999999-9999-4999-8999-999999999981',
+      false,
+      expect.any(Date),
+    );
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
+    await f.host.runHealth(T0 + MIN);
+    const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
+    expect(record?.extra?.['meters']).toEqual([
+      { deviceId: 'm1', minutes: 12 },
+      { deviceId: 'm2', minutes: 15 },
+    ]);
   });
 });

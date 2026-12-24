@@ -98,6 +98,7 @@ type Worker struct {
 	log      *slog.Logger
 
 	states    map[string]*quality.DeviceState
+	partial   map[string]*partialRead
 	sched     *scheduler
 	hb        beat
 	lineDown  bool      // every enabled device on the connection is offline (two or more)
@@ -119,12 +120,14 @@ func NewWorker(conn registry.Connection, reader driver.Reader, cache *live.Cache
 		conn: conn, reader: reader, cache: cache, counters: counters, sink: sink, cfg: cfg,
 		log:       log.With("connection", conn.Config.ID),
 		states:    make(map[string]*quality.DeviceState, len(conn.Devices)),
+		partial:   make(map[string]*partialRead, len(conn.Devices)),
 		lastCfgLg: map[string]time.Time{},
 	}
 	pacer := beatPacer{b: &w.hb, inner: NewPacer(cfg.InterRequestDelay)}
 	w.br = NewBlockReader(reader, cfg.Retries, pacer, conn.Config.ID)
 	for _, d := range conn.Devices {
 		w.states[d.ID] = quality.NewDeviceState(d.ID)
+		w.partial[d.ID] = newPartialRead()
 	}
 	return w
 }
@@ -221,6 +224,12 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 		batch = w.processCommFail(dev, blk, out, probe)
 	default:
 		batch = w.processRead(dev, blk, data, out, interval)
+	}
+	// a lost connection is communication, not a register problem
+	if out.Reason != ReasonConnection {
+		batch.Events = append(batch.Events, w.partialEvents(dev, blk, out.CommFail || out.Err != nil)...)
+	} else {
+		batch.Events = append(batch.Events, w.partialOffline()...)
 	}
 	if ev := w.lineEvent(); ev != nil {
 		batch.Events = append(batch.Events, *ev)
