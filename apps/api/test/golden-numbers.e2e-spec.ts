@@ -400,6 +400,10 @@ describe('golden numbers (E-1)', () => {
     const c = await cost('ret-area', at(10, '00:00'), at(12, '00:00'));
     expect(c).toMatchObject({ offpeakKwh: 180, peakKwh: 0 });
     expect(c.totals.offpeak).toBe(5400);
+    // after the date the retired meter is out of the sum: 60 x 30, and it is not reported as missing
+    const later = await cost('ret-area', at(11, '00:00'), at(12, '00:00'));
+    expect(later.totals.offpeak).toBe(1800);
+    expect(later.warnings.join(' ')).not.toContain('partial');
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
