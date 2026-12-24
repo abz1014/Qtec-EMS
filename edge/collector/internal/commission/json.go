@@ -23,6 +23,7 @@ type jsonDoc struct {
 	Overall       string        `json:"overall"`
 	Reasons       []string      `json:"reasons"`
 	Missing       []string      `json:"missingRegisters"`
+	NoValue       []string      `json:"noValue"`
 	ReadsOK       bool          `json:"readsOk"`
 	StoppedEarly  bool          `json:"stoppedEarly"`
 	StopReason    string        `json:"stopReason"`
@@ -141,6 +142,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		Overall:       string(vd.Overall),
 		Reasons:       append([]string{}, vd.Reasons...),
 		Missing:       append([]string{}, vd.Missing...),
+		NoValue:       append([]string{}, vd.NoValue...),
 		ReadsOK:       r.AllReadsOK(),
 		StoppedEarly:  r.StoppedEarly,
 		StopReason:    r.StopReason,

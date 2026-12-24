@@ -133,7 +133,7 @@ Before you start:
 - `-timeout 0` means the driver default (2 s), not "no timeout". Without `-timeout`, the timeout of the connection in the config is used (1 s when the config does not set one).
 - Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). With `-force` the new file is written to a temporary file in the same folder and then replaces the old one; if the write fails, the old file is kept and the temporary file is removed (owner F5). Their folder is checked before the meter is read, so a wrong path fails at once.
 - A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
-- Exit codes: **0** = PASS (for `dump`: every read worked). **1** = FAIL: a meter read failed or a value failed. **2** = the check was not completed: a report could not be saved after the read, or the run could not start: config or template error, unknown flag or wrong value, no or unknown device, output file exists or cannot be written, an output that is the site config or template in use, collector service running or its state unreadable, a sign-off name without a role or a sign-off text over 200 characters. **3** = INCOMPLETE (`commission` only).
+- Exit codes: **0** = PASS (for `dump`: every read worked). **1** = FAIL: a meter read failed or a value failed. **2** = the check was not completed: a report could not be saved after the read, or the run could not start: config or template error, unknown flag or wrong value, no or unknown device, output file exists or cannot be written, an output that is the site config (also the one in the default place) or a template in use, collector service running or its state unreadable, a sign-off name without a role or a sign-off text over 200 characters. **3** = INCOMPLETE (`commission` only).
 
 ### Raw register dump: `collector.exe dump`
 
@@ -220,7 +220,11 @@ If the meter stops answering, the command stops after `-max-comm-failures` commu
 
 The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
 
-Not decided by this report (the same section name is in the report): whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
+A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
+
+**A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
+
+Not decided by this report (the same section name is in the report): whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
 
 ---
 

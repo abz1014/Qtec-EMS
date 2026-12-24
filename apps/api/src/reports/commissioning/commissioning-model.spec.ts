@@ -91,6 +91,7 @@ describe('commissioning report', () => {
     const m = commissioningModel(
       report({
         overall: 'pass',
+        reasons: [],
         points: [report().points[0]!],
         checks: [
           {
@@ -203,6 +204,80 @@ describe('a file that says PASS is checked before PASS is printed', () => {
     expect(result(passed({ stoppedEarly: true }))).toBe('FAIL');
     const block = { ...passed().blocks[0]!, read: 'timeout' };
     expect(result(passed({ blocks: [block] }))).toBe('FAIL');
+  });
+});
+
+describe('only a full pass is printed as PASS', () => {
+  const result = (over: Partial<ReturnType<typeof report>>): unknown =>
+    commissioningModel(passed(over)).kpis[0]?.value;
+  const freq = (over: object) =>
+    passedChecks().map((c) => (c.name === 'Frequency' ? { ...c, ...over } : c));
+  const id = passed().identity[0]!;
+
+  it('needs every required check to be exactly pass', () => {
+    for (const r of ['warn', 'info', 'not_applicable'] as const)
+      expect(result({ checks: freq({ result: r }) })).toBe('INCOMPLETE');
+    expect(
+      result({
+        checks: [
+          ...passedChecks(),
+          { name: 'Communication', limit: '', result: 'info', detail: '', optional: false },
+        ],
+      }),
+    ).toBe('INCOMPLETE');
+  });
+
+  it('does not let the file mark a required check optional', () => {
+    expect(result({ checks: freq({ optional: true, result: 'fail' }) })).toBe('FAIL');
+    expect(result({ checks: freq({ optional: true, result: 'not_verified' }) })).toBe('INCOMPLETE');
+  });
+
+  it('needs points, blocks and identity values, all read', () => {
+    expect(result({ points: [] })).toBe('INCOMPLETE');
+    expect(result({ blocks: [] })).toBe('INCOMPLETE');
+    expect(result({ identity: [] })).toBe('INCOMPLETE');
+    const p = passed().points[0]!;
+    expect(result({ points: [{ ...p, okSamples: 0, samples: 0 }] })).toBe('INCOMPLETE');
+    expect(result({ points: [{ ...p, read: 'timeout' }] })).toBe('FAIL');
+    expect(result({ identity: [{ ...id, read: 'timeout' }] })).toBe('FAIL');
+    expect(result({ identity: [{ ...id, result: 'fail' }] })).toBe('FAIL');
+    expect(result({ identity: [{ ...id, quality: 'bad_value' }] })).toBe('INCOMPLETE');
+    expect(result({ identity: [{ ...id, value: null, valueText: '' }] })).toBe('INCOMPLETE');
+    expect(result({ reasons: ['Frequency: 60 Hz'] })).toBe('FAIL');
+    expect(result({ stoppedEarly: true, stopReason: 'no answer' })).toBe('FAIL');
+  });
+
+  it('counts a not-verified required check among the checks not run', () => {
+    const m = commissioningModel(
+      report({
+        overall: 'incomplete',
+        reasons: [],
+        checks: freq({ result: 'not_verified', detail: 'no load' }),
+      }),
+    );
+    expect(m.kpis[2]).toMatchObject({ value: '1', unit: 'of 10' });
+    expect(m.notes).toContain('Not verified: Frequency. no load');
+  });
+
+  it('says first which points gave no value', () => {
+    const p = passed().points[0]!;
+    const none = { ...p, key: 'e_act_del', value: null, valueText: '' };
+    expect(commissioningModel(passed({ noValue: ['e_act_del', 'p_total'] })).notes[0]).toBe(
+      '2 points gave no value: e_act_del, p_total',
+    );
+    // A file from an older collector has no list.
+    expect(commissioningModel(passed({ points: [p, none] })).notes[0]).toBe(
+      '1 point gave no value: e_act_del',
+    );
+    expect(commissioningModel(passed()).notes.join(' ')).not.toContain('gave no value');
+    const many = Array.from({ length: 60 }, (_, i) => `point_number_${i}`);
+    expect(commissioningModel(passed({ noValue: many })).notes[0]!.length).toBeLessThanOrEqual(500);
+  });
+
+  it('lists the faults that can pass every check', () => {
+    expect(commissioningModel(passed()).notes.join(' ')).toContain(
+      'all three CTs moved by one phase',
+    );
   });
 });
 

@@ -75,7 +75,8 @@ phase below 5 % of the CT primary so CT polarity cannot be proven).
 Power quality checks (THD) are optional and never change the result. THD of current above 100 % is only a
 warning, and is not applicable below 10 % of the CT primary.
 Output files are checked before the meter is read.
-An output file may not be the site config (or the -template-file) in use, not even with -force.
+An output file may not be the site config (also the one in the default place) or a template in use,
+not even with -force.
 Sign-off names and roles are at most 200 characters each.
 Every reading is judged (-samples N): one bad reading fails that check. A phase with exactly 0 kW shows
 "not verified", whatever its current.
@@ -322,6 +323,9 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 		}
 		cc = *c
 		t.inUse = []string{abs}
+		for _, d := range cfg.Devices {
+			t.inUse = append(t.inUse, filepath.Join(cfg.TemplatesDir, d.Template+".yaml"))
+		}
 		t.unit = uint8(dev.UnitID)
 		t.tpl = cfg.Template(dev.Template)
 		t.facts.DeviceID, t.facts.DeviceName = dev.ID, dev.Name
@@ -341,7 +345,9 @@ func resolveTarget(f probeFlags, set map[string]bool) (target, error) {
 			}
 			t.tpl = tpl
 		}
-		for _, p := range []string{f.templateFile, f.cfgPath} {
+		// The site config in the default place belongs to the installed
+		// service, also when this run does not read it.
+		for _, p := range []string{f.templateFile, f.cfgPath, defaultConfigPath(exeDir())} {
 			if p != "" {
 				t.inUse = append(t.inUse, p)
 			}

@@ -850,3 +850,73 @@ func newBenchRun(t *testing.T, cmd string) (int, string, string) {
 	b := newBench(t)
 	return b.run(cmd, "-config", b.cfg, "-device", "mtr-tcp")
 }
+
+// The serial number the client gets comes from the collector's JSON: it must be
+// the digits of the meter's label, also from 1,000,000 up.
+func TestLargeSerialNumberIsWrittenInFull(t *testing.T) {
+	b := newBench(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	tpl := filepath.Join(b.dir, "serial.yaml")
+	require.NoError(t, os.WriteFile(tpl, append(src, []byte("\nidentity:\n  - {key: serial_number, label: Serial number, addr: 3090, type: uint32}\n")...), 0o600))
+	b.sim.SetRaw(10, 3090, 0x0012, 0xD687) // 1234567
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	js := filepath.Join(b.dir, "r.json")
+	code, _, errs := b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl, "-json", js)
+	require.Equal(t, 3, code, errs)
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"valueText": "1234567"`)
+	assert.NotContains(t, string(raw), "1.234567e+06")
+}
+
+// -force may not replace a template the site uses, nor the site config in the
+// default place when the run gives the meter by flags.
+func TestOutputMayNotBeATemplateOrTheDefaultConfig(t *testing.T) {
+	b := newBench(t)
+	src, err := os.ReadFile(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	dir := filepath.Join(b.dir, "templates")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	used := filepath.Join(dir, "schneider_pm5500.yaml")
+	require.NoError(t, os.WriteFile(used, src, 0o600))
+	cfg, err := os.ReadFile(b.cfg)
+	require.NoError(t, err)
+	abs, err := filepath.Abs(filepath.Join("..", "..", "templates"))
+	require.NoError(t, err)
+	changed := strings.Replace(string(cfg), fmt.Sprintf("%q", filepath.ToSlash(abs)), fmt.Sprintf("%q", filepath.ToSlash(dir)), 1)
+	require.NotEqual(t, string(cfg), changed)
+	require.NoError(t, os.WriteFile(b.cfg, []byte(changed), 0o600))
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-out", used, "-force")
+	assert.Equal(t, 2, code, errs)
+	assert.Contains(t, errs, "template in use")
+
+	def := defaultConfigPath(exeDir())
+	_, err = os.Stat(def)
+	require.True(t, os.IsNotExist(err), "the test binary has no config of its own")
+	require.NoError(t, os.MkdirAll(filepath.Dir(def), 0o700))
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(def)) })
+	require.NoError(t, os.WriteFile(def, cfg, 0o600))
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	code, _, errs = b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10",
+		"-template-file", used, "-out", def, "-force")
+	assert.Equal(t, 2, code, errs)
+	for path, want := range map[string][]byte{used: src, def: cfg} {
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, string(want), string(got), path)
+	}
+	assert.Empty(t, b.sim.Requests())
+}
+
+// A run that stopped early says so, and why, in the JSON.
+func TestStoppedEarlyIsInTheJSON(t *testing.T) {
+	b := newBench(t)
+	js := filepath.Join(b.dir, "r.json")
+	code, _, errs := b.run("commission", "-config", b.cfg, "-device", "mtr-tcp", "-unit", "99", "-json", js)
+	require.Equal(t, 1, code, errs)
+	raw, err := os.ReadFile(js)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"stoppedEarly": true`)
+	assert.NotContains(t, string(raw), `"stopReason": ""`)
+}

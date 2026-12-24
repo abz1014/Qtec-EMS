@@ -98,6 +98,35 @@ type Verdict struct {
 	// Missing names the required items whose register numbers the template does
 	// not configure; empty when nothing is missing (owner answer 10).
 	Missing []string
+	// NoValue names the points for which the meter answered a read with no
+	// usable value (a "not available" sentinel, NaN or Inf).
+	NoValue []string
+}
+
+// NoValueLine says which points gave no value, or "".
+func (v *Verdict) NoValueLine() string {
+	switch n := len(v.NoValue); n {
+	case 0:
+		return ""
+	case 1:
+		return "1 point gave no value: " + v.NoValue[0]
+	default:
+		return fmt.Sprintf("%d points gave no value: %s", n, strings.Join(v.NoValue, ", "))
+	}
+}
+
+// pointsWithNoValue lists the points with a read that worked but carried no value.
+func pointsWithNoValue(r *Report) []string {
+	var out []string
+	for _, p := range r.Points {
+		for _, sm := range p.Samples {
+			if _, ok := valueOf(PointResult{Samples: []Sample{sm}}); sm.Outcome.OK() && !ok {
+				out = append(out, p.Tag.Key)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // MissingLine is the line printed at the top of a report, or "" when no
@@ -403,7 +432,22 @@ func judgeReading(r *Report) *Verdict {
 		limit := "each phase within 2% of the phase average"
 		vals, missing := readings(keys...)
 		if len(vals) < len(keys) {
-			add(Check{Name: name, Limit: limit, Result: StatusNotChecked, Detail: "needs all three phases: " + strings.Join(missing, ", ")})
+			c := Check{Name: name, Limit: limit, Result: StatusNotChecked, Detail: "needs all three phases: " + strings.Join(missing, ", ")}
+			// All three within 2% of their average means no two differ by more
+			// than 1.02/0.98, so two readings further apart than that fail
+			// whatever the unread phase shows.
+			lo, hi := math.Inf(1), math.Inf(-1)
+			for _, val := range vals {
+				lo, hi = math.Min(lo, val), math.Max(hi, val)
+			}
+			if len(vals) > 1 && hi*(100-PhaseBalancePct) > lo*(100+PhaseBalancePct) {
+				c.Result = StatusFail
+				c.Detail = fmt.Sprintf("%s V and %s V are too far apart for any third value; %s", fnum(hi), fnum(lo), c.Detail)
+				for k := range vals {
+					set(k, StatusFail, limit, c.Detail)
+				}
+			}
+			add(c)
 			return
 		}
 		avg := 0.0
@@ -505,13 +549,16 @@ func judgeReading(r *Report) *Verdict {
 		keys := []string{"pf_a", "pf_b", "pf_c"}
 		limit := fmt.Sprintf("per-phase PF within %s of each other", fnum(PFSpread))
 		vals, missing := readings(keys...)
-		if len(vals) < len(keys) {
-			add(Check{Name: "Per-phase power factor", Limit: limit, Result: StatusNotChecked, Detail: "needs all three phases: " + strings.Join(missing, ", ")})
-		} else {
+		{
 			why := ""
 			var loaded, low []string
 			lo, hi := math.Inf(1), math.Inf(-1)
 			for _, k := range keys {
+				// The spread is judged between the phases that were read, so a
+				// wrong phase is found also when another one gave no value.
+				if _, ok := vals[k]; !ok {
+					continue
+				}
 				if w, unknown := unproven(strings.TrimPrefix(k, "pf_")); w != "" {
 					set(k, StatusNotVerified, limit, w)
 					low, why = append(low, k), addWhy(why, w)
@@ -529,6 +576,8 @@ func judgeReading(r *Report) *Verdict {
 				for _, k := range loaded {
 					set(k, StatusFail, limit, c.Detail)
 				}
+			case len(missing) > 0:
+				c.Result, c.Detail = StatusNotChecked, "needs all three phases: "+strings.Join(missing, ", ")
 			case len(low) > 0:
 				c.Result, c.Detail = StatusNotVerified, why+" ("+strings.Join(low, ", ")+")"
 			default:
@@ -551,6 +600,7 @@ func judgeReading(r *Report) *Verdict {
 
 // conclude counts the failed points and sets the overall result.
 func conclude(r *Report, v *Verdict) {
+	v.NoValue = pointsWithNoValue(r)
 	// Totals.
 	for _, p := range r.Points {
 		if s := v.Points[p.Tag.Key].Status; s == StatusFail || s == StatusImpossible {

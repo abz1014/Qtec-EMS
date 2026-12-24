@@ -377,6 +377,9 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		p(" (%s)", cell(strings.Join(failedBlocks, "; ")))
 	}
 	p("\n")
+	if line := vd.NoValueLine(); line != "" {
+		p("- %s\n", cell(line))
+	}
 	if r.StoppedEarly {
 		p("- Stopped early after %d communication failures in a row (the meter is not answering). Last failure: %s\n", f.MaxCommFailures, cell(r.StopReason))
 	}
@@ -452,6 +455,14 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	p("\nA block that gets exception 02 is split by the collector while polling; the table shows the single request.\n")
 	p("\n## Not decided by this report\n\n")
 	p("- Whether CT/PT ratios and wiring mode in the meter are correct: compare them with the meter screen and the site drawing.\n")
+	p("- Faults that can pass every check above, so look for them by hand:\n")
+	p("  - all three CTs moved by one phase (the L1 CT on L2, and so on);\n")
+	p("  - a kW scale 1000 times too high;\n")
+	p("  - a total kW that does not fit the three phases;\n")
+	p("  - a current far above the CT primary;\n")
+	p("  - a very small kW, close to but not exactly zero;\n")
+	p("  - a wiring mode code that is not in the maker's list.\n")
+	p("- A 3-wire meter that gives no phase-to-neutral values can never reach PASS.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
 	p("\n## Sign-off\n\n| Role | Name | Signature | Date |\n|---|---|---|---|\n")
 	p("| %s | %s |  |  |\n| %s | %s |  |  |\n", cell(signoffRole(f.EngineerRole, "Engineer")), cell(f.Engineer),

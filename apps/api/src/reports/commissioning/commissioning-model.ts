@@ -37,12 +37,17 @@ const REQUIRED_CHECKS = [
 
 /**
  * A file that says PASS while its own content says otherwise (an older collector, or an edited file) is
- * never printed as PASS: the F2 rule is applied to what the file holds. The result is only ever lowered.
+ * never printed as PASS: every required check must be exactly `pass`, with points, identity values and
+ * blocks that were all read. The result is only ever lowered.
  */
 function checkedResult(r: CommissioningReport): { overall: Overall; checks: ReportCheck[] } {
   if (r.overall !== 'pass') return { overall: r.overall, checks: r.checks };
+  // The list above decides what is required, not a flag in the file.
+  const own = r.checks.map((c) =>
+    REQUIRED_CHECKS.includes(c.name) ? { ...c, optional: false } : c,
+  );
   const absent: ReportCheck[] = REQUIRED_CHECKS.filter(
-    (name) => !r.checks.some((c) => c.name === name && !c.optional),
+    (name) => !own.some((c) => c.name === name),
   ).map((name) => ({
     name,
     limit: '',
@@ -50,20 +55,42 @@ function checkedResult(r: CommissioningReport): { overall: Overall; checks: Repo
     detail: 'this report file does not hold the check',
     optional: false,
   }));
-  const checks = [...r.checks, ...absent];
+  const checks = [...own, ...absent];
+  const required = checks.filter((c) => !c.optional);
+  const rows = [...r.points, ...r.identity];
   const failed =
     !r.readsOk ||
     r.stoppedEarly ||
+    r.reasons.length > 0 ||
     r.blocks.some((b) => b.read !== 'ok') ||
-    [...r.points, ...r.identity].some(
-      (p) => p.result === 'fail' || p.result === 'impossible' || p.okSamples < p.samples,
+    rows.some(
+      (p) =>
+        p.read !== 'ok' ||
+        p.result === 'fail' ||
+        p.result === 'impossible' ||
+        p.okSamples < p.samples,
     ) ||
-    checks.some((c) => !c.optional && (c.result === 'fail' || c.result === 'impossible'));
+    required.some((c) => c.result === 'fail' || c.result === 'impossible');
   if (failed) return { overall: 'fail', checks };
   const open =
     r.missingRegisters.length > 0 ||
-    checks.some((c) => !c.optional && (c.result === 'not_checked' || c.result === 'not_verified'));
+    required.some((c) => c.result !== 'pass') ||
+    [r.points, r.identity, r.blocks].some((list) => list.length === 0) ||
+    rows.some((p) => p.samples < 1) ||
+    r.identity.some((p) => p.quality !== 'good' || (p.value === null && !p.valueText));
   return { overall: open ? 'incomplete' : 'pass', checks };
+}
+
+/** "N points gave no value: ..." cut to the length a note may have, or nothing. */
+function noValueNote(r: CommissioningReport): string[] {
+  // A file from an older collector has no list: a read that worked and holds no value is one.
+  const keys =
+    r.noValue ?? r.points.filter((p) => p.read === 'ok' && p.value === null).map((p) => p.key);
+  if (keys.length === 0) return [];
+  const head =
+    keys.length === 1 ? '1 point gave no value: ' : `${keys.length} points gave no value: `;
+  const all = head + keys.join(', ');
+  return [all.length <= 500 ? all : `${all.slice(0, 480)}... (see the table)`];
 }
 
 /** Reads the collector's commissioning JSON; throws a message the engineer can act on. */
@@ -105,10 +132,10 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
   const notRun = required.filter(
     (c) => c.result === 'not_checked' || c.result === 'not_verified',
   ).length;
-  const notes: string[] = [];
+  const notes: string[] = noValueNote(r);
   if (overall !== r.overall)
     notes.push(
-      `The file says PASS, but it holds a required check that was not checked, a failed point or a failed read, so the result here is ${overall.toUpperCase()}.`,
+      `The file says PASS, but what it holds is not a full pass (a required check, a point, an identity value or a read), so the result here is ${overall.toUpperCase()}.`,
     );
   for (const why of r.reasons) notes.push(`Failed: ${why}`);
   if (r.stoppedEarly)
@@ -126,6 +153,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
   notes.push(
     'Limits applied: voltage within +/-10% of nominal, phases within 2%, frequency 49.5 to 50.5 Hz, per-phase kW not negative on an importing feeder, per-phase PF within about 0.1.',
     'Whether CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
+    "These can pass every check, so look for them by hand: all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the phases; a current far above the CT primary; a very small kW; a wiring mode code that is not in the maker's list.",
     'Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.',
   );
 

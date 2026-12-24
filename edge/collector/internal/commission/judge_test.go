@@ -757,3 +757,39 @@ func TestFailedTHDReadFailsAndKeepsTheTopLine(t *testing.T) {
 	assert.Contains(t, md.String(), "**INCOMPLETE: register numbers not configured for: wiring mode**")
 	assert.Contains(t, md.String(), "- Result: **FAIL**")
 }
+
+// A wrong phase is a FAIL also when another phase gave no value.
+func TestWrongPhaseWithAnUnreadPhaseFails(t *testing.T) {
+	v := Judge(full(fullFacts, all(set(10, "pf_a", "", 0.5), noValue(12))))
+	assert.Equal(t, StatusFail, check(v, "Per-phase power factor").Result)
+	assert.Equal(t, StatusFail, v.Points["pf_a"].Status)
+	v = Judge(full(fullFacts, all(noValue(12))))
+	assert.Equal(t, StatusNotChecked, check(v, "Per-phase power factor").Result)
+
+	for hi, want := range map[float64]Status{230: StatusFail, 220.7: StatusFail, 220.6: StatusNotChecked} {
+		v = Judge(full(fullFacts, all(set(0, "v_an", "V", hi), set(1, "v_bn", "V", 212), noValue(2))))
+		assert.Equal(t, want, check(v, "Voltage balance L-N").Result, "%v and 212 V", hi)
+	}
+	v = Judge(full(fullFacts, all(set(3, "v_ab", "V", 400), set(4, "v_bc", "V", 370), without(5))))
+	assert.Equal(t, StatusFail, check(v, "Voltage balance L-L").Result)
+	assert.Equal(t, StatusFail, v.Overall)
+}
+
+// A read that works but carries no value is named in the report.
+func TestPointsWithNoValueAreNamed(t *testing.T) {
+	r := full(fullFacts, all(noValue(6), func(p *[]PointResult) {
+		*p = append(*p, PointResult{Tag: config.Tag{Key: "e_act_del"}, Samples: []Sample{
+			{Outcome: Outcome{Class: ClassOK}, Decoded: &Decoded{Quality: "bad_value"}}}},
+			PointResult{Tag: config.Tag{Key: "not_read"}, Samples: []Sample{{Outcome: Outcome{Class: ClassTimeout}}}})
+	}))
+	v := Judge(r)
+	assert.Equal(t, "2 points gave no value: freq, e_act_del", v.NoValueLine())
+	r.Template = loadTemplate(t)
+	var md, js bytes.Buffer
+	require.NoError(t, r.WriteMarkdown(&md))
+	assert.Contains(t, md.String(), "- 2 points gave no value: freq, e_act_del\n")
+	require.NoError(t, r.WriteJSON(&js))
+	assert.Regexp(t, `"noValue": \[\s+"freq",\s+"e_act_del"\s+\]`, js.String())
+	assert.Empty(t, Judge(full(fullFacts, all())).NoValueLine())
+	assert.Contains(t, md.String(), "all three CTs moved by one phase")
+}

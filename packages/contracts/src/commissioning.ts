@@ -62,6 +62,8 @@ export const CommissioningReportSchema = z.object({
   overall: z.enum(["pass", "fail", "incomplete"]),
   reasons: z.array(Text(500)).max(100),
   missingRegisters: z.array(Text(200)).max(50).default([]),
+  /** Points the meter answered with no usable value; absent in files from an older collector. */
+  noValue: z.array(Text(100)).max(2000).optional(),
   readsOk: z.boolean(),
   stoppedEarly: z.boolean(),
   stopReason: Text(500),

@@ -224,6 +224,26 @@ describe('commissioning render', () => {
       expect(readdirSync(dir).sort()).toEqual(['old.pdf', 'old.xlsx', 'r.json']);
     });
 
+    it('keeps the old copy when putting it back fails: it is the only one', async () => {
+      const a = setUp();
+      writeFileSync(a.xlsx, 'old xlsx');
+      const rename = fs.renameSync;
+      const spy = jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === a.xlsx || String(from).startsWith(`${a.pdf}.old-`)) throw new Error('EBUSY');
+        rename(from, to);
+      });
+      try {
+        expect(await render(a)).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+      const kept = readdirSync(dir).filter((f) => f.startsWith('old.pdf.old-'));
+      expect(kept).toHaveLength(1);
+      expect(readFileSync(join(dir, kept[0]!), 'utf8')).toBe('old pdf');
+      expect(err.join('\n')).toContain(`the old file is kept as ${join(dir, kept[0]!)}`);
+      expect(readFileSync(a.xlsx, 'utf8')).toBe('old xlsx');
+    });
+
     it('removes a first file that was not there before', async () => {
       const a = setUp();
       rmSync(a.pdf);
