@@ -4,6 +4,7 @@ package energy_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -130,20 +131,58 @@ func TestGuardExactLimitRealTimeAndOneMinuteFloor(t *testing.T) {
 	}
 }
 
+// The same limit number for kWh, kvarh and kVAh counters, in every prefix (13.85 in one minute at 554 kW). A unit
+// that is not energy is not judged.
 func TestGuardUnitsAndOtherCounters(t *testing.T) {
-	e := guardEnv(t, 554) // 13.85 kWh in one minute
-	wh, kwh, mwh := e.unitTag("wh", "Wh"), e.unitTag("kwh", "kWh"), e.unitTag("mwh", "MWh")
-	kvarh, none := e.unitTag("kvarh", "kVArh"), e.tag("none", `{}`)
-	for tg, d := range map[int]int64{wh: 14000, kwh: 14, mwh: 1, kvarh: 1000000, none: 1000000} {
-		e.seq(tg, guardDay, []int{0, 1}, []int64{100, 100 + d})
+	e := guardEnv(t, 554)
+	cases := []struct {
+		unit string
+		jump int64
+		held int
+	}{
+		{"Wh", 13850, 0}, {"Wh", 13851, 1}, {"kWh", 13, 0}, {"kWh", 14, 1}, {"MWh", 1, 1},
+		{"VARh", 13850, 0}, {"VARh", 13851, 1}, {"kVARh", 14, 1}, {"MVArh", 1, 1}, {"varh", 13851, 1},
+		{"VAh", 13850, 0}, {"VAh", 13851, 1}, {"kVAh", 14, 1}, {"MVAh", 1, 1},
+		{"m3", 1000000, 0}, {"", 1000000, 0},
 	}
-	ok := e.unitTag("ok", "kWh")
-	e.seq(ok, guardDay, []int{0, 1}, []int64{100, 113})
+	tags := make([]int, len(cases))
+	for i, c := range cases {
+		tags[i] = e.unitTag(fmt.Sprintf("c%d", i), c.unit)
+		e.seq(tags[i], guardDay, []int{0, 1}, []int64{100, 100 + c.jump})
+	}
 	e.compute(guardDay, guardDay.Add(time.Hour))
-	for name, c := range map[string][2]int{"Wh": {wh, 1}, "kWh": {kwh, 1}, "MWh": {mwh, 1}, "kVArh": {kvarh, 0}, "no unit": {none, 0}, "13 kWh": {ok, 0}} {
-		if e.held(c[0]) != c[1] {
-			t.Errorf("%s: held %d, want %d", name, e.held(c[0]), c[1])
+	for i, c := range cases {
+		if e.held(tags[i]) != c.held {
+			t.Errorf("%d %s: held %d, want %d", c.jump, c.unit, e.held(tags[i]), c.held)
 		}
+	}
+}
+
+// A reactive counter is held, reviewed and recounted like an active one.
+func TestGuardReactiveCounterReview(t *testing.T) {
+	e := guardEnv(t, 0)
+	tag := e.unitTag("kvarh", "VARh")
+	e.seq(tag, guardDay, []int{0, 1, 2}, []int64{1000000000, 0, 1000010000})
+	e.compute(guardDay, guardDay.Add(time.Hour))
+	if e.held(tag) != 1 || e.total(tag) != 0 {
+		t.Fatalf("held %d total %d", e.held(tag), e.total(tag))
+	}
+	// the API's role sees the unit, and whether the recount is still waiting, but cannot change the queue
+	e.exec(`SET ROLE ems_app_rw`)
+	var unit string
+	e.one(&unit, `SELECT jump_unit FROM energy_held_open WHERE tag_id = $1`, tag)
+	e.count(`SELECT count(*)::int FROM ems_late_range`)
+	e.count(`SELECT count(*)::int FROM ems_recount_log`)
+	if _, err := e.conn.Exec(e.ctx, `DELETE FROM ems_late_range`); sqlState(err) != "42501" {
+		t.Errorf("the app role may delete from the queue: %v", err)
+	}
+	e.exec(`RESET ROLE`)
+	if unit != "kvarh" {
+		t.Errorf("unit %q", unit)
+	}
+	e.review(tag, guardDay.Add(time.Minute), "reject", guardDay.Add(time.Minute))
+	if e.held(tag) != 0 || e.total(tag) != 10000 {
+		t.Fatalf("after reject: held %d total %d rows %s", e.held(tag), e.total(tag), show(e.rows(tag)))
 	}
 }
 
@@ -547,4 +586,32 @@ func diff(got, want string) (out string) {
 		}
 	}
 	return out
+}
+
+// The read-only check run before the upgrade lists every stored jump above the limit, not one line per meter.
+func TestGuardPrecheckListsEveryJumpAndChangesNothing(t *testing.T) {
+	e := newEnv(t) // readings before the guard started: booked as before
+	kwh, kvarh := e.unitTag("kwh", "kWh"), e.unitTag("kvarh", "VARh")
+	e.seq(kwh, guardDay, []int{0, 1, 2, 3}, []int64{100, 1000100, 1000101, 3000101})
+	e.seq(kvarh, guardDay, []int{0, 1}, []int64{0, 900000000})
+	e.compute(guardDay, guardDay.Add(time.Hour))
+	before := e.state()
+	dir, err := pgtest.FindMigrationsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql, err := os.ReadFile(filepath.Join(dir, "..", "scripts", "energy_guard_precheck.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	q := strings.TrimSuffix(strings.TrimSpace(string(sql)), ";")
+	q = q[strings.Index(q, "WITH meter"):]
+	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ') FROM (`+q+`) x`)
+	if got != "kvarh 900000.0 kvarh, kwh 1000000.0 kWh, kwh 2000000.0 kWh" {
+		t.Fatalf("listed %q", got)
+	}
+	if e.state() != before {
+		t.Fatal("the check changed data")
+	}
 }

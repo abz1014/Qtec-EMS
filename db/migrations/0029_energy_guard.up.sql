@@ -29,6 +29,16 @@ END $$;
 
 SELECT pg_advisory_xact_lock(297650028545);   -- the lock of ems_compute_energy_tag: no run sees half of this change
 
+-- an energy amount of a counter in kWh, kvarh or kVAh, whatever the unit's prefix; NULL for any other unit
+CREATE FUNCTION ems_counter_to_kilo(p_unit text, p_value numeric) RETURNS numeric
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+           WHEN p_unit ~ '^(Wh|VAh|[Vv][Aa][Rr]h)$'   THEN p_value / 1000
+           WHEN p_unit ~ '^k(Wh|VAh|[Vv][Aa][Rr]h)$'  THEN p_value
+           WHEN p_unit ~ '^M(Wh|VAh|[Vv][Aa][Rr]h)$'  THEN p_value * 1000
+         END
+$$;
+
 -- per meter: max_kw (entered), ct_primary_a and line_voltage_v (line to line; used to derive Max kW)
 ALTER TABLE app.device_setting DROP CONSTRAINT device_setting_key_check;
 ALTER TABLE app.device_setting ADD CONSTRAINT device_setting_key_check
@@ -152,7 +162,7 @@ CREATE TABLE energy_held (
   delta        numeric(20,0) NOT NULL CHECK (delta > 0),   -- in the unit of the tag
   span_minutes integer NOT NULL,
   status       smallint NOT NULL,                          -- what the interval would have been: 0, 1 or 3
-  jump_kwh     numeric NOT NULL,
+  jump_kwh     numeric NOT NULL,                           -- in kWh; kvarh or kVAh for reactive and apparent counters
   limit_kw     numeric NOT NULL,
   tolerance    numeric NOT NULL,
   limit_source text NOT NULL,
@@ -202,7 +212,9 @@ CREATE TRIGGER ems_energy_guard_review_keep BEFORE UPDATE OR DELETE OR TRUNCATE 
 -- the review list: held jumps with no review and no rejected reading (a review is applied by the next recount)
 CREATE VIEW energy_held_open AS
 SELECT h.tag_id, t.device_id, t.key AS tag_key, t.unit, h.prev_time, h.cur_time, h.prev_value, h.cur_value,
-       h.delta, h.span_minutes, h.status, h.jump_kwh, h.limit_kw, h.tolerance, h.limit_source, h.held_at
+       h.delta, h.span_minutes, h.status, h.jump_kwh, h.limit_kw, h.tolerance, h.limit_source, h.held_at,
+       -- the unit jump_kwh is in; limit_kw is in kW, kvar or kVA to match
+       CASE WHEN t.unit ~* 'varh$' THEN 'kvarh' WHEN t.unit ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END AS jump_unit
   FROM energy_held h
   JOIN tag t ON t.id = h.tag_id
  WHERE NOT EXISTS (SELECT 1 FROM energy_guard_review v
@@ -297,6 +309,8 @@ BEGIN
     WINDOW w AS (PARTITION BY tag_id ORDER BY slot)
   ), classified AS (
     SELECT p.*, m.modulus, t.device_id, t.unit,
+           -- the most a jump of one minute may be at the lowest limit the meter ever had, in counter units
+           coalesce(f.low, 7500) / 60 / ems_counter_to_kilo(t.unit, 1) AS low_units,
            (p.c_val < p.p_val
             AND m.modulus IS NOT NULL AND m.modulus > 0
             AND p.p_val < m.modulus AND p.c_val < m.modulus
@@ -306,6 +320,8 @@ BEGIN
       CROSS JOIN LATERAL (
         SELECT CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
                     THEN (t.meta->>'rollover_modulus')::numeric END AS modulus) m
+      LEFT JOIN (SELECT g.device_id, min(g.max_kw * g.tolerance) AS low FROM energy_guard_limit g GROUP BY g.device_id) f
+        ON f.device_id = t.device_id
      WHERE p.p_slot IS NOT NULL
   )
   , base AS (
@@ -318,27 +334,30 @@ BEGIN
               WHEN c.is_rollover THEN 3
               ELSE 2 END::smallint AS status,
          c.p_val AS prev_value, c.c_val AS cur_value, c.p_time AS prev_time, c.c_time AS cur_time,
-         c.device_id, c.unit
+         c.device_id, c.unit, c.low_units
     FROM classified c
   ), judged AS (
-  -- The guard (C-1, OD-01), before any spreading: a jump is held when it is more than Max kW x hours x tolerance,
-  -- with the real time between the two readings and at least 1 minute. Both sides are multiplied by 3600 so that the
-  -- comparison is exact. The limit is the one in force at the time of the end reading. Not judged: a jump of zero, a
-  -- reset (no energy), a unit that is not Wh, kWh or MWh, an end reading before the guard started, and a jump that a
-  -- reviewer accepted (same two readings, same values).
-  SELECT b.*, k.kwh AS jump_kwh, l.max_kw AS limit_kw, l.tolerance, l.source AS limit_source,
-         coalesce(b.cur_time >= v_geff AND b.delta > 0
-           AND k.kwh * 3600 > l.max_kw * l.tolerance * greatest(extract(epoch FROM (b.cur_time - b.prev_time)), 60)
-           AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
-                            WHERE v.decision = 'accept' AND v.tag_id = b.tag_id
-                              AND v.prev_time = b.prev_time AND v.cur_time = b.cur_time
-                              AND v.prev_value = b.prev_value AND v.cur_value = b.cur_value), false) AS held
+  -- The guard (C-1, OD-01), before any spreading: a jump is held when it is more than Max kW x hours x tolerance, with
+  -- the real time between the two readings and at least 1 minute. Both sides are multiplied by 3600 so that the
+  -- comparison is exact. The limit is the one in force at the time of the end reading. The same number limits kvarh and
+  -- kVAh counters (owner, 2026-12-24). Not judged: a jump of zero, a reset (no energy), a unit that is not an energy
+  -- unit, an end reading before the guard started, and a jump a reviewer accepted (same readings, same values).
+  -- Only the few jumps above low_units are looked at, so that ordinary rows cost one comparison.
+  SELECT b.bucket, b.tag_id, k.kilo AS jump_kwh, coalesce(l.max_kw, 5000) AS limit_kw,
+         coalesce(l.tolerance, 1.5) AS tolerance, coalesce(l.source, 'default') AS limit_source
     FROM base b
-   CROSS JOIN LATERAL (SELECT ems_counter_to_kwh(b.unit, b.delta) AS kwh) k
+   CROSS JOIN LATERAL (SELECT ems_counter_to_kilo(b.unit, b.delta) AS kilo) k
     LEFT JOIN LATERAL (
       SELECT g.max_kw, g.tolerance, g.source FROM energy_guard_limit g
        WHERE g.device_id = b.device_id AND g.effective_from <= b.cur_time
        ORDER BY g.effective_from DESC LIMIT 1) l ON true
+   WHERE b.delta > b.low_units AND b.cur_time >= v_geff
+     AND k.kilo * 3600 > coalesce(l.max_kw, 5000) * coalesce(l.tolerance, 1.5)
+                         * greatest(extract(epoch FROM (b.cur_time - b.prev_time)), 60)
+     AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                      WHERE v.decision = 'accept' AND v.tag_id = b.tag_id
+                        AND v.prev_time = b.prev_time AND v.cur_time = b.cur_time
+                        AND v.prev_value = b.prev_value AND v.cur_value = b.cur_value)
   )
   -- every interval that is not a plain gap (and every gap when spreading is off or the gap ends before effective_from)
   -- A gap in which the counter did not move stays ONE row, now a measured zero (status 0, whatever its length).
@@ -346,9 +365,10 @@ BEGIN
          CASE WHEN v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff AND b.delta = 0
               THEN 0 ELSE b.status END::smallint,
          b.prev_value, b.cur_value, b.prev_time, b.cur_time,
-         b.held, b.jump_kwh, b.limit_kw, b.tolerance, b.limit_source
-    FROM judged b
-   WHERE b.held OR NOT (v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
+         h.tag_id IS NOT NULL, h.jump_kwh, h.limit_kw, h.tolerance, h.limit_source
+    FROM base b
+    LEFT JOIN judged h ON h.tag_id = b.tag_id AND h.bucket = b.bucket
+   WHERE h.tag_id IS NOT NULL OR NOT (v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
               AND b.delta > 0 AND b.cur_time - b.prev_time <= INTERVAL '7 days')
   UNION ALL
   -- a plain gap of up to 7 days with energy: one row per gap minute, whole units that add up to the counter difference
@@ -357,7 +377,7 @@ BEGIN
          1, b.status,
          b.prev_value, b.cur_value, b.prev_time, b.cur_time,
          false, NULL, NULL, NULL, NULL
-    FROM judged b
+    FROM base b
    -- A gap that is already stored (its first and its last minute are there, written from the same two readings, with the same values) is
    -- spread again only from the start of this run's rows on: the minutes before it are not owned by this run and are
    -- already right. Otherwise a run whose window starts inside the gap would write every minute of a gap of days again
@@ -376,7 +396,7 @@ BEGIN
      CASE WHEN st.stored AND b.bucket < v_from
           THEN least(b.span_minutes, (extract(epoch FROM (v_from - b.bucket)) / 60)::integer) ELSE 0 END,
      b.span_minutes - 1) AS g(k)
-   WHERE NOT b.held AND v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
+   WHERE NOT EXISTS (SELECT 1 FROM judged h WHERE h.tag_id = b.tag_id AND h.bucket = b.bucket) AND v_on AND b.status = 1 AND b.span_minutes > 1 AND b.cur_time >= v_eff
      AND b.delta > 0 AND b.cur_time - b.prev_time <= INTERVAL '7 days';
 
   -- drop every interval owned by this run (see header), for all tags or for the one tag
@@ -566,3 +586,5 @@ REVOKE ALL ON FUNCTION ems_energy_review(integer, timestamptz, text, timestamptz
 
 GRANT SELECT ON energy_guard_setting, energy_guard_limit, energy_held, energy_held_open, energy_guard_review TO ems_app_rw;
 GRANT EXECUTE ON FUNCTION ems_energy_review(integer, timestamptz, text, timestamptz, text, text) TO ems_app_rw;
+-- read only: whether the recount queued by a review is done (ems_late_range: still waiting) and what it changed
+GRANT SELECT ON ems_late_range, ems_recount_log TO ems_app_rw;
