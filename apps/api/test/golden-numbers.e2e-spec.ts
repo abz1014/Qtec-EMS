@@ -11,7 +11,8 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
  * value is worked out by hand in docs/ops/golden-numbers.md, under the same example number as the test. Never
  * change an expected value to what the program prints: redo the hand calculation first.
  *
- * All times are Pakistan time (+05:00), November 2026. The clock is pinned, so today's date never matters.
+ * All times are Pakistan time (+05:00), November 2026 unless a date is written out. The program's clock is pinned,
+ * so today's date never matters; example 18 alone uses the database's own clock, and only counts back from it.
  */
 const NOW = new Date('2026-12-15T12:00:00+05:00');
 
@@ -61,6 +62,9 @@ const METERS = [
   'shift',
   'da',
   'db',
+  'months',
+  'two',
+  'job',
 ];
 
 describe('golden numbers (E-1)', () => {
@@ -232,15 +236,23 @@ describe('golden numbers (E-1)', () => {
       await demand('db', at(18, '10:00'), 60_000);
       await demand('db', at(18, '11:00'), 180_000);
 
+      // 19: a steady 1 kWh a minute from 06:00 to 23:00 on 5 January 2027
+      await run('two', '2027-01-05T06:00:00+05:00', 17 * 60, 0, 1000);
+      // 20: 300 kW for an hour on 30 November, 180 kW for an hour on 10 December
+      await run('months', at(30, '10:00'), 60, 0, 5000);
+      await run('months', '2026-12-10T10:00:00+05:00', 60, 300_000, 3000);
+      await demand('months', at(30, '10:00'), 300);
+      await demand('months', '2026-12-10T10:00:00+05:00', 180);
+
       // the gap rule starts at the migration's own time; this data may be older, so move it back
       await c.query(`UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00'`);
       await c.query(`SELECT ems_compute_energy($1, $2)`, [
         '2026-11-01T00:00:00Z',
-        '2026-11-25T00:00:00Z',
+        '2027-01-10T00:00:00Z',
       ]);
       for (const cagg of ['energy_1h', 'energy_1d']) {
         await c.query(
-          `CALL refresh_continuous_aggregate('${cagg}', '2026-10-01T00:00:00Z'::timestamptz, '2026-12-10T00:00:00Z'::timestamptz)`,
+          `CALL refresh_continuous_aggregate('${cagg}', '2026-10-01T00:00:00Z'::timestamptz, '2027-01-15T00:00:00Z'::timestamptz)`,
         );
       }
       // 5: retired at the start of 11 November; 'nodate' is retired with no date
@@ -290,6 +302,8 @@ describe('golden numbers (E-1)', () => {
             'mwh',
             'long',
             'shift',
+            'months',
+            'two',
           ].map((id) => meter(id)),
           node('dmd-area', 'plant', 'area'),
           meter('da', 'dmd-area'),
@@ -308,6 +322,17 @@ describe('golden numbers (E-1)', () => {
     );
     await send('POST', '/cost/tariff/versions', { tariff: RATES_A });
     await send('POST', '/cost/tariff/versions', { tariff: RATES_B, effectiveFrom: '2026-11-21' });
+    // 19: from January 2027 there are two peak windows a day
+    await send('POST', '/cost/tariff/versions', {
+      tariff: {
+        ...RATES_B,
+        peakWindows: [
+          { startHour: 7, endHour: 9 },
+          { startHour: 18, endHour: 22 },
+        ],
+      },
+      effectiveFrom: '2027-01-01',
+    });
     await send('PUT', '/settings/site/s1', {
       emissionFactorKgPerKwh: 0.5,
       contractMdiKw: 600,
@@ -370,7 +395,8 @@ describe('golden numbers (E-1)', () => {
   it('2. peak and off-peak: 240 kWh at 40 and 120 kWh at 30, total 14,200', async () => {
     const r = await cost('n-tou', at(12, '00:00'), at(13, '00:00'));
     expect(r).toMatchObject({ peakKwh: 240, offpeakKwh: 120 });
-    // total = energy 13,200 + one day of the fixed charge 1,000; no demand reading, so no MDI
+    // total = energy 13,200 + one day of the fixed charge 1,000; no demand reading, so no MDI.
+    // Owner answer 168: the fixed charge belongs to the bill, not to a meter; without it 13,200 (changes with F-4)
     expect(r.mdiPeakKw).toBeNull();
     expect(r.totals).toEqual({ peak: 9600, offpeak: 3600, mdi: null, fixed: 1000, total: 14200 });
   });
@@ -378,7 +404,8 @@ describe('golden numbers (E-1)', () => {
   it('3. a gap across the peak start: 120 kWh split 60 off-peak and 60 peak, total 5,200', async () => {
     const r = await cost('n-gap', at(13, '00:00'), at(14, '00:00'));
     expect(r).toMatchObject({ peakKwh: 60, offpeakKwh: 60 });
-    // total = energy 4,200 + one day of the fixed charge 1,000; no demand reading, so no MDI
+    // total = energy 4,200 + one day of the fixed charge 1,000; no demand reading, so no MDI.
+    // Owner answer 168: the fixed charge belongs to the bill, not to a meter; without it 4,200 (changes with F-4)
     expect(r.mdiPeakKw).toBeNull();
     expect(r.totals).toEqual({ peak: 2400, offpeak: 1800, mdi: null, fixed: 1000, total: 5200 });
   });
@@ -520,11 +547,55 @@ describe('golden numbers (E-1)', () => {
   });
 
   it('17. two meters that peak at different times: 240 + 180 = 420 kW today', async () => {
+    // Today's figure. Owner answer A7 wants 300 (minute by minute); changes with F-2 part 2. Answer 21 (2026-12-24,
+    // provisional) says the same for one area. For the whole-site figure da and db then need to be Total meters on a
+    // Utility supply. Owner answer 168: the 1,000 fixed share does not belong to an area (changes with F-4).
     const r = await cost('dmd-area', at(18, '00:00'), at(19, '00:00'));
     expect(r).toMatchObject({ offpeakKwh: 600, mdiPeakKw: 420 });
     expect(r.totals).toEqual({ offpeak: 18000, peak: 0, mdi: 14000, fixed: 1000, total: 33000 });
     const kpi = await report('demand_mdi', [], at(18, '00:00'), at(19, '00:00'));
     expect(kpi('Peak demand')?.value).toBe('420.0');
     expect(kpi('Peak vs contract')?.value).toBe('70.0');
+  });
+
+  it('18. the 5-minute job reaches back far enough: 60 kWh read 90 to 30 minutes ago', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      // the database's own clock, which the job reads; no fixed date is involved
+      await c.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT now() - INTERVAL '90 minutes' + i * INTERVAL '1 minute', t.id, 1000 * i, 0
+           FROM generate_series(0, 60) AS i
+           JOIN tag t ON t.device_id = 'job' AND t.key = 'e_act_del'`,
+      );
+      await c.query(`CALL ems_energy_recent_job(0, '{}')`);
+      const r = await c.query(
+        `SELECT coalesce(sum(e.delta), 0) / 1000 AS kwh
+           FROM energy_1m e JOIN tag t ON t.id = e.tag_id
+          WHERE t.device_id = 'job'`,
+      );
+      expect(Number(r.rows[0].kwh)).toBe(60);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('19. two peak windows in one day: 360 kWh peak and 660 kWh off-peak', async () => {
+    const r = await cost('n-two', '2027-01-05T00:00:00+05:00', '2027-01-06T00:00:00+05:00');
+    expect(r).toMatchObject({ peakKwh: 360, offpeakKwh: 660 });
+    expect(r.totals).toMatchObject({ peak: 18000, offpeak: 23100 });
+  });
+
+  it('20. November into December: each month has its own MDI, total 652,800', async () => {
+    const r = await cost('n-months', at(1, '00:00'), '2027-01-01T00:00:00+05:00');
+    expect(r).toMatchObject({ offpeakKwh: 480, peakKwh: 0, mdiPeakKw: 300 });
+    expect(r.totals).toEqual({
+      offpeak: 16800,
+      peak: 0,
+      mdi: 536000,
+      fixed: 100000,
+      total: 652800,
+    });
   });
 });

@@ -1,6 +1,6 @@
 # Golden numbers
 
-Seventeen small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
+Twenty small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
 checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden-numbers.e2e-spec.ts` (CI job
 `api`), with the same number as below.
 
@@ -19,7 +19,7 @@ the sum, the test and `docs/decisions.md` together.
 
 ## The rates and settings used
 
-All times are Pakistan time, November 2026 (30 days). Peak hours are 18:00 to 22:00.
+All times are Pakistan time, November 2026 (30 days) unless a date says otherwise. Peak hours are 18:00 to 22:00.
 
 | | 1 to 20 November | from 21 November |
 |---|---|---|
@@ -51,6 +51,8 @@ A meter uses 60 kWh every hour from 17:00 to 23:00 on 12 November.
 - Fixed charge for one day of November: 30,000 / 30 = 1,000.
 - Total for the day: 13,200 + 1,000 = **14,200**. This meter has no demand reading, so there is no MDI figure
   (a dash, not 0).
+- The fixed share is what the software shows today. Owner answer 168 (2026-12-17): "fixed charges belong to the
+  utility connection (the bill), not to meters". Without it the figure for this meter is **13,200**.
 
 ## 3. A gap across the peak start
 
@@ -61,6 +63,7 @@ between, so the energy is shared evenly over the minutes of the gap.
 - 17:00 to 18:00 is off-peak: **60 kWh** x 30 = **1,800**.
 - 18:00 to 19:00 is peak: **60 kWh** x 40 = **2,400**. Energy together: 1,800 + 2,400 = 4,200.
 - Total for the day, with 30,000 / 30 = 1,000 of fixed charge and no MDI charge: **5,200**.
+- As in example 2, owner answer 168 puts the fixed charge on the bill, not on a meter. Without it: **4,200**.
 
 ## 4. A counter reset
 
@@ -105,6 +108,10 @@ Energy, each hour at the rate of its own day and time:
 - 240 x 35 = 8,400.
 - Off-peak: 360 kWh, **12,000**.
 - Peak, at the new rate: 120 x 50 = **6,000**.
+
+The demand here is the meter's "present demand" reading, which the software uses today. Owner answer N-1 says MDI
+never uses it (demand is to be worked out from the kWh counter). The loads are steady, so the counters give the
+same 240 kW.
 
 MDI is the highest demand of the whole month, **240 kW**. There is one MDI for the month, not one for each
 rate. Its charge is shared by days: 20 days (1 to 20) at the old rate and 10 days (21 to 30) at the new one.
@@ -230,8 +237,9 @@ No screen or report gives an energy figure per shift today. The test reads the h
 
 ## 16. Changing demand
 
-One meter runs at 240 kW from 10:00 and at 120 kW from 11:00 on 18 November. Its demand reading says the same.
-Its instant power reaches 300 kW for a moment.
+One meter runs at 240 kW from 10:00 and at 120 kW from 11:00 on 18 November. Its "present demand" reading says
+the same. Its instant power reaches 300 kW for a moment. (Owner answer N-1: MDI never uses present demand; the
+kWh counter of this meter gives the same 240 kW.)
 
 - Highest demand: **240 kW** (not the average, 180, and not the instant power, 300).
 - MDI charge for that day: 240 x 1,000 / 30 = **8,000**.
@@ -248,18 +256,52 @@ On 18 November the meter of example 16 runs beside a second meter, which reports
 - Energy: 240 + 60 + 120 + 180 = 600 kWh, off-peak cost 600 x 30 = **18,000**.
 - What the software does today: it adds each meter's own highest, 240 + 180 = **420 kW**.
 - MDI charge: 420 x 1,000 / 30 = **14,000**. Fixed charge: **1,000**. Total: **33,000**.
+- The demand readings are "present demand", which owner answer N-1 says MDI never uses.
+- Owner answer 168 puts the fixed charge on the bill, not on an area. Without it: **32,000**.
 - Against the 600 kW contract: 420 / 600 = **70 %**.
 
 **This differs from the owner's decision.** The answer of 2026-12-18 (A7) is one bill figure, the
 minute-by-minute sum of the Utility incomers, which here is **300 kW** (MDI charge 10,000, total 29,000, 50 %).
-The screens, the cost and the Demand report do not use that figure yet (part 2 of plan item F-2). When they do,
-this example must change, on purpose.
+Answer 21 (2026-12-24, provisional) says the same for one area: add its meters minute by minute. The screens, the
+cost and the Demand report do not use that figure yet (part 2 of plan item F-2). When they do, this example must
+change, on purpose. The calculated figure for the whole site counts only Total meters on a Utility supply (or
+under no supply), so for the "% of contract" line these two meters must be set up that way.
+
+## 18. The 5-minute job
+
+Every 5 minutes a job works out the energy of the last 2 hours. 61 readings, one a minute and 1 kWh apart, are
+stored from 90 to 30 minutes ago (by the database's own clock, so no date is involved). The job is run once.
+
+- 61 readings make 60 steps of 1 kWh: **60 kWh**.
+
+## 19. Two peak windows in one day
+
+From 1 January 2027 the tariff has two peak windows, 07:00 to 09:00 and 18:00 to 22:00, at the same rates as
+from 21 November (peak 50, off-peak 35). A meter uses 60 kWh every hour from 06:00 to 23:00 on 5 January.
+
+- Hours: 17. Peak hours: 07, 08, 18, 19, 20 and 21 = 6 hours = **360 kWh**.
+- Off-peak: 17 - 6 = 11 hours = **660 kWh**.
+- Peak cost: 360 x 50 = **18,000**. Off-peak cost: 660 x 35 = **23,100**.
+
+## 20. November into December
+
+One meter, from 1 November to 31 December (30 and 31 days). It runs at 300 kW from 10:00 to 11:00 on 30 November
+and at 180 kW from 10:00 to 11:00 on 10 December. Both hours are off-peak, at the rate from 21 November.
+
+- Energy: 300 + 180 = 480 kWh x 35 = **16,800**.
+- Each month has its own highest demand: November 300 kW, December 180 kW.
+- November MDI: 300 x 1,000 x 20/30 + 300 x 1,200 x 10/30 = 200,000 + 120,000 = 320,000.
+- December MDI: 180 x 1,200 x 31/31 = 216,000.
+- MDI charge: **536,000**.
+- Fixed charge: November 30,000 x 20/30 + 60,000 x 10/30 = 40,000; December 60,000. Together **100,000**.
+- Total: 16,800 + 536,000 + 100,000 = **652,800**.
 
 ## Changes expected on purpose
 
 | Change | Examples that will need new figures |
 |---|---|
-| F-2 part 2: screens and cost use the calculated demand | 17 (420 becomes 300 as above). Check 6 and 16: the counters give the same 240 kW, but the meters may first need to be marked as Utility incomers. |
+| F-2 part 2: screens and cost use the calculated demand | 17 (420 becomes 300 as above; MDI charge 10,000, total 29,000, 50 %). 6, 16 and 20 feed "present demand", which answer N-1 rules out: the figures (240, 240, 300 and 180 kW) stay right because the counters run at the same loads, but the test meters may first need to be set up as Total meters. |
+| F-4: the fixed charge belongs to the bill (answer 168) | Without the fixed share: 2 becomes 13,200, 3 becomes 4,200, 17 becomes 32,000 (28,000 with F-2 part 2 as well). Examples 6 and 20 charge a meter too: 6 becomes 274,000 and 20 becomes 552,800. |
 
 ## Not covered
 
@@ -267,8 +309,8 @@ No example here protects these:
 
 - Turning raw demand readings into one value a minute. The collector writes that table; this test writes it
   itself.
-- When the 5-minute and daily energy jobs run and how far back they look. This test runs the calculation
-  directly.
+- When the 5-minute and daily energy jobs are scheduled, and how far back the daily one looks. Example 18
+  covers only that the 5-minute job reaches readings 90 minutes old.
 - The date from which gaps are shared over their minutes (this test moves it back; whether sharing is on by
   default is covered by examples 3, 8 and 14).
 - Changes to the collector only: they do not start the CI job that runs this file.
@@ -276,6 +318,13 @@ No example here protects these:
 - Net power factor, and a case with leading reactive energy.
 - Bill meter-reading dates (examples use calendar months), and a figure for a whole bill.
 - Demand calculated from the counters (`GET /demand`, 30-minute blocks).
+- Partial totals when a meter has no data.
+- Periods longer than two months.
+- Gaps between 24 hours and 7 days.
+- Amounts with paisa.
+- The minimum charge on sanctioned load.
+- The power factor penalty.
+- Generator and solar supplies.
 
 Later examples, once the work is in place: demand in 30-minute blocks (F-2), late readings (F-7), the billing
 and net power factor of 800 kWh, 600 kvarh lagging, 200 kvarh leading (billing 0.800, net 0.894), and bills
