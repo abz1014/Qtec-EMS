@@ -25,6 +25,7 @@ type Store struct {
 	pool     *pgxpool.Pool
 	password string
 	desc     string
+	lastGood pauseState // markLastGood's skip after a timeout or a missing table
 }
 
 // New builds a Store for the configured database. It does not connect: the

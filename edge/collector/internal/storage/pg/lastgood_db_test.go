@@ -1,12 +1,16 @@
 package pg_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage/pg"
 )
 
 // F-17 (owner answer B1): device_last_good follows stored readings, only forward, good quality only.
@@ -119,13 +123,27 @@ func TestWriteLastGoodWithAFastClock(t *testing.T) {
 	}
 }
 
-// A lock on device_last_good must not stop the writer: the readings are stored and the extra statement gives up.
+// captureLog collects what the store logs during a test.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &buf
+}
+
+// A lock on device_last_good must not stop the writer: the readings are stored, the extra statement gives up once,
+// later batches skip it without waiting, and it runs again after the pause.
 func TestWriteNotBlockedByLockedLastGood(t *testing.T) {
 	s, conn := newStore(t)
 	ctx := context.Background()
 	if err := s.Sync(ctx, spec("mtr-10")); err != nil {
 		t.Fatal(err)
 	}
+	const pause = 3 * time.Second
+	t.Cleanup(pg.SetLastGoodPause(pause))
+	logged := captureLog(t)
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -134,16 +152,53 @@ func TestWriteNotBlockedByLockedLastGood(t *testing.T) {
 	if _, err := tx.Exec(ctx, `LOCK TABLE device_last_good IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	limited, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	start := time.Now()
-	r, err := s.Write(limited, aggBatch(time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC), "mtr-10"), storage.PathLive)
-	if took := time.Since(start); err != nil || r.Aggregates != 2 || took > 20*time.Second {
-		t.Fatalf("write under lock: %+v, %v, took %v", r, err, took)
+	base := time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC)
+	write := func(minute int) time.Duration {
+		t.Helper()
+		limited, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		start := time.Now()
+		r, err := s.Write(limited, aggBatch(base.Add(time.Duration(minute)*time.Minute), "mtr-10"), storage.PathLive)
+		if err != nil || r.Aggregates != 2 {
+			t.Fatalf("write %d: %+v, %v", minute, r, err)
+		}
+		return time.Since(start)
+	}
+	warnings := func() int { return strings.Count(logged.String(), "last good reading not updated") }
+
+	if took := write(0); took < 4*time.Second || took > 20*time.Second {
+		t.Fatalf("first write under lock took %v, want the 5 s limit", took)
+	}
+	for m := 1; m <= 2; m++ {
+		if took := write(m); took > 2*time.Second {
+			t.Fatalf("write %d waited again: %v", m, took)
+		}
+	}
+	// after the pause it is tried again; still locked, so it waits once more and is not logged twice
+	time.Sleep(pause)
+	if took := write(3); took < 4*time.Second {
+		t.Fatalf("the update was not retried after the pause: %v", took)
+	}
+	if n := warnings(); n != 1 {
+		t.Fatalf("%d warnings for one outage, want 1:\n%s", n, logged.String())
+	}
+
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(pause)
+	write(4)
+	var at time.Time
+	if err := conn.QueryRow(ctx, `SELECT last_good_at FROM device_last_good WHERE device_id = 'mtr-10'`).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	if want := base.Add(4 * time.Minute); !at.Equal(want) {
+		t.Fatalf("after the lock: last good = %v, want %v", at.UTC(), want)
 	}
 }
 
-// The readings are kept even when the last-good value cannot be written (a database without migration 0026).
+// The readings are kept even when the last-good value cannot be written (a database without migration 0026), and
+// the missing table is reported once, not for every batch.
 func TestWriteSurvivesMissingLastGoodTable(t *testing.T) {
 	s, conn := newStore(t)
 	ctx := context.Background()
@@ -153,8 +208,46 @@ func TestWriteSurvivesMissingLastGoodTable(t *testing.T) {
 	if _, err := conn.Exec(ctx, `DROP TABLE device_last_good`); err != nil {
 		t.Fatal(err)
 	}
-	r, err := s.Write(ctx, aggBatch(time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC), "mtr-10"), storage.PathLive)
-	if err != nil || r.Aggregates != 2 || count(t, conn, `SELECT count(*) FROM sample_1m`) != 2 {
-		t.Fatalf("readings lost: %+v, %v", r, err)
+	t.Cleanup(pg.SetLastGoodPause(time.Millisecond)) // every batch tries again, so the log is what is tested
+	logged := captureLog(t)
+	base := time.Date(2025, 3, 10, 10, 0, 0, 0, time.UTC)
+	for m := 0; m < 3; m++ {
+		r, err := s.Write(ctx, aggBatch(base.Add(time.Duration(m)*time.Minute), "mtr-10"), storage.PathLive)
+		if err != nil || r.Aggregates != 2 {
+			t.Fatalf("readings lost: %+v, %v", r, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := count(t, conn, `SELECT count(*) FROM sample_1m`); n != 6 {
+		t.Fatalf("sample_1m rows = %d, want 6", n)
+	}
+	if n := strings.Count(logged.String(), "last good reading not updated"); n != 1 {
+		t.Fatalf("%d warnings, want 1:\n%s", n, logged.String())
+	}
+}
+
+// Deleting a meter deletes its stored time with it (ON DELETE CASCADE).
+func TestDeletingAMeterDeletesItsLastGood(t *testing.T) {
+	s, conn := newStore(t)
+	ctx := context.Background()
+	if err := s.Sync(ctx, spec("mtr-10")); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+		 SELECT 'gone-1', site_id, 'Gone 1', template, 40, connection, true FROM device WHERE id = 'mtr-10'`,
+		`INSERT INTO device_last_good (device_id, last_good_at) VALUES ('gone-1', now())`,
+		`DELETE FROM device WHERE id = 'gone-1'`,
+	} {
+		tag, err := conn.Exec(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("%d rows from %s", tag.RowsAffected(), q)
+		}
+	}
+	if n := count(t, conn, `SELECT count(*) FROM device_last_good WHERE device_id = 'gone-1'`); n != 0 {
+		t.Fatalf("the deleted meter kept %d stored time(s)", n)
 	}
 }
