@@ -1,0 +1,7 @@
+{
+  "ref": "22",
+  "app": "/trends/site-voltage?from=1796283360000&to=1796290560000",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content", "gadget", "gadget-header", "gadget-title"],
+  "note": "T1 alarm trend window. The mockup keeps Pakistan wall-clock in its epoch (12:36 PKT stored as 12:36 UTC); the app link carries real epoch ms, so the same 12:36-14:36 PKT window is 07:36-09:36 UTC."
+}
