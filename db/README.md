@@ -42,6 +42,7 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0023 | `0023_production_calendar` | `app.production_calendar_rule`: the production day and shifts of a site as effective-dated rules (F-1): the production-day label a rule starts on (null = from the beginning, one per site), the day start (`HH:MM`, site time) and the shifts (JSON: name, start, length in minutes). Every existing site gets the default rule (06:00, shifts A 06-14, B 14-22, C 22-06). The cuts are made in the site time zone by the API helper. PostgreSQL only (SQL Server frozen at 15; there the built-in default is used); `down` drops the table (loses every rule) |
 | 0024 | `0024_device_setting_wiring` | PostgreSQL only (SQL Server frozen at 15): `app.device_setting` key `wiring`, value `{"v": 3}` or `{"v": 4}` (Trends T-1; no row means 4-wire) |
 | 0029 | `0029_energy_guard` | PostgreSQL only: (1) the 5-minute and daily energy jobs lift the TimescaleDB decompression limit for their own transaction (large sites); (2) Max kW guard (C-1): `energy_held`, `energy_guard_limit`, `energy_guard_review`, `energy_guard_setting`, view `energy_held_open`, `ems_energy_review()`, device settings `max_kw`, `ct_primary_a`, `line_voltage_v`, and a new body of `ems_compute_energy_tag`. `down` restores the 0021 body; it drops the held list, the limit history and the three device settings, and keeps the reviews |
+| 0030 | `0030_counter_unit_correction` | PostgreSQL only: one-off correction of a counter saved in the wrong unit (F-5): `ems_correct_counter_unit()` multiplies the history of a counter the collector holds and releases it, `ems_finish_unit_correction()` writes the audit entry, `ems_unit_switch_time()`, log `ems_unit_correction` (kept by `down`); used by the admin command `counters correct-unit` (see below) |
 
 **Migration numbering.** `0010_hierarchy_diagram` (PG) / `0011_hierarchy_diagram` (SQL Server) took the next numbers, so the later Plan B migrations shift by one: B3.2 took PG 0011 / MSSQL 0012 (`0011_app_device_setting` / `0012_app_device_setting`), B2.6w took PG 0013 / MSSQL 0013 (`0013_w5_demand_backup`), so B4.4 is PG 0014 / MSSQL 0014 and B5.2 is PG 0015 / MSSQL 0015 (check the numbers on main before taking one) (PG 0012 is `0012_energy_grain_clip`). Do not reuse the old numbers.
 
@@ -70,6 +71,29 @@ A counter jump bigger than Max kW x hours between the two readings x tolerance (
 A change of Max kW or tolerance counts from the moment it is saved; earlier readings are not judged again. A review (`ems_energy_review`) is applied by the late-data job within 15 minutes. `down` followed by a run books held jumps again, as before 0029.
 
 Large sites: the energy jobs lift the decompression limit for their own transaction. The manual all-meters `ems_recompute_energy_range` (without a tag) is not covered.
+
+## Correcting a meter saved in the wrong unit (F-5)
+
+Use this when a counter's history was saved in the wrong unit or scale (for example kWh saved as if it were Wh). When the meter template's unit or scale is changed for a counter that already has history, the collector **holds** that counter: it logs an error naming the meter and counter, saves nothing for it, and waits for this command. The command multiplies that one counter's history, then releases it; saving starts again without a restart. Other counters and meters are not touched. Reports already saved as files do not change. PostgreSQL only.
+
+1. **Take a backup first** (`scripts/backup.ps1`, [../docs/backup-restore.md](../docs/backup-restore.md)). There is no undo: a wrong correction is repaired only from the backup.
+2. Fix the unit (or scale) in the meter's template and start the collector. Check that its log says the counter is held. Run the correction soon: nothing is saved for this counter while it is held (the counter is cumulative, so the total is kept).
+3. On the server, set `DATABASE_URL` to the **database owner** login (from your protected settings; never type the password on a command line).
+4. Dry run (changes nothing). It shows the meter, the counter, the factor, the number of rows, the time range, values before and after, and the exact command for the real run:
+
+   ```powershell
+   node dist/cli.js counters correct-unit --meter mtr-10 --counter e_act_del
+   ```
+
+5. Check the factor and the "after" values against the meter's screen.
+6. Run the printed command (it has `--apply`, `--confirm-meter`, `--confirm-factor`) and give a `--reason`.
+7. If it stops half way (power cut, lost connection), run the same command again. It finishes what is left and never multiplies twice.
+
+The command refuses: a counter the collector does not hold (so a second run is refused); a confirmation that is not the factor the collector asked for; a history that already jumps by the factor (part of it is in another unit; checked for factors of 100 or more and 0.01 or less).
+
+Max kW guard: the limits (kW) are not changed. Held jumps, and intervals that are above the limit only in the corrected unit, are judged again, so each is either in the totals or in the held list. Accept, reject and meter-replaced reviews are kept: each is written again for the corrected values, with the same person and time (the old record stays). One case is refused: a "meter replaced" jump that would be below the limit after the correction.
+
+Compressed history is handled in one transaction (the 100000-row limit is lifted for it only); the rows touched stay uncompressed until the next run of the compression job, so keep free disk space (about 250 MB for one counter with a year of one-minute data).
 
 ## Decision (T26): golang-migrate format and state, applied by our scripts
 

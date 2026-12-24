@@ -309,6 +309,19 @@ SQL Server is frozen at version 15, so there is no twin.
 | `ems_energy_review(tag, prev_time, decision, rejected_time, by, note)` | records a review and queues the recount in `ems_late_range`; returns `(review_id, recount_from, recount_to)`; errors `P0002` not held, `23505` already reviewed, `22023` bad argument, `23514` empty name or note. Rights are checked by the API |
 | `ems_energy_recent_job`, `ems_energy_backfill_job` | set `timescaledb.max_tuples_decompressed_per_dml_transaction = 0` for their own transaction |
 
+### 3.10 One-off counter unit correction (PostgreSQL migration 0030, F-5)
+
+PostgreSQL only; SQL Server has no counterpart (frozen at 0015) and the admin command refuses it.
+
+| Object | Contract |
+|---|---|
+| `ems_unit_correction` | one row per correction: tag, old and new unit, factor, reason, who, row counts, refresh range, `completed_at` (null = rollups not yet refreshed; at most one such row per tag). Kept by the down migration |
+| `ems_unit_switch_time(tag, factor)` | first good reading that is about `factor` times the one before it (factors >= 100 or <= 0.01); null when none |
+| `ems_correct_counter_unit(tag, factor, reason, by)` | only for a held tag (`meta.pending_unit`, `meta.pending_factor`; `meta.counter_factor` absent = 1). One transaction, under the energy advisory lock, decompression limit lifted for this transaction only: `factor` must equal pending / saved factor; multiplies all `counter_reading.value`, `energy_1m` and `energy_unallocated` of the tag (rounded half away from zero; a spread gap is spread again from the corrected difference), sets `unit`, `meta.counter_factor` and `meta.rollover_modulus`, removes the pending keys, judges held jumps (0029) again and copies their reviews to the new values, writes the log row. Refuses: not held, unfinished correction, wrong factor, a history that already jumps by the factor, a "meter replaced" jump that would now be counted. `energy_guard_limit` is in kW and is not touched |
+| `ems_finish_unit_correction(id)` | sets `completed_at` and writes the one `app.audit_event` row (`counter_unit_correction`); false when already done |
+
+Reading rule: after a correction all rows of the counter are in one unit; `energy_1h` and `energy_1d` show the old values until the command has refreshed them. `ems_recount_log` keeps the values as they were recorded.
+
 ## 4. Retention defaults
 
 | Table | Default | Express profile | Notes |
