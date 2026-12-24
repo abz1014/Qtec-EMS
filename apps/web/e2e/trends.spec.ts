@@ -109,4 +109,14 @@ test.describe('site trends in mock mode', () => {
       await expect.poll(linePixels).toBeGreaterThan(200);
     });
   }
+
+  test('/trends/pf-reactive draws reactive power; power factor cannot be added up', async ({
+    page,
+  }) => {
+    await page.goto('/trends/pf-reactive');
+    const chips = page.locator('.trends-chip b');
+    await expect(chips.nth(1)).toHaveText(/^[1-9][\d,]* kvar$/);
+    await expect(chips.nth(0)).toHaveText('-');
+    await expect(page.locator('.trends-chart canvas')).toBeVisible();
+  });
 });

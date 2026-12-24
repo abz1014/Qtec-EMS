@@ -66,8 +66,8 @@ function unbalance(parts: Trend[]): TrendPoint[] {
   });
 }
 
-/** The additive units of the API (`trends-batch.service.ts`) that the mock meters report; V, PF and Hz are not. */
-const ADDITIVE_UNITS: ReadonlySet<string> = new Set(['kW', 'kvar', 'kVA', 'A']);
+/** The additive units of the API (`trends-batch.service.ts`) that the mock meters report, lower case; V, PF and Hz are not. */
+const ADDITIVE_UNITS: ReadonlySet<string> = new Set(['kw', 'kvar', 'kva', 'a']);
 
 /**
  * The API's `sumIncomers`: a node with no single direct Total reads the incomers below it (contracts
@@ -87,7 +87,10 @@ function sumIncomers(
   const parts = ids.map((d) => trendOf(d, tagKey));
   if (!parts.every((t): t is Trend => t !== null)) return null;
   const { unit, resolution } = parts[0]!;
-  if (unit === null || !ADDITIVE_UNITS.has(unit) || parts.some((t) => t.unit !== unit)) return null;
+  // compared without case, like the API's isAdditiveUnit: the mock meters report 'kVAR'
+  const lower = unit?.toLowerCase();
+  if (!lower || !ADDITIVE_UNITS.has(lower) || parts.some((t) => t.unit?.toLowerCase() !== lower))
+    return null;
   if (ids.length === 1) return { deviceId: ids[0]!, unit, resolution, points: parts[0]!.points };
   const byTs = parts.map((t) => new Map(t.points.map((p) => [Date.parse(p.ts), p])));
   const points: TrendPoint[] = sumPoints(

@@ -71,6 +71,14 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(p.points.some((x: { avg: number | null }) => (x.avg ?? 0) > 0)).toBe(true);
   });
 
+  it('adds reactive power whatever the case of its unit, as the real API does', async () => {
+    const r = await call('/trends', { series: 'node:site1:q_total,mtr-10:q_total', ...range });
+    const [q, main] = r.body.series;
+    expect(q.error).toBeUndefined();
+    expect(q.unit).toBe(main.unit);
+    expect(q.points).toEqual(main.points);
+  });
+
   it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
     const r = await call('/trends', {
       series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
