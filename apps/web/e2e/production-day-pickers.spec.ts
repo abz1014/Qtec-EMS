@@ -44,4 +44,17 @@ test.describe('production day in the pickers and Site Now (F-1b)', () => {
     await period.selectOption('yesterday');
     await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 06:00');
   });
+
+  test('the trend builder names the day start on "Today" and plots yesterday from 06:00', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await freezeMockupClock(page);
+    await page.goto('/trends/new?ui=v2&fixture=mockup');
+    const period = page.getByRole('combobox', { name: 'Period' });
+    await expect(period.locator('option', { hasText: 'Today (since 06:00)' })).toHaveCount(1);
+    await period.selectOption('yesterday');
+    await page.getByRole('button', { name: 'Plot' }).click();
+    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 06:00');
+  });
 });
