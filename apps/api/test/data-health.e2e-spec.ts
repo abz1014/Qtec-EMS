@@ -212,6 +212,16 @@ describe('data health e2e', () => {
            ON CONFLICT (device_id) DO UPDATE SET last_good_at = EXCLUDED.last_good_at`,
           [age],
         );
+      // a collector that started long ago, so the meter is past its first-start wait
+      await c.query(
+        `INSERT INTO collector_heartbeat (id, first_started_at, started_at, beat_at)
+         VALUES (1, now() - INTERVAL '90 days', now(), now())
+         ON CONFLICT (id) DO UPDATE SET first_started_at = EXCLUDED.first_started_at`,
+      );
+      // a value left in the future by a wrong clock is ignored, so the outage still shows
+      await put('-1 year');
+      expect((await meter('')).noData).toMatchObject({ overLookback: true });
+      await new Promise((r) => setTimeout(r, 20));
       await put('40 days');
       expect((await meter('')).noData).toMatchObject({ overLookback: true });
       await put('2 days');

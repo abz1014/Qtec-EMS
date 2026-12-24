@@ -16,6 +16,7 @@ export const SYSTEM_RULE_IDS = {
   demandPeakReset: 'sys.demand_peak_reset',
   lineDown: 'sys.line_down',
   lineGap: 'sys.line_gap',
+  partialRead: 'sys.partial_read',
 } as const;
 
 /** A stored override row: the only fields an engineer may change on a built-in rule. */
@@ -135,9 +136,16 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
     },
     {
       // F-12a (owner answer G3): the data-health alarms the line outage caused, folded into ONE record per line.
-      ...base(SYSTEM_RULE_IDS.lineGap, 'Data gap after line outage', 'medium'),
+      // Low and informational (owner answer 2026-12-18 part 2, question 1): no notification, not in the badge counts.
+      ...base(SYSTEM_RULE_IDS.lineGap, 'Data gap after line outage', 'low'),
       type: 'system',
       check: 'line_gap',
+    },
+    {
+      // F-12b (owner answer G2): some register groups of a meter keep failing while others answer.
+      ...base(SYSTEM_RULE_IDS.partialRead, 'Partial read', 'medium'),
+      type: 'system',
+      check: 'partial_read',
     },
   ];
   return applySystemOverrides(rules, input.overrides ?? []);

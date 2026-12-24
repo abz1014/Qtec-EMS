@@ -1,6 +1,7 @@
 import { phaseUnbalancePct } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import * as engine from '../engine';
+import { hierarchyHandler, mockHierarchy } from './hierarchy';
 import { trendsHandler } from './trends';
 
 const call = async (path: string, qs: Record<string, string>) => {
@@ -53,6 +54,106 @@ describe('mock GET /trends', () => {
       phaseUnbalancePct(ph.map((t) => t.points[i]!.avg))!,
       10,
     );
+  });
+});
+
+describe('mock GET /trends on a node with no Total meter directly below it', () => {
+  it('reads the incomer below the site, as the real API does', async () => {
+    const r = await call('/trends', {
+      series: 'node:site1:p_total,node:site1:i_a,mtr-10:p_total,mtr-10:i_a',
+      ...range,
+    });
+    const [p, i, mainP, mainI] = r.body.series;
+    expect(p.error).toBeUndefined();
+    expect(p.deviceId).toBe('mtr-10');
+    expect(p.points).toEqual(mainP.points);
+    expect(i.points).toEqual(mainI.points);
+    expect(p.points.some((x: { avg: number | null }) => (x.avg ?? 0) > 0)).toBe(true);
+  });
+
+  it('adds reactive power whatever the case of its unit, as the real API does', async () => {
+    const r = await call('/trends', { series: 'node:site1:q_total,mtr-10:q_total', ...range });
+    const [q, main] = r.body.series;
+    expect(q.error).toBeUndefined();
+    expect(q.unit).toBe(main.unit);
+    expect(q.points).toEqual(main.points);
+  });
+
+  it('reads apparent power (kVA) too', async () => {
+    const r = await call('/trends', { series: 'node:site1:s_total,mtr-10:s_total', ...range });
+    const [s, main] = r.body.series;
+    expect(s.error).toBeUndefined();
+    expect(s.unit).toBe('kVA');
+    expect(s.points).toEqual(main.points);
+  });
+
+  it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
+    const r = await call('/trends', {
+      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
+      ...range,
+    });
+    expect(r.body.series.map((s: { error: string }) => s.error)).toEqual([
+      'no_total_meter',
+      'no_total_meter',
+      'no_total_meter',
+      'no_total_meter',
+    ]);
+  });
+});
+
+/** Replaces the mock tree with one transformer per meter below the site's supply. */
+function putIncomers(deviceIds: string[]) {
+  const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
+    id,
+    parentId,
+    kind,
+    name: id,
+    deviceId,
+    isTotal: kind === 'meter',
+  });
+  const put = hierarchyHandler({
+    path: '/hierarchy',
+    url: new URL('http://x/api/v1/hierarchy'),
+    method: 'PUT',
+    headers: new Headers({ 'If-Match': `"${mockHierarchy().revision}"` }),
+    body: {
+      siteId: 'site1',
+      nodes: [
+        node('site1', null, 'site', null),
+        node('grid', 'site1', 'supply', null),
+        ...deviceIds.flatMap((d, i) => [
+          node(`tx${i}`, 'grid', 'transformer', null),
+          node(`in${i}`, `tx${i}`, 'meter', d),
+        ]),
+      ],
+    },
+  })!;
+  expect(put.status).toBe(200);
+}
+
+describe('mock GET /trends with two incomers', () => {
+  it('adds them up bucket by bucket', async () => {
+    putIncomers(['mtr-10', 'mtr-11']);
+    const r = await call('/trends', {
+      series: 'node:site1:p_total,mtr-10:p_total,mtr-11:p_total',
+      ...range,
+    });
+    const [sum, a, b] = r.body.series;
+    expect(sum.note).toBe('sum of 2 meters');
+    expect(sum.points).toHaveLength(a.points.length);
+    const k = 100;
+    expect(sum.points[k].avg).toBeCloseTo(a.points[k].avg + b.points[k].avg, 10);
+  });
+
+  it('counts only the live meter beside a retired one, with no sum note', async () => {
+    putIncomers(['mtr-10', 'mtr-9']);
+    expect(mockHierarchy().retired.map((d) => d.id)).toEqual(['mtr-9']);
+    const r = await call('/trends', { series: 'node:site1:p_total,mtr-10:p_total', ...range });
+    const [site, main] = r.body.series;
+    expect(site.error).toBeUndefined();
+    expect(site.note).toBeUndefined();
+    expect(site.deviceId).toBe('mtr-10');
+    expect(site.points).toEqual(main.points);
   });
 });
 

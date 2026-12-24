@@ -198,8 +198,9 @@ func (s *Store) Write(ctx context.Context, b model.Batch, path storage.Path) (st
 		return storage.WriteResult{}, s.scrub(err)
 	}
 	// The readings are committed: a failure here is logged, never returned (the batch must not be retried for it).
-	if err := s.markLastGood(ctx, b.Aggregates); err != nil {
-		slog.Warn("last good reading not updated", "error", err)
+	if err := s.markLastGood(ctx, b.Aggregates, path == storage.PathLive); err != nil {
+		slog.Warn("readings are stored; only the 'last seen' time is not updated; if the table is missing, apply migration 0026",
+			"error", err)
 	}
 	metrics.RowsWritten.WithLabelValues(metrics.TableSample, string(path)).Add(float64(res.Samples))
 	metrics.RowsWritten.WithLabelValues(metrics.TableCounter, string(path)).Add(float64(res.Counters))

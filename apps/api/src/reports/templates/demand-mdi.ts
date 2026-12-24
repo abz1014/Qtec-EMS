@@ -15,7 +15,7 @@ import {
   dateTimeLabel,
   numText,
   rangeText,
-  reportWindow,
+  reportWindowFor,
   resolveScope,
   snapshotForWindow,
   rollupLabel,
@@ -26,6 +26,10 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
+
+/** How the Demand report is cut: the calendar month, the billing period until bill dates are used (F-4). */
+export const DEMAND_MONTH_NOTE =
+  'Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).';
 
 /** Share of the contract MDI above which a period counts in "Periods above 90 %". */
 export const DEMAND_WARN_PCT = 90;
@@ -66,7 +70,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       requester?: ReportRequester,
     ): Promise<ReportModel> {
       const now = ports.now();
-      const win = reportWindow(params, now);
+      const win = await reportWindowFor(ports, params, now, signal);
       const site = snapshotForWindow(
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win.from,
@@ -178,6 +182,8 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       ];
 
       const notes = [
+        // the report stays on midnight (owner answer 5): say which month that is
+        DEMAND_MONTH_NOTE,
         ...(win.notice ? [win.notice] : []),
         ...scopeNotes(scope),
         ...(devices.length === 0 ? ['The selection has no active meter.'] : []),

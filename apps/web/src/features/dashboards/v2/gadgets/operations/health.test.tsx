@@ -25,8 +25,12 @@ describe('Data Health by Meter', () => {
     };
     stubApi({
       '/sites': () => [{ id: 's1', name: 'S' }],
-      '/devices': () => ['a', 'b'].map((id) => ({ id, name: id, enabled: true })),
-      '/overview': () => ({ generated_at: '', devices: [meter('a', true), meter('b', false)] }),
+      // 'c' has no analog tags, so data health does not list it; it still counts, as on the other tiles
+      '/devices': () => ['a', 'b', 'c'].map((id) => ({ id, name: id, enabled: true })),
+      '/overview': () => ({
+        generated_at: '',
+        devices: [meter('a', true), meter('b', false), meter('c', false)],
+      }),
       '/data-health': () => ({
         pct: 50,
         goodSlots: 1,
@@ -52,7 +56,7 @@ describe('Data Health by Meter', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('Meters online 1/2')).toBeInTheDocument();
+    expect(await screen.findByText('Meters online 1/3')).toBeInTheDocument();
     expect(screen.getByText('No data received in the last 30 days')).toBeInTheDocument();
   });
 });

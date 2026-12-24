@@ -22,6 +22,17 @@ Before you start:
 
 ## Fix
 
+**Releases with migration 0026 (stored last good reading per meter).** Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown can be too old; without 0026 Data Health fails. After a rollback:
+
+- Only if the database was NOT restored from the backup (`SELECT version FROM schema_migrations` says 26 or more): run this from the NEW release folder, just before upgrading again. The old collector does not keep the stored times up to date, and an applied migration does not fill them a second time.
+- If the backup was restored, skip this; the upgrade creates the table itself.
+
+`psql` must be on the PATH. Set the database password as in step 4:
+
+```powershell
+psql -h 127.0.0.1 -U <db-user> -d <database-name> -v ON_ERROR_STOP=1 -1 -f db\migrations\0026_device_last_good.down.sql -f db\migrations\0026_device_last_good.up.sql
+```
+
 Order matters. The collector keeps readings in its local buffer while it is stopped, so nothing is lost during the upgrade.
 
 1. Stop the collector, then the API (admin PowerShell, paths as in the dev layout; adjust to the site). How the API runs as a service at a customer site is not stated in the repo - ask the developer.

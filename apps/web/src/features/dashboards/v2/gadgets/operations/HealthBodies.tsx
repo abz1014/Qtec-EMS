@@ -82,7 +82,9 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
   const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
   const collecting = rows.filter((r) => r.pct === null && !r.noData);
   const noDataRows = rows.filter((r) => r.noData);
-  const online = rows.filter((r) => live.data?.devices.find((d) => d.id === r.id)?.online).length;
+  // the count is over every enabled meter, as on the other tiles; the chart only has meters with analog readings
+  const meters = [...names.keys()];
+  const online = meters.filter((id) => live.data?.devices.find((d) => d.id === id)?.online).length;
   const C = readPresetColors();
   const tone = { ok: C.brand, warn: C.med, bad: C.hi } as const;
   return (
@@ -97,7 +99,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
               : `${fmtNumber(q.data.pct, 0)} %`}
         </b>
         {q.data.noData && <small>{q.data.noData.message}</small>}
-        <small>{metersOnlineText(online, rows.length)}</small>
+        <small>{metersOnlineText(online, meters.length)}</small>
       </div>
       <div className="op-hl-chart">
         <Fill
