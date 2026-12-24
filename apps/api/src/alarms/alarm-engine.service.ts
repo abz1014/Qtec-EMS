@@ -822,7 +822,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const refs = new Map<string, DeviceRefs>();
       for (const id of dir.enabledIds) refs.set(id, await this.refsOf(id, now));
       const siteLimits = await readSiteLimits(this.settings, siteId);
-      const refsOf = (id: string): DeviceRefs => withSiteLimits(refs.get(id) ?? NO_REFS, siteLimits);
+      const refsOf = (id: string): DeviceRefs =>
+        withSiteLimits(refs.get(id) ?? NO_REFS, siteLimits);
 
       const legacy = users.filter((r) => r.legacy);
       const legacyDevices = this.resolver.resolveLegacy(dir, legacy);

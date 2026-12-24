@@ -240,7 +240,11 @@ function RuleCard({
           {names.map((n) => {
             const ui = PARAM_UI[n]!;
             return (
-              <Field key={n} label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`} hint={paramHint(n, site)}>
+              <Field
+                key={n}
+                label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`}
+                hint={paramHint(n, site)}
+              >
                 <TextInput
                   inputMode="decimal"
                   value={params[n] ?? ''}
@@ -479,8 +483,9 @@ export function AlarmRulesPage({ v2 = false }: { v2?: boolean } = {}) {
       />
       <p className="m-0 text-sm text-muted">
         These limits are checked on every meter's live readings. Leave a value empty to use the
-        meter's template, then the value under Limits and targets, then a built-in default. Contract maximum demand is{' '}
-        <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it under Limits and targets.
+        meter's template, then the value under Limits and targets, then a built-in default. Contract
+        maximum demand is <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it
+        under Limits and targets.
       </p>
       {readOnly && (
         <p role="status" className="q-hed-readonly m-0">

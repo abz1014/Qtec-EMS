@@ -6,8 +6,7 @@ import {
   LIMIT_SETTING_KEYS,
   resolveLimit,
 } from "./limits";
-import { hasPermission } from "./permissions";
-import { ROUTE_ACCESS } from "./routes";
+import { hasPermission, ROUTE_ACCESS } from "./permissions";
 import { SiteSettingsUpdateSchema } from "./settings";
 
 describe("limits and targets", () => {

@@ -271,7 +271,8 @@ function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) 
             MDI not configured
           </Pill>
           <p className="gx-note">
-            Set the contract maximum demand in Setup › Limits and targets to compare the peak against it.
+            Set the contract maximum demand in Setup › Limits and targets to compare the peak
+            against it.
           </p>
         </div>
       )}

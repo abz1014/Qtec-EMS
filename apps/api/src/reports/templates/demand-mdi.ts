@@ -6,7 +6,12 @@
  * header says so. The contract percentage appears only for the site total.
  */
 import {
-  resolveLimit, siteParts, toSiteIso, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
+  resolveLimit,
+  siteParts,
+  toSiteIso,
+  type ReportModel,
+  type ReportParams,
+} from '@qtech-ems/contracts';
 import { COST_DEMAND_KEYS, toKw } from '../../cost/cost.service';
 import { type ReportRequester, type ReportTemplate } from '../report.model';
 import {
@@ -27,7 +32,6 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
-
 
 /** The first demand key with a maximum and a supported unit, with the time of that maximum. */
 export function pickPeak(
@@ -74,7 +78,9 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       // share of the contract MDI above which a period counts: the site's MDI warning level, else 90 %
-      const warnPct = resolveLimit('mdiAlarmPct', { mdiAlarmPct: settings.mdiAlarmPct ?? null }).value;
+      const warnPct = resolveLimit('mdiAlarmPct', {
+        mdiAlarmPct: settings.mdiAlarmPct ?? null,
+      }).value;
       const devices = scope.deviceIds;
       const multi = devices.length > 1;
 

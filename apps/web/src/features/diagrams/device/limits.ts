@@ -38,7 +38,11 @@ export interface Limits {
   iUnbalanceMax: Ref;
 }
 
-function metaNumber(tags: readonly DeviceTag[] | undefined, keys: string[], field: string): number | null {
+function metaNumber(
+  tags: readonly DeviceTag[] | undefined,
+  keys: string[],
+  field: string,
+): number | null {
   for (const k of keys) {
     const v = tags?.find((t) => t.key === k)?.meta?.[field];
     if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;

@@ -288,9 +288,7 @@ test.describe('setup: hierarchy, site settings, tariff, weather', () => {
     }) => {
       await page.goto(`/setup/settings?${at(role)}`);
       await settle(page);
-      await expect(page.locator('.q-hed-readonly')).toHaveCount(
-        can(role, 'limits.write') ? 0 : 1,
-      );
+      await expect(page.locator('.q-hed-readonly')).toHaveCount(can(role, 'limits.write') ? 0 : 1);
     });
 
     test(`${role}: tariff is read by all, edited from engineer`, async ({ page }) => {

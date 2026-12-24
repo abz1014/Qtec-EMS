@@ -44,10 +44,11 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   const reason = useDisabledReason('limits.write');
   const [text, setText] = useState(
-    () => Object.fromEntries(FIELDS.map((f) => [f.name, show(data[f.name])])) as Record<
-      FieldName,
-      string
-    >,
+    () =>
+      Object.fromEntries(FIELDS.map((f) => [f.name, show(data[f.name])])) as Record<
+        FieldName,
+        string
+      >,
   );
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -87,8 +88,8 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       )}
       <p className="m-0 text-sm text-muted">
         Readings are compared against these numbers. A value that comes from the meter itself wins,
-        and so does a number typed into an alarm rule. Otherwise the value here is used, and an empty
-        field means the built-in default. Alarms pick up a change within 5 minutes.
+        and so does a number typed into an alarm rule. Otherwise the value here is used, and an
+        empty field means the built-in default. Alarms pick up a change within 5 minutes.
       </p>
       {GROUPS.map((g) => (
         <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">

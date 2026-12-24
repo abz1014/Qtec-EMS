@@ -413,7 +413,9 @@ describe('Carbon detail', () => {
   it('without a factor it asks for one in Limits and targets instead of showing 0', async () => {
     stubApi(carbon(null));
     renderDetail(doc());
-    expect(await screen.findByText('Set emission factor in Limits and targets')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Set emission factor in Limits and targets'),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open Limits and targets' })).toHaveAttribute(
       'href',
       '/setup/settings',

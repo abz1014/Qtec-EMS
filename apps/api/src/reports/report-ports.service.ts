@@ -189,10 +189,7 @@ export class ReportPortsService implements ReportDataPorts {
     );
   }
 
-  siteSettings(
-    siteId: string,
-    signal: AbortSignal,
-  ): ReturnType<ReportDataPorts['siteSettings']> {
+  siteSettings(siteId: string, signal: AbortSignal): ReturnType<ReportDataPorts['siteSettings']> {
     return withQuerySignal(signal, async () => {
       const s = await this.settings.getSite(siteId);
       return {

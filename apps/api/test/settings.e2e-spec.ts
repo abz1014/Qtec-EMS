@@ -44,7 +44,12 @@ describe('site settings e2e', () => {
   it('returns nulls for settings that were never set', async () => {
     const r = await get('/settings/site/s1');
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ ...NO_LIMITS, siteId: 's1', contractMdiKw: null, emissionFactorKgPerKwh: null });
+    expect(r.body).toEqual({
+      ...NO_LIMITS,
+      siteId: 's1',
+      contractMdiKw: null,
+      emissionFactorKgPerKwh: null,
+    });
   });
 
   it('reads the stored values and ignores anything that is not a positive number', async () => {
@@ -59,7 +64,12 @@ describe('site settings e2e', () => {
       await c.end();
     }
     const r = await get('/settings/site/s1');
-    expect(r.body).toEqual({ ...NO_LIMITS, siteId: 's1', contractMdiKw: 1500, emissionFactorKgPerKwh: null });
+    expect(r.body).toEqual({
+      ...NO_LIMITS,
+      siteId: 's1',
+      contractMdiKw: 1500,
+      emissionFactorKgPerKwh: null,
+    });
   });
 
   it('404 for an unknown site', async () => {
@@ -73,9 +83,19 @@ describe('site settings e2e', () => {
       await c.query(`DELETE FROM app.site_setting WHERE site_id = 's1'`);
       const a = await call('PUT', '/settings/site/s1', { contractMdiKw: 1800 });
       expect(a.status).toBe(200);
-      expect(a.body).toEqual({ ...NO_LIMITS, siteId: 's1', contractMdiKw: 1800, emissionFactorKgPerKwh: null });
+      expect(a.body).toEqual({
+        ...NO_LIMITS,
+        siteId: 's1',
+        contractMdiKw: 1800,
+        emissionFactorKgPerKwh: null,
+      });
       const b = await call('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.45 });
-      expect(b.body).toEqual({ ...NO_LIMITS, siteId: 's1', contractMdiKw: 1800, emissionFactorKgPerKwh: 0.45 });
+      expect(b.body).toEqual({
+        ...NO_LIMITS,
+        siteId: 's1',
+        contractMdiKw: 1800,
+        emissionFactorKgPerKwh: 0.45,
+      });
       const rows = await c.query(
         `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT IN ('alarm_engine_alive', 'alarm_catchup_pending') ORDER BY key`,
       );

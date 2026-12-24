@@ -112,9 +112,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           label: 'Period power factor',
           value: fmtDigits(head.pf, 3),
           note:
-            head.pf < target
-              ? `Below ${target.toFixed(2)}`
-              : `At or above ${target.toFixed(2)}`,
+            head.pf < target ? `Below ${target.toFixed(2)}` : `At or above ${target.toFixed(2)}`,
         },
         {
           label: 'Lowest interval',

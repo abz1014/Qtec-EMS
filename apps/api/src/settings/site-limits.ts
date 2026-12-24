@@ -7,7 +7,10 @@ import {
 import type { SettingsRepository } from '../app-db/app.repositories';
 
 /** The limits the site entered on "Limits and targets" (null = not entered). */
-export async function readSiteLimits(repo: SettingsRepository, siteId: string): Promise<SiteLimits> {
+export async function readSiteLimits(
+  repo: SettingsRepository,
+  siteId: string,
+): Promise<SiteLimits> {
   const rows = await Promise.all(
     LIMIT_NAMES.map(
       async (n) =>
