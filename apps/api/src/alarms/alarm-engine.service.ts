@@ -334,6 +334,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private meta = new Map<string, Meta>();
   private idToKey = new Map<string, string>();
+  /** Rows the database stored under another id than the one the engine asked for (asked -> stored). */
+  private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
   private shelfInfo = new Map<string, { by: string; actorId: string | null; note: string }>();
   /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
@@ -2234,7 +2236,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private storeDetail(key: string, m: Meta, patch: Record<string, unknown>): void {
     const id = m.id;
     this.enqueueState(id, 'detail', `detail ${key}`, async () => {
-      await this.instances.setDetail(this.meta.get(key)?.id ?? id, patch);
+      await this.instances.setDetail(this.rowOf(id), patch);
     });
   }
 
@@ -2320,7 +2322,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         // built-in rules go with it): the feed must not read that as "restored" (X3Q-P2R-06)
         const clearReason = t.note === RULE_REMOVED_NOTE ? 'rule_removed' : undefined;
         this.enqueueState(id, 'dropout', `dropout ${key}`, async () => {
-          const rid = this.meta.get(key)?.id ?? id;
+          const rid = this.rowOf(id);
           if (need)
             await this.instances.recordExtreme(
               rid,
@@ -2341,7 +2343,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         m.ack = { at: t.at, by: t.actorId ?? 'system', note: t.note ?? null };
         this.enqueueState(id, 'ack', `ack ${key}`, async () => {
           await this.instances.ack(
-            this.meta.get(key)?.id ?? id,
+            this.rowOf(id),
             {
               by: t.actorId ?? 'system',
               actorId: t.actorId ?? null,
@@ -2356,7 +2358,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const by = m.actorName ?? t.actorId ?? 'system';
         m.actorName = undefined;
         this.enqueueState(id, 'shelve', `shelve ${key}`, async () => {
-          await this.instances.shelve(this.meta.get(key)?.id ?? id, {
+          await this.instances.shelve(this.rowOf(id), {
             until: new Date(s.shelvedUntil ?? t.at),
             by,
             note: t.note ?? '',
@@ -2371,7 +2373,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const by = m.actorName ?? null;
         m.actorName = undefined;
         this.enqueueState(id, 'unshelve', `unshelve ${key}`, async () => {
-          await this.instances.unshelve(this.meta.get(key)?.id ?? id, new Date(t.at), {
+          await this.instances.unshelve(this.rowOf(id), new Date(t.at), {
             by,
             actorId: t.actorId ?? null,
           });
@@ -2392,13 +2394,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (last === undefined || Math.abs(value - last) >= EXTREME_HISTORY_FRACTION * scale) {
           m.historyExtreme = value;
           this.enqueueState(id, 'extreme', `extreme ${key}`, async () => {
-            await this.instances.recordExtreme(this.meta.get(key)?.id ?? id, { value, phase, at });
+            await this.instances.recordExtreme(this.rowOf(id), { value, phase, at });
           });
         } else {
           this.extremesMerged += 1;
           this.enqueueState(id, 'extreme_silent', `extreme ${key}`, async () => {
             await this.instances.recordExtreme(
-              this.meta.get(key)?.id ?? id,
+              this.rowOf(id),
               { value, phase, at },
               { transition: false },
             );
@@ -2410,7 +2412,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       case 'unsuppress': {
         const on = t.kind === 'suppress';
         this.enqueueState(id, t.kind, `${t.kind} ${key}`, async () => {
-          await this.instances.setSuppressed(this.meta.get(key)?.id ?? id, on, new Date(t.at));
+          await this.instances.setSuppressed(this.rowOf(id), on, new Date(t.at));
         });
         break;
       }
@@ -2425,7 +2427,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             m.persisted.priority = s.priority;
             m.persisted.ruleName = s.ruleName;
             this.enqueueState(id, 'refresh', `refresh ${key}`, async () => {
-              await this.instances.pickup({ ...input, id: this.meta.get(key)?.id ?? id });
+              await this.instances.pickup({ ...input, id: this.rowOf(id) });
             });
           } else if (s.extremeValue !== null && s.extremeValue !== m.persisted.extreme) {
             const value = s.extremeValue;
@@ -2434,7 +2436,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             m.persisted.extreme = value;
             this.enqueueState(id, 'extreme_silent', `extreme ${key}`, async () => {
               await this.instances.recordExtreme(
-                this.meta.get(key)?.id ?? id,
+                this.rowOf(id),
                 { value, phase, at },
                 { transition: false },
               );
@@ -2446,12 +2448,19 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       m.persisted.chattering = s.chattering;
       const on = s.chattering;
       this.enqueueState(id, 'chattering', `chattering ${key}`, () =>
-        this.instances.setChattering(this.meta.get(key)?.id ?? id, on),
+        this.instances.setChattering(this.rowOf(id), on),
       );
     }
   }
 
+  /** The row of the occurrence queued as `id`: never the row of a newer occurrence of the same key. */
+  private rowOf(id: string): string {
+    return this.storedAs.get(id) ?? id;
+  }
+
   private remapId(key: string, from: string, to: string): void {
+    // noted before the check: a newer occurrence may hold the key by now, this one's queued writes still follow
+    this.storedAs.set(from, to);
     const m = this.meta.get(key);
     if (!m || m.id !== from) return;
     this.idToKey.delete(from);

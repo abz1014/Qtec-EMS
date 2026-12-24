@@ -4213,3 +4213,27 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     expect(notified.map((n) => n[1])).not.toContain(GAP_ID);
   });
 });
+
+describe('an alarm that ends and starts again before its rows are written', () => {
+  it('writes the drop-out on the row of the occurrence that ended', async () => {
+    const f = await make();
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    await f.host.flush();
+    // both changes before the queue runs
+    f.feed('m1', 'v_an', 50);
+    f.host.flushDeltas();
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    await f.host.flush();
+    const [first, second] = f.instances['pickup']!.mock.calls.map(
+      (c) => c[0] as { id: string; ruleId: string },
+    )
+      .filter((i) => i.ruleId === RULE_ID)
+      .map((i) => i.id);
+    expect(second).not.toBe(first);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[0])).toEqual([first]);
+  });
+});
