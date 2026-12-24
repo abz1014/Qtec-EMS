@@ -80,6 +80,8 @@ interface Unit {
   /** In the current rule scope. */
   live: boolean;
   insts: Map<string, Inst>;
+  /** Alarm levels another (user) rule reports while the value is past them (see `RuleBase.muted`). */
+  covered?: Set<string>;
   /** State of a state-type system check (upstream down, paused, write failures, chattering). */
   sys: { active: boolean; value: number | null } | null;
   /** Alarm text instead of the rule name (the reason of a rule_unresolved notice). */
@@ -118,6 +120,12 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'line_down',
   'line_gap',
 ]);
+
+/** Warning level -> the alarm level of the same limit. */
+const ALARM_LEVEL_OF: Readonly<Record<string, string>> = { lo: 'lolo', hi: 'hihi', warn: 'high' };
+const isWarning = (c: Condition): boolean => c.level in ALARM_LEVEL_OF;
+/** Note of the dropout of a warning that became an alarm: the condition did not end. */
+export const LEVEL_RAISED_NOTE = 'raised to alarm level';
 
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
   level === 'lo' || level === 'lolo' ? 'lo' : level === 'hi' || level === 'hihi' ? 'hi' : '';
@@ -729,8 +737,50 @@ export class AlarmEngineCore {
       default:
         conds = [];
     }
-    for (const c of conds) this.step(u, c, now, out);
+    this.stepLevels(u, conds, now, out);
     this.touchAttention(u);
+  }
+
+  /**
+   * Steps every level of a unit. For a `twoLevel` rule the alarm level goes first and the warning is not
+   * evaluated while the alarm is on, so one value is one alarm; the warning comes back (after its delay) when
+   * the alarm has ended and the value is still over the warning limit.
+   */
+  private stepLevels(u: Unit, conds: Condition[], now: number, out: EngineOutput): void {
+    const r = u.rule;
+    if (r.sweepLevels && conds.length > 0) {
+      for (const inst of [...u.insts.values()]) {
+        if (inst.suppressed || conds.some((c) => c.level === inst.level)) continue;
+        inst.onSince = null;
+        if (isActiveState(inst.state)) this.dropout(inst, now, out, RULE_REMOVED_NOTE);
+        else this.gc(inst);
+      }
+    }
+    if (!r.twoLevel) {
+      for (const c of conds) this.step(u, c, now, out);
+      return;
+    }
+    const muted = r.muted?.get(u.deviceId);
+    for (const c of [...conds].sort((a, b) => Number(isWarning(a)) - Number(isWarning(b)))) {
+      const upper = ALARM_LEVEL_OF[c.level];
+      const top = upper ? u.insts.get(upper) : undefined;
+      if ((top && isActiveState(top.state)) || (upper && u.covered?.has(upper))) {
+        const inst = u.insts.get(c.level);
+        if (!inst || inst.suppressed) continue;
+        inst.onSince = null;
+        if (isActiveState(inst.state)) this.dropout(inst, now, out, LEVEL_RAISED_NOTE);
+        else this.gc(inst);
+        continue;
+      }
+      if (!muted?.has(c.level)) {
+        this.step(u, c, now, out);
+        continue;
+      }
+      // a user rule reports this limit: remember that the value is past it (hysteresis as for an alarm)
+      if (c.status === 'violating') (u.covered ??= new Set()).add(c.level);
+      else if (c.status === 'ok') u.covered?.delete(c.level);
+      this.step(u, c.status === 'unknown' ? c : { ...c, status: 'ok' }, now, out);
+    }
   }
 
   private sysCond(u: Unit, active: boolean, value: number | null): Condition {
@@ -902,14 +952,14 @@ export class AlarmEngineCore {
     this.noteChatter(u, now, out);
   }
 
-  private dropout(inst: Inst, now: number, out: EngineOutput): void {
+  private dropout(inst: Inst, now: number, out: EngineOutput, note: string | null = null): void {
     inst.state = inst.state === 'active_unacked' ? 'rtn_unacked' : 'normal';
     inst.clearedAt = now;
     inst.offSince = null;
     inst.onSince = null;
     this.correlator.inactive(`${inst.key}#${inst.episode}`, now);
     this.recount(inst);
-    this.emit(out, inst, 'dropout', now, inst.lastValue);
+    this.emit(out, inst, 'dropout', now, inst.lastValue, null, note);
     this.gc(inst);
   }
 
@@ -1325,7 +1375,7 @@ export class AlarmEngineCore {
       episode: inst.episode,
       ruleId: r.id,
       ruleType: r.type,
-      ruleName: u.label ?? r.name,
+      ruleName: u.label ?? r.levelNames?.[inst.level] ?? r.name,
       siteId: r.siteId,
       deviceId: u.deviceId,
       level: inst.level,

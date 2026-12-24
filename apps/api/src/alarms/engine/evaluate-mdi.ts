@@ -17,11 +17,13 @@ export const MDI_DEFAULTS = {
 export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
   const tag = rule.tagKey ?? MDI_DEFAULTS.tagKey;
   const levels: { level: string; pct: number | null; priority: Condition['priority'] }[] = [];
-  levels.push({
-    level: 'warn',
-    pct: rule.warnPct ?? ctx.info.mdiAlarmPct ?? MDI_DEFAULTS.warnPct,
-    priority: rule.warnPriority ?? rule.priority,
-  });
+  // a two-level rule without `warnPct` has its alarm level only
+  if (!rule.twoLevel || rule.warnPct !== undefined)
+    levels.push({
+      level: 'warn',
+      pct: rule.warnPct ?? ctx.info.mdiAlarmPct ?? MDI_DEFAULTS.warnPct,
+      priority: rule.warnPriority ?? rule.priority,
+    });
   if (rule.highPct !== undefined)
     levels.push({ level: 'high', pct: rule.highPct, priority: rule.highPriority ?? 'high' });
   const mdi = ctx.info.contractMdiKw;

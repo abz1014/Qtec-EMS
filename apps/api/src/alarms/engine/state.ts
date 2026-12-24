@@ -56,6 +56,17 @@ export interface RuleBase {
   delayOffS: number;
   /** Built-in rule (priority and enabled are the only editable parts). */
   builtIn?: boolean;
+  /**
+   * N-12: a warning (`lo`/`hi`/`warn`) and an alarm (`lolo`/`hihi`/`high`) level of one limit. Only one of the
+   * two is ever active: while the alarm level is on, the warning is not.
+   */
+  twoLevel?: boolean;
+  /** An active alarm of a level the rule no longer has is ended (a limit or the rule changed under it). */
+  sweepLevels?: boolean;
+  /** Alarm text per level (the rule name where a level has none). */
+  levelNames?: Readonly<Record<string, string>>;
+  /** Per device, the levels a user's own rule already reports at the very same limit. */
+  muted?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 export interface ThresholdRule extends RuleBase {
@@ -125,7 +136,10 @@ export interface DemandMdiRule extends RuleBase {
 }
 export interface PfRule extends RuleBase {
   type: 'pf_min';
+  /** The alarm level when `twoLevel` (level `lolo`), else the only limit (level `on`). */
   min: number;
+  /** `twoLevel` only: the warning level (level `lo`); above `min`. */
+  warnMin?: number;
   lagOnly: boolean;
   minLoadKw?: number;
   deadband?: Deadband;

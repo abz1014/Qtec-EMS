@@ -8,22 +8,26 @@
  */
 
 /*
- * Levels (owner 2026-12-24): a quantity has a warning and an alarm level. The name of a value and of its stored
- * key says which one it is, so the other can be added next to it without renaming anything a site has saved.
- * Today each quantity has one level. It is the alarm level, except the frequency deviation of 0.5 Hz, which
- * N-12 makes the warning level (it still raises today's alarm).
+ * Levels (owner 2026-12-24, N-12): a quantity has a warning and an alarm level. The name of a value and of its
+ * stored key says which one it is. The unbalance limits have the alarm level only (N-12 gives one value).
  */
 
 /** Built-in defaults, used when neither the meter nor the site gives a value. */
 export const LIMIT_DEFAULTS = {
   vlnNominalV: 230,
   vllNominalV: 400,
+  voltageWarnPct: 6,
   voltageAlarmPct: 10,
   vUnbalanceAlarmPct: 2,
   freqNominalHz: 50,
   freqWarnHz: 0.5,
+  freqAlarmHz: 1,
   iUnbalanceAlarmPct: 10,
+  thdVWarnPct: 5,
+  thdVAlarmPct: 8,
+  pfWarnMin: 0.92,
   pfAlarmMin: 0.9,
+  mdiWarnPct: 85,
   mdiAlarmPct: 90,
 } as const;
 
@@ -37,12 +41,18 @@ export type SiteLimits = Record<LimitName, number | null>;
 export const LIMIT_SETTING_KEYS: Record<LimitName, string> = {
   vlnNominalV: "voltage_nominal_ln_v",
   vllNominalV: "voltage_nominal_ll_v",
+  voltageWarnPct: "voltage_warning_deviation_pct",
   voltageAlarmPct: "voltage_alarm_deviation_pct",
   vUnbalanceAlarmPct: "voltage_unbalance_alarm_pct",
   freqNominalHz: "frequency_nominal_hz",
   freqWarnHz: "frequency_warning_deviation_hz",
+  freqAlarmHz: "frequency_alarm_deviation_hz",
   iUnbalanceAlarmPct: "current_unbalance_alarm_pct",
+  thdVWarnPct: "thd_voltage_warning_pct",
+  thdVAlarmPct: "thd_voltage_alarm_pct",
+  pfWarnMin: "power_factor_warning_min",
   pfAlarmMin: "power_factor_alarm_min",
+  mdiWarnPct: "mdi_warning_pct",
   mdiAlarmPct: "mdi_alarm_pct",
 };
 
@@ -50,13 +60,19 @@ export const LIMIT_SETTING_KEYS: Record<LimitName, string> = {
 export const LIMIT_BOUNDS: Record<LimitName, { min?: number; max: number }> = {
   vlnNominalV: { max: 100_000 },
   vllNominalV: { max: 100_000 },
+  voltageWarnPct: { max: 50 },
   voltageAlarmPct: { max: 50 },
   vUnbalanceAlarmPct: { max: 100 },
   freqNominalHz: { max: 1000 },
   freqWarnHz: { max: 20 },
+  freqAlarmHz: { max: 20 },
   iUnbalanceAlarmPct: { max: 100 },
+  thdVWarnPct: { max: 100 },
+  thdVAlarmPct: { max: 100 },
+  pfWarnMin: { min: 0.5, max: 1 },
   /** 0.5 is also the lowest threshold the Power Factor report accepts. */
   pfAlarmMin: { min: 0.5, max: 1 },
+  mdiWarnPct: { max: 1000 },
   mdiAlarmPct: { max: 1000 },
 };
 
@@ -75,7 +91,8 @@ export function resolveLimit(
   site: Partial<SiteLimits> | null | undefined,
   meter?: number | null,
 ): ResolvedLimit {
-  if (meter !== null && meter !== undefined) return { value: meter, source: "meter" };
+  if (meter !== null && meter !== undefined)
+    return { value: meter, source: "meter" };
   const s = site?.[name];
   if (s !== null && s !== undefined) return { value: s, source: "site" };
   return { value: LIMIT_DEFAULTS[name], source: "default" };

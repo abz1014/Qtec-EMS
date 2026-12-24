@@ -29,6 +29,9 @@ const limit = (name: LimitName, label: string, unit: string, hint?: string): Lim
   hint,
 });
 
+const WARNING = 'A warning is raised only while this is tighter than the alarm value.';
+const NO_ALARM = 'No alarm is raised from this value yet: its priority and delay are not set.';
+
 /** The values of "Limits and targets", in the order and groups of the page. */
 export const GROUPS: { title: string; fields: LimitField[] }[] = [
   {
@@ -36,24 +39,31 @@ export const GROUPS: { title: string; fields: LimitField[] }[] = [
     fields: [
       limit('vlnNominalV', 'Nominal phase voltage, line to neutral (V)', 'V'),
       limit('vllNominalV', 'Nominal line voltage, line to line (V)', 'V'),
+      limit('voltageWarnPct', 'Voltage warning: deviation from nominal (%)', '%', WARNING),
       limit('voltageAlarmPct', 'Voltage alarm: deviation from nominal (%)', '%'),
-      limit('vUnbalanceAlarmPct', 'Voltage unbalance alarm level (%)', '%'),
+      limit('vUnbalanceAlarmPct', 'Voltage unbalance alarm level (%)', '%', NO_ALARM),
+      limit('thdVWarnPct', 'Voltage THD warning level (%)', '%', NO_ALARM),
+      limit('thdVAlarmPct', 'Voltage THD alarm level (%)', '%', NO_ALARM),
     ],
   },
   {
     title: 'Frequency',
     fields: [
       limit('freqNominalHz', 'Nominal frequency (Hz)', 'Hz'),
-      limit('freqWarnHz', 'Allowed frequency deviation from nominal (Hz)', 'Hz'),
+      limit('freqWarnHz', 'Frequency warning: deviation from nominal (Hz)', 'Hz', WARNING),
+      limit('freqAlarmHz', 'Frequency alarm: deviation from nominal (Hz)', 'Hz'),
     ],
   },
   {
     title: 'Current',
-    fields: [limit('iUnbalanceAlarmPct', 'Current unbalance alarm level (%)', '%')],
+    fields: [limit('iUnbalanceAlarmPct', 'Current unbalance alarm level (%)', '%', NO_ALARM)],
   },
   {
     title: 'Power factor',
-    fields: [limit('pfAlarmMin', 'Power factor alarm: lowest allowed', '')],
+    fields: [
+      limit('pfWarnMin', 'Power factor warning: lowest allowed, lagging', '', WARNING),
+      limit('pfAlarmMin', 'Power factor alarm: lowest allowed', ''),
+    ],
   },
   {
     title: 'Demand',
@@ -65,6 +75,7 @@ export const GROUPS: { title: string; fields: LimitField[] }[] = [
         max: MDI_MAX_KW,
         hint: 'The demand your utility contract allows. Gauges and demand alarms compare against it.',
       },
+      limit('mdiWarnPct', 'Demand warning level (% of contract maximum demand)', '%', WARNING),
       limit('mdiAlarmPct', 'Demand alarm level (% of contract maximum demand)', '%'),
     ],
   },

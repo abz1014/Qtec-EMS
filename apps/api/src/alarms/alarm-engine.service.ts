@@ -68,7 +68,7 @@ import {
   replayWindow,
   type CatchUpWindow,
 } from './engine/catchup';
-import { AlarmEngineCore, RULE_REMOVED_NOTE } from './engine/engine';
+import { AlarmEngineCore, LEVEL_RAISED_NOTE, RULE_REMOVED_NOTE } from './engine/engine';
 import {
   PRIORITY_ORDER,
   isActiveState,
@@ -83,6 +83,7 @@ import {
   type ValueDelta,
 } from './engine/state';
 import { SYSTEM_RULE_IDS, buildSystemRules, type SystemRuleOverride } from './engine/system-rules';
+import { buildPqRules, demandLevels, muteDuplicates, withLimitLevels } from './limit-levels';
 import { docToEngineRule, legacyToEngineRules, parseRuleDoc, sumDemand } from './rule-mapper';
 import { ensureSeeded } from './rule-seed';
 import { ScopeResolver, type SiteDir } from './scope-resolver';
@@ -825,6 +826,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const refsOf = (id: string): DeviceRefs =>
         withSiteLimits(refs.get(id) ?? NO_REFS, siteLimits);
 
+      const siteFrom = all.length;
       const legacy = users.filter((r) => r.legacy);
       const legacyDevices = this.resolver.resolveLegacy(dir, legacy);
       for (const r of legacy) {
@@ -836,7 +838,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         );
         for (const e0 of eng) {
           // demand over several incomers: one rule that sums them (the alarm carries the first incomer)
-          const e = sumDemand(e0);
+          const e = sumDemand(
+            withLimitLevels(e0, r.params, refsOf(e0.deviceIds[0] ?? ''), siteLimits),
+          );
           add(e, { dbRuleId: r.id, kind: r.kind, unit: unitOf(e), revision: r.revision });
         }
       }
@@ -859,7 +863,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           devices = src.ids;
           if (src.unresolved) why.set(r.id, src.unresolved);
         } else devices = this.resolver.scopeDevices(dir, doc.scope);
-        const eng = sumDemand(docToEngineRule(r, doc, devices));
+        let eng = sumDemand(docToEngineRule(r, doc, devices));
+        // N-12: a demand rule without its own percentages follows the site's two levels
+        if (eng.type === 'demand_mdi' && eng.warnPct === undefined && eng.highPct === undefined)
+          eng = demandLevels(eng, siteLimits);
         add(eng, {
           dbRuleId: r.id,
           kind: r.kind,
@@ -870,6 +877,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             : {}),
         });
       }
+      for (const r of buildPqRules(siteId, dir.enabledIds, siteLimits))
+        add(r, { dbRuleId: systemRuleUuid(r.id), kind: r.type, unit: unitOf(r), revision: 1 });
+      // a user's rule at the very same limit is the one that reports it
+      all.splice(siteFrom, all.length - siteFrom, ...muteDuplicates(all.slice(siteFrom)));
       if (primary) {
         // The legacy comm-loss rule is the same condition as the built-in one: it stays the owner of comm loss
         // (priority, enabled and delays of existing sites are kept) and the built-in is not added next to it.
@@ -1019,7 +1030,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           });
           continue;
         }
-        if (r.level === '' && LEVELLED_RULES.has(rule.type)) {
+        if (r.level === '' && (LEVELLED_RULES.has(rule.type) || rule.twoLevel)) {
           // a W5 row written before levels existed: the engine tracks this rule per level, so the row cannot be
           // continued; it is closed and the engine raises a fresh row if the condition still holds
           toClose.push({
@@ -2124,7 +2135,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const last = s.lastValue;
         // the engine drops an alarm without the condition ending when its rule is removed (a retired meter's
         // built-in rules go with it): the feed must not read that as "restored" (X3Q-P2R-06)
-        const clearReason = t.note === RULE_REMOVED_NOTE ? 'rule_removed' : undefined;
+        // a warning that became an alarm did not end either
+        const clearReason =
+          t.note === RULE_REMOVED_NOTE
+            ? 'rule_removed'
+            : t.note === LEVEL_RAISED_NOTE
+              ? 'raised_to_alarm'
+              : undefined;
         this.enqueueState(id, 'dropout', `dropout ${key}`, async () => {
           const rid = this.meta.get(key)?.id ?? id;
           if (need)

@@ -51,6 +51,24 @@ const PARAM_LIMIT: Record<string, LimitName> = {
   pct: 'mdiAlarmPct',
 };
 
+/** The two levels a rule with every value empty raises (N-12). */
+const LEVEL_LIMITS: Partial<
+  Record<AlarmKind, { warn: LimitName; alarm: LimitName; unit: string }>
+> = {
+  voltage_ln: { warn: 'voltageWarnPct', alarm: 'voltageAlarmPct', unit: '% from nominal' },
+  frequency: { warn: 'freqWarnHz', alarm: 'freqAlarmHz', unit: 'Hz from nominal' },
+  power_factor: { warn: 'pfWarnMin', alarm: 'pfAlarmMin', unit: '(lagging)' },
+  demand_mdi: { warn: 'mdiWarnPct', alarm: 'mdiAlarmPct', unit: '% of contract MDI' },
+};
+
+function levelsHint(kind: AlarmKind, site: Partial<SiteLimits> | undefined): string | null {
+  const l = LEVEL_LIMITS[kind];
+  if (!l) return null;
+  const warn = resolveLimit(l.warn, site).value;
+  const alarm = resolveLimit(l.alarm, site).value;
+  return `With every value empty this rule warns at ${warn} and alarms at ${alarm} ${l.unit}. With a value typed in, it has that one level only.`;
+}
+
 /** What an empty rule parameter means. */
 function paramHint(name: string, site: Partial<SiteLimits> | undefined): string {
   const r = resolveLimit(PARAM_LIMIT[name]!, site);
@@ -205,6 +223,9 @@ function RuleCard({
     >
       <form onSubmit={submit} noValidate className="grid gap-4">
         <p className="m-0 text-sm text-muted">{KIND_HELP[rule.kind]}</p>
+        {levelsHint(rule.kind, site) && (
+          <p className="m-0 text-sm text-muted">{levelsHint(rule.kind, site)}</p>
+        )}
         {unresolved && <UnresolvedLine reason={unresolved} index={index} />}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <label className="flex items-center gap-2 self-end pb-2 text-sm">

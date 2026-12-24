@@ -10,6 +10,7 @@ import {
   type UserDto,
   type WeatherLocation,
   resolveLimit,
+  type LimitName,
   type SiteLimits,
 } from '@qtech-ems/contracts';
 
@@ -123,23 +124,35 @@ export function ruleCondition(
   site?: Partial<SiteLimits>,
 ): string {
   const p = r.params;
+  // N-12: a rule with every value empty warns at the first limit and alarms at the second
+  const two = Object.values(p).every((v) => v === null || v === undefined);
+  const of = (n: LimitName) => resolveLimit(n, site).value;
   switch (r.kind) {
     case 'voltage_ln': {
-      const tol = p.tolPct ?? resolveLimit('voltageAlarmPct', site).value;
-      return `Outside ${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} % of nominal`;
+      const band = (tol: number) => `${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} %`;
+      const tol = p.tolPct ?? of('voltageAlarmPct');
+      const warn = two && of('voltageWarnPct') < tol;
+      return `Outside ${band(tol)} of nominal${warn ? ` (warning outside ${band(of('voltageWarnPct'))})` : ''}`;
     }
     case 'frequency': {
-      const nom = p.nominalHz ?? resolveLimit('freqNominalHz', site).value;
-      const tol = p.tolHz ?? resolveLimit('freqWarnHz', site).value;
-      return `Outside ${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
+      const nom = p.nominalHz ?? of('freqNominalHz');
+      const band = (tol: number) => `${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
+      if (!two) return `Outside ${band(p.tolHz ?? of('freqWarnHz'))}`;
+      const warn = of('freqWarnHz') < of('freqAlarmHz');
+      return `Outside ${band(of('freqAlarmHz'))}${warn ? ` (warning outside ${band(of('freqWarnHz'))})` : ''}`;
     }
-    case 'power_factor':
-      return `Below ${fmtNum(p.min ?? resolveLimit('pfAlarmMin', site).value)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}`;
+    case 'power_factor': {
+      const min = p.min ?? of('pfAlarmMin');
+      const warn = two && of('pfWarnMin') > min;
+      return `Below ${fmtNum(min)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}${warn ? ` (warning below ${fmtNum(of('pfWarnMin'))})` : ''}`;
+    }
     case 'demand_mdi': {
-      const pct = p.pct ?? resolveLimit('mdiAlarmPct', site).value;
+      const pct = p.pct ?? of('mdiAlarmPct');
+      const warn = two && of('mdiWarnPct') < pct;
+      const note = warn ? ` (warning above ${fmtNum(of('mdiWarnPct'))} %)` : '';
       return contractMdiKw
-        ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)`
-        : `Above ${fmtNum(pct)} % of the contract MDI (not set)`;
+        ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)${note}`
+        : `Above ${fmtNum(pct)} % of the contract MDI (not set)${note}`;
     }
     default:
       return `No reply for ${delayText(r.raiseDelayS)}`;

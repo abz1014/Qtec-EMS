@@ -43,12 +43,18 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
     emissionFactorKgPerKwh: nullablePositive(EMISSION_FACTOR_MAX).optional(),
     vlnNominalV: limit("vlnNominalV"),
     vllNominalV: limit("vllNominalV"),
+    voltageWarnPct: limit("voltageWarnPct"),
     voltageAlarmPct: limit("voltageAlarmPct"),
     vUnbalanceAlarmPct: limit("vUnbalanceAlarmPct"),
     freqNominalHz: limit("freqNominalHz"),
     freqWarnHz: limit("freqWarnHz"),
+    freqAlarmHz: limit("freqAlarmHz"),
     iUnbalanceAlarmPct: limit("iUnbalanceAlarmPct"),
+    thdVWarnPct: limit("thdVWarnPct"),
+    thdVAlarmPct: limit("thdVAlarmPct"),
+    pfWarnMin: limit("pfWarnMin"),
     pfAlarmMin: limit("pfAlarmMin"),
+    mdiWarnPct: limit("mdiWarnPct"),
     mdiAlarmPct: limit("mdiAlarmPct"),
   })
   .strict();
