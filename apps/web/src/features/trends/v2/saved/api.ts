@@ -2,20 +2,41 @@ import {
   PERIOD_PRESETS,
   resolvePeriod,
   toSiteIsoMs,
+  TREND_SCHEMA_VERSION,
+  TrendDocSchema,
   type HierarchyResponse,
   type PeriodCut,
   type PeriodPreset,
   type TrendDoc,
 } from '@qtech-ems/contracts';
 import { resolveSources } from '@/shared/hierarchy/resolveSources';
-import { hourCeil, trendRange, type TrendPeriodId, type TrendRange } from '../model';
+import {
+  BUILDER_MAX_SERIES,
+  hourCeil,
+  QTY,
+  qtyOfTag,
+  trendRange,
+  type TrendPeriodId,
+  type TrendRange,
+} from '../model';
 
 /**
- * Saved trends (T5): the range of a stored `TrendDoc` (kind `trend`) and the resolution of its sources against the
- * hierarchy. The explorer's own conversion is in `explorer/entities.ts`. Pure, so it is unit tested without a browser.
+ * Saved trends (T5): conversion between the builder's state and a stored `TrendDoc` (kind `trend`), and the
+ * resolution of a stored doc's sources against the hierarchy. Pure, so it is unit tested without a browser.
  */
 
-/** Periods of the explorer, which are also the ones a saved trend can be edited with. */
+/** What the builder holds for a plotted trend. A custom window is epoch ms; the doc stores ISO text. */
+export interface BuilderState {
+  /** Meter device ids, in selection order. */
+  sel: string[];
+  /** Quantity key of `QTY`. */
+  qty: string;
+  period: TrendPeriodId;
+  /** Epoch ms; only for `period: 'window'`. */
+  win: { from: number; to: number } | null;
+}
+
+/** Periods the builder can show, which is also what it can load back from a saved doc. */
 const BUILDER_PERIODS: readonly TrendPeriodId[] = [
   'last_24h',
   'last_7d',
@@ -25,8 +46,67 @@ const BUILDER_PERIODS: readonly TrendPeriodId[] = [
   'this_month',
   'window',
 ];
+/** Periods whose end is "now": a saved trend of one of these follows the live reading. */
+const LIVE_PERIODS: readonly TrendPeriodId[] = ['last_24h', 'today', 'this_month'];
+
 /** Epoch ms as an ISO datetime with the site offset (`2026-12-03T21:16:29.123+05:00`); the milliseconds are kept. */
 export const siteIso = (ms: number): string => toSiteIsoMs(ms);
+
+/**
+ * The `TrendDoc` of a plotted builder state: one device series per meter on the left axis. A custom window is
+ * stored as `period: 'window'` plus ISO datetimes with the site offset; `this_month` stays a live preset.
+ * Null when there is nothing to save (no meter, or a window period without a window).
+ */
+export function builderToDoc(s: BuilderState): TrendDoc | null {
+  const q = QTY[s.qty];
+  if (!q || s.sel.length === 0) return null;
+  if (s.period === 'window' && !s.win) return null;
+  const doc = {
+    schemaVersion: TREND_SCHEMA_VERSION,
+    series: [...new Set(s.sel)]
+      .slice(0, BUILDER_MAX_SERIES)
+      .map((id) => ({ source: { kind: 'device' as const, id }, tagKey: q.tag })),
+    period: s.period,
+    ...(s.period === 'window' && s.win
+      ? { window: { from: siteIso(s.win.from), to: siteIso(s.win.to) } }
+      : {}),
+    live: LIVE_PERIODS.includes(s.period) && q.live,
+  };
+  const r = TrendDocSchema.safeParse(doc);
+  return r.success ? r.data : null;
+}
+
+/**
+ * The builder state of a stored doc, or null when the builder cannot show it without losing something (node
+ * sources, mixed or unknown tags, right axis, styles, axis titles, labels, compare, or a period the builder does
+ * not offer). Such a doc is still shown by the viewer; only "Edit in builder" is withheld.
+ */
+export function docToBuilder(doc: TrendDoc): BuilderState | null {
+  const tag = doc.series[0]?.tagKey;
+  const qty = tag ? qtyOfTag(tag) : null;
+  if (!qty) return null;
+  const plain = doc.series.every(
+    (s) =>
+      s.source.kind === 'device' &&
+      s.tagKey === tag &&
+      s.axis === 'left' &&
+      s.style === 'line' &&
+      s.label === undefined,
+  );
+  if (!plain || doc.compare !== 'none' || doc.showQuality) return null;
+  if (doc.yAxes.left !== undefined || doc.yAxes.right !== undefined) return null;
+  if (doc.series.length > BUILDER_MAX_SERIES) return null;
+  if (!BUILDER_PERIODS.includes(doc.period as TrendPeriodId)) return null;
+  const win = doc.window
+    ? { from: Date.parse(doc.window.from), to: Date.parse(doc.window.to) }
+    : null;
+  return {
+    sel: doc.series.map((s) => s.source.id),
+    qty,
+    period: doc.period as TrendPeriodId,
+    win: doc.period === 'window' ? win : null,
+  };
+}
 
 /**
  * Range of a stored doc's period at `now`. The periods of the builder use `trendRange`; any other preset runs
