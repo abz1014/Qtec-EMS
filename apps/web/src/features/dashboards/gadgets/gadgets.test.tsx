@@ -562,7 +562,13 @@ describe('Device status gadget', () => {
     expect(body[2]).toHaveTextContent('Online');
     expect(body[2]).toHaveTextContent('120 kWh');
     expect(body[2]).toHaveTextContent('100%');
-    expect(screen.getByText('1 of 3 online')).toBeInTheDocument();
+    expect(screen.getByText('Meters online 1/3')).toBeInTheDocument();
+  });
+
+  it('the Meters online tile words the count the same way (D5)', async () => {
+    stubApi(routes);
+    renderGadget(gadgetDoc({ type: 'fleet_health' }));
+    expect(await screen.findByText('Meters online 1/3')).toBeInTheDocument();
   });
 
   it('still renders when data health is unavailable', async () => {

@@ -25,6 +25,7 @@ type Store struct {
 	pool     *pgxpool.Pool
 	password string
 	desc     string
+	lastGood lastGoodState // markLastGood's failures: the skip and the warnings
 }
 
 // New builds a Store for the configured database. It does not connect: the

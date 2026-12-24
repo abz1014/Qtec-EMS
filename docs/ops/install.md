@@ -201,6 +201,8 @@ While the program files are being replaced and the database is migrated, both se
 
 By hand, only when the database was not changed: stop both services; for each of `bin`, `api`, `web`, `db`, `node` that is still in `previous\<time>`, rename the folder of the same name in the install root and move the old one there; copy `previous\<time>\VERSION.json` and the content of `previous\<time>\templates` back; delete `previous\upgrade-in-progress.json`; then for both services `Set-Service <name> -StartupType Automatic` and `Start-Service <name>`.
 
+Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown as "No data received since" can be too old; without migration 0026 the overview and topology requests fail, so the dashboards' live values, the Diagrams pages, Communications, the Trends status dots and Data Health (tile and report) do not work. After a rollback where the database was not restored from the backup, run 0026 down and up from the new release before upgrading again; if the backup was restored, skip this (the command and the check are in [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md)).
+
 ## Uninstall
 
 ```powershell

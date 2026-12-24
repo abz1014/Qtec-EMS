@@ -5,6 +5,8 @@ import { fmtSiteDateTime, fmtSiteTime } from '@/shared/lib/time';
 export interface NoDataState {
   since: string;
   message: string;
+  /** Nothing in the last 30 days: no time is quoted. */
+  overLookback?: boolean;
 }
 
 export interface DataHealthState {
@@ -28,6 +30,7 @@ export function dataHealthTone(ratio: number | null | undefined) {
 
 /** "No data received since 14:05" (site time; with the date when it is more than a day ago). */
 export function noDataText(n: NoDataState, now = Date.now()): string {
+  if (n.overLookback) return 'No data received in the last 30 days';
   const ms = Date.parse(n.since);
   const when = Number.isFinite(ms)
     ? now - ms > 86_400_000

@@ -75,8 +75,10 @@ paths:
     get:
       summary: All devices with latest values, online state and today's energy
       description: |
-        `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
-        seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
+        `online` is true when the newest row of one of the device's tags is GOOD and at most
+        ONLINE_THRESHOLD_S seconds old (default 15). `last_seen` is the newer of that good row's time
+        and the stored time of the last good reading; null only when neither exists. The same value is
+        `lastSeen` in /topology.
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
         counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the running production day of the device's site (the day start of its production calendar, default 06:00, in the site time zone; F-1), computed
         from the hourly rollups of ems_energy; null also when the production day does not start on a whole hour; null when the device has no such tag or no energy interval yet.
@@ -903,7 +905,7 @@ paths:
         `now` (default: the time of the call) and says so in `running`. Meters without a kWh counter are left out.
         Whole site days on which a meter has every minute measured are read as day rows, never as hour rows. Every
         meter must belong to `siteId` (required when the server has more than one site), and meters times days of the
-        period must not exceed 109,800 (300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
+        period must not exceed MAX_REPORT_METER_DAYS (default 109,800: 300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
         `@qtech-ems/contracts` (the one calculation the report and the Energy page share).
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -1212,6 +1214,9 @@ components:
         message:
           type: string
           description: '"Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
+        overLookback:
+          type: boolean
+          description: 'present and true when since is more than 30 days old: show "No data received in the last 30 days" instead of the time (owner answer B1)'
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]
