@@ -192,6 +192,16 @@ func runCollector(configPath string) error {
 	for _, w := range cfg.Warnings {
 		log.Warn("config warning", "warning", w)
 	}
+	// host name lookups run on the side: they must never hold up the start
+	go func() {
+		shared, notes := cfg.CheckSharedAddresses(context.Background(), nil, config.AddressLookupTimeout)
+		for _, w := range shared {
+			log.Warn("config warning", "warning", w)
+		}
+		for _, n := range notes {
+			log.Info("config note", "note", n)
+		}
+	}()
 
 	prg := newProgram(cfg, log)
 	svc, err := service.New(prg, serviceConfig(configPath))
