@@ -1,0 +1,58 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
+import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
+import { FleetHealthBody } from './HealthBodies';
+
+describe('Data Health by Meter', () => {
+  it('words the online count like every other tile (D5) and a long silence by the horizon (B1)', async () => {
+    const meter = (id: string, online: boolean) => ({
+      id,
+      name: id,
+      online,
+      last_seen: null,
+      values: {},
+      today_kwh: null,
+      today_complete: false,
+    });
+    const noData = {
+      since: '2026-01-01T00:00:00Z',
+      cause: 'no_meter_replies',
+      message: 'Collector running, no meter replies (RS-485/gateway/setup)',
+      overLookback: true,
+    };
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'S' }],
+      '/devices': () => ['a', 'b'].map((id) => ({ id, name: id, enabled: true })),
+      '/overview': () => ({ generated_at: '', devices: [meter('a', true), meter('b', false)] }),
+      '/data-health': () => ({
+        pct: 50,
+        goodSlots: 1,
+        expectedSlots: 2,
+        devices: [
+          { id: 'a', pct: 100, lastGood: null },
+          { id: 'b', pct: 0, lastGood: null, noData },
+        ],
+      }),
+    });
+    const doc = gadgetDoc({ type: 'fleet_health', title: 'Meters online' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <FleetHealthBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, undefined, { allMeters: true })}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Meters online 1/2')).toBeInTheDocument();
+    expect(screen.getByText('No data received in the last 30 days')).toBeInTheDocument();
+  });
+});

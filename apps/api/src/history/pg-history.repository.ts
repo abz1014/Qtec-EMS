@@ -25,14 +25,6 @@ const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id,
 const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
-/**
- * How far back (days) the search for a meter's last good reading looks. null = no limit, which scans a tag's whole
- * history when the meter never had a good reading (266 ms compressed, 3.6 s uncompressed on the reviewer's probe).
- * TODO: owner answer pending. The horizon, and the wording when nothing is found inside it, are the owner's choice;
- * do not pick a value here until it is given.
- */
-export const LAST_GOOD_LOOKBACK_DAYS: number | null = null;
-
 /** The energy rollups cut days at site midnight (Asia/Karachi, UTC+5 all year). */
 const SITE_OFFSET_MS = 5 * 3_600_000;
 
@@ -390,26 +382,13 @@ export class PgHistoryRepository extends HistoryRepository {
     return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
   }
 
-  async lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]> {
+  /** Read from device_last_good (migration 0026), which the collector keeps: no history search. */
+  async lastGoodReadings(deviceIds: string[]): Promise<LastGoodRecord[]> {
     if (deviceIds.length === 0) return [];
-    const params: unknown[] = [deviceIds, before.toISOString()];
-    let lower = '';
-    if (LAST_GOOD_LOOKBACK_DAYS !== null) {
-      params.push(new Date(before.getTime() - LAST_GOOD_LOOKBACK_DAYS * 86_400_000).toISOString());
-      lower = 'AND s.bucket >= $3::timestamptz';
-    }
-    const rows = await this.db.query<{ device_id: string; last_bucket: Date }>(
-      `SELECT t.device_id, MAX(f.last_bucket) AS last_bucket
-         FROM tag t
-        CROSS JOIN LATERAL (SELECT s.bucket AS last_bucket
-                              FROM sample_1m s
-                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz ${lower}
-                             ORDER BY s.bucket DESC LIMIT 1) f
-        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[])
-        GROUP BY t.device_id`,
-      params,
+    return this.db.query<LastGoodRecord>(
+      `SELECT device_id, last_good_at AS last_bucket FROM device_last_good WHERE device_id = ANY($1::text[])`,
+      [deviceIds],
     );
-    return rows.map((r) => ({ device_id: r.device_id, last_bucket: r.last_bucket }));
   }
 
   async collectorStatus(): Promise<CollectorStatusRecord> {

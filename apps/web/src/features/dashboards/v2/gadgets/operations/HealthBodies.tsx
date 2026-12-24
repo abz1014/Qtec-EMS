@@ -10,6 +10,7 @@ import {
 import { readPresetColors } from '@/design/charts/presets';
 import { noDataText } from '@/design';
 import { api, request } from '@/shared/api/client';
+import { metersOnlineText } from '@/shared/live/metersOnline';
 import { useAlarmCounts, useAlarmPollInterval } from '@/shared/alarms/store';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
@@ -96,9 +97,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
               : `${fmtNumber(q.data.pct, 0)} %`}
         </b>
         {q.data.noData && <small>{q.data.noData.message}</small>}
-        <small>
-          {online} of {rows.length} active meters online now
-        </small>
+        <small>{metersOnlineText(online, rows.length)}</small>
       </div>
       <div className="op-hl-chart">
         <Fill

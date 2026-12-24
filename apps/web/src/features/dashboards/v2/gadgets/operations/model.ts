@@ -500,7 +500,7 @@ export interface HealthRow {
   /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
   pct: number | null;
   /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
-  noData?: { since: string; message: string };
+  noData?: { since: string; message: string; overLookback?: boolean };
 }
 
 /**
@@ -511,7 +511,7 @@ export function healthRows(
   devices: readonly {
     id: string;
     pct: number | null;
-    noData?: { since: string; message: string };
+    noData?: { since: string; message: string; overLookback?: boolean };
   }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
@@ -521,7 +521,7 @@ export function healthRows(
       id: d.id,
       name: names.get(d.id)!,
       pct: d.pct,
-      ...(d.noData ? { noData: { since: d.noData.since, message: d.noData.message } } : {}),
+      ...(d.noData ? { noData: d.noData } : {}),
     }));
   const scored = rows
     .filter((r) => r.pct !== null)

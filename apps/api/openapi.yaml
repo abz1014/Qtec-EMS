@@ -903,7 +903,7 @@ paths:
         `now` (default: the time of the call) and says so in `running`. Meters without a kWh counter are left out.
         Whole site days on which a meter has every minute measured are read as day rows, never as hour rows. Every
         meter must belong to `siteId` (required when the server has more than one site), and meters times days of the
-        period must not exceed 109,800 (300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
+        period must not exceed MAX_REPORT_METER_DAYS (default 109,800: 300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
         `@qtech-ems/contracts` (the one calculation the report and the Energy page share).
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -1189,6 +1189,9 @@ components:
         message:
           type: string
           description: '"Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
+        overLookback:
+          type: boolean
+          description: 'present and true when since is more than 30 days old: show "No data received in the last 30 days" instead of the time (owner answer B1)'
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

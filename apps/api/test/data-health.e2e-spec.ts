@@ -177,6 +177,52 @@ describe('data health e2e', () => {
     ).toBe(400);
     expect((await get(`/data-health?siteId=a%20b&${Q}`)).status).toBe(400);
   });
+
+  // Kept last: it adds its own meter.
+  it('a meter silent beyond the window takes its stored last good reading; over 30 days gets the flag (B1)', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('dh-old', 's1', 'Old', 'generic', 40, 'tcp1', true)`,
+      );
+      await c.query(`UPDATE device SET enabled_at = NULL WHERE id = 'dh-old'`);
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('dh-old', 'p', 'W', false)`,
+      );
+      await c.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         SELECT date_trunc('minute', now()) - INTERVAL '40 days', id, 1, 1, 1, 6, 6, 0
+           FROM tag WHERE device_id = 'dh-old'`,
+      );
+      const window = () => {
+        const to = Date.now();
+        return `from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
+      };
+      const meter = async (extra: string) => {
+        const r = await get(`/data-health?siteId=s1&${window()}${extra}`);
+        return r.body.devices.find((d: { id: string }) => d.id === 'dh-old');
+      };
+      // the service caches an answer per query, so each step asks with its own window
+      const put = (age: string) =>
+        c.query(
+          `INSERT INTO device_last_good (device_id, last_good_at)
+           VALUES ('dh-old', date_trunc('minute', now()) - $1::interval)
+           ON CONFLICT (device_id) DO UPDATE SET last_good_at = EXCLUDED.last_good_at`,
+          [age],
+        );
+      await put('40 days');
+      expect((await meter('')).noData).toMatchObject({ overLookback: true });
+      await put('2 days');
+      await new Promise((r) => setTimeout(r, 20));
+      const recent = (await meter('')).noData;
+      expect(recent.overLookback).toBeUndefined();
+      expect(Date.now() - Date.parse(recent.since)).toBeLessThan(2 * 86_400_000 + 120_000);
+    } finally {
+      await c.end();
+    }
+  });
 });
 
 describe('data health: window starts at the first reading (e2e)', () => {
