@@ -985,9 +985,14 @@ function Get-DatabaseStateProblem([string]$State) {
 $script:UpgradeMarkerName = 'previous\upgrade-in-progress.json'
 $script:ProgramDirs = @('bin', 'api', 'web', 'db', 'node')
 
-function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs) {
+# $Schema is given from the moment the migrations start: the new program files are complete by then, and whether the
+# old ones may go back depends on whether the database is still at that version.
+function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs, [string]$Schema = '') {
     $o = [ordered]@{ previous = (Split-Path -Leaf $PrevDir); dirs = @($Dirs) }
-    Write-Utf8NoBom (Join-Path $Root $script:UpgradeMarkerName) (($o | ConvertTo-Json) + "`n")
+    if ($Schema) { $o.schema = $Schema }
+    $f = Join-Path $Root $script:UpgradeMarkerName
+    Write-Utf8NoBom $f (($o | ConvertTo-Json) + "`n")
+    Set-AdminOwner $f   # previous\ is checked on the next run: a file owned by the user would count as tampering
 }
 
 # $null when there is none. Throws when it cannot be trusted to say which folders to move.
@@ -997,16 +1002,20 @@ function Get-UpgradeMarker([string]$Root) {
     $o = try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { $null }
     $name = if ($o) { "$($o.previous)" } else { '' }
     $dirs = if ($o) { @($o.dirs | ForEach-Object { "$_" }) } else { @() }
-    if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0) {
+    $schema = if ($o -and $o.PSObject.Properties['schema']) { "$($o.schema)" } else { '' }
+    if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0 -or ($schema -and $schema -notmatch '^[0-9]+/(t|f|true|false)$')) {
         throw "$f is damaged. Put the folders of the newest previous\<time> back by hand (docs\ops\install.md, 'Interrupted upgrade'), then delete the file."
     }
-    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs }
+    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs; Schema = $schema; Migrating = [bool]$schema }
 }
 
 function Clear-UpgradeMarker([string]$Root) {
     $f = Join-Path $Root $script:UpgradeMarkerName
     if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
 }
+
+# One rename: all or nothing. Move-Item on a folder with an open file leaves it split between the two places.
+function Move-Folder([string]$From, [string]$To) { [IO.Directory]::Move($From, $To) }
 
 # Puts the old program folders, meter templates and VERSION.json back from $PrevDir. A new folder is renamed aside
 # first, the old one is moved back, and the new one is deleted only when everything is back. Safe to run again
@@ -1019,24 +1028,24 @@ function Restore-PreviousFiles {
         if (-not (Test-Path -LiteralPath $old)) { continue }
         if (Test-Path -LiteralPath $cur) {
             $to = Join-Path $PrevDir ("_new-{0}-{1}" -f $d, [guid]::NewGuid().ToString('N').Substring(0, 8))
-            Move-Item -LiteralPath $cur -Destination $to -ErrorAction Stop
+            Move-Folder $cur $to
             $aside += $to
         }
-        Move-Item -LiteralPath $old -Destination $cur -ErrorAction Stop
+        Move-Folder $old $cur
     }
     # shipped templates were copied over: copy the old ones back (templates added since then stay)
     $oldTemplates = Join-Path $PrevDir 'templates'
-    if (Test-Path -LiteralPath $oldTemplates) { Copy-Tree $oldTemplates (Join-Path $Root 'templates') }
+    if (Test-Path -LiteralPath $oldTemplates) { Copy-Tree $oldTemplates (Join-Path $Root 'templates'); Set-AdminOwnerTree (Join-Path $Root 'templates') }
     # the version record goes back with the files, or it would name the release that is not installed
     $vf = Join-Path $PrevDir 'VERSION.json'
-    if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force -ErrorAction Stop }
+    if (Test-Path -LiteralPath $vf) { Copy-Item -LiteralPath $vf -Destination (Join-Path $Root 'VERSION.json') -Force -ErrorAction Stop; Set-AdminOwner (Join-Path $Root 'VERSION.json') }
     foreach ($a in $aside) {
         try { Remove-Item -LiteralPath $a -Recurse -Force -ErrorAction Stop } catch { Write-Warn "could not delete ${a}: $($_.Exception.Message). Delete it by hand." }
     }
 }
 
 function Get-RestoreSteps([string]$Root, [string]$PrevDir) {
-    return "Put them back by hand: stop both services; for each folder that is still in $PrevDir (bin, api, web, db, node), rename the folder of the same name in $Root and move the old one there; copy $PrevDir\VERSION.json and the content of $PrevDir\templates back; delete $Root\$($script:UpgradeMarkerName); start the services."
+    return "Put them back by hand: stop both services; for each folder that is still in $PrevDir (bin, api, web, db, node), rename the folder of the same name in $Root and move the old one there; copy $PrevDir\VERSION.json and the content of $PrevDir\templates back; delete $Root\$($script:UpgradeMarkerName); then, for QtechEmsApi and QtechEmsCollector: Set-Service <name> -StartupType Automatic, and Start-Service <name>."
 }
 
 # Keeps the $Keep newest previous\<time> folders and never removes $Protect (the one of this run, even when the PC
@@ -1074,16 +1083,34 @@ function Set-ServicesStartByHand {
     return $text.Trim()
 }
 
-# After a successful run: services an earlier failure set to start by hand start automatically again.
-function Restore-ServicesStartAutomatic {
-    $done = @()
+# Before the program files are replaced: a power cut must not let half-copied files start with the PC. Returns the
+# services it changed (only those that started automatically).
+function Set-ServicesStartByHandForReplace {
+    $changed = @()
     foreach ($n in @($script:ApiService, $script:CollectorService)) {
-        if ((Get-ServiceStartMode $n) -ne 'Manual') { continue }
-        Invoke-Act "set service $n back to start automatically" { Set-ServiceStartMode $n 'Automatic' }
-        $done += $n
+        if ((Get-ServiceStartMode $n) -ne 'Automatic') { continue }
+        try { Set-ServiceStartMode $n 'Manual'; $changed += $n }
+        catch { Write-Warn "could not set $n to start by hand: $($_.Exception.Message). Do not switch the PC off during this upgrade." }
     }
-    if ($done.Count) { return "back to automatic start: $($done -join ', ')" }
-    return ''
+    return $changed
+}
+
+# After a successful run: services set to start by hand start automatically again. -Names limits it to those this run
+# changed (after a way back).
+function Restore-ServicesStartAutomatic {
+    param([string[]]$Names = @($script:ApiService, $script:CollectorService))
+    $done = @(); $bad = @()
+    foreach ($n in $Names) {
+        if ((Get-ServiceStartMode $n) -ne 'Manual') { continue }
+        try {
+            Invoke-Act "set service $n back to start automatically" { Set-ServiceStartMode $n 'Automatic' }
+            $done += $n
+        } catch { $bad += "$n ($($_.Exception.Message))" }
+    }
+    $text = ''
+    if ($done.Count) { $text = "back to automatic start: $($done -join ', ')" }
+    if ($bad.Count) { $text += " COULD NOT set to start automatically: $($bad -join ', '). Such a service will NOT start after a restart of the PC. Run: Set-Service <name> -StartupType Automatic." }
+    return $text.Trim()
 }
 
 # ------------------------------------------------- failed install (answer H2)
@@ -1149,13 +1176,14 @@ function Restore-ServicesAfterFailure {
     foreach ($n in @($script:CollectorService, $script:ApiService)) {
         try { & $Stop $n } catch { $notStopped += "$n ($($_.Exception.Message))" }
     }
-    $why = if (-not $DatabaseIntact) {
-        "the database was changed by a migration (schema before: $(if ($SchemaBefore) { $SchemaBefore } else { 'unknown' }), now: $(if ($SchemaAfter) { $SchemaAfter } else { 'unknown' }))"
-    } else { 'the program files were only partly replaced' }
-    $bk = if ($BackupDir) { " The backup taken before is in $BackupDir." } else { '' }
+    $why = if ($DatabaseIntact) { 'the program files were only partly replaced' }
+    elseif (-not $SchemaBefore -or -not $SchemaAfter) {
+        "the database could not be read, so it is not known whether a migration changed it (schema before: $(if ($SchemaBefore) { $SchemaBefore } else { 'unknown' }), now: $(if ($SchemaAfter) { $SchemaAfter } else { 'unknown' }))"
+    } else { "the database was changed by a migration (schema before: $SchemaBefore, now: $SchemaAfter)" }
+    $bk = if ($BackupDir) { " The backup taken before is in $BackupDir." } else { ' This run took no database backup: use your own, or the newest nightly dump.' }
     $text = "SERVICES LEFT STOPPED on purpose: $why. An older program on a newer database is worse than being down.`n" +
         "    What to do: 1) fix the error shown above; 2) run install\install.ps1 of the NEW release again (with -BackupDir <folder>): it finishes the work and starts the services.`n" +
-        "    Or go back: restore the database backup (docs\backup-restore.md, 'Restoring after a failed install'), put the old program files back, then start the services.$bk`n" +
+        "    Or go back: restore a database backup (docs\backup-restore.md, 'Restoring after a failed install'), put the old program files back, then start the services.$bk`n" +
         "    $(Set-ServicesStartByHand)"
     if ($notStopped.Count) { $text += "`n    COULD NOT stop: $($notStopped -join ', '). Stop them by hand with Stop-Service." }
     return $text

@@ -110,7 +110,7 @@ The copy task ends with an error (3) when the copy fails or the newest dump is o
 
 PowerShell module logging, when a site has it switched on, may record the password given to Task Scheduler for `svc-qtec-backup`: check the logging policy, and change that password if it was recorded.
 
-The installer never replaces an existing task. It checks each of the two, makes the one that is missing, tests the stored password of `ems_backup`, and lists in its summary what it did not apply. To set a task up anew: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false` (and `QtecEMS-DB-Backup-Copy`), then run `install.ps1` again. After `uninstall.ps1 -RemoveData` the stored password is gone: reinstall with `-ResetBackupPassword`.
+The installer never replaces an existing task. It checks each of the two, makes the one that is missing, tests the stored password of `ems_backup`, and lists in its summary what it did not apply. To set a task up anew: `Unregister-ScheduledTask -TaskName QtecEMS-DB-Backup -Confirm:$false` (and `QtecEMS-DB-Backup-Copy`), then run `install.ps1` again. After `uninstall.ps1 -RemoveData` both stored passwords are gone while the database logins remain: reinstall with `-ResetDbPassword -ResetBackupPassword` (every other tool that uses the `ems` login then needs the new password).
 
 ### Removing the backup setup
 
@@ -125,7 +125,7 @@ The installer never replaces an existing task. It checks each of the two, makes 
 
 Use this when the installer says the services are left stopped and you want to go back instead of finishing the new release. It loses the readings written after the backup, so agree it with the developer first.
 
-1. Keep the services stopped: `Stop-Service QtechEmsCollector, QtechEmsApi`. They are set to start automatically, so do not restart the PC before this is finished. While they are stopped no meter is read.
+1. Keep the services stopped: `Stop-Service QtechEmsCollector, QtechEmsApi`. The installer or upgrade set them to start by hand, so a restart of the PC does not start them; step 6 sets them back. While they are stopped no meter is read.
 2. Find the newest `.dump` taken before the failed run, in the backup folder given to the installer.
 3. Restore it into a new database (never over the old one), as the PostgreSQL administrator:
    ```powershell
@@ -148,8 +148,13 @@ Use this when the installer says the services are left stopped and you want to g
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -v ON_ERROR_STOP=1 -f repair-ownership.sql
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -f check-ownership.sql
    ```
-5. Put the old program files back: delete `bin`, `api`, `web`, `db` (and `node` if `previous` has one) in the install folder, move the folders from `previous\<time>` there, and copy `previous\<time>\VERSION.json` over `VERSION.json`.
-6. `Start-Service QtechEmsApi, QtechEmsCollector` and check both health addresses.
+5. Put the old program files back: delete `bin`, `api`, `web`, `db` (and `node` if `previous` has one) in the install folder, move the folders from `previous\<time>` there, copy the content of `previous\<time>\templates` over `templates`, and copy `previous\<time>\VERSION.json` over `VERSION.json`. If `previous\upgrade-in-progress.json` exists, delete it (else the next upgrade tries to finish or repair the upgrade you have just undone).
+6. Set both services back to start automatically, or nothing starts after the next restart of Windows, then start them and check both health addresses:
+   ```powershell
+   Set-Service QtechEmsApi -StartupType Automatic
+   Set-Service QtechEmsCollector -StartupType Automatic
+   Start-Service QtechEmsApi, QtechEmsCollector
+   ```
 
 ## Restore
 

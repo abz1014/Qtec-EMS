@@ -147,7 +147,7 @@ $logFile = $null
 $transcriptOn = $false
 $adminPw = $null; $dbPw = $null
 # what answer H2 needs to know when a run fails
-$run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false }
+$run = @{ WasRunning = @(); Quarantined = $false; FilesStarted = $false; FilesDone = $false; MigrationStarted = $false; SchemaBefore = ''; Healthy = $false; Dumped = $false }
 $taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $backupNotes = @(); $newAccountPw = $null
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
@@ -165,7 +165,8 @@ try {
     Write-Host "Q-Tech EMS installer  (WhatIf=$WhatIfPreference)"
     Write-Host "Release: $ReleaseDir   Install root: $Root"
     # an upgrade that was cut off (power cut) left program folders half copied: upgrade.ps1 puts them back first
-    if (Test-Path -LiteralPath (Join-Path $Root $script:UpgradeMarkerName)) {
+    $interrupted = Get-UpgradeMarker $Root
+    if ($interrupted -and -not $interrupted.Migrating) {
         throw "an upgrade of this install was interrupted. Run upgrade.ps1 (of the release you were upgrading to): it puts the previous program files back first. Nothing was changed."
     }
     # answer 164: read-only check, before any folder, file, service or database is touched
@@ -334,6 +335,13 @@ try {
             }
         }
 
+        # read before anything is stopped or a folder is locked: a dirty or unreadable database is refused
+        $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
+        if ($hasData) {
+            $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw)
+            if ($p) { throw $p }
+        }
+
         # answer 66: lock the folders before the first dump is written into them
         if ($taskPlan.UseLogin) {
             $reader = if ($copyPlan.Mode -eq 'Account' -or (Get-ScheduledTask -TaskName "$($script:BackupTask)-Copy" -ErrorAction SilentlyContinue)) { Get-BackupAccountSid } else { '' }
@@ -346,12 +354,8 @@ try {
         }
 
         # An existing database with data: stop the services and take the D-2 backup BEFORE anything changes.
-        $hasData = $dbExists -and ((Invoke-PsqlSql @q -User $AdminUser -Db $DbName -Password $adminPw -Sql "SELECT to_regclass('public.schema_migrations') IS NOT NULL;") -eq 't')
         if ($hasData) {
             Write-Info "database $DbName already holds data"
-            # read before anything is stopped: a dirty or unreadable database is refused
-            $p = Get-DatabaseStateProblem (Get-SchemaState -Psql $psql -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Password $adminPw)
-            if ($p) { throw $p }
             Stop-EmsServices
             if ($NoBackup) { Write-Warn '-NoBackup: no backup is taken before this run changes the database' }
             else {
@@ -360,6 +364,7 @@ try {
                     try {
                         & (Join-Path $ReleaseDir 'db\scripts\backup.ps1') -Dsn (Get-DbUrl $AdminUser $PgHost $PgPort $DbName) -Dir $BackupDir -NoPrune
                         if ($null -ne $LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "backup.ps1 failed (exit $LASTEXITCODE)" }
+                        $run.Dumped = $true
                     } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
                 }
             }
@@ -437,6 +442,7 @@ GRANT ems_app_rw TO $uq;
             $run.MigrationStarted = $true
             $env:PGPASSWORD = $dbPw
             try { & $mig -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+            if ($interrupted) { Clear-UpgradeMarker $Root }   # the database is migrated to this release
         }
         Set-Result 'Database' 'ok'
     }
@@ -526,6 +532,8 @@ GRANT ems_app_rw TO $uq;
     if ($taskPlan) {
         Write-Head 'Nightly backup'
         if ($taskPlan.RegisterDump -or $taskPlan.RegisterCopy) {
+            $makesAccount = [bool]$newAccountPw
+            try {
             if ($taskPlan.RegisterCopy) {
                 Initialize-BackupAccount -Password $(if ($copyCred) { $copyCred.Password }) -BackupDir $taskPlan.Dir
                 if ($newAccountPw) {
@@ -542,6 +550,12 @@ GRANT ems_app_rw TO $uq;
                 if ($BackupCopyTo -and ($copyPlan.Mode -ne 'Account' -or $copyCred)) { $t.CopyTo = $BackupCopyTo }
                 if ($copyCred) { $t.CopyCredential = $copyCred; if (-not $taskPlan.RegisterDump) { $t.CopyTaskOnly = $true } }
                 & (Join-Path $Root 'db\scripts\install-nightly-backup.ps1') @t
+            }
+            } catch {
+                if ($makesAccount) {
+                    $backupNotes += "the local account $($script:BackupAccount) may have been made by this run, and its password cannot be shown again. Before you run the installer again, remove it: Remove-LocalUser -Name $($script:BackupAccount) (the next run makes it again and shows a new password)."
+                }
+                throw
             }
             if ($copyPlan.Mode -eq 'Computer') { Write-Info "give $($copyPlan.Writer) write access to $BackupCopyTo (on the NAS: share and folder permissions)" }
             if ($taskPlan.RegisterCopy) { Write-Info "NEXT: store the NAS login in the Credential Manager of $($copyPlan.Writer) (docs\backup-restore.md, 'Workgroup PC')" }
@@ -563,7 +577,7 @@ GRANT ems_app_rw TO $uq;
         $text = Restore-ServicesAfterFailure -WasRunning $run.WasRunning `
             -FilesIntact ((-not $run.Quarantined) -and ((-not $run.FilesStarted) -or $run.FilesDone)) `
             -DatabaseIntact (Test-DatabaseIntact $run.MigrationStarted $run.SchemaBefore $after) `
-            -SchemaBefore $run.SchemaBefore -SchemaAfter $after -BackupDir $BackupDir `
+            -SchemaBefore $run.SchemaBefore -SchemaAfter $after -BackupDir $(if ($run.Dumped) { $BackupDir }) `
             -Start { param($n) Start-Service -Name $n } -Stop { param($n) Stop-ServiceWait $n 90 } `
             -AlreadyStopped @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ($run.WasRunning -notcontains $n -and (Get-ServiceStatusText $n) -eq 'Stopped') { $n } })
         if ($text) { Set-Result 'After failure' $text }

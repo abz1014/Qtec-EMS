@@ -197,7 +197,9 @@ Both cases, step by step, and how to test them: [../backup-restore.md](../backup
 
 ### Interrupted upgrade (power cut)
 
-While the program files are being replaced, `previous\upgrade-in-progress.json` names the folder that holds the old ones. Run `upgrade.ps1` again (the same new release): it first puts the old files back, then upgrades. `install.ps1` refuses until that is done. By hand: stop both services; for each of `bin`, `api`, `web`, `db`, `node` that is still in `previous\<time>`, rename the folder of the same name in the install root and move the old one there; copy `previous\<time>\VERSION.json` and the content of `previous\<time>\templates` back; delete `previous\upgrade-in-progress.json`; start the services.
+While the program files are being replaced and the database is migrated, both services are set to start by hand, so EMS does not start by itself after a power cut, and `previous\upgrade-in-progress.json` names the folder that holds the old files. Run `upgrade.ps1` again (the same new release). Cut off while the files were copied, or with the database unchanged: it first puts the old files back, then upgrades. Cut off after the database was changed: it keeps the new files, finishes the upgrade and never puts the old ones back (they do not fit the database). If PostgreSQL is not running at that moment, it puts nothing back and says so. `install.ps1` refuses while files are half copied; after the database step has started, `install.ps1` of the new release can also finish it.
+
+By hand, only when the database was not changed: stop both services; for each of `bin`, `api`, `web`, `db`, `node` that is still in `previous\<time>`, rename the folder of the same name in the install root and move the old one there; copy `previous\<time>\VERSION.json` and the content of `previous\<time>\templates` back; delete `previous\upgrade-in-progress.json`; then for both services `Set-Service <name> -StartupType Automatic` and `Start-Service <name>`.
 
 ## Uninstall
 

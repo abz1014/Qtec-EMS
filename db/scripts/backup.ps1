@@ -16,6 +16,7 @@
   already in -Dir. When a dump is still being written, or the newest one is older than 24 hours (the PC was off at
   night), it first waits up to -WaitMinutes (default 60) for the new dump. It also exits 3 when the dump it copies
   is older than 36 hours: the nightly dump has failed.
+  A dump dated more than 2 hours ahead of the clock is never taken as the newest.
 .EXAMPLE
   .\backup.ps1 -Dsn postgres://postgres@127.0.0.1:5432/ems_dev -Dir D:\Backups\ems -Keep 14 `
       -PasswordFile $env:USERPROFILE\.qtech-ems\pgpass.txt
@@ -56,6 +57,9 @@ function Get-CompleteDumps([string]$folder) {
     Get-ChildItem -LiteralPath $folder -File |
         Where-Object { $_.Name -match $pattern -and (Test-Path -LiteralPath "$($_.FullName).sha256") } | Sort-Object Name -Descending
 }
+# A dump dated ahead of the clock (the clock was wrong once, or has been set back since) is never "the newest": it
+# would be copied every night and would hide that the dump task fails. 2 hours cover a daylight-saving change.
+function Test-DumpInFuture([string]$name) { ((Get-DumpTime $name) - (Get-Date)).TotalHours -gt 2 }
 # Keeps $Keep complete dumps: the one of this run ($current) and the newest others. The one of this run is never
 # removed, even when its name sorts as the oldest (PC clock set back). A dump without a checksum is neither counted
 # nor removed.
@@ -76,14 +80,16 @@ if ($CopyOnly) {
     $deadline = (Get-Date).AddMinutes($WaitMinutes)
     $said = $false
     while ($true) {
-        $last = Get-CompleteDumps $Dir | Select-Object -First 1
+        $last = Get-CompleteDumps $Dir | Where-Object { -not (Test-DumpInFuture $_.Name) } | Select-Object -First 1
         $running = @(Get-ChildItem -LiteralPath $Dir -File | Where-Object {
-                $_.Name -match ('^' + [regex]::Escape($db) + '-\d{8}-\d{6}\.dump\.part$') -and ((Get-Date) - (Get-DumpTime $_.Name)).TotalHours -lt 2 }).Count -gt 0
+                $_.Name -match ('^' + [regex]::Escape($db) + '-\d{8}-\d{6}\.dump\.part$') -and -not (Test-DumpInFuture $_.Name) -and ((Get-Date) - (Get-DumpTime $_.Name)).TotalHours -lt 2 }).Count -gt 0
         $old = (-not $last) -or (((Get-Date) - (Get-DumpTime $last.Name)).TotalHours -gt 24)
         if ((-not $running -and -not $old) -or (Get-Date) -ge $deadline) { break }
         if (-not $said) { Write-Host "[backup] waiting up to $WaitMinutes minutes for the new dump"; $said = $true }
         Start-Sleep -Seconds $PollSeconds
     }
+    $ahead = @(Get-CompleteDumps $Dir | Where-Object { Test-DumpInFuture $_.Name })
+    if ($ahead.Count) { Write-Warning "[backup] $($ahead.Count) dump(s) in $Dir are dated in the future and are not treated as the newest: check the PC clock, then check or remove them." }
     if (-not $last) { [Console]::Error.WriteLine("[backup] ERROR: no complete dump of $db in $Dir"); exit 3 }
     $out = $last.FullName
     $hash = ((Get-Content -LiteralPath "$out.sha256" -TotalCount 1) -split '\s+')[0].ToLower()
