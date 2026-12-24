@@ -159,7 +159,7 @@ test('operator sees the hierarchy read-only with the reason', async ({ page }) =
   await page.goto('/setup/settings');
   await settle(page);
   await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveAttribute('readonly', '');
-  await expect(page.getByText('Admins can change this').first()).toBeVisible();
+  await expect(page.getByText('Only administrators can change this').first()).toBeVisible();
   expect(seen.consoleEntries).toEqual([]);
 });
 

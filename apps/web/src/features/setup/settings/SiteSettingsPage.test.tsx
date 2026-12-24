@@ -70,7 +70,7 @@ describe('SiteSettingsPage', () => {
       const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
       expect(mdi).toHaveValue('750');
       expect(mdi).toHaveAttribute('readonly');
-      expect(screen.getAllByText('Admins can change this').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('Only administrators can change this').length).toBeGreaterThan(0);
       expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
       fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
       expect(calls.some((c) => c.method === 'PUT')).toBe(false);
