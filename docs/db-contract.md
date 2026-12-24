@@ -292,6 +292,23 @@ different rows for an `actor` that differs only by case. `action`, `target_type`
 Index idea for later, if audit filters get slow on large logs: `(action, id DESC)` and `(actor_name, id DESC)`, which match
 the keyset order better than the current `(action, time DESC)` and `(actor_name, time DESC)`.
 
+### 3.9 Max kW guard and job limit (migration PG 0029; PostgreSQL only)
+
+SQL Server is frozen at version 15, so there is no twin.
+
+| Object | Rule |
+|---|---|
+| `app.device_setting` keys `max_kw`, `ct_primary_a`, `line_voltage_v` | per meter, `{"v": n}` with n > 0. Limit = `max_kw` if entered; else `sqrt(3) x line_voltage_v x ct_primary_a / 1000` when both are entered (line-to-line volts); else 5000 kW. `nominal_voltage_v` is never used |
+| `app.site_setting` key `energy_guard_tolerance` | `{"v": n}`; default 1.5 |
+| `energy_guard_limit` | limit per meter over time (`entered`, `derived`, `default`), written by triggers on the two settings tables and on `device`; a meter's first row holds from the beginning |
+| `energy_guard_setting` | one row: the guard start; an interval ending before it is never judged |
+| `ems_compute_energy_tag` | held when `ems_counter_to_kwh(unit, delta) * 3600 > max_kw * tolerance * max(seconds between the readings, 60)`, with the limit in force at the end reading; before gap spreading and the 7-day rule; rollovers included; a zero jump, a reset and other units are not judged. A reading rejected by a review is ignored |
+| `energy_held` | one row per held interval (tag, previous and current reading, values, jump, limit used); nothing for it in `energy_1m`, `energy_unallocated` or `energy_zero_stretch` |
+| `energy_held_open` (view) | the review list: held rows with no review |
+| `energy_guard_review` | one row per review (`accept`, `reject`, `meter_replaced`), with who, when and note; updates and deletes refused; kept by `down` |
+| `ems_energy_review(tag, prev_time, decision, rejected_time, by, note)` | records a review and queues the recount in `ems_late_range`; returns `(review_id, recount_from, recount_to)`; errors `P0002` not held, `23505` already reviewed, `22023` bad argument, `23514` empty name or note. Rights are checked by the API |
+| `ems_energy_recent_job`, `ems_energy_backfill_job` | set `timescaledb.max_tuples_decompressed_per_dml_transaction = 0` for their own transaction |
+
 ## 4. Retention defaults
 
 | Table | Default | Express profile | Notes |
