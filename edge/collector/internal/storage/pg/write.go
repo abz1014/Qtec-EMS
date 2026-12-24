@@ -133,14 +133,17 @@ WITH r AS (
 ), j AS (
   SELECT r.time, t.id AS tag_id, r.value, r.quality
   FROM r LEFT JOIN tag t ON t.device_id = r.device_id AND t.key = r.key
+), held AS (
+  SELECT id FROM tag WHERE meta ? 'pending_unit' -- held counters, see sync.go
 ), ins AS (
   INSERT INTO counter_reading (time, tag_id, value, quality)
   SELECT time, tag_id, value::numeric, quality FROM j WHERE tag_id IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM tag h WHERE h.id = j.tag_id AND h.meta ? 'pending_unit') -- held counter, see sync.go
+    AND tag_id NOT IN (SELECT id FROM held)
   ON CONFLICT (tag_id, time) DO NOTHING
   RETURNING 1
 )
-SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE tag_id IS NULL)`
+SELECT (SELECT count(*) FROM ins), (SELECT count(*) FROM j WHERE tag_id IS NULL),
+       (SELECT count(*) FROM j WHERE tag_id IN (SELECT id FROM held))`
 
 const insertEventsSQL = `
 WITH r AS (
@@ -229,11 +232,11 @@ func (s *Store) write(ctx context.Context, b model.Batch) (storage.WriteResult, 
 	}
 	if len(b.Counters) > 0 {
 		a := buildCounterArrays(b.Counters)
-		var ins, unk int64
-		if err := tx.QueryRow(ctx, insertCountersSQL, a.times, a.devices, a.keys, a.values, a.quality).Scan(&ins, &unk); err != nil {
+		var ins, unk, held int64
+		if err := tx.QueryRow(ctx, insertCountersSQL, a.times, a.devices, a.keys, a.values, a.quality).Scan(&ins, &unk, &held); err != nil {
 			return storage.WriteResult{}, fmt.Errorf("store: write counters: %w", err)
 		}
-		res.Counters, res.UnknownTags = ins, res.UnknownTags+int(unk)
+		res.Counters, res.UnknownTags, res.Held = ins, res.UnknownTags+int(unk), int(held)
 	}
 	if len(b.Events) > 0 {
 		var ins, unk int64

@@ -290,6 +290,13 @@ func (c *Config) validate() error {
 	return ve.err()
 }
 
+// A counter's register step (scale x unit factor, in Wh, VARh or VAh) outside
+// these bounds draws a warning.
+const (
+	minSaneCounterFactor = 1e-6
+	maxSaneCounterFactor = 1e6
+)
+
 // MaxSaneOfflineProbeInterval is the longest offline_probe_interval that does
 // not draw a warning (owner answer 100).
 const MaxSaneOfflineProbeInterval = 5 * time.Minute
@@ -411,7 +418,14 @@ func (t *Template) validate() error {
 			default:
 				ve.add(f("counter"), "tag %q: counter tags must use an integer type (got %q)", tg.Key, tg.Type)
 			}
-			if _, _, ok := CounterUnit(tg.Unit); !ok {
+			if tg.Unit == "" {
+				ve.add(f("unit"), "tag %q: No unit is set; a counter needs Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh", tg.Key)
+			} else if _, factor, ok := CounterUnit(tg.Unit); ok {
+				if per := tg.Scale * float64(factor); per > 0 && (per < minSaneCounterFactor || per > maxSaneCounterFactor) {
+					t.Warnings = append(t.Warnings, fmt.Sprintf("%s: tag %q: scale %v with unit %q makes one register step %v stored units; check it",
+						f("scale"), tg.Key, tg.Scale, tg.Unit, per))
+				}
+			} else {
 				ve.add(f("unit"), "tag %q: counter unit %q is not known; use Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh "+
 					"(the letter case of k and M matters)", tg.Key, tg.Unit)
 			}

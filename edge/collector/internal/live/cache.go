@@ -2,11 +2,13 @@
 package live
 
 import (
+	"maps"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 )
 
 // DefaultStaleFactor is the default multiple of Interval after which a good
@@ -53,6 +55,27 @@ type Cache struct {
 	staleFactor int
 	devs        map[string]*device
 	observer    func(dev, key string, e Entry)
+	withheld    map[quality.Key]bool
+}
+
+// SetWithheld replaces the set of tags whose value must not be published: a
+// counter whose saved unit differs from the unit it is read in. Their entries
+// read as config_error with no value. The real entry is kept underneath, so a
+// released tag shows its latest value at once.
+func (c *Cache) SetWithheld(keys map[quality.Key]bool) {
+	c.mu.Lock()
+	c.withheld = maps.Clone(keys)
+	c.mu.Unlock()
+}
+
+// mask hides the value of a withheld tag. The caller holds c.mu.
+func (c *Cache) mask(dev, key string, e Entry) Entry {
+	if c.withheld[quality.Key{Device: dev, Tag: key}] &&
+		(e.Quality == model.QualityGood || e.Quality == model.QualityStale) {
+		e.Value, e.Int, e.Lead = nil, nil, nil
+		e.Quality = model.QualityConfigError
+	}
+	return e
 }
 
 // SetObserver installs fn, called after every Set and, for every entry
@@ -95,9 +118,10 @@ func (c *Cache) Set(dev, key string, e Entry) {
 		d.online = true
 	}
 	obs := c.observer
+	seen := c.mask(dev, key, e.clone())
 	c.mu.Unlock()
 	if obs != nil {
-		obs(dev, key, e.clone())
+		obs(dev, key, seen)
 	}
 }
 
@@ -163,7 +187,7 @@ func (c *Cache) Get(dev, key string, now time.Time) (Entry, bool) {
 	if !ok {
 		return Entry{}, false
 	}
-	return c.applyStale(e.clone(), now), true
+	return c.mask(dev, key, c.applyStale(e.clone(), now)), true
 }
 
 // Snapshot returns a deep copy of all entries with stale applied.
@@ -174,7 +198,7 @@ func (c *Cache) Snapshot(now time.Time) map[string]map[string]Entry {
 	for name, d := range c.devs {
 		m := make(map[string]Entry, len(d.entries))
 		for k, e := range d.entries {
-			m[k] = c.applyStale(e.clone(), now)
+			m[k] = c.mask(name, k, c.applyStale(e.clone(), now))
 		}
 		out[name] = m
 	}

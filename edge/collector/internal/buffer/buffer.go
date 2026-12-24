@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -62,6 +63,11 @@ type Buffer struct {
 	mu       sync.Mutex
 	db       *sql.DB
 	maxBytes int64
+
+	factors map[quality.Key]*big.Rat // set by ConvertCounters
+	// heldUpTo is non-zero after a failed conversion: counter rows up to this
+	// id are neither replayed nor acknowledged until a restart converts them.
+	heldUpTo int64
 }
 
 // Open opens or creates the buffer database at path, creating parent
@@ -136,7 +142,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			fmax REAL,
 			n_good INTEGER,
 			n_total INTEGER,
-			counter_whole INTEGER)`}
+			counter_factor TEXT)`}
 	case ver == 0:
 		stmts = []string{
 			`ALTER TABLE rows ADD COLUMN fmin REAL`,
@@ -145,16 +151,16 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			`ALTER TABLE rows ADD COLUMN n_total INTEGER`,
 		}
 	}
-	// counter_whole marks counter rows that are already in the stored unit (see
-	// ConvertCounters). It is added without a new user_version so that an older
+	// counter_factor is the factor a counter row's value was made with; NULL =
+	// the raw register value (see ConvertCounters). It is added without a new user_version so that an older
 	// collector, after a rollback, can still open the file.
 	if tables != 0 {
 		var has int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('rows') WHERE name='counter_whole'`).Scan(&has); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('rows') WHERE name='counter_factor'`).Scan(&has); err != nil {
 			return fmt.Errorf("buffer: inspect columns: %w", err)
 		}
 		if has == 0 {
-			stmts = append(stmts, `ALTER TABLE rows ADD COLUMN counter_whole INTEGER`)
+			stmts = append(stmts, `ALTER TABLE rows ADD COLUMN counter_factor TEXT`)
 		}
 	}
 	stmts = append(stmts, `CREATE INDEX IF NOT EXISTS rows_kind_id ON rows(kind, id)`)
@@ -179,19 +185,39 @@ func firstWord(s string) string {
 	return s
 }
 
-// ConvertCounters converts, once, the counter rows buffered by a collector
-// that stored raw register values: each gets value x factor of its tag. It
-// runs in one transaction and marks every row it converts, so an interrupted
-// run changes nothing and a second run finds nothing to do. Rows of tags that
-// are not in factors are left as they are. A result outside int64 becomes a
-// bad value. It returns the number of rows converted.
-func (b *Buffer) ConvertCounters(ctx context.Context, factors map[quality.Key]*big.Rat) (int, error) {
+// ConvertCounters brings every buffered counter row to the factor its tag has
+// now (value = register x factor) and remembers the factors for the rows
+// appended later. A row from a collector without the conversion holds the raw
+// register value; a row made with another factor (the template changed during a
+// database outage) is rescaled through its register value. A row made with a
+// factor below 1 was rounded, cannot be rescaled and is dropped. Rows of tags
+// that are not in factors are left as they are. A result outside int64 becomes
+// a bad value.
+//
+// It runs in one transaction, so an interrupted run changes nothing and a
+// second run finds nothing to do. When it fails, the counter rows already in
+// the buffer are held back (not replayed, not deleted) until a later start.
+func (b *Buffer) ConvertCounters(ctx context.Context, factors map[quality.Key]*big.Rat) (converted, dropped int, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	b.factors, b.heldUpTo = factors, 0
+	var last int64
+	if err := b.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM rows`).Scan(&last); err != nil {
+		last = math.MaxInt64
+	}
+	converted, dropped, err = b.convertCounters(ctx)
+	if err != nil {
+		b.heldUpTo = last
+		return 0, 0, err
+	}
+	return converted, dropped, nil
+}
+
+func (b *Buffer) convertCounters(ctx context.Context) (converted, dropped int, err error) {
 	tx, err := b.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, fmt.Errorf("buffer: convert begin: %w", err)
+		return 0, 0, fmt.Errorf("buffer: convert begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -199,52 +225,78 @@ func (b *Buffer) ConvertCounters(ctx context.Context, factors map[quality.Key]*b
 		id       int64
 		dev, tag sql.NullString
 		val      sql.NullInt64
+		factor   sql.NullString
 	}
-	rs, err := tx.QueryContext(ctx, `SELECT id,device_id,tag_key,ival FROM rows WHERE kind=? AND counter_whole IS NULL`, kindCounter)
+	rs, err := tx.QueryContext(ctx, `SELECT id,device_id,tag_key,ival,counter_factor FROM rows WHERE kind=?`, kindCounter)
 	if err != nil {
-		return 0, fmt.Errorf("buffer: convert read: %w", err)
+		return 0, 0, fmt.Errorf("buffer: convert read: %w", err)
 	}
 	var old []row
 	for rs.Next() {
 		var r row
-		if err := rs.Scan(&r.id, &r.dev, &r.tag, &r.val); err != nil {
+		if err := rs.Scan(&r.id, &r.dev, &r.tag, &r.val, &r.factor); err != nil {
 			_ = rs.Close()
-			return 0, fmt.Errorf("buffer: convert scan: %w", err)
+			return 0, 0, fmt.Errorf("buffer: convert scan: %w", err)
 		}
-		old = append(old, r)
+		m := b.factors[quality.Key{Device: r.dev.String, Tag: r.tag.String}]
+		if m != nil && (!r.factor.Valid || r.factor.String != m.RatString()) {
+			old = append(old, r)
+		}
 	}
 	if err := rs.Close(); err != nil {
-		return 0, fmt.Errorf("buffer: convert read: %w", err)
+		return 0, 0, fmt.Errorf("buffer: convert read: %w", err)
 	}
 	if err := rs.Err(); err != nil {
-		return 0, fmt.Errorf("buffer: convert read: %w", err)
+		return 0, 0, fmt.Errorf("buffer: convert read: %w", err)
 	}
-	n := 0
+	one := big.NewRat(1, 1)
 	for _, r := range old {
-		m := factors[quality.Key{Device: r.dev.String, Tag: r.tag.String}]
-		if m == nil {
-			continue
+		m := b.factors[quality.Key{Device: r.dev.String, Tag: r.tag.String}]
+		from := one // NULL: the raw register value
+		if r.factor.Valid {
+			f, ok := new(big.Rat).SetString(r.factor.String)
+			if !ok || f.Sign() <= 0 {
+				f = new(big.Rat) // unreadable: cannot be rescaled
+			}
+			from = f
 		}
-		q := `UPDATE rows SET counter_whole=1 WHERE id=?`
-		args := []any{r.id}
+		q := `UPDATE rows SET counter_factor=? WHERE id=?`
+		args := []any{m.RatString(), r.id}
 		if r.val.Valid {
-			if v, ok := decode.Whole(r.val.Int64, m); ok {
-				q = `UPDATE rows SET ival=?, counter_whole=1 WHERE id=?`
-				args = []any{v, r.id}
-			} else {
-				q = `UPDATE rows SET ival=NULL, quality=?, counter_whole=1 WHERE id=?`
-				args = []any{int(model.QualityBadValue), r.id}
+			raw, ok := r.val.Int64, true
+			if from.Cmp(one) != 0 {
+				if from.Cmp(one) < 0 {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM rows WHERE id=?`, r.id); err != nil {
+						return 0, 0, fmt.Errorf("buffer: convert drop: %w", err)
+					}
+					dropped++
+					continue
+				}
+				raw, ok = decode.Whole(raw, new(big.Rat).Inv(from))
+			}
+			v := int64(0)
+			if ok {
+				v, ok = decode.Whole(raw, m)
+			}
+			switch {
+			case !ok:
+				q = `UPDATE rows SET ival=NULL, quality=?, counter_factor=? WHERE id=?`
+				args = []any{int(model.QualityBadValue), m.RatString(), r.id}
+				converted++
+			case v != r.val.Int64:
+				q = `UPDATE rows SET ival=?, counter_factor=? WHERE id=?`
+				args = []any{v, m.RatString(), r.id}
+				converted++
 			}
 		}
 		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
-			return 0, fmt.Errorf("buffer: convert row: %w", err)
+			return 0, 0, fmt.Errorf("buffer: convert row: %w", err)
 		}
-		n++
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("buffer: convert commit: %w", err)
+		return 0, 0, fmt.Errorf("buffer: convert commit: %w", err)
 	}
-	return n, nil
+	return converted, dropped, nil
 }
 
 // Close closes the database.
@@ -294,7 +346,7 @@ func (b *Buffer) insert(ctx context.Context, batch model.Batch) error {
 		_ = st.Close()
 	}
 	if len(batch.Counters) > 0 {
-		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality,counter_whole) VALUES(?,?,?,?,?,?,1)`)
+		st, err := tx.PrepareContext(ctx, `INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality,counter_factor) VALUES(?,?,?,?,?,?,?)`)
 		if err != nil {
 			return fmt.Errorf("buffer: prepare: %w", err)
 		}
@@ -303,7 +355,11 @@ func (b *Buffer) insert(ctx context.Context, batch model.Batch) error {
 			if c.Value != nil {
 				v = *c.Value
 			}
-			if _, err := st.ExecContext(ctx, kindCounter, c.Time.UnixMilli(), c.DeviceID, c.TagKey, v, int(c.Quality)); err != nil {
+			var factor any
+			if m := b.factors[quality.Key{Device: c.DeviceID, Tag: c.TagKey}]; m != nil {
+				factor = m.RatString()
+			}
+			if _, err := st.ExecContext(ctx, kindCounter, c.Time.UnixMilli(), c.DeviceID, c.TagKey, v, int(c.Quality), factor); err != nil {
 				_ = st.Close()
 				return fmt.Errorf("buffer: insert counter: %w", err)
 			}
@@ -424,7 +480,8 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 	var out model.Batch
 	var lastID int64
 	rs, err := b.db.QueryContext(ctx,
-		`SELECT id,kind,time_ms,device_id,tag_key,fval,ival,quality,event_id,event_kind,detail,fmin,fmax,n_good,n_total FROM rows ORDER BY id LIMIT ?`, limit)
+		`SELECT id,kind,time_ms,device_id,tag_key,fval,ival,quality,event_id,event_kind,detail,fmin,fmax,n_good,n_total FROM rows
+		 WHERE NOT (kind=? AND id<=?) ORDER BY id LIMIT ?`, kindCounter, b.heldUpTo, limit)
 	if err != nil {
 		return out, 0, fmt.Errorf("buffer: peek: %w", err)
 	}
@@ -508,7 +565,7 @@ func (b *Buffer) Peek(ctx context.Context, limit int) (model.Batch, int64, error
 func (b *Buffer) Ack(ctx context.Context, upToID int64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, err := b.db.ExecContext(ctx, `DELETE FROM rows WHERE id<=?`, upToID); err != nil {
+	if _, err := b.db.ExecContext(ctx, `DELETE FROM rows WHERE id<=? AND NOT (kind=? AND id<=?)`, upToID, kindCounter, b.heldUpTo); err != nil {
 		return fmt.Errorf("buffer: ack: %w", err)
 	}
 	if _, err := b.db.ExecContext(ctx, `PRAGMA incremental_vacuum`); err != nil {

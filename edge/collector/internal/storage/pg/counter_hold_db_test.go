@@ -1,11 +1,17 @@
 package pg_test
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/storage"
 )
 
@@ -29,6 +35,8 @@ func unitSpec(unit, factor string) storage.SyncSpec {
 func TestSyncHoldsCounterWithHistoryWhenUnitChanges(t *testing.T) {
 	s, conn := newStore(t)
 	ctx := context.Background()
+	var logged bytes.Buffer
+	s.SetLogger(slog.New(slog.NewTextHandler(&logged, nil)))
 	sync := func(sp storage.SyncSpec) {
 		t.Helper()
 		if err := s.Sync(ctx, sp); err != nil {
@@ -45,6 +53,9 @@ func TestSyncHoldsCounterWithHistoryWhenUnitChanges(t *testing.T) {
 		}}, storage.PathLive)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if r.Counters+int64(r.Held) != 2 {
+			t.Fatalf("stored %d, held %d", r.Counters, r.Held)
 		}
 		return r.Counters
 	}
@@ -66,22 +77,54 @@ func TestSyncHoldsCounterWithHistoryWhenUnitChanges(t *testing.T) {
 	if events() != 1 {
 		t.Fatalf("events %d, want one per hold", events())
 	}
+	if count(t, conn, `SELECT count(*) FROM event WHERE detail->>'message' =
+		'Energy counter e_act_del is not being saved: its unit or scale changed. Run the unit correction.'`) != 1 {
+		t.Fatal("event message missing")
+	}
+	for _, part := range []string{"level=ERROR", "counter held", "device=mtr-10", "tag=e_act_del", "saved_unit=kWh", "new_factor=1000"} {
+		if !strings.Contains(logged.String(), part) {
+			t.Fatalf("hold log misses %q: %s", part, logged.String())
+		}
+	}
+	changed, err := s.ChangedCounters(ctx, unitSpec("Wh", "1000"))
+	if err != nil || len(changed) != 1 || !changed[quality.Key{Device: "mtr-10", Tag: "e_act_del"}] {
+		t.Fatalf("changed counters %v err %v", changed, err)
+	}
 	if n := write(); n != 1 {
 		t.Fatalf("stored %d, want only the other counter", n)
 	}
 
+	// A rollover size that arrives with the change is kept pending too.
+	withBits := unitSpec("Wh", "1000")
+	withBits.Devices[0].Tags[0].Meta["rollover_modulus"] = "4294967296000"
+	sync(withBits)
+	if count(t, conn, `SELECT count(*) FROM tag WHERE meta->>'pending_rollover_modulus' = '4294967296000' AND NOT meta ? 'rollover_modulus'`) != 1 {
+		t.Fatal("pending rollover modulus missing")
+	}
+	sync(unitSpec("Wh", "1000"))
+	if count(t, conn, `SELECT count(*) FROM tag WHERE meta ? 'pending_rollover_modulus'`) != 0 {
+		t.Fatal("pending rollover modulus must go with the template's rollover_bits")
+	}
+	sync(withBits)
+
 	// What the correction command does to the tag row.
 	if _, err := conn.Exec(ctx, `UPDATE tag SET unit = meta->>'pending_unit',
-		meta = (meta - 'pending_unit' - 'pending_factor') || jsonb_build_object('counter_factor', meta->>'pending_factor')
+		meta = (meta - 'pending_unit' - 'pending_factor' - 'pending_rollover_modulus' - 'rollover_modulus')
+		  || jsonb_build_object('counter_factor', meta->>'pending_factor')
+		  || jsonb_strip_nulls(jsonb_build_object('rollover_modulus', meta->>'pending_rollover_modulus'))
 		WHERE key = 'e_act_del'`); err != nil {
 		t.Fatal(err)
 	}
 	if n := write(); n != 2 { // released without a restart
 		t.Fatalf("stored %d after correction", n)
 	}
-	sync(unitSpec("Wh", "1000"))
-	if count(t, conn, tagRow, "Wh", "1000", "") != 1 || events() != 1 {
-		t.Fatal("a corrected counter must not be held again")
+	if changed, err := s.ChangedCounters(ctx, unitSpec("Wh", "1000")); err != nil || len(changed) != 0 {
+		t.Fatalf("released counter still changed: %v %v", changed, err)
+	}
+	sync(withBits)
+	evBefore := events()
+	if count(t, conn, tagRow, "Wh", "1000", "") != 1 || evBefore != 4 {
+		t.Fatalf("a corrected counter must not be held again (%d events)", evBefore)
 	}
 
 	// A scale change with the same unit is held too.
@@ -106,5 +149,54 @@ func TestSyncDoesNotHoldWithoutHistory(t *testing.T) {
 	}
 	if count(t, conn, `SELECT count(*) FROM tag WHERE key = 'e_act_del' AND unit = 'Wh' AND NOT meta ? 'pending_unit'`) != 1 {
 		t.Fatal("a counter with no saved readings takes the new unit at once")
+	}
+}
+
+func held(t *testing.T, conn *pgx.Conn) int {
+	t.Helper()
+	return count(t, conn, `SELECT count(*) FROM tag WHERE meta ? 'pending_unit'`)
+}
+
+// What counts as a change, and what counts as history.
+func TestSyncHoldEdges(t *testing.T) {
+	for _, c := range []struct {
+		name, savedUnit, newUnit, factor string
+		history                          string
+		want                             int
+	}{
+		{"another spelling of the same unit", "varh", "VARh", "", "reading", 0},
+		{"saved kWh, now read in Wh", "kWh", "Wh", "", "reading", 1},
+		{"only readings without a number", "kWh", "Wh", "1000", "null", 0},
+		{"history only in the daily energy", "kWh", "Wh", "1000", "energy", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, conn := newStore(t)
+			ctx := context.Background()
+			if err := s.Sync(ctx, unitSpec(c.savedUnit, "")); err != nil {
+				t.Fatal(err)
+			}
+			at := model.Now().Add(-time.Hour)
+			r := model.CounterReading{Time: at, DeviceID: "mtr-10", TagKey: "e_act_del", Value: i64(5)}
+			switch c.history {
+			case "null":
+				r.Value, r.Quality = nil, model.QualityBadValue
+				fallthrough
+			case "reading":
+				if _, err := s.Write(ctx, model.Batch{Counters: []model.CounterReading{r}}, storage.PathLive); err != nil {
+					t.Fatal(err)
+				}
+			case "energy":
+				if _, err := conn.Exec(ctx, `INSERT INTO energy_1m (bucket, tag_id, delta, span_minutes, status)
+					SELECT date_trunc('minute', $1::timestamptz), id, 5, 1, 0 FROM tag WHERE key = 'e_act_del'`, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Sync(ctx, unitSpec(c.newUnit, c.factor)); err != nil {
+				t.Fatal(err)
+			}
+			if got := held(t, conn); got != c.want {
+				t.Fatalf("held = %d, want %d", got, c.want)
+			}
+		})
 	}
 }

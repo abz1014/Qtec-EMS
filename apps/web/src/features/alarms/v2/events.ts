@@ -17,6 +17,7 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
   service_start: ['Service', 'svc', 'Collector service started'],
   service_stop: ['Service', 'svc', 'Collector service stopped'],
   config_changed: ['Configuration', 'cfg', 'Configuration changed'],
+  config_error: ['Configuration', 'fail', 'Meter configuration error'],
   block_split: ['Data', 'ok', 'Read block split'],
   data_gap: ['Data', 'ok', 'Data gap repaired'],
   user_session: ['User session', '', 'User session'],
