@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import { Link, useNavigate } from 'react-router-dom';
 import { useDataHealth, useDevices, useTodayEnergy, useTodayLabel } from '@/shared/api/queries';
+import { metersOnlineText } from '@/shared/live/metersOnline';
 import { useActiveAlarmsByDevice } from '@/features/alarms/v2/hooks';
 import { useSystemHealthAlarms } from '@/features/diagrams/v2/comms/health/api';
 import { useActiveSite } from '@/shared/site';
@@ -236,8 +237,8 @@ export function DeviceStatusBody({ doc, sources, maximized }: V2GadgetProps) {
   return (
     <div className="pl-st">
       <div className="pl-st-sum" role="status">
-        <b>{rows.length}</b> active meters &middot; <span className="pl-dot online" />
-        <b>{on}</b> online &middot; <span className="pl-dot offline" />
+        <span className="pl-dot online" />
+        <b>{metersOnlineText(on, rows.length)}</b> &middot; <span className="pl-dot offline" />
         <b>{rows.length - on}</b> offline &middot; <span className="pl-dot alarm" />
         <b>{alarms.isError ? '—' : al}</b> in alarm <em>Live, updated {updated} (PKT)</em>
         {(alarms.isError || health.isError || (maximized && sysAlarms.isError)) && (
