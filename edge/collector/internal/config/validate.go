@@ -308,7 +308,7 @@ func (c *Config) warn(field, format string, args ...any) {
 
 // gatewayKey normalises host:port so two spellings of one network gateway
 // compare equal (case, IPv6 forms). Two different names for one address are
-// not detected: that needs DNS and a config check must not depend on it.
+// not refused: that needs DNS, so it is only a warning (CheckSharedAddresses).
 func gatewayKey(host string, port int) string {
 	h := strings.ToLower(strings.TrimSpace(host))
 	if ip := net.ParseIP(strings.Trim(h, "[]")); ip != nil {

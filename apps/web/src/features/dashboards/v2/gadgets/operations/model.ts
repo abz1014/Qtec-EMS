@@ -14,6 +14,7 @@ import {
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
+import { isHousekeeping, kindMeta } from '@/features/events/model';
 import { isCountedAd3 } from '@/shared/alarms/counts';
 import { isThdReported } from '@/shared/metrics/thd';
 
@@ -500,7 +501,7 @@ export interface HealthRow {
   /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
   pct: number | null;
   /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
-  noData?: { since: string; message: string };
+  noData?: { since: string; message: string; overLookback?: boolean };
 }
 
 /**
@@ -511,7 +512,7 @@ export function healthRows(
   devices: readonly {
     id: string;
     pct: number | null;
-    noData?: { since: string; message: string };
+    noData?: { since: string; message: string; overLookback?: boolean };
   }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
@@ -521,7 +522,7 @@ export function healthRows(
       id: d.id,
       name: names.get(d.id)!,
       pct: d.pct,
-      ...(d.noData ? { noData: { since: d.noData.since, message: d.noData.message } } : {}),
+      ...(d.noData ? { noData: d.noData } : {}),
     }));
   const scored = rows
     .filter((r) => r.pct !== null)
@@ -581,7 +582,11 @@ export interface CommTimelineRow {
 const COMM_LOSS_TEXT = 'No response from meter (timeout)';
 
 /** Event feed items that are not communication entries: the communication alarms already carry those. */
-const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind);
+const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind) && !isHousekeeping(e);
+
+/** A feed event without its own message: the partial reads by their label, the rest by their kind. */
+const systemText = (kind: string) =>
+  kind.startsWith('partial_read') ? kindMeta(kind).label : kind.replace(/_/g, ' ');
 
 /**
  * Communication Events (mockup): the period's communication-loss alarms and system events (device-event feed)
@@ -625,7 +630,7 @@ export function commTimeline(
       active: false,
       durationMs: null,
       deviceId: e.deviceId,
-      text: typeof msg === 'string' && msg ? msg : e.kind.replace(/_/g, ' '),
+      text: typeof msg === 'string' && msg ? msg : systemText(e.kind),
     });
   }
   return rows.sort((a, b) => b.at - a.at);

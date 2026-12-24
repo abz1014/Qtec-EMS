@@ -39,6 +39,18 @@ export const KIND_META: Record<string, KindMeta> = {
     icon: Wifi,
     hint: 'The meter is answering again.',
   },
+  partial_read: {
+    label: 'Partial read',
+    severity: 'warn',
+    icon: CircleHelp,
+    hint: 'Some registers are not answering while others are. Check the register map or meter template.',
+  },
+  partial_read_restored: {
+    label: 'All registers reading',
+    severity: 'good',
+    icon: Wifi,
+    hint: 'Every register group of the meter answers again.',
+  },
   counter_reset: {
     label: 'Counter reset',
     severity: 'warn',
@@ -222,6 +234,13 @@ export interface EventText {
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/**
+ * The collector's per-meter all-clear after its own start: it only ends a warning the last run left open, so no
+ * event list shows it.
+ */
+export const isHousekeeping = (e: { kind: string; detail?: Record<string, unknown> | null }) =>
+  e.kind === 'partial_read_restored' && e.detail?.['start'] === true;
 
 /**
  * Plain-language cause and action for an event. Only whitelisted facts are shown: raw detail

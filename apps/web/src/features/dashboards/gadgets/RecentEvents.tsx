@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Shape, type ShapeKind } from '@/design';
-import { kindMeta, flattenPages, type Severity } from '@/features/events/model';
+import { kindMeta, flattenPages, isHousekeeping, type Severity } from '@/features/events/model';
 import { useDevices, useEvents } from '@/shared/api/queries';
 import type { EventItem } from '@/shared/api/types';
 import { fmtAgo, fmtSince } from '@/shared/lib/time';
@@ -39,6 +39,7 @@ export function buildRecentEvents(
   limit: number,
 ): RecentEventsData {
   const rows = items
+    .filter((e) => !isHousekeeping(e))
     .filter((e) => deviceIds === null || e.deviceId === null || deviceIds.includes(e.deviceId))
     .slice(0, limit)
     .map((e) => {
@@ -60,9 +61,10 @@ function useRecentEvents(ctx: GadgetContext<Options>): GadgetResult<RecentEvents
   const single = ctx.deviceIds?.length === 1 ? ctx.deviceIds[0] : undefined;
   const q = useEvents(
     { deviceId: single },
-    // a multi-device gadget filters client-side, so ask for a few more than it shows
+    // some events are filtered out client-side, so ask for a few more than it shows
     {
-      pageSize: ctx.deviceIds && ctx.deviceIds.length > 1 ? 50 : ctx.options.limit,
+      // the hidden housekeeping events must not crowd the real ones out of the page
+      pageSize: Math.max(50, ctx.options.limit),
       refetchMs: 30_000,
     },
   );
