@@ -70,12 +70,14 @@ for (const viewport of [
 
       test(`@qa Save as dialog (trends) as ${role}`, async ({ page }) => {
         await open(page, role, '/trends/new', 'New trend');
-        const saveAs = page.getByRole('button', { name: 'Save as' });
+        // Narrow screens keep Save inside the "More actions" menu.
+        const more = page.getByRole('button', { name: 'More actions', exact: true });
+        const narrow = await more.isVisible();
+        if (narrow) await more.click();
+        else await page.getByRole('button', { name: 'Save trend' }).click();
         if (role === 'viewer') {
-          await expect(saveAs).toBeDisabled();
+          await expect(page.getByText('Your role cannot save trends.')).toBeVisible();
         } else {
-          await expect(saveAs).toBeEnabled();
-          await saveAs.click();
           await expect(page.getByRole('textbox', { name: 'Trend name' })).toBeVisible();
         }
         await expectAxeClean(page);

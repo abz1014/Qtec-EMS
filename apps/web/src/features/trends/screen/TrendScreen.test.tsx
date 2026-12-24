@@ -377,7 +377,7 @@ describe('saved trends', () => {
     pick('Periods', /^Yesterday/);
     expect(where()).toContain('doc=i1');
     await screen.findByTestId('chart');
-    menu('☆ Save');
+    menu('Save trend');
     pick('Save trend', /Save changes to Mixed from the explorer/);
     await waitFor(() => expect(state.updated).toHaveLength(1));
     expect(state.updated[0]).toMatchObject({
@@ -391,7 +391,7 @@ describe('saved trends', () => {
     state.role = 'viewer';
     open('/trends/new');
     await screen.findByTestId('chart');
-    menu('☆ Save');
+    menu('Save trend');
     expect(screen.getByText('Your role cannot save trends.')).toBeTruthy();
   });
 });

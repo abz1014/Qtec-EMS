@@ -90,7 +90,7 @@ export function ForList({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      {(has('Whole site') || areas.length > 0 || each) && <h3 className="ts-mh">Quick picks</h3>}
+      {(has('Whole site') || areas.length > 0 || each) && <h2 className="ts-mh">Quick picks</h2>}
       {has('Whole site') && (
         <button
           type="button"
@@ -127,7 +127,7 @@ export function ForList({
           <span>{a.name}</span>
         </button>
       ))}
-      <h3 className="ts-mh">All meters, by place</h3>
+      <h2 className="ts-mh">All meters, by place</h2>
       {shown.map((r, i) =>
         r.kind === 'heading' ? (
           <div key={`h${i}`} className="ts-place" style={{ paddingLeft: 14 + r.depth * 16 }}>

@@ -71,6 +71,8 @@ export interface Plan {
   notes: string[];
   /** Unit groups on the chart, left scale first. */
   units: string[];
+  /** Nothing of an old link could be shown, so this is the whole site. */
+  fellBack?: boolean;
   /** Only the bars of an old link's meters are shown. */
   narrowed: boolean;
 }
@@ -290,6 +292,7 @@ export function planLines(
   const site = planView({ ...view, src: SITE, more: [] }, plant, tags, wiring);
   return {
     ...site,
+    fellBack: true,
     notes: [...plan.notes, 'The link could not be shown as it was, so this is the whole site.'],
   };
 }

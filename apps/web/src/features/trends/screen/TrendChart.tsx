@@ -99,19 +99,25 @@ function reportedQuantities(
 }
 
 export function TrendChart(p: TrendChartProps) {
-  const { view, cut, onChange } = p;
+  const { view: asked, cut, onChange } = p;
   const narrow = useNarrow();
   const plant = useMemo(() => plantOf(p.hierarchy), [p.hierarchy]);
   const healthOf = useHealthDots(plant.retired);
   const deviceIds = useMemo(() => {
-    const srcs = [view.src, ...view.more.map((l) => resolveLine(view, l).src)];
+    const srcs = [asked.src, ...asked.more.map((l) => resolveLine(asked, l).src)];
     // an old link may fall back to the site, whose tags are then needed
-    if (view.fallback) srcs.push(SITE);
+    if (asked.fallback) srcs.push(SITE);
     return [...new Set(srcs.flatMap((s) => readOf(plant, s).ids))];
-  }, [view, plant]);
+  }, [asked, plant]);
   const { tags, pending } = useDeviceTags(deviceIds);
   const wiring = useWiring(deviceIds);
-  const plan = useMemo(() => planLines(view, plant, tags, wiring), [view, plant, tags, wiring]);
+  const plan = useMemo(() => planLines(asked, plant, tags, wiring), [asked, plant, tags, wiring]);
+
+  // what is on screen: an old link that named nothing readable is the whole site
+  const view = useMemo(
+    () => (plan.fellBack ? { ...asked, src: SITE, more: [] } : asked),
+    [asked, plan.fellBack],
+  );
 
   // ---- range
   const ticking = ['today', 'last_24h', 'this_month', 'this_week', 'last_7d', 'last_30d'].includes(
@@ -411,7 +417,7 @@ export function TrendChart(p: TrendChartProps) {
                   {csvButton}
                 </div>
                 {optionList}
-                <h3 className="ts-mh">Save this view</h3>
+                <h2 className="ts-mh">Save this view</h2>
                 {saveForm(close)}
                 {savedList(close)}
               </>
@@ -424,10 +430,24 @@ export function TrendChart(p: TrendChartProps) {
             </Menu>
             {liveControl}
             {csvButton}
-            <Menu name="Saved trends" className="ts-btn" align="right" wide trigger="Saved ▾">
+            <Menu
+              name="Saved trends"
+              label="Saved trends"
+              className="ts-btn"
+              align="right"
+              wide
+              trigger="Saved ▾"
+            >
               {savedList}
             </Menu>
-            <Menu name="Save trend" className="ts-btn pri" align="right" wide trigger="☆ Save">
+            <Menu
+              name="Save trend"
+              label="Save trend"
+              className="ts-btn pri"
+              align="right"
+              wide
+              trigger="☆ Save"
+            >
               {saveForm}
             </Menu>
           </span>

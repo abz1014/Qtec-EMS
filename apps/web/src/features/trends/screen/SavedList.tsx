@@ -132,7 +132,7 @@ export function SavedList({ current, onGo }: { current: string | null; onGo: () 
   const shared = q.data?.shared ?? [];
   return (
     <div className="ts-savedlist">
-      <h3 className="ts-mh">Ready-made</h3>
+      <h2 className="ts-mh">Ready-made</h2>
       <ul>
         {Object.entries(ROUTES).map(([id, r]) => (
           <li key={id}>
@@ -142,7 +142,7 @@ export function SavedList({ current, onGo }: { current: string | null; onGo: () 
           </li>
         ))}
       </ul>
-      <h3 className="ts-mh">My saved trends</h3>
+      <h2 className="ts-mh">My saved trends</h2>
       {mine.length ? (
         <ul aria-label="My saved trends">{mine.map((i) => row(i, false))}</ul>
       ) : (
@@ -150,7 +150,7 @@ export function SavedList({ current, onGo }: { current: string | null; onGo: () 
       )}
       {shared.length > 0 && (
         <>
-          <h3 className="ts-mh">Shared</h3>
+          <h2 className="ts-mh">Shared</h2>
           <ul aria-label="Shared trends">{shared.map((i) => row(i, true))}</ul>
         </>
       )}

@@ -33,28 +33,19 @@ test.describe('production day in the pickers and Site Now (F-1b)', () => {
     await expect(energy).toContainText(/[1-9][\d,]* kWh/);
   });
 
-  test('the Trends period picker names the day start on "Today" and cuts yesterday at 06:00', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await freezeMockupClock(page);
-    await page.goto('/trends/site-load?ui=v2&fixture=mockup');
-    const period = page.getByRole('combobox', { name: 'Period' });
-    await expect(period.locator('option', { hasText: 'Today (since 06:00)' })).toHaveCount(1);
-    await period.selectOption('yesterday');
-    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 06:00');
-  });
-
-  test('the trend builder names the day start on "Today" and plots yesterday from 06:00', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1366, height: 768 });
-    await freezeMockupClock(page);
-    await page.goto('/trends/new?ui=v2&fixture=mockup');
-    const period = page.getByRole('combobox', { name: 'Period' });
-    await expect(period.locator('option', { hasText: 'Today (since 06:00)' })).toHaveCount(1);
-    await period.selectOption('yesterday');
-    await page.getByRole('button', { name: 'Plot' }).click();
-    await expect(page.locator('.g-sub')).toContainText('02 Dec 2026 06:00');
-  });
+  for (const [name, path] of [
+    ['the Trends period menu', '/trends/site-load'],
+    ['a new trend', '/trends/new'],
+  ] as const) {
+    test(`${name} names the day start on "Today" and cuts yesterday at 06:00`, async ({ page }) => {
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await freezeMockupClock(page);
+      await page.goto(`${path}?ui=v2&fixture=mockup`);
+      await page.getByRole('button', { name: /^Over:/ }).click();
+      const menu = page.getByRole('dialog', { name: 'Periods' });
+      await expect(menu.getByRole('button', { name: 'Today (since 06:00)' })).toHaveCount(1);
+      await menu.getByRole('button', { name: 'Yesterday' }).click();
+      await expect(page.locator('.ts-range')).toContainText('02 Dec 2026 06:00');
+    });
+  }
 });

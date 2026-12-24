@@ -183,7 +183,7 @@ export function CompareList({
   if (step === 'meter')
     return (
       <>
-        <h3 className="ts-mh">Another meter or area, same quantity</h3>
+        <h2 className="ts-mh">Another meter or area, same quantity</h2>
         <ForList
           plant={plant}
           value={view.src}
@@ -200,7 +200,7 @@ export function CompareList({
     ];
     return (
       <>
-        <h3 className="ts-mh">Another quantity, same place</h3>
+        <h2 className="ts-mh">Another quantity, same place</h2>
         {others.map((q) => {
           const why = reported.has(q.id) ? addBlocked(plan, q.id) : 'Not measured here';
           return (
@@ -225,7 +225,7 @@ export function CompareList({
   if (step === 'earlier')
     return (
       <>
-        <h3 className="ts-mh">Same thing, an earlier period</h3>
+        <h2 className="ts-mh">Same thing, an earlier period</h2>
         {(Object.keys(AGO) as Ago[]).map((a) => (
           <Item
             key={a}
@@ -240,7 +240,7 @@ export function CompareList({
     );
   return (
     <>
-      <h3 className="ts-mh">Add a line to compare</h3>
+      <h2 className="ts-mh">Add a line to compare</h2>
       <Item disabledReason={sameBlocked} onClick={() => setStep('meter')}>
         + Another meter or area, same quantity
       </Item>
@@ -284,7 +284,7 @@ export function OptionList({
 }) {
   return (
     <>
-      <h3 className="ts-mh">Show</h3>
+      <h2 className="ts-mh">Show</h2>
       {grain ? (
         <fieldset className="ts-fieldset">
           <legend className="sr-only">Energy bars</legend>
