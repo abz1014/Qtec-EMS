@@ -5,69 +5,111 @@ import { settle, watchPage } from './support/watch';
 // Screen deleted in Wave 4: stays on the legacy UI until then.
 test.use({ ui: 'v1' });
 
-/** W6: Energy usage report. Screenshots and the PDF go to qa-shots/w6. */
+/**
+ * The legacy Saved Reports screens (still here until Wave 4): a stored energy run cut on midnight days, as the removed
+ * legacy report page saved it, keeps opening, printing and downloading. Screenshots and the PDF go to qa-shots/w6.
+ */
 const SHOTS = 'D:/Qtec-EMS-wt/qa-shots/w6';
 mkdirSync(SHOTS, { recursive: true });
 test.use({ reducedMotion: 'reduce' });
 
-const NOW = new Date('2026-12-15T07:00:00Z'); // 12:00 PKT; Last month = November 2026
+const NOW = new Date('2026-12-15T07:00:00Z'); // 12:00 PKT
 
-const kwhOf = (text: string): number => {
-  const m = /([\d,]+(?:\.\d+)?)\s*(kWh|MWh)?/.exec(text.replace(/\u00a0/g, ' '));
-  if (!m) throw new Error(`no number in "${text}"`);
-  return Number(m[1]!.replace(/,/g, '')) * (m[2] === 'MWh' ? 1000 : 1);
+const RUN_NAME = 'Energy usage, Last month (day)';
+const SOURCES = ['Main Incomer', 'Production', 'Utilities'];
+const DAYS = Array.from({ length: 30 }, (_, i) => String(i + 1).padStart(2, '0'));
+
+/** November 2026 by day, from 00:00 to 00:00 site time: 100, 60 and 40 kWh a day. */
+const CLASSIC_RUN = {
+  schemaVersion: 1,
+  template: 'energy_usage',
+  siteId: 'site1',
+  siteName: 'Demo Plant',
+  tz: 'Asia/Karachi',
+  generatedAt: '2026-12-01T09:00:00+05:00',
+  generatedBy: 'Tester',
+  period: {
+    preset: 'last_month',
+    label: 'Last month',
+    from: '2026-11-01T00:00:00+05:00',
+    to: '2026-12-01T00:00:00+05:00',
+  },
+  rollup: 'day',
+  tagKey: 'e_act_del',
+  unit: 'kWh',
+  includeQuality: true,
+  emissionFactorKgPerKwh: 0.45,
+  sources: SOURCES.map((label, k) => ({
+    id: `src-${k}`,
+    label,
+    mode: 'device',
+    meterCount: 1,
+    total: [3000, 1800, 1200][k],
+    complete: true,
+    partialBuckets: 0,
+    gapBuckets: 0,
+    resetBuckets: 0,
+    missingBuckets: 0,
+  })),
+  buckets: DAYS.map((d) => ({
+    ts: `2026-11-${d}T00:00:00+05:00`,
+    values: [100, 60, 40],
+    flags: 0,
+  })),
+  notes: [],
 };
 
-async function generate(page: Page) {
+/** Stores the run in the mock library (it persists in localStorage) and returns its id. */
+async function storeClassicRun(page: Page): Promise<string> {
   await page.clock.setFixedTime(NOW);
-  await page.goto('/reports');
+  await page.goto('/saved-reports');
   await settle(page);
-  await page.getByRole('link', { name: /Energy usage/ }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Energy usage' })).toBeVisible();
-  const tree = page.getByRole('tree', { name: 'Sources' });
-  for (const n of ['Main Incomer', 'Production', 'Utilities'])
-    await tree.getByRole('treeitem', { name: new RegExp(`^${n}`) }).click();
-  await page.getByRole('radio', { name: 'Last month', exact: true }).click();
-  await expect(page.getByRole('radio', { name: 'Day', exact: true })).toBeChecked();
-  await page.getByRole('button', { name: 'Generate report' }).click();
+  return page.evaluate(
+    async ([name, doc]) => {
+      const r = await fetch('/api/v1/library/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'report',
+          scope: 'private',
+          siteId: 'site1',
+          name,
+          folder: 'Energy usage',
+          doc,
+        }),
+      });
+      if (r.status !== 201) throw new Error(`save failed: ${r.status} ${await r.text()}`);
+      return ((await r.json()) as { id: string }).id;
+    },
+    [RUN_NAME, CLASSIC_RUN] as const,
+  );
+}
+
+async function openClassicRun(page: Page) {
+  await storeClassicRun(page);
+  await page.goto('/saved-reports');
+  await settle(page);
+  await page.getByRole('link', { name: RUN_NAME }).click();
   await expect(page.getByRole('article', { name: 'Energy usage report' })).toBeVisible();
 }
 
-test('generate Last month by day, totals match the Energy page, CSV, save, reopen', async ({
+test('a stored midnight-day run opens unchanged from Saved Reports, and downloads its CSV', async ({
   page,
-}, info) => {
+}) => {
   const seen = watchPage(page);
-  await generate(page);
+  await openClassicRun(page);
   const report = page.getByRole('article', { name: 'Energy usage report' });
   await expect(report).toContainText('Asia/Karachi');
-  await expect(report).toContainText('Last month');
   await expect(report).toContainText('Sun 1 Nov 2026 to Mon 30 Nov 2026');
   await expect(page.getByRole('table', { name: 'Energy by period' }).getByRole('row')).toHaveCount(
     30 + 2,
   );
-  await page.screenshot({ path: `${SHOTS}/report-${info.project.name}.png`, fullPage: true });
+  await expect(
+    report.getByRole('table', { name: 'Summary by source' }).getByRole('row', {
+      name: /^Main Incomer/,
+    }),
+  ).toContainText('3,000');
 
-  const reportTotal = kwhOf(
-    await report
-      .getByRole('table', { name: 'Summary by source' })
-      .getByRole('row', { name: /^Main Incomer/ })
-      .getByRole('cell')
-      .nth(1)
-      .innerText(),
-  );
-  expect(reportTotal).toBeGreaterThan(0);
-  // the demo emission factor (0.45) is set, so the summary has a carbon column equal to energy x factor
-  const carbon = kwhOf(
-    await report
-      .getByRole('table', { name: 'Summary by source' })
-      .getByRole('row', { name: /^Main Incomer/ })
-      .getByRole('cell')
-      .nth(2)
-      .innerText(),
-  );
-  expect(Math.abs(carbon - reportTotal * 0.45) / (reportTotal * 0.45)).toBeLessThan(0.01);
-
-  // CSV: same totals as the table.
   const dl = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download CSV' }).click();
   const file = await dl;
@@ -77,42 +119,26 @@ test('generate Last month by day, totals match the Energy page, CSV, save, reope
   ).replace(/^\ufeff/, '');
   expect(csv).toContain('Time zone,Asia/Karachi');
   const totalRow = csv.split('\r\n').find((l) => l.startsWith('Total over the period'))!;
-  expect(Math.abs(Number(totalRow.split(',')[1]) - reportTotal)).toBeLessThan(0.06);
-
-  // The Energy page (the same service) for the same dates.
-  await page.goto('/trends/energy?preset=custom&from=2026-11-01&to=2026-11-30');
-  const row = page.getByRole('row', { name: /Main Incomer \(total meter\)/ });
-  await expect(row).toContainText('Wh');
-  const energyPage = kwhOf(await row.innerText());
-  expect(Math.abs(energyPage - reportTotal) / reportTotal).toBeLessThan(0.006);
-
-  // Saved Reports lists the run and reopens it.
-  await page.goto('/saved-reports');
-  await settle(page);
-  const link = page.getByRole('link', { name: /Energy usage, Last month \(day\)/ });
-  await expect(link).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/saved-${info.project.name}.png`, fullPage: true });
-  await link.click();
-  await expect(page.getByRole('article', { name: 'Energy usage report' })).toContainText(
-    'Last month',
-  );
+  expect(Number(totalRow.split(',')[1])).toBe(3000);
   expect(seen.consoleEntries).toEqual([]);
 });
 
-test('landing lists templates; Generate explains why it is off until a source is picked', async ({
-  page,
-}) => {
-  await page.goto('/reports');
-  await settle(page);
-  await expect(page.getByRole('list', { name: 'Report templates' })).toBeVisible();
-  await page.getByRole('link', { name: /Energy usage/ }).click();
-  const btn = page.getByRole('button', { name: 'Generate report' });
-  await expect(btn).toBeDisabled();
-  await page
-    .getByRole('tree', { name: 'Sources' })
-    .getByRole('treeitem', { name: /^Production/ })
-    .click();
-  await expect(btn).toBeEnabled();
+test('the same stored run opens in the redesign with its midnight days', async ({ page }) => {
+  const id = await storeClassicRun(page);
+  await page.goto(`/saved-reports/${id}?ui=v2`);
+  const report = page.getByRole('article', { name: 'Energy Usage Report' });
+  await expect(report).toContainText('01 Nov 2026 to 30 Nov 2026 (Pakistan Time)');
+  await expect(report).not.toContainText('06:00');
+  await expect(report.locator('tfoot')).toContainText('3,000');
+});
+
+test('?ui=v1 opens the new report at both Reports addresses', async ({ page }) => {
+  for (const path of ['/reports?ui=v1', '/reports/energy-usage?ui=v1']) {
+    await page.goto(path);
+    await expect(page.getByTestId('shell-v2')).toBeVisible();
+    await expect(page).toHaveURL(/\/reports\/energy-usage/);
+    await expect(page.getByRole('heading', { name: 'Energy Usage Report' })).toBeVisible();
+  }
 });
 
 test('prints on A4 without clipping, in light colours and ignores an old stored theme key', async ({
@@ -126,7 +152,7 @@ test('prints on A4 without clipping, in light colours and ignores an old stored 
   await ctx.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1')); // own context: the ui fixture does not apply
   await ctx.addInitScript(() => localStorage.setItem('qtech-theme', 'dark'));
   const page = await ctx.newPage();
-  await generate(page);
+  await openClassicRun(page);
   await page.emulateMedia({ media: 'print' });
   const m = await page.evaluate(() => {
     const body = getComputedStyle(document.body);
@@ -169,7 +195,9 @@ for (const theme of ['light'] as const) {
     { name: '1440', width: 1440, height: 900 },
     { name: '390', width: 390, height: 844 },
   ]) {
-    test(`report and saved list render cleanly: ${theme}, ${vp.name} px`, async ({ browser }) => {
+    test(`stored report and saved list render cleanly: ${theme}, ${vp.name} px`, async ({
+      browser,
+    }) => {
       const ctx = await browser.newContext({
         viewport: { width: vp.width, height: vp.height },
         locale: 'en-GB',
@@ -181,20 +209,7 @@ for (const theme of ['light'] as const) {
       await ctx.addInitScript((t) => localStorage.setItem('qtech-theme', t), theme);
       const page = await ctx.newPage();
       const seen = watchPage(page);
-      await page.clock.setFixedTime(NOW);
-      await page.goto('/reports');
-      await settle(page);
-      await page.screenshot({ path: `${SHOTS}/landing-${theme}-${vp.name}.png`, fullPage: true });
-      await page.goto('/reports/energy-usage');
-      await settle(page);
-      const tree = page.getByRole('tree', { name: 'Sources' });
-      for (const n of ['Main Incomer', 'Production', 'Utilities'])
-        await tree.getByRole('treeitem', { name: new RegExp(`^${n}`) }).click();
-      await page.getByRole('radio', { name: 'Last month', exact: true }).click();
-      await page.getByRole('button', { name: 'Generate report' }).click();
-      const report = page.getByRole('article', { name: 'Energy usage report' });
-      await expect(report).toBeVisible();
-      await expect(page.getByRole('status').filter({ hasText: /Saved\./ })).toBeVisible();
+      await openClassicRun(page);
       await settle(page);
       // The page never scrolls sideways; wide tables scroll inside their own box.
       const over = await page.evaluate(

@@ -9,10 +9,8 @@ import {
   buildEnergyUsageReport,
   carbonFactor,
   carbonOf,
-  defaultRollup,
   reportCsv,
   reportRange,
-  type ReportPreset,
 } from './model';
 
 const AVG = { unit: 'day' as const, dataUnits: 7, periodUnits: 7, estimatedMinutes: 0 };
@@ -52,8 +50,6 @@ describe('report ranges', () => {
     expect(reportRange('custom', NOW, { from: '2026-12-05', to: '2026-12-01' })).toBeNull();
     const c = reportRange('custom', NOW, { from: '2026-12-01', to: '2026-12-03' })!;
     expect(toSiteIso(c.to)).toBe('2026-12-04T00:00:00+05:00');
-    expect(defaultRollup('today' as ReportPreset)).toBe('hour');
-    expect(defaultRollup('last_month')).toBe('day');
   });
 });
 

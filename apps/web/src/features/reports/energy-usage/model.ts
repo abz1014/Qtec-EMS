@@ -15,7 +15,6 @@ import {
   bucketLabelLong,
   buildEnergyModel,
   customRange,
-  hourGrainAllowed,
   presetRange,
   sitePartsOf,
   siteMidnight,
@@ -59,14 +58,6 @@ export function reportRange(
   }
   return presetRange(preset, now);
 }
-
-/** The sensible rollup after picking a preset. */
-export function defaultRollup(p: ReportPreset): EnergyGrain {
-  return p === 'today' || p === 'yesterday' ? 'hour' : 'day';
-}
-
-export const rollupAllowed = (range: Range | null, g: EnergyGrain) =>
-  g !== 'hour' || !range || hourGrainAllowed(range);
 
 export interface BuildInput {
   data: NodeEnergy;
@@ -357,7 +348,3 @@ export function reportCsv(doc: EnergyUsageReportDoc): string {
 
 export const reportFileName = (doc: EnergyUsageReportDoc) =>
   `energy-usage_${doc.period.from.slice(0, 10)}_${doc.period.to.slice(0, 10)}_${doc.rollup}.csv`;
-
-/** Default name of a saved run. */
-export const runName = (doc: EnergyUsageReportDoc) =>
-  `Energy usage, ${doc.period.label} (${doc.rollup})`;

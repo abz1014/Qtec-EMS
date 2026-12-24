@@ -91,12 +91,23 @@ All five tests are removed with v1. The v1 menu sheet has no v2 place: the phone
 
 ## reports.spec.ts
 
-| v1 test | v2 test or reason |
+The legacy Energy Usage page and the legacy Reports landing were removed ahead of X4.1 (plan item T4.1, owner answer 7 of 2026-12-18, part 2). `?ui=v1` now opens the new report at both Reports addresses. The legacy Saved Reports screens stay, so their checks are ported inside `reports.spec.ts`: they store a midnight-day run in the mock library instead of generating one.
+
+| v1 test (removed) | Replacement |
 |---|---|
-| generate Last month by day, totals match, CSV, save, reopen | `v2-r1a.spec.ts:30,87`, C1, C8 |
-| landing lists templates; Generate explains why it is off | `v2-r1a.spec.ts:145` (templates). The off state: RC "the energy report cannot be generated for an end date before the start date, and says why" (disabled, with its reason as the title) |
-| prints on A4 without clipping | `v2-reports-print.spec.ts` (X4.0 adds A4 landscape and the no-v1-CSS check) |
-| report and saved list render cleanly (light, 1440 and 390) | `v2-r1a.spec.ts:164,203,221`, `qa` suite |
+| generate Last month by day, totals match the Energy page, CSV, save, reopen | Generate, total, save and reopen: `v2-r1a.spec.ts` "Energy Usage: generate, total equals /energy/nodes, save, open the saved run". CSV download: `v2-r1a.spec.ts` "Save from the parameter card generates and saves, and Export CSV downloads". CSV header, totals row, carbon: `energy-usage/model.test.ts`. Same figure on other pages: C1, C8. Legacy reopen: `reports.spec.ts` "a stored midnight-day run opens unchanged from Saved Reports, and downloads its CSV" |
+| landing lists templates; Generate explains why it is off until a source is picked | Templates are listed in the library panel: `v2Scaffold.test.tsx` "serves every tab from the static spec". Both addresses: `routes.test.tsx` "opens the new report under the legacy override". The new report needs no source (empty is the site total); its off state: RC "the energy report cannot be generated for an end date before the start date, and says why" |
+| prints on A4 without clipping | New report: `v2-reports-print.spec.ts`. Legacy saved run: ported, same name, in `reports.spec.ts` |
+| report and saved list render cleanly (light, 1440 and 390) | New report: `v2-r1a.spec.ts` "phone width: parameters, report, saved reports and what's new have no axe violations". Legacy screens: ported as "stored report and saved list render cleanly" in `reports.spec.ts` |
+
+Unit tests of the removed page:
+
+| Removed test | Replacement |
+|---|---|
+| a second run over the same period but other sources is not saved with the first one's average | `useEnergyAverage.test.tsx` "never gives the previous request's basis as the answer to the new one" (the new report cannot save before the average has answered) |
+| asks only for meters that have the energy series | `useEnergyReport.average.test.tsx` "asks only for meters that have the energy series" (added) |
+| `model.test.ts`: the `defaultRollup` assertions | Removed with the function. The new report's rollup limit: `periods.test.ts` "hourly rollup is limited to 7 days" |
+| `routes.test.tsx`: Reports lists the Energy usage template | `routes.test.tsx` "opens the new report under the legacy override" |
 
 ## singleline.spec.ts
 
