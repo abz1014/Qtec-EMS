@@ -161,13 +161,13 @@ BEGIN
   -- reviews: the same decision, person and time for the same two readings in the new unit
   INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
                                    jump_kwh, limit_kw, tolerance, rejected_time, rejected_value,
-                                   reviewed_by, reviewed_at, note)
+                                   reviewed_by, reviewed_at, note, held_at)
   SELECT v.tag_id, v.device_id, v.decision, v.prev_time, round(v.prev_value * v_new / v_old),
          v.cur_time, round(v.cur_value * v_new / v_old),
-         coalesce(ems_counter_to_kwh(v_tag.unit, round(v.cur_value * v_new / v_old) - round(v.prev_value * v_new / v_old)),
+         coalesce(ems_counter_to_kilo(v_tag.unit, round(v.cur_value * v_new / v_old) - round(v.prev_value * v_new / v_old)),
                   v.jump_kwh),
          v.limit_kw, v.tolerance, v.rejected_time, round(v.rejected_value * v_new / v_old),
-         v.reviewed_by, v.reviewed_at, 'carried over by unit correction: ' || v.note
+         v.reviewed_by, v.reviewed_at, 'carried over by unit correction: ' || v.note, v.held_at
     FROM energy_guard_review v
    WHERE v.tag_id = p_tag
      -- only reviews of the values as they were until now (not those left behind by an earlier correction)
@@ -235,7 +235,7 @@ BEGIN
                                 FROM energy_unallocated u
                                WHERE u.tag_id = p_tag) c
                        WHERE c.cur_time >= v_geff
-                         AND ems_counter_to_kwh(v_tag.unit, c.jump) * 3600
+                         AND ems_counter_to_kilo(v_tag.unit, c.jump) * 3600
                              > v_limit * greatest(extract(epoch FROM (c.cur_time - c.prev_time)), 60)
                     ) s
                     LEFT JOIN LATERAL (

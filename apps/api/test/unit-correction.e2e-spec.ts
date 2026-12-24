@@ -447,6 +447,30 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect(await counted()).toBe(2400);
     });
 
+    it.each([
+      ['reactive', 'VARh'],
+      ['apparent', 'VAh'],
+    ])('a %s energy counter is corrected like an active one', async (_name, unit) => {
+      await guarded({ counter_factor: '1000' }, []);
+      await c.query(`UPDATE tag SET unit = $2 WHERE id = $1`, [id, unit]);
+      await insert(id, BIG);
+      await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+      expect((await heldAt()).map((h) => h[0])).toEqual([2, 4, 6]);
+      await review(2, 'accept', null);
+      await review(4, 'reject', 4);
+      await hold(id, unit, '1');
+      await correct(id, 0.001);
+      expect(await heldAt()).toEqual([]);
+      expect(await counted()).toBe(2400);
+      const carried = await rows(
+        `SELECT cur_value::text, jump_kwh::float8 AS kilo, held_at IS NOT NULL AS held FROM energy_guard_review
+          WHERE tag_id = $1 AND note LIKE 'carried over%' ORDER BY cur_time`,
+        [id],
+      );
+      expect(carried[0]).toEqual({ cur_value: '2100', kilo: 1, held: true });
+      expect(carried).toHaveLength(2);
+    });
+
     it('"meter replaced" that would now be counted is refused and nothing changes', async () => {
       await tooBig();
       await review(2, 'meter_replaced', null);
