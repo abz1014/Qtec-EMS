@@ -1423,7 +1423,7 @@ function Get-BrokenDocLinks([string]$Dir) {
     if (Test-Path -LiteralPath $scripts) {
         foreach ($f in Get-ChildItem -LiteralPath $scripts -File -Filter *.ps1) {
             foreach ($m in [regex]::Matches([IO.File]::ReadAllText($f.FullName), 'docs\\[A-Za-z0-9\\._-]+\.md')) {
-                if (-not (Test-Path -LiteralPath (Join-Path $full $m.Value))) { $bad += "$($f.Name) -> $($m.Value)" }
+                if (-not (Test-Path -LiteralPath (Join-Path $full $m.Value)) -and $script:OptionalReleaseFiles -notcontains $m.Value) { $bad += "$($f.Name) -> $($m.Value)" }
             }
         }
     }
