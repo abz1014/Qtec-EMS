@@ -10,6 +10,7 @@ import {
   type BillPart,
   type BillPfLine,
 } from "./bill";
+import { billingPeriodForDate } from "./billingPeriods";
 
 // Made-up demo values only (the demo tariff and a flat 60 kWh per hour), not a real tariff or bill.
 const DAYS = 31;
@@ -26,10 +27,16 @@ const month: BillPart = {
   minimumPercent: 50,
 };
 
+const TZ = "Asia/Karachi";
+const calendarMonth = (date: string) =>
+  billingPeriodForDate({ enteredDates: [], billingDay: null }, TZ, date);
+const JANUARY = calendarMonth("2027-01-01"); // 31 days
+const NOVEMBER = calendarMonth("2026-11-01"); // 30 days
+
 const bill = (part: Partial<BillPart> = {}, rest: Partial<BillInput> = {}): Bill =>
-  calculateBill({ parts: [{ ...month, ...part }], ...rest });
+  calculateBill({ period: JANUARY, parts: [{ ...month, ...part }], ...rest });
 const billOf = (...parts: Partial<BillPart>[]): Bill =>
-  calculateBill({ parts: parts.map((p) => ({ ...month, ...p })) });
+  calculateBill({ period: NOVEMBER, parts: parts.map((p) => ({ ...month, ...p })) });
 type LineOf = {
   offpeak: BillEnergyLine;
   peak: BillEnergyLine;
@@ -322,6 +329,74 @@ describe("calculateBill", () => {
     }
     for (const field of fields) expect(() => bill({ [field]: undefined }), field).toThrow(RangeError);
     for (const days of [0, -1, NaN, Infinity]) expect(() => bill({ days }), `${days}`).toThrow(RangeError);
-    expect(() => calculateBill({ parts: [] })).toThrow(RangeError);
+    expect(() => calculateBill({ period: JANUARY, parts: [] })).toThrow("at least one part");
+  });
+
+  it("takes the bill it is given and refuses parts that do not cover it", () => {
+    // meter read on the 5th: 5 December to 4 January is 27 + 4 = 31 days
+    const period = billingPeriodForDate(
+      { enteredDates: ["2026-12-05", "2027-01-05"], billingDay: 5 },
+      TZ,
+      "2026-12-20",
+    );
+    const b = calculateBill({ period, parts: [month] });
+    expect(b.period).toMatchObject({ startDate: "2026-12-05", lastDate: "2027-01-04", status: "entered" });
+    expect(b.total.amountPkr).toBe(2_395_440);
+    expect(bill().period.label).toBe("calendar month (provisional, bill dates not set)");
+    expect(() => calculateBill({ period: NOVEMBER, parts: [month] })).toThrow(
+      "the parts cover 31 days, the bill has 30",
+    );
+    // a rate change at 12:00 leaves half days
+    expect(billOf({ days: 10.5 }, { days: 19.5 }).period.days).toBe(30);
+  });
+
+  // Examples 6 and 20 of the golden numbers (docs/ops/golden-numbers.md, plan item E-1), as bills.
+  const oldRates = {
+    offPeakRatePerKwh: 30,
+    peakRatePerKwh: 40,
+    mdiRatePerKw: 1000,
+    fixedChargePerMonth: 30_000,
+  };
+  const newRates = {
+    offPeakRatePerKwh: 35,
+    peakRatePerKwh: 50,
+    mdiRatePerKw: 1200,
+    fixedChargePerMonth: 60_000,
+  };
+  const none = { sanctionedLoadKw: null, minimumPercent: null };
+
+  it("agrees with golden example 6: a rate change in the month", () => {
+    const b = billOf(
+      { ...none, ...oldRates, days: 20, offPeakKwh: 120, peakKwh: 0, mdiKw: 120 },
+      { ...none, ...newRates, days: 10, offPeakKwh: 240, peakKwh: 120, mdiKw: 240 },
+    );
+    // off-peak 120 x 30 + 240 x 35; peak 120 x 50
+    // demand 240 x 1,000 x 20/30 + 240 x 1,200 x 10/30 = 160,000 + 96,000
+    // fixed 30,000 x 20/30 + 60,000 x 10/30
+    expect(amounts(b)).toEqual([
+      ["offpeak", 12_000],
+      ["peak", 6000],
+      ["demand", 256_000],
+      ["fixed", 40_000],
+      ["pfPenalty", null],
+    ]);
+    expect(b.total.amountPkr).toBe(314_000);
+  });
+
+  it("agrees with golden example 20: November and December as two bills", () => {
+    const november = billOf(
+      { ...none, ...oldRates, days: 20, offPeakKwh: 0, peakKwh: 0, mdiKw: null },
+      { ...none, ...newRates, days: 10, offPeakKwh: 300, peakKwh: 0, mdiKw: 300 },
+    );
+    // 300 x 35 + 320,000 + 40,000
+    expect(november.total.amountPkr).toBe(370_500);
+    const december = calculateBill({
+      period: calendarMonth("2026-12-01"),
+      parts: [{ ...month, ...none, ...newRates, offPeakKwh: 180, peakKwh: 0, mdiKw: 180 }],
+    });
+    // 180 x 35 + 180 x 1,200 + 60,000
+    expect(december.total.amountPkr).toBe(282_300);
+    // together as in the example: 16,800 + 536,000 + 100,000
+    expect(november.total.amountPkr! + december.total.amountPkr!).toBe(652_800);
   });
 });

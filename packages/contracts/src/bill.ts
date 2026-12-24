@@ -2,6 +2,8 @@
  * Utility bill lines (plan item F-4) as one pure function: quantities and rules in, lines out, so the
  * formula can be checked against a paper bill without a meter or a database. Nothing calls it yet.
  *
+ * The bill is given, from `billingPeriods.ts`: nothing here works out a date.
+ *
  * Only utility energy and demand are billed. Money is rounded as the cost calculation rounds it today: each
  * line to 2 decimals after adding its parts, then the total is the rounded sum of the rounded lines.
  *
@@ -10,6 +12,7 @@
  * the same way; without both the measured demand is charged; an unknown line leaves no total, except the
  * unknown penalty.
  */
+import type { BillingPeriod } from "./billingPeriods";
 
 /** A stretch of the bill under one set of rates and one sanctioned load. Usually a bill has one part. */
 export interface BillPart {
@@ -18,7 +21,11 @@ export interface BillPart {
   /** Utility energy of the part, kWh. Null = not known. */
   offPeakKwh: number | null;
   peakKwh: number | null;
-  /** Highest demand measured in the part, kW. The bill uses the single highest over all parts. */
+  /**
+   * Highest demand measured in the part, kW; null = no reading. The bill uses the single highest over all
+   * parts. Where incomers' own peaks are added (`separatePeaks`), the sum is of each one's peak over the whole
+   * bill, so give that one figure on every part that has readings.
+   */
   mdiKw: number | null;
   /** PKR. Null = not set; 0 is a real (free) rate. */
   offPeakRatePerKwh: number | null;
@@ -33,6 +40,8 @@ export interface BillPart {
 }
 
 export interface BillInput {
+  /** The bill being worked out. The days of the parts add up to its days. */
+  period: BillingPeriod;
   /** At least one. */
   parts: readonly BillPart[];
   /** Energy in gaps longer than 7 days: noted, never priced. */
@@ -100,6 +109,8 @@ export interface BillTotal {
 }
 
 export interface Bill {
+  /** As given: its dates, `status` and `label` go with the figures. */
+  period: BillingPeriod;
   /** In bill order. The demand and flat charge lines are absent when the tariff has no such charge. */
   lines: BillLine[];
   total: BillTotal;
@@ -140,6 +151,10 @@ function checkInput(input: BillInput): void {
     ] as const)
       check(name, p[name]);
   }
+  const days = input.parts.reduce((a, p) => a + p.days, 0);
+  // parts may be fractions of a day (rates change on a whole hour)
+  if (!(Math.abs(days - input.period.days) < 1e-6))
+    throw new RangeError(`the parts cover ${days} days, the bill has ${input.period.days}`);
 }
 
 export function calculateBill(input: BillInput): Bill {
@@ -269,5 +284,5 @@ export function calculateBill(input: BillInput): Bill {
   beside(input.generatorKwh, "Generator energy", "(not in the total)");
   beside(input.solarExportKwh, "Solar export", "(not in the total)");
 
-  return { lines, total, excluded: ["fuel adjustment", "taxes"], notes };
+  return { period: input.period, lines, total, excluded: ["fuel adjustment", "taxes"], notes };
 }
