@@ -179,8 +179,8 @@ export function AlarmDrawer({
               <dt>Meters</dt>
               <dd>
                 <p className="alarms-count">
-                  The title counts the meters still under their data-health limit; the list shows
-                  every meter of the line.
+                  The title gives the length of the line outage; the list gives each meter&apos;s
+                  own time.
                 </p>
                 <ul aria-label="Data gap per meter">
                   {meters.map((m) => (

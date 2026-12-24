@@ -365,12 +365,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private held = new Map<string, { id: string; due: number }>();
   /** Incidents a meter-offline alarm opened: announced after the same hold, if one of those meters is still out. */
   /**
-   * (`due` null: its time came with every meter back; a meter that joins it starts a new hold. A closed incident
-   * takes no more meters.)
+   * Each meter of a held incident has its own due time, kept until it is judged. No meter left: its time came with
+   * every meter back, and a meter that joins it starts a new hold. A closed incident takes no more meters.
    */
   private heldIncidents = new Map<
     string,
-    { dto: IncidentDto; keys: Set<string>; due: number | null; closed?: boolean }
+    { dto: IncidentDto; meters: Map<string, number>; closed?: boolean }
   >();
   /** Since when the live stream is up. */
   private liveSince = 0;
@@ -2111,18 +2111,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.notify(() => this.notifier?.onPickup(dto));
     }
     for (const [id, h] of [...this.heldIncidents]) {
-      if (h.due === null || now < h.due) continue;
+      const due = [...h.meters].filter(([, at]) => now >= at).map(([key]) => key);
+      if (due.length === 0) continue;
       changed = true;
-      const out = [...h.keys].some((key) => {
+      const out = due.some((key) => {
         const s = this.engine.snapshot(key);
         return s !== undefined && !s.suppressed && isActiveState(s.state);
       });
-      if (!out && !h.closed) {
-        h.due = null;
+      if (out) {
+        this.heldIncidents.delete(id);
+        this.notify(() => this.notifier?.onIncidentOpen(h.dto));
         continue;
       }
-      this.heldIncidents.delete(id);
-      if (out) this.notify(() => this.notifier?.onIncidentOpen(h.dto));
+      for (const key of due) h.meters.delete(key);
+      if (h.meters.size === 0 && h.closed) this.heldIncidents.delete(id);
     }
     if (changed) this.saveHeld();
   }
@@ -2132,8 +2134,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const items = [...this.held.values()].map((h) => ({ id: h.id, due: h.due }));
     const incidents = [...this.heldIncidents.values()].map((h) => ({
       dto: h.dto,
-      ids: [...h.keys].flatMap((k) => this.meta.get(k)?.id ?? []),
-      due: h.due,
+      meters: [...h.meters].flatMap(([key, due]) => {
+        const id = this.meta.get(key)?.id;
+        return id === undefined ? [] : [{ id, due }];
+      }),
     }));
     const value = incidents.length > 0 ? { items, incidents } : { items };
     this.heldSave = this.heldSave.then(() => this.putAll(HELD_KEY, value));
@@ -2144,18 +2148,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const v = (await this.settings.get(siteId, HELD_KEY))?.value as
         { items?: unknown; incidents?: unknown } | undefined;
       if (Array.isArray(v?.incidents))
-        for (const x of v.incidents as { dto?: IncidentDto; ids?: unknown; due?: unknown }[]) {
-          if (typeof x?.dto?.id !== 'string' || !Array.isArray(x.ids)) continue;
-          const keys = x.ids.flatMap((i) => this.idToKey.get(String(i)) ?? []);
-          const due = typeof x.due === 'number' ? x.due : null;
-          if (keys.length > 0)
-            // the start-up closes the open incidents: no meter joins this one any more
-            this.heldIncidents.set(x.dto.id, {
-              dto: x.dto,
-              keys: new Set(keys),
-              due,
-              closed: true,
-            });
+        for (const x of v.incidents as { dto?: IncidentDto; meters?: unknown }[]) {
+          if (typeof x?.dto?.id !== 'string' || !Array.isArray(x.meters)) continue;
+          const meters = new Map<string, number>();
+          for (const m of x.meters as { id?: unknown; due?: unknown }[]) {
+            const key = typeof m?.id === 'string' ? this.idToKey.get(m.id) : undefined;
+            if (key && typeof m.due === 'number') meters.set(key, m.due);
+          }
+          // the start-up closes the open incidents: no meter joins this one any more
+          if (meters.size > 0)
+            this.heldIncidents.set(x.dto.id, { dto: x.dto, meters, closed: true });
         }
       if (!Array.isArray(v?.items)) continue;
       for (const x of v.items as { id?: unknown; due?: unknown }[]) {
@@ -2486,23 +2488,21 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       if (offline) {
         this.heldIncidents.set(dto.id, {
           dto,
-          keys: new Set([key]),
-          due: this.now() + COMM_NOTIFY_HOLD_MS,
+          meters: new Map([[key, this.now() + COMM_NOTIFY_HOLD_MS]]),
         });
         this.saveHeld();
       } else this.notify(() => this.notifier?.onIncidentOpen(dto));
     } else if (held && c.op === 'attach') {
       held.dto = dto;
       if (offline) {
-        held.keys.add(key);
-        held.due ??= this.now() + COMM_NOTIFY_HOLD_MS;
+        held.meters.set(key, this.now() + COMM_NOTIFY_HOLD_MS);
       } else {
         this.heldIncidents.delete(dto.id);
         this.notify(() => this.notifier?.onIncidentOpen(dto));
       }
       this.saveHeld();
     } else if (held && c.op === 'close') {
-      if (held.due === null) this.heldIncidents.delete(dto.id);
+      if (held.meters.size === 0) this.heldIncidents.delete(dto.id);
       else held.closed = true;
       this.saveHeld();
     }

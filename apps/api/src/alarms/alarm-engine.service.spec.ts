@@ -4030,7 +4030,7 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     const held = () =>
       puts.filter(([k]) => k === HELD_KEY).at(-1)?.[1] as {
         items: { id: string; due: number }[];
-        incidents?: { ids: string[] }[];
+        incidents?: { meters: { id: string; due: number }[] }[];
       };
     return { f, notifiedDto, notifiedIncidents, puts, held };
   };
@@ -4189,6 +4189,114 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     });
     f.host.applyAck(LINE_ID, { by: 'x', actorId: null }, null);
     expect(alarmFrames(f).at(-1)?.alarm.detail['linkedAlarmId']).toBe(GAP_ID);
+  });
+
+  it('a meter that joins during the hold has its own 60 s before the incident goes out', async () => {
+    const { f, notifiedIncidents } = await setup();
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    f.now.t = T0 + 30_000;
+    f.device('m1', true);
+    f.now.t = T0 + 44_000;
+    lost(f, 'm2');
+    await tickAt(f, T0 + 59_000);
+    await tickAt(f, T0 + 75_000);
+    expect(notifiedIncidents).toHaveLength(0);
+    await tickAt(f, T0 + 119_000);
+    expect(notifiedIncidents).toHaveLength(1);
+  });
+
+  it('just after the start a message that is already due waits for the meters status', async () => {
+    const { f, notifiedDto } = await setup({
+      held: { items: [{ id: COMM_ID, due: T0 - MIN }] },
+      activeRows: [commRow()],
+    });
+    await tickAt(f, T0 + 9_000);
+    expect(notifiedDto).toHaveLength(0);
+    await tickAt(f, T0 + 10_000);
+    expect(notifiedDto).toHaveLength(1);
+  });
+
+  it('a dropped stream does not become the start of a meter in the next record', async () => {
+    const { f } = await setup();
+    f.device('m1', true);
+    f.device('m2', true);
+    f.now.t = T0 + MIN;
+    inner(f).live.status = () => 'down';
+    f.device('m1', false);
+    f.device('m2', false);
+    inner(f).onUpstream('down');
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+    };
+    f.now.t = T0 + 30 * MIN;
+    await poll([
+      ev(1, T0 + 30 * MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+    ]);
+    f.now.t = T0 + 40 * MIN;
+    await poll([
+      ev(2, T0 + 40 * MIN, 'comm_restored', 'm1'),
+      ev(3, T0 + 40 * MIN, 'line_restored', null, { connection: 'gw1' }),
+    ]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
+    await f.host.runHealth(T0 + 41 * MIN);
+    const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
+    expect(record?.extra?.['meters']).toContainEqual({ deviceId: 'm1', minutes: 10 });
+  });
+
+  describe('a closed incident takes no more meters', () => {
+    type Held = {
+      heldIncidents: Map<string, { dto: { id: string } }>;
+      announceIncident: (c: unknown, dto: unknown) => void;
+    };
+    const close = (f: F) => {
+      const h = f.host as unknown as Held;
+      const [{ dto }] = [...h.heldIncidents.values()];
+      h.announceIncident({ kind: 'incident', op: 'close', incident: dto }, dto);
+    };
+    const size = (f: F) => (f.host as unknown as Held).heldIncidents.size;
+    const back = async () => {
+      const s = await setup();
+      lost(s.f, 'm1');
+      await tickAt(s.f, T0 + 15_000);
+      s.f.now.t = T0 + 30_000;
+      s.f.device('m1', true);
+      return s;
+    };
+
+    it('closed during the hold: dropped when its time comes with every meter back', async () => {
+      const { f } = await back();
+      close(f);
+      expect(size(f)).toBe(1);
+      await tickAt(f, T0 + 75_000);
+      expect(size(f)).toBe(0);
+    });
+
+    it('closed after every meter came back in time: dropped at once', async () => {
+      const { f } = await back();
+      await tickAt(f, T0 + 75_000);
+      expect(size(f)).toBe(1);
+      close(f);
+      expect(size(f)).toBe(0);
+    });
+
+    it('read back after a restart it counts as closed', async () => {
+      const first = await setup();
+      lost(first.f, 'm1');
+      await tickAt(first.f, T0 + 15_000);
+      await first.f.host.flush();
+      const value = first.held();
+      const second = await setup({
+        held: value as unknown as Record<string, unknown>,
+        activeRows: [{ ...commRow(), id: value.items[0]!.id }],
+      });
+      second.f.device('m1', true);
+      await tickAt(second.f, T0 + 75_000);
+      expect(size(second.f)).toBe(0);
+    });
   });
 
   it('a catch-up never announces the data-gap record, whatever its priority', async () => {

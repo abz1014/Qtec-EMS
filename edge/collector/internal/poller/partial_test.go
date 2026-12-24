@@ -175,12 +175,37 @@ func TestPartialReadSaysAgainWhenTheFailingBlocksChange(t *testing.T) {
 		said = append(said, read(false)...)
 	}
 	require.Equal(t, []string{model.EventPartialRead}, kinds(said))
-	said = nil
 	for range PartialReadAfterCycles + 2 {
-		said = append(said, read(true)...)
+		assert.Empty(t, read(true), "not again within the repeat time")
 	}
+	p := w.partial[dev.ID]
+	p.saidAt = p.saidAt.Add(-PartialRepeatAfter)
+	assert.Empty(t, w.partialEvents(dev, late, true), "only at the start of a cycle")
+	said = w.partialEvents(dev, good, false)
 	require.Equal(t, []string{model.EventPartialRead}, kinds(said))
 	assert.Equal(t, []any{bad.Name, late.Name}, said[0].Detail["blocks"])
+}
+
+func TestPartialReadAMissedFirstBlockIsNotCounted(t *testing.T) {
+	w, dev, good, _ := partialFixture(t)
+	w.states[dev.ID].ObserveFailureCycle(ReasonTimeout, time.Now(), DefaultOfflineAfterCycles)
+	w.partialEvents(dev, good, true)
+	assert.Empty(t, w.partial[dev.ID].fails)
+}
+
+func TestPartialReadEndsWhenTheConnectionTakesTheMeterOffline(t *testing.T) {
+	w, dev, good, bad := partialFixture(t)
+	for range PartialReadAfterCycles + 1 {
+		w.partialEvents(dev, good, false)
+		w.partialEvents(dev, bad, true)
+	}
+	assert.Empty(t, w.partialOffline(), "the meter is still online")
+	for range DefaultOfflineAfterCycles {
+		w.states[dev.ID].ObserveFailureCycle(ReasonConnection, time.Now(), DefaultOfflineAfterCycles)
+	}
+	ev := w.partialOffline()
+	require.Equal(t, []string{model.EventPartialReadRestored}, kinds(ev))
+	assert.Equal(t, "offline", ev[0].Detail["reason"])
 }
 
 // exceptionReader answers every block but the first of one unit with a Modbus exception.
