@@ -1,0 +1,6 @@
+{
+  "ref": "15",
+  "query": "fixture=mockup&ui=v2",
+  "boxes": ["topbar", "tabs", "library", "content", "gadget", "gadget-header", "gadget-title"],
+  "note": "T1 trends-site-load: boxes, fonts and colours exact, 3 % masked / 8 % unmasked pixel limits (charts masked)."
+}
