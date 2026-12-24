@@ -4,6 +4,7 @@ import { toSiteIso } from '@qtech-ems/contracts';
 import { Pill } from '@/design';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { api } from '@/shared/api/client';
+import { onlineFraction } from '@/shared/live/metersOnline';
 import { useDevices, useOverview, useTodayLabel } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo } from '@/shared/lib/time';
@@ -90,7 +91,7 @@ export function useHealthDetail(d: DetailCtx): DetailResult {
         />
       ),
       summary: [
-        { label: 'Meters online', value: `${s.onlineCount} of ${rows.length}` },
+        { label: 'Meters online', value: onlineFraction(s.onlineCount, rows.length) },
         {
           label: 'Offline',
           value: String(offline),

@@ -502,7 +502,7 @@ describe('Meters online / Device status detail', () => {
       stubApi(routes);
       renderDetail(gadgetDoc({ type, title: 'Meters' }));
       await summaryList();
-      expect(item('Meters online').getByText('1 of 2')).toBeInTheDocument();
+      expect(item('Meters online').getByText('1/2')).toBeInTheDocument();
       expect(item('Lowest data health').getByText('40.0%')).toBeInTheDocument();
       expect(lastOption().series[0].data).toEqual([40, 99.6]); // trouble first
       const status = within(screen.getByRole('region', { name: 'Meter status' }));
