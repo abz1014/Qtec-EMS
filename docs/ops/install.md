@@ -52,7 +52,7 @@ Database passwords: the installer sets the role password with statement logging 
 
 Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program in this repo, `edge/collector/cmd/apihost`, built with libraries the collector already uses) is the service. It starts `node main.js` with the settings of `config\api.env`, adds the database password from `secrets\db-password.txt` in memory only, and writes everything the API prints to `logs\api.log` (rotates at 50 MB, keeps 5 files, like the collector log). To stop, it closes the standard input of the API; the API sees that and shuts down by itself (alarm engine finishes, database connections close). It waits up to 40 seconds (never less than 35) and only then ends the process. If the API process ends by itself, the service fails and Windows restarts it after 10 seconds.
 
-`Stop-Service QtechEmsApi` waits for that. The command `sc.exe stop` returns at once and the service shows "stop pending" for up to 40 seconds: this is normal. If the PC itself shuts down, Windows may give services less time than that (a machine setting, `WaitToKillServiceTimeout`; the installer does not change it).
+`Stop-Service QtechEmsApi` waits for that. The command `sc.exe stop` returns at once and the service shows "stop pending" for up to 40 seconds: this is normal. If the PC itself shuts down or restarts, the API and collector services get the Windows pre-shutdown notice first, and Windows then waits for each one up to its own pre-shutdown time limit (about 10 seconds on current Windows unless set). The installer does not set that limit yet, so a slow API stop can still be cut off.
 
 ## Before you start
 
@@ -236,7 +236,7 @@ The database, the backup tasks, the account `svc-qtec-backup`, its NAS login and
 Left for later parts of F-14 (see the pull request for why each waits):
 
 - HTTPS on the LAN (answers 160, 189): needs a reverse proxy, a new dependency the owner must confirm first.
-- Registering the services for the Windows pre-shutdown notice (answer 166): the service library in use cannot do it; needs a change of the service code.
+- Setting the Windows pre-shutdown time limit (answer 166): the API and collector services accept the notice, but the installer does not yet set how long Windows waits for them.
 - Weekly backup copies kept 8 weeks, and an alert when the newest copy is older than 36 hours (answers 5, 188). Only the workgroup copy task reports a stale dump (exit code 3).
 - The nightly backup of part 2 has been tested with stand-in commands only: not on a real domain or workgroup PC, NAS or database.
 
