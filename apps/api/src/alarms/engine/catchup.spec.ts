@@ -5,10 +5,11 @@ import {
   planWindow,
   readPairs,
   replayWindow,
+  wholeMinutes,
   type BucketRow,
 } from './catchup';
 import { AlarmEngineCore } from './engine';
-import type { EngineOutput } from './state';
+import type { DeviceInfo, EngineOutput, EngineRule, InstanceSnapshot } from './state';
 import { T0, engineWith, hiRule, rule, upserts } from './testkit';
 
 const M = BUCKET_MS;
@@ -80,8 +81,9 @@ describe('partitionRules and readPairs', () => {
       hiRule({ id: 'off', enabled: false }),
     ];
     const p = partitionRules(rules);
-    expect(p.replayable.map((r) => r.id)).toEqual(['hi', 'd', 'pf', 'dv']);
+    expect(p.replayable.map((r) => r.id)).toEqual(['hi', 'd', 'dv']);
     expect(Object.fromEntries(p.skipped)).toEqual({
+      pf_min: 1,
       rate_of_change: 1,
       stale: 1,
       comm_loss: 1,
@@ -95,9 +97,6 @@ describe('partitionRules and readPairs', () => {
         'm1|v_an',
         'm1|p_dmd_present',
         'm2|p_dmd_present',
-        'm1|pf_total',
-        'm1|pf_total_lead',
-        'm1|p_total',
         'm1|v_bn',
         'm1|v_cn',
       ]),
@@ -266,5 +265,243 @@ describe('replayWindow', () => {
     const { events } = await run(e, rows, 0, 1440);
     expect(Date.now() - t0).toBeLessThan(10_000);
     expect(flat(events).filter((k) => k === 'pickup').length).toBeGreaterThan(10);
+  });
+});
+
+/** F-9a, owner answers 26, 30-33 and 62: the minute's min and max, whole-minute delays. */
+describe('replay of stored minutes with their min and max', () => {
+  /** [minute, lowest, average, highest] of `v_an`; a missing minute has no entry, `null` = only bad readings. */
+  type Minute = [n: number, lo: number, avg: number, hi: number] | [n: number, bad: null];
+  const bucket = (
+    [n, lo, avg, hi]: Minute | [number, number | null, number?, number?],
+    tagKey = 'v_an',
+    deviceId = 'm1',
+  ): BucketRow => ({
+    bucketMs: min(n),
+    deviceId,
+    tagKey,
+    avg: lo === null ? null : avg!,
+    min: lo,
+    max: lo === null ? null : hi!,
+    quality: lo === null ? 3 : 0,
+  });
+  const flat = (v: number, n: number): Minute => [n, v, v, v];
+  const hi = (over = {}) => hiRule(over);
+  const lo = (over = {}) => hiRule({ levels: { lo: { setpoint: 80, priority: 'high' } }, ...over });
+
+  /** The replay as the host runs it: rules through `partitionRules`, the history through `replayWindow`. */
+  async function replay(
+    rules: EngineRule[],
+    rows: BucketRow[],
+    toN: number,
+    opts: { open?: Partial<InstanceSnapshot>; info?: Record<string, DeviceInfo> } = {},
+  ) {
+    const { replayable } = partitionRules(rules);
+    const core = engineWith([], min(0));
+    if (opts.info) core.setDeviceInfo(opts.info);
+    core.setRules(replayable, min(0));
+    if (opts.open) core.restore([opts.open], min(0));
+    /** [kind, minute, value] */
+    const events: [string, number, number | null][] = [];
+    await replayWindow(
+      core,
+      { fromMs: min(0), toMs: min(toN) },
+      readPairs(replayable),
+      async (f, t) => rows.filter((r) => r.bucketMs >= f && r.bucketMs < t),
+      (out) => {
+        for (const c of upserts(out))
+          if (c.transition && ['pickup', 'dropout'].includes(c.transition.kind))
+            events.push([c.transition.kind, (c.transition.at - min(0)) / M, c.transition.value]);
+      },
+    );
+    return { events, core };
+  }
+  const times = (e: [string, number, number | null][]) => e.map(([k, n]) => [k, n]);
+  const open = (over: Partial<InstanceSnapshot> = {}): Partial<InstanceSnapshot> => ({
+    ruleId: 'hi',
+    deviceId: 'm1',
+    level: 'hi',
+    state: 'active_unacked',
+    episode: 1,
+    occurrences: 1,
+    startedAt: min(-5),
+    priority: 'high',
+    setpoint: 100,
+    direction: 'high',
+    tagKey: 'v_an',
+    ...over,
+  });
+
+  it('no delay: a spike the average hides raises on the max, and clears the next minute', async () => {
+    const rows = [flat(90, 0), [1, 85, 92, 130] as Minute, flat(90, 2)].map((m) => bucket(m));
+    const { events } = await replay([hi()], rows, 3);
+    expect(events).toEqual([
+      ['pickup', 1, 130],
+      ['dropout', 2, 90],
+    ]);
+  });
+
+  it('no delay: a dip the average hides raises the low limit on the min', async () => {
+    const rows = [flat(90, 0), [1, 60, 89, 95] as Minute, flat(90, 2)].map((m) => bucket(m));
+    const { events } = await replay([lo()], rows, 3);
+    expect(events).toEqual([
+      ['pickup', 1, 60],
+      ['dropout', 2, 90],
+    ]);
+  });
+
+  it('a delay under a minute becomes one minute, held by the min of a high limit', async () => {
+    // minute 1: only part of the minute over the limit (average too); minute 3: all of it
+    const rows = [
+      flat(90, 0),
+      [1, 95, 120, 130] as Minute,
+      flat(90, 2),
+      [3, 101, 110, 130] as Minute,
+      flat(90, 4),
+    ].map((m) => bucket(m));
+    const { events } = await replay([hi({ delayOnS: 30 })], rows, 5);
+    // exactly as long as the delay raises (answer 39); found at the minute the delay ran out
+    expect(events).toEqual([
+      ['pickup', 4, 101],
+      ['dropout', 4, 90],
+    ]);
+  });
+
+  it('with a delay the low limit is checked against the max', async () => {
+    const part = [flat(90, 0), [1, 60, 70, 85] as Minute, flat(90, 2)].map((m) => bucket(m));
+    expect((await replay([lo({ delayOnS: 60 })], part, 3)).events).toEqual([]);
+    const whole = [flat(90, 0), [1, 60, 70, 79] as Minute, flat(90, 2)].map((m) => bucket(m));
+    expect(times((await replay([lo({ delayOnS: 60 })], whole, 3)).events)).toEqual([
+      ['pickup', 2],
+      ['dropout', 2],
+    ]);
+  });
+
+  it('a delay of 150 s needs three whole minutes', async () => {
+    const over = (ns: number[]) =>
+      [0, 1, 2, 3, 4, 5].map((n) => bucket(flat(ns.includes(n) ? 130 : 90, n)));
+    expect((await replay([hi({ delayOnS: 150 })], over([1, 2]), 6)).events).toEqual([]);
+    expect(times((await replay([hi({ delayOnS: 150 })], over([1, 2, 3]), 6)).events)).toEqual([
+      ['pickup', 4],
+      ['dropout', 4],
+    ]);
+  });
+
+  it('clearing uses the same reading and the deadband: max without a delay, min with one', async () => {
+    const db = { abs: 5 };
+    const rows = [
+      [0, 110, 115, 120] as Minute,
+      // average back under the limit, but the max still in the deadband band (95..100)
+      [1, 80, 90, 98] as Minute,
+      [2, 80, 90, 94] as Minute,
+    ].map((m) => bucket(m));
+    const plain = await replay([hi({ deadband: db })], rows, 3, { open: open() });
+    expect(times(plain.events)).toEqual([['dropout', 2]]);
+    // a rule with a delay reads the min, which is back by the deadband in minute 1
+    const delayed = await replay([hi({ deadband: db, delayOnS: 30 })], rows, 3, { open: open() });
+    expect(times(delayed.events)).toEqual([['dropout', 1]]);
+  });
+
+  it('an off delay under a minute becomes one minute', async () => {
+    const rows = [flat(130, 0), flat(90, 1), flat(130, 2), flat(90, 3), flat(90, 4)].map((m) =>
+      bucket(m),
+    );
+    const { events } = await replay([hi({ delayOffS: 30 })], rows, 5);
+    expect(times(events)).toEqual([
+      ['pickup', 0],
+      ['dropout', 2],
+      ['pickup', 2],
+      ['dropout', 4],
+    ]);
+  });
+
+  it.each([
+    ['missing minute', [] as Minute[]],
+    ['minute with bad readings only', [[2, null] as Minute]],
+  ])('a %s neither raises nor clears, and a running delay starts again', async (_name, hole) => {
+    const around = (v: number) => [flat(v, 1), ...hole, flat(v, 3)].map((m) => bucket(m));
+    // two good minutes on both sides of the hole do not add up to the three of the delay
+    const raised = await replay([hi({ delayOnS: 180 })], around(130), 4);
+    expect(raised.events).toEqual([]);
+    // and the delay counts again from the minute after the hole
+    const longer = [...around(130), bucket(flat(130, 4)), bucket(flat(130, 5))];
+    expect(times((await replay([hi({ delayOnS: 180 })], longer, 6)).events)).toEqual([
+      ['pickup', 6],
+    ]);
+    // an open alarm is held through the hole, and a running off delay starts again
+    const held = await replay([hi({ delayOffS: 180 })], around(90), 4, { open: open() });
+    expect(held.events).toEqual([]);
+    expect(held.core.snapshot('hi|m1|hi')?.state).toBe('active_unacked');
+  });
+
+  it('finds a spike in the first and in the last minute of a window of exactly 24 hours', async () => {
+    const w = planWindow(min(0), min(0) + CATCHUP_CAP_MS)!;
+    expect([w.fromMs, w.toMs, w.truncated]).toEqual([min(0), min(1440), false]);
+    const rows = Array.from({ length: 1440 }, (_, n) =>
+      bucket(n === 0 || n === 1439 ? [n, 90, 91, 130] : flat(90, n)),
+    );
+    expect(times((await replay([hi()], rows, 1440)).events)).toEqual([
+      ['pickup', 0],
+      ['dropout', 1],
+      ['pickup', 1439],
+    ]);
+    // with a delay the last minute is complete at the window end, so it counts
+    const full = Array.from({ length: 1440 }, (_, n) => bucket(flat(n === 1439 ? 130 : 90, n)));
+    expect(times((await replay([hi({ delayOnS: 60 })], full, 1440)).events)).toEqual([
+      ['pickup', 1440],
+    ]);
+  });
+
+  it('reads the min or max of every phase', async () => {
+    const rule3 = hi({ phaseTagKeys: ['v_an', 'v_bn', 'v_cn'] });
+    const rows = [
+      bucket(flat(90, 0), 'v_an'),
+      bucket([0, 88, 91, 125], 'v_bn'),
+      bucket(flat(90, 0), 'v_cn'),
+    ];
+    const { events, core } = await replay([rule3], rows, 1);
+    expect(events).toEqual([['pickup', 0, 125]]);
+    expect(core.snapshot('hi|m1|hi')).toMatchObject({ tagKey: 'v_bn', extremePhase: 'L2' });
+  });
+
+  it('demand reads the max without a delay and the min with one', async () => {
+    const mdi = (delayOnS: number) =>
+      rule('demand_mdi', { id: 'd', warnPct: 90, delayOnS, deviceIds: ['m1'] });
+    const rows = [bucket([0, 80, 85, 95], 'p_dmd_present')];
+    const info = { m1: { contractMdiKw: 100 } };
+    expect((await replay([mdi(0)], rows, 1, { info })).events).toEqual([['pickup', 0, 95]]);
+    expect((await replay([mdi(60)], rows, 1, { info })).events).toEqual([]);
+  });
+
+  it('load current follows the rule, unbalance stays on the averages', async () => {
+    const derived = (metric: 'i_load_pct_max' | 'v_unbalance', setpoint: number) =>
+      rule('derived_threshold', {
+        id: 'dv',
+        metric,
+        levels: { hi: { setpoint, priority: 'high' } },
+      });
+    const amps = (['i_a', 'i_b', 'i_c'] as const).map((t) => bucket([0, 40, 50, 95], t));
+    const info = { m1: { ratedCurrentA: 100 } };
+    expect((await replay([derived('i_load_pct_max', 90)], amps, 1, { info })).events).toEqual([
+      ['pickup', 0, 95],
+    ]);
+    const volts = [
+      bucket([0, 230, 230, 300], 'v_an'),
+      bucket([0, 230, 230, 230], 'v_bn'),
+      bucket([0, 230, 230, 230], 'v_cn'),
+    ];
+    expect((await replay([derived('v_unbalance', 2)], volts, 1)).events).toEqual([]);
+  });
+
+  it('power factor is not replayed; delays are copied in whole minutes, the live rules unchanged', () => {
+    const rules = [
+      rule('pf_min', { id: 'pf', min: 0.9, lagOnly: false }),
+      hi({ delayOnS: 1, delayOffS: 61 }),
+    ];
+    const p = partitionRules(rules);
+    expect(p.replayable.map((r) => [r.id, r.delayOnS, r.delayOffS])).toEqual([['hi', 60, 120]]);
+    expect(Object.fromEntries(p.skipped)).toEqual({ pf_min: 1 });
+    expect(rules[1]).toMatchObject({ delayOnS: 1, delayOffS: 61 });
+    expect([0, 60, 90].map(wholeMinutes)).toEqual([0, 60, 120]);
   });
 });

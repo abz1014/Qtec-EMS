@@ -164,6 +164,8 @@ export class AlarmEngineCore {
   private readonly health = new Map<string, number | null>();
   private disabledDevices = new Set<string>();
   private upstreamUp = true;
+  /** See `startMinuteReplay`. */
+  private minuteReplay = false;
 
   private readonly totals = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
   private lastCountsKey = '';
@@ -305,6 +307,14 @@ export class AlarmEngineCore {
 
   // ---------------------------------------------------------------- inputs
 
+  /**
+   * For the catch-up core only: it replays stored minutes, and a minute with no usable reading proves nothing. A
+   * delay that is still running then starts again, so it can never be completed by time nobody measured.
+   */
+  startMinuteReplay(): void {
+    this.minuteReplay = true;
+  }
+
   /** Value deltas from the relay (AD-B2 ingest path). */
   ingest(deltas: readonly ValueDelta[], now: number): EngineOutput {
     const out = emptyOutput();
@@ -322,7 +332,9 @@ export class AlarmEngineCore {
         prev.v = d.v;
         prev.q = d.q;
         prev.t = t;
-      } else dev.values.set(d.tagKey, { v: d.v, q: d.q, t });
+        prev.min = d.min;
+        prev.max = d.max;
+      } else dev.values.set(d.tagKey, { v: d.v, q: d.q, t, min: d.min, max: d.max });
       if (t > dev.newestT) dev.newestT = t;
       const tags = this.idx.get(d.deviceId);
       if (!tags) continue;
@@ -866,7 +878,13 @@ export class AlarmEngineCore {
     }
     switch (c.status) {
       case 'unknown':
-        return; // quality hold: bad data never raises or clears, and is never shown as 0
+        // quality hold: bad data never raises or clears, and is never shown as 0
+        if (this.minuteReplay) {
+          inst.onSince = null;
+          inst.offSince = null;
+          this.gc(inst);
+        }
+        return;
       case 'hold':
         inst.onSince = null;
         inst.offSince = null;

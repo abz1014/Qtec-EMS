@@ -1,5 +1,5 @@
 import type { Condition, DemandMdiRule, EvalCtx } from './state';
-import { goodValue } from './derived';
+import { extremeFor, goodValue } from './derived';
 import { levelStatus } from './evaluate-threshold';
 
 export const MDI_DEADBAND_POINTS = 2;
@@ -20,12 +20,13 @@ export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
   if (rule.highPct !== undefined)
     levels.push({ level: 'high', pct: rule.highPct, priority: rule.highPriority ?? 'high' });
   const mdi = ctx.info.contractMdiKw;
+  const figure = extremeFor('high', rule.delayOnS > 0);
   let kw: number | null;
   if (ctx.sources) {
     // sum of every incomer: one offline or bad reading makes it unknown (a partial sum would understate the demand)
     kw = 0;
     for (const s of ctx.sources) {
-      const v = s.device && s.device.online !== false ? goodValue(s.device, tag) : null;
+      const v = s.device && s.device.online !== false ? goodValue(s.device, tag, figure) : null;
       if (v === null) {
         kw = null;
         break;
@@ -33,7 +34,8 @@ export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
       kw += v * (s.info.kwFactor ?? 1);
     }
   } else {
-    const raw = ctx.device && ctx.device.online !== false ? goodValue(ctx.device, tag) : null;
+    const raw =
+      ctx.device && ctx.device.online !== false ? goodValue(ctx.device, tag, figure) : null;
     kw = raw === null ? null : raw * (ctx.info.kwFactor ?? 1);
   }
   const pct =

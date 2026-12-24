@@ -2,6 +2,7 @@ import type {
   Condition,
   ConditionStatus,
   Deadband,
+  DeviceCache,
   EnginePriority,
   EvalCtx,
   ThresholdLevelKey,
@@ -9,7 +10,15 @@ import type {
   ThresholdRule,
   DerivedRule,
 } from './state';
-import { derivedValue, goodValue, phaseOfTag } from './derived';
+import {
+  derivedValue,
+  extremeFor,
+  figureOf,
+  goodSample,
+  isUnbalance,
+  phaseOfTag,
+  type Extreme,
+} from './derived';
 
 export const LEVEL_DIRECTION: Record<ThresholdLevelKey, 'high' | 'low'> = {
   hihi: 'high',
@@ -42,7 +51,16 @@ export function levelStatus(
 
 interface Reading {
   v: number;
+  /** The minute's extremes (catch-up); a live reading repeats `v`. */
+  min: number;
+  max: number;
   tag: string | null;
+}
+
+/** The reading of one tag, null when it is unusable. */
+function tagReading(dev: DeviceCache | undefined, tag: string): Reading | null {
+  const s = goodSample(dev, tag);
+  return s ? { v: s.v as number, min: figureOf(s, 'min'), max: figureOf(s, 'max'), tag } : null;
 }
 
 /** Evaluate every configured level against one or more readings; the furthest outside decides. */
@@ -52,6 +70,8 @@ export function evaluateLevels(
   readings: Reading[],
   fallbackTag: string | null,
   family?: string,
+  /** The rule has an on-delay (decides which figure of a replayed minute is checked). */
+  delayed = false,
 ): Condition[] {
   const out: Condition[] = [];
   for (const key of LEVEL_ORDER) {
@@ -70,12 +90,13 @@ export function evaluateLevels(
       continue;
     }
     const width = deadbandWidth(deadband, cfg.setpoint);
+    const figure = extremeFor(dir, delayed);
     let pick = readings[0]!;
     let status: ConditionStatus = 'ok';
     let score = -Infinity;
     for (const r of readings) {
-      const s = levelStatus(dir, r.v, cfg.setpoint, width);
-      const dist = dir === 'high' ? r.v - cfg.setpoint : cfg.setpoint - r.v;
+      const s = levelStatus(dir, r[figure], cfg.setpoint, width);
+      const dist = dir === 'high' ? r[figure] - cfg.setpoint : cfg.setpoint - r[figure];
       const sc = s === 'violating' ? 2 + dist : s === 'hold' ? 1 + dist / 1e9 : dist / 1e9 - 1e-12;
       if (sc > score) {
         score = sc;
@@ -87,7 +108,7 @@ export function evaluateLevels(
     out.push({
       ...base,
       status,
-      value: pick.v,
+      value: pick[figure],
       tagKey: pick.tag,
       phase: pick.tag ? phaseOfTag(pick.tag) : null,
     });
@@ -101,24 +122,39 @@ export function evaluateThreshold(rule: ThresholdRule, ctx: EvalCtx): Condition[
   const readings: Reading[] = [];
   if (usable(ctx)) {
     for (const t of rule.phaseTagKeys ?? []) {
-      const v = goodValue(ctx.device, t);
-      if (v !== null) readings.push({ v, tag: t });
+      const r = tagReading(ctx.device, t);
+      if (r) readings.push(r);
     }
     if (readings.length === 0) {
-      const v = goodValue(ctx.device, rule.tagKey);
-      if (v !== null) readings.push({ v, tag: rule.tagKey });
+      const r = tagReading(ctx.device, rule.tagKey);
+      if (r) readings.push(r);
     }
   }
-  return evaluateLevels(rule.levels, rule.deadband, readings, rule.tagKey);
-}
-
-export function evaluateDerived(rule: DerivedRule, ctx: EvalCtx): Condition[] {
-  const v = usable(ctx) ? derivedValue(rule.metric, ctx.device, ctx.info) : null;
   return evaluateLevels(
     rule.levels,
     rule.deadband,
-    v === null ? [] : [{ v, tag: null }],
+    readings,
+    rule.tagKey,
+    undefined,
+    rule.delayOnS > 0,
+  );
+}
+
+export function evaluateDerived(rule: DerivedRule, ctx: EvalCtx): Condition[] {
+  const value = (extreme?: Extreme) =>
+    usable(ctx) ? derivedValue(rule.metric, ctx.device, ctx.info, extreme) : null;
+  const v = value();
+  let r: Reading | null = null;
+  if (v !== null)
+    r = isUnbalance(rule.metric)
+      ? { v, min: v, max: v, tag: null }
+      : { v, min: value('min') ?? v, max: value('max') ?? v, tag: null };
+  return evaluateLevels(
+    rule.levels,
+    rule.deadband,
+    r ? [r] : [],
     null,
     rule.metric,
+    rule.delayOnS > 0,
   );
 }

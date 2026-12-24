@@ -379,3 +379,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-24 | In the alarm catch-up, voltage and current unbalance rules stay on the minute averages (as before the minimum and maximum were used) | the owner adopted the suggestion for now; the three phase extremes need not be from the same moment | owner |

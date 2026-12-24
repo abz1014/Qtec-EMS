@@ -6,8 +6,11 @@
  * open alarms as the live engine), so the alarm logic itself is exactly the live code: only the clock and the
  * source of the readings differ. The replay core's output is then applied by the host like any engine output.
  *
- * What is replayed: rule types that read nothing but analog tag values (`CATCHUP_TYPES`). What is skipped, and why,
- * is listed in `SKIPPED_REASON`.
+ * What is replayed: threshold-type rules (`CATCHUP_TYPES`, owner answer 62). What is skipped, and why, is listed in
+ * `SKIPPED_REASON`.
+ *
+ * A stored minute carries its average, lowest and highest reading. Which one a limit is checked against is decided
+ * by the evaluators (`extremeFor`, owner answer 30); rule delays are whole minutes here (`wholeMinutes`).
  */
 import type { AlarmEngineCore } from './engine';
 import {
@@ -27,16 +30,16 @@ export const REPLAY_TICK_MS = 1000;
 /** History is read and replayed this much at a time (bounds memory). */
 export const REPLAY_CHUNK_MS = 3600 * 1000;
 
-/** Rule types a replay from `sample_1m` can evaluate: they read analog tag values only. */
+/** Rule types a replay from `sample_1m` evaluates: the threshold rules (owner answer 62). */
 export const CATCHUP_TYPES: ReadonlySet<RuleType> = new Set<RuleType>([
   'threshold',
   'derived_threshold',
   'demand_mdi',
-  'pf_min',
 ]);
 
 /** Why a rule type is not replayed (shown in the log of every catch-up). */
 export const SKIPPED_REASON: Partial<Record<RuleType, string>> = {
+  pf_min: 'left out by the owner: sign flips can give false alarms',
   rate_of_change: 'needs sub-minute readings, history has 1-minute buckets',
   stale: 'needs the age of live readings',
   comm_loss: 'needs live device status',
@@ -45,7 +48,13 @@ export const SKIPPED_REASON: Partial<Record<RuleType, string>> = {
   system: 'built-in checks of the live service',
 };
 
+/** Minute data cannot show less than a minute: a delay is rounded up to whole minutes (owner answers 31 and 32). */
+export function wholeMinutes(delayS: number): number {
+  return Math.ceil(delayS / (BUCKET_MS / 1000)) * (BUCKET_MS / 1000);
+}
+
 export interface RulePartition {
+  /** Copies with their delays in whole minutes: for the replay core only. */
   replayable: EngineRule[];
   /** Enabled rules left out, counted by type. */
   skipped: Map<RuleType, number>;
@@ -56,7 +65,12 @@ export function partitionRules(rules: Iterable<EngineRule>): RulePartition {
   const skipped = new Map<RuleType, number>();
   for (const r of rules) {
     if (!r.enabled) continue;
-    if (CATCHUP_TYPES.has(r.type)) replayable.push(r);
+    if (CATCHUP_TYPES.has(r.type))
+      replayable.push({
+        ...r,
+        delayOnS: wholeMinutes(r.delayOnS),
+        delayOffS: wholeMinutes(r.delayOffS),
+      });
     else skipped.set(r.type, (skipped.get(r.type) ?? 0) + 1);
   }
   return { replayable, skipped };
@@ -122,6 +136,9 @@ export interface BucketRow {
   tagKey: string;
   /** Average of the good readings of the minute; null when there was none. */
   avg: number | null;
+  /** Lowest and highest good reading of the minute (null with `avg`); without them the average stands in. */
+  min?: number | null;
+  max?: number | null;
   /** 0 good, 2 comm_fail, 3 bad_value, 4 config_error. */
   quality: number;
 }
@@ -129,10 +146,11 @@ export interface BucketRow {
 export type FetchBuckets = (fromMs: number, toMs: number) => Promise<BucketRow[]>;
 
 /**
- * Drives `core` through the window: every second a tick, every minute the stored readings of that minute (the
- * average of the good readings, stamped with the start of the minute). A tag without a stored row for a minute it had
- * one before is fed as a bad reading, so a value held over a hole in the history can never raise or clear anything
- * (the engine's own rule: bad data holds the state). `onOutput` gets every non-empty output in order.
+ * Drives `core` through the window: every second a tick, every minute the stored readings of that minute (average,
+ * lowest and highest of the good readings, stamped with the start of the minute). A tag without a stored row for a
+ * minute it had one before is fed as a bad reading, so a value held over a hole in the history can never raise or
+ * clear anything (bad data holds the state, and a running delay starts again). `onOutput` gets every non-empty
+ * output in order. `core` must be a core of its own: it stays in replay mode.
  */
 export async function replayWindow(
   core: AlarmEngineCore,
@@ -144,6 +162,7 @@ export async function replayWindow(
   const emit = (out: EngineOutput): void => {
     if (out.commands.length > 0 || out.frames.length > 0) onOutput(out);
   };
+  core.startMinuteReplay();
   let pos = win.fromMs;
   const advance = (to: number): void => {
     while (pos + REPLAY_TICK_MS <= to) {
@@ -180,6 +199,8 @@ export async function replayWindow(
             v: good ? r.avg : null,
             q: good ? 0 : r.quality === 0 ? 2 : r.quality,
             t: b,
+            min: good ? r.min : null,
+            max: good ? r.max : null,
           });
         } else if (lastBad.get(k) === false) {
           lastBad.set(k, true);

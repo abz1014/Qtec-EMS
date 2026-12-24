@@ -32,9 +32,11 @@ export class PgCatchUpHistory extends CatchUpHistory {
       device_id: string;
       key: string;
       avg: number | null;
+      min: number | null;
+      max: number | null;
       quality: number;
     }>(
-      `SELECT s.bucket, t.device_id, t.key, s.avg, s.quality
+      `SELECT s.bucket, t.device_id, t.key, s.avg, s.min, s.max, s.quality
          FROM unnest($1::text[], $2::text[]) AS p(device_id, key)
          JOIN tag t ON t.device_id = p.device_id AND t.key = p.key AND NOT t.is_counter
          JOIN sample_1m s ON s.tag_id = t.id
@@ -52,6 +54,8 @@ export class PgCatchUpHistory extends CatchUpHistory {
       deviceId: r.device_id,
       tagKey: r.key,
       avg: r.avg,
+      min: r.min,
+      max: r.max,
       quality: r.quality,
     }));
   }
