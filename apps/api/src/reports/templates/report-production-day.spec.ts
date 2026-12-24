@@ -1,6 +1,7 @@
 import {
   DEFAULT_CALENDAR_RULE,
   ReportModelSchema,
+  resolvePeriod,
   type EnergyBucket,
   type NodeEnergy,
   type PeriodCut,
@@ -314,6 +315,33 @@ describe('the report templates on the production day (F-1c)', () => {
   });
 });
 
+describe('CO2 on the production day', () => {
+  const range = { from: '2026-12-01T06:00:00+05:00', to: '2026-12-03T06:00:00+05:00' };
+  const build = async (answer: NodeEnergy) => {
+    const { ports } = portsWith(answer);
+    return co2Template.build(
+      {
+        ...ports,
+        siteSettings: () => Promise.resolve({ contractMdiKw: null, emissionFactorKgPerKwh: 0.5 }),
+      },
+      params({ template: 'co2', ...range }),
+      signal,
+    );
+  };
+  const NOTE = 'Some periods have incomplete meter data; their energy may be understated.';
+
+  it('a production day with a whole hour missing keeps the incomplete-data note', async () => {
+    const full = hourlyTotal(48);
+    expect((await build(full)).notes).not.toContain(NOTE);
+    // the hour from 1 Dec 10:00 has no row at all; every hour that is there is complete
+    const gap: NodeEnergy = {
+      ...full,
+      devices: full.devices.map((d) => ({ ...d, series: d.series.filter((_b, i) => i !== 4) })),
+    };
+    expect((await build(gap)).notes).toContain(NOTE);
+  });
+});
+
 describe('the list templates and the Demand report', () => {
   const weekStart = new Date(T('2026-11-30T06:00:00+05:00'));
 
@@ -354,6 +382,25 @@ describe('the list templates and the Demand report', () => {
     expect(m.meta.periodText).toContain('30 Nov 2026 06:00');
   });
 
+  it('Data Health stops at now in a running week, and at the week end at the day start in a closed one', async () => {
+    const asked: { from: Date; to: Date }[] = [];
+    const { ports } = portsWith(hourlyTotal(48));
+    const p = {
+      ...ports,
+      availability: (q: { from: Date; to: Date }) => {
+        asked.push({ from: q.from, to: q.to });
+        return Promise.resolve([]);
+      },
+      liveStatus: () => Promise.resolve([]),
+    };
+    for (const period of ['this_week', 'last_week'] as const)
+      await dataHealthTemplate.build(p, params({ template: 'data_health', period }), signal);
+    expect(asked).toEqual([
+      { from: weekStart, to: new Date(NOW) },
+      { from: new Date(T('2026-11-23T06:00:00+05:00')), to: weekStart },
+    ]);
+  });
+
   it('Demand: this month is the calendar month from the 1st at 00:00, and says so', async () => {
     const { ports } = portsWith(hourlyTotal(48));
     const p = params({ template: 'demand_mdi', period: 'this_month' });
@@ -367,5 +414,101 @@ describe('the list templates and the Demand report', () => {
     const w = reportWindow(params({ period: 'last_week' }), NOW, CUT);
     expect(w.periodText).toBe('23 Nov 2026 06:00 to 30 Nov 2026 06:00 (Pakistan Time)');
     expect(w.buckets).toHaveLength(7);
+  });
+});
+
+describe('every finished report at the 62-day limit', () => {
+  const NOTE =
+    'This period is longer than 62 days, so its days and months are cut at midnight, not on the production day.';
+  const from = '2026-09-01T06:00:00+05:00';
+  const days62 = { from, to: '2026-11-02T06:00:00+05:00' };
+  const days63 = { from, to: '2026-11-03T06:00:00+05:00' };
+  const templates = {
+    energy_usage: energyUsageTemplate(),
+    power_factor: powerFactorTemplate(),
+    co2: co2Template,
+    alarm_summary: alarmSummaryTemplate,
+    data_health: dataHealthTemplate,
+    demand_mdi: demandMdiTemplate(),
+  } as const;
+  const build = async (id: keyof typeof templates, range: { from: string; to: string }) => {
+    const { ports } = portsWith(hourlyTotal(48));
+    return templates[id].build(
+      {
+        ...ports,
+        siteSettings: () => Promise.resolve({ contractMdiKw: null, emissionFactorKgPerKwh: 0.5 }),
+        availability: () => Promise.resolve([]),
+        liveStatus: () => Promise.resolve([]),
+        alarmPage: () => Promise.resolve({ items: [], next: null }),
+      },
+      params({ template: id, ...range }),
+      signal,
+    );
+  };
+  const onProductionDay = Object.keys(templates).filter(
+    (id) => id !== 'demand_mdi',
+  ) as (keyof typeof templates)[];
+
+  it.each(onProductionDay)(
+    '%s: 62 days has no note, and the header shows the times',
+    async (id) => {
+      const m = await build(id, days62);
+      expect(m.meta.periodText).toBe('01 Sep 2026 06:00 to 02 Nov 2026 06:00 (Pakistan Time)');
+      expect(m.notes).not.toContain(NOTE);
+    },
+  );
+
+  it.each(onProductionDay)(
+    '%s: 63 days says it is cut at midnight, and the header shows the times read',
+    async (id) => {
+      const m = await build(id, days63);
+      expect(m.meta.periodText).toBe('01 Sep 2026 06:00 to 03 Nov 2026 06:00 (Pakistan Time)');
+      expect(m.notes).toContain(NOTE);
+      expect(m.notes).toContain('The first period is partial: it starts inside the period.');
+    },
+  );
+
+  it('demand_mdi keeps midnight at both lengths and has no such note', async () => {
+    for (const range of [days62, days63])
+      expect((await build('demand_mdi', range)).notes).not.toContain(NOTE);
+  });
+});
+
+describe('the day start moved from 00:00 to 06:00 inside the period', () => {
+  const day = (start: string, effectiveFrom: string | null) => ({
+    ...DEFAULT_CALENDAR_RULE,
+    effectiveFrom,
+    dayStart: start,
+    shifts: [{ name: 'A', start, lengthMinutes: 1440 }],
+  });
+  // from Wed 2 Dec the day starts at 06:00, so Tue 1 Dec runs 00:00 to Wed 06:00
+  const moved: PeriodCut = {
+    rules: [day('00:00', null), day('06:00', '2026-12-02')],
+    timeZone: 'Asia/Karachi',
+  };
+
+  it('the report changes over on the day, like the screens', () => {
+    const screen = resolvePeriod('this_week', NOW, 'none', moved);
+    const w = reportWindow(params({ period: 'this_week' }), NOW, moved);
+    expect(w.production).toBe(moved);
+    expect(w.buckets).toEqual(screen.buckets.slice(0, w.buckets.length));
+    expect(w.buckets.slice(1, 4)).toEqual(
+      ['2026-12-01T00:00:00+05:00', '2026-12-02T06:00:00+05:00', '2026-12-03T06:00:00+05:00'].map(
+        T,
+      ),
+    );
+    // the web sends the preset as the range it resolved to: the same window
+    const sent = reportWindow(
+      params({ from: '2026-11-30T00:00:00+05:00', to: '2026-12-04T06:00:00+05:00' }),
+      NOW,
+      moved,
+    );
+    expect(sent.buckets).toEqual(w.buckets);
+    expect(sent.periodText).toBe('30 Nov 2026 00:00 to 04 Dec 2026 06:00 (Pakistan Time)');
+  });
+
+  it('a range entered between midnights stays on midnight', () => {
+    const w = reportWindow(params(), NOW, moved);
+    expect(w.production).toBeNull();
   });
 });

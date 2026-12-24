@@ -1,6 +1,7 @@
 import {
   isNonMeteredKind,
   periodNeedsSubHourData,
+  SUB_HOUR_DAY_START_MESSAGE,
   rebucketManyToProductionPeriods,
   reportBucketStarts,
   reportPeriodWindow,
@@ -426,6 +427,11 @@ export interface ReportWindow {
   grain: PeriodGrain;
   /** Set when the requested rollup was replaced (hourly over more than 7 days). */
   notice: string | null;
+  /**
+   * The notes of a production window too long to be cut on the production day; empty otherwise. Templates that do
+   * not print all of `notes` print these.
+   */
+  longPeriodNotes: string[];
   /** Bucket starts. The first bucket is the one that contains `from` (a partial first month is kept). */
   buckets: number[];
   labels: string[];
@@ -462,9 +468,7 @@ export function reportWindow(
     throw new ReportError('Choose a valid start and end for the custom range.');
   const { from, to, production, tooLongForProduction } = reportPeriodWindow(params, now, cut);
   if (production && periodNeedsSubHourData(production, from, to))
-    throw new ReportError(
-      'The production day starts at a time that is not a whole hour, so this report cannot be built on it yet. Ask your administrator to set a whole-hour day start.',
-    );
+    throw new ReportError(SUB_HOUR_DAY_START_MESSAGE);
   const r = reportRollup(from, to, params.rollup);
   const grain = r.rollup;
   const { first, starts: buckets } = reportBucketStarts(from, to, grain, production);
@@ -473,11 +477,17 @@ export function reportWindow(
   const labels = buckets.map((t) => bucketLabel(t, grain, { multiDay, multiYear }));
   const notes: string[] = [];
   if (r.notice) notes.push(r.notice);
+  const longPeriodNotes: string[] = [];
   if (tooLongForProduction)
-    notes.push(
+    longPeriodNotes.push(
       'This period is longer than 62 days, so its days and months are cut at midnight, not on the production day.',
     );
-  if (first !== from) notes.push('The first period is partial: it starts inside the period.');
+  if (first !== from) {
+    const partial = 'The first period is partial: it starts inside the period.';
+    if (tooLongForProduction) longPeriodNotes.push(partial);
+    else notes.push(partial);
+  }
+  notes.push(...longPeriodNotes);
   const a = siteDateText(from);
   const b = siteDateText(to - 1);
   return {
@@ -487,9 +497,12 @@ export function reportWindow(
     notice: r.notice,
     buckets,
     labels,
-    periodText: production
-      ? `${reportRangeText(from, to)} (Pakistan Time)`
-      : `${a === b ? a : `${a} to ${b}`} (Pakistan Time)`,
+    longPeriodNotes,
+    // a window that starts at a day start shows its times, also when it is too long to be cut on it
+    periodText:
+      production || tooLongForProduction
+        ? `${reportRangeText(from, to)} (Pakistan Time)`
+        : `${a === b ? a : `${a} to ${b}`} (Pakistan Time)`,
     rollupText: rollupLabel(grain),
     notes,
     production,

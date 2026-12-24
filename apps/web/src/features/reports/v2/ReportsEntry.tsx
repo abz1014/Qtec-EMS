@@ -107,6 +107,19 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
         : null,
     [rep, run.notice],
   );
+  if (rep.state === 'blocked')
+    return (
+      <div className="rep-gen">
+        <div className="rep-toolbar rep-noprint">
+          <button type="button" className="btn-ghost" onClick={onBack}>
+            Back to parameters
+          </button>
+        </div>
+        <div className="rep-error" role="alert">
+          The report could not be generated: {rep.message}
+        </div>
+      </div>
+    );
   if (rep.state === 'error')
     return (
       <div className="rep-gen">
