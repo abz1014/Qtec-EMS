@@ -935,9 +935,11 @@ paths:
         Interval demand = the energy of a finished interval of the utility incomers (summed minute by minute) divided by the
         interval length. The interval (15 or 30 minutes) and the method (fixed blocks aligned to the clock, or sliding)
         are site settings; the default is 30-minute fixed blocks. Only incomers under a supply marked utility count (a
-        generator or solar supply never does); import only (`e_act_del`). Only complete intervals count: a minute with an
+        generator or solar supply never does) and only Total meters: a branch with meters but no Total meter is named in
+        `sources.unmetered` and no figure is given; a retired meter counts only
+        before its retirement date; import only (`e_act_del`). Only complete intervals count: a minute with an
         estimated, reset or missing reading makes its interval not measured, and `intervals.skipped` and `text` say so
-        ("Max demand 512 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
+        ("Max demand 512.0 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
         `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand interval, method and
         clock. [from, to) is at most 32 days. Type: `DemandResult` in `@qtech-ems/contracts`.
       parameters:

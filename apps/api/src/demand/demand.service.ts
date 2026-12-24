@@ -121,8 +121,7 @@ export class DemandService {
         new Date(end),
       );
       for (const r of rows)
-        if (r.n_ok === src.utility.length)
-          minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: 1 });
+        if (r.n_ok === src.utility.length) minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: 1 });
     }
 
     for (const [d, type] of excluded)
@@ -144,14 +143,7 @@ export class DemandService {
       if ((counters.get(d)?.factor ?? 0) >= 1000)
         warnings.push(`Incomer "${d}" counts in MWh: the steps are too coarse for a demand figure`);
 
-    const calc = calcDemand(
-      minutes,
-      1,
-      setup,
-      q.from.getTime(),
-      q.to.getTime(),
-      now.getTime(),
-    );
+    const calc = calcDemand(minutes, 1, setup, q.from.getTime(), q.to.getTime(), now.getTime());
     const iso = (ms: number) => new Date(ms).toISOString();
     return {
       siteId,
