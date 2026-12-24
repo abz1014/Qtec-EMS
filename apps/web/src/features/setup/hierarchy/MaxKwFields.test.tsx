@@ -67,18 +67,24 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     expect(maxKw().value).toBe('90');
   });
 
-  it('suggests 554 kW for 800 A at 400 V and saves it only on a click', async () => {
-    get.mockResolvedValue(settings({ ctPrimaryA: 800, lineVoltageV: 400 }));
-    show();
-    const use = await screen.findByRole('button', { name: 'Use 554 kW as Max kW' });
-    expect(screen.getByText('Max kW not set')).toBeTruthy();
-    expect(maxKw().value).toBe('');
-    save();
-    expect(put).not.toHaveBeenCalled();
-    fireEvent.click(use);
-    await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: 554 }));
-    expect(put).toHaveBeenCalledTimes(1);
-  });
+  it.each([
+    ['large', 800, (Math.sqrt(3) * 400 * 800) / 1000, '554.3'],
+    ['small', 5, (Math.sqrt(3) * 400 * 5) / 1000, '3.5'],
+  ])(
+    'a %s meter (%i A at 400 V): saves the derived value unrounded, and only on a click',
+    async (_size, ctA, exact, shown) => {
+      get.mockResolvedValue(settings({ ctPrimaryA: ctA, lineVoltageV: 400 }));
+      show();
+      const use = await screen.findByRole('button', { name: `Use ${shown} kW as Max kW` });
+      expect(screen.getByText('Max kW not set')).toBeTruthy();
+      expect(maxKw().value).toBe('');
+      save();
+      expect(put).not.toHaveBeenCalled();
+      fireEvent.click(use);
+      await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: exact }));
+      expect(put).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('saving CT and voltage does not save the suggestion with them', async () => {
     show();
@@ -89,7 +95,7 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith('d1', { ctPrimaryA: 800, lineVoltageV: 400 }),
     );
-    await screen.findByRole('button', { name: 'Use 554 kW as Max kW' });
+    await screen.findByRole('button', { name: 'Use 554.3 kW as Max kW' });
     expect(put).toHaveBeenCalledTimes(1);
     expect(maxKw().value).toBe('');
   });

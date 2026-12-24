@@ -102,7 +102,7 @@ test('/setup/security is open to administrators and closed to others', async ({ 
   ).toBeVisible();
 });
 
-test('hierarchy meter: the Max kW settings fit at 390x844, suggest 554 kW and save it on click', async ({
+test('hierarchy meter: the Max kW settings fit at 390x844, suggest the derived limit and save it on click', async ({
   page,
 }) => {
   await open(page, '/setup/hierarchy', SIZES[1], 'engineer');
@@ -115,11 +115,11 @@ test('hierarchy meter: the Max kW settings fit at 390x844, suggest 554 kW and sa
   await page.getByLabel('CT primary (A)').fill('800');
   await page.getByLabel('Line voltage, line to line (V)').fill('400');
   await page.getByRole('button', { name: 'Save Max kW settings' }).click();
-  const use = page.getByRole('button', { name: 'Use 554 kW as Max kW' });
+  const use = page.getByRole('button', { name: 'Use 554.3 kW as Max kW' });
   await expect(use).toBeVisible();
   await expect(page.getByText('Max kW not set')).toBeVisible();
   await expectClean(page, 'hierarchy meter, not set');
   await use.click();
   await expect(page.getByText('Max kW not set')).toHaveCount(0);
-  await expect(page.getByLabel('Max kW', { exact: true })).toHaveValue('554');
+  await expect(page.getByLabel('Max kW', { exact: true })).toHaveValue(/^554\.2562584/);
 });

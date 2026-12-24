@@ -58,7 +58,7 @@ describe('mock device settings handler', () => {
       ctPrimaryA: 800,
       lineVoltageV: 400,
     })!.json();
-    expect(a).toMatchObject({ ctPrimaryA: 800, maxKwSource: 'ct_voltage' });
+    expect(a).toMatchObject({ ctPrimaryA: 800, maxKwSource: 'derived' });
     expect(Math.round(a.effectiveMaxKw)).toBe(554);
     const b = await call(`/devices/${id}/settings`, 'PUT', { maxKw: 90 })!.json();
     expect(b).toMatchObject({ maxKw: 90, effectiveMaxKw: 90, maxKwSource: 'entered' });

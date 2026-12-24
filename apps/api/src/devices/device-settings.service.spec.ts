@@ -124,7 +124,7 @@ describe('DeviceSettingsService', () => {
     const a = await service.update('mtr-1', { ctPrimaryA: 800, lineVoltageV: 400 }, 'u1');
     expect(repo.calls[0]).toEqual({ ct_primary_a: 800, line_voltage_v: 400 });
     expect(a.maxKw).toBeNull();
-    expect(a.maxKwSource).toBe('ct_voltage');
+    expect(a.maxKwSource).toBe('derived');
     expect(Math.round(a.effectiveMaxKw)).toBe(554);
     const b = await service.update('mtr-1', { maxKw: 90 }, 'u1');
     expect(repo.calls[1]).toEqual({ max_kw: 90 });

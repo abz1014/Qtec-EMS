@@ -9,7 +9,7 @@
 
 export const DEFAULT_MAX_KW = 5_000;
 
-export const KW_LIMIT_SOURCES = ["entered", "ct_voltage", "default"] as const;
+export const KW_LIMIT_SOURCES = ["entered", "derived", "default"] as const;
 export type KwLimitSource = (typeof KW_LIMIT_SOURCES)[number];
 
 /** sqrt(3) x V(line-to-line) x A(CT primary), in kW. Null unless both are entered. */
@@ -25,6 +25,6 @@ export function effectiveKwLimit(s: {
 }): { limitKw: number; source: KwLimitSource } {
   if (s.maxKw !== null) return { limitKw: s.maxKw, source: "entered" };
   const derived = ctVoltageKw(s.ctPrimaryA, s.lineVoltageV);
-  if (derived !== null) return { limitKw: derived, source: "ct_voltage" };
+  if (derived !== null) return { limitKw: derived, source: "derived" };
   return { limitKw: DEFAULT_MAX_KW, source: "default" };
 }

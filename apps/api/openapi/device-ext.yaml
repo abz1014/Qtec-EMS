@@ -110,7 +110,7 @@ paths:
                       type: number,
                       description: 'Limit in use, kW: maxKw, else sqrt(3) x lineVoltageV x ctPrimaryA, else 5000',
                     }
-                  maxKwSource: { type: string, enum: [entered, ct_voltage, default] }
+                  maxKwSource: { type: string, enum: [entered, derived, default] }
                   guardSettingsSupported:
                     {
                       type: boolean,

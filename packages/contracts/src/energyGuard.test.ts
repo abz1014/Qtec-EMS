@@ -18,7 +18,7 @@ describe("Max kW of the bad-reading guard", () => {
 
   it("without Max kW, CT and voltage together give the limit", () => {
     const r = effectiveKwLimit({ ...none, ctPrimaryA: 800, lineVoltageV: 400 });
-    expect(r.source).toBe("ct_voltage");
+    expect(r.source).toBe("derived");
     expect(Math.round(r.limitKw)).toBe(554);
   });
 

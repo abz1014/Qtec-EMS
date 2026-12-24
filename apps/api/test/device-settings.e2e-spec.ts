@@ -208,7 +208,7 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
     }
     const a = await call('PUT', url, 'engineer', { ctPrimaryA: 800, lineVoltageV: 400 });
     expect(a.statusCode).toBe(200);
-    expect(a.json()).toMatchObject({ maxKw: null, maxKwSource: 'ct_voltage' });
+    expect(a.json()).toMatchObject({ maxKw: null, maxKwSource: 'derived' });
     expect(Math.round(a.json().effectiveMaxKw)).toBe(554);
     // the database derives the same limit from the same CT and voltage
     expect((await dbLimit('mtr-12')).source).toBe('derived');
@@ -247,7 +247,7 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       await c.end();
     }
     const d = await call('PUT', url, 'engineer', { maxKw: null });
-    expect(d.json()).toMatchObject({ maxKw: null, maxKwSource: 'ct_voltage' });
+    expect(d.json()).toMatchObject({ maxKw: null, maxKwSource: 'derived' });
     expect((await dbLimit('mtr-12')).kw).toBeCloseTo(d.json().effectiveMaxKw, 9);
   });
 

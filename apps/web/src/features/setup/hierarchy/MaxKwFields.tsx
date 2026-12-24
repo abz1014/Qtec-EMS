@@ -34,7 +34,7 @@ function parse(text: string, max: number): number | null | undefined {
 
 const SOURCE_TEXT: Record<DeviceSettings['maxKwSource'], string> = {
   entered: 'the entered Max kW',
-  ct_voltage: 'from CT primary and line voltage',
+  derived: 'from CT primary and line voltage',
   default: 'the default, nothing entered',
 };
 
@@ -70,9 +70,8 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   // SQL Server cannot store these settings.
   if (s.guardSettingsSupported === false) return null;
 
-  const derived = ctVoltageKw(s.ctPrimaryA, s.lineVoltageV);
-  // Whole kW, as the owner's example (554 kW); never rounded down to 0.
-  const suggestion = derived === null ? null : Math.max(1, Math.round(derived));
+  // Saved exactly as the database derives it; only the text on screen is rounded.
+  const suggestion = ctVoltageKw(s.ctPrimaryA, s.lineVoltageV);
   const readOnly = reason !== null;
 
   const send = async (body: DeviceSettingsUpdate, saved: readonly Key[]) => {
