@@ -32,6 +32,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   } else if (method !== 'GET') return undefined;
   const settings: SiteSettings = {
     ...NOT_SET,
+    energyGuardTolerance: null,
     siteId,
     contractMdiKw: getMockupData().contractMdiKw,
     emissionFactorKgPerKwh: FIXTURE_EMISSION_FACTOR,

@@ -108,6 +108,8 @@ export interface SettingRecord {
 }
 
 export abstract class SettingsRepository {
+  /** false where the database has no bad-reading guard to read its tolerance (SQL Server). */
+  abstract readonly supportsEnergyGuard: boolean;
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */

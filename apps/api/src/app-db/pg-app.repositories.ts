@@ -290,6 +290,7 @@ export class PgSessionRepository implements SessionRepository {
 }
 
 export class PgSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = true;
   constructor(private readonly db: AppDbService) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {

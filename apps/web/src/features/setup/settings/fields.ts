@@ -1,5 +1,8 @@
 import {
   EMISSION_FACTOR_MAX,
+  ENERGY_GUARD_TOLERANCE_DEFAULT,
+  ENERGY_GUARD_TOLERANCE_MAX,
+  ENERGY_GUARD_TOLERANCE_MIN,
   LIMIT_BOUNDS,
   LIMIT_DEFAULTS,
   MDI_MAX_KW,
@@ -7,7 +10,7 @@ import {
   type SiteSettings,
 } from '@qtech-ems/contracts';
 
-export type FieldName = Exclude<keyof SiteSettings, 'siteId'>;
+export type FieldName = Exclude<keyof SiteSettings, 'siteId' | 'energyGuardSupported'>;
 
 export interface LimitField {
   name: FieldName;
@@ -71,6 +74,15 @@ export const GROUPS: { title: string; fields: LimitField[] }[] = [
   {
     title: 'Energy',
     fields: [
+      {
+        name: 'energyGuardTolerance',
+        label: 'Bad reading guard tolerance (times Max kW)',
+        unit: 'times Max kW',
+        min: ENERGY_GUARD_TOLERANCE_MIN,
+        max: ENERGY_GUARD_TOLERANCE_MAX,
+        fallback: ENERGY_GUARD_TOLERANCE_DEFAULT,
+        hint: 'A jump in a meter reading bigger than Max kW x the time passed x this number is held for review instead of being counted.',
+      },
       {
         name: 'emissionFactorKgPerKwh',
         label: 'Emission factor (kg CO2 per kWh)',

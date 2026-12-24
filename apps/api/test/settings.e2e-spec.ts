@@ -8,7 +8,10 @@ const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
 /** A site where none of the "Limits and targets" numbers was entered. */
-const NO_LIMITS = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null]));
+const NO_LIMITS = {
+  ...Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])),
+  energyGuardTolerance: null,
+};
 
 describe('site settings e2e', () => {
   let fixture: Fixture;
@@ -139,6 +142,39 @@ describe('site settings e2e', () => {
     }
     expect((await call('PUT', '/settings/site/s1', { pfAlarmMin: 1.2 })).status).toBe(400);
     expect((await call('PUT', '/settings/site/s1', { voltageAlarmPct: 60 })).status).toBe(400);
+  });
+
+  it('the energy guard tolerance is stored, audited, read by the guard and cleared', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    const inForce = async () =>
+      (
+        await c.query(
+          `SELECT DISTINCT ON (device_id) tolerance::float8 AS t FROM energy_guard_limit
+            ORDER BY device_id, effective_from DESC`,
+        )
+      ).rows.map((r) => r.t as number);
+    try {
+      const set = await call('PUT', '/settings/site/s1', { energyGuardTolerance: 2 });
+      expect(set.body.energyGuardTolerance).toBe(2);
+      const devices = await inForce();
+      expect(devices.length).toBeGreaterThan(0);
+      expect(new Set(devices)).toEqual(new Set([2]));
+      const cleared = await call('PUT', '/settings/site/s1', { energyGuardTolerance: null });
+      expect(cleared.body.energyGuardTolerance).toBeNull();
+      expect(new Set(await inForce())).toEqual(new Set([1.5]));
+      const audit = await c.query(
+        `SELECT detail FROM app.audit_event
+          WHERE action = 'settings_update' AND detail ? 'energyGuardTolerance' ORDER BY id`,
+      );
+      expect(audit.rows.map((r) => r.detail.energyGuardTolerance)).toEqual([2, null]);
+    } finally {
+      await c.end();
+    }
+    for (const bad of [0.9, 11, 0])
+      expect((await call('PUT', '/settings/site/s1', { energyGuardTolerance: bad })).status).toBe(
+        400,
+      );
   });
 
   it('PUT rejects bad values and unknown keys; 404 for an unknown site', async () => {

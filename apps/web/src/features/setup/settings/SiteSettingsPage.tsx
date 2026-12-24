@@ -40,6 +40,10 @@ function hintOf(f: LimitField, text: string): string | undefined {
   return [unset, f.hint].filter(Boolean).join(' ') || undefined;
 }
 
+/** SQL Server has no bad-reading guard, so its tolerance is not offered there. */
+const shown = (f: LimitField, data: SiteSettings) =>
+  f.name !== 'energyGuardTolerance' || data.energyGuardSupported !== false;
+
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   const reason = useDisabledReason('limits.write');
@@ -94,22 +98,24 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       {GROUPS.map((g) => (
         <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">
           <legend className="mb-1 p-0 text-sm font-semibold">{g.title}</legend>
-          {g.fields.map((f) => (
-            <Field
-              key={f.name}
-              label={f.label}
-              hint={hintOf(f, text[f.name])}
-              error={parse(text[f.name], f).error}
-            >
-              <TextInput
-                inputMode="decimal"
-                value={text[f.name]}
-                readOnly={!!reason}
-                onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
-                placeholder="Not set"
-              />
-            </Field>
-          ))}
+          {g.fields
+            .filter((f) => shown(f, data))
+            .map((f) => (
+              <Field
+                key={f.name}
+                label={f.label}
+                hint={hintOf(f, text[f.name])}
+                error={parse(text[f.name], f).error}
+              >
+                <TextInput
+                  inputMode="decimal"
+                  value={text[f.name]}
+                  readOnly={!!reason}
+                  onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
+                  placeholder="Not set"
+                />
+              </Field>
+            ))}
         </fieldset>
       ))}
       {msg && (

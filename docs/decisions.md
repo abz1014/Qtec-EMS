@@ -378,3 +378,4 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | Held jump, reject: the reviewer marks which reading was wrong; that reading is ignored and energy is counted between the good readings on either side; the raw reading stays; if that stretch is itself above the limit it is held again | keeps the good energy and drops only the bad reading | owner |
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
 | 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged with who, when and a note | billing decisions need a record | owner |
+| 2026-12-24 | Engineers and admins enter Max kW; only admins change the energy guard tolerance (on "Limits and targets") | answer 41 to the question file, provisional | owner |

@@ -62,6 +62,21 @@ describe('SiteSettingsPage', () => {
     ]);
   });
 
+  it('admin changes the energy guard tolerance within its bounds', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    expect(
+      screen.getByText(/Using 1.5 times Max kW \(default, not set for this site\)/),
+    ).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '0.5' } });
+    expect(screen.getByText('Must be at least 1')).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ energyGuardTolerance: 2 });
+  });
+
   it.each(['engineer', 'operator', 'viewer'] as const)(
     '%s reads the values and sees why they cannot edit',
     async (role) => {

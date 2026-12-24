@@ -303,6 +303,7 @@ export class MssqlSessionRepository implements SessionRepository {
 }
 
 export class MssqlSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = false;
   constructor(private readonly db: MssqlAppDb) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {

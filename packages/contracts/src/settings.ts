@@ -8,11 +8,21 @@ import { LIMIT_BOUNDS, type LimitName, type SiteLimits } from "./limits";
 export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
 export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
 
+/** The bad-reading guard (migration 0029) reads this key; it falls back to the default when not set. */
+export const SETTING_ENERGY_GUARD_TOLERANCE = "energy_guard_tolerance";
+export const ENERGY_GUARD_TOLERANCE_DEFAULT = 1.5;
+/** Below 1 the guard would hold readings under the meter's own Max kW. */
+export const ENERGY_GUARD_TOLERANCE_MIN = 1;
+export const ENERGY_GUARD_TOLERANCE_MAX = 10;
+
 /** GET and PUT /api/v1/settings/site/:id. A value that was never set is null (never 0). */
 export interface SiteSettings extends SiteLimits {
   siteId: string;
   contractMdiKw: number | null;
   emissionFactorKgPerKwh: number | null;
+  energyGuardTolerance: number | null;
+  /** false on SQL Server, which has no bad-reading guard; absent otherwise. */
+  energyGuardSupported?: false;
 }
 
 /** Reads a positive finite number out of a stored `{v: n}` value; anything else is "not set". */
@@ -41,6 +51,13 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
   .object({
     contractMdiKw: nullablePositive(MDI_MAX_KW).optional(),
     emissionFactorKgPerKwh: nullablePositive(EMISSION_FACTOR_MAX).optional(),
+    energyGuardTolerance: z
+      .number()
+      .finite()
+      .min(ENERGY_GUARD_TOLERANCE_MIN)
+      .max(ENERGY_GUARD_TOLERANCE_MAX)
+      .nullable()
+      .optional(),
     vlnNominalV: limit("vlnNominalV"),
     vllNominalV: limit("vllNominalV"),
     voltageAlarmPct: limit("voltageAlarmPct"),

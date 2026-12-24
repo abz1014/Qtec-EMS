@@ -43,6 +43,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   } else if (method !== 'GET') return undefined;
   const settings: SiteSettings = {
     ...NOT_SET,
+    energyGuardTolerance: null,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
     emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
