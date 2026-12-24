@@ -9,6 +9,7 @@ import {
   LastGoodRecord,
   DeviceRecord,
   DataHourRecord,
+  DemandMinuteRecord,
   EnergyRecord,
   UnallocatedRecord,
   EventRecord,
@@ -225,6 +226,47 @@ export class PgHistoryRepository extends HistoryRepository {
       if (code === '42883' || code === '42P01') return [];
       throw e;
     }
+  }
+
+  async demandMinutes(
+    tagIds: number[],
+    kwhFactors: number[],
+    from: Date,
+    to: Date,
+  ): Promise<DemandMinuteRecord[]> {
+    if (tagIds.length === 0) return [];
+    // A retired meter is read only up to its retirement date (OD-05), like `energy`.
+    const cuts = await this.retirementCuts(tagIds, to);
+    const upto = tagIds.map((id) => cuts.get(id) ?? to.toISOString());
+    // Status 0 only: an estimated (gap), reset or rollover minute is never used for demand. Rows are read from the
+    // window itself. A measured-zero stretch is one status 0 row of span_minutes, spread over its minutes; one that
+    // began before the window is found through energy_zero_stretch (0021), however long it is.
+    const rows = await this.db.query<{ ts: Date; kwh: number; n_ok: number }>(
+      `WITH f AS (
+         SELECT * FROM unnest($1::integer[], $2::float8[], $5::timestamptz[]) AS f(tag_id, factor, upto)
+       ), m AS (
+         SELECT g.minute, e.delta::float8 * f.factor / e.span_minutes AS kwh
+           FROM f
+           JOIN energy_1m e ON e.tag_id = f.tag_id
+          CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE e.status = 0 AND e.bucket >= $3::timestamptz AND e.bucket < $4::timestamptz
+            AND g.minute < f.upto
+         UNION ALL
+         SELECT g.minute, 0
+           FROM f
+           JOIN energy_zero_stretch z
+             ON z.tag_id = f.tag_id AND z.cur_time > $3::timestamptz AND z.bucket < $3::timestamptz
+          CROSS JOIN LATERAL generate_series(
+                  z.bucket, z.bucket + (z.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE g.minute >= $3::timestamptz AND g.minute < f.upto
+       )
+       SELECT minute AS ts, sum(kwh)::float8 AS kwh, count(*)::int AS n_ok
+         FROM m
+        GROUP BY minute
+        ORDER BY minute`,
+      [tagIds, kwhFactors, from.toISOString(), to.toISOString(), upto],
+    );
+    return rows.map((r) => ({ ts: r.ts, kwh: Number(r.kwh), n_ok: Number(r.n_ok) }));
   }
 
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end
