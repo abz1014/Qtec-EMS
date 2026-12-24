@@ -1,6 +1,6 @@
 # Golden numbers
 
-Ten small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
+Seventeen small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
 checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden-numbers.e2e-spec.ts` (CI job
 `api`), with the same number as below.
 
@@ -14,6 +14,7 @@ the sum, the test and `docs/decisions.md` together.
   energy).
 - **Lagging**: reactive energy drawn by loads such as motors and transformers.
 - **Leading**: reactive energy in the opposite direction, typically from capacitors.
+- **Power factor (PF)**: how much of the total is useful energy, from 0 to 1.
 - **MDI**: maximum demand, the highest demand (kW) in the billing period, which has its own charge on the bill.
 
 ## The rates and settings used
@@ -27,7 +28,7 @@ All times are Pakistan time, November 2026 (30 days). Peak hours are 18:00 to 22
 | MDI rate, PKR per kW per month | 1,000 | 1,200 |
 | Fixed charge, PKR per month | 30,000 | 60,000 |
 
-CO2 factor: 0.5 kg of CO2 for each kWh.
+CO2 factor: 0.5 kg of CO2 for each kWh. Contract MDI: 600 kW.
 
 A meter's energy counter only goes up. The energy used between two readings is the later reading minus the
 earlier one.
@@ -48,7 +49,8 @@ A meter uses 60 kWh every hour from 17:00 to 23:00 on 12 November.
 - Peak cost: 240 x 40 = **9,600**.
 - Off-peak cost: 120 x 30 = **3,600**. Energy together: 9,600 + 3,600 = 13,200.
 - Fixed charge for one day of November: 30,000 / 30 = 1,000.
-- Total for the day: 13,200 + 1,000 = **14,200**. This meter has no demand reading, so there is no MDI charge.
+- Total for the day: 13,200 + 1,000 = **14,200**. This meter has no demand reading, so there is no MDI figure
+  (a dash, not 0).
 
 ## 3. A gap across the peak start
 
@@ -74,12 +76,20 @@ shows 35 kWh.
 
 ## 5. A retired meter
 
-Two meters in one area each use 60 kWh from 10:00 to 11:00 on 10 November, and 60 kWh again from 00:00 to 01:00
-on 11 November. One of them is retired at the start of 11 November (00:00).
+Three meters are in one area.
+
+- Two of them each use 60 kWh from 10:00 to 11:00 on 10 November, and 60 kWh again from 00:00 to 01:00 on 11
+  November. One of the two is retired at the start of 11 November (00:00).
+- The third is retired with no retirement date and counted 60 kWh on 10 November. A meter like that is never
+  counted.
+
+Then:
 
 - The meter still in use: 60 + 60 = 120 kWh.
 - The retired meter: 60 kWh for 10 November, nothing afterwards.
-- Area total for the two days: 120 + 60 = **180 kWh**.
+- Area total for the two days: 120 + 60 = **180 kWh**. Off-peak cost: 180 x 30 = **5,400**.
+- A period of 11 November only: **60 kWh**, cost 60 x 30 = **1,800**, and the retired meter is not reported as
+  missing.
 
 ## 6. A rate change in the month, with fixed charge and MDI
 
@@ -87,12 +97,14 @@ One meter, the whole month of November. The rates change on 21 November.
 
 - 10 November: 10:00 to 11:00 at a steady 120 kW = 120 kWh.
 - 22 November: 10:00 to 11:00 at a steady 240 kW = 240 kWh.
+- 22 November: 18:00 to 19:00 (peak hours) at a steady 120 kW = 120 kWh.
 
-Energy (both hours are off-peak), each at the rate of its own day:
+Energy, each hour at the rate of its own day and time:
 
 - 120 x 30 = 3,600.
 - 240 x 35 = 8,400.
-- Energy: 360 kWh, **12,000**. Peak energy: none.
+- Off-peak: 360 kWh, **12,000**.
+- Peak, at the new rate: 120 x 50 = **6,000**.
 
 MDI is the highest demand of the whole month, **240 kW**. There is one MDI for the month, not one for each
 rate. Its charge is shared by days: 20 days (1 to 20) at the old rate and 10 days (21 to 30) at the new one.
@@ -105,7 +117,7 @@ Fixed charge, shared by days in the same way:
 
 - 30,000 x 20/30 + 60,000 x 10/30 = 20,000 + 20,000 = **40,000**.
 
-Total: 12,000 + 256,000 + 40,000 = **308,000**.
+Total: 12,000 + 6,000 + 256,000 + 40,000 = **314,000**.
 
 ## 7. Energy balance
 
@@ -115,32 +127,57 @@ and 30 kWh.
 - Feeders together: 60 + 30 = **90 kWh**.
 - Not accounted for: 100 - 90 = **10 kWh**.
 - As a share of the incomer: 10 / 100 = **10 %**.
+- The area's own energy is its incoming meter, **100 kWh**, not 100 plus the feeders. Its off-peak cost is
+  100 x 30 = **3,000**.
 
 ## 8. Average per production day
 
 A production day runs from 06:00 to 06:00. A meter uses 1 kWh a minute from 06:00 on 3 November to 18:00 on
-4 November, then has no readings. The report covers 3 November 06:00 to 5 November 06:00 (2 production days).
+4 November. It is not read from 12:00 to 15:00 on 4 November, but its counter keeps counting, so the energy of
+those 3 hours is known and is marked as estimated. The report covers 3 November 06:00 to 5 November 06:00.
 
 - Total: 36 hours x 60 kWh = **2,160 kWh**.
-- Days with data: 36 hours / 24 = **1.5 of 2**.
+- Days with data (the estimated hours count as data): 36 hours / 24 = **1.5 of 2**.
 - Average: 2,160 / 1.5 = **1,440 kWh per day** (not 2,160 / 2 = 1,080).
+- The report says the figure includes **3 h** of estimated energy.
 
 ## 9. Power factor
 
-On 14 November, for one hour, two meters run:
+| Hour | Meter | Active energy | Reactive energy (lagging) | Its own power factor |
+|---|---|---|---|---|
+| 14 November | First | 60 x 4 = 240 kWh | 60 x 3 = 180 kvarh | 240 / 300 = 0.8 |
+| 14 November | Second | 60 x 1 = 60 kWh | 0 | 1.0 |
+| 14 November | Third | 60 x 1 = 60 kWh | no reading | none: left out |
+| 15 November | Second | 60 x 3 = 180 kWh | 60 x 4 = 240 kvarh | 180 / 300 = 0.6 |
 
-| Meter | Active energy | Reactive energy | Its own power factor |
-|---|---|---|---|
-| First | 60 x 4 = 240 kWh | 60 x 3 = 180 kvarh | 240 / 300 = 0.8 |
-| Second | 60 x 1 = 60 kWh | 0 | 1.0 |
+The energies are added first, and power factors are never averaged. A meter with no reactive reading is left
+out; it is never taken as power factor 1.
 
-The energies are added first, and the power factors are never averaged.
+14 November:
 
 - Active: 240 + 60 = 300 kWh. Reactive: 180 + 0 = 180 kvarh.
 - 300 x 300 + 180 x 180 = 90,000 + 32,400 = 122,400. Its square root is 349.86.
-- Power factor: 300 / 349.86 = **0.857** (the average of 0.8 and 1.0 would be 0.9, which is wrong).
+- Power factor: 300 / 349.86 = **0.857**.
 
-This example has lagging reactive energy only. See "Not covered" below.
+Both days together:
+
+- Active: 300 + 180 = 480 kWh. Reactive: 180 + 240 = 420 kvarh.
+- 480 x 480 + 420 x 420 = 230,400 + 176,400 = 406,800. Its square root is 637.81.
+- Power factor: 480 / 637.81 = **0.753** (the average of 0.857 and 0.6 would be 0.729, which is wrong).
+- Lowest day: **0.600**.
+
+**Which power factor this is.** The owner's answers of 2026-12-17 (`docs/decisions.md`):
+
+- Q3: "show a billing PF (kWh / sqrt(kWh squared + lagging kvarh squared) over the billing period; leading
+  kvarh gets no credit) for the penalty, and the net or instant PF separately for engineering".
+- Q4: "\"reactive delivered\" is lagging and \"reactive received\" is leading for an importing site; confirmed in
+  the hardware test with the capacitor bank switched in and out, and the register numbers checked against the
+  PM5500 list".
+
+The Power Factor report uses delivered (lagging) kvarh only, so it matches the billing formula of Q3. For
+example, 400 kWh with 500 kvarh lagging and 200 kvarh leading is 400 / 640.31 = 0.625 for billing. The net
+figure, 400 / 500 = 0.800, is the engineering one and this report does not show it. Which register is lagging
+and which is leading **still awaits the hardware test**.
 
 ## 10. CO2
 
@@ -149,22 +186,106 @@ A meter uses 10 kWh a minute for 100 minutes on 10 November.
 - Energy: 100 x 10 = **1,000 kWh**.
 - CO2: 1,000 x 0.5 kg = 500 kg = **0.50 tonnes**.
 
+## 11. Which readings count
+
+On 10 November a meter counts 1 kWh a minute from 10:00 to 11:00 (0 to 60 kWh). Inside the minute 11:00 there
+are two more readings: 60.5 kWh at 11:00:30, and at 11:00:45 a reading of 9,000 kWh marked as a bad value.
+
+- A bad reading is never counted.
+- In each minute the last good reading is used: 60.5 kWh.
+- Total: 60.5 - 0 = **60.5 kWh**.
+
+## 12. A counter that rolls over
+
+A meter's counter goes back to 0 after 999.999 kWh. On 10 November it counts 1 kWh a minute.
+
+- 990 to 999 kWh: 9 kWh.
+- 999 to 0 kWh: the counter passed 1,000, so 1 kWh.
+- 0 to 10 kWh: 10 kWh.
+- Total: 9 + 1 + 10 = **20 kWh**.
+
+## 13. A counter in MWh
+
+A meter that counts in MWh reads 100 MWh at 10:00 and 101 MWh at 11:00: 1 MWh = **1,000 kWh**.
+
+## 14. A gap over 7 days
+
+A meter counts 1 kWh in the minute from 10:00 on 1 November, then is silent until 10:01 on 10 November, when
+its counter is 100 kWh higher, and counts 1 kWh in the next minute.
+
+- In the days: 1 + 1 = **2 kWh**.
+- Too long ago to say which day: **100 kWh**, shown apart and in no day's figure.
+
+## 15. Shifts and the production day
+
+A meter uses 1 kWh a minute in shift A (06:00 to 14:00) of 5 November, 2 in shift B (14:00 to 22:00), 3 in
+shift C (22:00 to 06:00), and 1 again in shift A of 6 November.
+
+- Shift A: 8 x 60 x 1 = **480 kWh**. Shift B: **960 kWh**. Shift C: **1,440 kWh**.
+- The production day of 5 November: 480 + 960 + 1,440 = **2,880 kWh**, the highest day of the report.
+- Both days: 2,880 + 480 = **3,360 kWh**.
+- At 13:30 the running shift is A, at 14:30 B, at 23:00 C.
+
+No screen or report gives an energy figure per shift today. The test reads the hours of each shift.
+
+## 16. Changing demand
+
+One meter runs at 240 kW from 10:00 and at 120 kW from 11:00 on 18 November. Its demand reading says the same.
+Its instant power reaches 300 kW for a moment.
+
+- Highest demand: **240 kW** (not the average, 180, and not the instant power, 300).
+- MDI charge for that day: 240 x 1,000 / 30 = **8,000**.
+
+## 17. Two meters that peak at different times
+
+On 18 November the meter of example 16 runs beside a second meter, which reports its demand in W.
+
+| Hour | First | Second | Together |
+|---|---|---|---|
+| 10:00 | 240 kW | 60 kW | 300 kW |
+| 11:00 | 120 kW | 180 kW (180,000 W) | 300 kW |
+
+- Energy: 240 + 60 + 120 + 180 = 600 kWh, off-peak cost 600 x 30 = **18,000**.
+- What the software does today: it adds each meter's own highest, 240 + 180 = **420 kW**.
+- MDI charge: 420 x 1,000 / 30 = **14,000**. Fixed charge: **1,000**. Total: **33,000**.
+- Against the 600 kW contract: 420 / 600 = **70 %**.
+
+**This differs from the owner's decision.** The answer of 2026-12-18 (A7) is one bill figure, the
+minute-by-minute sum of the Utility incomers, which here is **300 kW** (MDI charge 10,000, total 29,000, 50 %).
+The screens, the cost and the Demand report do not use that figure yet (part 2 of plan item F-2). When they do,
+this example must change, on purpose.
+
+## Changes expected on purpose
+
+| Change | Examples that will need new figures |
+|---|---|
+| F-2 part 2: screens and cost use the calculated demand | 17 (420 becomes 300 as above). Check 6 and 16: the counters give the same 240 kW, but the meters may first need to be marked as Utility incomers. |
+
 ## Not covered
 
-These are left out on purpose, because other work is changing them or has not built them yet:
+No example here protects these:
 
+- Turning raw demand readings into one value a minute. The collector writes that table; this test writes it
+  itself.
+- When the 5-minute and daily energy jobs run and how far back they look. This test runs the calculation
+  directly.
+- The date from which gaps are shared over their minutes (this test moves it back; whether sharing is on by
+  default is covered by examples 3, 8 and 14).
+- Changes to the collector only: they do not start the CI job that runs this file.
 - A meter retired in the middle of an hour.
-- Demand calculated from the kWh counters (part 2 of plan item F-2). Example 6 uses the meter's own demand
-  reading, and its counters run at the same steady load.
-- Bill meter-reading dates. Example 6 uses the calendar month.
-- Leading reactive energy. The owner decided (OD-12) that power factor uses lagging minus leading kvarh. The
-  Power Factor report does not use the leading counter today, so no golden number for it is fixed here yet.
+- Net power factor, and a case with leading reactive energy.
+- Bill meter-reading dates (examples use calendar months), and a figure for a whole bill.
+- Demand calculated from the counters (`GET /demand`, 30-minute blocks).
 
-Other numbers rules of the plan that no example here protects:
+Later examples, once the work is in place: demand in 30-minute blocks (F-2), late readings (F-7), the billing
+and net power factor of 800 kWh, 600 kvarh lagging, 200 kvarh leading (billing 0.800, net 0.894), and bills
+once there is a bill API.
+
+Other numbers rules of the plan:
 
 | Plan item | Rule | Where it is tested today |
 |---|---|---|
-| C-1 | Bad-reading guard: an impossible jump of the counter is held for review. In progress. | No test yet; the guard is not built. |
+| C-1 | Bad-reading guard: an impossible jump of the counter is held for review. In progress. | No test on main; the guard is not built yet. |
 | C-7 | A cost period longer than 62 days counts no hour twice. | `apps/api/test/cost-chunks.e2e-spec.ts`, `apps/api/src/cost/cost.chunks.spec.ts` |
-| C-8 | Wh, kWh and MWh counters give the same kWh. | `packages/contracts/src/energyUnits.test.ts`, `apps/api/src/hierarchy/node-energy.spec.ts`, `edge/collector/test/dbschema/query/counter_units_test.go` |
+| C-8 | Wh, kWh and MWh counters give the same kWh. | Example 13; `packages/contracts/src/energyUnits.test.ts`, `apps/api/src/hierarchy/node-energy.spec.ts`, `edge/collector/test/dbschema/query/counter_units_test.go` |
 | C-9 | Readings that arrive late are counted again. | `edge/collector/test/dbschema/energy/late_test.go`, `late2_test.go`, `spread_late_test.go` |
