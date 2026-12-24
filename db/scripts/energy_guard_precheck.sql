@@ -1,11 +1,22 @@
--- Run BEFORE upgrading to migration 0029 (it also works afterwards). Reads only, changes nothing.
+-- Run BEFORE upgrading to migration 0029 (it also works afterwards). Needs database version 0021 or later.
+-- Reads only, changes nothing.
 --   psql -d <database> -f db/scripts/energy_guard_precheck.sql
+-- Max kW can only be entered AFTER the upgrade (0029 adds the setting). So: run this, note the meters that really run
+-- high, upgrade, enter their Max kW straight away, then look at the view energy_held_open. A Max kW entered later does
+-- not release readings held before it.
 -- After the upgrade a counter jump above Max kW x hours between the two readings x 1.5 is held out of the totals. A
 -- meter with no Max kW, and no CT primary and line voltage, entered gets 5000 kW. This lists EVERY stored jump of a
--- kWh, kvarh or kVAh counter that is above that limit, one line each, so that Max kW can be entered for meters that
--- really run that high and bad readings can be seen. Readings from before the upgrade are never held.
+-- kWh, kvarh or kVAh counter that is above that limit, one line each, so that the meters that really run that high can
+-- be noted and bad readings can be seen. Readings from before the upgrade are never held.
 -- jump is in kWh, kvarh or kVAh (see unit). A gap already spread over its minutes is shown as one jump. An empty
 -- result means none was found. Looked at: the energy the database has worked out (energy_1m, energy_unallocated).
+\set ON_ERROR_STOP on
+DO $$
+BEGIN
+  IF to_regclass('energy_unallocated') IS NULL THEN
+    RAISE EXCEPTION 'This check needs database version 0021 or later. This database is older: the check cannot run on it.';
+  END IF;
+END $$;
 WITH meter AS (
   SELECT d.id AS device_id, d.name,
          coalesce(

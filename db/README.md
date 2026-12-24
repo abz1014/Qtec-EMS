@@ -65,9 +65,13 @@ Rollback and the queue: `ems_late_range` and `ems_recount_log` are their own tab
 
 ## Max kW guard (0029)
 
-A jump of a kWh, kvarh or kVAh counter bigger than Max kW x hours between the two readings x tolerance (1.5) is held: it is in no total, its minutes count as missing, and it is listed in `energy_held_open`. Raw readings are never changed or deleted. Max kW is the meter's `max_kw`, else sqrt(3) x `line_voltage_v` x `ct_primary_a`, else **5000 kW: a main incomer above 7.5 MW with no Max kW entered has real energy held**. Run `scripts/energy_guard_precheck.sql` (reads only) before upgrading, and enter Max kW for every meter it lists.
+A jump of a kWh, kvarh or kVAh counter bigger than Max kW x hours between the two readings x tolerance (1.5) is held: it is in no total, its minutes count as missing, and it is listed in `energy_held_open`. Raw readings are never changed or deleted. Max kW is the meter's `max_kw`, else sqrt(3) x `line_voltage_v` x `ct_primary_a`, else **5000 kW: a main incomer above 7.5 MW with no Max kW entered has real energy held**. Order at an upgrade (Max kW cannot be entered before it, because 0029 adds the setting): (1) run `scripts/energy_guard_precheck.sql` (reads only; needs database version 0021 or later) and note the meters that really run high; (2) upgrade; (3) enter their Max kW straight away; (4) look at `energy_held_open`. A Max kW entered later does not release readings already held: a 10.2 MW incomer has about 1,440 readings held a day until it is entered.
 
-A change of Max kW or tolerance counts from the moment it is saved; earlier readings are not judged again. A review (`ems_energy_review`) is applied by the late-data job within 15 minutes. `down` followed by a run books held jumps again, as before 0029.
+A change of Max kW or tolerance counts from the moment it is saved; earlier readings are not judged again. A review (`ems_energy_review`) is applied by the late-data job within 15 minutes. `down` followed by a run books held and "meter replaced" jumps as energy, as before 0029, and they stay booked after a new `up` (readings from before an `up` are never judged): export `energy_held` first.
+
+Migration numbers: the database keeps one version number. A migration with a lower number that is merged after 0029 has reached a database is skipped there.
+
+0029 also replaces the late-data job (rejected readings are skipped; the recount ends on a whole minute) and lets `ems_app_rw` read `energy_zero_stretch` and `energy_unallocated`.
 
 Large sites: the energy jobs lift the decompression limit for their own transaction. The manual all-meters `ems_recompute_energy_range` (without a tag) is not covered.
 

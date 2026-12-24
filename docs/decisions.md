@@ -378,9 +378,10 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
-| 2026-12-24 | Held jump, reject: the reviewer marks which reading was wrong; that reading is ignored and energy is counted between the good readings on either side; the raw reading stays; if that stretch is itself above the limit it is held again | keeps the good energy and drops only the bad reading | owner |
+| 2026-12-24 | Held jump, reject: the wrong reading is ignored, energy is counted between the good readings before and after it | keeps the good energy and drops only the bad reading | owner |
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
-| 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged with who, when and a note | billing decisions need a record | owner |
+| 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged | billing decisions need a record | owner |
+| 2026-12-25 | Held jump review as built: a stretch that is still above the limit after a reject is held again; a note is needed; a review cannot be changed afterwards | not part of the owner's answers | worker, to be confirmed by the owner |
 | 2026-12-24 | Answer 40 (provisional): the automatic Max kW uses only a line voltage entered for that meter; otherwise 5,000 kW (narrows I-2) | another voltage figure may be line to neutral | owner |
 | 2026-12-24 | Answer 43 (provisional): the same limit protects the reactive and apparent energy counters | a bad reading hurts those totals too | owner |
 | 2026-12-24 | Answer 45 (provisional): suspicious jumps from before the guard are listed to read only; nothing is changed | past figures stay as they are | owner |

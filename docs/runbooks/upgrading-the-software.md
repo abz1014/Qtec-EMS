@@ -24,6 +24,18 @@ Before you start:
 
 Order matters. The collector keeps readings in its local buffer while it is stopped, so nothing is lost during the upgrade.
 
+**A release that brings the Max kW guard (database version 0029).** The guard holds an energy counter jump above Max kW x time x 1.5 out of the totals; a meter with no Max kW (and no CT primary and line voltage) counts as 5,000 kW. Max kW can only be entered after the upgrade, so:
+
+1. Before the upgrade, run the check from the new release folder (it only reads; it needs database version 0021 or later) and note the meters that really run high:
+
+   ```powershell
+   psql -h 127.0.0.1 -U <db-user> -d <database-name> -f .\db\scripts\energy_guard_precheck.sql
+   ```
+
+2. Upgrade (below).
+3. Straight away, enter Max kW for those meters in Setup > Hierarchy. Until then their readings are held (a 10.2 MW incomer: about 1,440 readings a day), and a Max kW entered later does not release them.
+4. Look at the held list: `SELECT * FROM energy_held_open;`. On a healthy site it is empty.
+
 1. Stop the collector, then the API (admin PowerShell, paths as in the dev layout; adjust to the site). How the API runs as a service at a customer site is not stated in the repo - ask the developer.
 
    ```powershell
