@@ -373,3 +373,6 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-24 | Held jump, reject: the reviewer marks which reading was wrong; that reading is ignored and energy is counted between the good readings on either side; the raw reading stays; if that stretch is itself above the limit it is held again | keeps the good energy and drops only the bad reading | owner |
+| 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
+| 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged with who, when and a note | billing decisions need a record | owner |
