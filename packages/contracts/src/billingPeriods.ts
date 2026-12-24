@@ -143,7 +143,7 @@ function billStarts({ enteredDates, billingDay }: BillingSettings) {
       let month = monthIndex(date);
       while (defaultIn(month) > date) month -= 1;
       if (suppressed(month)) month = first! - 1;
-      const typed = entered.findLast((d) => d <= date);
+      const typed = entered.filter((d) => d <= date).at(-1);
       const filled = defaultIn(month);
       return typed !== undefined && typed >= filled
         ? { date: typed, source: "entered" }
