@@ -14,12 +14,7 @@ import {
   PRESETS as ENERGY_PRESETS,
   bucketLabelLong,
   buildEnergyModel,
-  customRange,
-  presetRange,
-  sitePartsOf,
-  siteMidnight,
   startOfSiteDay,
-  startOfSiteMonth,
   toSiteIso,
   type Range,
 } from '@/features/energy/model';
@@ -27,7 +22,6 @@ import { toEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { RETIRED_NOT_COUNTED, RETIRED_PREFIX, type ResolvedSource } from '@/shared/hierarchy';
 
-const DAY = 86_400_000;
 export const REPORT_TAG = 'e_act_del';
 export const REPORT_UNIT = 'kWh';
 
@@ -43,21 +37,6 @@ export const REPORT_PRESETS: { key: ReportPreset; label: string }[] = [
 ];
 
 export const presetLabel = (k: string) => REPORT_PRESETS.find((p) => p.key === k)?.label ?? k;
-
-/** Site-time range of a preset (`to` exclusive). Custom takes inclusive site dates; null when invalid. */
-export function reportRange(
-  preset: ReportPreset,
-  now: number,
-  custom?: { from: string; to: string },
-): Range | null {
-  if (preset === 'custom') return custom ? customRange(custom.from, custom.to) : null;
-  if (preset === 'last_month') {
-    const start = startOfSiteMonth(now);
-    const p = sitePartsOf(start - DAY);
-    return { from: siteMidnight(p.y, p.m, 1), to: start };
-  }
-  return presetRange(preset, now);
-}
 
 export interface BuildInput {
   data: NodeEnergy;

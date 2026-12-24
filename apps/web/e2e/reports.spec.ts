@@ -129,7 +129,8 @@ test('the same stored run opens in the redesign with its midnight days', async (
   const report = page.getByRole('article', { name: 'Energy Usage Report' });
   await expect(report).toContainText('01 Nov 2026 to 30 Nov 2026 (Pakistan Time)');
   await expect(report).not.toContainText('06:00');
-  await expect(report.locator('tfoot')).toContainText('3,000');
+  await expect(report).toContainText('Main Incomer, Production, Utilities');
+  await expect(report.locator('tbody tr')).toHaveCount(30 + 3); // 30 days and the 3 sources
 });
 
 test('?ui=v1 opens the new report at both Reports addresses', async ({ page }) => {

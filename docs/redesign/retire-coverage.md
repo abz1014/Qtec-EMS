@@ -107,6 +107,7 @@ Unit tests of the removed page:
 | a second run over the same period but other sources is not saved with the first one's average | `useEnergyAverage.test.tsx` "never gives the previous request's basis as the answer to the new one" (the new report cannot save before the average has answered) |
 | asks only for meters that have the energy series | `useEnergyReport.average.test.tsx` "asks only for meters that have the energy series" (added) |
 | `model.test.ts`: the `defaultRollup` assertions | Removed with the function. The new report's rollup limit: `periods.test.ts` "hourly rollup is limited to 7 days" |
+| `model.test.ts`: `reportRange` "Last month is the previous calendar month" and "custom needs a valid range" (function removed, used only by the removed page) | `periods.test.ts` "Last month is the previous calendar month, also across the year" (added) and "custom takes inclusive site dates and rejects an end before the start" |
 | `routes.test.tsx`: Reports lists the Energy usage template | `routes.test.tsx` "opens the new report under the legacy override" |
 
 ## singleline.spec.ts
