@@ -7,6 +7,7 @@ import {
   useTodayLabel,
   withTodayEnergy,
 } from '@/shared/api/queries';
+import { metersOnlineText } from '@/shared/live/metersOnline';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
 import { meterStateOf } from '@/shared/live/meterState';
@@ -163,7 +164,7 @@ function View({
         </tbody>
       </table>
       <p className="gx-note">
-        {data.onlineCount} of {data.total} online
+        {metersOnlineText(data.onlineCount, data.total)}
         {data.hiddenRows > 0 ? ` · +${data.hiddenRows} more not shown` : ''}
       </p>
     </div>
