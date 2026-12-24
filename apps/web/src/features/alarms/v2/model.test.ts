@@ -180,6 +180,16 @@ describe('cell text (mockup formats)', () => {
       areaOf(alarm({ id: '3', nodePath: 'Demo Plant / Main Incomer', deviceName: 'Main Incomer' })),
     ).toBe('Demo Plant');
   });
+  it('says whether an alarm of a two-level limit is the warning or the alarm (N-12)', () => {
+    const of = (ruleName: string, over = {}) =>
+      alarmMessage(alarm({ id: 'n', ruleName, detail: {}, direction: 'high', ...over }));
+    expect(of('Phase voltage (warning)')).toBe('Voltage L-N high (warning)');
+    expect(of('Phase voltage (alarm)')).toBe('Voltage L-N high (alarm)');
+    expect(of('Voltage THD (alarm)', { ruleType: 'threshold', kind: 'threshold' })).toBe(
+      'Voltage THD high (alarm)',
+    );
+  });
+
   it('message: the API text, else built from the rule', () => {
     expect(alarmMessage(alarm({ id: '1' }))).toBe('Voltage L-N low (phase B)');
     expect(
@@ -372,5 +382,34 @@ describe('shelve helpers (B2.6b)', () => {
     expect(buildListQuery(page, { ...DEFAULT_TOOLBAR, shelvedOnly: true }, now).shelved).toBe(
       'only',
     );
+  });
+});
+
+describe('F-12b: built-in check alarms', () => {
+  it('the message is the rule text, with no high or low', () => {
+    expect(
+      alarmMessage(
+        alarm({
+          id: 'g1',
+          kind: 'system',
+          ruleType: 'system',
+          ruleName: 'Line or gateway down',
+          detail: { ruleName: 'Line or gateway down' },
+          direction: 'high',
+        }),
+      ),
+    ).toBe('Line or gateway down');
+  });
+
+  it('the data-gap record is in no count', () => {
+    const gap = {
+      priority: 'low',
+      state: 'active',
+      acknowledgedAt: null,
+      detail: { notCounted: true },
+    };
+    expect(isCountedAd3(gap)).toBe(false);
+    expect(countAlarmsAd3([gap])).toMatchObject({ low: 0, unacked: 0 });
+    expect(countAlarmsAd3([{ ...gap, detail: {} }])).toMatchObject({ low: 1, unacked: 1 });
   });
 });

@@ -241,6 +241,10 @@ export function fmtValueVsLimit(
 export function alarmMessage(a: AlarmV2Dto): string {
   const m = a.detail?.['message'];
   if (typeof m === 'string' && m) return m;
+  // N-12: the rule text of a two-level limit ends in its level; say it after the message
+  const level = / \((?:warning|alarm)\)$/.exec(a.ruleName ?? '')?.[0];
+  if (level)
+    return `${alarmMessage({ ...a, ruleName: a.ruleName.slice(0, -level.length) })}${level}`;
   const low = a.direction === 'low';
   const phase = typeof a.detail?.['phase'] === 'string' ? ` (phase ${a.detail['phase']})` : '';
   switch (a.ruleType || a.kind) {
@@ -257,6 +261,9 @@ export function alarmMessage(a: AlarmV2Dto): string {
         : 'Power factor low';
     case 'demand_mdi':
       return 'Demand above limit';
+    case 'system':
+      // a built-in check has no high or low: its rule text says it all
+      return a.ruleName || kindLabel(a);
     default:
       return `${a.ruleName || kindLabel(a)} ${low ? 'low' : 'high'}`;
   }

@@ -115,7 +115,8 @@ export type SystemCheck =
   | 'rule_unresolved'
   | 'demand_peak_reset'
   | 'line_down'
-  | 'line_gap';
+  | 'line_gap'
+  | 'partial_read';
 export interface SystemRule extends RuleBase {
   type: 'system';
   check: SystemCheck;
@@ -265,6 +266,8 @@ export interface InstanceSnapshot {
   /** Only the most severe active level of a rule+device is highlighted. */
   highlighted: boolean;
   incidentId: string | null;
+  /** Facts a built-in check keeps with its alarm (the data-gap record: its meters and their gaps). */
+  extra?: Record<string, unknown>;
 }
 
 export interface TransitionInfo {

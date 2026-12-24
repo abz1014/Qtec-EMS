@@ -93,14 +93,24 @@ describe('ruleRows', () => {
     clearDelayS: 10,
     updatedAt: '',
   });
+  it('names both levels of a rule with every value empty (N-12)', () => {
+    const text = (kind: AlarmRule['kind'], params = {}) =>
+      ruleRows([rule(kind, params)], 1000)[0]!.condition;
+    expect(text('voltage_ln', { nominalV: null, tolPct: null })).toBe(
+      'Outside 90 % to 110 % of nominal (warning outside 94 % to 106 %)',
+    );
+    expect(text('frequency')).toBe('Outside 49 to 51 Hz (warning outside 49.5 to 50.5 Hz)');
+    expect(text('power_factor')).toBe('Below 0.9 for 5 min (warning below 0.92)');
+    expect(text('demand_mdi')).toBe('Above 90 % of 1,000 kW (900 kW) (warning above 85 %)');
+  });
   it('words each condition and keeps the kind order', () => {
     const rows = ruleRows(
       [rule('comm_loss'), rule('demand_mdi', { pct: 90 }), rule('voltage_ln', { tolPct: 10 })],
       1100,
     );
     expect(rows.map((r) => r.rule)).toEqual(['Voltage L-N', 'Demand / MDI', 'Communication loss']);
-    expect(rows[0]!.condition).toBe('Outside 90 % to 110 % of nominal (warning outside 94 % to 106 %)');
-    expect(rows[1]!.condition).toBe('Above 90 % of 1,100 kW (990 kW) (warning above 85 %)');
+    expect(rows[0]!.condition).toBe('Outside 90 % to 110 % of nominal');
+    expect(rows[1]!.condition).toBe('Above 90 % of 1,100 kW (990 kW)');
     expect(rows[2]!.condition).toBe('No reply for 5 min');
   });
   it('says so when the contract MDI is not set', () => {

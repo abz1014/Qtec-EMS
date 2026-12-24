@@ -19,6 +19,8 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
   config_changed: ['Configuration', 'cfg', 'Configuration changed'],
   block_split: ['Data', 'ok', 'Read block split'],
   data_gap: ['Data', 'ok', 'Data gap repaired'],
+  partial_read: ['Data', '', 'Partial read'],
+  partial_read_restored: ['Data', 'ok', 'All registers reading'],
   user_session: ['User session', '', 'User session'],
   report_generated: ['Report', '', 'Report generated'],
   backup: ['Backup', 'ok', 'Backup completed'],
@@ -26,19 +28,23 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
 
 /** Events of the device-event feed. Communication events are left out: the communication alarms carry them. */
 export function eventsFromFeed(items: readonly EventItem[]): SystemEvent[] {
-  return items
-    .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
-    .map((e) => {
-      const [cat, dot, base] = KIND_CAT[e.kind] ?? [
-        'System',
-        '' as const,
-        e.kind.replace(/_/g, ' '),
-      ];
-      const msg = e.detail?.['message'];
-      const text =
-        typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;
-      return { t: Date.parse(e.time), cat, dot, text };
-    });
+  return (
+    items
+      .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
+      // the collector's all-clear after its own start is housekeeping, not something that happened
+      .filter((e) => !(e.kind === 'partial_read_restored' && e.detail?.['start'] === true))
+      .map((e) => {
+        const [cat, dot, base] = KIND_CAT[e.kind] ?? [
+          'System',
+          '' as const,
+          e.kind.replace(/_/g, ' '),
+        ];
+        const msg = e.detail?.['message'];
+        const text =
+          typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;
+        return { t: Date.parse(e.time), cat, dot, text };
+      })
+  );
 }
 
 /** The alarm waits its delay before it is raised, so the device event it belongs to is older; never by more than this. */

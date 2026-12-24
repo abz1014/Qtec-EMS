@@ -1015,3 +1015,46 @@ describe('system events', () => {
     expect(screen.getByText('1 events')).toBeInTheDocument();
   });
 });
+
+describe('the data-gap record and its line alarm (F-12b)', () => {
+  it('the drawer lists each meter with its own gap and moves between the two alarms', async () => {
+    const system = { kind: 'system', ruleType: 'system', category: 'system_health' } as const;
+    store.push(
+      alarm({
+        ...system,
+        id: 'gap1',
+        priority: 'low',
+        ruleName: 'Data gap after line outage: 2 meters, 12 min',
+        detail: {
+          ruleName: 'Data gap after line outage: 2 meters, 12 min',
+          linkedAlarmId: 'line1',
+          meters: [
+            { deviceId: 'm1', name: 'Chiller 1', minutes: 12 },
+            { deviceId: 'm2', name: 'Chiller 2', minutes: null },
+          ],
+        },
+      }),
+      alarm({
+        ...system,
+        id: 'line1',
+        priority: 'high',
+        ruleName: 'Line or gateway down',
+        detail: { ruleName: 'Line or gateway down', linkedAlarmId: 'gap1' },
+      }),
+    );
+    boot('operator', '/alarms/active');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Data gap after line outage: 2 meters, 12 min' }),
+    );
+    const dlg = await screen.findByRole('dialog');
+    const list = within(dlg).getByRole('list', { name: 'Data gap per meter' });
+    expect(list).toHaveTextContent('Chiller 1: 12 min');
+    expect(list).toHaveTextContent('Chiller 2: not back yet');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
+    expect(await within(dlg).findByRole('heading', { name: 'Line or gateway down' })).toBeVisible();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the data gap record' }));
+    expect(
+      await within(dlg).findByRole('heading', { name: /^Data gap after line outage/ }),
+    ).toBeVisible();
+  });
+});

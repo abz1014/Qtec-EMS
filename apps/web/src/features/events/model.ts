@@ -38,6 +38,18 @@ export const KIND_META: Record<string, KindMeta> = {
     icon: Wifi,
     hint: 'The meter is answering again.',
   },
+  partial_read: {
+    label: 'Partial read',
+    severity: 'warn',
+    icon: CircleHelp,
+    hint: 'Some registers are not answering while others are. Check the register map or meter template.',
+  },
+  partial_read_restored: {
+    label: 'All registers reading',
+    severity: 'good',
+    icon: Wifi,
+    hint: 'Every register group of the meter answers again.',
+  },
   counter_reset: {
     label: 'Counter reset',
     severity: 'warn',
