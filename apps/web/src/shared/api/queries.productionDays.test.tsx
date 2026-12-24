@@ -152,15 +152,15 @@ describe('day buckets on the production day (F-1b, server summed)', () => {
   });
 });
 
-describe('readsProductionDays: the 400-day limit and the guards (F-1b)', () => {
+describe('readsProductionDays: the 92-day limit and the guards (F-1b)', () => {
   const at = (days: number) => new Date(T0 + days * 86_400_000).toISOString();
   const base = { grain: 'day' as const, from: new Date(T0).toISOString(), cut };
 
-  it('asks for production days past 62 days (no hour-read limit), up to 400 days', () => {
+  it('asks for production days past 62 days (no hour-read limit), up to 92', () => {
     expect(readsProductionDays({ ...base, to: at(63) })).toBe(true);
-    expect(readsProductionDays({ ...base, to: at(400) })).toBe(true);
+    expect(readsProductionDays({ ...base, to: at(92) })).toBe(true);
     expect(
-      readsProductionDays({ ...base, to: new Date(T0 + 400 * 86_400_000 + 1).toISOString() }),
+      readsProductionDays({ ...base, to: new Date(T0 + 92 * 86_400_000 + 1).toISOString() }),
     ).toBe(false);
     expect(readsProductionDays({ ...base, to: at(1) })).toBe(true);
   });
@@ -229,5 +229,36 @@ describe('readsProductionDays: the 400-day limit and the guards (F-1b)', () => {
     );
     await new Promise((r) => setTimeout(r, 50));
     expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe('how often an open window is read again (C8)', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** The number of reads after the first one, `ms` later. */
+  const readsAfter = async (to: string, ms: number) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date('2026-12-02T07:00:00Z'));
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('day'));
+    const { result, unmount } = renderHook(
+      () => useNodeEnergy({ tagKey: 'e_act_del', from: FROM, to, grain: 'day', cut }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    await vi.advanceTimersByTimeAsync(ms);
+    unmount();
+    return spy.mock.calls.length - 1;
+  };
+  const MONTH_END = '2027-01-01T06:00:00+05:00';
+  const WEEK_END = '2026-12-08T06:00:00+05:00';
+
+  it('"This month" waits 5 minutes', async () => {
+    expect(await readsAfter(MONTH_END, 4 * 60_000)).toBe(0);
+    vi.restoreAllMocks();
+    expect(await readsAfter(MONTH_END, 5 * 60_000 + 1_000)).toBe(1);
+  });
+
+  it('a week is still read every minute', async () => {
+    expect(await readsAfter(WEEK_END, 61_000)).toBe(1);
   });
 });

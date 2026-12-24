@@ -36,7 +36,7 @@ import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
 /** The longest window summed per production day (the hour rows are added up in the database). */
-export const MAX_PRODUCTION_DAY_SPAN_MS = 400 * 86_400_000;
+export const MAX_PRODUCTION_DAY_SPAN_MS = 92 * 86_400_000;
 const HOUR_MS = 3_600_000;
 
 export interface NodeEnergyQuery {
@@ -66,7 +66,7 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
   const dayCut = r.oneOf('dayCut', ['production'] as const, false);
   if (r.ok && dayCut && grain !== 'day') r.fail('dayCut needs grain=day');
   if (r.ok && dayCut && to!.getTime() - from!.getTime() > MAX_PRODUCTION_DAY_SPAN_MS) {
-    r.fail('time span must not exceed 400 days with dayCut=production');
+    r.fail('time span must not exceed 92 days with dayCut=production');
   }
   r.done();
   return {

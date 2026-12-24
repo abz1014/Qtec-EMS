@@ -2,7 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { vi } from 'vitest';
-import { parseDashboardDoc, type GadgetDoc } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  parseDashboardDoc,
+  rebucketToProductionDays,
+  type GadgetDoc,
+} from '@qtech-ems/contracts';
 import './builtin';
 import { Gadget } from './Gadget';
 
@@ -71,7 +76,9 @@ export function energyResponse(
   const from = Date.parse(u.searchParams.get('from')!);
   const to = Date.parse(u.searchParams.get('to')!);
   const grain = u.searchParams.get('grain');
-  const step = grain === 'hour' ? 3_600_000 : 86_400_000;
+  // like the server: production days are summed from the hours, totals stay those of the hours
+  const production = u.searchParams.get('dayCut') === 'production';
+  const step = grain === 'hour' || production ? 3_600_000 : 86_400_000;
   const base = {
     grain,
     from: u.searchParams.get('from'),
@@ -113,6 +120,14 @@ export function energyResponse(
         ...t,
         total: vals.length ? vals.reduce((a, b) => a + Number(b.energy) / 1000, 0) : null,
         complete: t.series.every((b) => b.complete),
+        ...(production
+          ? {
+              series: rebucketToProductionDays(t.series, {
+                rules: [DEFAULT_CALENDAR_RULE],
+                timeZone: 'Asia/Karachi',
+              }),
+            }
+          : {}),
       };
     }),
   };

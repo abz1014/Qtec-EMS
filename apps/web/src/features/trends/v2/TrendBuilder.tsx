@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { startsProductionDay, TrendDocSchema } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
@@ -6,11 +6,11 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
-import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import { isLongRange, openRefetchMs, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
-  withProductionDays,
+  productionDayParam,
 } from '@/shared/api/energyQueries';
 import { writeError } from '@/app/shell/library/actions';
 import {
@@ -193,22 +193,20 @@ export function TrendBuilder() {
       to: new Date(range.to).toISOString(),
       cut,
     });
-  // stable: an inline select is a new function on every render and re-runs the day sums each time
-  const selectEnergy = useCallback(
-    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
-    [prodDays, cut],
-  );
   const energy = useQuery({
     queryKey: [
       'trends-v2-builder-energy',
       ids.join(','),
       range.from,
       range.to,
-      prodDays ? 'hour' : grain,
+      grain,
+      prodDays,
     ] as const,
-    select: selectEnergy,
     enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval: range.live && !zoomed ? 60_000 : false,
+    refetchInterval:
+      range.live && !zoomed
+        ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
+        : false,
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {
@@ -216,7 +214,8 @@ export function TrendBuilder() {
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain: prodDays ? 'hour' : grain,
+          grain,
+          ...productionDayParam(prodDays),
         },
         signal,
       ),

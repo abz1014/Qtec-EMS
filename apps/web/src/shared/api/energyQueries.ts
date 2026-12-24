@@ -21,8 +21,8 @@ export interface EnergyParams {
   cut?: PeriodCut | null;
 }
 
-/** The longest span summed per production day (the API refuses more: 400 days). */
-const MAX_PRODUCTION_DAY_MS = 400 * 86_400_000;
+/** The longest span summed per production day (the API refuses more: 92 days). */
+const MAX_PRODUCTION_DAY_MS = 92 * 86_400_000;
 
 /** True when a day-grain request asks the server for production days. */
 export function readsProductionDays(p: {

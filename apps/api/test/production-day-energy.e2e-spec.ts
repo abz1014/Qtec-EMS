@@ -307,7 +307,7 @@ describe('Energy per production day on PostgreSQL', () => {
     );
   });
 
-  it('refuses a cut without day grain and a span over 400 days', async () => {
+  it('refuses a cut without day grain and a span over 92 days', async () => {
     const q = { deviceId: 'd-full', from: FROM, to: TO, dayCut: 'production' };
     expect((await get({ ...q, grain: 'hour' })).statusCode).toBe(400);
     expect((await get({ ...q, grain: 'day', from: '2024-01-01T06:00:00+05:00' })).statusCode).toBe(
