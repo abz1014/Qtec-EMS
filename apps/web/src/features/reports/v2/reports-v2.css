@@ -303,6 +303,12 @@
   font-weight: 400;
   color: var(--muted);
 }
+/* one line under the range where there is room: it runs on below the Rollup column, which has nothing there */
+@media screen and (min-width: 1280px) {
+  .ems-v2 .rep-params dd.rep-pnote {
+    white-space: nowrap;
+  }
+}
 .ems-v2 .rep-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
