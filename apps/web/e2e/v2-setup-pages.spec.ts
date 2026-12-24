@@ -121,5 +121,6 @@ test('hierarchy meter: the Max kW settings fit at 390x844, suggest the derived l
   await expectClean(page, 'hierarchy meter, not set');
   await use.click();
   await expect(page.getByText('Max kW not set')).toHaveCount(0);
-  await expect(page.getByLabel('Max kW', { exact: true })).toHaveValue(/^554\.2562584/);
+  await expect(page.getByLabel('Max kW', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('Max kW', { exact: true })).toHaveValue('554.3');
 });

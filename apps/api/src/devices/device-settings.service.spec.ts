@@ -6,6 +6,7 @@ import {
   DeviceSettingRecord,
   DeviceSettingRepository,
 } from '../app-db/device-setting.repositories';
+import { MssqlDeviceSettingRepository } from '../app-db/mssql-device-setting.repositories';
 import { DeviceSettingsService, toChanges, toDeviceSettings } from './device-settings.service';
 import { DevicesService } from './devices.service';
 
@@ -147,6 +148,10 @@ describe('DeviceSettingsService', () => {
     beforeEach(() => {
       ms = new NoGuardRepo();
       svc = new DeviceSettingsService(devices, ms);
+    });
+
+    it('the real SQL Server repository says it cannot store them', () => {
+      expect(new MssqlDeviceSettingRepository({} as never).supportsGuardSettings).toBe(false);
     });
 
     it('a number for any of the three is a 400 and nothing is written', async () => {

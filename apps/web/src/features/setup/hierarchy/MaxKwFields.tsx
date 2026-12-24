@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ctVoltageKw,
   DEVICE_SETTING_MAX,
@@ -15,14 +15,22 @@ const FIELDS = [
   {
     key: 'maxKw',
     label: 'Max kW',
-    hint: 'A changed Max kW counts only from the moment it is saved.',
+    hint: 'The most this meter could ever carry, not its normal load. The same number is used for kvar and kVA counters.',
   },
   { key: 'ctPrimaryA', label: 'CT primary (A)', hint: undefined },
   { key: 'lineVoltageV', label: 'Line voltage, line to line (V)', hint: undefined },
 ] as const;
 type Key = (typeof FIELDS)[number]['key'];
 
-const kw = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 1 });
+/** One decimal; a tiny value keeps two significant digits, so it never reads as 0. */
+const kw = (n: number) =>
+  n.toLocaleString(
+    'en-US',
+    n < 0.1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 },
+  );
+
+/** Rounded UP to one decimal, so a suggested limit is never below the calculated one. */
+const roundUp = (n: number) => Math.ceil(n * 10) / 10;
 
 /** Blank clears; a plain positive decimal within the bound sets; anything else is a typing error. */
 function parse(text: string, max: number): number | null | undefined {
@@ -35,7 +43,7 @@ function parse(text: string, max: number): number | null | undefined {
 const SOURCE_TEXT: Record<DeviceSettings['maxKwSource'], string> = {
   entered: 'the entered Max kW',
   derived: 'from CT primary and line voltage',
-  default: 'the default, nothing entered',
+  default: 'the default; enter both CT primary and line voltage to calculate it',
 };
 
 /**
@@ -58,6 +66,12 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [refocus, setRefocus] = useState(0);
+  // The "Use" button goes away once its value is saved, so keyboard focus moves to the Max kW box.
+  useEffect(() => {
+    if (refocus > 0) form.current?.querySelector<HTMLInputElement>('input')?.focus();
+  }, [refocus]);
   const s = q.data;
   // Not loaded (or not readable): no badge and no boxes, so nothing claims "not set" without knowing.
   if (!s) {
@@ -70,8 +84,11 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   // SQL Server cannot store these settings.
   if (s.guardSettingsSupported === false) return null;
 
-  // Saved exactly as the database derives it; only the text on screen is rounded.
-  const suggestion = ctVoltageKw(s.ctPrimaryA, s.lineVoltageV);
+  const derived = ctVoltageKw(s.ctPrimaryA, s.lineVoltageV);
+  // What the button shows, saves and leaves in the box. None when the API would refuse it.
+  const rounded = derived === null ? null : roundUp(derived);
+  const suggestion = rounded !== null && rounded <= DEVICE_SETTING_MAX.maxKw ? rounded : null;
+  const limit = s.maxKwSource === 'derived' ? roundUp(s.effectiveMaxKw) : s.effectiveMaxKw;
   const readOnly = reason !== null;
 
   const send = async (body: DeviceSettingsUpdate, saved: readonly Key[]) => {
@@ -86,12 +103,23 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
         for (const k of saved) delete next[k];
         return next;
       });
+      setErrors((e) => {
+        const next = { ...e };
+        for (const k of saved) delete next[k];
+        return next;
+      });
       setDone(`Max kW settings of ${name} saved.`);
+      return true;
     } catch (e) {
       setError(errorText(e));
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  const applySuggestion = async (value: number) => {
+    if (await send({ maxKw: value }, ['maxKw'])) setRefocus((n) => n + 1);
   };
 
   const submit = (e: FormEvent) => {
@@ -119,7 +147,13 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   };
 
   return (
-    <form className="grid gap-2" onSubmit={submit} noValidate aria-label={`Max kW of ${name}`}>
+    <form
+      ref={form}
+      className="grid gap-2"
+      onSubmit={submit}
+      noValidate
+      aria-label={`Max kW of ${name}`}
+    >
       {s.maxKw === null && (
         <div>
           <Pill tone="warn" shape>
@@ -128,7 +162,11 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
         </div>
       )}
       <p className="q-hed-sub m-0">
-        Limit for the bad-reading check: {kw(s.effectiveMaxKw)} kW ({SOURCE_TEXT[s.maxKwSource]}).
+        Max kW used by the bad-reading check: {kw(limit)} kW ({SOURCE_TEXT[s.maxKwSource]}). A
+        reading is held only when its jump is above this times the site tolerance.
+      </p>
+      <p className="q-hed-sub m-0">
+        A change to Max kW, CT primary or line voltage counts only from the moment it is saved.
       </p>
       {FIELDS.map(({ key, label, hint }) => (
         <Field key={key} label={label} hint={hint} error={errors[key]}>
@@ -146,11 +184,7 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
           Save Max kW settings
         </Button>
         {suggestion !== null && suggestion !== s.maxKw && !readOnly && (
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => void send({ maxKw: suggestion }, ['maxKw'])}
-          >
+          <Button size="sm" disabled={busy} onClick={() => void applySuggestion(suggestion)}>
             Use {kw(suggestion)} kW as Max kW
           </Button>
         )}

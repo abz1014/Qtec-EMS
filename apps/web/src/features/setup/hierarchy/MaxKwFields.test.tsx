@@ -52,11 +52,37 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     show();
     await loaded();
     expect(screen.getByText('Max kW not set')).toBeTruthy();
-    expect(screen.getByText(/5,000 kW \(the default, nothing entered\)/)).toBeTruthy();
+    expect(screen.getByText(/5,000 kW \(the default; enter both/)).toBeTruthy();
     expect(
-      screen.getByText('A changed Max kW counts only from the moment it is saved.'),
+      screen.getByText(
+        'The most this meter could ever carry, not its normal load. The same number is used for kvar and kVA counters.',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Max kW used by the bad-reading check: 5,000 kW (the default; enter both CT primary and line voltage to calculate it). A reading is held only when its jump is above this times the site tolerance.',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        'A change to Max kW, CT primary or line voltage counts only from the moment it is saved.',
+      ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
+  });
+
+  it.each([
+    [{ maxKw: 90 }, '90 kW (the entered Max kW)'],
+    [{ ctPrimaryA: 800, lineVoltageV: 400 }, '554.3 kW (from CT primary and line voltage)'],
+    [{ ctPrimaryA: 800 }, '5,000 kW (the default; enter both CT primary and line voltage'],
+    [{ lineVoltageV: 400 }, '5,000 kW (the default; enter both CT primary and line voltage'],
+    [{ maxKw: 0.02 }, '0.02 kW (the entered Max kW)'],
+    [{ ctPrimaryA: 0.01, lineVoltageV: 1 }, '0.1 kW (from CT primary and line voltage)'],
+  ])('the limit line says the value and where it comes from: %o', async (g, text) => {
+    get.mockResolvedValue(settings(g));
+    show();
+    await loaded();
+    expect(screen.getByText(/Max kW used by the bad-reading check/).textContent).toContain(text);
   });
 
   it('has no badge when Max kW is entered', async () => {
@@ -68,23 +94,73 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
   });
 
   it.each([
-    ['large', 800, (Math.sqrt(3) * 400 * 800) / 1000, '554.3'],
-    ['small', 5, (Math.sqrt(3) * 400 * 5) / 1000, '3.5'],
+    ['large', 800, 554.3, '554.3'],
+    ['small', 5, 3.5, '3.5'],
   ])(
-    'a %s meter (%i A at 400 V): saves the derived value unrounded, and only on a click',
-    async (_size, ctA, exact, shown) => {
+    'a %s meter (%i A at 400 V): saves the value rounded up, and only on a click',
+    async (_size, ctA, value, shown) => {
       get.mockResolvedValue(settings({ ctPrimaryA: ctA, lineVoltageV: 400 }));
+      put.mockImplementation(async (_id: string, body: Partial<Guard>) =>
+        settings({ ctPrimaryA: ctA, lineVoltageV: 400, ...body }),
+      );
       show();
       const use = await screen.findByRole('button', { name: `Use ${shown} kW as Max kW` });
       expect(screen.getByText('Max kW not set')).toBeTruthy();
       expect(maxKw().value).toBe('');
       save();
       expect(put).not.toHaveBeenCalled();
+      expect(value).toBeGreaterThanOrEqual((Math.sqrt(3) * 400 * ctA) / 1000);
       fireEvent.click(use);
-      await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: exact }));
+      await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: value }));
       expect(put).toHaveBeenCalledTimes(1);
+      // box, message, button and focus after the save
+      await screen.findByText('Max kW settings of Meter One saved.');
+      expect(maxKw().value).toBe(shown);
+      expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(maxKw()));
     },
   );
+
+  it('typing the suggested value removes the button after saving', async () => {
+    get.mockResolvedValue(settings({ ctPrimaryA: 800, lineVoltageV: 400 }));
+    put.mockResolvedValue(settings({ maxKw: 554.3, ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '554.3' } });
+    save();
+    await screen.findByText('Max kW settings of Meter One saved.');
+    expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
+  });
+
+  it('after a save the box shows the saved value, not what was typed', async () => {
+    show();
+    await loaded();
+    fireEvent.change(ct(), { target: { value: '0800.0' } });
+    save();
+    await screen.findByText('Max kW settings of Meter One saved.');
+    expect(ct().value).toBe('800');
+  });
+
+  it('an old typing error goes when "Use" saves a valid value', async () => {
+    get.mockResolvedValue(settings({ ctPrimaryA: 800, lineVoltageV: 400 }));
+    put.mockResolvedValue(settings({ maxKw: 554.3, ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: 'abc' } });
+    save();
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use 554.3 kW as Max kW' }));
+    await screen.findByText('Max kW settings of Meter One saved.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(maxKw().value).toBe('554.3');
+  });
+
+  it('no button for a value above the upper bound (3,000 A at 33 kV)', async () => {
+    get.mockResolvedValue(settings({ ctPrimaryA: 3000, lineVoltageV: 33000 }));
+    show();
+    await loaded();
+    expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
+  });
 
   it('saving CT and voltage does not save the suggestion with them', async () => {
     show();
@@ -120,6 +196,34 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
       expect(put).not.toHaveBeenCalled();
     },
   );
+
+  it('sends only the values that changed', async () => {
+    get.mockResolvedValue(settings({ maxKw: 90, ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    fireEvent.change(ct(), { target: { value: '1000' } });
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { ctPrimaryA: 1000 }));
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('accepts a value exactly on the upper bound', async () => {
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '100000' } });
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: 100000 }));
+  });
+
+  it('a read-only form sends nothing, even when it is submitted', async () => {
+    allowed = false;
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Max kW of Meter One' }));
+    expect(put).not.toHaveBeenCalled();
+  });
 
   it('a role without devices.settings.write sees the values but cannot edit or save', async () => {
     allowed = false;
