@@ -119,8 +119,9 @@ export function demandLevels(rule: DemandMdiRule, site: SiteLimits): EngineRule 
   };
   // no warning inside the alarm limit: the alarm level alone (`evaluateMdi` leaves `warn` out)
   if (!(warnPct < highPct)) {
-    const { warnPct: _none, ...alone } = two;
-    return { ...alone, highPct };
+    const alone: EngineRule = { ...two, highPct };
+    delete alone.warnPct;
+    return alone;
   }
   return { ...two, warnPct, highPct };
 }
