@@ -55,6 +55,7 @@ test.describe('fixture mode (mockup topology)', () => {
       iUnbalanceAlarmPct: null,
       pfAlarmMin: null,
       mdiAlarmPct: null,
+      energyGuardTolerance: null,
     });
   });
 
