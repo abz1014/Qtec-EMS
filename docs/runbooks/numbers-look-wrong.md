@@ -21,7 +21,7 @@ Work through these in order. Stop at the first one that explains it.
    ```
 
 7. Energy gaps: energy is computed from the meter's counter. After a communication gap, a meter reset or a counter roll-over the interval is marked as gap, reset or rollover (status 1, 2, 3 in `energy_1m`) instead of being guessed.
-8. A total that is too low: an energy counter jump above the meter's Max kW limit is held out of every total until someone reviews it. Look at the list (`SELECT * FROM energy_held_open;`). If the meter really runs that high, its Max kW is missing or too low; entering it does not release what is already held, which needs a review.
+8. A total that is too low: an energy counter jump above the meter's Max kW limit is held out of every total until someone reviews it. Look at the list (`SELECT * FROM energy_held_open;`). If the meter really runs that high, its Max kW is missing or too low; entering it does not release what is already held, which needs a review. The list can only be cleared on screen with the review API (MK-3) and the review screen (MK-5).
 9. Check the cost and emission factor settings (tariff, kgCO2e/kWh) in the settings pages.
 
 ## Fix

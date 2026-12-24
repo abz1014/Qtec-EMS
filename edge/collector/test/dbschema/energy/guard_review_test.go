@@ -234,8 +234,8 @@ func TestGuardAcceptOnlyTheSameValues(t *testing.T) {
 		change := []int64{900, 6000}[m]
 		e.exec(`UPDATE counter_reading SET value = $3 WHERE tag_id = $1 AND time = $2`, tag, guardDay.Add(time.Duration(m)*time.Minute), change)
 		e.compute(guardDay, guardDay.Add(time.Hour))
-		if e.held(tag) != 1 || e.total(tag) != 0 {
-			t.Errorf("value of reading %d changed: held %d total %d", m, e.held(tag), e.total(tag))
+		if e.held(tag) != 1 || e.total(tag) != 0 || e.open(tag) != 1 {
+			t.Errorf("value of reading %d changed: held %d open %d total %d", m, e.held(tag), e.open(tag), e.total(tag))
 		}
 	}
 }
@@ -368,6 +368,118 @@ func TestGuardDownRestoresAndUpSeedsMeters(t *testing.T) {
 	}
 }
 
+// A tolerance of 0 or below is saved without an error and counts as 1.5, in the guard and in the precheck.
+func TestGuardToleranceZeroOrBelow(t *testing.T) {
+	for _, v := range []string{`0`, `-2`, `"2"`} {
+		e := guardEnv(t, 0)
+		e.exec(`INSERT INTO app.device_setting(device_id,key,value) VALUES ('d1','max_kw','{"v": 554}')`)
+		e.exec(`INSERT INTO app.site_setting(site_id,key,value) VALUES ('s1','energy_guard_tolerance','{"v": 3}')`)
+		e.exec(`SET ROLE ems_app_rw`)
+		e.exec(`UPDATE app.site_setting SET value = jsonb_build_object('v', $1::text::jsonb)`, v)
+		e.exec(`RESET ROLE`)
+		// from here the guard started again, later than the readings below
+		e.exec(`UPDATE energy_guard_setting SET effective_from = 'infinity'`)
+		if got := e.limitNow(); got != "554.000 1.5 entered" {
+			t.Errorf("tolerance %s: limit %q", v, got)
+		}
+		tag := e.unitTag("wh", "Wh")
+		// 10 and 15 kWh in a minute: at 1.5 the minute allows 13.85 kWh, so only the second is listed
+		e.seq(tag, guardDay, []int{0, 1, 2}, []int64{100, 10100, 25100})
+		e.compute(guardDay, guardDay.Add(time.Hour)) // readings before the guard started: booked, so the precheck sees them
+		e.exec(e.precheck())
+		if n := e.count(`SELECT count(*)::int FROM ems_precheck_jumps`); n != 1 {
+			t.Errorf("tolerance %s: the precheck lists %d, want 1", v, n)
+		}
+	}
+}
+
+func TestGuardToleranceOfAnotherSiteNotUsed(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO site(id,name) VALUES ('s2','S2')`)
+	e.exec(`INSERT INTO app.site_setting(site_id,key,value) VALUES ('s2','energy_guard_tolerance','{"v": 100}')`)
+	e.exec(`INSERT INTO app.device_setting(device_id,key,value) VALUES ('d1','max_kw','{"v": 554}')`)
+	if got := e.limitNow(); got != "554.000 1.5 entered" {
+		t.Fatalf("limit %q", got)
+	}
+	tag := e.unitTag("kwh", "kWh")
+	e.seq(tag, guardDay, []int{0, 1}, []int64{100, 201})
+	e.compute(guardDay, guardDay.Add(time.Hour))
+	e.exec(e.precheck())
+	if n := e.count(`SELECT count(*)::int FROM ems_precheck_jumps`); n != 1 {
+		t.Fatalf("the precheck lists %d", n)
+	}
+}
+
+// The guard judges by the end reading: the first gap across the upgrade is judged, though it starts before it.
+func TestGuardFirstGapAcrossTheUpgradeIsJudged(t *testing.T) {
+	e := guardEnv(t, 554)
+	e.exec(`UPDATE energy_guard_setting SET effective_from = $1`, guardDay.Add(30*time.Minute))
+	tag := e.unitTag("kwh", "kWh")
+	e.seq(tag, guardDay, []int{0, 60}, []int64{1000, 3000})
+	e.compute(guardDay, guardDay.Add(2*time.Hour))
+	if e.held(tag) != 1 || e.total(tag) != 0 {
+		t.Fatalf("held %d total %d", e.held(tag), e.total(tag))
+	}
+}
+
+func TestGuardPrecheckDerivedLimitLongGapAndSummary(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	e.exec(`INSERT INTO app.device_setting(device_id,key,value) VALUES ('d1','ct_primary_a','{"v": 800}'), ('d1','line_voltage_v','{"v": 400}')`)
+	short, long := e.unitTag("short", "kWh"), e.unitTag("long", "kWh")
+	// 101 and 201 kWh in a minute: within 5000 kW, above the 554 kW of 800 A at 400 V
+	e.seq(short, guardDay, []int{0, 1, 2}, []int64{100, 201, 402})
+	e.seq(long, guardDay, []int{0, 8 * 1440}, []int64{1000, 2000000}) // a gap over 7 days: in energy_unallocated
+	e.compute(guardDay, guardDay.Add(9*24*time.Hour))
+	if rows, _, _ := e.unalloc(long); rows != 1 {
+		t.Fatalf("setup: unallocated %d", rows)
+	}
+	results, err := e.conn.PgConn().Exec(e.ctx, e.precheck()).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sets []string // the result sets with rows, in the order printed
+	for _, r := range results {
+		var lines []string
+		for _, row := range r.Rows {
+			var cells []string
+			for _, c := range row {
+				cells = append(cells, string(c))
+			}
+			lines = append(lines, strings.Join(cells, " "))
+		}
+		if len(lines) > 0 {
+			sets = append(sets, strings.Join(lines, "\n"))
+		}
+	}
+	if len(sets) != 2 {
+		t.Fatalf("result sets: %q", sets)
+	}
+	var want string
+	e.one(&want, `SELECT concat_ws(' ', 'd1', 'D1', 'long', 'kWh', 1, '1999000.0', $1::timestamptz, $2::timestamptz) || E'\n'
+	  || concat_ws(' ', 'd1', 'D1', 'short', 'kWh', 2, '201.0', $1::timestamptz, $3::timestamptz)`,
+		guardDay, guardDay.Add(8*24*time.Hour), guardDay.Add(2*time.Minute))
+	if sets[0] != want {
+		t.Errorf("summary %q, want %q", sets[0], want)
+	}
+	if n := strings.Count(sets[1], "\n") + 1; n != 3 {
+		t.Errorf("full list: %d lines %q", n, sets[1])
+	}
+}
+
+// An earlier build of 0029 had no unit and limit_source: up adds them to the kept table.
+func TestGuardUpAddsColumnsToAKeptReviewTable(t *testing.T) {
+	e := guardEnv(t, 554)
+	e.exec(e.migrationSQL("0029_energy_guard.down.sql"))
+	e.exec(`ALTER TABLE energy_guard_review DROP COLUMN unit, DROP COLUMN limit_source`)
+	e.exec(e.migrationSQL("0029_energy_guard.up.sql"))
+	n := e.count(`SELECT count(*)::int FROM information_schema.columns
+	 WHERE table_name = 'energy_guard_review' AND column_name IN ('unit', 'limit_source') AND is_nullable = 'YES'`)
+	if n != 2 {
+		t.Fatalf("columns: %d", n)
+	}
+}
+
 // precheck returns the script without the psql commands.
 func (e *env) precheck() string {
 	e.t.Helper()
@@ -385,11 +497,10 @@ func TestGuardPrecheckUsesEnteredLimitAndTolerance(t *testing.T) {
 	tag := e.unitTag("kwh", "kWh")
 	e.seq(tag, guardDay, []int{0, 1}, []int64{100, 201}) // 101 kWh in one minute
 	e.compute(guardDay, guardDay.Add(time.Hour))
-	q := strings.TrimSuffix(strings.TrimSpace(e.precheck()), ";")
-	q = q[strings.Index(q, "WITH meter"):]
 	listed := func(want int, what string) {
 		t.Helper()
-		if n := e.count(`SELECT count(*)::int FROM (` + q + `) x`); n != want {
+		e.exec(e.precheck())
+		if n := e.count(`SELECT count(*)::int FROM ems_precheck_jumps`); n != want {
 			t.Errorf("%s: %d listed, want %d", what, n, want)
 		}
 	}

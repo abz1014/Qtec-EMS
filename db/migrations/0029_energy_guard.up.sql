@@ -211,6 +211,8 @@ CREATE TABLE IF NOT EXISTS energy_guard_review (
   CHECK ((rejected_time IS NULL) = (rejected_value IS NULL)),
   UNIQUE (tag_id, prev_time, prev_value, cur_time, cur_value)
 );
+-- a test or demo database that had an earlier build of 0029 keeps the table through "down"
+ALTER TABLE energy_guard_review ADD COLUMN IF NOT EXISTS unit text, ADD COLUMN IF NOT EXISTS limit_source text;
 CREATE INDEX IF NOT EXISTS energy_guard_review_rejected_idx ON energy_guard_review (tag_id, rejected_time)
   WHERE decision = 'reject';
 COMMENT ON TABLE energy_guard_review IS

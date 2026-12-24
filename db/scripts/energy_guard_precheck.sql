@@ -1,6 +1,8 @@
 -- Run BEFORE upgrading to migration 0029 (it also works afterwards). Needs database version 0021 or later.
--- Reads only, changes nothing.
---   psql -d <database> -f db/scripts/energy_guard_precheck.sql
+-- Reads only, changes nothing (it makes one temporary view, gone when psql ends). It can print many thousand lines, so
+-- send it to a file:
+--   psql -d <database> -f db/scripts/energy_guard_precheck.sql -o precheck.txt
+-- First comes a summary, one line for each counter; after it the full list, one line for each jump.
 -- Max kW can only be entered AFTER the upgrade (0029 adds the setting). So: run this, note the meters that really run
 -- high, upgrade, enter their Max kW straight away, then look at the view energy_held_open. A Max kW entered later does
 -- not release readings held before it.
@@ -17,6 +19,7 @@ BEGIN
     RAISE EXCEPTION 'This check needs database version 0021 or later. This database is older: the check cannot run on it.';
   END IF;
 END $$;
+CREATE OR REPLACE TEMP VIEW ems_precheck_jumps AS
 WITH meter AS (
   SELECT d.id AS device_id, d.name,
          coalesce(
@@ -25,7 +28,10 @@ WITH meter AS (
               FROM app.device_setting v JOIN app.device_setting c ON c.device_id = v.device_id AND c.key = 'ct_primary_a'
              WHERE v.device_id = d.id AND v.key = 'line_voltage_v'),
            5000) AS limit_kw,
-         coalesce((SELECT (s.value ->> 'v')::numeric FROM app.site_setting s
+         -- as in 0029: a tolerance that is not a number above 0 counts as 1.5
+         coalesce((SELECT CASE WHEN jsonb_typeof(s.value -> 'v') = 'number' AND (s.value ->> 'v')::numeric > 0
+                               THEN (s.value ->> 'v')::numeric END
+                     FROM app.site_setting s
                     WHERE s.site_id = d.site_id AND s.key = 'energy_guard_tolerance'), 1.5) AS tolerance
     FROM device d
 ), counter AS (
@@ -49,4 +55,14 @@ SELECT m.device_id, m.name, c.tag_key, j.prev_time, j.cur_time, j.prev_value, j.
   JOIN counter c ON c.tag_id = j.tag_id
   JOIN meter m ON m.device_id = c.device_id
  WHERE j.delta * c.factor * 3600 > m.limit_kw * m.tolerance * greatest(extract(epoch FROM (j.cur_time - j.prev_time)), 60)
- ORDER BY m.name, c.tag_key, j.prev_time;
+;
+
+\qecho 'Summary: one line for each counter with jumps above the limit'
+SELECT device_id, name, tag_key, unit, count(*) AS jumps, max(jump) AS largest_jump, min(prev_time) AS first_time,
+       max(cur_time) AS last_time
+  FROM ems_precheck_jumps
+ GROUP BY device_id, name, tag_key, unit
+ ORDER BY name, device_id, tag_key;
+
+\qecho 'Full list: one line for each jump'
+SELECT * FROM ems_precheck_jumps ORDER BY name, device_id, tag_key, prev_time;
