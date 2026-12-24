@@ -167,6 +167,8 @@ describe('energy balance e2e', () => {
         residualPct: 40,
         byChild: [8.64, null],
         quality: 'partial', // 'lonely' is metered but has no data
+        incomerEstimatedKwh: 0, // no gap in the seeded readings
+        childrenEstimatedKwh: 0,
       },
     ]);
     // period level (OD-11): 'lonely' has no data, so the summary remainder is a dash; the sums are kept
@@ -177,6 +179,9 @@ describe('energy balance e2e', () => {
       residualPct: null,
       coveredBuckets: 1,
       totalBuckets: 1,
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
     });
   });
 
