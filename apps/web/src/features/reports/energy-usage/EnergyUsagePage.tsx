@@ -219,6 +219,7 @@ export function EnergyUsagePage() {
           </Link>
         </p>
         <h1 className="text-2xl font-semibold tracking-tight">Energy usage</h1>
+        <p className="text-sm text-muted">Classic (midnight days)</p>
       </div>
 
       <Panel title="Parameters" className="q-noprint">
