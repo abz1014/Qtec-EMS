@@ -79,3 +79,61 @@ func TestStartAndStopErrors(t *testing.T) {
 	assert.EqualValues(t, 2, code)
 	assert.ErrorIs(t, h.err(), boom)
 }
+
+type fakeService struct {
+	service.Service
+	runs   int
+	runErr error
+}
+
+func (f *fakeService) Run() error { f.runs++; return f.runErr }
+
+// stubRun replaces the interactive check and the service manager for one test.
+func stubRun(t *testing.T, isInteractive bool, run func(string, svc.Handler) error) {
+	t.Helper()
+	realInteractive, realRun := interactive, runService
+	t.Cleanup(func() { interactive, runService = realInteractive, realRun })
+	interactive = func() bool { return isInteractive }
+	runService = run
+}
+
+func TestRunInteractiveUsesTheLibrary(t *testing.T) {
+	stubRun(t, true, func(string, svc.Handler) error {
+		t.Error("the service manager must not be used in a console")
+		return nil
+	})
+	boom := errors.New("boom")
+	s := &fakeService{runErr: boom}
+	assert.ErrorIs(t, Run(s, "Some", &fakeProgram{}, time.Second), boom)
+	assert.Equal(t, 1, s.runs)
+}
+
+func TestRunAsServiceConnectsToTheServiceManager(t *testing.T) {
+	managerErr, startErr := errors.New("manager"), errors.New("start")
+	for name, c := range map[string]struct {
+		prg        *fakeProgram
+		runErr     error
+		want       error
+		wantStarts int
+	}{
+		"clean":                         {prg: &fakeProgram{}, wantStarts: 1},
+		"manager error":                 {prg: &fakeProgram{}, runErr: managerErr, want: managerErr, wantStarts: 1},
+		"start error wins over manager": {prg: &fakeProgram{startErr: startErr}, runErr: managerErr, want: startErr, wantStarts: 1},
+		"stop error":                    {prg: &fakeProgram{stopErr: startErr}, want: startErr, wantStarts: 1},
+	} {
+		var connected string
+		stubRun(t, false, func(service string, h svc.Handler) error {
+			connected = service
+			r := make(chan svc.ChangeRequest, 1)
+			r <- svc.ChangeRequest{Cmd: svc.PreShutdown}
+			h.Execute(nil, r, make(chan svc.Status, 16))
+			return c.runErr
+		})
+		s := &fakeService{}
+		err := Run(s, "Some", c.prg, time.Second)
+		assert.ErrorIs(t, err, c.want, name)
+		assert.Equal(t, "Some", connected, name)
+		assert.Zero(t, s.runs, name)
+		assert.Equal(t, c.wantStarts, c.prg.starts, name)
+	}
+}

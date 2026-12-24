@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -10,6 +11,15 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/winsvc"
 )
+
+// stuckRunner does not return from Run until the test releases it.
+type stuckRunner struct{ release, returned chan struct{} }
+
+func (s *stuckRunner) Run(context.Context) error {
+	defer close(s.returned)
+	<-s.release
+	return nil
+}
 
 // preShutdown runs the real program under the service handler and sends it the
 // pre-shutdown notice. No service is installed or touched.
@@ -32,12 +42,22 @@ func TestPreShutdownStopsTheCollectorCleanly(t *testing.T) {
 }
 
 func TestPreShutdownGivesUpAfterTheStopWait(t *testing.T) {
-	r := &fakeRunner{started: make(chan struct{}), delay: stopWait + 500*time.Millisecond}
-	p, buf := testProgram(r)
+	r := &stuckRunner{release: make(chan struct{}), returned: make(chan struct{})}
+	p, buf := testProgram(&fakeRunner{})
+	p.newApp = func() (runner, error) { return r, nil }
 	start := time.Now()
 	preShutdown(t, p)
 	assert.GreaterOrEqual(t, time.Since(start), stopWait)
-	assert.False(t, r.stopped.Load())
+	select {
+	case <-r.returned:
+		t.Error("Run had returned: the handler did not give up on it")
+	default:
+	}
 	assert.Contains(t, buf.String(), "did not stop within the grace period")
-	require.Eventually(t, r.stopped.Load, 5*time.Second, 50*time.Millisecond)
+	close(r.release)
+	select {
+	case <-r.returned:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not return after the release")
+	}
 }

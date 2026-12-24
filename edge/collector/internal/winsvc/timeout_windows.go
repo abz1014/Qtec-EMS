@@ -21,8 +21,8 @@ var (
 )
 
 // SetPreshutdownTimeout sets how long Windows waits for the installed service
-// name after the pre-shutdown notice. It needs administrator rights. Windows
-// keeps the value with the service; it applies from the next service start.
+// name after the pre-shutdown notice. It needs administrator rights. When the
+// new value takes effect is still to be checked on the test PC.
 func SetPreshutdownTimeout(name string, d time.Duration) error {
 	ms, err := preshutdownMillis(d)
 	if err != nil {

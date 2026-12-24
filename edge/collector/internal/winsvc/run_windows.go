@@ -10,16 +10,23 @@ import (
 
 const accepted = svc.AcceptStop | svc.AcceptShutdown | svc.AcceptPreShutdown
 
+// interactive and runService are variables so that tests can take both
+// branches of Run without a service.
+var (
+	interactive = service.Interactive
+	runService  = svc.Run
+)
+
 // Run runs prg as the service name until it is told to stop. In an interactive
 // session (Ctrl+C) it is s.Run(); under the Windows service manager it also
 // accepts the pre-shutdown notice. stopWait is how long prg.Stop may take and
 // is only reported to Windows as the wait hint.
 func Run(s service.Service, name string, prg service.Interface, stopWait time.Duration) error {
-	if service.Interactive() {
+	if interactive() {
 		return s.Run()
 	}
 	h := &handler{svc: s, prg: prg, stopWait: stopWait}
-	runErr := svc.Run(name, h)
+	runErr := runService(name, h)
 	if err := h.err(); err != nil {
 		return err
 	}
