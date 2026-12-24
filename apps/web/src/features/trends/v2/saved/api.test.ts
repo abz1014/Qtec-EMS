@@ -1,12 +1,108 @@
 import { describe, expect, it } from 'vitest';
 import { TrendDocSchema, type TrendDoc } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
-import { trendRange } from '../model';
-import { batchNotes, mixesKwh, planBatch, resolveDoc, savedRange, siteIso } from './api';
+import { qtyOfTag, trendRange } from '../model';
+import {
+  batchNotes,
+  builderToDoc,
+  docToBuilder,
+  mixesKwh,
+  planBatch,
+  resolveDoc,
+  savedRange,
+  siteIso,
+} from './api';
 
 const NOW = Date.parse('2026-12-03T21:16:29+05:00');
 const doc = (over: Record<string, unknown>): TrendDoc =>
   TrendDocSchema.parse({ schemaVersion: 1, ...over });
+
+describe('builderToDoc / docToBuilder', () => {
+  it('stores a legacy epoch-ms window as ISO datetimes with the site offset and reads it back exactly', () => {
+    const win = { from: Date.parse('2026-12-01T10:30:15.250+05:00'), to: NOW };
+    const d = builderToDoc({ sel: ['d1', 'd2'], qty: 'kw', period: 'window', win });
+    expect(d).not.toBeNull();
+    expect(d!.period).toBe('window');
+    expect(d!.window).toEqual({
+      from: '2026-12-01T10:30:15.250+05:00',
+      to: '2026-12-03T21:16:29.000+05:00',
+    });
+    // Passes the stored-document validator and survives a JSON round trip.
+    const back = docToBuilder(TrendDocSchema.parse(JSON.parse(JSON.stringify(d))));
+    expect(back).toEqual({ sel: ['d1', 'd2'], qty: 'kw', period: 'window', win });
+  });
+
+  it('a window of the v1 power link (epoch ms from "at") round-trips', () => {
+    const at = Date.UTC(2026, 11, 3, 7, 36);
+    const win = { from: at - 3_600_000, to: at + 3_600_000 };
+    const d = builderToDoc({ sel: ['d1'], qty: 'vln', period: 'window', win })!;
+    expect(docToBuilder(d)!.win).toEqual(win);
+    expect(trendRange('window', NOW, docToBuilder(d)!.win)).toMatchObject(win);
+  });
+
+  it('a live month stays this_month (no frozen window)', () => {
+    const d = builderToDoc({ sel: ['d1'], qty: 'kw', period: 'this_month', win: null })!;
+    expect(d.period).toBe('this_month');
+    expect(d.window).toBeUndefined();
+    expect(d.live).toBe(true);
+    expect(docToBuilder(d)).toMatchObject({ period: 'this_month', win: null });
+  });
+
+  it.each(['last_24h', 'last_7d', 'last_30d', 'today', 'yesterday'] as const)(
+    'period %s keeps meters, quantity and period',
+    (period) => {
+      const d = builderToDoc({ sel: ['d2', 'd1', 'd2'], qty: 'pf', period, win: null })!;
+      expect(d.series.map((s) => [s.source, s.tagKey, s.axis])).toEqual([
+        [{ kind: 'device', id: 'd2' }, 'pf_total', 'left'],
+        [{ kind: 'device', id: 'd1' }, 'pf_total', 'left'],
+      ]);
+      expect(d.live).toBe(period === 'last_24h' || period === 'today');
+      expect(docToBuilder(d)).toEqual({ sel: ['d2', 'd1'], qty: 'pf', period, win: null });
+    },
+  );
+
+  it('kWh is never live', () => {
+    expect(builderToDoc({ sel: ['d1'], qty: 'kwh', period: 'today', win: null })!.live).toBe(false);
+  });
+
+  it('nothing to save: no meter, or a window period without a window', () => {
+    expect(builderToDoc({ sel: [], qty: 'kw', period: 'today', win: null })).toBeNull();
+    expect(builderToDoc({ sel: ['d1'], qty: 'kw', period: 'window', win: null })).toBeNull();
+    expect(builderToDoc({ sel: ['d1'], qty: 'nope', period: 'today', win: null })).toBeNull();
+  });
+
+  it('at most six meters are saved (the builder plots six)', () => {
+    const sel = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    expect(builderToDoc({ sel, qty: 'kw', period: 'today', win: null })!.series).toHaveLength(6);
+  });
+
+  it('every builder quantity maps back from its tag', () => {
+    for (const k of ['kw', 'vln', 'i', 'pf', 'hz', 'kwh'])
+      expect(
+        docToBuilder(builderToDoc({ sel: ['d1'], qty: k, period: 'today', win: null })!)?.qty,
+      ).toBe(k);
+    expect(qtyOfTag('~v_unbalance')).toBeNull();
+  });
+
+  it('a doc the builder cannot show without losing something is not editable there', () => {
+    const base = { series: [{ source: { kind: 'device' as const, id: 'd1' }, tagKey: 'p_total' }] };
+    expect(docToBuilder(doc(base))).not.toBeNull();
+    expect(
+      docToBuilder(doc({ series: [{ ...base.series[0]!, source: { kind: 'node', id: 'a' } }] })),
+    ).toBeNull();
+    expect(docToBuilder(doc({ series: [{ ...base.series[0]!, axis: 'right' }] }))).toBeNull();
+    expect(docToBuilder(doc({ series: [{ ...base.series[0]!, label: 'x' }] }))).toBeNull();
+    expect(
+      docToBuilder(doc({ series: [{ ...base.series[0]!, tagKey: '~v_unbalance' }] })),
+    ).toBeNull();
+    expect(docToBuilder(doc({ ...base, period: 'this_week' }))).toBeNull();
+    expect(docToBuilder(doc({ ...base, compare: 'previous' }))).toBeNull();
+    expect(docToBuilder(doc({ ...base, yAxes: { left: 'kW' } }))).toBeNull();
+    expect(
+      docToBuilder(doc({ series: [base.series[0]!, { ...base.series[0]!, tagKey: 'i_avg' }] })),
+    ).toBeNull();
+  });
+});
 
 describe('siteIso', () => {
   it('writes the +05:00 site offset and keeps milliseconds', () => {

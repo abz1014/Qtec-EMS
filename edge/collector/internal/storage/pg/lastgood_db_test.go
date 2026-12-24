@@ -57,7 +57,7 @@ func TestWriteKeepsLastGoodReading(t *testing.T) {
 	want("mtr-10", base.Add(10*time.Minute))
 	want("mtr-11", base.Add(2*time.Minute))
 	// a bucket ahead of the database clock is not taken
-	write(storage.PathLive, row("mtr-10", time.Now().Add(24*time.Hour).Truncate(time.Minute), 10))
+	write(storage.PathLive, row("mtr-10", time.Now().UTC().Add(24*time.Hour).Truncate(time.Minute), 10))
 	want("mtr-10", base.Add(10*time.Minute))
 }
 
