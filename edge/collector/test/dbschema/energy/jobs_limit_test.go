@@ -47,10 +47,11 @@ func (e *env) limitUnchanged() {
 	}
 }
 
-// The 8-day job deletes and rewrites its rows; on compressed days that is more than 100000 rows from about 70 meters.
+// The 8-day job deletes and rewrites its rows. Its window starts inside compressed history: here inside the newest
+// 1000-row batch of every meter, so those batches are decompressed (more than 100000 rows from about 100 meters).
 func TestBackfillJobManyMetersCompressed(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
-	e := manyOld(t, now.Add(-6*24*time.Hour))
+	e := manyOld(t, now.Add(-8*24*time.Hour+500*time.Minute))
 	var want, got string
 	e.one(&want, md5Energy1m)
 	e.compressAll()
