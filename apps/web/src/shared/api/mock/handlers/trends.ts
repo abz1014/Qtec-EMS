@@ -1,10 +1,12 @@
 import {
   VIRTUAL_TAG_KEYS,
+  incomerDeviceIds,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   type TrendBatchResponse,
   type TrendSeriesResult,
 } from '@qtech-ems/contracts';
+import { sumPoints } from '@/features/dashboards/gadgets/model';
 import * as engine from '../engine';
 import type { Trend, TrendPoint } from '../../types';
 import { mockHierarchy } from './hierarchy';
@@ -13,7 +15,8 @@ import { json, notFound, type MockHandler } from './types';
 /**
  * GET /trends (batch) and GET /devices/:id/stats on the simulated meters. Deterministic: both are built on
  * `engine.trend`, which derives every bucket from the same series as the live readings. Mirrors the API's
- * rules: a node reads its Total meter, a retired meter is never a node source, an unknown pair gives a
+ * rules: a node reads its Total meter, or for the additive tags the sum of the incomers below it, a retired
+ * meter is never a node source, an unknown pair gives a
  * per-series error, all series share one resolution.
  */
 
@@ -34,7 +37,14 @@ function resolveNode(id: string): Resolved {
   const meter =
     node.kind === 'meter' && node.deviceId
       ? node
-      : nodes.find((c) => c.parentId === id && c.kind === 'meter' && c.isTotal && c.deviceId);
+      : nodes.find(
+          (c) =>
+            c.parentId === id &&
+            c.kind === 'meter' &&
+            c.isTotal &&
+            c.deviceId &&
+            engine.getDevice(c.deviceId)?.enabled,
+        );
   if (!meter?.deviceId) return { error: 'no_total_meter' };
   const dev = engine.getDevice(meter.deviceId);
   if (!dev) return { error: 'not_found' };
@@ -56,6 +66,45 @@ function unbalance(parts: Trend[]): TrendPoint[] {
   });
 }
 
+/** The additive units of the API (`trends-batch.service.ts`) that the mock meters report, lower case; V, PF and Hz are not. */
+const ADDITIVE_UNITS: ReadonlySet<string> = new Set(['kw', 'kvar', 'kva', 'a']);
+
+/**
+ * The API's `sumIncomers`: a node with no single direct Total reads the incomers below it (contracts
+ * `incomerDeviceIds`), summed when there are several. null = read the node with `resolveNode` instead.
+ */
+function sumIncomers(
+  id: string,
+  tagKey: string,
+  trendOf: (dev: string, key: string) => Trend | null,
+) {
+  const h = mockHierarchy();
+  const node = h.nodes.find((n) => n.id === id);
+  if (!node || node.kind === 'meter' || isVirtual(tagKey)) return null;
+  const retired = new Set(h.retired.map((d) => d.id));
+  const ids = incomerDeviceIds(h.nodes, id, retired).filter((d) => engine.getDevice(d)?.enabled);
+  if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id)))) return null;
+  const parts = ids.map((d) => trendOf(d, tagKey));
+  if (!parts.every((t): t is Trend => t !== null)) return null;
+  const { unit, resolution } = parts[0]!;
+  // compared without case, like the API's isAdditiveUnit: the mock meters report 'kVAR'
+  const lower = unit?.toLowerCase();
+  if (!lower || !ADDITIVE_UNITS.has(lower) || parts.some((t) => t.unit?.toLowerCase() !== lower))
+    return null;
+  if (ids.length === 1) return { deviceId: ids[0]!, unit, resolution, points: parts[0]!.points };
+  const byTs = parts.map((t) => new Map(t.points.map((p) => [Date.parse(p.ts), p])));
+  const points: TrendPoint[] = sumPoints(
+    parts.map((t) => t.points.map((p): [number, number | null] => [Date.parse(p.ts), p.avg])),
+  ).map(([ms, avg]) => ({
+    ts: new Date(ms).toISOString(),
+    avg,
+    min: null,
+    max: null,
+    nGood: avg === null ? 0 : Math.min(...byTs.map((m) => m.get(ms)!.nGood)),
+  }));
+  return { deviceId: null, unit, resolution, points, note: `sum of ${ids.length} meters` };
+}
+
 function batch(q: URLSearchParams): Response {
   const raw = q.get('series');
   const list = raw ? parseTrendSeriesParam(raw) : null;
@@ -69,6 +118,12 @@ function batch(q: URLSearchParams): Response {
 
   let resolution: TrendBatchResponse['resolution'] = '1m';
   const series: TrendSeriesResult[] = list.map((s) => {
+    const summed = s.source.kind === 'node' ? sumIncomers(s.source.id, s.tagKey, trendOf) : null;
+    if (summed) {
+      const { resolution: res, ...sum } = summed;
+      resolution = res as TrendBatchResponse['resolution'];
+      return { source: s.source, tagKey: s.tagKey, axis: s.axis, ...sum } as TrendSeriesResult;
+    }
     const r: Resolved =
       s.source.kind === 'node'
         ? resolveNode(s.source.id)
