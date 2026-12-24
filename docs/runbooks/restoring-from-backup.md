@@ -35,7 +35,7 @@ The restore always goes into a NEW database name. Provide the password with `-Pa
     -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target <database>_restored -PasswordFile <password-file>
 ```
 
-**Warning: a restored database belongs to the administrator, not to `ems` (`--no-owner`). Do not start the services on it until that is fixed**: by reading the scripts (not yet tried), it refuses every new reading. The check query, which must return no rows, is in [../backup-restore.md](../backup-restore.md) ("Restoring after a failed install"); ask the developer to reassign the tables.
+**Warning: do not start the services on a restored database until `check-ownership.sql` prints `OK: everything belongs to ems`.** A restored database belongs to the administrator (`--no-owner`): the collector's readings are then refused and jobs fail while the screens look fine, and `ALTER DATABASE ... OWNER TO ems` alone is not enough. Run `repair-ownership.sql`, then `check-ownership.sql` (both in `db\scripts`; they come with a separate change). Commands: [../backup-restore.md](../backup-restore.md) ("Restoring after a failed install").
 
 It must print `checksum ok`, `schema_migrations version N ok` and `done in N s`. The version check compares the dump with the highest file in the `db/migrations` folder of the repo copy you run it from. If the dump was taken before a migration, run it from the old release's copy of the repo, or add `-SkipVersionCheck`, only with the developer's agreement.
 

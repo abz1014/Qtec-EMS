@@ -133,20 +133,19 @@ Use this when the installer says the services are left stopped and you want to g
        -Target <database>_restored -PasswordFile <file with the administrator password>
    ```
    After a failed `install.ps1` there is no `previous` folder: use `db\scripts` of the release that matches the database in the backup (the one that was installed when it was taken).
-4. Give the restored database to the application login and swap the names, in `psql` as the administrator:
+4. Give the restored database to the application login and swap the names.
+
+   **Warning: do not start the services on a restored database until `check-ownership.sql` prints `OK: everything belongs to ems`.** `restore.ps1` uses `--no-owner`, so the restored tables belong to the administrator. Tried on a test server: the collector's readings are then refused (`permission denied for table counter_reading`), the next upgrade's migration fails and database jobs fail, while health, sign-in and screens still look fine. `ALTER DATABASE ... OWNER TO ems` alone is **not** enough.
+
+   In `psql` as the administrator, swap the names:
    ```sql
    ALTER DATABASE <database> RENAME TO <database>_failed;
    ALTER DATABASE <database>_restored RENAME TO <database>;
-   ALTER DATABASE <database> OWNER TO ems;
    ```
-   **Warning: do not start the services yet.** `restore.ps1` uses `--no-owner`, so every table now belongs to the administrator, not to `ems`. By reading the scripts (not yet tried), the restored database then refuses every new reading until the tables belong to `ems` again, and the next upgrade fails. Ask the developer to reassign them. Check in the restored database; this must return **no rows**:
-
-   ```sql
-   SELECT n.nspname, c.relname, pg_get_userbyid(c.relowner) AS owner
-   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-   WHERE n.nspname IN ('public', 'app') AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-     AND pg_get_userbyid(c.relowner) <> 'ems'
-     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype = 'e');
+   Then give everything back to `ems` and check, with the two files in `db\scripts` (they come with a separate change, the one that fixes the restore scripts; a release without them must not be started on a restored database, ask the developer):
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -v ON_ERROR_STOP=1 -f repair-ownership.sql
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -f check-ownership.sql
    ```
 5. Put the old program files back: delete `bin`, `api`, `web`, `db` (and `node` if `previous` has one) in the install folder, move the folders from `previous\<time>` there, and copy `previous\<time>\VERSION.json` over `VERSION.json`.
 6. `Start-Service QtechEmsApi, QtechEmsCollector` and check both health addresses.
@@ -166,7 +165,7 @@ Steps: verify the `.sha256` (skip: `-SkipChecksum` / `-C`) -> create `<Target>` 
 -> `CREATE EXTENSION timescaledb` -> `timescaledb_pre_restore()` -> `pg_restore -Fc --no-owner` (no `-j`; parallel restore is not supported for TimescaleDB)
 -> `timescaledb_post_restore()` -> check `schema_migrations` is clean and equals the highest `db/migrations` file (skip: `-SkipVersionCheck` / `-S`, only when restoring an older backup on purpose).
 `pg_restore` errors are filtered: only `extension "timescaledb" already exists` (and its comment) is tolerated; anything else fails.
-`--no-owner` means all objects belong to the restoring role; grant to `ems` afterwards if you restore under another role.
+`--no-owner` means all objects belong to the restoring role. **Do not start the services on a restored database until `check-ownership.sql` (in `db\scripts`, with `repair-ownership.sql`; both come with a separate change) prints `OK: everything belongs to ems`**; `ALTER DATABASE ... OWNER TO ems` alone is not enough.
 The restore is always into a new database name; to replace production, stop the collector, restore under a new name, verify, then rename databases (`ALTER DATABASE ... RENAME`) or point the DSN at it.
 
 ### If a restore fails

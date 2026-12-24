@@ -1864,6 +1864,9 @@ Describe 'review B2: the release carries the documents it points to' {
         Remove-Item -LiteralPath (Join-Path $out 'docs\backup-restore.md')
         (@(Get-BrokenDocLinks $out) -join '; ') | Should Match 'backup-restore\.md'
     }
+    It 'build-release.ps1 ships the whole db\scripts folder' {
+        (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw) | Should Match "Copy-Item -LiteralPath \(Join-Path \`$repo 'db\\scripts'\) -Destination \(Join-Path \`$out 'db\\scripts'\) -Recurse"
+    }
     It 'build-release.ps1 runs both' {
         $t = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'build-release.ps1') -Raw
         $t | Should Match 'Copy-ReleaseDocs \$repo \$out'
