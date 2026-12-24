@@ -161,6 +161,8 @@ describe('F-12b: the start and end of a meter in the record', () => {
     e.deviceStatus('m1', true, B + 12 * MIN);
     e.deviceStatus('m1', false, B + 72 * MIN - S);
     e.dataHealth(health(['m1'], 95), B + 72 * MIN);
+    // (lost for too short a time to leave on that account)
+    e.dataHealth(health(['m1'], 40), B + 72 * MIN + 30 * S);
     expect(visibleHealth(e)).toEqual([]);
   });
 });
