@@ -178,10 +178,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       const r = await rows(`SELECT sum(${col})::text AS s FROM ${t} WHERE tag_id = $1`, [tag]);
       expect([t, Number(r[0].s)]).toEqual([t, 200_000]);
     }
-    expect(await tagRow(tag)).toEqual({
-      unit: 'Wh',
-      meta: { counter_factor: '1000', rollover_modulus: '4294967296000' },
-    });
+    expect(await tagRow(tag)).toEqual({ unit: 'Wh', meta: { counter_factor: '1000' } });
   };
 
   it('dry run shows the plan and changes nothing', async () => {
@@ -320,11 +317,52 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       );
     expect(await d()).toEqual(['10', '33', '33', '34']);
     expect((await tagRow(id)).meta).toEqual({ counter_factor: '0.1' });
+    expect((await tagRow(id)).unit).toBe('Wh');
     await c.query(`SELECT ems_finish_unit_correction(id) FROM ems_unit_correction`);
     await hold(id, 'Wh', '1');
     await correct(id, 10);
     expect(await readings(id)).toEqual([50000, 50100, 51100]);
     expect(await d()).toEqual(['100', '333', '333', '334']);
+  });
+
+  it('takes the pending rollover size in the same step', async () => {
+    await c.query(
+      `UPDATE tag SET meta = meta || '{"pending_rollover_modulus": "65536000"}' WHERE id = $1`,
+      [tag],
+    );
+    await correct(tag, 1000);
+    expect((await tagRow(tag)).meta).toEqual({
+      counter_factor: '1000',
+      rollover_modulus: '65536000',
+    });
+  });
+
+  it('corrects with a factor of 1: a counter that had no unit is set to Wh', async () => {
+    const id = (
+      await rows(
+        `INSERT INTO tag (device_id, key, is_counter) VALUES ('mtr-10', 'e_nounit', true) RETURNING id`,
+      )
+    )[0].id as number;
+    await insert(id, [
+      [0, 1000],
+      [M(1), 201_000],
+    ]);
+    // 200 kWh in one minute, stored before the guard could judge it: without a unit nothing is judged
+    await c.query(`UPDATE energy_guard_setting SET effective_from = '2020-01-01Z'`);
+    await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+    expect(await rows('SELECT 1 FROM energy_held WHERE tag_id = $1', [id])).toEqual([]);
+    await hold(id, 'Wh', '1');
+    await correct(id, 1);
+    expect(await readings(id)).toEqual([1000, 201_000]);
+    expect(await tagRow(id)).toEqual({ unit: 'Wh', meta: {} });
+    expect(
+      (await rows('SELECT delta::text FROM energy_held WHERE tag_id = $1', [id])).map(
+        (r) => r.delta,
+      ),
+    ).toEqual(['200000']);
+    expect(
+      await rows('SELECT old_unit, new_unit, factor::float8 AS f FROM ems_unit_correction'),
+    ).toEqual([{ old_unit: null, new_unit: 'Wh', f: 1 }]);
   });
 
   describe('with the Max kW guard (0029)', () => {

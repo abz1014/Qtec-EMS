@@ -9,7 +9,9 @@
 -- collector keeps tag.unit and tag.meta.counter_factor (absent = 1), adds meta.pending_unit and meta.pending_factor
 -- and stores nothing for that counter. In ONE transaction this function multiplies the whole history by
 -- pending_factor / counter_factor (rounded to whole units, halves away from zero, as the collector does), sets the
--- new unit and factor and removes the pending keys, so the collector starts saving again. No reading in another unit
+-- new unit, factor (meta.counter_factor, absent when it is 1) and rollover size (meta.pending_rollover_modulus, or
+-- none) and removes the pending keys, so the collector starts saving again. A factor of 1 (a counter that had no unit)
+-- is handled the same way. No reading in another unit
 -- can arrive in between, and without the pending keys a second run has nothing to do.
 -- Changed: counter_reading.value, energy_1m (prev_value, cur_value, delta; a spread gap is spread again from the
 -- corrected total), energy_unallocated, tag.meta.rollover_modulus. energy_zero_stretch and ems_late_range hold no
@@ -140,15 +142,14 @@ BEGIN
                               AND v.prev_value = h.prev_value AND v.cur_value = h.cur_value
    WHERE h.tag_id = p_tag AND v.decision = 'meter_replaced';
 
-  -- the new unit first: everything below that judges a jump reads it. The rollover size is in the stored unit too.
+  -- the new unit and rollover size first: everything below that judges a jump reads them
   UPDATE tag t
      SET unit = t.meta ->> 'pending_unit',
-         meta = (t.meta - 'pending_unit' - 'pending_factor')
-                || jsonb_build_object('counter_factor', t.meta ->> 'pending_factor')
-                || CASE WHEN t.meta ->> 'rollover_modulus' ~ '^[0-9]{1,20}$'
-                        THEN jsonb_build_object('rollover_modulus',
-                               round((t.meta ->> 'rollover_modulus')::numeric * v_new / v_old)::text)
-                        ELSE '{}'::jsonb END
+         meta = (t.meta - 'pending_unit' - 'pending_factor' - 'pending_rollover_modulus' - 'counter_factor'
+                        - 'rollover_modulus')
+                || jsonb_strip_nulls(jsonb_build_object(
+                     'counter_factor', nullif(t.meta ->> 'pending_factor', '1'),
+                     'rollover_modulus', t.meta ->> 'pending_rollover_modulus'))
    WHERE t.id = p_tag;
   v_old_unit := v_tag.unit;
   v_tag.unit := v_tag.meta ->> 'pending_unit';
