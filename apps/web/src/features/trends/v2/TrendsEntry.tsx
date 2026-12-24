@@ -3,8 +3,9 @@ import { useLocation } from 'react-router-dom';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { V2Placeholder } from '@/app/shell/V2Page';
 import { SavedTrendEntry } from './saved/SavedTrendEntry';
-import { Explorer } from '../explorer/Explorer';
+import { EnergyByMeter } from './EnergyByMeter';
 import { systemTrend } from './systemTrends';
+import { TrendBuilder } from './TrendBuilder';
 import { TrendViewer } from './TrendViewer';
 import './trends.css';
 
@@ -18,30 +19,22 @@ function Page({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Routes the explorer answers; the h1 names the page for assistive tech (the visible title is the chart card's). */
-const EXPLORER_TITLES: Readonly<Record<string, string>> = {
-  new: 'New trend',
-  'site-load': 'Site Load',
-  'demand-mdi': 'Demand vs MDI',
-  'energy-meter': 'Energy by Meter',
-};
-
-/**
- * Trends tab body in the redesign shell (T-1): the explorer (meter tree, presets, parameters, chart) answers the new
- * trend, Site Load, Demand vs MDI and Energy by Meter routes. Site Voltages L-N, Current per Phase and PF & Reactive
- * keep their one-trend viewer, so old links and alarm windows (`?from&to&mark`) open as before.
- */
+/** Trends tab body in the redesign shell (T1): the five system line trends, Energy by Meter and the new-trend builder. */
 export function TrendsEntry() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const route = parseV2Route(pathname);
   const id = route?.id;
   if (route?.folder === 'my') return <SavedTrendEntry />;
-  // One element type at one position for every explorer route: a change of preset moves between these routes
-  // without remounting the page, so nothing the user is looking at resets.
-  if (id && Object.hasOwn(EXPLORER_TITLES, id))
+  if (id === 'new')
     return (
-      <Page title={EXPLORER_TITLES[id]!}>
-        <Explorer />
+      <Page title="New trend">
+        <TrendBuilder key={`new${search}`} />
+      </Page>
+    );
+  if (id === 'energy-meter')
+    return (
+      <Page title="Energy by Meter">
+        <EnergyByMeter key={`energy-meter${search}`} />
       </Page>
     );
   const def = id ? systemTrend(id) : undefined;

@@ -69,10 +69,7 @@ for (const viewport of [
       });
 
       test(`@qa Save as dialog (trends) as ${role}`, async ({ page }) => {
-        await open(page, role, '/trends/new?n=m02&t=p_total&fixture=mockup', 'New trend');
-        // phones show one panel at a time; the save button is on the chart panel
-        const chartStep = page.getByRole('button', { name: '3 Chart' });
-        if (await chartStep.isVisible()) await chartStep.click();
+        await open(page, role, '/trends/new', 'New trend');
         const saveAs = page.getByRole('button', { name: 'Save as' });
         if (role === 'viewer') {
           await expect(saveAs).toBeDisabled();
