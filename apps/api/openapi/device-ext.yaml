@@ -63,7 +63,20 @@ paths:
               schema: &DeviceSettings
                 type: object
                 required:
-                  [deviceId, ratedCurrentA, nominalVoltageV, ratedKva, wiring, updatedAt, updatedBy]
+                  [
+                    deviceId,
+                    ratedCurrentA,
+                    nominalVoltageV,
+                    ratedKva,
+                    wiring,
+                    maxKw,
+                    ctPrimaryA,
+                    lineVoltageV,
+                    effectiveMaxKw,
+                    maxKwSource,
+                    updatedAt,
+                    updatedBy,
+                  ]
                 properties:
                   deviceId: { type: string }
                   ratedCurrentA:
@@ -83,6 +96,26 @@ paths:
                       type: boolean,
                       description: Present and false when the database cannot store the wiring (SQL Server),
                     }
+                  maxKw:
+                    {
+                      type: number,
+                      nullable: true,
+                      description: Entered Max kW of the bad-reading guard,
+                    }
+                  ctPrimaryA: { type: number, nullable: true, description: 'CT primary, A' }
+                  lineVoltageV:
+                    { type: number, nullable: true, description: 'Line-to-line voltage, V' }
+                  effectiveMaxKw:
+                    {
+                      type: number,
+                      description: 'Limit in use, kW: maxKw, else sqrt(3) x lineVoltageV x ctPrimaryA, else 5000',
+                    }
+                  maxKwSource: { type: string, enum: [entered, ct_voltage, default] }
+                  guardSettingsSupported:
+                    {
+                      type: boolean,
+                      description: Present and false when the database cannot store the three guard settings (SQL Server),
+                    }
                   updatedAt: { type: string, format: date-time, nullable: true }
                   updatedBy: { type: string, nullable: true }
         '400': { $ref: '#/components/responses/Error' }
@@ -91,7 +124,7 @@ paths:
       summary: Change device settings (engineer)
       description: |
         Omitted keys stay as they are, `null` clears one, a positive number sets it (max 1 000 000 A,
-        1 000 000 V, 100 000 kVA); `wiring` is 3 or 4 (on SQL Server a number for `wiring` is refused with 400; `null` is ignored). At least one key is required and unknown keys are rejected with 400.
+        1 000 000 V, 100 000 kVA, 100 000 kW for `maxKw`); on SQL Server a number for `maxKw`, `ctPrimaryA` or `lineVoltageV` is refused with 400; `wiring` is 3 or 4 (on SQL Server a number for `wiring` is refused with 400; `null` is ignored). At least one key is required and unknown keys are rejected with 400.
         Audited as `device_settings_update` (the audit detail lists only the changed keys and their new values).
       parameters:
         - $ref: '#/components/parameters/DeviceId'

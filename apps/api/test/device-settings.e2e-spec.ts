@@ -76,6 +76,11 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       nominalVoltageV: null,
       ratedKva: null,
       wiring: null,
+      maxKw: null,
+      ctPrimaryA: null,
+      lineVoltageV: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: 'default',
       updatedAt: null,
       updatedBy: null,
     });
@@ -168,6 +173,52 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       nominalVoltageV: 230,
       ratedKva: 250.5,
     });
+  });
+
+  // Needs migration 0029 (max_kw, ct_primary_a, line_voltage_v in the key check).
+  it('Max kW, CT primary, line voltage: rights, stored keys, effective limit, audit, clearing', async () => {
+    const url = '/devices/mtr-12/settings';
+    for (const role of ['viewer', 'operator']) {
+      expect((await call('PUT', url, role, { maxKw: 90 })).statusCode).toBe(403);
+    }
+    const a = await call('PUT', url, 'engineer', { ctPrimaryA: 800, lineVoltageV: 400 });
+    expect(a.statusCode).toBe(200);
+    expect(a.json()).toMatchObject({ maxKw: null, maxKwSource: 'ct_voltage' });
+    expect(Math.round(a.json().effectiveMaxKw)).toBe(554);
+    const b = await call('PUT', url, 'admin', { maxKw: 600 });
+    expect(b.json()).toMatchObject({ maxKw: 600, effectiveMaxKw: 600, maxKwSource: 'entered' });
+    for (const bad of [
+      { maxKw: 0 },
+      { maxKw: 100001 },
+      { ctPrimaryA: -1 },
+      { lineVoltageV: '400' },
+    ]) {
+      expect((await call('PUT', url, 'engineer', bad)).statusCode).toBe(400);
+    }
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const rows = await c.query(
+        `SELECT key, value FROM app.device_setting WHERE device_id = 'mtr-12' ORDER BY key`,
+      );
+      expect(rows.rows).toEqual([
+        { key: 'ct_primary_a', value: { v: 800 } },
+        { key: 'line_voltage_v', value: { v: 400 } },
+        { key: 'max_kw', value: { v: 600 } },
+      ]);
+      const audit = await c.query(
+        `SELECT actor_name, detail FROM app.audit_event
+          WHERE action = 'device_settings_update' AND target_id = 'mtr-12' ORDER BY actor_name`,
+      );
+      expect(audit.rows).toEqual([
+        { actor_name: 'u-admin', detail: { max_kw: 600 } },
+        { actor_name: 'u-engineer', detail: { ct_primary_a: 800, line_voltage_v: 400 } },
+      ]);
+    } finally {
+      await c.end();
+    }
+    const d = await call('PUT', url, 'engineer', { maxKw: null });
+    expect(d.json()).toMatchObject({ maxKw: null, maxKwSource: 'ct_voltage' });
   });
 
   it('PUT writes a device_settings_update audit row naming the changed keys', async () => {

@@ -54,6 +54,11 @@ describe('DeviceSettingsService', () => {
       nominalVoltageV: null,
       ratedKva: null,
       wiring: null,
+      maxKw: null,
+      ctPrimaryA: null,
+      lineVoltageV: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: 'default',
       updatedAt: null,
       updatedBy: null,
     });
@@ -113,6 +118,50 @@ describe('DeviceSettingsService', () => {
       { deviceId: 'd', key: 'wiring', value: 5, updatedBy: null, updatedAt: new Date(2026, 0, 1) },
     ];
     expect(toDeviceSettings('d', odd).wiring).toBeNull();
+  });
+
+  it('the response follows the limit: CT and voltage, then entered Max kW, then back on clear', async () => {
+    const a = await service.update('mtr-1', { ctPrimaryA: 800, lineVoltageV: 400 }, 'u1');
+    expect(repo.calls[0]).toEqual({ ct_primary_a: 800, line_voltage_v: 400 });
+    expect(a.maxKw).toBeNull();
+    expect(a.maxKwSource).toBe('ct_voltage');
+    expect(Math.round(a.effectiveMaxKw)).toBe(554);
+    const b = await service.update('mtr-1', { maxKw: 90 }, 'u1');
+    expect(repo.calls[1]).toEqual({ max_kw: 90 });
+    expect(b).toMatchObject({ maxKw: 90, effectiveMaxKw: 90, maxKwSource: 'entered' });
+    const c = await service.update('mtr-1', { maxKw: null, ctPrimaryA: null }, 'u1');
+    expect(c).toMatchObject({ maxKw: null, effectiveMaxKw: 5000, maxKwSource: 'default' });
+  });
+
+  it('the nominal voltage is never used for the limit', async () => {
+    const r = await service.update('mtr-1', { ctPrimaryA: 800, nominalVoltageV: 400 }, 'u1');
+    expect(r).toMatchObject({ effectiveMaxKw: 5000, maxKwSource: 'default' });
+  });
+
+  describe('SQL Server (no guard settings)', () => {
+    class NoGuardRepo extends MemoryRepo {
+      override readonly supportsGuardSettings = false;
+    }
+    let ms: NoGuardRepo;
+    let svc: DeviceSettingsService;
+    beforeEach(() => {
+      ms = new NoGuardRepo();
+      svc = new DeviceSettingsService(devices, ms);
+    });
+
+    it('a number for any of the three is a 400 and nothing is written', async () => {
+      for (const body of [{ maxKw: 1 }, { ctPrimaryA: 1 }, { ratedKva: 5, lineVoltageV: 400 }]) {
+        await expect(svc.update('mtr-1', body, 'u1')).rejects.toBeInstanceOf(BadRequestException);
+      }
+      expect(ms.calls).toEqual([]);
+    });
+
+    it('clearing is dropped, the other settings save, and the answer says not supported', async () => {
+      const r = await svc.update('mtr-1', { ratedKva: 500, maxKw: null }, 'u1');
+      expect(ms.calls).toEqual([{ rated_kva: 500 }]);
+      expect(r).toMatchObject({ ratedKva: 500, guardSettingsSupported: false });
+      expect(await service.get('mtr-1')).not.toHaveProperty('guardSettingsSupported');
+    });
   });
 
   describe('SQL Server (no wiring key)', () => {

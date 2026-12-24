@@ -5,6 +5,7 @@ import {
   DeviceSettings,
   DeviceSettingsUpdate,
   emptyDeviceSettings,
+  withKwLimit,
 } from '@qtech-ems/contracts';
 import {
   DeviceSettingChanges,
@@ -12,6 +13,8 @@ import {
   DeviceSettingRepository,
 } from '../app-db/device-setting.repositories';
 import { DevicesService } from './devices.service';
+
+const GUARD_KEYS = ['max_kw', 'ct_primary_a', 'line_voltage_v'] as const;
 
 /** Folds stored rows into the DTO; the newest row supplies updatedAt/updatedBy. */
 export function toDeviceSettings(deviceId: string, rows: DeviceSettingRecord[]): DeviceSettings {
@@ -26,6 +29,7 @@ export function toDeviceSettings(deviceId: string, rows: DeviceSettingRecord[]):
     }
     if (!latest || r.updatedAt > latest.updatedAt) latest = r;
   }
+  Object.assign(out, withKwLimit(out));
   if (latest) {
     out.updatedAt = latest.updatedAt.toISOString();
     out.updatedBy = latest.updatedBy;
@@ -56,9 +60,13 @@ export class DeviceSettingsService {
     return this.shape(toDeviceSettings(deviceId, await this.repo.list(deviceId)));
   }
 
-  /** Marks the DTO when this database cannot store the wiring, so the screen can hide the field. */
+  /** Marks the DTO when this database cannot store a setting, so the screen can hide the field. */
   private shape(s: DeviceSettings): DeviceSettings {
-    return this.repo.supportsWiring ? s : { ...s, wiringSupported: false };
+    return {
+      ...s,
+      ...(this.repo.supportsWiring ? {} : { wiringSupported: false }),
+      ...(this.repo.supportsGuardSettings ? {} : { guardSettingsSupported: false }),
+    };
   }
 
   async update(
@@ -75,6 +83,18 @@ export class DeviceSettingsService {
         throw new BadRequestException('The wiring setting is not available on SQL Server.');
       }
       delete changes.wiring;
+    }
+    if (!this.repo.supportsGuardSettings) {
+      // Same rule as the wiring: a number is refused before anything is written, clearing is dropped.
+      for (const key of GUARD_KEYS) {
+        if (changes[key] === undefined) continue;
+        if (changes[key] !== null) {
+          throw new BadRequestException(
+            'The Max kW, CT primary and line voltage settings are not available on SQL Server.',
+          );
+        }
+        delete changes[key];
+      }
     }
     if (Object.keys(changes).length === 0) return this.get(deviceId);
     const rows = await this.repo.apply(deviceId, changes, actorId);

@@ -30,6 +30,7 @@ import './iconPicker.css';
 import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
+import { MaxKwFields } from './MaxKwFields';
 import { RetiredDate } from './RetiredDate';
 import { WiringField } from './WiringField';
 import {
@@ -830,6 +831,13 @@ export function HierarchyEditor({
                       </span>
                       {sel.deviceId && (
                         <WiringField key={sel.deviceId} deviceId={sel.deviceId} name={sel.name} />
+                      )}
+                      {sel.deviceId && (
+                        <MaxKwFields
+                          key={`${sel.deviceId}-kw`}
+                          deviceId={sel.deviceId}
+                          name={sel.name}
+                        />
                       )}
                     </>
                   )}
