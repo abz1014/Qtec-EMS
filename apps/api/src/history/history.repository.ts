@@ -265,3 +265,12 @@ export abstract class HistoryRepository {
    */
   abstract collectorStatus(): Promise<CollectorStatusRecord>;
 }
+
+/**
+ * The newest time a meter is known to have sent a good reading: the newer of the good value among its current
+ * rows (`currentMs`, 0 when the newest row of every tag is a failed read) and the stored `device_last_good`
+ * time. 0 only when neither exists. It says when the meter was last seen, not that it is answering now.
+ */
+export function lastSeenMs(currentMs: number, stored: LastGoodRecord | undefined): number {
+  return Math.max(currentMs, stored ? stored.last_bucket.getTime() : 0);
+}

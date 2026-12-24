@@ -32,7 +32,7 @@ Before you start:
 
 ## Fix
 
-**Releases with migration 0026 (stored last good reading per meter).** Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown can be too old; without 0026 Data Health fails. After a rollback:
+**Releases with migration 0026 (stored last good reading per meter).** Database, API and collector are upgraded together (`upgrade.ps1` does this). With an old collector the time shown can be too old; without migration 0026 the overview and topology requests fail, so the dashboards' live values, the Diagrams pages, Communications, the Trends status dots and Data Health (tile and report) do not work. After a rollback:
 
 - Only if the database was NOT restored from the backup (`SELECT version FROM schema_migrations` says 26 or more): run this from the NEW release folder, just before upgrading again. The old collector does not keep the stored times up to date, and an applied migration does not fill them a second time.
 - If the backup was restored, skip this; the upgrade creates the table itself.
