@@ -29,6 +29,18 @@ const isVirtual = (k: string) => (VIRTUAL_TAG_KEYS as readonly string[]).include
 
 type Resolved = { deviceId: string } | { error: 'not_found' | 'no_total_meter' };
 
+/** Enabled, not retired incomers of a node (the API's rule, contracts `incomerDeviceIds`). */
+function incomers(id: string): string[] {
+  const h = mockHierarchy();
+  const retired = new Set(h.retired.map((d) => d.id));
+  return incomerDeviceIds(h.nodes, id, retired).filter((d) => engine.getDevice(d)?.enabled);
+}
+
+function onlyIncomer(id: string): string | undefined {
+  const ids = incomers(id);
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
 function resolveNode(id: string): Resolved {
   const nodes = mockHierarchy().nodes;
   const node = nodes.find((n) => n.id === id);
@@ -45,11 +57,13 @@ function resolveNode(id: string): Resolved {
             c.deviceId &&
             engine.getDevice(c.deviceId)?.enabled,
         );
-  if (!meter?.deviceId) return { error: 'no_total_meter' };
-  const dev = engine.getDevice(meter.deviceId);
+  // the site with exactly one incomer reads it, for every tag (owner 2026-12-18)
+  const deviceId = meter?.deviceId ?? (node.kind === 'site' ? onlyIncomer(id) : undefined);
+  if (!deviceId) return { error: 'no_total_meter' };
+  const dev = engine.getDevice(deviceId);
   if (!dev) return { error: 'not_found' };
   if (!dev.enabled) return { error: 'no_total_meter' };
-  return { deviceId: meter.deviceId };
+  return { deviceId };
 }
 
 function unbalance(parts: Trend[]): TrendPoint[] {
@@ -81,8 +95,7 @@ function sumIncomers(
   const h = mockHierarchy();
   const node = h.nodes.find((n) => n.id === id);
   if (!node || node.kind === 'meter' || isVirtual(tagKey)) return null;
-  const retired = new Set(h.retired.map((d) => d.id));
-  const ids = incomerDeviceIds(h.nodes, id, retired).filter((d) => engine.getDevice(d)?.enabled);
+  const ids = incomers(id);
   if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id)))) return null;
   const parts = ids.map((d) => trendOf(d, tagKey));
   if (!parts.every((t): t is Trend => t !== null)) return null;

@@ -71,17 +71,17 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(p.points.some((x: { avg: number | null }) => (x.avg ?? 0) > 0)).toBe(true);
   });
 
-  it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
+  it('reads the one incomer for voltage and power factor too (owner 2026-12-18)', async () => {
     const r = await call('/trends', {
-      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
+      series: 'node:site1:v_an,node:site1:pf_total,mtr-10:v_an,mtr-10:pf_total,node:grid:v_an',
       ...range,
     });
-    expect(r.body.series.map((s: { error: string }) => s.error)).toEqual([
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
-    ]);
+    const [v, pf, mainV, mainPf, grid] = r.body.series;
+    expect([v.deviceId, pf.deviceId]).toEqual(['mtr-10', 'mtr-10']);
+    expect(v.points).toEqual(mainV.points);
+    expect(pf.points).toEqual(mainPf.points);
+    // only the site: a supply node is as before
+    expect(grid.error).toBe('no_total_meter');
   });
 });
 
@@ -123,6 +123,8 @@ describe('mock GET /trends with two incomers', () => {
     expect(sum.points).toHaveLength(a.points.length);
     const k = 100;
     expect(sum.points[k].avg).toBeCloseTo(a.points[k].avg + b.points[k].avg, 10);
+    const pf = await call('/trends', { series: 'node:site1:pf_total', ...range });
+    expect(pf.body.series[0].error).toBe('no_total_meter');
   });
 });
 
