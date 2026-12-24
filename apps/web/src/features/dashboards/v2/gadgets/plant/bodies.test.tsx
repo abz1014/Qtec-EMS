@@ -5,6 +5,8 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AlarmListQuerySchema,
+  DEFAULT_CALENDAR_RULE,
+  SUB_HOUR_DAY_START_MESSAGE,
   resolvePeriod,
   siteMidnight,
   type GadgetDoc,
@@ -618,4 +620,33 @@ describe('Meter Status', () => {
 
 it('reads the period the card passes (Monday weeks do not enter the plant presets)', () => {
   expect(resolvePeriod('last_7d', NOW).buckets).toHaveLength(7);
+});
+
+describe('plant gadgets with a day start that is not a whole hour', () => {
+  it.each([
+    ['ranking', RankingBody],
+    ['ranking_by_day', RankingByDayBody],
+    ['heatmap', HeatmapBody],
+    ['sankey', SankeyBody],
+  ] as const)('%s says why instead of loading for ever', async (type, Body) => {
+    const h = hierarchy(TREE);
+    stubApi({
+      '/hierarchy': () => h,
+      '/devices': () => devices(['inc', 'a1', 'a2', 'b1']),
+      '/sites': () => [{ id: 'site', name: 'Plant' }],
+      '/settings/site/site/production-calendar': () => ({
+        siteId: 'site',
+        timeZone: 'Asia/Karachi',
+        rules: [
+          {
+            ...DEFAULT_CALENDAR_RULE,
+            dayStart: '06:30',
+            shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+          },
+        ],
+      }),
+    });
+    renderBody(Body, { type, title: 'G', period: 'this_week' }, h);
+    expect(await screen.findByText(SUB_HOUR_DAY_START_MESSAGE)).toBeInTheDocument();
+  });
 });
