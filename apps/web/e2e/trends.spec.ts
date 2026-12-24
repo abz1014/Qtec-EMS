@@ -76,3 +76,40 @@ test('an event opens the trend centred on it, +/- 1 h', async ({ page }) => {
   expect(n).toBeLessThanOrEqual(125); // 2 h at 1 min
   await expect(page.getByRole('navigation', { name: 'Trends' })).toBeVisible();
 });
+
+// The default mock mode (no fixture) is the owner's preview. Its site has no Total meter directly below it, so the
+// site trends must read the incomer as the real API does; a title alone would pass on an empty screen.
+test.describe('site trends in mock mode', () => {
+  test.use({ ui: 'v2' });
+
+  for (const id of ['site-load', 'demand-mdi']) {
+    test(`/trends/${id} draws a line and shows a number`, async ({ page }) => {
+      await page.goto(`/trends/${id}`);
+      const chip = page.getByRole('list', { name: 'Series legend' }).locator('li').first();
+      await expect(page.locator('.ts-stat .v').first()).toHaveText(/^[1-9][\d,]* kW$/);
+      await expect(page.locator('.ts-chart canvas').first()).toBeVisible();
+      // the line is on the canvas: pixels in the colour of its legend swatch (nothing else there has it)
+      const colour = await chip.locator('i').evaluate((el) => getComputedStyle(el).backgroundColor);
+      const linePixels = () =>
+        page
+          .locator('.ts-chart canvas')
+          .first()
+          .evaluate((el, css) => {
+            const c = el as HTMLCanvasElement;
+            const [r, g, b] = css.match(/\d+/g)!.map(Number);
+            const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4)
+              if (
+                d[i + 3]! > 200 &&
+                Math.abs(d[i]! - r!) < 8 &&
+                Math.abs(d[i + 1]! - g!) < 8 &&
+                Math.abs(d[i + 2]! - b!) < 8
+              )
+                n++;
+            return n;
+          }, colour);
+      await expect.poll(linePixels).toBeGreaterThan(200);
+    });
+  }
+});

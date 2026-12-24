@@ -2,9 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { TrendBatchResponse } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
+import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { maxPointsFor } from './model';
 
 const HOUR = 3_600_000;
+
+/** Site root node id (the batch API reads its Total meter). */
+export function useSiteNodeId(): string | undefined {
+  return useHierarchy().data?.nodes.find((n) => n.kind === 'site')?.id;
+}
 /** Live mode appends new ticks (instead of re-reading the window) for ranges up to this long. */
 export const LIVE_APPEND_MAX_MS = 6 * HOUR;
 /** Whether a live range of this length gets ticks appended (6 h or less); longer ones re-read the window. */

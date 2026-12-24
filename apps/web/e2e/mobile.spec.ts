@@ -108,7 +108,8 @@ test('device tabs scroll inside their row and trend-builder checkboxes are 24 px
   expect(gadget.sw, 'device gadget clips nothing').toBeLessThanOrEqual(gadget.cw);
 
   await page.goto('/trends/new');
-  const boxes = page.locator('.trends-mrow input[type="checkbox"]');
+  await page.getByRole('button', { name: 'More actions' }).click();
+  const boxes = page.getByRole('dialog', { name: 'Chart actions' }).getByRole('checkbox');
   await expect(boxes.first()).toBeVisible();
   for (const box of await boxes.all()) {
     const r = (await box.boundingBox())!;

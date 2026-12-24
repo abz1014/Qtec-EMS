@@ -1,8 +1,7 @@
 import { useMemo } from 'react';
 import { EChart, readPresetColors } from '@/design/charts';
 import { useSiteSettings } from '@/shared/api/queries';
-import { useSiteNodeId } from '@/features/trends/v2/TrendViewer';
-import { alignBatch, useTrendBatch } from '@/features/trends/v2/batch';
+import { alignBatch, useSiteNodeId, useTrendBatch } from '@/features/trends/v2/batch';
 import { axisLabel, fmtNum, lastIdx } from '@/features/trends/v2/model';
 import { seriesName, seriesParam, systemTrend } from '@/features/trends/v2/systemTrends';
 import { trendLineOption } from '@/features/trends/v2/trendOption';

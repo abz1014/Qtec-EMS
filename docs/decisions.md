@@ -373,3 +373,7 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-18 | With exactly one incomer, "Site" power factor and voltage (and frequency) show that incomer's reading; with several incomers nothing changes | one incomer is the whole site; the default view must not be empty | owner |
+| 2026-12-24 | Trends design D (one sentence of controls, full chart, four numbers) is built first, then design E (question cards) | the earlier layouts were too crowded | owner |
+| 2026-12-24 | Fidelity comparisons of Trends pages 15, 16 and 22 (and the library-15 clip) retired again with design D (DEV-045) | the new layout replaces the old pages | owner |
+| 2026-12-24 | A site with several incoming supplies shows no single voltage or power factor on Trends: the screen says "Choose an incoming supply" and offers them (answer 36, provisional) | one mixed number would mislead | owner |

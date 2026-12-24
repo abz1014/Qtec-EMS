@@ -55,6 +55,8 @@ export const TrendDocSchema = /* @__PURE__ */ z.object({
     })
     .default({}),
   showQuality: /* @__PURE__ */ z.boolean().default(false),
+  /** The query of the Trends screen (what the sentence and its options say); `series` stays the plain list of lines. */
+  view: /* @__PURE__ */ z.string().max(4000).optional(),
 }).strict().refine((d) => d.period !== "window" || d.window !== undefined, {
   message: "window is required when period is window",
   path: ["window"],

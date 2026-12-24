@@ -206,6 +206,42 @@ describe('TrendsBatchService', () => {
   });
 });
 
+describe('the site with exactly one incomer (owner 2026-12-18)', () => {
+  const tree = (second: boolean) => ({
+    nodes: layoutHierarchy([
+      n('plant', null, 'site'),
+      n('grid', 'plant', 'supply'),
+      n('tx', 'grid', 'transformer', { ratingKva: 1000 }),
+      n('main', 'tx', 'meter', { deviceId: 'd-inc', isTotal: true }),
+      ...(second
+        ? [
+            n('tx-2', 'grid', 'transformer', { ratingKva: 1000 }),
+            n('main-2', 'tx-2', 'meter', { deviceId: 'd-a1', isTotal: true }),
+          ]
+        : []),
+    ]),
+    devices: DEVICES,
+  });
+
+  it('reads that incomer for power factor, voltage and frequency', async () => {
+    const units = { 'd-inc/pf_total': '', 'd-inc/v_ln_avg': 'V', 'd-inc/freq': 'Hz' };
+    const { svc } = build({}, tree(false), units);
+    const r = await svc.batch(q('node:plant:pf_total,node:plant:v_ln_avg,node:plant:freq'));
+    expect(r.series.map((s) => [s.deviceId, s.error])).toEqual([
+      ['d-inc', undefined],
+      ['d-inc', undefined],
+      ['d-inc', undefined],
+    ]);
+  });
+
+  it('with two incomers has no single figure, as before', async () => {
+    const units = { 'd-inc/pf_total': '', 'd-a1/pf_total': '' };
+    const { svc } = build({}, tree(true), units);
+    const r = await svc.batch(q('node:plant:pf_total,node:plant:v_ln_avg'));
+    expect(r.series.map((s) => s.error)).toEqual(['no_total_meter', 'no_total_meter']);
+  });
+});
+
 describe('unbalancePoints', () => {
   const p = (ts: string, avg: number | null, nGood = 6) => ({ ts, avg, min: avg, max: avg, nGood });
   it('is null when a phase has no sample in a bucket (never 0)', () => {
