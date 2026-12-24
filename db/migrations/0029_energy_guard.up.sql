@@ -64,6 +64,12 @@ COMMENT ON TABLE energy_guard_limit IS
 'The limit of each meter over time (C-1). A jump is judged by the row in force at the time of its end reading, so a change counts from the moment it is saved. source: entered = max_kw; derived = sqrt(3) x line_voltage_v x ct_primary_a; default = 5000 kW. Written by triggers only.';
 
 -- Writes the limit of one meter as the settings now say it. A meter's first row holds from the beginning.
+-- Saves at the same time: every writer of energy_guard_limit first takes one lock of its own (held to the end of the
+-- transaction), so the settings it reads next include every save committed before it, and the time it stamps (the clock
+-- after the lock, never at or before the latest row) is in the order of saving. The settings triggers are deferred to
+-- the commit, so the lock is held only for that moment and the time is the time of the commit, not of the start of the
+-- transaction: a limit never starts before a reading that was already judged with the old one. No row of device is
+-- locked, so the collector's config sync is not blocked by a save (it takes the lock only when it adds a new meter).
 CREATE FUNCTION ems_energy_guard_record(p_device text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, app, pg_temp AS $$
 DECLARE
@@ -73,7 +79,9 @@ DECLARE
   v_tol    numeric;
   v_source text;
   v_site   text;
+  v_last   public.energy_guard_limit%ROWTYPE;
 BEGIN
+  PERFORM pg_advisory_xact_lock(297650028546);
   SELECT d.site_id INTO v_site FROM public.device d WHERE d.id = p_device;
   IF NOT FOUND THEN
     RETURN;                                                      -- the meter is being deleted
@@ -98,13 +106,14 @@ BEGIN
   IF v_tol IS NULL OR v_tol <= 0 THEN
     v_tol := 1.5;
   END IF;
-  INSERT INTO public.energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
-  VALUES (p_device,
-          CASE WHEN EXISTS (SELECT 1 FROM public.energy_guard_limit g WHERE g.device_id = p_device)
-               THEN now() ELSE '-infinity'::timestamptz END,
-          v_kw, v_tol, v_source)
-  ON CONFLICT (device_id, effective_from) DO UPDATE SET
-    max_kw = EXCLUDED.max_kw, tolerance = EXCLUDED.tolerance, source = EXCLUDED.source;
+  SELECT * INTO v_last FROM public.energy_guard_limit g WHERE g.device_id = p_device ORDER BY g.effective_from DESC LIMIT 1;
+  IF NOT FOUND THEN
+    INSERT INTO public.energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
+    VALUES (p_device, '-infinity', v_kw, v_tol, v_source);
+  ELSIF (v_last.max_kw, v_last.tolerance, v_last.source) IS DISTINCT FROM (v_kw, v_tol, v_source) THEN
+    INSERT INTO public.energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
+    VALUES (p_device, greatest(clock_timestamp(), v_last.effective_from + INTERVAL '1 microsecond'), v_kw, v_tol, v_source);
+  END IF;
 END $$;
 REVOKE ALL ON FUNCTION ems_energy_guard_record(text) FROM PUBLIC;
 
@@ -139,6 +148,7 @@ BEGIN
     IF NEW.key <> 'energy_guard_tolerance' THEN RETURN NULL; END IF;
     v_site := NEW.site_id;
   END IF;
+  PERFORM pg_advisory_xact_lock(297650028546);   -- before the meters are listed: a meter added meanwhile is not missed
   PERFORM public.ems_energy_guard_record(d.id) FROM public.device d WHERE d.site_id = v_site;
   RETURN NULL;
 END $$;
@@ -148,9 +158,11 @@ SELECT count(ems_energy_guard_record(id)) FROM device;
 
 CREATE TRIGGER ems_energy_guard_device AFTER INSERT ON device
   FOR EACH ROW EXECUTE FUNCTION ems_energy_guard_on_device();
-CREATE TRIGGER ems_energy_guard_device_setting AFTER INSERT OR UPDATE OR DELETE ON app.device_setting
+CREATE CONSTRAINT TRIGGER ems_energy_guard_device_setting AFTER INSERT OR UPDATE OR DELETE ON app.device_setting
+  DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION ems_energy_guard_on_device_setting();
-CREATE TRIGGER ems_energy_guard_site_setting AFTER INSERT OR UPDATE OR DELETE ON app.site_setting
+CREATE CONSTRAINT TRIGGER ems_energy_guard_site_setting AFTER INSERT OR UPDATE OR DELETE ON app.site_setting
+  DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION ems_energy_guard_on_site_setting();
 
 CREATE TABLE energy_held (
