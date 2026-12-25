@@ -22,6 +22,8 @@ type jsonDoc struct {
 	Samples       int           `json:"samples"`
 	Overall       string        `json:"overall"`
 	Reasons       []string      `json:"reasons"`
+	Missing       []string      `json:"missingRegisters"`
+	NoValue       []string      `json:"noValue"`
 	ReadsOK       bool          `json:"readsOk"`
 	StoppedEarly  bool          `json:"stoppedEarly"`
 	StopReason    string        `json:"stopReason"`
@@ -36,6 +38,7 @@ type jsonDoc struct {
 type jsonDevice struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
+	SiteName       string `json:"siteName,omitempty"`
 	UnitID         int    `json:"unitId"`
 	Connection     string `json:"connection"`
 	ConnectionType string `json:"connectionType"`
@@ -56,8 +59,10 @@ type jsonCollector struct {
 }
 
 type jsonSignoff struct {
-	Engineer  string `json:"engineer"`
-	ClientRep string `json:"clientRep"`
+	Engineer      string `json:"engineer"`
+	EngineerRole  string `json:"engineerRole"`
+	ClientRep     string `json:"clientRep"`
+	ClientRepRole string `json:"clientRepRole"`
 }
 
 type jsonLimits struct {
@@ -67,10 +72,11 @@ type jsonLimits struct {
 }
 
 type jsonCheck struct {
-	Name   string `json:"name"`
-	Limit  string `json:"limit"`
-	Result string `json:"result"`
-	Detail string `json:"detail"`
+	Name     string `json:"name"`
+	Limit    string `json:"limit"`
+	Result   string `json:"result"`
+	Detail   string `json:"detail"`
+	Optional bool   `json:"optional"`
 }
 
 type jsonPoint struct {
@@ -128,7 +134,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 	f, tpl := r.Facts, r.Template
 	doc := jsonDoc{
 		SchemaVersion: JSONSchemaVersion,
-		Device:        jsonDevice{ID: f.DeviceID, Name: f.DeviceName, UnitID: int(f.UnitID), Connection: f.ConnID, ConnectionType: f.ConnType, Endpoint: f.Endpoint},
+		Device:        jsonDevice{ID: f.DeviceID, Name: f.DeviceName, SiteName: f.SiteName, UnitID: int(f.UnitID), Connection: f.ConnID, ConnectionType: f.ConnType, Endpoint: f.Endpoint},
 		Template:      jsonTemplate{Name: tpl.Template, Vendor: tpl.Vendor, Model: tpl.Model, WordOrder: string(tpl.WordOrder), Addressing: string(tpl.Addressing)},
 		Collector:     jsonCollector{Version: f.Version, Platform: f.Platform},
 		StartedAt:     r.Started.Format(time.RFC3339),
@@ -136,10 +142,12 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		Samples:       f.Samples,
 		Overall:       string(vd.Overall),
 		Reasons:       append([]string{}, vd.Reasons...),
+		Missing:       append([]string{}, vd.Missing...),
+		NoValue:       append([]string{}, vd.NoValue...),
 		ReadsOK:       r.AllReadsOK(),
 		StoppedEarly:  r.StoppedEarly,
 		StopReason:    r.StopReason,
-		Signoff:       jsonSignoff{Engineer: f.Engineer, ClientRep: f.ClientRep},
+		Signoff:       jsonSignoff{Engineer: f.Engineer, EngineerRole: f.EngineerRole, ClientRep: f.ClientRep, ClientRepRole: f.ClientRepRole},
 		Limits:        jsonLimits{NominalVoltageLN: f.NominalLN, NominalVoltageLL: f.NominalLL, Feeder: f.Feeder},
 		Checks:        []jsonCheck{},
 		Identity:      []jsonPoint{},
@@ -147,7 +155,7 @@ func (r *Report) WriteJSON(w io.Writer) error {
 		Blocks:        []jsonBlock{},
 	}
 	for _, c := range vd.Checks {
-		doc.Checks = append(doc.Checks, jsonCheck{Name: c.Name, Limit: c.Limit, Result: string(c.Result), Detail: c.Detail})
+		doc.Checks = append(doc.Checks, jsonCheck{Name: c.Name, Limit: c.Limit, Result: string(c.Result), Detail: c.Detail, Optional: c.Optional})
 	}
 	for _, it := range r.Identity {
 		doc.Identity = append(doc.Identity, jsonPointOf(it, PointVerdict{Status: StatusInfo}))

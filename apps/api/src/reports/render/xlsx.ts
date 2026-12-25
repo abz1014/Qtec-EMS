@@ -106,6 +106,7 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
     typeof c === 'number' ? (Number.isFinite(c) ? c : null) : (c ?? null);
 
   add((r) => (put(r, 1, model.title).font = { bold: true, size: 14 }));
+  if (model.banner) add((r) => (put(r, 1, model.banner as string).font = { bold: true }));
   if (model.subtitle)
     add((r) => (put(r, 1, model.subtitle).font = { color: { argb: 'FF5B6670' } }));
   add(() => undefined);
