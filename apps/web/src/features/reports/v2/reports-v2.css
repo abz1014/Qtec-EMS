@@ -353,6 +353,31 @@
   width: 100%;
   margin-bottom: 10px;
 }
+.ems-v2 .rep-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--muted-2);
+}
+.ems-v2 .rep-legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.ems-v2 .rep-legend li span {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  /* the dots must print although the browser leaves backgrounds out */
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
 .ems-v2 .rep-tblwrap {
   overflow-x: auto;
   border: 1px solid var(--hairline);

@@ -21,11 +21,11 @@ import {
 } from './view';
 import './reports-v2.css';
 
-/** Most series whose legend still leaves a readable chart, on a page and on a phone. */
+/** Most series that get a legend, on a page and on a phone; above that it is longer than it is useful. */
 const MAX_LEGEND_SERIES = 25;
 const MAX_LEGEND_SERIES_NARROW = 5;
 
-/** A legend of one entry per source that would cover the chart: too many sources, or many on a phone. */
+/** Too many sources for a legend: the table below names each one. */
 function legendTooBig(series: number): boolean {
   const narrow = globalThis.matchMedia?.('(max-width: 600px)').matches ?? false;
   return series > (narrow ? MAX_LEGEND_SERIES_NARROW : MAX_LEGEND_SERIES);
@@ -43,7 +43,7 @@ function Chart({
 }: {
   chart: ReportChart;
   label: string;
-  /** One series per source: the legend can wrap to several lines, so room is kept for them under the axis. */
+  /** One series per source: the legend is drawn under the chart, not on it, however many lines it takes. */
   manySeries?: boolean;
 }) {
   const noLegend = !!manySeries && chart.kind !== 'hbar' && legendTooBig(chart.series.length);
@@ -59,25 +59,37 @@ function Chart({
       series: chart.series,
       yName: chart.yName,
       ...(chart.unit ? { unit: chart.unit } : {}),
-      ...(chart.legend === false || noLegend ? { legend: false } : {}),
+      ...(chart.legend === false || manySeries ? { legend: false } : {}),
       ...(chart.limit ? { limit: chart.limit } : {}),
     };
-    const opt =
-      chart.kind === 'line'
-        ? lineOption(data, C)
-        : chart.kind === 'stackedBar'
-          ? stackedBarOption(data, C)
-          : barOption(data, C);
-    // about 5 legend entries to a line on the page; the grid makes room for one line by itself
-    if (manySeries && !noLegend && chart.series.length > 5)
-      opt.grid.bottom = 8 + 26 * Math.ceil(chart.series.length / 5);
-    return opt;
-  }, [chart, manySeries, noLegend]);
+    return chart.kind === 'line'
+      ? lineOption(data, C)
+      : chart.kind === 'stackedBar'
+        ? stackedBarOption(data, C)
+        : barOption(data, C);
+  }, [chart, manySeries]);
+  // the same colours the preset gave the bars
+  const legend =
+    manySeries && !noLegend && chart.kind !== 'hbar'
+      ? (option.series as { name: string; itemStyle?: { color?: string } }[])
+          .slice(0, chart.series.length)
+          .map((s) => ({ name: s.name, color: s.itemStyle?.color }))
+      : null;
   return (
     <>
       <div role="img" aria-label={label}>
         <EChart option={option} height={300} />
       </div>
+      {legend && (
+        <ul className="rep-legend" aria-label="Chart legend">
+          {legend.map((s, i) => (
+            <li key={i}>
+              <span style={{ background: s.color }} aria-hidden="true" />
+              {s.name}
+            </li>
+          ))}
+        </ul>
+      )}
       {noLegend && (
         <div className="rep-kn">
           Chart legend not shown: too many sources. Each one has its own column in the table below.

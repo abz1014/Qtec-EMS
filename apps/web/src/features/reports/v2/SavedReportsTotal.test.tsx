@@ -275,17 +275,33 @@ describe('Saved run: never add a meter and the meters below it', () => {
     expect(csv).not.toContain('1700');
   });
 
+  // the legend is page content under the chart (never drawn inside it), up to 25 sources, 5 on a phone
   it.each([
+    { n: 5, narrow: false, legend: true },
+    { n: 6, narrow: false, legend: true },
     { n: 25, narrow: false, legend: true },
     { n: 26, narrow: false, legend: false },
+    { n: 60, narrow: false, legend: false },
     { n: 5, narrow: true, legend: true },
     { n: 6, narrow: true, legend: false },
+    { n: 25, narrow: true, legend: false },
+    { n: 26, narrow: true, legend: false },
+    { n: 60, narrow: true, legend: false },
   ])('chart legend with $n sources, phone width $narrow: shown $legend', async (c) => {
     vi.stubGlobal('matchMedia', () => ({ matches: c.narrow }));
     const many = Array.from({ length: c.n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
     const doc = await open(stored(many));
-    expect(legends.at(-1)).toBe(c.legend);
+    const names = many.map((s) => s.label);
+    const list = within(doc).queryByRole('list', { name: 'Chart legend' });
+    expect(list ? [...list.children].map((li) => li.textContent) : null).toEqual(
+      c.legend ? names : null,
+    );
+    expect(legends.at(-1)).toBe(false); // never drawn on the chart itself
     expect(doc.textContent!.includes('Chart legend not shown')).toBe(!c.legend);
+    const heads = within(doc)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(names.filter((n) => !heads.includes(`${n} (kWh)`))).toEqual([]);
   });
 
   it('the CSV of a run with no total says why, without moving the columns', () => {
