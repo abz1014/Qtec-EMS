@@ -26,8 +26,9 @@ export interface BillPart {
   offPeakKwh: number | null;
   peakKwh: number | null;
   /**
-   * Days of the part with energy data, 0 to `days`; a partly read day counts as a fraction. 0 exactly when
-   * both kWh are null.
+   * Days of the part with energy data, 0 to `days`; a partly read day counts as a fraction, and so do missing
+   * peak or off-peak hours. 0 for a part without any energy (not started yet, or never read): its kWh are then
+   * null or 0 and it adds nothing.
    */
   energyDaysRead: number;
   /**
@@ -164,13 +165,10 @@ function check(name: string, v: number | null): void {
     throw new RangeError(`${name} must be zero or more, got ${v}`);
 }
 
-/** Days with data: within the part, and none exactly when there is no figure. */
-function daysRead(name: string, read: number, days: number, figure: string, none: boolean): void {
+function daysInRange(name: string, read: number, days: number): void {
   // the same margin as the days of the parts: 11 hours added one by one is a hair above 11/24
   if (!(Number.isFinite(read) && read >= 0 && read - days < 1e-6))
     throw new RangeError(`${name} must be 0 to ${days}, got ${read}`);
-  if ((read === 0) !== none)
-    throw new RangeError(`${name} is ${read} but ${figure} is ${none ? "not known" : "given"}`);
 }
 
 /** Refuses negative, non-finite and missing (undefined) figures, as powerFactor.ts does. */
@@ -194,9 +192,19 @@ function checkInput(input: BillInput): void {
       "minimumPercent",
     ] as const)
       check(name, p[name]);
-    daysRead("demandDaysRead", p.demandDaysRead, p.days, "mdiKw", p.mdiKw === null);
-    const noEnergy = p.offPeakKwh === null && p.peakKwh === null;
-    daysRead("energyDaysRead", p.energyDaysRead, p.days, "energy", noEnergy);
+    daysInRange("demandDaysRead", p.demandDaysRead, p.days);
+    const noDemand = p.mdiKw === null;
+    if ((p.demandDaysRead === 0) !== noDemand)
+      throw new RangeError(
+        `demandDaysRead is ${p.demandDaysRead} but mdiKw is ${noDemand ? "not known" : "given"}`,
+      );
+    // unlike demand, 0 kWh may come with 0 days: a part that has not started has used nothing
+    const { offPeakKwh: off, peakKwh: peak, energyDaysRead: read } = p;
+    daysInRange("energyDaysRead", read, p.days);
+    if (read === 0 && ((off ?? 0) > 0 || (peak ?? 0) > 0))
+      throw new RangeError("energyDaysRead is 0 but energy is given");
+    if (read > 0 && off === null && peak === null)
+      throw new RangeError(`energyDaysRead is ${read} but energy is not known`);
   }
   const days = input.parts.reduce((a, p) => a + p.days, 0);
   // parts may be fractions of a day (rates change on a whole hour)
@@ -215,9 +223,11 @@ export function calculateBill(input: BillInput): Bill {
     kwhOf: (p: BillPart) => number | null,
     rateOf: (p: BillPart) => number | null,
   ): BillEnergyLine => {
-    let kwh: number | null = 0;
-    let amount: number | null = 0;
-    for (const p of parts) {
+    // a part without any energy adds nothing and shows in energyDaysMissing; none with energy = not known
+    const withEnergy = parts.filter((p) => p.energyDaysRead > 0);
+    let kwh: number | null = withEnergy.length ? 0 : null;
+    let amount: number | null = withEnergy.length ? 0 : null;
+    for (const p of withEnergy) {
       const k = kwhOf(p);
       const rate = rateOf(p);
       kwh = kwh === null || k === null ? null : kwh + k;
