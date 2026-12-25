@@ -17,6 +17,7 @@ vi.mock('@/shared/api/client', async (orig) => ({
   },
 }));
 
+import { ApiError } from '@/shared/api/client';
 import { MaxKwFields } from './MaxKwFields';
 
 type Guard = { maxKw: number | null; ctPrimaryA: number | null; lineVoltageV: number | null };
@@ -371,7 +372,31 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     await loaded();
     fireEvent.change(maxKw(), { target: { value: '90' } });
     save();
-    expect((await screen.findByRole('alert')).textContent).toMatch(/^Not saved: /);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+    );
     expect(maxKw().value).toBe('90');
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused save says not saved, with the reason', async () => {
+    put.mockRejectedValue(new ApiError(400, null, 'maxKw is too large'));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    save();
+    expect((await screen.findByRole('alert')).textContent).toBe('Not saved: maxKw is too large');
+  });
+
+  it('a lost answer never stands under "Not saved yet"; the next edit brings it back', async () => {
+    put.mockRejectedValue(new ApiError(502, null, 'HTTP 502'));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    save();
+    expect((await screen.findByRole('alert')).textContent).toContain('we do not know');
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+    fireEvent.change(maxKw(), { target: { value: '91' } });
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
   });
 });

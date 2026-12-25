@@ -9,6 +9,7 @@ import {
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Pill, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { api } from '@/shared/api/client';
 
 const FIELDS = [
@@ -81,6 +82,8 @@ export function MaxKwFields({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // the last save got no answer: the value may be stored, so "Not saved yet" must not stand over it
+  const [lost, setLost] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const [refocus, setRefocus] = useState(0);
   // The "Use" button goes away once its value is saved, so keyboard focus moves to the Max kW box.
@@ -132,6 +135,7 @@ export function MaxKwFields({
     setBusy(true);
     setError(null);
     setDone(null);
+    setLost(false);
     try {
       const res = await api.putDeviceSettings(deviceId, body);
       qc.setQueryData(['device-settings', deviceId], res);
@@ -149,7 +153,9 @@ export function MaxKwFields({
       setDone(`Max kW settings of ${name} saved.`);
       return true;
     } catch (e) {
-      setError(`Not saved: ${errorText(e)}`);
+      const unknown = lostAnswerText(e);
+      setLost(unknown !== null);
+      setError(unknown ?? `Not saved: ${errorText(e)}`);
       return false;
     } finally {
       setBusy(false);
@@ -218,6 +224,7 @@ export function MaxKwFields({
             onChange={(e) => {
               const text = e.target.value;
               setDone(null);
+              setLost(false);
               setDrafts((d) => ({ ...d, [key]: text }));
             }}
             onBlur={() => {
@@ -243,7 +250,7 @@ export function MaxKwFields({
         )}
       </div>
       <p role="status" aria-live="polite" className="m-0 text-sm text-muted">
-        {unsaved ? 'Not saved yet' : done}
+        {unsaved && !lost ? 'Not saved yet' : done}
       </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-bad-text">
