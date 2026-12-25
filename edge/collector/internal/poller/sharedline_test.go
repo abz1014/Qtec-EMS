@@ -28,6 +28,7 @@ type lineReader struct {
 	addrs   map[uint8][]uint16    // start address of every request, per unit
 	connErr bool                  // every request fails at once with driver.ErrConnection (gateway unreachable)
 	calls   map[uint8][]time.Time // start time of every request, per unit
+	refused []time.Time           // start time of every request answered with the connection error
 	attempt map[uint8]int
 }
 
@@ -66,6 +67,9 @@ func (l *lineReader) ReadRegisters(ctx context.Context, unit uint8, _ driver.Fun
 	l.attempt[unit]++
 	l.addrs[unit] = append(l.addrs[unit], start)
 	dead, connErr := l.dead[unit], l.connErr
+	if connErr {
+		l.refused = append(l.refused, l.calls[unit][len(l.calls[unit])-1])
+	}
 	if l.slowBad[unit] && start != 2999 {
 		dead = true
 	}
@@ -88,6 +92,12 @@ func (l *lineReader) ReadRegisters(ctx context.Context, unit uint8, _ driver.Fun
 	return make([]uint16, count), nil
 }
 func (l *lineReader) Close() error { return nil }
+
+func (l *lineReader) refusals() []time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]time.Time(nil), l.refused...)
+}
 
 func (l *lineReader) since(unit uint8, from time.Time) []time.Time {
 	l.mu.Lock()

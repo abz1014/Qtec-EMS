@@ -33,7 +33,9 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
 
    The database itself can be fine. Fix the certificate or the setting as in [../ops/collector-db-tls.md](../ops/collector-db-tls.md). A new or replaced certificate file is picked up without a restart; a change to `site.yaml` needs a restart. The readings are in the buffer meanwhile.
 
-6. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
+6. A meter that counts in kWh or MWh shows `config_error` (no value) for its energy counter in the live values while the database cannot be reached after a collector start. The readings are still buffered, and it goes away by itself when the database answers.
+
+7. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
 
 ## Fix
 
@@ -44,7 +46,7 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
   ```
 
 - Do not restart or delete anything in the collector. It reconnects and sends the buffered rows by itself (retry every 10 s by default).
-- If PostgreSQL will not start because of a settings change (for example `postgresql.conf`), `docs/admin-steps-2a.md` ("Undo") describes putting back the saved `postgresql.conf.bak-<timestamp>`.
+- If PostgreSQL will not start because of a settings change (for example `postgresql.conf`): copy the newest saved `postgresql.conf.bak-<timestamp>` in the PostgreSQL data folder over `postgresql.conf`, then start the service. If there is no saved copy, ask the developer.
 - If data is damaged or lost, go to [restoring-from-backup.md](restoring-from-backup.md). Do not do that on your own without the developer.
 
 ## When to escalate

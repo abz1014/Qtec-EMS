@@ -51,6 +51,7 @@ remote site.
    ```powershell
    New-Item -ItemType Directory -Force C:\ProgramData\QtecEMS\certs
    icacls C:\ProgramData\QtecEMS\certs /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   icacls C:\ProgramData\QtecEMS\certs /setowner "*S-1-5-32-544"
    Copy-Item <ca-file> C:\ProgramData\QtecEMS\certs\db-ca.pem
    ```
 2. In `site.yaml`:
@@ -62,8 +63,10 @@ database:
   sslrootcert: C:/ProgramData/QtecEMS/certs/db-ca.pem
 ```
 
-3. In an Administrator PowerShell run `collector validate -config site.yaml`.
-4. Start the collector. The password is still read from `password_env` /
+3. In an Administrator PowerShell run
+   `C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml`
+   (before an upgrade, the new release's `bin\collector.exe`).
+4. Start or restart the collector. The password is still read from `password_env` /
    `password_file`; it is never written to the log or into any error text.
 
 ## What `validate` checks
@@ -81,7 +84,9 @@ Exit code 3 means the collector can run: it reads the meters and buffers. It
 does not stop collection, so a script must not treat it like exit code 1.
 
 `validate` does not connect, so it cannot tell whether the CA is the right one
-or the server name matches.
+or the server name matches. Result 0 does not prove that the connection works:
+after the start, `curl.exe -s http://127.0.0.1:9108/healthz` must show
+`"db": true`.
 
 ## Things to know
 
@@ -89,6 +94,8 @@ or the server name matches.
   like `password_file`. Use a full path.
 - If `host` is an IP address, the server certificate must list that IP in its
   SANs. Otherwise verify-full fails with `doesn't contain any IP SANs`.
+- Without `sslrootcert` in `site.yaml`, an environment variable `PGSSLROOTCERT`
+  that names a missing file stops the start of the collector: remove it.
 - A missing or wrong certificate does not stop the collector. It reads meters,
   buffers, and tries again every `retry_interval`. A fixed or replaced CA file
   is picked up without a restart. A change to `site.yaml` needs a restart.
