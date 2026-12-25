@@ -59,12 +59,12 @@ function Invoke-PsqlNative([string[]]$PsqlArgs) {
 }
 
 function Invoke-Psql([string[]]$PsqlArgs) {
-    $out = Invoke-PsqlNative (@('-X', '-q', '-v', 'ON_ERROR_STOP=1') + $PsqlArgs)
+    $out = Invoke-PsqlNative (@('-w', '-X', '-q', '-v', 'ON_ERROR_STOP=1') + $PsqlArgs)
     foreach ($l in $out) { Write-Host "$l" }
 }
 
 function Get-Scalar([string]$sql) {
-    $out = Invoke-PsqlNative @('-X', '-q', '-At', '-F', ' ', '-v', 'ON_ERROR_STOP=1', '-d', $Dsn, '-c', $sql)
+    $out = Invoke-PsqlNative @('-w', '-X', '-q', '-At', '-F', ' ', '-v', 'ON_ERROR_STOP=1', '-d', $Dsn, '-c', $sql)
     return ($out | Out-String).Trim()
 }
 

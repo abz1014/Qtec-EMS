@@ -19,4 +19,4 @@ Key names in the repo: Windows service `QtechEmsCollector`; collector health `ht
 | Upgrading the software at a site | [upgrading-the-software.md](upgrading-the-software.md) |
 | Restoring from backup | [restoring-from-backup.md](restoring-from-backup.md) |
 
-Related: [../backup-restore.md](../backup-restore.md), [../../edge/collector/README.md](../../edge/collector/README.md).
+Related: [../backup-restore.md](../backup-restore.md), the collector notes (`edge/collector/README.md` in the repository).
