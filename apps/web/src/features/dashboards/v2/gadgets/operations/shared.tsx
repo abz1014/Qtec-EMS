@@ -28,11 +28,16 @@ export function useResolvedPeriod(
   doc: GadgetDoc,
   period: PeriodPreset | null,
   fallback: PeriodPreset,
+  /** false keeps midnight cuts. */
+  productionDay = true,
 ) {
   const now = useNow();
   const preset = period ?? doc.period ?? fallback;
   const cut = usePeriodCut();
-  return useMemo(() => resolvePeriod(preset, now, 'none', cut), [preset, now, cut]);
+  return useMemo(
+    () => resolvePeriod(preset, now, 'none', productionDay ? cut : undefined),
+    [preset, now, cut, productionDay],
+  );
 }
 
 /** Reports the body's table to the card (`useGadgetCsv`); the value is kept stable while its content is equal. */

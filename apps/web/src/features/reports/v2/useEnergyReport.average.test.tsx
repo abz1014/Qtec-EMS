@@ -22,7 +22,10 @@ const run: RunParams = {
 };
 
 /** Two sites; the server answers /energy/average only for a request that names its site (as the real one does). */
-function stub(average: (u: URL) => Response) {
+function stub(
+  average: (u: URL) => Response,
+  { meters = ['d1'], withSeries = ['d1'] }: { meters?: string[]; withSeries?: string[] } = {},
+) {
   const calls: URL[] = [];
   vi.stubGlobal(
     'fetch',
@@ -48,14 +51,14 @@ function stub(average: (u: URL) => Response) {
               deviceId: null,
               isTotal: false,
             },
-            {
-              id: 'm1',
+            ...meters.map((deviceId, i) => ({
+              id: `m${i + 1}`,
               parentId: 'site',
               kind: 'meter',
-              name: 'M1',
-              deviceId: 'd1',
+              name: `M${i + 1}`,
+              deviceId,
               isTotal: false,
-            },
+            })),
           ],
           unassigned: [],
           retired: [],
@@ -72,16 +75,14 @@ function stub(average: (u: URL) => Response) {
           nodes: [],
           unassigned: [],
           warnings: [],
-          devices: [
-            {
-              deviceId: 'd1',
-              tagKey: 'e_act_del',
-              unit: 'Wh',
-              series: [],
-              total: null,
-              complete: true,
-            },
-          ],
+          devices: withSeries.map((deviceId) => ({
+            deviceId,
+            tagKey: 'e_act_del',
+            unit: 'Wh',
+            series: [],
+            total: null,
+            complete: true,
+          })),
         });
       return json({});
     }),
@@ -120,6 +121,19 @@ describe('Energy Usage report: the average call (B-1)', () => {
     expect(avg.searchParams.get('siteId')).toBe('s1');
     const nodes = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
     expect(avg.searchParams.get('siteId')).toBe(nodes.searchParams.get('siteId'));
+  });
+
+  it('asks only for meters that have the energy series (the same list the PDF and Excel report use)', async () => {
+    const calls = stub(
+      () => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }),
+      { meters: ['d1', 'd2'], withSeries: ['d1'] },
+    );
+    const { result } = render(client());
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const asked = calls
+      .filter((u) => u.pathname.endsWith('/energy/average'))
+      .map((u) => u.searchParams.getAll('deviceId'));
+    expect(asked).toEqual([['d1']]);
   });
 
   it('a failed average shows the error with a retry, not a report that says "no data" and not a spinner', async () => {

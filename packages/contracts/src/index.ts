@@ -1,5 +1,6 @@
 export * from "./alarms";
 export * from "./balance";
+export * from "./bill";
 export * from "./common";
 export * from "./dashboard";
 export * from "./devices";
