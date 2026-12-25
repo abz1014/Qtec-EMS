@@ -464,6 +464,32 @@ describe('replay of stored minutes with their min and max', () => {
     expect(core.snapshot('hi|m1|hi')).toMatchObject({ tagKey: 'v_bn', extremePhase: 'L2' });
   });
 
+  it('two levels (N-12): the alarm level and the warning read the same figure, one value is one alarm', async () => {
+    const two = hi({
+      twoLevel: true,
+      delayOnS: 30,
+      levels: {
+        hi: { setpoint: 100, priority: 'medium' },
+        hihi: { setpoint: 120, priority: 'high' },
+      },
+    });
+    // minute 1: the peak passes both limits, the whole minute only the warning; minute 3: the whole minute both
+    const rows = [
+      flat(90, 0),
+      [1, 105, 115, 130] as Minute,
+      flat(90, 2),
+      [3, 125, 126, 130] as Minute,
+    ].map((m) => bucket(m));
+    const { core, events } = await replay([two], rows, 4);
+    expect(events).toEqual([
+      ['pickup', 2, 105],
+      ['dropout', 2, 90],
+      ['pickup', 4, 125],
+    ]);
+    expect(core.snapshot('hi|m1|hihi')?.state).toBe('active_unacked');
+    expect(core.snapshot('hi|m1|hi')?.state ?? 'normal').not.toBe('active_unacked');
+  });
+
   it('demand reads the max without a delay and the min with one', async () => {
     const mdi = (delayOnS: number) =>
       rule('demand_mdi', { id: 'd', warnPct: 90, delayOnS, deviceIds: ['m1'] });
