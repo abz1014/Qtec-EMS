@@ -30,7 +30,8 @@ Commands:
   start      start the installed service
   stop       stop the installed service
   status     print the service status
-  validate   load the config, print the poll plan and exit (0 = valid, 1 = errors)
+  validate   load the config, print the poll plan and exit (0 = valid, 1 = errors,
+             3 = runs, but cannot connect to the database securely)
   version    print version, Go version and platform
   dump       read-only raw register dump of one meter (see "collector dump -h")
   commission read-only commissioning report of one meter (see "collector commission -h")

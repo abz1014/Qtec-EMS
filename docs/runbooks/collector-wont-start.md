@@ -16,7 +16,7 @@ Paths use the layout made by `tools/dev-admin-setup.ps1`. Use the real folder of
    sc.exe qfailure QtechEmsCollector
    ```
 
-3. Check the config. `validate` prints the poll plan, or `INVALID: ...` with the reason:
+3. Check the config. `validate` prints the poll plan, or `INVALID: ...` with the reason. The plan is also printed when the database settings are bad (`CANNOT CONNECT SECURELY: ...`), so read the last lines. That is a database security or certificate problem and not why the service is stopped. **Unless step 1 told you not to start anything**, start it: it reads the meters and buffers. Then fix it ([../ops/collector-db-tls.md](../ops/collector-db-tls.md)).
 
    ```powershell
    C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml
