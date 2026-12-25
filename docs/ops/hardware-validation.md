@@ -175,7 +175,7 @@ Below, `230` and `400` are the nominal line-to-neutral and line-to-line volts of
 New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
 $collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
 & $collector stop
-& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -samples 2 -interval 60s -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
 & $collector start
 C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
@@ -192,7 +192,7 @@ pnpm --filter "@qtech-ems/api" build
 New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
 Set-Location edge\collector
 go build -o C:\Commissioning\collector.exe ./cmd/collector
-C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -samples 2 -interval 60s -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
 Set-Location ..\..\apps\api
 node dist\cli.js commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 Set-Location ..\..
@@ -220,19 +220,19 @@ The report has a column **Value on meter screen** (empty, for the engineer to wr
 
 If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
 
-**Before signing**, write the meter's Max kW from EMS Setup on the report line "Max kW set in the EMS: ____ kW".
-
 **What to do next.** No answer: check power, unit id, IP or baud and parity, then A/B wiring. "Illegal data address" on many blocks: wrong meter type or template; compare the model on the label. One phase at 0 V: check that phase's fuse and voltage lead. Negative kW: see section 4.6 below. Then run the check again.
 
 The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
 
 A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
 
-**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. With `-samples 2` or more under load, an `e_act_del` that reads the same in every reading is NOT VERIFIED; use `-interval 60s` so a working counter has time to move. A reading lower than the one before it is NOT VERIFIED (reset, rollover or fault). A value outside the template's own range is NOT CHECKED. When the movement could not be judged (one reading only, or no load in a reading), the line can PASS and its detail says so.
+**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. With `-samples 2` or more under load, an `e_act_del` that reads the same in every reading is NOT VERIFIED; use `-interval 60s` so a working counter has time to move. A reading lower than the one before it is NOT VERIFIED (reset, rollover or fault). A value outside the template's own range is NOT CHECKED. When the movement could not be judged (one reading only, or total kW zero or negative in a reading: compare it with the three phases and the meter screen), the line can PASS and its detail says so.
 
 **A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
 
 Not decided by this report (the same section name is in the report): whether the serial number, CT/PT ratios and wiring mode are correct (the engineer compares them with the meter screen and the site drawing), and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
+
+**Before signing**, write the meter's Max kW from EMS Setup on the report line "Max kW set in the EMS: ____ kW".
 
 ---
 

@@ -815,7 +815,8 @@ func TestNoKWhOrTotalKWValueIsIncomplete(t *testing.T) {
 		}
 		v := Judge(full(fullFacts, all(func(p *[]PointResult) { noValue(at(*p))(p) })))
 		assert.Equal(t, StatusIncomplete, v.Overall, key)
-		assert.Equal(t, "not read: "+key+" (no value read)", check(v, name).Detail)
+		assert.Equal(t, "not read: "+key+" (no value read); check the register in the template", check(v, name).Detail)
+		assert.Equal(t, "both give a value; the kWh counter moves under load (2 or more readings)", check(v, name).Limit)
 
 		v = Judge(full(fullFacts, all(func(p *[]PointResult) { without(at(*p))(p) })))
 		assert.Equal(t, StatusIncomplete, v.Overall, key)
@@ -918,7 +919,7 @@ func kwhRun(kw, kwh []float64) *Verdict {
 }
 
 func TestKWhCounterMovement(t *testing.T) {
-	const down = "e_act_del went down between the readings (reset, rollover or fault)"
+	const down = "e_act_del went down between the readings (reset, rollover or fault); read again, and compare the counter with the meter screen"
 	for name, c := range map[string]struct {
 		kw, kwh []float64
 		result  Status
@@ -931,9 +932,10 @@ func TestKWhCounterMovement(t *testing.T) {
 		"moves in the third":    {[]float64{15, 15, 15}, []float64{1000, 1000, 1010}, StatusPass, ""},
 		"stands, scale 10":      {[]float64{15, 15, 15}, []float64{1000, 1000, 1000}, StatusNotVerified, "(one register step is 10 Wh)"},
 		"one reading":           {[]float64{15}, []float64{1000}, StatusPass, "counter movement not checked: one reading only"},
-		"load in one reading":   {[]float64{15, 0}, []float64{1000, 1000}, StatusPass, "counter movement not checked: no load in reading 2"},
-		"no load in the second": {[]float64{15, 0, 15}, []float64{1000, 1000, 1000}, StatusPass, "no load in reading 2"},
-		"export":                {[]float64{-15, -15}, []float64{1000, 1000}, StatusPass, "no load in reading 1"},
+		"load in one reading":   {[]float64{15, 0}, []float64{1000, 1000}, StatusPass, "counter movement not checked: total kW was zero or negative in reading 2; compare it with the three phases and the meter screen"},
+		"no load in the second": {[]float64{15, 0, 15}, []float64{1000, 1000, 1000}, StatusPass, "zero or negative in reading 2"},
+		"export":                {[]float64{-15, -15}, []float64{1000, 1000}, StatusPass, "zero or negative in reading 1"},
+		"stands at 0.1 kW":      {[]float64{0.1, 0.1}, []float64{1000, 1000}, StatusNotVerified, "did not move"},
 	} {
 		got := check(kwhRun(c.kw, c.kwh), kwhCheck)
 		assert.Equal(t, c.result, got.Result, name)
@@ -953,7 +955,7 @@ func TestKWhOrTotalKWOutsideTheTemplatesRange(t *testing.T) {
 			(*p)[i].Samples[0].Decoded = &Decoded{Quality: "bad_value", Text: "5"}
 		})))
 		assert.Equal(t, StatusNotChecked, check(v, kwhCheck).Result, key)
-		assert.Equal(t, key+": value outside the template's range", check(v, kwhCheck).Detail)
+		assert.Equal(t, key+": value outside the template's range; compare with the meter screen and check the unit and scale in the template", check(v, kwhCheck).Detail)
 		assert.Equal(t, StatusIncomplete, v.Overall, key)
 	}
 }

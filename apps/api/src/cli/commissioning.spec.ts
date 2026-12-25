@@ -198,6 +198,26 @@ describe('commissioning render', () => {
       expect(existsSync(xlsx)).toBe(false);
     });
 
+    it('writes only .pdf and .xlsx files, also with --force', async () => {
+      const { root, json } = install();
+      mkdirSync(join(root, 'templates'));
+      const template = join(root, 'templates', 't.yaml');
+      writeFileSync(template, 'keep');
+      for (const flag of ['--pdf', '--xlsx']) {
+        const args = ['commissioning', 'render', json, flag, template, '--force'];
+        expect(await runCli(args, {}, io)).toBe(2);
+      }
+      expect(readFileSync(template, 'utf8')).toBe('keep');
+      expect(await to(json, join(dir, 'R.PDF'))).toBe(0);
+    });
+
+    it('allows a folder with only bin and data: it is not an install', async () => {
+      const { json } = install();
+      mkdirSync(join(dir, 'other', 'bin'), { recursive: true });
+      mkdirSync(join(dir, 'other', 'data'), { recursive: true });
+      expect(await to(json, join(dir, 'other', 'data', 'report.pdf'))).toBe(0);
+    });
+
     it('allows a folder beside them, and data folders that are not an install', async () => {
       const { root, json } = install();
       expect(await to(json, join(root, 'report.pdf'))).toBe(0);

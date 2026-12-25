@@ -1095,9 +1095,9 @@ func TestKWhCounterOnTheSimulator(t *testing.T) {
 			require.Equal(t, 3, code, errs) // this template is never a PASS
 			raw, err := os.ReadFile(md)
 			require.NoError(t, err)
-			want := "| kWh and total kW values | required | both give a value | NOT VERIFIED | e_act_del did not move"
+			want := "| kWh and total kW values | required | both give a value; the kWh counter moves under load (2 or more readings) | NOT VERIFIED | e_act_del did not move"
 			if moves {
-				want = "| kWh and total kW values | required | both give a value | PASS |"
+				want = "| kWh and total kW values | required | both give a value; the kWh counter moves under load (2 or more readings) | PASS |"
 			} else {
 				assert.Contains(t, string(raw), "one register step is 1 "+unit)
 			}

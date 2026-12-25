@@ -112,6 +112,11 @@ export async function commissioningCommand(args: string[], io: CliIo): Promise<n
       );
       return 1;
     }
+    // Never another kind of file: --force must not replace a template or a settings file.
+    if (out && !/\.(pdf|xlsx)$/i.test(out)) {
+      io.err(`${out} does not end in .pdf or .xlsx`);
+      return 2;
+    }
     if (out && existsSync(out) && !force) {
       io.err(`${out} already exists; use --force to overwrite it`);
       return 1;

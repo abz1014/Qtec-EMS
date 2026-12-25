@@ -266,12 +266,12 @@ func counterMovement(r *Report) (Status, string) {
 	}
 	for i := 1; i < len(kwh); i++ {
 		if kwh[i] < kwh[i-1] {
-			return StatusNotVerified, "e_act_del went down between the readings (reset, rollover or fault)"
+			return StatusNotVerified, "e_act_del went down between the readings (reset, rollover or fault); read again, and compare the counter with the meter screen"
 		}
 	}
 	for i, val := range kw {
 		if val <= 0 {
-			return StatusPass, fmt.Sprintf("counter movement not checked: no load in reading %d", i+1)
+			return StatusPass, fmt.Sprintf("counter movement not checked: total kW was zero or negative in reading %d; compare it with the three phases and the meter screen", i+1)
 		}
 	}
 	if slices.Max(kwh) != kwh[0] {
@@ -651,22 +651,25 @@ func judgeReading(r *Report) *Verdict {
 	// The kWh counter and the total kW are what the client is billed from: a
 	// run without a value for one of them cannot pass.
 	{
-		c := Check{Name: kwhCheck, Limit: "both give a value", Result: StatusPass}
+		c := Check{Name: kwhCheck, Limit: "both give a value; the kWh counter moves under load (2 or more readings)", Result: StatusPass}
 		if _, missing := readings("e_act_del", "p_total"); len(missing) > 0 {
-			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")
+			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")+"; check the register in the template"
 		}
 		// A value the template's own range refuses is not a reading to bill from.
+		var outside []string
 		for _, key := range []string{"e_act_del", "p_total"} {
 			if s, ok := byKey[key].lastGood(); ok && s.Decoded != nil && s.Decoded.Quality != model.QualityGood.String() {
 				if _, has := valueOf(byKey[key]); has {
-					c.Result = StatusNotChecked
-					why := key + ": value outside the template's range"
-					if c.Detail != "" {
-						why = c.Detail + "; " + why
-					}
-					c.Detail = why
+					outside = append(outside, key+": value outside the template's range")
 				}
 			}
+		}
+		if len(outside) > 0 {
+			why := strings.Join(outside, "; ") + "; compare with the meter screen and check the unit and scale in the template"
+			if c.Detail != "" {
+				why = c.Detail + "; " + why
+			}
+			c.Result, c.Detail = StatusNotChecked, why
 		}
 		add(c)
 	}

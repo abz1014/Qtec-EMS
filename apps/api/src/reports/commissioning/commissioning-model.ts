@@ -180,6 +180,11 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     ...extra,
   ];
 
+  // A PASS line that carries a remark is easy to miss: say it in the notes too.
+  const kwh = checks.find((c) => c.name === 'kWh and total kW values');
+  if (kwh?.result === 'pass' && kwh.detail)
+    notes.push(`kWh counter: ${kwh.detail}. Read again with -samples 2 -interval 60s under load.`);
+
   const model: ReportModel = {
     title: `Commissioning report: ${r.device.id}`,
     ...(r.missingRegisters.length > 0
@@ -263,17 +268,13 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     notes.push(
       'This meter template lists no serial number, CT/PT ratio or wiring mode register, so none was read. Write them from the meter screen in the meter identity table.',
     );
-  // Directly before the sign-off, in the table part of both files. This tool reads no database, so the
-  // engineer writes the setting in.
-  model.subTables.push({
-    title: 'Before signing',
-    headers: ['Write in from the EMS'],
-    rows: [['Max kW set in the EMS: ____________ kW (required before signing)']],
-  });
   model.subTables.push({
     title: 'Sign-off',
     headers: ['Role', 'Name', 'Signature', 'Date'],
+    writeIn: true,
     rows: [
+      // This tool reads no database, so the engineer writes the setting in before signing.
+      ['Max kW set in the EMS: ____________ kW (required before signing)', '', '', ''],
       [signRole('Engineer', r.signoff.engineerRole), r.signoff.engineer, '', ''],
       [signRole('Client representative', r.signoff.clientRepRole), r.signoff.clientRep, '', ''],
     ],

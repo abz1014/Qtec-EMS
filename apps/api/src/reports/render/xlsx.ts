@@ -16,6 +16,8 @@ interface Table {
   rows: Cell[][];
   totalRow?: Cell[];
   shareCol?: number;
+  /** Filled in by hand: one page, tall rows, wide empty columns. */
+  writeIn?: boolean;
 }
 
 const GREEN_DARK = 'FF377D3F';
@@ -148,7 +150,8 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
       }),
     );
     const writeRow = (cells: Cell[], bold: boolean): void =>
-      add((r) =>
+      add((r) => {
+        if (t.writeIn) r.height = 30; // room to write by hand
         cells.forEach((v, i) => {
           const val = num(v);
           if (val === null) return; // empty cell, never 0
@@ -164,8 +167,8 @@ export async function renderXlsx(model: ReportModel, opts: RenderOptions = {}): 
             c.font = { bold: true };
             c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN_LIGHT } };
           }
-        }),
-      );
+        });
+      });
     for (const row of t.rows) {
       writeRow(row, false);
       if (++n % YIELD_EVERY_ROWS === 0) {
