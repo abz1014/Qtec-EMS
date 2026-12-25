@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
 func setF(f *fake, tpl *config.Template, key string, v float32) {
@@ -294,7 +297,11 @@ func all(mod ...func(*[]PointResult)) []PointResult {
 		pt("freq", "Hz", 50), pt("p_a", "kW", 5), pt("p_b", "kW", 5), pt("p_c", "kW", 5),
 		pt("pf_a", "", 0.95), pt("pf_b", "", 0.95), pt("pf_c", "", 0.95),
 		pt("i_a", "A", 100), pt("i_b", "A", 100), pt("i_c", "A", 100),
+		pt("e_act_del", "Wh", 1000), pt("p_total", "kW", 15),
 	}
+	// The counter is read twice and moves: a pass needs two readings.
+	kwh := &pts[len(pts)-2]
+	kwh.Samples = append(kwh.Samples, pt("e_act_del", "Wh", 1001).Samples[0])
 	for _, m := range mod {
 		m(&pts)
 	}
@@ -523,7 +530,7 @@ func TestMissingRegistersLineAndIdentityChecks(t *testing.T) {
 	}
 
 	r = &Report{Facts: fullFacts, Points: all(func(p *[]PointResult) { *p = (*p)[:10] }), Template: loadTemplate(t)}
-	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor, phase current"
+	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor, phase current, kWh counter, total kW"
 	assert.Equal(t, line, Judge(r).MissingLine())
 	md.Reset()
 	require.NoError(t, r.WriteMarkdown(&md))
@@ -803,6 +810,26 @@ func TestPointWithNoValueInALaterReadingIsNamed(t *testing.T) {
 	assert.Equal(t, []string{"freq"}, pointsWithNoValue(r))
 }
 
+// No value for the kWh counter or the total kW, or no such point: INCOMPLETE.
+func TestNoKWhOrTotalKWValueIsIncomplete(t *testing.T) {
+	const name = "kWh and total kW values"
+	assert.Equal(t, StatusPass, check(Judge(full(fullFacts, all())), name).Result)
+	for key, label := range map[string]string{"e_act_del": "kWh counter", "p_total": "total kW"} {
+		at := func(p []PointResult) int {
+			return slices.IndexFunc(p, func(x PointResult) bool { return x.Tag.Key == key })
+		}
+		v := Judge(full(fullFacts, all(func(p *[]PointResult) { noValue(at(*p))(p) })))
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+		assert.Contains(t, check(v, name).Detail, "not read: "+key+" (no value read); check the register in the template")
+		assert.Equal(t, "both give a value; the kWh counter moves under load (2 or more readings)", check(v, name).Limit)
+
+		v = Judge(full(fullFacts, all(func(p *[]PointResult) { without(at(*p))(p) })))
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+		assert.Equal(t, StatusNotChecked, check(v, name).Result)
+		assert.Contains(t, v.Missing, label)
+	}
+}
+
 func TestMeterWithNoValueAtAll(t *testing.T) {
 	v := Judge(full(fullFacts, all(func(p *[]PointResult) {
 		for i := range *p {
@@ -826,6 +853,7 @@ func TestMarkdownForTheEngineer(t *testing.T) {
 		"| Meter model (exact, from the label) |",
 		"| Firmware version |",
 		"| Site | ____________ |",
+		"Max kW set in the EMS: ____________ kW (required before signing)",
 		"a kWh counter that stands still",
 		"a kW scale 1000 times too high",
 		"A 3-wire meter that gives no phase-to-neutral values can never reach PASS.",
@@ -838,4 +866,107 @@ func TestMarkdownForTheEngineer(t *testing.T) {
 	md.Reset()
 	require.NoError(t, r.WriteMarkdown(&md))
 	assert.Contains(t, md.String(), "It is not a pass.")
+}
+
+// With two or more readings under load, a kWh counter that does not move is not
+// verified; without load, with one reading, or when it moves, nothing changes.
+// kwhRun judges a counter with a step of 10 Wh, read with gap between the
+// readings: p_total, each phase kW and e_act_del have one value per reading.
+func kwhRun(gap time.Duration, unit string, scale float64, kw, phases, kwh []float64) *Verdict {
+	return Judge(full(fullFacts, all(func(p *[]PointResult) {
+		for i := range *p {
+			pnt := &(*p)[i]
+			vals := kwh
+			switch pnt.Tag.Key {
+			case "e_act_del":
+				pnt.Tag.Scale, pnt.Tag.Unit = scale, unit
+			case "p_total":
+				vals = kw
+			case "p_a", "p_b", "p_c":
+				vals = phases[len(phases)-1:]
+				if pnt.Tag.Key == "p_a" {
+					vals = phases[:1]
+				}
+			default:
+				continue
+			}
+			pnt.Samples = nil
+			for n := range kwh {
+				sm := pt(pnt.Tag.Key, pnt.Tag.Unit, vals[min(n, len(vals)-1)]).Samples[0]
+				sm.Outcome.At = time.Unix(0, 0).Add(time.Duration(n) * gap)
+				pnt.Samples = append(pnt.Samples, sm)
+			}
+		}
+	})))
+}
+
+func TestKWhCounterMovement(t *testing.T) {
+	const down = "e_act_del went down between the readings (reset, rollover or fault); read again, and compare the counter with the meter screen"
+	const one = "one reading only: a pass needs at least two"
+	loaded, idle := []float64{5}, []float64{0}
+	for name, c := range map[string]struct {
+		gap             time.Duration
+		unit            string
+		scale           float64
+		kw, phases, kwh []float64
+		result          Status
+		detail          string
+	}{
+		"lower":                  {time.Hour, "Wh", 10, []float64{15}, loaded, []float64{5000, 4000}, StatusNotVerified, down},
+		"lower without load":     {time.Hour, "Wh", 10, idle, idle, []float64{5000, 4000}, StatusNotVerified, down},
+		"lower in the third":     {time.Hour, "Wh", 10, []float64{15}, loaded, []float64{10, 20, 15}, StatusNotVerified, down},
+		"moves in the third":     {time.Second, "Wh", 10, []float64{15}, loaded, []float64{1000, 1000, 1010}, StatusPass, ""},
+		"one reading":            {0, "Wh", 10, []float64{15}, loaded, []float64{1000}, StatusNotVerified, one},
+		"one reading, no load":   {0, "Wh", 10, idle, idle, []float64{1000}, StatusNotVerified, one},
+		"two readings":           {time.Hour, "Wh", 10, []float64{15}, loaded, []float64{1000, 1000}, StatusNotVerified, "(one register step is 10 Wh)"},
+		"three readings":         {time.Hour, "Wh", 10, []float64{15}, loaded, []float64{1000, 1000, 1000}, StatusNotVerified, "did not move"},
+		"no load":                {time.Hour, "Wh", 10, idle, idle, []float64{1000, 1000}, StatusPass, "total kW and every phase kW read zero"},
+		"load on one phase":      {time.Hour, "Wh", 10, idle, []float64{2, 0}, []float64{1000, 1000}, StatusNotVerified, "did not move"},
+		"total 0, loaded phases": {time.Hour, "Wh", 10, idle, []float64{2}, []float64{1000, 1000}, StatusNotVerified, "did not move"},
+		"load in one reading":    {time.Hour, "Wh", 10, []float64{15, 0}, idle, []float64{1000, 1000}, StatusNotVerified, "did not move"},
+		"export":                 {time.Hour, "Wh", 10, []float64{-15}, []float64{-5}, []float64{1000, 1000}, StatusNotVerified, "did not move"},
+		// Two steps of 10 Wh at 15 kW take 4.8 s.
+		"just under, 10 Wh": {4700 * time.Millisecond, "Wh", 10, []float64{15}, loaded, []float64{1000, 1000}, StatusNotVerified, "too close together to judge (two register steps of 10 Wh at 15 kW); read again after 1 min"},
+		"just over, 10 Wh":  {4900 * time.Millisecond, "Wh", 10, []float64{15}, loaded, []float64{1000, 1000}, StatusNotVerified, "(one register step is 10 Wh); compare"},
+		// Whole kWh at 5 kW: 24 minutes. Three readings count from first to last.
+		"just under, 1 kWh":      {24*time.Minute - time.Second, "kWh", 0, []float64{5}, loaded, []float64{7, 7}, StatusNotVerified, "read again after 24 min (-samples 2 -interval 24m)"},
+		"at the time, 1 kWh":     {24 * time.Minute, "kWh", 0, []float64{5}, loaded, []float64{7, 7}, StatusNotVerified, "(one register step is 1 kWh); compare"},
+		"three, over in total":   {13 * time.Minute, "kWh", 0, []float64{5}, loaded, []float64{7, 7, 7}, StatusNotVerified, "; compare"},
+		"total 0, phases, under": {11 * time.Minute, "kWh", 0, idle, []float64{2}, []float64{7, 7}, StatusNotVerified, "at 6 kW); read again after 20 min"},
+	} {
+		v := kwhRun(c.gap, c.unit, c.scale, c.kw, c.phases, c.kwh)
+		got := check(v, kwhCheck)
+		assert.Equal(t, c.result, got.Result, "%s: %s", name, got.Detail)
+		if c.detail == "" {
+			assert.Empty(t, got.Detail, name)
+		} else {
+			assert.Contains(t, got.Detail, c.detail, name)
+		}
+		if c.result != StatusPass {
+			assert.NotEqual(t, StatusPass, v.Overall, name)
+		}
+	}
+}
+
+// A float register states no step size, so no waiting time is computed.
+func TestKWhCounterStepOfAFloatRegister(t *testing.T) {
+	_, known := stepKWh(config.Tag{Type: model.Float32, Unit: "kWh"})
+	assert.False(t, known)
+	step, known := stepKWh(config.Tag{Type: model.Int64, Unit: "MWh", Scale: 0.001})
+	assert.True(t, known)
+	assert.Equal(t, 1.0, step)
+}
+
+// A kWh or total kW value the template's range refuses is not checked.
+func TestKWhOrTotalKWOutsideTheTemplatesRange(t *testing.T) {
+	for _, key := range []string{"e_act_del", "p_total"} {
+		v := Judge(full(fullFacts, all(func(p *[]PointResult) {
+			i := slices.IndexFunc(*p, func(x PointResult) bool { return x.Tag.Key == key })
+			(*p)[i].Samples[0].Decoded = &Decoded{Quality: "bad_value", Text: "5"}
+		})))
+		assert.Equal(t, StatusNotChecked, check(v, kwhCheck).Result, key)
+		prefix := map[string]string{"e_act_del": "reading 1 of 2; "}[key]
+		assert.Equal(t, prefix+key+": value outside the template's range; compare with the meter screen and check the unit and scale in the template", check(v, kwhCheck).Detail)
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+	}
 }
