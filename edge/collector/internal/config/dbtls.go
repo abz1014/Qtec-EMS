@@ -49,10 +49,25 @@ func (d Database) TransportProblem() error {
 	if d.IsLocal() || d.SSLMode == "verify-full" {
 		return nil
 	}
-	return fmt.Errorf("database.host %q is another PC, so database.sslmode must be verify-full (it is %q). "+
+	here := "If the database is on this PC, set host: localhost"
+	if looksLikeThisPC(d.Host) {
+		here = `"` + d.Host + `" looks like this PC's own name: if the database is on this PC, set host: localhost`
+	}
+	return fmt.Errorf(`database.host "%s" is another PC, so database.sslmode must be verify-full (it is "%s"). `+
 		"Fix in site.yaml: set sslmode: verify-full, copy the database server's CA certificate to "+
-		`C:\ProgramData\%s and name it in database.sslrootcert; database.host must be a name in the server certificate. `+
-		"If the database is on this PC, set host: localhost", d.Host, d.SSLMode, CertsDirName)
+		`C:\ProgramData\%s and name it in database.sslrootcert; database.host must be a name in the server certificate. %s`,
+		d.Host, d.SSLMode, CertsDirName, here)
+}
+
+// looksLikeThisPC reports whether host is this PC's name, alone or with a
+// domain. It only words the message: the rule itself stays strict.
+func looksLikeThisPC(host string) bool {
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		return false
+	}
+	first, _, _ := strings.Cut(host, ".")
+	return strings.EqualFold(host, name) || strings.EqualFold(first, name)
 }
 
 // CheckCAFile opens the CA file of database.sslrootcert. err is set when the
@@ -62,12 +77,12 @@ func CheckCAFile(path string, now time.Time) (warnings []string, err error) {
 	b, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("database.sslrootcert %q is missing: %w", path, err)
+		return nil, fmt.Errorf("database.sslrootcert \"%s\" is missing: %w", path, err)
 	case errors.Is(err, fs.ErrPermission):
-		return nil, fmt.Errorf("database.sslrootcert %q cannot be read (the certificates folder is for the service "+
+		return nil, fmt.Errorf("database.sslrootcert \"%s\" cannot be read (the certificates folder is for the service "+
 			"account and administrators: run this as Administrator): %w", path, err)
 	case err != nil:
-		return nil, fmt.Errorf("database.sslrootcert %q cannot be read: %w", path, err)
+		return nil, fmt.Errorf("database.sslrootcert \"%s\" cannot be read: %w", path, err)
 	}
 	var certs []*x509.Certificate
 	for {
@@ -81,12 +96,12 @@ func CheckCAFile(path string, now time.Time) (warnings []string, err error) {
 		}
 		c, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, fmt.Errorf("database.sslrootcert %q holds a damaged certificate: %w", path, err)
+			return nil, fmt.Errorf("database.sslrootcert \"%s\" holds a damaged certificate: %w", path, err)
 		}
 		certs = append(certs, c)
 	}
 	if len(certs) == 0 {
-		return nil, fmt.Errorf("database.sslrootcert %q holds no PEM certificate", path)
+		return nil, fmt.Errorf("database.sslrootcert \"%s\" holds no PEM certificate", path)
 	}
 	var lastEnd time.Time // latest end date among the certificates valid now
 	var bad []string
@@ -101,13 +116,13 @@ func CheckCAFile(path string, now time.Time) (warnings []string, err error) {
 		}
 	}
 	if lastEnd.IsZero() {
-		return nil, fmt.Errorf("database.sslrootcert %q: %s", path, strings.Join(bad, "; "))
+		return nil, fmt.Errorf("database.sslrootcert \"%s\": %s", path, strings.Join(bad, "; "))
 	}
 	for _, m := range bad {
-		warnings = append(warnings, fmt.Sprintf("database.sslrootcert %q: %s", path, m))
+		warnings = append(warnings, fmt.Sprintf(`database.sslrootcert "%s": %s`, path, m))
 	}
 	if lastEnd.Sub(now) <= CAExpiryWarning {
-		warnings = append(warnings, fmt.Sprintf("database.sslrootcert %q expires soon, on %s: replace it before then",
+		warnings = append(warnings, fmt.Sprintf("database.sslrootcert \"%s\" expires soon, on %s: replace it before then",
 			path, lastEnd.Format(time.DateOnly)))
 	}
 	return warnings, nil

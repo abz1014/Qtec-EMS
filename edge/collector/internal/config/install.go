@@ -28,19 +28,24 @@ func (c *Config) CheckInstall() []string {
 
 	root := filepath.Dir(c.Dir)
 	if !samePath(c.TemplatesDir, filepath.Join(root, "templates")) {
-		warn("templates_dir is %q; the install's templates are in %q", c.TemplatesDir, filepath.Join(root, "templates"))
+		warn(`templates_dir is "%s"; the install's templates are in "%s"`, c.TemplatesDir, filepath.Join(root, "templates"))
 	}
 	inFolder := func(key, p, folder string) {
 		if dir := filepath.Join(root, folder); p != "" && !samePath(filepath.Dir(p), dir) {
-			warn("%s is %q; the install uses the folder %q", key, p, dir)
+			warn(`%s is "%s"; the install uses the folder "%s"`, key, p, dir)
 		}
 	}
 	inFolder("buffer.path", c.Buffer.Path, "data")
 	inFolder("logging.file", c.Logging.File, "logs")
 	if c.Database.PasswordFile == "" {
-		warn("database.password_file is not set; the install keeps the password in %q", filepath.Join(root, "secrets", "db-password.txt"))
+		warn(`database.password_file is not set; the install keeps the password in "%s"`, filepath.Join(root, "secrets", "db-password.txt"))
 	}
 	inFolder("database.password_file", c.Database.PasswordFile, "secrets")
+	if p := c.Database.PasswordFile; p != "" {
+		if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+			warn(`database.password_file "%s" does not exist`, p)
+		}
+	}
 
 	if err != nil {
 		warn("the database settings were not compared: %s cannot be read (%v)", env, err)
@@ -60,6 +65,9 @@ func (c *Config) CheckInstall() []string {
 	if !sameHost || port != strconv.Itoa(c.Database.Port) || name != c.Database.Name {
 		warn("the collector writes to database %s:%d/%s but the API of this install reads %s:%s/%s",
 			c.Database.Host, c.Database.Port, c.Database.Name, u.Hostname(), port, name)
+	}
+	if user := u.User.Username(); user != "" && user != c.Database.User {
+		warn(`database.user is "%s" but the API of this install logs in as "%s"`, c.Database.User, user)
 	}
 	return out
 }

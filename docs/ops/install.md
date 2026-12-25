@@ -159,6 +159,8 @@ C:\ProgramData\QtecEMS\db\scripts\install-nightly-backup.ps1 -Dsn postgres://<db
 
 ## Upgrade
 
+**Before anything is stopped**, in an Administrator PowerShell, run the **new** release's check on the installed settings: `<release>\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml`, then `$LASTEXITCODE`. `upgrade.ps1` does not do this itself yet. What to do for each result: [upgrade runbook](../runbooks/upgrading-the-software.md#check-the-new-release-before-anything-is-stopped).
+
 Meters that count in kWh, MWh or with a scale: read [Meters that do not count in Wh](../runbooks/upgrading-the-software.md#meters-that-do-not-count-in-wh) first.
 
 1. Copy the new release folder to the PC. Do not unpack it over the install folder. If the release brings database version 0029 (the Max kW guard), first run `db\scripts\energy_guard_precheck.sql`, and straight after the upgrade enter Max kW and look at the held list: see [the upgrade runbook](../runbooks/upgrading-the-software.md).

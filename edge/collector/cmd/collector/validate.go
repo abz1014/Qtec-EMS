@@ -10,8 +10,13 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
+// exitInsecure is validate's exit code when the collector can run (it reads
+// meters and buffers) but cannot connect to the database securely. Scripts
+// must be able to tell this from a config that stops the collector (exit 1).
+const exitInsecure = 3
+
 // cmdValidate loads the config, builds the registry and prints the poll plan.
-// It returns the process exit code (0 valid, 1 invalid).
+// It returns the process exit code (0 valid, 1 invalid, exitInsecure).
 func cmdValidate(path string, stdout, stderr io.Writer) int {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -44,9 +49,16 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 // this database: the installer runs validate before it changes anything.
 func checkDatabaseSecurity(db config.Database, stdout, stderr io.Writer) int {
 	code := 0
+	fail := func(err error) {
+		_, _ = fmt.Fprintf(stderr, "CANNOT CONNECT SECURELY: %v\n", err)
+		code = exitInsecure
+	}
 	if err := db.TransportProblem(); err != nil {
-		_, _ = fmt.Fprintf(stderr, "INVALID: %v\n", err)
-		code = 1
+		fail(err)
+	}
+	if db.SSLMode == "verify-full" && db.SSLRootCert == "" {
+		_, _ = fmt.Fprintln(stdout, "WARNING: database.sslrootcert is not set, so the server certificate is checked against "+
+			"the certificate store of this PC; for a company or site CA name its file there")
 	}
 	if db.SSLRootCert != "" {
 		warnings, err := config.CheckCAFile(db.SSLRootCert, time.Now())
@@ -54,9 +66,12 @@ func checkDatabaseSecurity(db config.Database, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
 		}
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "INVALID: %v\n", err)
-			code = 1
+			fail(err)
 		}
+	}
+	if code == exitInsecure {
+		_, _ = fmt.Fprintf(stderr, "This is a database security or certificate problem: the collector can run. It reads the "+
+			"meters and keeps the readings in its buffer until the problem is fixed (exit code %d).\n", exitInsecure)
 	}
 	return code
 }

@@ -35,16 +35,24 @@ A PC name or LAN address counts as another PC, even when it is this PC. Use
 
 With any other mode on a remote database the collector still starts, reads
 meters and keeps the readings in its local buffer, but it never connects.
-`collector validate` fails and names the fix, so run the new `validate` on the
-site's `site.yaml` **before** upgrading a remote site.
+`collector validate` says `CANNOT CONNECT SECURELY` (exit code 3) and names the
+fix, so run the new `validate` on the site's `site.yaml` **before** upgrading a
+remote site.
 
 ## Setup
 
 1. Put the CA certificate (public part only, PEM) in
    `C:\ProgramData\QtecEMS\certs`. Never copy the CA private key there. Only the
    service account (SYSTEM) and Administrators can open the folder.
-   `collector install` creates it; an upgraded site gets it when the service
-   starts.
+   `collector install` creates it; an upgraded site gets it when the new service
+   starts. To set up the certificate before that, make the folder by hand in an
+   Administrator PowerShell:
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\ProgramData\QtecEMS\certs
+   icacls C:\ProgramData\QtecEMS\certs /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+   Copy-Item <ca-file> C:\ProgramData\QtecEMS\certs\db-ca.pem
+   ```
 2. In `site.yaml`:
 
 ```yaml
@@ -62,10 +70,15 @@ database:
 
 | Finding | Result |
 |---|---|
-| Remote database without `verify-full` | fails |
-| CA file missing, unreadable, not a certificate, expired or not yet valid | fails |
+| Remote database without `verify-full` | exit code 3 |
+| CA file missing, unreadable, not a certificate, expired or not yet valid | exit code 3 |
+| Any other error in `site.yaml` or a template | exit code 1, `INVALID` |
 | CA certificate ends within 30 days | warning |
-| `site.yaml` differs from the install (database in `api.env`, install folders) | warning |
+| `verify-full` without `sslrootcert` | warning |
+| `site.yaml` differs from the install (database and user in `api.env`, install folders, password file) | warning |
+
+Exit code 3 means the collector can run: it reads the meters and buffers. It
+does not stop collection, so a script must not treat it like exit code 1.
 
 `validate` does not connect, so it cannot tell whether the CA is the right one
 or the server name matches.

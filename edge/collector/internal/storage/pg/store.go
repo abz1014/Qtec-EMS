@@ -72,10 +72,10 @@ func New(ctx context.Context, db config.Database, password string) (*Store, erro
 func checkCAFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("store: database.sslrootcert %q cannot be read: %w", path, err)
+		return fmt.Errorf("store: database.sslrootcert \"%s\" cannot be read: %w", path, err)
 	}
 	if !x509.NewCertPool().AppendCertsFromPEM(b) {
-		return fmt.Errorf("store: database.sslrootcert %q holds no PEM certificate", path)
+		return fmt.Errorf("store: database.sslrootcert \"%s\" holds no PEM certificate", path)
 	}
 	return nil
 }

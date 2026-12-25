@@ -25,7 +25,15 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
    Get-ChildItem 'C:\Program Files\PostgreSQL\17\data\log' | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 50
    ```
 
-5. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
+5. A certificate problem (database on another PC)? Look in the collector log for `DATABASE CERTIFICATE OR SECURE CONNECTION PROBLEM`; the reason is on the same line:
+
+   ```powershell
+   Select-String -Path C:\ProgramData\QtecEMS\logs\collector.log -Pattern 'DATABASE CERTIFICATE OR SECURE CONNECTION' | Select-Object -Last 3
+   ```
+
+   The database itself can be fine. Fix the certificate or the setting as in [../ops/collector-db-tls.md](../ops/collector-db-tls.md). A new or replaced certificate file is picked up without a restart; a change to `site.yaml` needs a restart. The readings are in the buffer meanwhile.
+
+6. Check the collector keeps working: `curl.exe -s http://127.0.0.1:9108/healthz` should still show `scheduler: true` and `buffer: true`. The collector keeps readings in a local file (`buffer.db`) while the database is down and sends them when it returns.
 
 ## Fix
 

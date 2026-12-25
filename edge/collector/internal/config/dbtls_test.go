@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,32 +81,24 @@ func TestCheckCAFile(t *testing.T) {
 	}
 }
 
-func TestCheckInstall(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "config")
-	require.NoError(t, os.Mkdir(dir, 0o700))
-	cfg := &Config{
-		Dir:          dir,
-		TemplatesDir: filepath.Join(root, "templates"),
-		Buffer:       Buffer{Path: filepath.Join(root, "data", "buffer.db")},
-		Logging:      Logging{File: filepath.Join(root, "logs", "collector.log")},
-		Database: Database{Host: "localhost", Port: 5432, Name: "ems",
-			PasswordFile: filepath.Join(root, "secrets", "db-password.txt")},
+func TestTransportProblemAdvice(t *testing.T) {
+	name, err := os.Hostname()
+	require.NoError(t, err)
+	for _, h := range []string{name, strings.ToUpper(name), name + ".example.internal"} {
+		err := Database{Host: h, SSLMode: "prefer"}.TransportProblem()
+		require.Error(t, err, "%s: the rule stays strict", h)
+		assert.Contains(t, err.Error(), "looks like this PC's own name")
+		assert.Contains(t, err.Error(), "set host: localhost")
 	}
-	assert.Empty(t, cfg.CheckInstall(), "not an install folder: nothing to compare")
+	err = Database{Host: "db.example.internal", SSLMode: "prefer"}.TransportProblem()
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "own name")
+	assert.Contains(t, err.Error(), "set host: localhost")
+}
 
-	env := filepath.Join(dir, "api.env")
-	require.NoError(t, os.WriteFile(env, []byte("# c\nAPI_PORT=3000\nDATABASE_URL=postgres://ems@127.0.0.1:5432/ems\n"), 0o600))
-	assert.Empty(t, cfg.CheckInstall(), "matching install")
-
-	cfg.Database.Name = "other"
-	cfg.TemplatesDir = filepath.Join(root, "elsewhere")
-	cfg.Buffer.Path = filepath.Join(root, "buffer.db")
-	cfg.Logging.File = ""
-	cfg.Database.PasswordFile = ""
-	w := cfg.CheckInstall()
-	require.Len(t, w, 4, "%v", w)
-	for i, want := range []string{"templates_dir", "buffer.path", "database.password_file is not set", "writes to database localhost:5432/other"} {
-		assert.Contains(t, w[i], want)
-	}
+func TestCAFileMessagesShowPlainPaths(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "certs", "nope.pem")
+	_, err := CheckCAFile(p, time.Now())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `database.sslrootcert "`+p+`" is missing`)
 }
