@@ -209,7 +209,7 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
         new Date('2025-03-12T07:00:00Z'),
       );
     expect(minutes).toHaveLength(29);
-    expect(minutes.at(-1)!.ts.toISOString()).toBe('2025-03-12T06:28:00.000Z');
+    expect(new Date(minutes.at(-1)!.ms).toISOString()).toBe('2025-03-12T06:28:00.000Z');
   });
 
   it('a meter with only counters is given a date, and demand is kept to it', async () => {
