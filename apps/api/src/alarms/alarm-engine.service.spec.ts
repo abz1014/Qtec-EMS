@@ -1448,6 +1448,12 @@ describe('AlarmEngineService', () => {
       ['line gone', away(undefined, 'Connection terminated unexpectedly')],
       ['pool wait', away(undefined, 'timeout exceeded when trying to connect')],
       ['SQL Server socket', away('ESOCKET')],
+      ['wrong password', away('28P01')],
+      ['may not sign in', away('28000')],
+      ['no right to the database', away('42501', 'permission denied for database "ems"')],
+      ['unknown database', away('3D000')],
+      ['read-only database', away('25006')],
+      ['SQL Server sign-in', away('ELOGIN')],
     ])('%s never counts towards the 6 tries, and order is kept', async (_name, error) => {
       jest.useFakeTimers({ now: T0 });
       const f = await make();
@@ -1466,6 +1472,72 @@ describe('AlarmEngineService', () => {
       await jest.advanceTimersByTimeAsync(30_000);
       expect(done).toEqual(['first', 'second']);
     });
+
+    it.each([
+      ['no right on a table', away('42501', 'permission denied for table alarm')],
+      ['missing table', away('42P01', 'relation "app.alarm" does not exist')],
+    ])('%s is given up after 6 tries, with one record', async (_name, error) => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const write = jest.fn(async () => {
+        throw error;
+      });
+      enqueue(f, 'w', write);
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(write).toHaveBeenCalledTimes(6);
+      expect(f.host.deadLettered()).toBe(1);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+    });
+
+    const full = (f: Fixture) =>
+      Object.assign(f.host.limits, { hardCap: 3, stepCap: 100, maxExtreme: 4 });
+    /** One whole alarm (raised and ended) as the queue gets it. */
+    const episode = (f: Fixture, id: string) => {
+      (f.host as any).enqueueState(id, 'pickup', `pickup ${id}`, async () => undefined);
+      (f.host as any).enqueueState(id, 'dropout', `dropout ${id}`, async () => undefined);
+    };
+
+    it.each([
+      ['an ended alarm was thrown out', (f: Fixture) => episode(f, 'e4')],
+      [
+        'a new write was refused',
+        (f: Fixture) => {
+          for (const n of ['a', 'b', 'c', 'd']) enqueue(f, n, async () => undefined);
+        },
+      ],
+    ])(
+      'after %s the sign of life stays until the lost time is on record',
+      async (_name, overflow) => {
+        const puts: [string, unknown][] = [];
+        const opts = { puts, history: () => [], heartbeat: T0 - 600_000, failPendingPut: false };
+        const f = await make(opts);
+        const log = quiet(f);
+        f.now.t += 3600_000;
+        full(f);
+        for (const id of ['e1', 'e2', 'e3']) episode(f, id);
+        overflow(f);
+        await f.host.flush();
+        expect(f.host.queued()).toBe(0);
+        // the record cannot be written: no sign of life either
+        opts.failPendingPut = true;
+        puts.length = 0;
+        await f.host.writeHeartbeat();
+        expect(puts).toEqual([]);
+        opts.failPendingPut = false;
+        await f.host.writeHeartbeat();
+        expect(puts.map((p) => p[0])).toEqual([PENDING_KEY, HEARTBEAT_KEY]);
+        expect((puts[0]![1] as any).windows).toEqual([{ from: T0 - 600_000, to: T0 + 3600_000 }]);
+        expect((puts[1]![1] as any).v).toBe(T0 + 3600_000 + 1);
+        const plain = log.error.mock.calls.filter((c) =>
+          /alarm records are being lost/.test(String(c[0])),
+        );
+        expect(plain).toHaveLength(1);
+        expect(plain[0]![0]).toMatch(/restart the API service/);
+        // raised once for the loss, and ended when the queue was empty
+        expect(writeFailurePickups(f)).toHaveLength(1);
+      },
+    );
 
     it('pauses longer each time, never more than 30 s', async () => {
       jest.useFakeTimers({ now: T0 });

@@ -21,12 +21,17 @@ export function isPermanentDbError(err: unknown): boolean {
   return typeof n === 'number' && MSSQL_PERMANENT.has(n);
 }
 
-/** SQL Server and its driver: connection gone, not open or timed out; 1205 is a deadlock. */
-const MSSQL_AWAY = new Set(['ESOCKET', 'ETIMEOUT', 'ECONNCLOSED', 'ENOTOPEN']);
+/** SQL Server and its driver: connection gone, not open, timed out or sign-in refused; 1205 is a deadlock. */
+const MSSQL_AWAY = new Set(['ESOCKET', 'ETIMEOUT', 'ECONNCLOSED', 'ENOTOPEN', 'ELOGIN']);
+
+/** Unknown database; read-only database (a standby after a failover). */
+const AWAY_CODES = new Set(['3D000', '25006']);
 
 /**
  * The database could not take the write now and will later: gone, refused, reset, timing out, shutting down, out of
- * connections, or a deadlock or serialisation failure. Such a try is never counted against a write (F-9).
+ * connections, not letting us sign in (password, rights, database name), read-only, or a deadlock or serialisation
+ * failure. Such a try is never counted against a write (F-9). A missing right on one table or a missing table is not
+ * in this set.
  */
 export function isTransientDbError(err: unknown): boolean {
   if (isDbUnavailable(err)) return true;
@@ -37,6 +42,11 @@ export function isTransientDbError(err: unknown): boolean {
   } | null;
   // 57014: the statement ran out of time
   if (e?.code === '40001' || e?.code === '40P01' || e?.code === '57014') return true;
+  if (typeof e?.code === 'string' && (e.code.startsWith('28') || AWAY_CODES.has(e.code)))
+    return true;
+  // the right to sign in to the database has the same code as a right on a table
+  if (e?.code === '42501' && /permission denied for database/.test((err as Error).message))
+    return true;
   if (typeof e?.code === 'string' && MSSQL_AWAY.has(e.code)) return true;
   return (e?.number ?? e?.originalError?.number) === 1205;
 }

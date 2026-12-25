@@ -286,6 +286,108 @@ describe('alarm writes while the database is away (e2e)', () => {
     expect((await stored()).alarms).toMatchObject([{ started: 0, state: 'active' }]);
   });
 
+  it('after a full queue the next start brings the lost alarms back and stores none twice', async () => {
+    const M = 60 * SEC;
+    await fresh();
+    await pg.query('DELETE FROM sample_1m');
+    const tag = (await pg.query(`SELECT id FROM tag WHERE device_id = 'mtr-10' AND key = 'v_an'`))
+      .rows[0].id;
+    // the last hour, one reading a minute at second 35; the stored minutes hold the same
+    const B = Math.floor(Date.now() / M) * M;
+    const from = B - 40 * M;
+    let minute = 0;
+    const minutes = async (v: number, n: number) => {
+      for (let i = 0; i < n; i++, minute++) {
+        const bucket = from + minute * M;
+        await pg.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           VALUES (to_timestamp($1::bigint / 1000.0), $2, $3, $3, $3, 30, 30, 0)`,
+          [bucket, tag, v],
+        );
+        now = bucket + 35 * SEC;
+        await value(v);
+      }
+    };
+    const alive = async () =>
+      (await pg.query('SELECT value FROM app.site_setting WHERE key = $1', [HEARTBEAT_KEY])).rows[0]
+        .value.v as number;
+    await pg.query(`UPDATE app.site_setting SET value = $2::jsonb WHERE key = $1`, [
+      HEARTBEAT_KEY,
+      JSON.stringify({ v: from - M }),
+    ]);
+
+    // stored before anything is lost
+    await minutes(200, 2);
+    await minutes(215, 2);
+    await minutes(200, 2);
+    await host.flush();
+    line.set('cut');
+    Object.assign(host.limits, { hardCap: 4 });
+    for (let i = 0; i < 4; i++) {
+      await minutes(225, 2);
+      await minutes(200, 2);
+    }
+    line.set('up');
+    await host.flush(60_000);
+    expect(host.droppedWrites()).toBeGreaterThan(0);
+    Object.assign(host.limits, { hardCap: 100_000 });
+    // stored after the database is back, and one that is still on at the restart
+    await minutes(215, 2);
+    await minutes(200, 2);
+    await minutes(215, 40 - minute);
+    await host.flush();
+
+    /** What the stored minutes hold, per rule: the minute each alarm began. */
+    const truth = (setpoint: number) => {
+      const starts: number[] = [];
+      const values = [200, 200, 215, 215, 200, 200];
+      for (let i = 0; i < 4; i++) values.push(225, 225, 200, 200);
+      values.push(215, 215, 200, 200);
+      while (values.length < 40) values.push(215);
+      values.forEach((v, i) => {
+        if (v > setpoint && !((values[i - 1] ?? 0) > setpoint)) starts.push(from + i * M);
+      });
+      return starts;
+    };
+    const begun = async (setpoint: number) =>
+      (
+        await pg.query(`SELECT started_at FROM app.alarm WHERE rule_id = $1 ORDER BY started_at`, [
+          ruleIds[(setpoint - 210) / 10],
+        ])
+      ).rows.map((r: Any) => Math.floor(r.started_at.getTime() / M) * M);
+
+    expect((await begun(210)).length).toBeLessThan(truth(210).length);
+    expect(await alive()).toBe(from - M);
+    await host.writeHeartbeat(now);
+    // now the lost time is on record, and the sign of life goes on after it
+    expect(
+      (await pg.query(`SELECT value FROM app.site_setting WHERE key = 'alarm_catchup_pending'`))
+        .rows[0].value.windows,
+    ).toEqual([expect.objectContaining({ from: from - M })]);
+    await stop();
+
+    await start();
+    await host.flush(60_000);
+    const setpoints = ruleIds.map((_, i) => 210 + i * 10);
+    for (const s of setpoints) expect(await begun(s)).toEqual(truth(s));
+    // no rule, the built-in limits included, has two rows that began in the same minute
+    const doubled = async () =>
+      (
+        await pg.query(
+          `SELECT rule_id, level, date_trunc('minute', started_at) AS began FROM app.alarm
+            WHERE kind <> 'system' AND rule_id IS NOT NULL
+            GROUP BY 1, 2, 3 HAVING count(*) > 1`,
+        )
+      ).rows;
+    expect(await doubled()).toEqual([]);
+    // and it ends by itself: the restarted service writes its sign of life again
+    expect(await alive()).toBeGreaterThan(from);
+    await stop();
+    await start();
+    await host.flush();
+    expect(await begun(210)).toEqual(truth(210));
+  });
+
   it('a stop while it is away leaves the last sign of life where it was', async () => {
     await fresh();
     const alive = async () =>

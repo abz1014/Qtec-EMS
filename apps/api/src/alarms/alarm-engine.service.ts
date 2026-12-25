@@ -374,6 +374,15 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   retryMaxMs = 30_000;
   /** A write has failed and the queue has not emptied since: no sign of life is written meanwhile. */
   private stalled = false;
+  /**
+   * A write was thrown out of a full queue or refused: no sign of life is written until the time since the last one
+   * is on record for a replay (`recordLoss`).
+   */
+  private lostWrites = false;
+  /** End of the last lost time put on record: the sign of life goes on after it, so the windows stay apart. */
+  private lossEnd = 0;
+  /** The loss still owes its "Alarm write failures" alarm (after an outage that one is up already). */
+  private lossNotRaised = false;
   /** Ends the pause between two tries at once (a stop does not wait it out). */
   private wake?: () => void;
   /** Longest outage replayed at start (the newest part of a longer one). */
@@ -1353,9 +1362,47 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------------------------------------ catch-up (D-3)
 
+  /**
+   * Once the queue is empty again after a loss: the time from the last sign of life to now goes on the catch-up
+   * record. The next start replays it as an older window: history only, next to what is stored already, with no
+   * messages and nothing taken over by the running alarms. False = not on record yet, the sign of life stays.
+   */
+  private async recordLoss(now: number): Promise<boolean> {
+    if (!this.catchUpHistory || !this.catchUpDone || this.queue.length > 0 || this.draining)
+      return false;
+    try {
+      const last = await this.readHeartbeat([...this.dirs.keys()]);
+      if (last !== null) {
+        const from = Math.ceil(last / BUCKET_MS) * BUCKET_MS;
+        const to = Math.ceil(now / BUCKET_MS) * BUCKET_MS;
+        if (to > from) {
+          const win = { from, to, truncated: false };
+          this.pendingWindows.push(win);
+          if (!(await this.savePending())) {
+            this.pendingWindows.splice(this.pendingWindows.indexOf(win), 1);
+            return false;
+          }
+          this.lossEnd = to;
+          this.log.warn(
+            `alarm records were lost: ${new Date(from).toISOString()} .. ${new Date(to).toISOString()} is on record, ` +
+              'restart the API service to replay it from the stored readings (at most its newest 24 hours)',
+          );
+        }
+      }
+      this.lostWrites = false;
+      return true;
+    } catch (e) {
+      this.log.warn(`alarm catch-up: the lost time is not on record yet: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
   /** Stores the sign of life the next start catches up from. Never throws (a missed beat only widens the next window). */
   async writeHeartbeat(at = this.now()): Promise<void> {
     if (this.stalled) return;
+    if (this.lostWrites && !(await this.recordLoss(at))) return;
+    // (later than a recorded loss: a window that touched it would be merged with it and replayed as the newest)
+    if (this.lossEnd > 0) at = Math.max(at, this.lossEnd + 1);
     for (const siteId of this.dirs.keys()) {
       try {
         await this.settings.put(siteId, HEARTBEAT_KEY, { v: at });
@@ -1998,6 +2045,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     let cleared = 0;
     const raisedKeys = new Set<string>();
     const deadBefore = this.deadLetters;
+    const droppedBefore = this.droppedState;
     this.catchingUp = true;
     this.replayCore = core;
     this.applyStarted = false;
@@ -2113,7 +2161,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (near) return { id: near.id, link: !near.linked, open: near.open };
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
         // from rows an interrupted run had already cleared
-        if (!startsOnly && stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to))
+        // (from the start of the minute the row began in: the replay knows its alarms only to the minute, and a
+        // window kept after a full queue holds rows the live engine stored with their seconds)
+        const began = (ms: number) => Math.floor(ms / BUCKET_MS) * BUCKET_MS;
+        if (!startsOnly && stored.spans.get(k)?.some((sp) => at >= began(sp.from) && at <= sp.to))
           return { id: null, link: false, open: false };
         return null;
       };
@@ -2320,7 +2371,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     // rows first: the window leaves the record only when the queue is empty and nothing was lost
     await this.drainAll();
-    if (this.deadLetters > deadBefore)
+    if (this.deadLetters > deadBefore || this.droppedState > droppedBefore)
       throw new Error(
         'some rows could not be stored; the window stays on record and is replayed at the next start',
       );
@@ -3309,6 +3360,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private dropWrite(label: string): void {
     this.droppedState += 1;
+    if (!this.lostWrites) {
+      this.lostWrites = true;
+      this.log.error(
+        'alarm records are being lost: the alarm write queue is full. No sign of life is written until the lost time ' +
+          'is on record. Once the database is back, restart the API service: it replays that time from the stored ' +
+          'readings (at most its newest 24 hours). Acknowledgements, shelves and system alarms are not rebuilt.',
+      );
+      // its record is queued once there is room again (see `finish`)
+      this.lossNotRaised = true;
+    }
     if (this.droppedState === 1 || this.droppedState % 1000 === 0) {
       this.log.error(
         `alarm write queue over its safety limit: ${this.droppedState} intermediate writes dropped (last: ${label})`,
@@ -3359,6 +3420,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (this.queue.length === 0) {
       this.storedAs.clear();
       this.stalled = false;
+    }
+    if (this.lossNotRaised && !this.stopped && !this.overCeiling()) {
+      this.lossNotRaised = false;
+      this.raiseWriteFailure();
     }
   }
 
