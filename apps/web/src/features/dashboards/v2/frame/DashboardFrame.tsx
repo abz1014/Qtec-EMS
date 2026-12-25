@@ -16,6 +16,7 @@ import { ApiError } from '@/shared/api/client';
 import { useLibraryItem } from '@/shared/library/useLibrary';
 import { useTariffPreviewBadge } from '../gadgets/cost/useTariffPreviewBadge';
 import { getV2Gadget } from '../gadgets/registry';
+import { ENERGY_GADGET_PERIOD, GadgetHeldNote } from './heldNote';
 
 /** Library id of a system dashboard (`sys-<folder>-<item>`, SD1); other ids are stored items as they are. */
 export const dashboardDocId = (folder: string, item: string) =>
@@ -135,6 +136,21 @@ function GadgetCell({
             }
           : {})}
         periods={g.periods ?? []}
+        {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending'
+          ? {
+              notice: (p: PeriodPreset | null, info: { maximized: boolean }) => (
+                <GadgetHeldNote
+                  maximized={info.maximized}
+                  g={g}
+                  period={p}
+                  cut={cut}
+                  sources={sources()}
+                  hierarchy={hierarchy}
+                  {...(now != null ? { now } : {})}
+                />
+              ),
+            }
+          : {})}
         {...((hasPeriods || showRange) && period ? { period } : {})}
         {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
         {...(g.trendId ? { trendId: g.trendId } : {})}

@@ -37,6 +37,7 @@ describe('commissioning report', () => {
       'Sign-off',
     ]);
     expect(m.subTables[2]?.rows).toEqual([
+      ['Max kW set in the EMS: ____________ kW', '(required before signing)', '', ''],
       ['Engineer', 'E. Engineer', '', ''],
       ['Client representative', 'C. Client', '', ''],
     ]);
@@ -82,6 +83,7 @@ describe('commissioning report', () => {
     expect(m.kpis[2]).toMatchObject({ value: '1' });
     expect(m.subTables[0]?.rows.map((r) => r[3])).toEqual(['NOT VERIFIED', 'WARNING']);
     expect(m.subTables[m.subTables.length - 1]?.rows).toEqual([
+      ['Max kW set in the EMS: ____________ kW', '(required before signing)', '', ''],
       ['Engineer: Site engineer', 'E. Engineer', '', ''],
       ['Client representative', 'C. Client', '', ''],
     ]);
@@ -113,7 +115,7 @@ describe('commissioning report', () => {
       }),
     );
     expect(m.kpis[0]).toMatchObject({ value: 'PASS' });
-    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 11' });
     expect(m.notes).toContain('Not applicable: Current THD. not applicable (light load)');
     expect(m.subTables[0]?.rows.slice(0, 3).map((r) => [r[1], r[3]])).toEqual([
       ['optional', 'NOT APPLICABLE'],
@@ -192,7 +194,7 @@ describe('a file that says PASS is checked before PASS is printed', () => {
     const m = commissioningModel(old);
     expect(m.kpis[0]?.value).toBe('INCOMPLETE');
     expect(m.subtitle).toContain('Result: INCOMPLETE');
-    expect(m.kpis[2]).toMatchObject({ value: '3', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '3', unit: 'of 11' });
     expect(m.notes.join(' ')).toContain('The file says PASS');
     expect(m.notes.some((n) => n.startsWith('Not checked: Wiring mode'))).toBe(true);
     expect(await pdfOf(m)).not.toMatch(/Result: PASS/);
@@ -258,7 +260,7 @@ describe('only a full pass is printed as PASS', () => {
         checks: freq({ result: 'not_verified', detail: 'no load' }),
       }),
     );
-    expect(m.kpis[2]).toMatchObject({ value: '1', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '1', unit: 'of 11' });
     expect(m.notes).toContain('Not verified: Frequency. no load');
   });
 
@@ -330,6 +332,123 @@ describe('only a full pass is printed as PASS', () => {
     const device = { ...passed().device, siteName: 'Plant A' };
     expect(commissioningModel(passed({ device })).subtitle).toContain('Site: Plant A.');
     expect(commissioningModel(passed()).subtitle).toContain('Site: ____________.');
+  });
+
+  const maxKw = 'Max kW set in the EMS: ____________ kW';
+  const required = '(required before signing)';
+
+  it('has the Max kW row in the sign-off table, in the PDF and on the Excel sheet', async () => {
+    const m = commissioningModel(passed());
+    const pdf = (await pdfOf(m)).replace(/\s+/g, ' ');
+    const sheet = (await sheetOf(m)).flat().join('\n');
+    for (const text of [pdf, sheet]) {
+      expect(text).toContain(maxKw);
+      expect(text.indexOf(maxKw)).toBeGreaterThan(text.indexOf('Sign-off'));
+      expect(text.indexOf(maxKw)).toBeLessThan(text.indexOf('Client representative'));
+      expect(text).toContain(required);
+    }
+  });
+
+  it('cuts no word of the Max kW row beside a 72-character name', async () => {
+    const name = 'Muhammad Abdul-Rahman Siddiqui-Qureshi of the Northern Commissioning Co.';
+    expect(name).toHaveLength(72);
+    const r = passed();
+    r.signoff = {
+      engineer: name,
+      engineerRole: 'Senior commissioning engineer',
+      clientRep: name,
+      clientRepRole: 'Plant electrical maintenance manager',
+    };
+    const pdf = await pdfOf(commissioningModel(r));
+    expect(pdf).toContain(maxKw);
+    expect(pdf).toContain(required);
+  });
+
+  it('gives the rows written in by hand a height of 30 points in Excel', async () => {
+    const wb = new ExcelJS.Workbook();
+    const buf = await renderXlsx(commissioningModel(passed()));
+    await wb.xlsx.load(buf as unknown as ExcelJS.Buffer);
+    const heights: (number | undefined)[] = [];
+    wb.getWorksheet('Report')!.eachRow((row) => {
+      const first = String(row.getCell(1).value);
+      if (/^(Max kW|Engineer|Client representative)/.test(first)) heights.push(row.height);
+    });
+    expect(heights).toEqual([30, 30, 30]);
+  });
+
+  it('keeps the whole sign-off on one page, whatever stands before it', async () => {
+    // The PM5500 template (43 points) with the identity and per-phase PF points, up to 60 more.
+    const p = passed().points[0]!;
+    const id = passed().identity[0]!;
+    const identity = ['serial_number', 'ct_primary', 'ct_secondary', 'vt_primary'].map((key) => ({
+      ...id,
+      key,
+    }));
+    const split: string[] = [];
+    for (let n = 46; n <= 106; n++) {
+      const points = Array.from({ length: n }, (_, i) => ({ ...p, key: `p${i}` }));
+      // A line above the tables moves everything by other than whole rows.
+      for (const lines of [0, 1, 2]) {
+        const m = commissioningModel(passed({ points, identity }));
+        if (lines) m.meta.periodNote = Array(lines).fill('A line.').join('\n');
+        const pdf = await renderPdf(m, { compress: false });
+        const page = pdfText(pdf).pages.find((t) => t.includes(maxKw));
+        if (!page?.includes('Sign-off') || !page.includes('Client representative'))
+          split.push(`${n} points, ${lines} lines`);
+      }
+    }
+    expect(split).toEqual([]);
+  }, 150_000);
+
+  it('never splits a table that is written in by hand, however many rows it has', async () => {
+    const p = passed().points[0]!;
+    const split: number[] = [];
+    for (let n = 1; n <= 40; n++) {
+      const m = commissioningModel(passed({ points: Array.from({ length: n }, () => p) }));
+      const sign = m.subTables.at(-1)!;
+      sign.rows = Array.from({ length: 6 }, (_, i) => [`row-${i}`, '', '', '']);
+      const pages = pdfText(await renderPdf(m, { compress: false })).pages;
+      if (!pages.some((t) => t.includes('row-0') && t.includes('row-5'))) split.push(n);
+    }
+    expect(split).toEqual([]);
+  }, 60_000);
+
+  it('repeats in the notes what a passing kWh line could not check', () => {
+    const detail = 'counter movement not checked: total kW and every phase kW read zero';
+    const checks = passedChecks().map((c) =>
+      c.name === 'kWh and total kW values' ? { ...c, detail } : c,
+    );
+    expect(commissioningModel(passed({ checks })).notes).toContain(`kWh counter: ${detail}.`);
+    expect(commissioningModel(passed()).notes.join(' ')).not.toContain('kWh counter: counter');
+  });
+
+  // Old report files hold a PASS kWh line that the owner's rules 58 and 60 do not allow.
+  it.each([
+    ['one reading', { samples: 1 }, '', 'one reading only'],
+    [
+      'a total kW of zero',
+      {},
+      'counter movement not checked: total kW was zero or negative in reading 1; compare it with the three phases and the meter screen',
+      'an older collector did not look at the phases',
+    ],
+  ])('does not print PASS for an old file with %s', async (_, over, detail, why) => {
+    const checks = passedChecks().map((c) =>
+      c.name === 'kWh and total kW values' ? { ...c, detail } : c,
+    );
+    for (const overall of ['pass', 'incomplete'] as const) {
+      const m = commissioningModel(passed({ ...over, checks, overall }));
+      expect(m.subtitle).toContain('Result: INCOMPLETE');
+      const line = m.subTables[0]!.rows.find((r) => r[0] === 'kWh and total kW values');
+      expect(line?.[3]).toBe('NOT VERIFIED');
+      expect(line?.[4]).toContain(why);
+    }
+    expect(await pdfOf(commissioningModel(passed({ ...over, checks })))).toContain('INCOMPLETE');
+  });
+
+  it('does not print PASS for an old PASS file without the kWh check', () => {
+    const old = passedChecks().filter((c) => c.name !== 'kWh and total kW values');
+    const m = commissioningModel(passed({ checks: old }));
+    expect(m.kpis[0]).toMatchObject({ value: 'INCOMPLETE' });
   });
 
   it('lists the faults that can pass every check', () => {
