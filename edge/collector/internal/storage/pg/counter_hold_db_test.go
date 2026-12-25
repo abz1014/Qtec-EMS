@@ -207,3 +207,51 @@ func TestSyncHoldEdges(t *testing.T) {
 		})
 	}
 }
+
+// The template is put back and the collector restarted while the unit correction
+// is writing: the sync waits for it and holds the counter. Without the wait it
+// would label the corrected history with the old factor.
+func TestSyncWaitsForARunningUnitCorrection(t *testing.T) {
+	s, conn := newStore(t)
+	ctx := context.Background()
+	if err := s.Sync(ctx, unitSpec("Wh", "1000")); err != nil {
+		t.Fatal(err)
+	}
+	at := model.Now().Add(-time.Hour)
+	if _, err := s.Write(ctx, model.Batch{Counters: []model.CounterReading{
+		{Time: at, DeviceID: "mtr-10", TagKey: "e_act_del", Value: i64(1)},
+	}}, storage.PathLive); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(ctx, unitSpec("Wh", "")); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// what the correction does to the tag row, not yet committed
+	if _, err := tx.Exec(ctx, `UPDATE tag SET meta = meta - 'pending_unit' - 'pending_factor' - 'counter_factor'
+		WHERE key = 'e_act_del'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Sync(ctx, unitSpec("Wh", "1000")) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the sync did not wait for the correction: %v", err)
+	case <-time.After(time.Second):
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if count(t, conn, `SELECT count(*) FROM tag WHERE key = 'e_act_del' AND unit = 'Wh'
+		AND NOT meta ? 'counter_factor' AND meta->>'pending_unit' = 'Wh' AND meta->>'pending_factor' = '1000'`) != 1 {
+		t.Fatal("the counter must be held again, keeping the corrected factor")
+	}
+}
