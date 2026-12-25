@@ -1420,6 +1420,222 @@ describe('AlarmEngineService', () => {
     expect(f.host.deadLettered()).toBe(1);
   });
 
+  describe('F-9: writes while the database is away', () => {
+    const away = (code?: string, message = 'connect failed') =>
+      Object.assign(new Error(message), code ? { code } : {});
+    const enqueue = (f: Fixture, label: string, run: () => Promise<unknown>) =>
+      (f.host as any).enqueue(label, run);
+    const quiet = (f: Fixture) => ({
+      warn: jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined),
+      error: jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined),
+    });
+    const writeFailurePickups = (f: Fixture) =>
+      f.instances['pickup']!.mock.calls.filter(
+        (c) => c[0].detail?.ruleName === 'Alarm write failures',
+      );
+    const heartbeats = (puts: [string, unknown][]) => puts.filter((p) => p[0] === HEARTBEAT_KEY);
+
+    it.each([
+      ['refused', away('ECONNREFUSED')],
+      ['reset', away('ECONNRESET')],
+      ['shutting down', away('57P01')],
+      ['too many connections', away('53300')],
+      ['connection failure', away('08006')],
+      ['serialisation', away('40001')],
+      ['deadlock', away('40P01')],
+      ['statement timeout', away('57014')],
+      ['no answer', away(undefined, 'Query read timeout')],
+      ['line gone', away(undefined, 'Connection terminated unexpectedly')],
+      ['pool wait', away(undefined, 'timeout exceeded when trying to connect')],
+      ['SQL Server socket', away('ESOCKET')],
+    ])('%s never counts towards the 6 tries, and order is kept', async (_name, error) => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      const done: string[] = [];
+      for (const name of ['first', 'second'])
+        enqueue(f, name, async () => {
+          if (down) throw error;
+          done.push(name);
+        });
+      await jest.advanceTimersByTimeAsync(12 * 3600_000);
+      expect(f.host.deadLettered()).toBe(0);
+      expect(done).toEqual([]);
+      down = false;
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(done).toEqual(['first', 'second']);
+    });
+
+    it('pauses longer each time, never more than 30 s', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const at: number[] = [];
+      enqueue(f, 'w', async () => {
+        at.push(Date.now());
+        throw away('ECONNREFUSED');
+      });
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+      const gaps = at.slice(1).map((t, i) => t - at[i]!);
+      expect(gaps.length).toBeGreaterThan(20);
+      expect(Math.max(...gaps)).toBe(Math.min(10 * 2 ** (gaps.length - 1), 30_000));
+      expect(gaps[1]).toBeGreaterThan(gaps[0]!);
+    });
+
+    it('a write that can never succeed gives one record and its full text, and blocks nothing', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      const log = quiet(f);
+      let ran = false;
+      enqueue(f, 'bad value', async () => {
+        throw Object.assign(new Error('value out of range: overflow'), {
+          code: '22003',
+          detail: 'column peak_value',
+        });
+      });
+      enqueue(f, 'after', async () => {
+        ran = true;
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(ran).toBe(true);
+      expect(f.host.deadLettered()).toBe(1);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringMatching(/bad value.*22003.*value out of range: overflow.*column peak_value/),
+      );
+      // cleared once the queue is empty, so it is one record and not an alarm that stays on
+      expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    });
+
+    it('the record of a given-up write cannot raise itself again', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      f.instances['pickup']!.mockRejectedValue(away('23514', 'check violated'));
+      enqueue(f, 'bad', async () => {
+        throw away('22P02', 'bad input');
+      });
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('the tries of one step of an alarm are not counted against the next', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const flaky = () => {
+        let left = 4;
+        return jest.fn(async () => {
+          if (left-- > 0) throw new Error('odd');
+        });
+      };
+      const [a, b] = [flaky(), flaky()];
+      (f.host as any).enqueueState('a1', 'pickup', 'pickup a', a);
+      (f.host as any).enqueueState('a1', 'dropout', 'dropout a', b);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(f.host.deadLettered()).toBe(0);
+      expect(b).toHaveBeenCalledTimes(5);
+    });
+
+    it('stores the start and the end that happened, not the time of writing', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      for (const n of ['pickup', 'dropout'])
+        f.instances[n]!.mockImplementation(async (i: any) => {
+          if (down) throw away('ECONNREFUSED');
+          return n === 'pickup' ? { kind: 'opened', alarm: { id: i.id } } : null;
+        });
+      await step(f, 'm1', 'v_an', 150);
+      const started = f.now.t;
+      await step(f, 'm1', 'v_an', 50);
+      const ended = f.now.t;
+      f.now.t += 3600_000;
+      await jest.advanceTimersByTimeAsync(3600_000);
+      down = false;
+      await jest.advanceTimersByTimeAsync(31_000);
+      const own = f.instances['pickup']!.mock.calls.filter((c) => c[0].ruleId === RULE_ID);
+      expect(own.at(-1)![0].at.getTime()).toBe(started);
+      const id = own.at(-1)![0].id;
+      const dropped = f.instances['dropout']!.mock.calls.filter((c) => c[0] === id);
+      expect(dropped.at(-1)![1].getTime()).toBe(ended);
+    });
+
+    it('writes no sign of life while writes are waiting, on the timer or at a stop', async () => {
+      const puts: [string, unknown][] = [];
+      const f = await make({ puts });
+      const log = quiet(f);
+      enqueue(f, 'w', async () => {
+        throw away('ECONNREFUSED');
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      puts.length = 0;
+      await f.host.writeHeartbeat();
+      expect(heartbeats(puts)).toEqual([]);
+      await f.host.onModuleDestroy();
+      expect(heartbeats(puts)).toEqual([]);
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringMatching(/[1-9]\d* alarm writes were not stored/),
+      );
+    }, 15_000);
+
+    it('a stop tries again at once: a database that is back gets the writes and the sign of life', async () => {
+      const puts: [string, unknown][] = [];
+      const f = await make({ puts });
+      quiet(f);
+      f.host.retryBaseMs = 60_000;
+      let down = true;
+      let stored = false;
+      enqueue(f, 'w', async () => {
+        if (down) throw away('ECONNREFUSED');
+        stored = true;
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      down = false;
+      puts.length = 0;
+      await f.host.onModuleDestroy();
+      expect(stored).toBe(true);
+      expect(heartbeats(puts)).toHaveLength(1);
+    }, 15_000);
+
+    it('closes an incident at the time it ended, however late it is written', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      enqueue(f, 'blocker', async () => {
+        if (down) throw away('ECONNREFUSED');
+      });
+      const ended = f.now.t;
+      (f.host as any).onIncident(
+        {
+          kind: 'incident',
+          op: 'close',
+          incident: {
+            id: INC_ID,
+            siteId: 's1',
+            signature: 'x',
+            category: 'power_quality',
+            title: 't',
+            startedAt: T0 - 1000,
+            endedAt: null,
+            maxPriority: 'high',
+            alarmCount: 1,
+            deviceCount: 1,
+          },
+        },
+        false,
+      );
+      f.now.t += 3600_000;
+      down = false;
+      await jest.advanceTimersByTimeAsync(31_000);
+      expect(f.incidents['close']!.mock.calls.at(-1)![1].getTime()).toBe(ended);
+    });
+  });
+
   it('the fake repositories reject a non-uuid id like the database does', async () => {
     const f = await make();
     await expect(f.incidents['create']!({ id: 'inc-1' })).rejects.toMatchObject({ code: '22P02' });
@@ -4730,7 +4946,11 @@ describe('an alarm that ends and starts again before its rows are written', () =
     twice(f);
     await f.host.flush();
     expect(pickups(f)).toHaveLength(2);
-    expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    // (the given-up write also raises and ends the "write failures" alarm: its own drop-out is not counted)
+    const own = f.instances['dropout']!.mock.calls.filter((c) =>
+      [stored, ...pickups(f)].includes(c[0]),
+    );
+    expect(own).toHaveLength(1);
     expect(f.instances['ack']).not.toHaveBeenCalled();
   });
 

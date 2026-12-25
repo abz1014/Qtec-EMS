@@ -1,0 +1,303 @@
+import { randomBytes } from 'node:crypto';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { AlarmEngineService, HEARTBEAT_KEY } from '../src/alarms/alarm-engine.service';
+import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { hashToken } from '../src/auth/auth.service';
+import { Fixture, createFixture } from './db-fixture';
+import { LineProxy, lineProxy } from './tcp-proxy';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const SEC = 1000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The same numbers on every run, so two runs see the same readings (mulberry32). */
+const random = (seed: number) => () => {
+  let t = (seed += 0x6d2b79f5);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const RULES = 8;
+const STEPS = 160;
+
+/**
+ * F-9: nothing the engine stores while the server runs is lost because the database was away. The whole API talks to
+ * a real database through a line the test cuts; what is stored afterwards is compared with a run that had no outage.
+ */
+describe('alarm writes while the database is away (e2e)', () => {
+  let fixture: Fixture;
+  let line: LineProxy;
+  let pg: Client;
+  let app: NestFastifyApplication | undefined;
+  let host: AlarmEngineService;
+  const ruleIds: string[] = [];
+  /** The engine's clock: moved by the test, so two runs can be compared to the millisecond. */
+  let t0 = 0;
+  let now = 0;
+
+  const start = async (): Promise<void> => {
+    app = await createApp({
+      databaseUrl: line.dsn,
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+      auth: 'on',
+      liveUrl: undefined,
+      alarmEvalMs: 0,
+    });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    host = app.get(AlarmEngineService);
+    await host.ready;
+  };
+  const stop = async (): Promise<void> => {
+    await app?.close();
+    app = undefined;
+  };
+
+  /** A new engine on an empty alarm list, its clock an hour ahead so the start notice is over. */
+  const fresh = async (): Promise<void> => {
+    line.set('up');
+    await stop();
+    await pg.query('TRUNCATE app.alarm CASCADE');
+    await pg.query('DELETE FROM app.incident');
+    await pg.query('DELETE FROM app.site_setting WHERE key = $1', [HEARTBEAT_KEY]);
+    await start();
+    t0 = Math.floor(Date.now() / 60_000) * 60_000 + 3600_000;
+    now = t0;
+    host.now = () => now;
+    host.retryBaseMs = 2;
+    (host as Any).retryMaxMs = 20;
+    await host.tick(now);
+    await host.flush();
+  };
+
+  const value = async (v: number): Promise<void> => {
+    (host as Any).onValue('mtr-10', 'v_an', { v, q: 0, t: new Date(now).toISOString() });
+    await host.tick(now);
+  };
+
+  /** The write takes effect and the answer is lost on the way back. */
+  const loseAnswers = (rand: () => number, share: number) => {
+    const lost = { count: 0 };
+    const wrap = (target: Any, names: string[]) => {
+      for (const name of names) {
+        const real = target[name].bind(target);
+        jest.spyOn(target, name).mockImplementation((async (...args: unknown[]) => {
+          const result = await real(...args);
+          if (rand() < share) {
+            lost.count += 1;
+            throw Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' });
+          }
+          return result;
+        }) as never);
+      }
+    };
+    wrap((host as Any).instances, [
+      'pickup',
+      'dropout',
+      'ack',
+      'shelve',
+      'unshelve',
+      'recordExtreme',
+      'setSuppressed',
+      'setChattering',
+    ]);
+    wrap((host as Any).incidents, ['create', 'attach', 'close']);
+    return lost;
+  };
+
+  /** Everything stored for the test's own rules, with times measured from the run's start. */
+  const stored = async () => {
+    const at = (d: Date | null) => (d === null ? null : d.getTime() - t0);
+    const alarms = (
+      await pg.query(
+        `SELECT a.id, r.name, a.level, a.state, a.started_at, a.cleared_at, a.extreme_value, a.acknowledged_at,
+                a.shelved_until, a.incident_id
+           FROM app.alarm a JOIN app.alarm_rule r ON r.id = a.rule_id
+          WHERE a.rule_id = ANY($1::uuid[]) ORDER BY r.name, a.started_at`,
+        [ruleIds],
+      )
+    ).rows as Any[];
+    const history = (
+      await pg.query(
+        `SELECT r.name, t.kind, t.time, t.value FROM app.alarm_transition t
+           JOIN app.alarm a ON a.id = t.alarm_id JOIN app.alarm_rule r ON r.id = a.rule_id
+          WHERE a.rule_id = ANY($1::uuid[]) ORDER BY r.name, t.time, t.kind, t.value`,
+        [ruleIds],
+      )
+    ).rows as Any[];
+    const incidents = (
+      await pg.query(
+        `SELECT i.started_at, i.ended_at, i.alarm_count FROM app.incident i
+          WHERE EXISTS (SELECT 1 FROM app.alarm a WHERE a.incident_id = i.id AND a.rule_id = ANY($1::uuid[]))
+          ORDER BY i.started_at, i.alarm_count`,
+        [ruleIds],
+      )
+    ).rows as Any[];
+    return {
+      alarms: alarms.map((a) => ({
+        rule: a.name,
+        level: a.level,
+        state: a.state,
+        started: at(a.started_at),
+        cleared: at(a.cleared_at),
+        extreme: a.extreme_value,
+        acked: at(a.acknowledged_at),
+        shelved: at(a.shelved_until),
+        inIncident: a.incident_id !== null,
+      })),
+      history: history.map((h) => ({ rule: h.name, kind: h.kind, at: at(h.time), value: h.value })),
+      incidents: incidents.map((i) => ({
+        started: at(i.started_at),
+        ended: at(i.ended_at),
+        alarms: i.alarm_count,
+      })),
+    };
+  };
+
+  /**
+   * A random walk over the eight setpoints, with a shelve now and then. `outage` says for each step whether the
+   * database is there; without it the run is the one to compare with.
+   */
+  const run = async (outage?: (step: number) => boolean, lose = 0) => {
+    await fresh();
+    const lost = lose > 0 ? loseAnswers(random(99), lose) : undefined;
+    const rand = random(7);
+    let v = 200;
+    for (let step = 0; step < STEPS; step++) {
+      if (outage) line.set(outage(step) ? 'cut' : 'up');
+      now += 5 * SEC;
+      v = Math.min(300, Math.max(195, v + Math.round((rand() - 0.5) * 60)));
+      await value(v);
+      if (step % 23 === 11) {
+        const on = host.engine
+          .snapshots()
+          .find((s) => s.level === 'hi' && s.state === 'active_unacked' && s.shelvedUntil === null);
+        const id = on ? (host as Any).meta.get(on.key)?.id : undefined;
+        if (id) await host.applyShelve(id, { by: 'eng', actorId: null }, 30, 'known');
+      }
+      if (outage) await sleep(5);
+      else await host.flush();
+    }
+    now += 3600 * SEC;
+    await value(195);
+    line.set('up');
+    await host.flush(60_000);
+    expect(host.queued()).toBe(0);
+    expect(host.deadLettered()).toBe(0);
+    jest.restoreAllMocks();
+    return { ...(await stored()), lost: lost?.count ?? 0 };
+  };
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn as string);
+    line = await lineProxy(fixture.dsn);
+    pg = new Client({ connectionString: fixture.dsn });
+    await pg.connect();
+    await pg.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter, meta) VALUES ('mtr-10', 'v_an', 'V', false, '{}')`,
+    );
+    await start();
+    const user = await app!.get(UserRepository).create({
+      username: 'eng',
+      displayName: 'eng',
+      role: 'engineer',
+      passwordHash: '!',
+    });
+    const token = randomBytes(32).toString('base64url');
+    await app!.get(SessionRepository).create({
+      tokenHash: hashToken(token),
+      userId: user.id,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      ip: null,
+      userAgent: null,
+    });
+    for (let i = 0; i < RULES; i++) {
+      const res = await app!.inject({
+        method: 'POST',
+        url: '/api/v1/alarms/rules',
+        headers: { [CSRF_HEADER]: CSRF_VALUE, cookie: `${SESSION_COOKIE}=${token}` },
+        payload: {
+          type: 'threshold',
+          siteId: 's1',
+          name: `Over ${210 + i * 10} V`,
+          priority: 'high',
+          tagKey: 'v_an',
+          levels: { hi: { setpoint: 210 + i * 10, priority: 'high' } },
+          scope: { kind: 'devices', ids: ['mtr-10'] },
+          delayOnS: 0,
+          delayOffS: 0,
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      ruleIds.push((JSON.parse(res.body) as Any).id);
+    }
+  });
+
+  afterAll(async () => {
+    line?.set('up');
+    await stop();
+    await line?.close();
+    await pg?.end();
+    await fixture?.drop();
+  });
+
+  let reference: Awaited<ReturnType<typeof run>>;
+
+  it('without an outage: many alarms, ends, shelves and incidents to compare with', async () => {
+    reference = await run();
+    expect(reference.alarms.length).toBeGreaterThan(40);
+    expect(reference.history.filter((h) => h.kind === 'shelve').length).toBeGreaterThan(0);
+    expect(reference.incidents.length).toBeGreaterThan(0);
+  });
+
+  it('away for the whole run: the same alarms, times, history and incidents afterwards', async () => {
+    const got = await run((step) => step >= 2);
+    expect({ ...got, lost: 0 }).toEqual(reference);
+  });
+
+  it('coming and going at random, with answers lost after the write: the same again', async () => {
+    const rand = random(1234);
+    let down = false;
+    const got = await run(() => (rand() < 0.2 ? (down = !down) : down), 0.15);
+    expect(got.lost).toBeGreaterThan(20);
+    expect({ ...got, lost: 0 }).toEqual(reference);
+  });
+
+  it('ten real seconds without the database at the normal pauses: stored when it is back', async () => {
+    await fresh();
+    host.retryBaseMs = 1000;
+    (host as Any).retryMaxMs = 30_000;
+    line.set('cut');
+    await value(215);
+    await sleep(10_000);
+    expect((await stored()).alarms).toEqual([]);
+    line.set('up');
+    await host.flush(40_000);
+    expect((await stored()).alarms).toMatchObject([{ started: 0, state: 'active' }]);
+  });
+
+  it('a stop while it is away leaves the last sign of life where it was', async () => {
+    await fresh();
+    const alive = async () =>
+      (await pg.query('SELECT value FROM app.site_setting WHERE key = $1', [HEARTBEAT_KEY])).rows[0]
+        .value.v as number;
+    const before = await alive();
+    line.set('cut');
+    await value(215);
+    now += 600 * SEC;
+    const began = Date.now();
+    await stop();
+    expect(Date.now() - began).toBeLessThan(20_000);
+    expect(await alive()).toBe(before);
+  });
+});

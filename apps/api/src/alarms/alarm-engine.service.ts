@@ -44,7 +44,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { HistoryRepository } from '../history/history.repository';
 import { LiveRelayService } from '../live/live-relay.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
-import { dbErrorCode, isPermanentDbError } from './db-errors';
+import { dbErrorCode, isPermanentDbError, isTransientDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { HeldReadings } from './held-readings';
 import { CatchUpHistory } from './catchup-history';
@@ -322,7 +322,10 @@ interface Job {
   steps?: Step[];
   next: number;
   run: () => Promise<void>;
+  /** Tries of the current step that failed for another reason than the database being away (`MAX_ATTEMPTS`). */
   attempts: number;
+  /** Tries of the current step that found the database away: they only make the pause longer. */
+  stalls?: number;
 }
 
 /** What a catch-up did (returned by `catchUp`, logged, and kept in `lastCatchUp`). */
@@ -367,6 +370,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   now: () => number = () => Date.now();
   /** First retry delay of the write-behind queue (doubles per attempt, max 30 s). Tests lower it. */
   retryBaseMs = 1000;
+  /** Longest pause between two tries of a write. */
+  retryMaxMs = 30_000;
+  /** A write has failed and the queue has not emptied since: no sign of life is written meanwhile. */
+  private stalled = false;
+  /** Ends the pause between two tries at once (a stop does not wait it out). */
+  private wake?: () => void;
   /** Longest outage replayed at start (the newest part of a longer one). */
   catchUpCapMs = CATCHUP_CAP_MS;
   /** Pause between the attempts of a failed catch-up read (3 attempts). */
@@ -519,6 +528,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
+    this.wake?.();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     if (this.flushHandle) clearImmediate(this.flushHandle);
@@ -529,8 +539,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     await Promise.race([this.ready, sleep(30_000)]);
     await this.flush(3000);
     await this.heldSave;
-    // a clean stop leaves an exact stop time: the next start catches up from here
-    if (this.started) await this.writeHeartbeat();
+    // a clean stop leaves an exact stop time: the next start catches up from here. Not with writes still waiting:
+    // they are lost now, and the next start must replay from before them
+    if (this.queue.length > 0 || this.draining)
+      this.log.error(
+        `${this.queue.length} alarm writes were not stored before the stop; no stop time is written, ` +
+          'the next start replays the alarms from the last sign of life',
+      );
+    else if (this.started) await this.writeHeartbeat();
   }
 
   /** The timers run unless `alarmEvalMs` is 0 (tests drive `tick`, `flush`, ... by hand). */
@@ -1339,6 +1355,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** Stores the sign of life the next start catches up from. Never throws (a missed beat only widens the next window). */
   async writeHeartbeat(at = this.now()): Promise<void> {
+    if (this.stalled) return;
     for (const siteId of this.dirs.keys()) {
       try {
         await this.settings.put(siteId, HEARTBEAT_KEY, { v: at });
@@ -3155,8 +3172,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       });
     } else {
       const recheck = this.replaying;
+      const at = new Date(inc.endedAt ?? this.now());
       this.enqueue(`incident close ${inc.id}`, async () => {
-        const at = new Date(inc.endedAt ?? this.now());
         if (recheck) await this.closeRecheckIncident(inc.id, at);
         else await this.incidents.close(inc.id, at);
       });
@@ -3271,6 +3288,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           await st.run();
           job.next += 1;
           this.stepsQueued -= 1;
+          job.attempts = 0;
+          job.stalls = 0;
           // acks wait for the row: it exists as soon as the pick-up is stored, not when the whole job ends
           if (st.kind === 'pickup') this.settled(job.creates);
         }
@@ -3337,7 +3356,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
     // every write queued under an id that was asked for has run by now: what comes later carries the row's own id
-    if (this.queue.length === 0) this.storedAs.clear();
+    if (this.queue.length === 0) {
+      this.storedAs.clear();
+      this.stalled = false;
+    }
   }
 
   /** Intermediate writes dropped at the safety limit (never a pick-up). Counted and logged. */
@@ -3425,17 +3447,23 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           this.handle(this.engine.setWriteFailures(false, this.now()));
         }
       } catch (e) {
-        job.attempts += 1;
+        const away = isTransientDbError(e);
+        const tries = away ? (job.stalls = (job.stalls ?? 0) + 1) : (job.attempts += 1);
         const permanent = isPermanentDbError(e);
         const label = job.steps ? (job.steps[job.next]?.label ?? job.label) : job.label;
-        this.log.warn(`alarm write "${label}" failed (${job.attempts}): ${(e as Error).message}`);
+        this.stalled = true;
+        // a night without the database is thousands of tries: the first and then every tenth are logged
+        if (!away || tries === 1 || tries % 10 === 0)
+          this.log.warn(`alarm write "${label}" failed (${tries}): ${(e as Error).message}`);
         if (permanent || job.attempts >= MAX_ATTEMPTS) {
           // dead letter: a write that can never succeed must not hold up everything behind it. A data or
           // constraint error (bad input, violated constraint) cannot succeed on a retry, so it goes at once.
+          const detail = (e as { detail?: unknown }).detail;
+          const why = (e as Error).message + (typeof detail === 'string' ? ` (${detail})` : '');
           this.log.error(
             permanent
-              ? `alarm write "${label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}`
-              : `alarm write "${label}" dead-lettered after ${job.attempts} attempts`,
+              ? `alarm write "${label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}: ${why}`
+              : `alarm write "${label}" dead-lettered after ${job.attempts} attempts: ${why}`,
           );
           this.deadLetters += 1;
           if (job.steps && job.next + 1 < job.steps.length) {
@@ -3444,19 +3472,40 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             job.next += 1;
             this.stepsQueued -= 1;
             job.attempts = 0;
-            continue;
-          }
-          this.finish(job);
+            job.stalls = 0;
+          } else this.finish(job);
+          // one record of the loss; never for that record's own writes (it would raise itself again and again)
+          if (!label.includes(SYSTEM_RULE_IDS.writeFailures)) this.raiseWriteFailure();
           continue;
         }
-        if (job.attempts >= FAILING_AFTER_ATTEMPTS && !this.writeFailing) {
-          this.writeFailing = true;
-          this.handle(this.engine.setWriteFailures(true, this.now(), this.queue.length));
+        if (job.attempts + (job.stalls ?? 0) >= FAILING_AFTER_ATTEMPTS) this.raiseWriteFailure();
+        if (this.stopped) {
+          // `flush` calls again until its time is up: do not hammer a database that is not there
+          await sleep(250);
+          return;
         }
-        if (this.stopped) return;
-        await sleep(Math.min(this.retryBaseMs * 2 ** (job.attempts - 1), 30_000));
+        await this.pause(Math.min(this.retryBaseMs * 2 ** (tries - 1), this.retryMaxMs));
       }
     }
+  }
+
+  /** The built-in "Alarm write failures" alarm; `drain` ends it when the queue is empty again. */
+  private raiseWriteFailure(): void {
+    if (this.writeFailing) return;
+    this.writeFailing = true;
+    this.handle(this.engine.setWriteFailures(true, this.now(), this.queue.length));
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.wake = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.wake = done;
+    });
   }
 
   /** Resolves when everything queued so far is stored (or after `timeoutMs`). */
