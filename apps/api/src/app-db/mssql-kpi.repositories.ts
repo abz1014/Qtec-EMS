@@ -1,6 +1,9 @@
 import sql from 'mssql';
 import { MssqlAppDb, nv, type TypedParam } from './mssql-app-db';
 import {
+  KpiChangedSince,
+  sameAsWas,
+  type KpiUpsert,
   KpiGrainConflict,
   KpiRepository,
   type KpiDenominatorRecord,
@@ -51,7 +54,7 @@ export class MssqlKpiRepository extends KpiRepository {
     }));
   }
 
-  async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
+  async apply(upserts: KpiUpsert[], removes: KpiRemoval[]): Promise<void> {
     if (upserts.length === 0 && removes.length === 0) return;
     // stable order: every save takes its locks in the same order (fewer deadlocks)
     const byKey = (a: { id: string; periodStart: Date }, b: { id: string; periodStart: Date }) =>
@@ -59,6 +62,15 @@ export class MssqlKpiRepository extends KpiRepository {
     removes = [...removes].sort(byKey);
     upserts = [...upserts].sort(byKey);
     await this.db.transaction(async (tx) => {
+      for (const r of [...removes, ...upserts]) {
+        if (r.was === undefined) continue;
+        const now = await tx.query<{ name: string; unit: string; value: number }>(
+          `SELECT name, unit, value FROM app.kpi_denominator WITH (UPDLOCK, HOLDLOCK)
+            WHERE site_id = @p1 AND id = @p2 AND period_start = @p3`,
+          [r.siteId, r.id, r.periodStart],
+        );
+        if (!sameAsWas(now[0], r.was)) throw new KpiChangedSince();
+      }
       for (const r of removes) {
         await tx.execute(
           'DELETE FROM app.kpi_denominator WHERE site_id = @p1 AND id = @p2 AND period_start = @p3',

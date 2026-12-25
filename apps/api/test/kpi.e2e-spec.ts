@@ -315,3 +315,85 @@ describe.each(reportsEngines)('KPI inputs service: $name', ({ setup }) => {
     expect(await svc.list(undefined, new Date('2026-12-01T00:00:00+05:00'))).toEqual([]);
   });
 });
+
+describe('KPI inputs: a change made from an out-of-date window', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  const STALE =
+    'Someone changed or removed this entry after you opened this window. Nothing was saved. Close it and look again.';
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn as string);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  const put = async (body: unknown) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/kpi-denominators',
+      headers: CSRF,
+      payload: body as object,
+    });
+    return { status: res.statusCode, body: res.json() as Body };
+  };
+  const values = async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/kpi-denominators' });
+    return (res.json() as Body).entries.map((e: Body) => [e.id, e.value]);
+  };
+  const was = (value: number) => ({ name: 'Production', unit: 'units', value });
+  const gone = { id: 'production', periodStart: NOV };
+
+  it('refuses an edit of an entry that was changed meanwhile, and stores nothing', async () => {
+    expect((await put({ entries: [entry({ was: null })] })).status).toBe(200);
+    expect((await put({ entries: [entry({ value: 1300, was: was(1200) })] })).status).toBe(200);
+    const late = await put({
+      entries: [
+        entry({ id: 'area', name: 'Area', was: null }),
+        entry({ value: 1400, was: was(1200) }),
+      ],
+    });
+    expect(late.status).toBe(409);
+    expect(late.body.message).toBe(STALE);
+    expect(await values()).toEqual([['production', 1300]]);
+    // added by someone else meanwhile: "it was not there" no longer holds
+    expect((await put({ entries: [entry({ value: 5, was: null })] })).status).toBe(409);
+    // the old value of a removal too
+    expect((await put({ remove: [{ ...gone, was: was(1200) }] })).status).toBe(409);
+    expect(await values()).toEqual([['production', 1300]]);
+  });
+
+  it('refuses an edit of an entry that was removed meanwhile: it does not come back', async () => {
+    expect((await put({ remove: [{ ...gone, was: was(1300) }] })).status).toBe(200);
+    expect((await put({ entries: [entry({ value: 1400, was: was(1300) })] })).status).toBe(409);
+    expect((await put({ remove: [{ ...gone, was: was(1300) }] })).status).toBe(409);
+    expect(await values()).toEqual([]);
+  });
+
+  it('two edits of one value at the same time: one is saved, and the audit holds what it replaced', async () => {
+    expect((await put({ entries: [entry({ was: null })] })).status).toBe(200);
+    const both = await Promise.all(
+      [1500, 1600].map((value) => put({ entries: [entry({ value, was: was(1200) })] })),
+    );
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const pg = new Client({ connectionString: fixture.dsn });
+    await pg.connect();
+    try {
+      const last = await pg.query(
+        `SELECT detail FROM app.audit_event WHERE action = 'kpi_denominator_update' ORDER BY id DESC LIMIT 1`,
+      );
+      expect(last.rows[0].detail.changes).toMatchObject([{ old: 1200 }]);
+    } finally {
+      await pg.end();
+    }
+  });
+});
