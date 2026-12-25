@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEVICE_SETTING_FIELDS,
   DEVICE_SETTING_KEYS,
+  DEVICE_SETTING_MAX,
   DeviceSettingsSchema,
   DeviceSettingsUpdateSchema,
   emptyDeviceSettings,
@@ -50,6 +51,26 @@ describe("device settings contract", () => {
     expect(DeviceSettingsSchema.safeParse(base).success).toBe(true);
     expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: false }).success).toBe(true);
     expect(DeviceSettingsSchema.safeParse({ ...base, wiringSupported: "no" }).success).toBe(false);
+  });
+
+  it("Max kW, CT primary and line voltage: positive numbers within bounds or null", () => {
+    for (const key of ["maxKw", "ctPrimaryA", "lineVoltageV"] as const) {
+      const max = DEVICE_SETTING_MAX[key];
+      for (const ok of [null, 0.5, max]) {
+        expect(DeviceSettingsUpdateSchema.safeParse({ [key]: ok }).success).toBe(true);
+      }
+      for (const bad of [0, -1, max + 1, "400", Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(DeviceSettingsUpdateSchema.safeParse({ [key]: bad }).success).toBe(false);
+      }
+    }
+  });
+
+  it("the empty DTO carries the default limit", () => {
+    expect(emptyDeviceSettings("m")).toMatchObject({
+      maxKw: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: "default",
+    });
   });
 
   it("the empty DTO is valid", () => {

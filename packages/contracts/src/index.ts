@@ -4,6 +4,7 @@ export * from "./common";
 export * from "./dashboard";
 export * from "./devices";
 export * from "./deviceSettings";
+export * from "./energyGuard";
 export * from "./energy";
 export * from "./energyAverage";
 export * from "./energyReview";
