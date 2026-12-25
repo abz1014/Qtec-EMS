@@ -165,6 +165,13 @@ func runServiceCommand(opts options, stdout io.Writer) error {
 	if err := service.Control(svc, opts.command); err != nil {
 		return err
 	}
+	if opts.command == "install" {
+		if dir := certsDir(); dir != "" {
+			if err := ensureCertsDir(dir, true); err != nil {
+				_, _ = fmt.Fprintf(stdout, "WARNING: certificates folder %s: %v\n", dir, err)
+			}
+		}
+	}
 	_, _ = fmt.Fprintf(stdout, "%s: %s ok\n", serviceName, opts.command)
 	return nil
 }
@@ -193,6 +200,12 @@ func runCollector(configPath string) error {
 	defer func() { _ = closer.Close() }()
 	for _, w := range cfg.Warnings {
 		log.Warn("config warning", "warning", w)
+	}
+	// an upgraded site never runs "install" again: the service makes the folder
+	if dir := certsDir(); dir != "" && !interactive {
+		if err := ensureCertsDir(dir, false); err != nil {
+			log.Warn("certificates folder", "dir", dir, "err", err)
+		}
 	}
 	// host name lookups run on the side: they must never hold up the start
 	go func() {
