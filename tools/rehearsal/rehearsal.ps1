@@ -9,7 +9,9 @@
   With -Run it needs this PC's name and a rehearsal database, starts the meter simulator, stops and starts
   the services on a schedule, records health, memory and meter counters, survives a reboot, and writes
   result.md and result.json with PASS, FAIL or NOT CHECKED for each check.
-  Exit code: 0 PASS (or dry run allowed), 1 FAIL or INCOMPLETE, 2 refused or could not start.
+  Exit code: 0 PASS (or dry run allowed), 1 FAIL or INCOMPLETE, 2 refused or could not start,
+  3 ended by its own limits (total time, time of one step, memory).
+  The script always ends by itself, and every program it started ends with it.
   No password is put on a command line or written to a log.
 
 .EXAMPLE
@@ -49,7 +51,11 @@ param(
     # that returns $true when it did the action itself.
     [switch]$SimulateServices,
     [string]$ServiceHook,
-    [double]$MinutesPerDay = 1440
+    [double]$MinutesPerDay = 1440,
+    # Own limits. MaxRunMinutes 0 means: the planned days, plus two more days, plus the settle time.
+    [double]$MaxRunMinutes = 0,
+    [int]$MaxMemoryMB = 1024,
+    [int]$StepTimeoutSeconds = 1800
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,6 +103,9 @@ if (-not $Database) { throw '-Database is required' }
 $InstallFolder = $InstallFolder.TrimEnd('\')
 if (-not $DbPasswordFile) { $DbPasswordFile = Join-Path $InstallFolder 'secrets\db-password.txt' }
 $lim = Merge-Limits $Limits
+# in a short test a "day" is shorter, and so is the wait for a person
+$handWait = [math]::Max([double]5, [double]$lim.HandStepWaitMinutes * $MinutesPerDay / 1440)
+if ($MaxRunMinutes -le 0) { $MaxRunMinutes = ($Days + 2) * $MinutesPerDay + [double]$lim.SettleMinutes + 30 }
 $mode = if (-not $Run) { 'DryRun' } elseif ($SimulateServices) { 'Simulated' } else { 'Real' }
 if ($mode -eq 'Real' -and ($MinutesPerDay -ne 1440 -or $ServiceHook)) { Write-Host 'REFUSED: -MinutesPerDay and -ServiceHook are for -SimulateServices only.'; exit 2 }
 
@@ -187,6 +196,24 @@ $mutex = New-Object Threading.Mutex($false, "Global\QtecEmsRehearsal_$SimPort")
 if (-not $mutex.WaitOne(0)) { Write-Host 'REFUSED: a rehearsal is already running on this PC.'; exit 2 }
 $script:LogFile = Join-Path $RunFolder 'rehearsal.log'
 
+# ----------------------------------------------------------------- own limits
+Add-RehearsalGuardType
+if (-not [RehearsalGuard]::KillChildrenWithMe()) { Write-Host 'Note: Windows did not take the job object; started programs are stopped at the end of the script only.' }
+$runStart = if ($state) { ConvertTo-Utc $state.startUtc } else { [datetime]::UtcNow }
+$hardEnd = $runStart.AddMinutes($MaxRunMinutes)
+# a run that continues after a long time without power still gets one "day" to finish
+if ($Resume) { $again = [datetime]::UtcNow.AddMinutes($MinutesPerDay + [double]$lim.SettleMinutes); if ($again -gt $hardEnd) { $hardEnd = $again } }
+# a test run also ends when the program that started it is gone; a real run is started by Windows itself
+$parentId = 0
+if ($mode -eq 'Simulated') { $parentId = [int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId }
+[RehearsalGuard]::Start($hardEnd, ([long]$MaxMemoryMB * 1MB), $parentId, $script:LogFile, 2000, 60)
+function Set-Step([string]$name, [double]$seconds = $StepTimeoutSeconds) {
+    $why = [RehearsalGuard]::Check(0, 1)
+    if ($why) { $script:LimitHit = $why; throw $why }
+    [RehearsalGuard]::Step($name, $seconds)
+}
+$script:LimitHit = $null
+
 function Save-State {
     $tmp = "$StateFile.tmp"
     [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
@@ -197,7 +224,7 @@ function Save-State {
 function Send-Sim([string]$command) {
     $c = New-Object Net.Sockets.TcpClient
     try {
-        $c.Connect('127.0.0.1', $ControlPort)
+        if (-not $c.ConnectAsync('127.0.0.1', $ControlPort).Wait(5000)) { throw 'simulator: no answer on the control port' }
         $c.ReceiveTimeout = 5000
         $s = $c.GetStream()
         $w = New-Object IO.StreamWriter($s); $w.NewLine = "`n"; $w.AutoFlush = $true
@@ -310,11 +337,13 @@ function Invoke-Sql([string]$sql) {
     $f = Join-Path $RunFolder 'query.sql'
     [IO.File]::WriteAllText($f, $sql, (New-Object Text.UTF8Encoding($false)))
     $env:PGPASSWORD = (Get-Content -LiteralPath $DbPasswordFile -TotalCount 1).Trim()
+    # psql ends by itself: it gives up connecting after 15 s, and the server stops a query after 10 min
+    $env:PGCONNECT_TIMEOUT = '15'; $env:PGOPTIONS = '-c statement_timeout=600000'
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
         $out = @(& $PsqlPath -h $DbHost -p $DbPort -U $DbUser -d $Database -X -w -A -t -F '|' -v ON_ERROR_STOP=1 -f $f 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
+    } finally { $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD, Env:\PGCONNECT_TIMEOUT, Env:\PGOPTIONS -ErrorAction SilentlyContinue }
     if ($code -ne 0) { throw "database query failed: $($out -join ' ')" }
     $rows = @()
     foreach ($l in $out) { if ($l.Trim()) { $rows += , @($l.Trim() -split '\|') } }
@@ -333,8 +362,8 @@ function Write-Sample {
     if ($m) { foreach ($k in @($c.Keys)) { $c[$k] = $m.$k } }
     $procId = $null; $procBytes = $null
     if ($apiProc) { $procId = $apiProc.Id; $procBytes = $apiProc.WorkingSet64 }
-    $row = ConvertTo-SampleRow @((Format-Utc ([datetime]::UtcNow)), [int]($null -ne $m), $c.start, $c.rss, $c.dbUp, $c.buffer, $c.dropped, $c.online, [int]$api, $procId, $procBytes)
-    if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss' -Encoding ascii }
+    $row = ConvertTo-SampleRow @((Format-Utc ([datetime]::UtcNow)), [int]($null -ne $m), $c.start, $c.rss, $c.dbUp, $c.buffer, $c.dropped, $c.online, [int]$api, $procId, $procBytes, [int]([Diagnostics.Process]::GetCurrentProcess().PrivateMemorySize64 / 1MB))
+    if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb' -Encoding ascii }
     Add-Content -LiteralPath $SamplesFile -Value $row -Encoding ascii
 }
 
@@ -347,7 +376,7 @@ function Invoke-DrillAction($drill, [ValidateSet('stop', 'start')][string]$what)
     }
     if ($mode -eq 'Simulated') {
         if (-not $ServiceHook) { return $false }
-        return [bool](@(& $ServiceHook $what $drill.kind) | Select-Object -Last 1)
+        return [bool](& $ServiceHook $what $drill.kind | Select-Object -Last 1)
     }
     if ($what -eq 'stop') { Stop-Service -Name $serviceName[$drill.kind] -Force } else { Start-Service -Name $serviceName[$drill.kind] }
     return $true
@@ -385,7 +414,11 @@ function Step-Drills {
                 Save-State
             }
         } elseif ($d.status -eq 'waiting') {
-            if (Test-Path -LiteralPath $flag) {
+            if (-not (Test-Path -LiteralPath $flag) -and ($now - (ConvertTo-Utc $d.startedUtc)).TotalMinutes -ge $handWait) {
+                $d.status = 'skipped'; $d.startedUtc = $null; $d.note = "nobody confirmed the hand step within $handWait min"
+                Log "drill $($d.id): skipped, $($d.note)"
+                Save-State
+            } elseif (Test-Path -LiteralPath $flag) {
                 Remove-Item -LiteralPath $flag -Force
                 if ($d.kind -eq 'power' -and $mode -eq 'Real') {
                     Log 'the PC has not restarted since the power instruction, so the power drill is not done yet'
@@ -494,7 +527,7 @@ SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id 
     $gapRows = Invoke-Sql @"
 SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
   SELECT device_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r) g
- WHERE time - p > make_interval(secs => $([int]$lim.GapLimitSeconds));
+ WHERE time - p > make_interval(secs => $([int]$lim.GapLimitSeconds)) LIMIT 10000;
 "@
     $gaps = @($gapRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; from = ConvertFrom-Epoch $_[1]; to = ConvertFrom-Epoch $_[2] } })
     $edgeRows = Invoke-Sql "SELECT device_id, extract(epoch FROM min(time)), extract(epoch FROM max(time)) FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r GROUP BY device_id;"
@@ -521,7 +554,7 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
         $checks += New-Check 'energy' "Energy from the API equals what the simulators counted" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
     }
 
-    $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun;"
+    $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun ORDER BY time LIMIT 100000;"
     $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
     foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -MaxBufferRows $maxBuf -Limits $lim }
     return , $checks
@@ -533,8 +566,9 @@ try {
     if (-not $Resume) {
         $settings = @{}
         foreach ($n in 'Database', 'InstallFolder', 'Days', 'Meters', 'ApiPort', 'HealthPort', 'SimPort', 'ControlPort', 'DbHost', 'DbPort', 'DbUser',
-            'DbPasswordFile', 'DbService', 'PsqlPath', 'SimExe', 'ApiUser', 'ApiPasswordFile', 'ServiceHook', 'MinutesPerDay') { $settings[$n] = Get-Variable -Name $n -ValueOnly }
+            'DbPasswordFile', 'DbService', 'PsqlPath', 'SimExe', 'ApiUser', 'ApiPasswordFile', 'ServiceHook', 'MinutesPerDay', 'MaxRunMinutes', 'MaxMemoryMB', 'StepTimeoutSeconds') { $settings[$n] = Get-Variable -Name $n -ValueOnly }
         Log "rehearsal ($mode) in $RunFolder"
+        Set-Step 'start of the run'
         Start-Sim
         # everything must be healthy before the first drill
         $ready = $false
@@ -565,6 +599,7 @@ try {
             $null = Register-ScheduledTask -TaskName $ResumeTask -Action $action -Trigger $trigger -Principal $principal -Settings $set -Force
         }
     } else {
+        Set-Step 'continuing the run'
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
         $r = Resolve-Resume -State $state -NowUtc ([datetime]::UtcNow) -BootUtc $boot
         Log 'rehearsal continues'
@@ -580,6 +615,7 @@ try {
     $deadline = $null
     while ($true) {
         $now = [datetime]::UtcNow
+        Set-Step 'one round of sampling and drills'
         if (($now - $lastSample).TotalSeconds -ge $lim.SampleSeconds) { Write-Sample; $lastSample = $now }
         if (-not $state.endUtc) {
             try { Step-Mark $state.markA } catch { Log "could not reach the simulator, will try again: $($_.Exception.Message)" }
@@ -606,6 +642,7 @@ try {
         Start-Sleep -Seconds 1
     }
 
+    Set-Step 'working out the result'
     $checks = Get-Checks
     $overall = Get-OverallVerdict $checks
     $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc }
@@ -615,17 +652,21 @@ try {
     Save-State
     Remove-Item -LiteralPath (Join-Path $RunFolder 'api-login.dat'), (Join-Path $RunFolder 'query.sql') -Force -ErrorAction SilentlyContinue
     if ($mode -eq 'Real') { Unregister-ScheduledTask -TaskName $ResumeTask -Confirm:$false -ErrorAction SilentlyContinue }
-    Stop-Sim
     Write-Host ''
     foreach ($c in $checks) { Log ('{0,-11} {1}: {2}' -f $c.verdict, $c.name, $c.detail) }
     Log "OVERALL: $overall. Result file: $(Join-Path $RunFolder 'result.md')"
     $exit = if ($overall -eq 'PASS') { 0 } else { 1 }
 } catch {
     Log "STOPPED: $($_.Exception.Message) ($($_.InvocationInfo.ScriptLineNumber))"
+    if ($script:LimitHit) { $exit = 3 }
 } finally {
     # leave nothing switched off; the state file keeps what is needed for -Resume
-    if ($state -and -not $state.finished) { Restore-All @($state.drills | Where-Object { $_.status -eq 'active' }) }
-    elseif (-not $state) { Stop-Sim }
+    if ($state -and -not $state.finished) {
+        [RehearsalGuard]::Step('putting back what a drill stopped', 300)
+        Restore-All @($state.drills | Where-Object { $_.status -eq 'active' })
+    }
+    Stop-Sim
+    [RehearsalGuard]::Stop()
     $mutex.ReleaseMutex()
 }
 exit $exit

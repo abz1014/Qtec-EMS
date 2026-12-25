@@ -33,6 +33,7 @@ function Get-DefaultLimits {
         MaxDroppedBufferRows    = 0     # soak test 2a: no eviction
         SettleMinutes           = 30    # NEW: wait for the energy jobs before the final comparison
         SampleSeconds           = 60    # how often health and memory are recorded
+        HandStepWaitMinutes     = 1440  # NEW: a hand step nobody confirms within this is skipped (NOT CHECKED), so a run cannot wait for ever
     }
 }
 
@@ -518,4 +519,88 @@ function New-ResultText {
     $t += @('', '## Limits used', '', '| Limit | Value |', '|---|---|')
     foreach ($k in $Limits.Keys) { $t += "| $k | $($Limits[$k]) |" }
     return ($t -join "`r`n") + "`r`n"
+}
+
+# ----------------------------------------------------------- own limits
+# The script must end by itself. RehearsalGuard ends this process (exit code 3) from a timer thread when the total
+# time, the time of one step or the memory is over, even when the script itself hangs, or when the program that
+# started a test run is gone. The Windows job object makes every program the script started end with it,
+# however it ends (end of script, crash, closed window, killed).
+function Add-RehearsalGuardType {
+    if ('RehearsalGuard' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+public static class RehearsalGuard {
+    [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr a, string name);
+    [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int cls, ref ExtendedLimits info, int len);
+    [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
+    [StructLayout(LayoutKind.Sequential)] struct BasicLimits {
+        public long PerProcessTime, PerJobTime; public uint LimitFlags; public UIntPtr MinWs, MaxWs;
+        public uint ActiveProcesses; public UIntPtr Affinity; public uint Priority, Scheduling; }
+    [StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong a, b, c, d, e, f; }
+    [StructLayout(LayoutKind.Sequential)] struct ExtendedLimits {
+        public BasicLimits Basic; public IoCounters Io; public UIntPtr ProcessMemory, JobMemory, PeakProcess, PeakJob; }
+
+    static IntPtr job = IntPtr.Zero;
+    static Timer timer;
+    static readonly object sync = new object();
+    static DateTime deadline = DateTime.MaxValue, stepEnd = DateTime.MaxValue;
+    static double grace = 60;
+    static long maxBytes = long.MaxValue;
+    static string step = "", logFile;
+    static Process parent;
+
+    // Puts this process, and so every program it starts, in a job that Windows ends when this process ends.
+    public static bool KillChildrenWithMe() {
+        if (job != IntPtr.Zero) return true;
+        IntPtr j = CreateJobObject(IntPtr.Zero, null);
+        ExtendedLimits l = new ExtendedLimits();
+        l.Basic.LimitFlags = 0x2000; // kill on job close
+        if (!SetInformationJobObject(j, 9, ref l, Marshal.SizeOf(typeof(ExtendedLimits)))) return false;
+        if (!AssignProcessToJobObject(j, Process.GetCurrentProcess().Handle)) return false;
+        job = j;
+        return true;
+    }
+
+    public static void Start(DateTime deadlineUtc, long memoryBytes, int parentId, string log, int periodMs, double graceSeconds) {
+        lock (sync) {
+            grace = graceSeconds; deadline = deadlineUtc; maxBytes = memoryBytes; logFile = log; stepEnd = DateTime.MaxValue;
+            parent = null;
+            if (parentId > 0) { try { parent = Process.GetProcessById(parentId); IntPtr h = parent.Handle; } catch { parent = null; } }
+            if (timer == null) timer = new Timer(Tick, null, periodMs, periodMs);
+        }
+    }
+    public static void Stop() { lock (sync) { if (timer != null) { timer.Dispose(); timer = null; } } }
+    public static void Step(string name, double seconds) { lock (sync) { step = name; stepEnd = DateTime.UtcNow.AddSeconds(seconds); } }
+
+    // null while all is well; else why the run has to end. The script asks with no tolerance and ends cleanly;
+    // the timer allows some more and then ends the process.
+    public static string Check(double graceSeconds, double memoryFactor) {
+        lock (sync) {
+            DateTime now = DateTime.UtcNow;
+            long used = Process.GetCurrentProcess().PrivateMemorySize64;
+            if (used > (double)maxBytes * memoryFactor) return "memory limit: the script uses " + (used >> 20) + " MB, allowed " + (maxBytes >> 20) + " MB";
+            if (deadline != DateTime.MaxValue && now > deadline.AddSeconds(graceSeconds)) return "total time limit reached (" + deadline.ToString("yyyy-MM-dd HH:mm") + " UTC)";
+            if (stepEnd != DateTime.MaxValue && now > stepEnd.AddSeconds(graceSeconds)) return "step time limit: '" + step + "' did not finish in time";
+            if (parent != null && parent.HasExited) return "the program that started this test run is gone";
+            return null;
+        }
+    }
+
+    static void Tick(object o) {
+        string why = Check(grace, 1.25);
+        if (why == null) return;
+        string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " ENDED BY THE GUARD: " + why;
+        try { Console.WriteLine(line); Console.Out.Flush(); } catch { }
+        try { File.AppendAllText(logFile, line + Environment.NewLine); } catch { }
+        TerminateProcess(Process.GetCurrentProcess().Handle, 3);
+    }
+}
+'@
 }

@@ -136,6 +136,23 @@ The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexp
 | MaxDroppedBufferRows | 0 | readings thrown away | soak test |
 | SettleMinutes | 30 | waiting time before the final comparison | NEW |
 | SampleSeconds | 60 | how often health and memory are recorded | NEW |
+| HandStepWaitMinutes | 1440 | a hand step nobody confirms within this is skipped (NOT CHECKED) | NEW |
+
+### The script always ends by itself
+
+It never waits or grows without end. Besides the limits above it has three limits of its own. When one is
+reached it writes why in `rehearsal.log` and ends with exit code 3; every program it started (the meter
+simulator, database queries) ends with it, also when its window is closed or it is killed.
+
+| Limit | Default | Option |
+|---|---|---|
+| Total time | the days of the run + 2 more days + the settle time | `-MaxRunMinutes` |
+| Time of one step (a service action, a database query, working out the result) | 30 minutes | `-StepTimeoutSeconds` |
+| Memory of the script itself | 1024 MB | `-MaxMemoryMB` |
+
+A short test run (`-SimulateServices`) also ends when the program that started it is gone. The column
+`scriptmb` in `samples.csv` shows the script's own memory. After an end by a limit, read the log, then
+`-Resume` continues the run.
 
 ### How the energy is compared
 

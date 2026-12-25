@@ -346,3 +346,118 @@ Describe 'the script itself' {
         } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $root -Recurse -Force }
     }
 }
+
+Describe 'the script ends by itself' {
+    $lib = Join-Path $PSScriptRoot 'lib.ps1'
+    $script = Join-Path $PSScriptRoot 'rehearsal.ps1'
+    # a child PowerShell that runs the given lines after loading lib.ps1; it never outlives the test
+    function Start-TestShell([string]$dir, [string]$name, [string]$body) {
+        $f = Join-Path $dir "$name.ps1"
+        Set-Content -LiteralPath $f -Value ". '$lib'`r`nAdd-RehearsalGuardType`r`n$body" -Encoding UTF8
+        $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$f`"" -PassThru -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $dir "$name.out") -RedirectStandardError (Join-Path $dir "$name.err")
+        $null = $p.Handle
+        return $p
+    }
+    function Wait-Exit($p, [int]$seconds = 60) {
+        if (-not $p.WaitForExit($seconds * 1000)) { $p.Kill(); return 'still running' }
+        $p.WaitForExit(); return $p.ExitCode
+    }
+    function Wait-Gone([int]$id, [int]$seconds = 20) {
+        for ($i = 0; $i -lt $seconds * 5; $i++) { if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) { return $true }; Start-Sleep -Milliseconds 200 }
+        Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    function New-Temp { $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d; return $d }
+    $hang = 'Start-Sleep -Seconds 120; exit 0'
+    $start = '[RehearsalGuard]::Start({0}, {1}, {2}, ''{3}'', 200, 0)'
+
+    It 'ends a hung run at the total time limit, with exit code 3 and a message' {
+        $d = New-Temp; $log = Join-Path $d 'log.txt'
+        $p = Start-TestShell $d 'total' (($start -f '([datetime]::UtcNow.AddSeconds(2))', '2GB', 0, $log) + "`r`n$hang")
+        Wait-Exit $p | Should Be 3
+        Get-Content -LiteralPath $log -Raw | Should Match 'ENDED BY THE GUARD: total time limit'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'ends a step that hangs' {
+        $d = New-Temp; $log = Join-Path $d 'log.txt'
+        $p = Start-TestShell $d 'step' (($start -f '([datetime]::UtcNow.AddMinutes(5))', '2GB', 0, $log) + "`r`n[RehearsalGuard]::Step('a hung query', 2)`r`n$hang")
+        Wait-Exit $p | Should Be 3
+        Get-Content -LiteralPath $log -Raw | Should Match "step time limit: 'a hung query'"
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'ends itself when its memory goes over the limit' {
+        $d = New-Temp; $log = Join-Path $d 'log.txt'
+        $grow = '$keep = New-Object Collections.ArrayList; for ($i = 0; $i -lt 100; $i++) { $b = New-Object byte[] 20MB; $null = $keep.Add($b); Start-Sleep -Milliseconds 100 }; Start-Sleep 30; exit 0'
+        $p = Start-TestShell $d 'mem' (($start -f '([datetime]::UtcNow.AddMinutes(5))', '300MB', 0, $log) + "`r`n$grow")
+        Wait-Exit $p | Should Be 3
+        Get-Content -LiteralPath $log -Raw | Should Match 'memory limit'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'ends a test run when the program that started it is killed' {
+        $d = New-Temp; $log = Join-Path $d 'log.txt'
+        $parent = Start-Process powershell.exe -ArgumentList '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep 120' -PassThru -WindowStyle Hidden
+        $p = Start-TestShell $d 'orphan' (($start -f '([datetime]::UtcNow.AddMinutes(5))', '2GB', $parent.Id, $log) + "`r`nSet-Content '$d\ready' 1`r`n$hang")
+        for ($i = 0; $i -lt 100 -and -not (Test-Path "$d\ready"); $i++) { Start-Sleep -Milliseconds 200 }
+        Stop-Process -Id $parent.Id -Force
+        Wait-Exit $p | Should Be 3
+        Get-Content -LiteralPath $log -Raw | Should Match 'is gone'
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+    It 'takes every program it started with it, also when it is killed' {
+        $d = New-Temp
+        $p = Start-TestShell $d 'job' ("`$null = [RehearsalGuard]::KillChildrenWithMe()`r`n`$c = Start-Process ping.exe -ArgumentList '-n', '600', '127.0.0.1' -PassThru -WindowStyle Hidden`r`nSet-Content '$d\child' `$c.Id`r`n$hang")
+        for ($i = 0; $i -lt 100 -and -not (Test-Path "$d\child"); $i++) { Start-Sleep -Milliseconds 200 }
+        Start-Sleep -Milliseconds 500
+        $child = [int](Get-Content -LiteralPath "$d\child")
+        Stop-Process -Id $p.Id -Force
+        Wait-Gone $child | Should Be $true
+        Start-Sleep -Milliseconds 500
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
+
+    # The run that was found using 62 GB: a hand step nobody confirms, another hand drill behind it, no end.
+    function Start-BadRun([double]$maxRunMinutes) {
+        $d = New-Temp
+        # stands in for the meter simulator on both its ports; notes the commands it got
+        $sim = Start-TestShell $d 'sim' @"
+`$b = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 59031); `$b.Start()
+Set-Content '$d\ready' 1
+`$until = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt `$until) {
+    if (-not `$b.Pending()) { Start-Sleep -Milliseconds 50; continue }
+    `$c = `$b.AcceptTcpClient(); `$s = `$c.GetStream()
+    `$line = (New-Object IO.StreamReader(`$s)).ReadLine(); Add-Content '$d\sim-commands' `$line
+    `$w = New-Object IO.StreamWriter(`$s); `$w.WriteLine('ok'); `$w.Flush(); `$c.Close()
+}
+"@
+        for ($i = 0; $i -lt 100 -and -not (Test-Path "$d\ready"); $i++) { Start-Sleep -Milliseconds 200 }
+        $null = New-Item -ItemType Directory -Path "$d\install\config"
+        Set-Content -LiteralPath "$d\install\config\site.yaml" -Value (New-SiteConfigText -InstallFolder "$d\install" -Database ems_rehearsal -DbHost 127.0.0.1 -DbPort 59034 -DbUser ems -DbPasswordFile "$d\db-password.txt" -Meters 10 -SimPort 59030 -HealthPort 59033) -Encoding UTF8
+        Set-Content -LiteralPath "$d\install\config\api.env" -Value "DATABASE_URL=postgres://ems@127.0.0.1:59034/ems_rehearsal`nAPI_PORT=59032"
+        $now = [datetime]::UtcNow
+        $drill = { param($id, $status, $started) [ordered]@{ id = $id; kind = 'cable'; day = 1; offsetMin = 0; durationMin = 1; manual = $true; status = $status; startedUtc = $started; restoredUtc = $null; recoveredUtc = $null; recovered = $false; note = ''; unit = $null } }
+        $state = [ordered]@{ mode = 'Simulated'; computerName = $env:COMPUTERNAME; startUtc = (Format-Utc $now.AddHours(-1)); endUtc = $null; finished = $false
+            lastHeartbeatUtc = (Format-Utc $now); markA = [ordered]@{ done = $true }; markB = $null; unplannedRestarts = @()
+            settings = [ordered]@{ Database = 'ems_rehearsal'; InstallFolder = "$d\install"; Days = 2; Meters = 10; ApiPort = 59032; HealthPort = 59033; SimPort = 59030; ControlPort = 59031
+                SimExe = "$env:windir\System32\PING.EXE"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; MinutesPerDay = 0.1; MaxRunMinutes = $maxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 59034 }
+            limits = [ordered]@{ SettleMinutes = 0; SampleSeconds = 2 }
+            drills = @((& $drill 1 'waiting' (Format-Utc $now.AddHours(-1))), (& $drill 2 'pending' $null)) }
+        Set-Content -LiteralPath (Join-Path $d 'state.json') -Value ($state | ConvertTo-Json -Depth 6) -Encoding UTF8
+        $run = Start-TestShell $d 'run' "& '$script' -Resume -RunFolder '$d'; exit `$LASTEXITCODE"
+        return @{ Dir = $d; Sim = $sim; Run = $run }
+    }
+    It 'the run with a hand step nobody confirms skips it and ends at the total time limit' {
+        $b = Start-BadRun -maxRunMinutes 60.25
+        try {
+            Wait-Exit $b.Run 90 | Should Be 3
+            $log = Get-Content -LiteralPath (Join-Path $b.Dir 'rehearsal.log') -Raw
+            $log | Should Match 'drill 1: skipped, nobody confirmed'
+            $log | Should Match 'total time limit'
+            @(Get-Content -LiteralPath (Join-Path $b.Dir 'sim-commands')) -contains 'q' | Should Be $true
+        } finally {
+            if (-not $b.Sim.HasExited) { $b.Sim.Kill(); $b.Sim.WaitForExit() }
+            Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath $b.Dir -Recurse -Force
+        }
+    }
+}
