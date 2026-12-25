@@ -419,6 +419,7 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | Provisional (question 11): each bill line is rounded to paisa before the lines are added; to be compared with a real bill | keeps today's cost rounding | owner (recommendation adopted) |
 | 2026-12-24 | Held jump, reject: the wrong reading is ignored, energy is counted between the good readings before and after it | keeps the good energy and drops only the bad reading | owner |
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
+| 2026-12-24 | The review API does not recount at once: it leaves the queued recount of 0029 (normally within about 15 minutes) and says whether it has finished | the API login (ems_app_rw) may not write energy | worker (job MK-3); to be confirmed by the owner |
 | 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged | billing decisions need a record | owner |
 | 2026-12-25 | Held jump review as built: a stretch that is still above the limit after a reject is held again; a note is needed; a review cannot be changed afterwards | not part of the owner's answers | worker, to be confirmed by the owner |
 | 2026-12-24 | Answer 40 (provisional): the automatic Max kW uses only a line voltage entered for that meter; otherwise 5,000 kW (narrows I-2) | another voltage figure may be line to neutral | owner |
