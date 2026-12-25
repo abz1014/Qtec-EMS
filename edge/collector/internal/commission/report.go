@@ -60,6 +60,9 @@ var identityWriteIns = []struct{ key, label string }{
 	{"", "Firmware version"},
 }
 
+// maxKWLine is written in by hand: sign-off needs the meter's Max kW (I-2).
+const maxKWLine = "Max kW set in the EMS: ____________ kW (required before signing)"
+
 // MaxSignoffLength is the longest sign-off name or role the PDF and Excel
 // renderer accepts, counted as it counts (UTF-16 code units).
 const MaxSignoffLength = 200
@@ -492,6 +495,8 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	p("  - a wiring mode code that is not in the maker's list.\n")
 	p("- A 3-wire meter that gives no phase-to-neutral values can never reach PASS.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
+	// This tool reads no database, so the engineer writes the setting in.
+	p("\n%s\n", maxKWLine)
 	p("\n## Sign-off\n\n| Role | Name | Signature | Date |\n|---|---|---|---|\n")
 	p("| %s | %s |  |  |\n| %s | %s |  |  |\n", cell(signoffRole(f.EngineerRole, "Engineer")), cell(f.Engineer),
 		cell(signoffRole(f.ClientRepRole, "Client representative")), cell(f.ClientRep))
