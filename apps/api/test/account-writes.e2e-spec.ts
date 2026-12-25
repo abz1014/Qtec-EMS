@@ -1,0 +1,485 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, type Role } from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { PasswordService } from '../src/auth/password.service';
+import { runCli, type CliIo } from '../src/cli/run';
+import { LiveRelayService } from '../src/live/live-relay.service';
+import { hashToken } from '../src/auth/auth.service';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const PW = 'Correct-Horse-Battery-1';
+const NEW_PW = 'Another-Staple-Battery-2';
+const RESET_PW = 'Admin-Given-Battery-3';
+const WRONG = 'Wrong-Guess-Battery-4';
+const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
+const NOT_ADMIN = 'Your account no longer has the right to do this. Nothing was saved.';
+const CHANGED =
+  'Your account was changed while you were saving, so your password was not changed. Sign in again.';
+
+/**
+ * Requests that are under way at the same moment. The order is fixed by holding the account lock in the database, or by
+ * holding a password check or hash back, never by timing.
+ */
+describe('account changes made at the same moment e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let users: UserRepository;
+  let sessions: SessionRepository;
+  let passwords: PasswordService;
+  let db: Client;
+  let hash: string;
+  let n = 0;
+  let ips = 0;
+  let root: Session;
+
+  interface Session {
+    id: string;
+    name: string;
+    cookie: string;
+  }
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    app = await createApp(
+      {
+        databaseUrl: fixture.dsn,
+        host: '127.0.0.1',
+        port: 0,
+        allowRemote: false,
+        auth: 'on',
+        liveUrl: undefined,
+      },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    users = app.get(UserRepository);
+    sessions = app.get(SessionRepository);
+    passwords = app.get(PasswordService);
+    db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    hash = await passwords.hash(PW);
+    root = await signedIn('admin');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await db.query('SELECT pg_advisory_unlock_all()');
+  });
+
+  afterAll(async () => {
+    await db?.end();
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  // ---- helpers ----
+  const add = async (role: Role) => {
+    const name = `u${++n}-${role}`;
+    const u = await users.create({ username: name, displayName: name, role, passwordHash: hash });
+    return { id: u.id, name };
+  };
+  /** A session made straight in the database: no password check, nothing counted. */
+  const sessionFor = async (userId: string) => {
+    const token = `token-${++n}-${userId}`;
+    await sessions.create({
+      tokenHash: hashToken(token),
+      userId,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      ip: null,
+      userAgent: null,
+    });
+    return token;
+  };
+  const signedIn = async (role: Role): Promise<Session> => {
+    const u = await add(role);
+    return { ...u, cookie: `${SESSION_COOKIE}=${await sessionFor(u.id)}` };
+  };
+  /** Each request from its own address, so that the address limit is out of the way unless a test wants it. */
+  const call = (
+    method: 'POST' | 'PATCH' | 'DELETE' | 'GET',
+    url: string,
+    as: Session | null,
+    payload?: object,
+    ip = `10.${Math.floor(++ips / 250)}.${ips % 250}.1`,
+  ) => {
+    const send = app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: { ...CSRF, ...(as ? { cookie: as.cookie } : {}) },
+      payload,
+      remoteAddress: ip,
+    });
+    // sent now, not when it is first awaited
+    return Promise.resolve(send);
+  };
+  const signIn = (username: string, password = PW) =>
+    call('POST', '/auth/login', null, { username, password });
+  const patch = (as: Session, id: string, body: object) => call('PATCH', `/users/${id}`, as, body);
+  const reset = (as: Session, id: string) =>
+    call('POST', `/users/${id}/password`, as, { password: RESET_PW });
+  const ownChange = (as: Session, currentPassword = PW, ip?: string) =>
+    call('POST', '/auth/password', as, { currentPassword, newPassword: NEW_PW }, ip);
+  const DISABLE = { disabled: true, disabledWas: false };
+  const DEMOTE = { role: 'viewer', roleWas: 'admin' };
+
+  const stored = async (id: string) => (await users.findById(id))!;
+  const sessionCount = async (id: string) => (await sessions.listForUser(id, new Date())).length;
+  const passwordIs = async (id: string, password: string) =>
+    passwords.verify((await stored(id)).passwordHash, password);
+
+  /** Polls for a state the code under test is certain to reach (or a request that ended without reaching it). */
+  const until = async (done: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 1000; i += 1) {
+      if (await done()) return;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error('the awaited state was not reached');
+  };
+  const lockAccounts = () =>
+    db.query(`SELECT pg_advisory_lock(hashtextextended('app_user_change', 0))`);
+  const unlockAccounts = () =>
+    db.query(`SELECT pg_advisory_unlock(hashtextextended('app_user_change', 0))`);
+  /** Until `count` transactions wait for the account lock, or `request` ended without waiting. */
+  const queued = async (count: number, request: Promise<unknown>) => {
+    let ended = false;
+    void request.finally(() => (ended = true));
+    await until(async () => {
+      if (ended) return true;
+      const r = await db.query(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      );
+      return r.rows[0].n >= count;
+    });
+  };
+
+  /** Holds calls of the password service back (after the real work) until the test lets them go. */
+  const hold = (method: 'verify' | 'hash', which: (args: string[]) => boolean, times = 1) => {
+    const real = (passwords[method] as (...a: string[]) => Promise<unknown>).bind(passwords);
+    const held: { args: string[]; go: () => void }[] = [];
+    let seen = 0;
+    jest.spyOn(passwords, method).mockImplementation((async (...args: string[]) => {
+      const result = await real(...args);
+      if (which(args) && seen < times) {
+        seen += 1;
+        await new Promise<void>((go) => held.push({ args, go }));
+      }
+      return result;
+    }) as never);
+    return {
+      held,
+      reached: (request?: Promise<unknown>) => {
+        let ended = false;
+        void request?.finally(() => (ended = true));
+        return until(() => ended || held.length > 0);
+      },
+      release: (only: (args: string[]) => boolean = () => true) => {
+        for (let i = held.length - 1; i >= 0; i -= 1)
+          if (only(held[i]!.args)) held.splice(i, 1)[0]!.go();
+      },
+    };
+  };
+
+  // ---- 1: the acting person's right, at the write ----
+  describe('an administrator whose right is taken away while the request is under way', () => {
+    it.each([
+      ['demoted', DEMOTE],
+      ['disabled', DISABLE],
+    ])('%s: the queued change of another account is refused', async (_how, taken) => {
+      const other = await signedIn('admin');
+      const target = await add('operator');
+      await lockAccounts();
+      const first = patch(root, other.id, taken);
+      await queued(1, first);
+      const second = patch(other, target.id, DISABLE);
+      await queued(2, second);
+      await unlockAccounts();
+      expect((await first).statusCode).toBe(200);
+      const res = await second;
+      expect(res.statusCode).toBe(403);
+      expect(res.json().message).toBe(NOT_ADMIN);
+      expect((await stored(target.id)).disabled).toBe(false);
+    });
+
+    it('a user being created is not created', async () => {
+      const other = await signedIn('admin');
+      const held = hold('hash', ([p]) => p === RESET_PW);
+      const username = `late-${++n}`;
+      const create = call('POST', '/users', other, {
+        username,
+        displayName: username,
+        role: 'admin',
+        password: RESET_PW,
+      });
+      await held.reached(create);
+      expect((await patch(root, other.id, DEMOTE)).statusCode).toBe(200);
+      held.release();
+      const res = await create;
+      expect(res.statusCode).toBe(403);
+      expect(res.json().message).toBe(NOT_ADMIN);
+      expect(await users.findByUsername(username)).toBeNull();
+    });
+
+    it('a password reset is not saved', async () => {
+      const other = await signedIn('admin');
+      const target = await add('operator');
+      const held = hold('hash', ([p]) => p === RESET_PW);
+      const res = reset(other, target.id);
+      await held.reached(res);
+      expect((await patch(root, other.id, DEMOTE)).statusCode).toBe(200);
+      held.release();
+      expect((await res).statusCode).toBe(403);
+      expect(await passwordIs(target.id, PW)).toBe(true);
+    });
+
+    it('sessions are not revoked for them', async () => {
+      const other = await signedIn('admin');
+      const target = await signedIn('operator');
+      await lockAccounts();
+      const first = patch(root, other.id, DEMOTE);
+      await queued(1, first);
+      const second = call('DELETE', `/users/${target.id}/sessions`, other);
+      await queued(2, second);
+      await unlockAccounts();
+      await first;
+      expect((await second).statusCode).toBe(403);
+      expect(await sessionCount(target.id)).toBe(1);
+    });
+  });
+
+  // ---- 2: a sign-in under way ----
+  describe('a sign-in whose password was checked before the account changed', () => {
+    it.each<[string, (u: Session) => Promise<{ statusCode: number }>]>([
+      ['an administrator resets the password', (u) => reset(root, u.id)],
+      ['the user changes the password', (u) => ownChange(u)],
+      ['the user is disabled', (u) => patch(root, u.id, DISABLE)],
+      [
+        'an administrator revokes the sessions',
+        (u) => call('DELETE', `/users/${u.id}/sessions`, root),
+      ],
+    ])('opens no session when %s meanwhile', async (_what, change) => {
+      const u = await signedIn('operator');
+      const held = hold('verify', ([, p]) => p === PW);
+      const login = signIn(u.name);
+      await held.reached(login);
+      expect((await change(u)).statusCode).toBeLessThan(300);
+      const after = await sessionCount(u.id);
+      held.release();
+      const res = await login;
+      expect(res.statusCode).toBe(401);
+      expect(res.json().message).toBe('Invalid username or password');
+      expect(await sessionCount(u.id)).toBe(after);
+    });
+
+    it('a sign-in that starts after sessions were revoked works', async () => {
+      const u = await signedIn('operator');
+      await call('DELETE', `/users/${u.id}/sessions`, root);
+      expect((await signIn(u.name)).statusCode).toBe(200);
+    });
+  });
+
+  // ---- 3: the own password change ----
+  describe('an own password change that was checked before the account changed', () => {
+    const start = async () => {
+      const u = await signedIn('operator');
+      const held = hold('verify', ([, p]) => p === PW);
+      const change = ownChange(u);
+      await held.reached(change);
+      return { u, held, change };
+    };
+
+    it("does not overwrite an administrator's reset", async () => {
+      const { u, held, change } = await start();
+      expect((await reset(root, u.id)).statusCode).toBe(204);
+      held.release();
+      const res = await change;
+      expect(res.statusCode).toBe(409);
+      expect(res.json().message).toBe(CHANGED);
+      expect(await passwordIs(u.id, RESET_PW)).toBe(true);
+      expect(await sessionCount(u.id)).toBe(0);
+    });
+
+    it('saves nothing for a user disabled meanwhile', async () => {
+      const { u, held, change } = await start();
+      expect((await patch(root, u.id, DISABLE)).statusCode).toBe(200);
+      held.release();
+      expect((await change).statusCode).toBe(409);
+      expect(await passwordIs(u.id, PW)).toBe(true);
+      expect(await sessionCount(u.id)).toBe(0);
+    });
+
+    it('does not clear a lock set meanwhile', async () => {
+      const { u, held, change } = await start();
+      await users.recordFailure(u.id, new Date(Date.now() + 600_000), 1);
+      held.release();
+      expect((await change).statusCode).toBe(409);
+      expect((await stored(u.id)).lockedUntil).not.toBeNull();
+      expect(await passwordIs(u.id, PW)).toBe(true);
+    });
+  });
+
+  // ---- 4: guesses at the same moment ----
+  describe('the lockout', () => {
+    it('checks no more guesses than the limit, however many arrive together', async () => {
+      const u = await add('operator');
+      const found = jest.spyOn(users, 'findByUsername');
+      // checks against the account's own hash only: a locked account is answered with a dummy check
+      const held = hold('verify', ([h, p]) => h === hash && p === WRONG, 100);
+      let done = 0;
+      const all = Array.from({ length: 20 }, () =>
+        signIn(u.name, WRONG).finally(() => (done += 1)),
+      );
+      await until(() => found.mock.calls.length === 20 && held.held.length >= 5);
+      await Promise.all(found.mock.results.map((r) => r.value));
+      let checked = 0;
+      await until(() => {
+        checked += held.held.length;
+        held.release();
+        return done === 20;
+      });
+      for (const r of await Promise.all(all)) expect(r.statusCode).toBe(401);
+      expect(checked).toBe(5);
+    });
+
+    it('refuses the right password when the guesses before it locked the account', async () => {
+      const u = await add('operator');
+      const found = jest.spyOn(users, 'findByUsername');
+      const held = hold('verify', ([, p]) => p === WRONG || p === PW, 100);
+      const wrong = Array.from({ length: 5 }, () => signIn(u.name, WRONG));
+      await until(() => held.held.length === 5);
+      const right = signIn(u.name);
+      await until(() => found.mock.calls.length === 6);
+      await found.mock.results[5]!.value;
+      held.release(([, p]) => p === WRONG);
+      await Promise.all(wrong);
+      let ended = false;
+      void right.finally(() => (ended = true));
+      await until(() => {
+        held.release();
+        return ended;
+      });
+      expect((await right).statusCode).toBe(401);
+      expect(await sessionCount(u.id)).toBe(0);
+    });
+
+    it('one failure short of the lock, two right sign-ins at once both work', async () => {
+      const u = await add('operator');
+      for (let i = 0; i < 4; i += 1) await signIn(u.name, WRONG);
+      const both = await Promise.all([signIn(u.name), signIn(u.name)]);
+      expect(both.map((r) => r.statusCode)).toEqual([200, 200]);
+      expect((await stored(u.id)).lockedUntil).toBeNull();
+    });
+
+    it('limits the own password change by address, as the sign-in', async () => {
+      const u = await signedIn('operator');
+      const ip = '192.0.2.77';
+      for (let i = 0; i < 20; i += 1) expect((await ownChange(u, WRONG, ip)).statusCode).toBe(400);
+      const res = await ownChange(u, WRONG, ip);
+      expect(res.statusCode).toBe(429);
+      expect(res.json().message).toBe('Too many attempts, try again later');
+      expect(res.headers['retry-after']).toBe('900');
+    });
+  });
+
+  // ---- 5 ----
+  it('records wrong guesses in the own password change, and the lock they cause', async () => {
+    const u = await signedIn('operator');
+    for (let i = 0; i < 6; i += 1) expect((await ownChange(u, WRONG)).statusCode).toBe(400);
+    const rows = (
+      await db.query(
+        `SELECT action, detail FROM app.audit_event WHERE target_id = $1 ORDER BY id`,
+        [u.id],
+      )
+    ).rows;
+    expect(rows.map((r) => r.action)).toEqual([
+      'login_fail',
+      'login_fail',
+      'login_fail',
+      'login_fail',
+      'login_locked',
+      'login_locked',
+    ]);
+    for (const r of rows) expect(r.detail.via).toBe('password_change');
+    expect(JSON.stringify(rows)).not.toContain(WRONG);
+  });
+
+  // ---- 6 ----
+  describe('when the audit row cannot be written', () => {
+    beforeAll(async () => {
+      await db.query(
+        `CREATE FUNCTION app.test_refuse_audit() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'no audit'; END $$`,
+      );
+    });
+    beforeEach(async () => {
+      await db.query(
+        `CREATE TRIGGER test_refuse_audit BEFORE INSERT ON app.audit_event
+           FOR EACH ROW WHEN (NEW.action <> 'login_ok') EXECUTE FUNCTION app.test_refuse_audit()`,
+      );
+    });
+    afterEach(async () => {
+      await db.query('DROP TRIGGER test_refuse_audit ON app.audit_event');
+    });
+
+    it.each<[string, (id: string) => Promise<{ statusCode: number }>]>([
+      ['a role change', (id) => patch(root, id, { role: 'viewer', roleWas: 'operator' })],
+      ['disabling', (id) => patch(root, id, DISABLE)],
+      ['a password reset', (id) => reset(root, id)],
+    ])('%s changes nothing and ends no session', async (_what, change) => {
+      const u = await signedIn('operator');
+      expect((await change(u.id)).statusCode).toBe(500);
+      const now = await stored(u.id);
+      expect([now.role, now.disabled]).toEqual(['operator', false]);
+      expect(await passwordIs(u.id, PW)).toBe(true);
+      expect(await sessionCount(u.id)).toBe(1);
+    });
+  });
+
+  // ---- 8 ----
+  describe('an open live stream', () => {
+    it.each<[string, (id: string) => Promise<{ statusCode: number }>]>([
+      ['disabled', (id) => patch(root, id, DISABLE)],
+      ['given a new password', (id) => reset(root, id)],
+      ['signed out by an administrator', (id) => call('DELETE', `/users/${id}/sessions`, root)],
+    ])('is closed at once when the user is %s', async (_what, change) => {
+      const u = await signedIn('viewer');
+      const close = jest.fn();
+      const token = u.cookie.slice(SESSION_COOKIE.length + 1);
+      app
+        .get(LiveRelayService)
+        .subscribe({ sessionHash: hashToken(token), send: () => true, close });
+      expect((await change(u.id)).statusCode).toBeLessThan(300);
+      expect(close).toHaveBeenCalled();
+    });
+  });
+
+  // ---- 9 ----
+  describe('the command line', () => {
+    const io = (answers: string[]): CliIo => ({
+      out: () => undefined,
+      err: () => undefined,
+      readPassword: async () => answers.shift() ?? '',
+    });
+    it.each(['set-password', 'unlock'])('%s waits for the account lock', async (action) => {
+      const u = await add('operator');
+      await lockAccounts();
+      const run = runCli(
+        ['users', action, u.name],
+        { DATABASE_URL: fixture.dsn, USERNAME: 'tester' },
+        io([NEW_PW, NEW_PW]),
+      );
+      let ended = false;
+      void run.finally(() => (ended = true));
+      await queued(1, run);
+      expect(ended).toBe(false);
+      await unlockAccounts();
+      expect(await run).toBe(0);
+    });
+  });
+});
