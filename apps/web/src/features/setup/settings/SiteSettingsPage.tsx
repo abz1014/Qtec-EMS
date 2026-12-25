@@ -52,55 +52,80 @@ function hintOf(f: LimitField, text: string): string | undefined {
   return [unset, f.hint].filter(Boolean).join(' ') || undefined;
 }
 
+/** Something the person typed or chose, and the stored value they changed it from. */
+interface Edit<V, F = V> {
+  value: V;
+  from: F;
+}
+/**
+ * The edit while it differs from what it was made from; one typed or chosen back to that counts as untouched, so the
+ * box follows the stored value again.
+ */
+const changed = <V, F>(e: Edit<V, F> | undefined, same: (from: F) => V) =>
+  e && e.value !== same(e.from) ? e : undefined;
+/**
+ * The edits left after a save: the saved ones are done, and one typed or chosen while the save ran stays, now as a
+ * change from the saved value.
+ */
+function afterSave<V, F>(edit: Edit<V, F> | undefined, sent: V | undefined, saved: F) {
+  return !edit || edit.value === sent ? undefined : { value: edit.value, from: saved };
+}
+
 /** SQL Server has no bad-reading guard, so its tolerance is not offered there. */
 const shown = (f: LimitField, data: SiteSettings) =>
   f.name !== 'energyGuardTolerance' || data.energyGuardSupported !== false;
+
+interface Sent {
+  typed: Partial<Record<FieldName, Edit<string, number | null>>>;
+  interval?: DemandIntervalMin;
+  method?: DemandMethod;
+}
 
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   // with one utility connection the contract demand is its sanctioned load, typed on the bill page
   const fromBill = useBilling(data.siteId).data?.connections.length === 1;
   const reason = useDisabledReason('limits.write');
-  const [text, setText] = useState(
-    () =>
-      Object.fromEntries(FIELDS.map((f) => [f.name, show(data[f.name])])) as Record<
-        FieldName,
-        string
-      >,
-  );
+  // Only what the person changed is kept here. Every other box shows the stored value, also after a reload, and is
+  // never sent: a number another administrator saved meanwhile is not written back.
+  const [typed, setTyped] = useState<Partial<Record<FieldName, Edit<string, number | null>>>>({});
+  const stored = (name: FieldName) => data[name] ?? null;
+  const edit = (name: FieldName) => changed(typed[name], show);
+  const type = (name: FieldName, value: string) =>
+    setTyped((t) => ({ ...t, [name]: { value, from: t[name] ? t[name].from : stored(name) } }));
   // the demand calculation is not a limit: it stays with the roles that could change it before
   const demandReason = useDisabledReason('settings.write');
   const intervalNow = data.demandIntervalMin ?? DEFAULT_DEMAND_SETUP.intervalMin;
   const methodNow = data.demandMethod ?? DEFAULT_DEMAND_SETUP.method;
-  const [interval, setInterval] = useState<DemandIntervalMin>(intervalNow);
-  const [method, setMethod] = useState<DemandMethod>(methodNow);
+  const [intervalEdit, setIntervalEdit] = useState<Edit<DemandIntervalMin>>();
+  const [methodEdit, setMethodEdit] = useState<Edit<DemandMethod>>();
+  const newInterval = changed(intervalEdit, (from) => from);
+  const newMethod = changed(methodEdit, (from) => from);
+  const interval = newInterval?.value ?? intervalNow;
+  const method = newMethod?.value ?? methodNow;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  // The tolerance this page's box was filled from. The server refuses a change made from a value that is gone by
-  // then, so a reload in the background must not move it under something typed.
-  const [opened, setOpened] = useState(data.energyGuardTolerance);
-  if (data.energyGuardTolerance !== opened && text.energyGuardTolerance === show(opened)) {
-    setOpened(data.energyGuardTolerance);
-    setText((t) => ({ ...t, energyGuardTolerance: show(data.energyGuardTolerance) }));
-  }
-  const savedValue = (name: FieldName) =>
-    (name === 'energyGuardTolerance' ? opened : data[name]) ?? null;
-
   // a value that lives on the bill page is shown as it is now, and never sent from here
+  const onBillPage = (name: FieldName) => fromBill && name === 'contractMdiKw';
   const shownText = (name: FieldName) =>
-    fromBill && name === 'contractMdiKw' ? show(data.contractMdiKw) : text[name];
+    (onBillPage(name) ? undefined : edit(name)?.value) ?? show(data[name]);
   const parsed = FIELDS.map((f) => ({ f, ...parse(shownText(f.name), f) }));
   // only the changed fields are sent, so the audit log names exactly what changed
   const changes: SiteSettingsUpdate = {
     ...Object.fromEntries(
       parsed
-        .filter((p) => !p.error && p.value !== savedValue(p.f.name))
+        .filter((p) => {
+          const e = onBillPage(p.f.name) ? undefined : edit(p.f.name);
+          return e && !p.error && p.value !== e.from;
+        })
         .map((p) => [p.f.name, p.value]),
     ),
-    ...(interval !== intervalNow ? { demandIntervalMin: interval } : {}),
-    ...(method !== methodNow ? { demandMethod: method } : {}),
+    ...(newInterval ? { demandIntervalMin: newInterval.value } : {}),
+    ...(newMethod ? { demandMethod: newMethod.value } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
-  if (changes.energyGuardTolerance !== undefined) changes.energyGuardToleranceWas = opened;
+  const tolerance = edit('energyGuardTolerance');
+  if (changes.energyGuardTolerance !== undefined && tolerance)
+    changes.energyGuardToleranceWas = tolerance.from;
   // the server refuses these too; here each is shown under the box that was changed
   const pairs = limitPairErrors(data, changes);
   const pairError = (name: FieldName): string | undefined =>
@@ -112,17 +137,20 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   ).filter((w) => !pairs.some((e) => e.warn === w.warn));
 
   const m = useMutation({
-    // `sent`: the tolerance box as it was when Save was pressed
-    mutationFn: ({ body }: { body: SiteSettingsUpdate; sent: string }) =>
+    // `sent`: what the boxes held when Save was pressed
+    mutationFn: ({ body }: { body: SiteSettingsUpdate; sent: Sent }) =>
       api.putSiteSettings(data.siteId, body),
     onSuccess: (res, { sent }) => {
-      setOpened(res.energyGuardTolerance);
-      // something typed while the save ran stays
-      setText((t) =>
-        t.energyGuardTolerance === sent
-          ? { ...t, energyGuardTolerance: show(res.energyGuardTolerance) }
-          : t,
+      setTyped((t) =>
+        Object.fromEntries(
+          FIELDS.flatMap(({ name }) => {
+            const left = afterSave(t[name], sent.typed[name]?.value, res[name] ?? null);
+            return left ? [[name, left]] : [];
+          }),
+        ),
       );
+      setIntervalEdit((e) => afterSave(e, sent.interval, res.demandIntervalMin));
+      setMethodEdit((e) => afterSave(e, sent.method, res.demandMethod));
       qc.setQueryData(settingsKey(data.siteId), res);
       setMsg({ ok: true, text: 'Settings saved.' });
     },
@@ -137,7 +165,10 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     e.preventDefault();
     setMsg(null);
     if (demandReason || invalid || !dirty) return;
-    m.mutate({ body: changes, sent: text.energyGuardTolerance });
+    m.mutate({
+      body: changes,
+      sent: { typed, interval: intervalEdit?.value, method: methodEdit?.value },
+    });
   };
   // without the limits permission only the demand calculation can have changed
   const saveReason =
@@ -177,7 +208,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
                   inputMode="decimal"
                   value={shownText(f.name)}
                   readOnly={!!reason || (fromBill && f.name === 'contractMdiKw')}
-                  onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
+                  onChange={(e) => type(f.name, e.target.value)}
                   placeholder="Not set"
                 />
               </Field>
@@ -211,7 +242,12 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             className="q-input"
             value={interval}
             disabled={!!demandReason}
-            onChange={(e) => setInterval(Number(e.target.value) as DemandIntervalMin)}
+            onChange={(e) =>
+              setIntervalEdit({
+                value: Number(e.target.value) as DemandIntervalMin,
+                from: intervalEdit?.from ?? intervalNow,
+              })
+            }
           >
             {DEMAND_INTERVALS.map((i) => (
               <option key={i} value={i}>
@@ -228,7 +264,12 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             className="q-input"
             value={method}
             disabled={!!demandReason}
-            onChange={(e) => setMethod(e.target.value as DemandMethod)}
+            onChange={(e) =>
+              setMethodEdit({
+                value: e.target.value as DemandMethod,
+                from: methodEdit?.from ?? methodNow,
+              })
+            }
           >
             {DEMAND_METHODS.map((x) => (
               <option key={x} value={x}>
@@ -284,7 +325,7 @@ export function SiteSettingsPage({ v2 = false }: { v2?: boolean } = {}) {
             Could not load the settings.
           </p>
         )}
-        {q.data && <SettingsForm data={q.data} />}
+        {q.data && <SettingsForm key={q.data.siteId} data={q.data} />}
       </Panel>
     </div>
   );

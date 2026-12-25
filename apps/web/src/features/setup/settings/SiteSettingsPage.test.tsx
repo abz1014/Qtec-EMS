@@ -290,6 +290,59 @@ describe('SiteSettingsPage', () => {
     });
   });
 
+  const EMISSION = 'Emission factor (kg CO2 per kWh)';
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+  const puts = (calls: ReturnType<typeof backend>['calls']) =>
+    calls.filter((c) => c.method === 'PUT').map((c) => c.body);
+
+  it('sends only what the person changed, never what another admin saved meanwhile', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    fireEvent.change(screen.getByLabelText(TOLERANCE), { target: { value: '2' } });
+    await reload(qc, {
+      emissionFactorKgPerKwh: 0.55,
+      demandIntervalMin: 15,
+      demandMethod: 'sliding',
+    });
+    // the untouched boxes show what is stored now
+    expect(emission).toHaveValue('0.55');
+    expect(screen.getByLabelText('Demand interval')).toHaveValue('15');
+    expect(screen.getByLabelText('Demand method')).toHaveValue('sliding');
+    save();
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(puts(calls)).toEqual([{ energyGuardTolerance: 2, energyGuardToleranceWas: null }]);
+  });
+
+  it('keeps and sends what was typed or chosen, through a reload of the same settings', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    fireEvent.change(emission, { target: { value: '0.62' } });
+    fireEvent.change(screen.getByLabelText('Demand method'), { target: { value: 'sliding' } });
+    await reload(qc, { emissionFactorKgPerKwh: 0.55, demandIntervalMin: 15 });
+    expect(emission).toHaveValue('0.62');
+    expect(screen.getByLabelText('Demand method')).toHaveValue('sliding');
+    save();
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(puts(calls)).toEqual([{ emissionFactorKgPerKwh: 0.62, demandMethod: 'sliding' }]);
+  });
+
+  it('keeps what is typed in any box while a save runs', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    fireEvent.change(emission, { target: { value: '0.5' } });
+    save();
+    // back to the old number before the answer is in
+    fireEvent.change(emission, { target: { value: '0.45' } });
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(emission).toHaveValue('0.45');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(2));
+    expect(puts(calls)[1]).toEqual({ emissionFactorKgPerKwh: 0.45 });
+  });
+
   it('offers no tolerance where there is no guard (SQL Server)', async () => {
     const { qc } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
