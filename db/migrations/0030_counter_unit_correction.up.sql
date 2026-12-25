@@ -51,22 +51,26 @@ COMMENT ON TABLE ems_unit_correction IS
 -- The first good reading where the values jump by about p_factor, up or down: part of the history is then already in
 -- the other unit (another meter, or values changed by hand). Up: it is about p_factor times the one before. Down: the
 -- one before it is about p_factor times this one (a history whose newer part is in the old unit). Null when there is no
--- such jump. Only asked for factors of 100 and more (or 0.01 and less); a smaller factor cannot be told from ordinary
+-- such jump. A rollover by the saved rollover size is not a downward jump. Only asked for factors of 100 and more (or 0.01 and less); a smaller factor cannot be told from ordinary
 -- counting, and nor can a jump from a reading under 100. A real counter reset to about 1/1000 of its value looks the
 -- same and is refused too.
 CREATE FUNCTION ems_unit_switch_time(p_tag integer, p_factor numeric)
 RETURNS timestamptz
 LANGUAGE sql STABLE AS $$
   SELECT s.time
-    FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev
-            FROM counter_reading r
+    FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
+                 CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
+                      THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
+            FROM counter_reading r JOIN tag t ON t.id = r.tag_id
            WHERE r.tag_id = p_tag AND r.quality = 0 AND r.value IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
                               WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
                                 AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
    WHERE (p_factor >= 100 OR p_factor <= 0.01)
      AND ((s.prev >= 100 AND s.value / (s.prev * p_factor) BETWEEN 0.5 AND 2)
-       OR (s.value >= 100 AND s.prev / nullif(s.value * p_factor, 0) BETWEEN 0.5 AND 2))
+       OR (s.value >= 100 AND s.prev / nullif(s.value * p_factor, 0) BETWEEN 0.5 AND 2
+           AND NOT coalesce(s.value < s.prev AND s.prev < s.modulus AND s.value < s.modulus
+                            AND s.prev - s.value > s.modulus / 2, false)))
    ORDER BY s.time
    LIMIT 1
 $$;
@@ -86,6 +90,7 @@ DECLARE
   v_switch timestamptz;
   v_big    record;
   v_counted timestamptz;
+  v_reset  boolean;              -- that jump would become a counter reset
 BEGIN
   SELECT t.id, t.device_id, t.meta INTO v_tag FROM tag t WHERE t.id = p_tag AND t.is_counter;
   IF NOT FOUND THEN
@@ -109,6 +114,12 @@ BEGIN
       USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
+  -- a late reading or a review that the late-data job has not yet counted: the held list may not be up to date
+  IF EXISTS (SELECT 1 FROM ems_late_range q WHERE q.kind = 'counter' AND q.tag_id = p_tag) THEN
+    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; try again in 15 minutes.'
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+
   v_switch := ems_unit_switch_time(p_tag, v_new / v_old);
   IF v_switch IS NOT NULL THEN
     RAISE EXCEPTION 'the stored values already jump by this factor at %: part of the history is in another unit, so it cannot all be multiplied',
@@ -128,18 +139,19 @@ BEGIN
   -- "meter replaced" keeps a jump out of the totals only while the guard still holds it. The same rule as
   -- ems_compute_energy_tag (0029), applied to the two readings as they will be.
   v_unit := v_tag.meta ->> 'pending_unit';
-  v_mod := (v_tag.meta ->> 'pending_rollover_modulus')::numeric;
-  SELECT h.prev_time INTO v_counted
+  v_mod := CASE WHEN v_tag.meta ->> 'pending_rollover_modulus' ~ '^[0-9]{1,20}$'
+                THEN (v_tag.meta ->> 'pending_rollover_modulus')::numeric END;
+  SELECT h.prev_time, d.delta IS NULL INTO v_counted, v_reset
     FROM energy_held h
     JOIN energy_guard_review v ON v.tag_id = h.tag_id AND v.prev_time = h.prev_time AND v.cur_time = h.cur_time
                               AND v.prev_value = h.prev_value AND v.cur_value = h.cur_value
    CROSS JOIN LATERAL (
+     SELECT round(h.prev_value * v_new / v_old) AS p, round(h.cur_value * v_new / v_old) AS c) n
+   -- null: a counter reset (no energy, never held)
+   CROSS JOIN LATERAL (
      SELECT CASE
-              WHEN round(h.cur_value * v_new / v_old) >= round(h.prev_value * v_new / v_old)
-              THEN round(h.cur_value * v_new / v_old) - round(h.prev_value * v_new / v_old)
-              -- a rollover: without a rollover size it becomes a reset, which is not held
-              WHEN h.status = 3
-              THEN round(h.cur_value * v_new / v_old) + v_mod - round(h.prev_value * v_new / v_old)
+              WHEN n.c >= n.p THEN n.c - n.p
+              WHEN v_mod > 0 AND n.p < v_mod AND n.c < v_mod AND n.p - n.c > v_mod / 2 THEN n.c + v_mod - n.p
             END AS delta) d
     LEFT JOIN LATERAL (
       SELECT g.max_kw, g.tolerance FROM energy_guard_limit g
@@ -153,8 +165,10 @@ BEGIN
                  * greatest(extract(epoch FROM (h.cur_time - h.prev_time)), 60), false)
    ORDER BY h.prev_time LIMIT 1;
   IF FOUND THEN
-    RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it is below the limit and would be counted; this counter cannot be corrected by this command',
-      to_char(v_counted AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
+    RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it %; this counter cannot be corrected by this command',
+      to_char(v_counted AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+      CASE WHEN v_reset THEN 'would become a counter reset' ELSE 'is below the limit and would be counted' END
+      USING ERRCODE = 'check_violation';
   END IF;
 END $$;
 
@@ -347,7 +361,7 @@ BEGIN
   FOR i IN 1 .. coalesce(cardinality(v_replaced), 0) LOOP
     IF NOT EXISTS (SELECT 1 FROM energy_held h
                     WHERE h.tag_id = p_tag AND h.prev_time = v_replaced[i] AND h.cur_time = v_replaced_to[i]) THEN
-      RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it is below the limit and would be counted; this counter cannot be corrected by this command',
+      RAISE EXCEPTION 'Nothing was changed: the jump at % reviewed as "meter replaced" did not stay held when it was computed again. Call the developer.',
         to_char(v_replaced[i] AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
     END IF;
   END LOOP;

@@ -162,7 +162,9 @@ async function refresh(
       return true;
     } catch (err) {
       const e = err as { message?: string; code?: string };
-      if (e.code !== '55P03' && !/concurrent refresh/i.test(e.message ?? '')) throw err;
+      // 40P01: the refresh and another job locked each other; the values are already corrected
+      if (e.code !== '55P03' && e.code !== '40P01' && !/concurrent refresh/i.test(e.message ?? ''))
+        throw err;
       if (i === REFRESH_TRIES) return false;
       await new Promise((r) => setTimeout(r, retryMs));
     }

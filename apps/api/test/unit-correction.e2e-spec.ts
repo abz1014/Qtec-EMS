@@ -76,7 +76,17 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
         `INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)`,
         [at(ms), id, v],
       );
+    // old readings are queued for a recount; here the late-data job has already dealt with them
+    await c.query(`DELETE FROM ems_late_range WHERE tag_id = $1`, [id]);
   };
+  /** A reading that arrives late and is still queued for the recount. */
+  const late = (id: number, ms: number, v: number) =>
+    c.query(`INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)`, [
+      at(ms),
+      id,
+      v,
+    ]);
+  const recounted = () => c.query(`CALL ems_late_data_job(0, '{}')`);
   const counter = async (device: string, key: string, unit: string, meta: object = {}) =>
     (
       await rows(
@@ -418,6 +428,8 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
                                 'reject', $2, 'engineer', 'wrong reading')`,
       [id, at(M(2) + 30_000)],
     );
+    // the queue row is dropped, not counted: the correction's own recompute of the stretch must be right
+    await c.query(`DELETE FROM ems_late_range WHERE tag_id = $1`, [id]);
     await hold(id, 'Wh', '1');
     await correct(id, 0.001);
     const sum = await rows(`SELECT sum(delta)::text AS s FROM energy_1m WHERE tag_id = $1`, [id]);
@@ -486,6 +498,21 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     once.mockRestore();
     await expectCorrected();
     expect(await audits()).toHaveLength(1);
+  });
+
+  it('a deadlock during the refresh is retried, then says the values are corrected', async () => {
+    const refreshing = jest
+      .spyOn(PgUnitCorrectionRepository.prototype, 'refresh')
+      .mockRejectedValue(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+    const x = io();
+    expect(await correctUnitCommand(APPLY(), true, env(), x, undefined, 0)).toBe(1);
+    expect(x.text()).toContain('The values are corrected');
+    expect(x.text()).toContain('Run the same command again');
+    expect(x.text()).not.toContain('Nothing was changed');
+    expect(refreshing).toHaveBeenCalledTimes(5);
+    refreshing.mockRestore();
+    expect((await cli(REAL)).code).toBe(0);
+    await expectCorrected();
   });
 
   it('refuses a history whose newer or older part is already in the other unit, also at a factor of 100', async () => {
@@ -679,6 +706,48 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       await both(id, 'e_free', '1000', /there is nothing to correct.*/);
     });
 
+    it.each<[string, number[], string]>([
+      ['kWh, factor 1000', [999_000, 999_900, 900], '1000'],
+      ['0.1 kWh, factor 100', [980_000, 990_000, 6000], '100'],
+    ])('an ordinary rollover is not a change of unit: %s', async (_name, values, factor) => {
+      const id = await counter('mtr-10', 'e_roll', 'kWh', { rollover_modulus: '1000000' });
+      await insert(
+        id,
+        values.map((v, i) => [i * 60 * MIN, v]),
+      );
+      await hold(id, 'Wh', factor);
+      await c.query(
+        `UPDATE tag SET meta = meta || jsonb_build_object('pending_rollover_modulus', $2::text) WHERE id = $1`,
+        [id, `${factor}000000`],
+      );
+      expect((await cli(['--meter', 'mtr-10', '--counter', 'e_roll'])).code).toBe(0);
+      await correct(id, Number(factor));
+      expect(await readings(id)).toEqual(values.map((v) => v * Number(factor)));
+    });
+
+    it('a real change of unit downwards is still refused, also with a rollover size', async () => {
+      const id = await counter('mtr-10', 'e_fall', 'kWh', { rollover_modulus: '1000000' });
+      await insert(id, [
+        [M(0), 400_000],
+        [M(1), 401_000],
+        [M(2), 401],
+      ]);
+      await hold(id, 'Wh', '1000');
+      await both(id, 'e_fall', '1000', /part of the history is in another unit.*/);
+    });
+
+    it('a recount that is waiting', async () => {
+      await late(tag, M(2), 880);
+      await both(
+        tag,
+        'e_import',
+        '1000',
+        /A recount of this counter is waiting\. Nothing was changed; try again in 15 minutes\./,
+      );
+      await recounted();
+      expect((await cli(BASE)).code).toBe(0);
+    });
+
     it('a wrong factor', async () => {
       const before = await dump(tag);
       const dry = await cli([...BASE, '--confirm-factor', '100']);
@@ -690,7 +759,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect(await dump(tag)).toBe(before);
     });
 
-    it('a "meter replaced" jump that would now be counted, also a rollover that would turn into a reset', async () => {
+    it('a "meter replaced" jump that would now be counted, or would become a counter reset', async () => {
       await c.query(`UPDATE energy_guard_setting SET effective_from = '2020-01-01Z'`);
       const replaced = async (key: string, meta: object, values: number[]) => {
         const id = await counter('mtr-10', key, 'Wh', meta);
@@ -709,7 +778,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       // 1000 times too big: 6000 kWh in a minute now, 6 kWh after the correction
       const big = await replaced('e_replaced', { counter_factor: '1000' }, [1_000_000, 7_000_000]);
       await hold(big, 'Wh', '1');
-      await both(big, 'e_replaced', '0.001', /reviewed as "meter replaced".*/);
+      await both(big, 'e_replaced', '0.001', /reviewed as "meter replaced".*would be counted.*/);
       // a rollover of 200 kWh; without a rollover size in the new setting it is a reset and not held
       const roll = await replaced(
         'e_replroll',
@@ -717,7 +786,28 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
         [900_000, 100_000],
       );
       await hold(roll, 'Wh', '1000');
-      await both(roll, 'e_replroll', '1000', /reviewed as "meter replaced".*/);
+      await both(
+        roll,
+        'e_replroll',
+        '1000',
+        /reviewed as "meter replaced".*would become a counter reset.*/,
+      );
+      const wide = await replaced(
+        'e_replwide',
+        { rollover_modulus: '1000000' },
+        [900_000, 100_000],
+      );
+      await hold(wide, 'Wh', '1000');
+      await c.query(
+        `UPDATE tag SET meta = meta || '{"pending_rollover_modulus": "4294967296000"}' WHERE id = $1`,
+        [wide],
+      );
+      await both(
+        wide,
+        'e_replwide',
+        '1000',
+        /reviewed as "meter replaced".*would become a counter reset.*/,
+      );
     });
 
     it('writes nothing and takes no lock the collector or the energy job waits for', async () => {
@@ -791,17 +881,13 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       await hold(id, 'Wh', '1');
     };
 
-    it.each([
-      ['not yet applied', false],
-      ['already applied', true],
-    ])('reviews %s: every unit of energy is counted exactly once', async (_name, applied) => {
+    it('reviews: refused until recounted, then every unit of energy is counted exactly once', async () => {
       await tooBig();
       expect((await heldAt()).map((h) => h[0])).toEqual([2, 4, 6]);
       await review(2, 'accept', null);
       await review(4, 'reject', 4);
-      // the recount that the late-data job does after a review
-      if (applied)
-        await c.query(`CALL ems_recompute_energy_range($1, $2, $3)`, [at(0), at(DAY), id]);
+      await expect(correct(id, 0.001)).rejects.toThrow(/recount of this counter is waiting/);
+      await recounted();
 
       await correct(id, 0.001);
 
@@ -842,6 +928,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect((await heldAt()).map((h) => h[0])).toEqual([2, 4, 6]);
       await review(2, 'accept', null);
       await review(4, 'reject', 4);
+      await recounted();
       await hold(id, unit, '1');
       await correct(id, 0.001);
       expect(await heldAt()).toEqual([]);
@@ -917,6 +1004,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     it('a second correction copies only the reviews of the values as they are now', async () => {
       await tooBig();
       await review(2, 'accept', null);
+      await recounted();
       await correct(id, 0.001);
       await c.query(`SELECT ems_finish_unit_correction(id) FROM ems_unit_correction`);
       await hold(id, 'Wh', '10');
@@ -935,6 +1023,77 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       await expect(correct(id, 0.001)).rejects.toThrow(/meter replaced/);
       expect(await dump(id)).toBe(before);
       expect((await heldAt()).map((h) => h[0])).toEqual([2, 4, 6]);
+    });
+
+    // "meter replaced" on the one held jump of the counter
+    const replacedOn = (cur: number) => review(cur, 'meter_replaced', null);
+    const dryRun = () => cli(['--meter', 'mtr-10', '--counter', 'e_guard']);
+
+    it('accepts a rollover that stays held, judged by the limit at the time of the jump', async () => {
+      await guarded({ rollover_modulus: '1000000' }, []);
+      await c.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [id]);
+      await insert(id, [
+        [M(0), 900_000],
+        [M(1), 100_000],
+      ]);
+      await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+      await replacedOn(1);
+      // later a far higher limit: it does not count for the old jump
+      await c.query(
+        `INSERT INTO energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
+         VALUES ('mtr-10', '2026-06-01Z', 1000000000, 1.5, 'entered')`,
+      );
+      await hold(id, 'Wh', '1000');
+      await c.query(
+        `UPDATE tag SET meta = meta || '{"pending_rollover_modulus": "1000000000"}' WHERE id = $1`,
+        [id],
+      );
+      const dry = await dryRun();
+      expect([dry.code, dry.out]).toEqual([0, expect.stringContaining('these words at the end')]);
+      await correct(id, 1000);
+      expect(await heldAt()).toEqual([[1, 200_000_000]]);
+    });
+
+    it('judges "meter replaced" with the tolerance of the limit', async () => {
+      // 1000 times too big: 40 MWh in a minute as stored, 40 kWh (2400 kW) in truth; 1000 kW x 3 allows 3000 kW
+      await c.query(
+        `INSERT INTO energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
+         VALUES ('mtr-10', '2019-01-01Z', 1000, 3, 'entered')`,
+      );
+      await guarded({ counter_factor: '1000' }, [
+        [M(0), 1_000_000],
+        [M(1), 41_000_000],
+      ]);
+      await replacedOn(1);
+      await hold(id, 'Wh', '1');
+      const dry = await dryRun();
+      expect([dry.code, dry.out]).toEqual([1, expect.stringContaining('would be counted')]);
+    });
+
+    it('judges "meter replaced" from the start of the guard only', async () => {
+      await guarded({}, [
+        [M(0), 1_000_000],
+        [M(1), 50_000_000],
+      ]);
+      await replacedOn(1);
+      await c.query(`UPDATE energy_guard_setting SET effective_from = '2026-05-01Z'`);
+      await hold(id, 'Wh', '1000');
+      const dry = await dryRun();
+      expect([dry.code, dry.out]).toEqual([1, expect.stringContaining('would be counted')]);
+    });
+
+    it('undoes everything if a "meter replaced" jump does not stay held, whatever the check said', async () => {
+      await tooBig();
+      await review(2, 'meter_replaced', null);
+      await c.query(
+        `CREATE OR REPLACE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
+         RETURNS void LANGUAGE plpgsql STABLE AS 'BEGIN END'`,
+      );
+      const before = await dump(id);
+      await expect(correct(id, 0.001)).rejects.toThrow(
+        /^Nothing was changed: .*did not stay held.*Call the developer\.$/,
+      );
+      expect(await dump(id)).toBe(before);
     });
 
     it('a jump that is only impossible in the right unit is held after the correction', async () => {
