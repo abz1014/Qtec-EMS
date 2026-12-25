@@ -1,6 +1,7 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { HistoryRepository } from '../src/history/history.repository';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -193,6 +194,22 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
     // one minute earlier, with the meter's readings going on past the date: that half hour is not complete
     await retire('2025-03-12T06:29:00.000Z');
     expect(await peakOfThe12th()).toMatchObject({ kw: 300 });
+    // the minutes demand is built from, asked for past the date: none at or after it, though the meter has one
+    let tagId = 0;
+    await withDb(async (c) => {
+      tagId = (await c.query(`SELECT id FROM tag WHERE device_id = 'd-old' AND is_counter`)).rows[0]
+        .id as number;
+    });
+    const minutes = await app
+      .get(HistoryRepository)
+      .demandMinutes(
+        [tagId],
+        [0.001],
+        new Date('2025-03-12T06:00:00Z'),
+        new Date('2025-03-12T07:00:00Z'),
+      );
+    expect(minutes).toHaveLength(29);
+    expect(minutes.at(-1)!.ts.toISOString()).toBe('2025-03-12T06:28:00.000Z');
   });
 
   it('a meter with only counters is given a date, and demand is kept to it', async () => {
