@@ -13,6 +13,8 @@ paths:
         Newest pick-up first; keyset `(last pick-up, id)` with microsecond-exact keys. Counts follow AD-B3 (shelved
         and suppressed alarms are not counted; `info` stays out of H/M/L). Type `AlarmListResponse`; items are
         `AlarmV2Dto` (the W5 alarm with `level`, `category`, `occurrences`, `highlighted`, device name and node path).
+        `detail.clearReason` `end_not_known`: the alarm was still on when a recheck of an old outage ended, so
+        `clearedAt` is the end of the recheck and the real end is not known.
       parameters:
         - $ref: '#/components/parameters/SiteId'
       responses:
