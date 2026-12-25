@@ -9,7 +9,7 @@ import {
   type TariffVersionList,
 } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '@/features/account/errors';
 import { ApiError, request } from '@/shared/api/client';
 
@@ -85,6 +85,8 @@ export async function previewChange(
   change: VersionChange,
   revision: string,
   onProgress: (p: { done: number; total: number }) => void,
+  /** True once nobody waits for the answer any more: no further stages are asked for. */
+  dropped: () => boolean,
 ): Promise<TariffChangePreview> {
   for (;;) {
     const preview = await request<TariffChangePreview>(
@@ -92,8 +94,9 @@ export async function previewChange(
       undefined,
       jsonInit('POST', { ...change, revision }),
     );
-    if (!preview.pending) return preview;
+    if (!preview.pending || dropped()) return preview;
     onProgress(preview.pending);
+    await new Promise((done) => setTimeout(done, 0));
   }
 }
 
@@ -127,9 +130,18 @@ export function useTariffChange(revision: string, onSaved: () => void) {
   const [review, setReview] = useState<{ key: string; preview: TariffChangePreview } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  /** Counts the previews: an older one stops asking when a newer one starts, on Back, or when the form closes. */
+  const latest = useRef(0);
+  useEffect(
+    () => () => {
+      latest.current += 1;
+    },
+    [],
+  );
   const look = (change: VersionChange, rev: string) => {
     setProgress(null);
-    return previewChange(change, rev, setProgress);
+    const mine = (latest.current += 1);
+    return previewChange(change, rev, setProgress, () => latest.current !== mine);
   };
 
   const refreshAll = () => qc.invalidateQueries({ queryKey: ['cost'] });
@@ -180,6 +192,7 @@ export function useTariffChange(revision: string, onSaved: () => void) {
       run(change, async () => {
         setBusy('preview');
         const preview = await look(change, seen);
+        if (preview.pending) return;
         if (preview.confirmRequired) setReview({ key: JSON.stringify(change), preview });
         else await save(change, seen, null);
       }),
@@ -196,6 +209,7 @@ export function useTariffChange(revision: string, onSaved: () => void) {
     confirm: (change: VersionChange, preview: TariffChangePreview) =>
       run(change, () => save(change, seen, preview.confirm)),
     cancel: () => {
+      latest.current += 1;
       setReview(null);
       setError(null);
     },
