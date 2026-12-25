@@ -503,6 +503,15 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(
       (await db.query('SELECT 1 FROM energy_guard_review WHERE tag_id = $1', [tags.acc])).rowCount,
     ).toBe(1);
+    // one wrong value is enough, also when the other one is right
+    const half = await decide(open, 'engineer', {
+      decision: 'accept',
+      note: 'n',
+      previousValue: 1,
+    });
+    expect(half.statusCode).toBe(409);
+    expect(half.json().message).toContain('counter readings have changed');
+    expect((await openOf('acc')).review).toBeNull();
     // a unit corrected later does not change what was reviewed
     await db.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [tags.acc]);
     const [old] = await held('status=reviewed&deviceId=acc');
@@ -717,6 +726,50 @@ describe('energy guard e2e (held readings and their review)', () => {
       unit: 'VAh',
       jumpUnit: 'kVAh',
       limitUnit: 'kVA',
+    });
+  });
+
+  it('after two rejections in a row the first one points to the stretch that still waits', async () => {
+    await meter('rr', [1000, 2000, 900_000, 500_000, 501_000]);
+    const first = await openOf('rr');
+    const reject = { decision: 'reject', wrongReading: 'current', note: 'spike' };
+    expect((await decide(first, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const second = await openOf('rr');
+    expect((await decide(second, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const third = await openOf('rr');
+    expect(third).toMatchObject({ previous: { value: 2000 }, current: { value: 501_000 } });
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: third.id, heldAgainOpen: true });
+  });
+
+  it('after two accepts in a row the first one points to the jump that still waits', async () => {
+    await meter('aa', [1000, 2000, 500_000]);
+    const accept = { decision: 'accept', note: 'real' };
+    const late = async (seconds: number, value: number) => {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [new Date(Date.parse(at(2)) + seconds * 1000).toISOString(), tags.aa, value],
+      );
+      await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [
+        tags.aa,
+        at(-1),
+      ]);
+      return openOf('aa');
+    };
+    const first = await openOf('aa');
+    expect((await decide(first, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    const second = await late(30, 500_500);
+    expect((await decide(second, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    const third = await late(45, 500_900);
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'held_again' },
+      heldAgainId: third.id,
+      heldAgainOpen: true,
     });
   });
 

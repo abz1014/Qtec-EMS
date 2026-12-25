@@ -85,7 +85,10 @@ paths:
             description: 'already decided (details {review, reviewedId}), or the counter values changed (no details); nothing was saved',
           }
         '500': { description: the decision was saved but could not be shown; reload }
-        '503': { description: the energy figures are being updated; nothing was saved }
+        '503':
+          {
+            description: 'The energy figures are being updated, nothing was saved; or "Database unavailable": reload to see whether it was saved.',
+          }
   /energy-guard/reviews:
     get:
       summary: Log of the decisions on held readings, newest first
