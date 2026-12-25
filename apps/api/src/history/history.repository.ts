@@ -75,7 +75,8 @@ export interface UnallocatedRecord {
 
 /** One minute of the summed demand counters (F-2): see `HistoryRepository.demandMinutes`. */
 export interface DemandMinuteRecord {
-  ts: Date;
+  /** Start of the minute, epoch ms. */
+  ms: number;
   kwh: number;
   n_ok: number;
 }
@@ -184,6 +185,10 @@ export abstract class HistoryRepository {
     _to: Date,
   ): Promise<DemandMinuteRecord[]> {
     return Promise.resolve([]);
+  }
+  /** The time of the first good reading of any of these counter tags; null when there is none. */
+  firstCounterReading(_tagIds: number[]): Promise<Date | null> {
+    return Promise.resolve(null);
   }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.

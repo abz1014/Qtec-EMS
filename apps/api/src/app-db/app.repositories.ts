@@ -133,6 +133,8 @@ export interface SettingRecord {
 }
 
 export abstract class SettingsRepository {
+  /** false where the database has no bad-reading guard to read its tolerance (SQL Server). */
+  abstract readonly supportsEnergyGuard: boolean;
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
@@ -143,6 +145,17 @@ export abstract class SettingsRepository {
     value: unknown,
     by?: string | null,
   ): Promise<SettingRecord>;
+  /**
+   * The values of one save. PostgreSQL: all in one transaction, so a refusal or an error stores none of them.
+   * With `expect`, nothing is stored (false) unless that key's number is still `value` (null: none, as
+   * `settingNumber` reads it); the check is part of the same transaction, so two saves cannot both pass.
+   */
+  abstract save(
+    siteId: string,
+    values: { key: string; value: { v: unknown } }[],
+    by: string | null,
+    expect?: { key: string; value: number | null },
+  ): Promise<boolean>;
 }
 
 export interface AuditEvent {
