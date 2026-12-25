@@ -241,8 +241,10 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     expect(REPORT_PURGE_BATCH_SIZE).toBe(50);
     const old = new Date('2020-01-01T00:00:00Z');
     const keep = new Date('2020-02-01T00:00:00Z');
+    const ids: string[] = [];
     for (let i = 0; i < 120; i++) {
       const id = await queue(alice, new Date(old.getTime() + i * 1000));
+      ids.push(id);
       await c.runs.markFailed(id, 'old', at(0)); // finished runs only are purged
     }
     const fresh = await queue(alice, keep);
@@ -262,6 +264,12 @@ describe.each(reportsEngines)('report run repository contract: $name', ({ setup 
     for (;;) {
       const n = await c.runs.purge(cutoff, REPORT_PURGE_BATCH_SIZE);
       batches.push(n);
+      // oldest first: after the first batch the 50th is gone and the 51st is still there
+      if (batches.length === 1)
+        expect([await c.runs.get(ids[49]!), (await c.runs.get(ids[50]!))?.id]).toEqual([
+          null,
+          ids[50],
+        ]);
       if (n < REPORT_PURGE_BATCH_SIZE) break;
     }
     expect(batches).toEqual([50, 50, 20]);
