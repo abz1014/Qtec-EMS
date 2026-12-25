@@ -1,4 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import { UnsupportedTariffVersionRepository } from '../app-db/tariff-version.repositories';
 import { TariffVersionsService } from './tariff-versions.service';
 import {
@@ -237,6 +238,13 @@ describe('CostService: B-2 partial total', () => {
       {} as never,
       versions,
       {} as never,
+      {
+        calendarOf: async () => ({
+          siteId: 's1',
+          timeZone: 'Asia/Karachi',
+          rules: [DEFAULT_CALENDAR_RULE],
+        }),
+      } as never,
     );
   };
   const q = {
@@ -251,6 +259,19 @@ describe('CostService: B-2 partial total', () => {
     expect(r.warnings).toContain('The total is partial: data from 1 of 2 meters (Feeder C).');
     expect(r.warnings.join(' ')).toContain('incomplete');
   });
+  it('cuts day buckets on the production day only when the window starts on one (C5)', async () => {
+    const at06 = Date.parse('2026-12-01T06:00:00+05:00');
+    const day = await make().cost({
+      ...q,
+      from: new Date(at06),
+      to: new Date(at06 + 86_400_000),
+    } as never);
+    expect(day.buckets.map((b) => b.ts)).toEqual(['2026-12-01T06:00:00+05:00']);
+    // a bill-date window (midnight) keeps midnight days
+    const bill = await make().cost({ ...q, to: new Date(T0 + 86_400_000) } as never);
+    expect(bill.buckets.map((b) => b.ts)).toEqual(['2026-12-01T00:00:00+05:00']);
+  });
+
   it('F-10: the note gives the short reason (owner answers 11, 28)', async () => {
     const r = await make({ 'd-c': { reason: 'communication_lost' } }).cost(q as never);
     expect(r.warnings).toContain(
@@ -418,6 +439,30 @@ describe('CostService: B-2 partial total', () => {
       'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: unit not supported).',
     );
   });
+  it('a site whose day starts at 06:30 keeps midnight buckets: hourly data cannot be cut there', async () => {
+    const svc = make();
+    (svc as unknown as { calendar: unknown }).calendar = {
+      calendarOf: async () => ({
+        siteId: 's1',
+        timeZone: 'Asia/Karachi',
+        rules: [
+          {
+            effectiveFrom: null,
+            dayStart: '06:30',
+            shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+          },
+        ],
+      }),
+    };
+    const from = Date.parse('2026-12-01T06:30:00+05:00');
+    const r = await svc.cost({
+      ...q,
+      from: new Date(from),
+      to: new Date(from + 86_400_000),
+    } as never);
+    expect(r.buckets[0]!.ts).toBe('2026-12-01T00:00:00+05:00');
+  });
+
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);
     expect(r.warnings.join(' ')).not.toContain('data from');

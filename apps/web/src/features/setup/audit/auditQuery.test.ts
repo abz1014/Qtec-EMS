@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
-import { EMPTY_AUDIT_FILTERS, auditRange, auditRangeError, buildAuditQuery } from './auditQuery';
+import {
+  AUDIT_PRESETS,
+  EMPTY_AUDIT_FILTERS,
+  auditRange,
+  auditRangeError,
+  buildAuditQuery,
+} from './auditQuery';
 
 // Fri 04 Dec 2026 21:16 PKT.
 const NOW = Date.parse('2026-12-04T16:16:00Z');
@@ -120,10 +126,24 @@ describe('audit presets on the production day (F-1b)', () => {
       to: '2026-12-04T06:00:00+05:00',
     });
   });
-  it('the other presets and a custom range are untouched', () => {
-    for (const preset of ['last_7d', 'all'] as const)
-      expect(auditRange(f({ preset }), NOW, cut)).toEqual(auditRange(f({ preset }), NOW));
+  it('last 7 days and a custom range start at the day start (C3); "all" is untouched', () => {
+    expect(auditRange(f({ preset: 'all' }), NOW, cut)).toEqual(
+      auditRange(f({ preset: 'all' }), NOW),
+    );
+    const week = buildAuditQuery(f({ preset: 'last_7d' }), NOW, cut);
+    expect(week.from).toContain('T06:00:00+05:00');
     const custom = f({ preset: 'custom', fromDate: '2026-12-01', toDate: '2026-12-02' });
-    expect(auditRange(custom, NOW, cut)).toEqual(auditRange(custom, NOW));
+    expect(buildAuditQuery(custom, NOW, cut)).toMatchObject({
+      from: '2026-12-01T06:00:00+05:00',
+      to: '2026-12-03T06:00:00+05:00',
+    });
+  });
+});
+
+describe('the week presets', () => {
+  it('are named without week days, since the week start is a site setting', () => {
+    const label = (id: string) => AUDIT_PRESETS.find((p) => p.id === id)!.label;
+    expect(label('this_week')).toBe('This week');
+    expect(label('last_week')).toBe('Last week');
   });
 });

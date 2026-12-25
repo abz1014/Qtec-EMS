@@ -6,6 +6,7 @@ import { usePeriodCut } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
 import { sourceUnits, useSourceDevices } from '../gadgets/data';
+import { BALANCE_MIDNIGHT_PRESETS } from '../v2/gadgets/registry';
 import {
   getGadgetDefinition,
   hasNodeSources,
@@ -87,7 +88,7 @@ function Frame({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const cut = usePeriodCut();
+  const cut = useDetailCut(gadget.type, controls.key);
   const spec = detailSpecFor(gadget);
   const problem = controls.key === 'custom' ? customProblem(controls.custom) : null;
   const end = Math.min(period.now, period.current.to);
@@ -216,13 +217,16 @@ function Resolved({
   const def = getGadgetDefinition(gadget.type);
   const spec = detailSpecFor(gadget);
   const valid = controls.key !== 'custom' || customProblem(controls.custom) === null;
-  const custom = valid ? controls.custom : defaultCustom(now);
+  const cut = useDetailCut(gadget.type, controls.key);
+  const custom = useMemo(
+    () => (valid ? controls.custom : defaultCustom(now, cut)),
+    [valid, controls.custom, now, cut],
+  );
   const compare = !spec.compare
     ? 'none'
     : controls.compare === 'week' && !weekCompareAllowed(controls.key)
       ? 'previous'
       : controls.compare;
-  const cut = usePeriodCut();
   const period = useMemo(
     () => resolveDetailPeriod(controls.key, now, compare, custom, cut),
     [controls.key, now, compare, custom, cut],
@@ -342,11 +346,23 @@ function Resolved({
   );
 }
 
+/** Ranges whose day or month bars the balance service still cuts at midnight. */
+const BALANCE_MIDNIGHT: readonly string[] = [...BALANCE_MIDNIGHT_PRESETS, 'custom'];
+
+/** The production-day cut of the detail view; the balance gadget keeps midnight where its bars would be part days. */
+function useDetailCut(type: string, key: string) {
+  const cut = usePeriodCut();
+  return type === 'energy_balance' && BALANCE_MIDNIGHT.includes(key) ? undefined : cut;
+}
+
 function useControls(gadget: GadgetDoc, now: number): Controls {
+  const cut = usePeriodCut();
   const start = fromPreset(gadget.period, gadget.compare);
   const [key, setKeyState] = useState<DetailPeriodKey>(start?.key ?? 'today');
   const [compare, setCompare] = useState<DetailCompare>(start?.compare ?? 'none');
-  const [custom, setCustom] = useState<CustomRange>(() => defaultCustom(now));
+  // until the user picks dates, the default follows the production day (the calendar may still be loading)
+  const [picked, setCustom] = useState<CustomRange | null>(null);
+  const custom = useMemo(() => picked ?? defaultCustom(now, cut), [picked, now, cut]);
   const [unsupportedPeriod, setUnsupported] = useState(start === null);
   const setKey = (k: DetailPeriodKey) => {
     setUnsupported(false);
@@ -363,7 +379,7 @@ function WithHierarchy(props: {
   controls: Controls;
 }) {
   const h = useHierarchy();
-  const cut = usePeriodCut();
+  const cut = useDetailCut(props.gadget.type, props.controls.key);
   const resolved = useMemo(
     () =>
       resolveGadgetSources(props.gadget.sources, h.data, {
@@ -372,7 +388,13 @@ function WithHierarchy(props: {
     [props.gadget.sources, props.gadget.type, h.data],
   );
   if (h.isPending || (h.isError && props.gadget.sources.length > 0)) {
-    const period = resolveDetailPeriod(props.controls.key, props.now, 'none', undefined, cut);
+    const period = resolveDetailPeriod(
+      props.controls.key,
+      props.now,
+      'none',
+      props.controls.custom,
+      cut,
+    );
     return (
       <Frame
         gadget={props.gadget}
