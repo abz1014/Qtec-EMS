@@ -431,3 +431,6 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-25 | (Provisional) validate warns when one register step of a counter is below 0.000001 or above 1,000,000 Wh | owner adopted the suggestion (F-5, PR #341) | owner |
 | 2026-12-25 | (Provisional) No going back to the older collector on a site with a counter not in plain Wh; the upgrade runbook carries the rule | owner adopted the suggestion (F-5, PR #341) | owner |
 | 2026-12-25 | (Provisional) A counter saved without a unit is also held when it is set to Wh | owner adopted the suggestion (F-5, PR #341) | owner |
+| 2026-12-24 | Answer 41: engineers and admins enter Max kW; only admins change the guard tolerance | owner accepted the recommendation | owner |
+| 2026-12-25 | (Provisional) Setup warns, and does not refuse, when a Max kW is below half of the CT primary and line voltage limit; no minimum value | a very low Max kW holds real readings | orchestrator suggestion, to be confirmed by the owner |
+| 2026-12-25 | (Provisional) Max kW is entered for every meter before sign-off (I-2). Until then, enter at least CT primary and line voltage for every incomer | an incomer above the 5,000 kW default would have real readings held | orchestrator suggestion, to be confirmed by the owner |
