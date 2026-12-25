@@ -30,6 +30,8 @@ import {
   type ReportParams,
   retirementShare,
 } from '@qtech-ems/contracts';
+import { Logger } from '@nestjs/common';
+import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
@@ -546,6 +548,29 @@ export async function withPeriodNote(
   const w = reportPeriodWindow(params, now, cut);
   const note = reportMidnightNote(params.period, w.from, w.to, cut, now);
   return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
+}
+
+/**
+ * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
+ * cannot be read is said in the report; it never stops the report.
+ */
+export async function heldNotesFor(
+  ports: ReportPorts,
+  deviceIds: readonly string[],
+  tagKeys: readonly string[],
+  win: { from: number; to: number },
+  signal: AbortSignal,
+): Promise<string[]> {
+  if (!ports.heldNotes || deviceIds.length === 0) return [];
+  try {
+    return await abortable(signal, () =>
+      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+    );
+  } catch (e) {
+    if (signal.aborted) throw e;
+    new Logger('Reports').error(`held energy readings could not be read: ${toError(e).message}`);
+    return [HELD_NOTE_FAILED];
+  }
 }
 
 /**
