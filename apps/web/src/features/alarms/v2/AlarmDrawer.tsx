@@ -26,6 +26,7 @@ import {
   RAISED_TEXT,
   raisedToAlarm,
 } from './model';
+import { ENERGY_HELD_TEXT } from '@qtech-ems/contracts';
 import type { AlarmV2Dto } from './contract';
 
 const TRANSITION_LABEL: Record<string, string> = {
@@ -203,6 +204,16 @@ export function AlarmDrawer({
                     </li>
                   ))}
                 </ul>
+              </dd>
+            </>
+          )}
+          {a.ruleName.startsWith(ENERGY_HELD_TEXT) && (
+            <>
+              <dt>Review</dt>
+              <dd>
+                <Link className="alarms-lnk" to="/setup/held-energy">
+                  Open held readings
+                </Link>
               </dd>
             </>
           )}

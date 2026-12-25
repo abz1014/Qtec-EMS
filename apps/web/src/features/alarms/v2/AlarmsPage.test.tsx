@@ -801,6 +801,26 @@ describe('drawer mini trend', () => {
     await waitFor(() => expect(within(dlg).getAllByText(text)).toHaveLength(2));
     expect(dlg).not.toHaveTextContent('Returned to normal');
   });
+  it('the held-reading alarm links to the review screen, others do not (N-42)', async () => {
+    store.push(
+      alarm({
+        id: 'h1',
+        kind: 'system',
+        ruleType: 'system',
+        category: 'system_health',
+        ruleName: 'Energy reading held for review: 2 waiting',
+        detail: { message: 'Held on the incomer' },
+      }),
+    );
+    boot('operator', '/alarms/active');
+    fireEvent.click(await screen.findByRole('button', { name: 'Held on the incomer' }));
+    expect(
+      within(screen.getByRole('dialog')).getByRole('link', { name: 'Open held readings' }),
+    ).toHaveAttribute('href', '/setup/held-energy');
+    fireEvent.click(screen.getByRole('button', { name: 'Close alarm details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Power factor below 0.90' }));
+    expect(screen.queryByRole('link', { name: 'Open held readings' })).toBeNull();
+  });
   it('an ordinary alarm has no catch-up line', async () => {
     store.push(
       alarm({

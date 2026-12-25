@@ -1,3 +1,4 @@
+import { ENERGY_HELD_TEXT } from '@qtech-ems/contracts';
 import type { EnginePriority, EngineRule, RuleBase } from './state';
 
 /** Ids of the built-in rules (they ship enabled, in code; only priority and enabled are editable). */
@@ -17,6 +18,7 @@ export const SYSTEM_RULE_IDS = {
   lineDown: 'sys.line_down',
   lineGap: 'sys.line_gap',
   partialRead: 'sys.partial_read',
+  energyHeld: 'sys.energy_held',
 } as const;
 
 /** A stored override row: the only fields an engineer may change on a built-in rule. */
@@ -146,6 +148,12 @@ export function buildSystemRules(input: SystemRuleInput): EngineRule[] {
       ...base(SYSTEM_RULE_IDS.partialRead, 'Partial read', 'medium'),
       type: 'system',
       check: 'partial_read',
+    },
+    {
+      // N-42 (owner answer 42): one per meter while a jump of its energy counters waits for a review; never a message.
+      ...base(SYSTEM_RULE_IDS.energyHeld, ENERGY_HELD_TEXT, 'medium'),
+      type: 'system',
+      check: 'energy_held',
     },
   ];
   return applySystemOverrides(rules, input.overrides ?? []);

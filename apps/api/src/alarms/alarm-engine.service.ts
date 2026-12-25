@@ -45,6 +45,7 @@ import { LiveRelayService } from '../live/live-relay.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
+import { HeldReadings } from './held-readings';
 import { CatchUpHistory } from './catchup-history';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
 import { NO_REFS, refsFromTags, withSiteLimits, type DeviceRefs } from './device-refs';
@@ -110,6 +111,14 @@ export const HEARTBEAT_MS = 15_000;
 export const CATCHUP_APPLY_BATCH = 500;
 /** Site setting that holds the last sign of life (`{ v: epoch ms }`). */
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
+/**
+ * Never a message, whatever its priority is set to: the data-gap record only explains the line alarm, and a held
+ * energy reading stays inside the EMS (owner answer 42).
+ */
+const NEVER_SENT: ReadonlySet<string> = new Set([
+  SYSTEM_RULE_IDS.lineGap,
+  SYSTEM_RULE_IDS.energyHeld,
+]);
 /** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
 export const PENDING_KEY = 'alarm_catchup_pending';
 /** Site setting with the meter-offline messages still held (`{ items: [{ id, due }], incidents: [...] }`). */
@@ -453,6 +462,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     private readonly live: LiveRelayService,
     @Optional() private readonly notifier?: AlarmNotifier,
     @Optional() private readonly catchUpHistory?: CatchUpHistory,
+    @Optional() private readonly heldReadings?: HeldReadings,
   ) {}
 
   // ------------------------------------------------------------------------------------------ lifecycle
@@ -542,6 +552,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     };
     every(TICK_MS, () => this.tick());
     every(EVENTS_MS, () => this.pollEvents());
+    every(EVENTS_MS, () => this.pollHeldReadings());
     every(HEALTH_MS, () => this.runHealth());
     every(REBUILD_MS, () => this.requestRebuild());
     every(HEARTBEAT_MS, () => this.writeHeartbeat());
@@ -677,6 +688,15 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }));
     this.handle(this.engine.events(events, now));
     this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
+  }
+
+  /** N-42: the held-reading alarms follow the review list (30 s). */
+  async pollHeldReadings(now = this.now()): Promise<void> {
+    if (!this.heldReadings || this.catchingUp) return;
+    const waiting = await this.heldReadings.waitingByDevice();
+    // a catch-up may have started while the list was read: the next round sets the alarms
+    if (this.catchingUp) return;
+    this.handle(this.engine.heldReadings(waiting, now));
   }
 
   private knownDeviceIds(): Set<string> {
@@ -950,6 +970,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             eng.warnPct === undefined && eng.highPct === undefined
               ? demandLevels(eng, siteLimits)
               : { ...eng, sweepLevels: true };
+        // a threshold the user took out of the rule ends its alarm
+        else if (eng.type === 'threshold' || eng.type === 'derived_threshold')
+          eng = { ...eng, sweepLevels: true };
         add(eng, {
           dbRuleId: r.id,
           kind: r.kind,
@@ -1450,7 +1473,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const m = key ? this.meta.get(key) : undefined;
       if (!s || !m || !isActiveState(s.state)) continue;
       if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
-      if (s.ruleId === SYSTEM_RULE_IDS.lineGap) continue;
+      if (NEVER_SENT.has(s.ruleId)) continue;
       const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
       const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
       this.notify(() => this.notifier?.onPickup(dto));
@@ -2107,8 +2130,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (
       transition === 'pickup' &&
       !this.replaying &&
-      // the data-gap record only explains the line alarm: never a message, whatever its priority is set to
-      s.ruleId !== SYSTEM_RULE_IDS.lineGap &&
+      !NEVER_SENT.has(s.ruleId) &&
       PRIORITY_ORDER[s.priority] >= PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]
     ) {
       if (s.ruleType === 'comm_loss') {
