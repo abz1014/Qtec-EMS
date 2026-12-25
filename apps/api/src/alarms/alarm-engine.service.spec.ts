@@ -1539,6 +1539,60 @@ describe('AlarmEngineService', () => {
       },
     );
 
+    describe('the sign of life and a slow database', () => {
+      const hang = () => new Promise<never>(() => undefined);
+      const beat = async (f: Fixture, puts: [string, unknown][]) => {
+        puts.length = 0;
+        await f.host.writeHeartbeat();
+        return heartbeats(puts).map((p) => (p[1] as { v: number }).v);
+      };
+      const M = 60_000;
+
+      it('does not pass the oldest write that still waits, and is not skipped', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        f.now.t = T0 + 10 * M + 40_000;
+        enqueue(f, 'slow', hang);
+        f.now.t += 5 * M;
+        enqueue(f, 'behind it', hang);
+        (f.host as any).enqueueState('a1', 'pickup', 'pickup a', hang);
+        f.now.t += 5 * M;
+        (f.host as any).enqueueState('a1', 'dropout', 'dropout a', hang);
+        const [v] = await beat(f, puts);
+        expect(v).toBeLessThan(T0 + 10 * M + 40_000);
+        expect(v).toBeGreaterThanOrEqual(T0 + 10 * M - 1);
+        expect(await beat(f, puts)).toEqual([v]);
+      });
+
+      it('stays before the breach of a delayed alarm queued behind another write', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        f.now.t = T0 + 10 * M;
+        enqueue(f, 'first', hang);
+        (f.host as any).enqueueState('a1', 'pickup', 'pickup a', hang, { since: T0 + 3 * M + 5 });
+        expect(await beat(f, puts)).toEqual([T0 + 3 * M - 1]);
+      });
+
+      it('moves on to the next one in turn, and to now when nothing waits', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        let free!: () => void;
+        f.now.t = T0 + 10 * M;
+        enqueue(f, 'first', () => new Promise<void>((r) => (free = r)));
+        f.now.t = T0 + 20 * M;
+        enqueue(f, 'second', hang);
+        await new Promise((r) => setTimeout(r, 10));
+        free();
+        await new Promise((r) => setTimeout(r, 10));
+        const [v] = await beat(f, puts);
+        expect(v).toBeGreaterThanOrEqual(T0 + 19 * M);
+        expect(v).toBeLessThan(T0 + 20 * M);
+      });
+    });
+
     it('pauses longer each time, never more than 30 s', async () => {
       jest.useFakeTimers({ now: T0 });
       const f = await make();

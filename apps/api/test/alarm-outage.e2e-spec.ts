@@ -388,6 +388,74 @@ describe('alarm writes while the database is away (e2e)', () => {
     expect(await begun(210)).toEqual(truth(210));
   });
 
+  /**
+   * A database that is slow, not away: the sign of life is stored while alarm records still wait, then the service
+   * is killed. `breach` is the over-limit time, in seconds from a whole minute; the delay is the rule's own.
+   */
+  it.each([
+    ['of some minutes', 0, 35, 250],
+    ['inside one minute', 0, 10, 50],
+    ['with a 2 min delay, little longer than it', 120, 35, 250],
+    ['with a 2 min delay, over soon after it raised', 120, 35, 195],
+  ])(
+    'killed while a record %s waits: the next start finds that alarm',
+    async (_name, delayS, begin, end) => {
+      const M = 60 * SEC;
+      await fresh();
+      await pg.query('DELETE FROM sample_1m');
+      await pg.query(
+        `UPDATE app.alarm_rule SET doc = jsonb_set(doc, '{delayOnS}', to_jsonb($2::int)), raise_delay_s = $2
+          WHERE id = $1`,
+        [ruleIds[0], delayS],
+      );
+      await host.requestRebuild();
+      const tag = (await pg.query(`SELECT id FROM tag WHERE device_id = 'mtr-10' AND key = 'v_an'`))
+        .rows[0].id;
+      const from = Math.floor(Date.now() / M) * M - 30 * M;
+      jest
+        .spyOn((host as Any).instances, 'pickup')
+        .mockImplementation(() => new Promise(() => undefined));
+      for (let s = 0; s < 15 * 60; s += 5) {
+        const v = s >= begin && s < end ? 215 : 200;
+        now = from + s * SEC;
+        await value(v);
+        if (s % 15 === 0 && s < end + 60) await host.writeHeartbeat(now);
+        if (s % 60 === 55) {
+          const bucket = from + s * SEC - 55 * SEC;
+          const [lo, hi] = [0, 11].map((_, i) =>
+            bucket - from + 60 * SEC > begin * SEC && bucket - from < end * SEC
+              ? i === 0
+                ? bucket - from >= begin * SEC && bucket - from + 60 * SEC <= end * SEC
+                  ? 215
+                  : 200
+                : 215
+              : 200,
+          );
+          await pg.query(
+            `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+             VALUES (to_timestamp($1::bigint / 1000.0), $2, $3, $3, $4, 12, 12, 0)`,
+            [bucket, tag, lo, hi],
+          );
+        }
+      }
+      await stop();
+      jest.restoreAllMocks();
+      await start();
+      await host.flush(60_000);
+      const rows = (
+        await pg.query('SELECT started_at FROM app.alarm WHERE rule_id = $1', [ruleIds[0]])
+      ).rows as Any[];
+      expect(rows).toHaveLength(1);
+      expect(Math.abs(rows[0].started_at.getTime() - (from + (begin + delayS) * SEC))).toBeLessThan(
+        2 * M,
+      );
+      await pg.query(
+        `UPDATE app.alarm_rule SET doc = jsonb_set(doc, '{delayOnS}', '0'), raise_delay_s = 0 WHERE id = $1`,
+        [ruleIds[0]],
+      );
+    },
+  );
+
   it('a stop while it is away leaves the last sign of life where it was', async () => {
     await fresh();
     const alive = async () =>

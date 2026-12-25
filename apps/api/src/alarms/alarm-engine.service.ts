@@ -324,6 +324,11 @@ interface Job {
   run: () => Promise<void>;
   /** Tries of the current step that failed for another reason than the database being away (`MAX_ATTEMPTS`). */
   attempts: number;
+  /**
+   * The earliest time a replay needs for what it holds (queued, or for a new alarm the start of its breach): the
+   * sign of life never passes a write that still waits.
+   */
+  since: number;
   /** Tries of the current step that found the database away: they only make the pause longer. */
   stalls?: number;
 }
@@ -1400,6 +1405,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** Stores the sign of life the next start catches up from. Never throws (a missed beat only widens the next window). */
   async writeHeartbeat(at = this.now()): Promise<void> {
     if (this.stalled) return;
+    // A write that still waits is not stored. The sign stays before the minute it needs: a replay starts at a whole
+    // minute. (All are looked at: a delayed alarm's breach began before the writes queued ahead of it.)
+    for (const job of this.queue)
+      if (job.type !== 'touch')
+        at = Math.min(at, Math.floor(job.since / BUCKET_MS) * BUCKET_MS - 1);
     if (this.lostWrites && !(await this.recordLoss(at))) return;
     // (later than a recorded loss: a window that touched it would be merged with it and replayed as the newest)
     if (this.lossEnd > 0) at = Math.max(at, this.lossEnd + 1);
@@ -2991,7 +3001,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               );
             }
           },
-          { creates: id },
+          { creates: id, since: t.at - (this.engineRules.get(s.ruleId)?.delayOnS ?? 0) * 1000 },
         );
         if (gapFacts) this.linkLineAlarm(s, m);
         break;
@@ -3262,6 +3272,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       waiting: true,
       run: async () => void (await run()),
       attempts: 0,
+      since: this.now(),
       next: 0,
     });
     this.kick();
@@ -3283,9 +3294,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     kind: StepKind,
     label: string,
     run: () => Promise<unknown>,
-    opts: { creates?: string } = {},
+    opts: { creates?: string; since?: number } = {},
   ): void {
     const step: Step = { kind, label, run };
+    const since = Math.min(this.now(), opts.since ?? Infinity);
     if (this.unstored.has(id)) {
       this.dropWrite(label);
       return;
@@ -3331,6 +3343,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         this.stepsQueued -= 1;
       }
       hit.steps.push(step);
+      hit.since = Math.min(hit.since, since);
       this.stepsQueued += 1;
       if (opts.creates && !hit.creates) {
         hit.creates = opts.creates;
@@ -3349,6 +3362,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       type: 'write',
       waiting: true,
       attempts: 0,
+      since,
       alarmId: id,
       steps: [step],
       next: 0,
@@ -3412,6 +3426,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       type: 'touch',
       waiting: true,
       attempts: 0,
+      since: this.now(),
       next: 0,
       run: async () => {
         await this.instances.touch(id, value.v);
