@@ -86,10 +86,9 @@ const PROBES = [
   },
   {
     name: 'tariff',
-    perm: 'settings.write',
-    route: 'PUT /cost/tariff',
-    method: 'PUT',
-    path: '/cost/tariff',
+    perm: 'tariff.manage',
+    route: 'POST /cost/tariff/versions',
+    path: '/cost/tariff/versions',
     body: {},
   },
   {

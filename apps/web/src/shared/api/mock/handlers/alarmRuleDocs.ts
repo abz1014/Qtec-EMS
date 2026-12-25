@@ -1,4 +1,5 @@
 import {
+  ENERGY_HELD_TEXT,
   ALARM_KIND_INFO,
   AlarmRuleDocSchema,
   AlarmRulePatchSchema,
@@ -106,7 +107,7 @@ function noIncomer(nodeId: string | null): string | null {
   return ids.length > 0 ? null : 'no incomer (Total meter) measures the rule node';
 }
 
-/** The API's 12 built-in rules (`system-rules.ts`): read-only here, the mock lists them and does not edit them. */
+/** The API's 16 built-in rules (`system-rules.ts`): read-only here, the mock lists them and does not edit them. */
 const BUILT_IN: {
   id: string;
   name: string;
@@ -148,6 +149,10 @@ const BUILT_IN: {
     priority: 'info',
     category: 'diagnostics',
   },
+  { id: 'sys.line_down', name: 'Line or gateway down', type: 'system', priority: 'high' },
+  { id: 'sys.line_gap', name: 'Data gap after line outage', type: 'system', priority: 'low' },
+  { id: 'sys.partial_read', name: 'Partial read', type: 'system', priority: 'medium' },
+  { id: 'sys.energy_held', name: ENERGY_HELD_TEXT, type: 'system', priority: 'medium' },
 ];
 
 /** What `GET /alarms/rules?include=all` returns: rule documents, the W5 rules (`legacy`) and the built-in rules. */

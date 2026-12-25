@@ -318,12 +318,26 @@ function collectSources(parts: readonly DemandSources[]): UsedSources {
   };
 }
 
+interface Counter {
+  id: number;
+  /** Saved value to kWh. */
+  factor: number;
+  /** The meter's own counting step in kWh. */
+  stepKwh: number;
+}
+
 /** The usable kWh counter of each meter. */
-function counterTags(tags: readonly TagInfo[]): Map<string, { id: number; factor: number }> {
-  const out = new Map<string, { id: number; factor: number }>();
+function counterTags(tags: readonly TagInfo[]): Map<string, Counter> {
+  const out = new Map<string, Counter>();
   for (const t of tags) {
     const factor = t.is_counter ? counterKwhFactor(t.unit) : null;
-    if (factor !== null) out.set(t.device_id, { id: t.id, factor });
+    // readings are saved in `unit`; the meter's own step is that unit times counter_factor (a MWh meter: Wh, 1000000)
+    if (factor !== null)
+      out.set(t.device_id, {
+        id: t.id,
+        factor,
+        stepKwh: factor * Number(t.counter_factor ?? 1),
+      });
   }
   return out;
 }
@@ -332,7 +346,7 @@ function warningsOf(
   scope: DemandScope,
   src: UsedSources,
   noCounter: string[],
-  counters: Map<string, { factor: number }>,
+  counters: Map<string, Counter>,
 ): string[] {
   const what = scope.kind === 'site' ? 'Incomer' : 'Meter';
   const out: string[] = [];
@@ -361,7 +375,7 @@ function warningsOf(
       `${what} "${d}" has no usable "${DEMAND_COUNTER_KEY}" kWh counter: its intervals are not measured`,
     );
   for (const d of src.deviceIds)
-    if ((counters.get(d)?.factor ?? 0) >= 1000)
+    if ((counters.get(d)?.stepKwh ?? 0) >= 1000)
       out.push(`${what} "${d}" counts in MWh: the steps are too coarse for a demand figure`);
   return out;
 }

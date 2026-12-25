@@ -86,6 +86,11 @@ export class StatsService {
     private readonly repo: StatsRepository,
   ) {}
 
+  /** Demand readings per tag and site month (see the repository); the tariff preview keys its kept months on it. */
+  demandByMonth(keys: readonly string[], from: Date, to: Date) {
+    return this.repo.demandByMonth([...keys], from, to);
+  }
+
   /**
    * Min / max with timestamps and average of analog tags of one device over [from, to).
    * `StatsService.stats(deviceId, keys, from, to)` is the entry point other services (cost, demand) call.

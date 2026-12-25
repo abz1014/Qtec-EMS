@@ -173,7 +173,7 @@ export function DemandPanel({
                   </Pill>
                 </div>
                 <p className="mt-2 text-xs text-[var(--muted)]">
-                  Set it in Setup › Site settings to see the peak as a share of the contract.
+                  Set it in Setup › Limits and targets to see the peak as a share of the contract.
                 </p>
               </div>
             ) : (

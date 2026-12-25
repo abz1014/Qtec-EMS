@@ -33,6 +33,7 @@ import './iconPicker.css';
 import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
+import { MaxKwFields, type MaxKwDrafts } from './MaxKwFields';
 import { RetiredDate } from './RetiredDate';
 import { WiringField } from './WiringField';
 import {
@@ -174,6 +175,10 @@ export function HierarchyEditor({
   const focusName = useRef(false);
 
   const dirty = signature(nodes) !== baseSig;
+  /** Max kW values typed and not yet saved, per device: kept while other nodes are looked at. */
+  const [kwDrafts, setKwDrafts] = useState<Record<string, MaxKwDrafts>>({});
+  const kwUnsavedIds = Object.keys(kwDrafts).filter((id) => Object.keys(kwDrafts[id]!).length > 0);
+  const kwUnsaved = kwUnsavedIds.length > 0;
 
   const adopt = useCallback((res: HierarchyResponse) => {
     const n = toEditNodes(res.nodes);
@@ -192,11 +197,11 @@ export function HierarchyEditor({
 
   // Leaving with unsaved edits asks first (browser level; in-app links are not intercepted).
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !kwUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, kwUnsaved]);
 
   useEffect(() => {
     if (selected === null && nodes.length > 0)
@@ -220,6 +225,18 @@ export function HierarchyEditor({
     for (const d of server.retired) m.set(d.id, { name: d.name, enabled: false });
     return m;
   }, [server]);
+
+  /** Every retired meter with no date, placed in the tree or not. */
+  const undated = [...hierarchy.retired, ...(hierarchy.retiredUnplaced ?? [])].filter(
+    // null = no date; absent = this database keeps no dates (SQL Server), so none can be missing
+    (d) => d.retiredAt === null,
+  );
+  // from the freshly loaded hierarchy, so a date just saved leaves the list
+  const undatedNote = undated.length > 0 && (
+    <p className="m-0 mb-1 text-sm text-bad-text" data-testid="retired-undated">
+      No retirement date, so not counted in any total: {undated.map((d) => d.name).join(', ')}.
+    </p>
+  );
 
   const placed = useMemo(
     () => new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null)),
@@ -584,6 +601,12 @@ export function HierarchyEditor({
             Unsaved changes
           </Pill>
         )}
+        {kwUnsaved && (
+          <Pill tone="warn" shape>
+            Unsaved Max kW settings:{' '}
+            {kwUnsavedIds.map((id) => devices.get(id)?.name ?? id).join(', ')}
+          </Pill>
+        )}
         <div className="q-hed-actions ml-auto">
           <Button size="sm" onClick={() => setDialog('history')}>
             History
@@ -661,6 +684,7 @@ export function HierarchyEditor({
 
       {nodes.length === 0 ? (
         <Panel>
+          {undatedNote}
           <EmptyState
             title="No hierarchy yet"
             description="Start with the site, then add areas and feeders and place your meters. Names are yours to choose."
@@ -867,6 +891,18 @@ export function HierarchyEditor({
                       {sel.deviceId && (
                         <WiringField key={sel.deviceId} deviceId={sel.deviceId} name={sel.name} />
                       )}
+                      {sel.deviceId && (
+                        <MaxKwFields
+                          key={`${sel.deviceId}-kw`}
+                          deviceId={sel.deviceId}
+                          name={sel.name}
+                          drafts={kwDrafts[sel.deviceId] ?? {}}
+                          onDrafts={(change) => {
+                            const id = sel.deviceId!;
+                            setKwDrafts((all) => ({ ...all, [id]: change(all[id] ?? {}) }));
+                          }}
+                        />
+                      )}
                     </>
                   )}
                 </div>
@@ -905,6 +941,7 @@ export function HierarchyEditor({
             </Panel>
 
             <Panel title={`Retired meters (${retired.length})`}>
+              {undatedNote}
               {retired.length === 0 ? (
                 <p className="m-0 text-sm text-muted">No placed meter has been retired.</p>
               ) : (
@@ -944,6 +981,11 @@ export function HierarchyEditor({
                   </ul>
                 </>
               )}
+              {(server.retiredUnplaced ?? []).map((d) => (
+                <p key={d.id} className="m-0 text-sm text-bad-text">
+                  Retired meter not placed in the tree: {d.name}
+                </p>
+              ))}
             </Panel>
           </div>
         </div>

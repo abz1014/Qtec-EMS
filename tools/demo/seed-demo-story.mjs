@@ -856,6 +856,16 @@ async function main() {
       const same = canon(cur.rows[0].value?.v) === canon(tariff);
       log(same ? 'The tariff in this database is already the story tariff.' : 'A different tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
     }
+    // the seed writes sample_1m itself, so it also sets each meter's last good reading (migration 0026)
+    if ((await db.query("SELECT to_regclass('device_last_good') AS t")).rows[0].t) {
+      await db.query('DELETE FROM device_last_good WHERE device_id IN (SELECT device_id FROM tag WHERE id = ANY($1))', [ids]);
+      await db.query(
+        `INSERT INTO device_last_good (device_id, last_good_at)
+         SELECT t.device_id, max(s.bucket) FROM sample_1m s JOIN tag t ON t.id = s.tag_id
+          WHERE s.tag_id = ANY($1) AND s.n_good > 0 AND s.bucket <= now() GROUP BY t.device_id`,
+        [ids],
+      );
+    }
     await db.query('COMMIT');
 
     // --- derived data (outside the transaction: aggregate refresh cannot run inside one)

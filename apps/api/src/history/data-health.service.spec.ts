@@ -36,7 +36,7 @@ describe('DataHealthService', () => {
       dataHealth,
       firstAnalogSamples,
       listDevices,
-      lastGoodAnalogSamples: jest.fn().mockResolvedValue([
+      lastGoodReadings: jest.fn().mockResolvedValue([
         { device_id: 'a', last_bucket: new Date('2025-03-10T00:59:00Z') },
         { device_id: 'b', last_bucket: new Date('2025-03-10T00:59:00Z') },
       ]),
@@ -324,6 +324,63 @@ describe('data health starts at the first reading', () => {
     });
   });
 
+  describe('30-day horizon (owner answer B1)', () => {
+    const DAY = 86_400_000;
+    const ago = (ms: number) => new Date(NOW - ms);
+    const stoppedFor = (ms: number) => ({
+      id: 's',
+      first: ago(90 * DAY),
+      lastGood: ago(ms),
+      goodSlots: 0,
+    });
+    it('exactly 30 days still quotes the time; a minute more does not (meter and scope)', () => {
+      const at30 = run([stoppedFor(30 * DAY)]);
+      expect(at30.byDevice.get('s')!.noData).toEqual({
+        since: ago(30 * DAY),
+        cause: 'no_meter_replies',
+      });
+      expect(at30.noData!.overLookback).toBeUndefined();
+      const over = run([stoppedFor(30 * DAY + MIN)]);
+      expect(over.byDevice.get('s')!.noData!.overLookback).toBe(true);
+      expect(over.noData!.overLookback).toBe(true);
+    });
+    it('nothing stored and history older than 30 days: nothing in the last 30 days', () => {
+      const r = run([{ id: 's', first: ago(90 * DAY), goodSlots: 0 }]);
+      expect(r.noData).toMatchObject({ overLookback: true });
+    });
+    it('a re-enabled meter with no reading since keeps the verdict of its stored value', () => {
+      const back = { ...stoppedFor(60 * DAY), enabledAt: ago(20 * MIN) };
+      expect(run([old, back]).byDevice.get('s')!.noData!.overLookback).toBe(true);
+      // within the 15-minute grace it is still collecting
+      const grace = { ...back, enabledAt: ago(5 * MIN) };
+      expect(run([old, grace]).byDevice.get('s')!.noData).toBeNull();
+    });
+    it('a never-reported meter: the wait time while it is under 30 days, the horizon text after', () => {
+      const dev = [{ id: 'n', goodSlots: 0 }];
+      expect(run(dev, { collector: collector(100) }).noData!.overLookback).toBeUndefined();
+      expect(run(dev, { collector: collector(31 * 24 * 60) }).noData!.overLookback).toBe(true);
+    });
+    it('one meter lost for long and one lost for an hour: the scope quotes the recent time', () => {
+      const r = run([
+        { id: 'a', first: ago(90 * DAY), goodSlots: 0 },
+        { id: 'b', first: ago(90 * DAY), lastGood: ago(60 * MIN), goodSlots: 0 },
+      ]);
+      expect(r.noData).toEqual({ since: ago(60 * MIN), cause: 'no_meter_replies' });
+    });
+  });
+
+  it('the newer of the stored time and the time seen in the window is the last good reading', async () => {
+    const since = async (stored: Date, inWindow: Date) => {
+      const svc = make({ a: at(-5000) }, { a: 1 }, { first: at(-5000), age: 4 }, { a: stored });
+      (svc.mocks as unknown as Record<string, unknown>).dataHealth = jest
+        .fn()
+        .mockResolvedValue([{ device_id: 'a', good_slots: 1, last_good: inWindow }]);
+      return (await svc.summary({ from, to })).devices[0]!.noData?.since;
+    };
+    expect(await since(at(30), at(10))).toBe(at(30).toISOString());
+    expect(await since(at(10), at(30))).toBe(at(30).toISOString());
+  });
+
   const make = (
     firsts: Record<string, Date>,
     good: Record<string, number>,
@@ -345,7 +402,7 @@ describe('data health starts at the first reading', () => {
         .mockResolvedValue(
           Object.entries(firsts).map(([device_id, first_bucket]) => ({ device_id, first_bucket })),
         ),
-      lastGoodAnalogSamples: jest
+      lastGoodReadings: jest
         .fn()
         .mockResolvedValue(
           Object.entries(lasts).map(([device_id, last_bucket]) => ({ device_id, last_bucket })),

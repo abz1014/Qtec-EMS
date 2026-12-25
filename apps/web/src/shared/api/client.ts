@@ -70,7 +70,7 @@ export interface DataHealth {
     pct: number | null;
     lastGood: string | null;
     collecting?: boolean;
-    noData?: { since: string; cause: string; message: string };
+    noData?: { since: string; cause: string; message: string; overLookback?: boolean };
   }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;
@@ -207,6 +207,8 @@ export const api = {
       from: string;
       to: string;
       grain: EnergyGrain;
+      /** With grain=day: buckets are production days of the site, summed from their hours. */
+      dayCut?: 'production';
     },
     signal?: AbortSignal,
   ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
@@ -288,6 +290,13 @@ export const api = {
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
     }),
+  /** The meter's last good reading, suggested as its retirement date (admin). */
+  getDeviceRetirement: (deviceId: string, signal?: AbortSignal) =>
+    request<{ deviceId: string; lastGoodAt: string | null }>(
+      `/devices/${enc(deviceId)}/retirement`,
+      undefined,
+      { signal },
+    ),
   /** Set (ISO instant) or clear (null) the retirement date of a retired meter (C-4, OD-05; admin). */
   putDeviceRetirement: (deviceId: string, retiredAt: string | null) =>
     request<{ deviceId: string; retiredAt: string | null }>(

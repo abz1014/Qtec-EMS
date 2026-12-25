@@ -31,12 +31,16 @@ const siteMonth = (t: number) => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 5 * HOUR;
 };
 
-/** `GET /energy/nodes` as the service answers it: hours, or days and months cut at site midnight. */
+/** A production day (06:00 to 06:00), as the service buckets it with `dayCut=production`. */
+const productionDay = (t: number) => siteDay(t - 6 * HOUR) + 6 * HOUR;
+
+/** `GET /energy/nodes` as the service answers it: hours, production days, or days and months cut at site midnight. */
 function energyNodes(u: URL) {
   const grain = u.searchParams.get('grain')!;
   const from = Date.parse(u.searchParams.get('from')!);
   const to = Math.min(Date.parse(u.searchParams.get('to')!), NOW);
-  const key = grain === 'hour' ? (t: number) => t : grain === 'day' ? siteDay : siteMonth;
+  const day = u.searchParams.get('dayCut') === 'production' ? productionDay : siteDay;
+  const key = grain === 'hour' ? (t: number) => t : grain === 'day' ? day : siteMonth;
   const sums = new Map<number, { kwh: number; hours: number }>();
   for (let t = from; t < to; t += HOUR) {
     const b = sums.get(key(t)) ?? { kwh: 0, hours: 0 };
@@ -73,6 +77,8 @@ const json = (b: unknown, status = 200) =>
 
 /** The body of every `POST /reports/preview`. */
 let previews: { template: string; from?: string; to?: string }[] = [];
+/** What the server answers to a preview; null = it fails. */
+let served: unknown = null;
 
 function open(slug: string) {
   previews = [];
@@ -116,7 +122,7 @@ function open(slug: string) {
         });
       if (p.endsWith('/reports/preview') && init?.method === 'POST') {
         previews.push(JSON.parse(String(init.body)));
-        return json({}, 500);
+        return served ? json(served) : json({}, 500);
       }
       return json({}, 500);
     }),
@@ -188,5 +194,59 @@ describe('the report page on the production day (F-1c)', () => {
       from: '2026-12-01T00:00:00+05:00',
       to: '2026-12-04T00:00:00+05:00',
     });
+  });
+});
+
+describe('where the line about midnight days stands (F-1d)', () => {
+  const NOTE =
+    'Days in this report run from midnight to midnight. Dashboards count days from 06:00, so totals can differ a little.';
+
+  it('on screen a footnote under the last block; under the range only for print', async () => {
+    open('energy-usage');
+    await generate('last_30d');
+    const doc = await screen.findByRole('article', { name: 'Energy Usage Report' });
+    const [ranged, foot] = within(doc).getAllByText(NOTE);
+    expect(ranged).toHaveClass('rep-pnote');
+    expect(foot).toHaveClass('rep-footnote', 'rep-noprint');
+    expect(foot!.parentElement!.lastElementChild).toBe(foot);
+  });
+
+  it('a production-day range has neither', async () => {
+    open('energy-usage');
+    await generate('this_week');
+    await rows();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+describe('a report the server builds (F-1d)', () => {
+  afterEach(() => (served = null));
+
+  it('shows the server line about midnight days as the footnote under its last block', async () => {
+    served = {
+      title: 'Power Factor',
+      subtitle: 'd',
+      generatedAt: toSiteIso(NOW),
+      generatedBy: 'Engineer',
+      meta: {
+        siteName: 'Plant',
+        sourcesText: 'Site total',
+        periodText: '04 Nov 2026 to 03 Dec 2026 (Pakistan Time)',
+        periodNote: 'Days in this report run from midnight to midnight.',
+        rollupText: 'Daily',
+      },
+      kpis: [],
+      chart: { kind: 'bar', yName: 'PF', categories: [], series: [] },
+      table: { headers: ['Day'], rows: [] },
+      subTables: [],
+      notes: [],
+    };
+    open('power-factor');
+    await generate('last_30d');
+    const doc = await screen.findByRole('article', { name: 'Power Factor Report' });
+    const foot = within(doc)
+      .getAllByText('Days in this report run from midnight to midnight.')
+      .find((e) => e.classList.contains('rep-footnote'))!;
+    expect(foot.parentElement!.lastElementChild).toBe(foot);
   });
 });

@@ -1,8 +1,11 @@
+import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
+  ENERGY_HELD_TEXT,
   type AverageBasis,
   type CostResponse,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
   type PeriodCut,
@@ -44,6 +47,8 @@ const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 /** The alarm rule's name or kind label, as the alarm list shows it (`ruleName`). */
 function alarmType(r: AlarmInstanceRecord): string {
   const name = r.detail['ruleName'];
+  // the held-reading alarm carries the number waiting: one type whatever it is
+  if (typeof name === 'string' && name.startsWith(ENERGY_HELD_TEXT)) return ENERGY_HELD_TEXT;
   if (typeof name === 'string' && name !== '') return name;
   return (
     (ALARM_KIND_INFO as Record<string, { label: string } | undefined>)[r.kind]?.label ?? r.kind
@@ -125,7 +130,7 @@ export class ReportPortsService implements ReportDataPorts {
   deviceEnergy(
     q: Parameters<ReportDataPorts['deviceEnergy']>[0],
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }> {
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }> {
     return withQuerySignal(signal, async () => {
       try {
         const r = await this.energy.nodeEnergy({
@@ -136,11 +141,21 @@ export class ReportPortsService implements ReportDataPorts {
           grain: q.grain,
           deviceIds: [q.deviceId],
         });
-        return { device: r.devices[0] ?? null, warnings: r.warnings };
+        const reason = r.devices[0] ? undefined : setupReasonOfWarnings(r.warnings);
+        return {
+          device: r.devices[0] ?? null,
+          warnings: r.warnings,
+          ...(reason ? { reason } : {}),
+        };
       } catch (e) {
-        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it).
+        // A meter without a kWh counter is not an error (the service answers 404 or 400 for it): its setup is
+        // incomplete, never "communication lost" (owner answer 22)
         if (e instanceof NotFoundException || e instanceof BadRequestException)
-          return { device: null, warnings: [`Meter "${q.deviceId}": ${e.message}`] };
+          return {
+            device: null,
+            warnings: [`Meter "${q.deviceId}": ${e.message}`],
+            ...(setupReasonOfError(e.message) ? { reason: setupReasonOfError(e.message)! } : {}),
+          };
         throw e;
       }
     });
@@ -201,13 +216,15 @@ export class ReportPortsService implements ReportDataPorts {
     );
   }
 
-  siteSettings(
-    siteId: string,
-    signal: AbortSignal,
-  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }> {
+  siteSettings(siteId: string, signal: AbortSignal): ReturnType<ReportDataPorts['siteSettings']> {
     return withQuerySignal(signal, async () => {
       const s = await this.settings.getSite(siteId);
-      return { contractMdiKw: s.contractMdiKw, emissionFactorKgPerKwh: s.emissionFactorKgPerKwh };
+      return {
+        contractMdiKw: s.contractMdiKw,
+        emissionFactorKgPerKwh: s.emissionFactorKgPerKwh,
+        pfAlarmMin: s.pfAlarmMin,
+        mdiAlarmPct: s.mdiAlarmPct,
+      };
     });
   }
 

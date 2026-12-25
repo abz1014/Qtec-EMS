@@ -49,5 +49,7 @@ export interface DetailModel {
   notes?: string[];
 }
 
-export type DetailResult = GadgetResult<DetailModel>;
+/** As a card's result, without the read time: a detail view shows none. */
+export type DetailResult =
+  Exclude<GadgetResult<DetailModel>, { state: 'ready' }> | { state: 'ready'; data: DetailModel };
 export type DetailHook = (d: DetailCtx) => DetailResult;

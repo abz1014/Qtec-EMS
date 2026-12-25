@@ -6,6 +6,7 @@ import { HierarchyModule } from '../hierarchy/hierarchy.module';
 import { LiveModule } from '../live/live.module';
 import { AlarmEngineService } from './alarm-engine.service';
 import { AlarmNotifier, NoopAlarmNotifier } from './alarm-notifier';
+import { HeldReadings, PgHeldReadings } from './held-readings';
 import { AlarmRulePreviewService } from './alarm-rules.preview';
 import { AlarmRulesController } from './alarm-rules.controller';
 import { AlarmRulesService } from './alarm-rules.service';
@@ -28,6 +29,7 @@ import { SystemHealthChecks } from './system-health.checks';
     SystemHealthChecks,
     { provide: AlarmNotifier, useClass: NoopAlarmNotifier },
     { provide: CatchUpHistory, useClass: PgCatchUpHistory },
+    { provide: HeldReadings, useClass: PgHeldReadings },
   ],
   exports: [AlarmsService, AlarmEngineService],
 })

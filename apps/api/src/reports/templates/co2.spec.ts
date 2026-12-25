@@ -186,6 +186,46 @@ describe('CO2 template', () => {
     expect(full.notes.join(' ')).not.toMatch(/data from/);
   });
 
+  it('F-10: the note gives the short reason, and a setup problem is never "comm lost" (owner answers 11, 22, 28)', async () => {
+    const sel = params({
+      template: 'co2',
+      sources: ['d2', 'd3', 'd4'].map((id) => ({ kind: 'device' as const, id })),
+    });
+    const ports = (reason: 'communication_lost' | 'setup_no_tag') =>
+      makePorts(0.4573, {
+        deviceEnergy: (q) => {
+          const d = energyByDevice[q.deviceId] ?? null;
+          return Promise.resolve({ device: d, warnings: [], ...(d ? {} : { reason }) });
+        },
+      });
+    const lost = await run(ports('communication_lost'), sel);
+    expect(lost.notes).toContain(
+      'The total is partial: data from 2 of 3 meters (Chiller: comm lost).',
+    );
+    const setup = await run(ports('setup_no_tag'), sel);
+    expect(setup.notes).toContain(
+      'The total is partial: data from 2 of 3 meters (Chiller: setup incomplete: no energy tag).',
+    );
+  });
+
+  it('F-10: a meter with data for under 90% of the period is named with its share', async () => {
+    const sel = params({
+      template: 'co2',
+      sources: ['d2', 'd3'].map((id) => ({ kind: 'device' as const, id })),
+    });
+    const p = makePorts(0.4573, {
+      deviceEnergy: (q) =>
+        Promise.resolve({
+          device: { ...energyByDevice[q.deviceId]!, coverage: q.deviceId === 'd3' ? 0.5 : 1 },
+          warnings: [],
+        }),
+    });
+    const m = await run(p, sel);
+    expect(m.notes.find((n) => n.startsWith('The total is partial'))).toMatch(/50% of period/);
+    // the energy it has is still summed
+    expect(m.table.totalRow?.[1]).toBe(210);
+  });
+
   describe('meter selection', () => {
     it('an empty selection reads the site total meter only', async () => {
       const ports = makePorts();

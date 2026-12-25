@@ -36,7 +36,20 @@ export interface WindowMaxRecord {
  *    GROUP BY s.tag_id;
  *   -- minAt: TOP 1 bucket per tag ORDER BY [min] ASC, bucket ASC (CROSS APPLY); maxAt: ORDER BY [max] DESC, bucket ASC.
  */
+/** What the demand readings of one tag add up to in one site month; it changes when a reading is added or changed. */
+export interface MonthDemandRecord {
+  month: Date;
+  tag_id: number;
+  /** The tag's unit: a corrected one changes the figures without a new reading. */
+  unit: string | null;
+  max: number;
+  n_good: number;
+  total: number;
+}
+
 export abstract class StatsRepository {
+  /** Per tag of these keys (all devices) and site month, over `[from, to)`, from `sample_1d`. */
+  abstract demandByMonth(keys: string[], from: Date, to: Date): Promise<MonthDemandRecord[]>;
   abstract stats(
     tagIds: number[],
     from: Date,
@@ -82,6 +95,10 @@ export class UnsupportedStatsRepository extends StatsRepository {
   }
 
   stats(): Promise<StatsRecord[]> {
+    return this.fail();
+  }
+
+  demandByMonth(): Promise<MonthDemandRecord[]> {
     return this.fail();
   }
 

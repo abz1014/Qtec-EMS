@@ -75,8 +75,10 @@ paths:
     get:
       summary: All devices with latest values, online state and today's energy
       description: |
-        `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
-        seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
+        `online` is true when the newest row of one of the device's tags is GOOD and at most
+        ONLINE_THRESHOLD_S seconds old (default 15). `last_seen` is the newer of that good row's time
+        and the stored time of the last good reading; null only when neither exists. The same value is
+        `lastSeen` in /topology.
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
         counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the running production day of the device's site (the day start of its production calendar, default 06:00, in the site time zone; F-1), computed
         from the hourly rollups of ems_energy; null also when the production day does not start on a whole hour; null when the device has no such tag or no energy interval yet.
@@ -672,7 +674,8 @@ paths:
         `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
         `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
-        totals, OD-05; null = no known date, never counted). Types: `HierarchyResponse` in
+        totals, OD-05; null = no known date, never counted); `retiredUnplaced` = disabled devices not placed in the
+        tree (Setup warns about them), with their `retiredAt`. Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -868,11 +871,19 @@ paths:
         other children (the Energy balance residual); it is null when the Total or any child has no
         data, never an inflated number. `coverage` / `unmeteredCoverage` say how many of the meters behind
         the total or the remainder have data and name the missing ones with the reason
-        (`communication_lost`, `no_data`); a retired meter counts only for time before its retirement date (never listed after it). A node without a
+        (`communication_lost` live only, `no_data` for the period, `no_energy_reading`, `setup_no_tag`, `setup_not_counter`, `setup_unit`); a meter with data for under 90% of the period is also listed missing (with its share `pct`, 0..1), one at 90 to 95% is listed in `low`, and either makes `unmeteredTotal` null (F-10); a retired meter counts only for time before its retirement date (never listed after it). A node without a
         Total meter is the sum of its measured children. With `deviceId` the call is device-only and
         `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
         hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
+
+        Each device also carries `coverage` (0..1, F-10): the share of the period it has data for, counted over
+        all the minutes of the period (estimated gap minutes count as covered), from the later of the meter's
+        enabled date and its first reading (the same start as data health); the hour in progress, and the hour that just
+        ended for its first 10 minutes, are not judged. A meter retired inside the window is judged up to its
+        retirement date. It is absent when the meter has no data or the period is not yet judged. `reason` (same values as above) is set only on a device-only call, and only when the meter has no data in
+        the period or is offline now; a meter with some data online shows its
+        `coverage` instead.
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - name: tagKey
@@ -888,6 +899,14 @@ paths:
           in: query
           required: true
           schema: { type: string, enum: [hour, day, month] }
+        - name: dayCut
+          in: query
+          description: >-
+            `production` (only with grain=day, at most 62 days): a bucket is a production day of the meter's site
+            (its day start and time zone, dated changes included), summed from the same hour rows grain=hour returns.
+            `ts` is the day start. A bucket is `complete` only with every hour of the day complete; the device `total`
+            and `complete` are the same as for grain=hour. A day that does not start on a whole hour is a 400.
+          schema: { type: string, enum: [production] }
       responses:
         '200': { description: NodeEnergy }
         '400': { $ref: '#/components/responses/Error' }
@@ -903,7 +922,7 @@ paths:
         `now` (default: the time of the call) and says so in `running`. Meters without a kWh counter are left out.
         Whole site days on which a meter has every minute measured are read as day rows, never as hour rows. Every
         meter must belong to `siteId` (required when the server has more than one site), and meters times days of the
-        period must not exceed 109,800 (300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
+        period must not exceed MAX_REPORT_METER_DAYS (default 109,800: 300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
         `@qtech-ems/contracts` (the one calculation the report and the Energy page share).
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -995,7 +1014,11 @@ paths:
         no data in the period, `coverage` names it and the summary residual is null (never an inflated one) while
         the summary incomer and children are the sums of the meters with data. Retired
         (disabled) devices count only for time before their retirement date, and never when they have none (OD-05,
-        replacing the 2026-12-04 rule). Type: `EnergyBalance` in `@qtech-ems/contracts`.
+        replacing the 2026-12-04 rule). The estimated part of the incomer and children energy (gap energy spread from
+        the meter counter, #304; shared out by the estimated minutes of each bucket) is `incomerEstimatedKwh` and
+        `childrenEstimatedKwh` in the summary and per bucket; `estimatedPct` is the estimated share, in percent, of the
+        larger of the two sums. Screens mark the estimated part and add a note to the loss % above 5%.
+        Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
@@ -1031,10 +1054,11 @@ paths:
         '200': { description: SiteSettings }
         '404': { $ref: '#/components/responses/Error' }
     put:
-      summary: Change site settings (engineer)
+      summary: Change site settings (limits admin, demand setup engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}`: the first two a positive number, or null to clear;
-        omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}` and the "Limits and targets"
+        numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
+        administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
       parameters:
         - name: id
@@ -1244,6 +1268,9 @@ components:
         message:
           type: string
           description: '"Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
+        overLookback:
+          type: boolean
+          description: 'present and true when since is more than 30 days old: show "No data received in the last 30 days" instead of the time (owner answer B1)'
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

@@ -177,6 +177,62 @@ describe('data health e2e', () => {
     ).toBe(400);
     expect((await get(`/data-health?siteId=a%20b&${Q}`)).status).toBe(400);
   });
+
+  // Kept last: it adds its own meter.
+  it('a meter silent beyond the window takes its stored last good reading; over 30 days gets the flag (B1)', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('dh-old', 's1', 'Old', 'generic', 40, 'tcp1', true)`,
+      );
+      await c.query(`UPDATE device SET enabled_at = NULL WHERE id = 'dh-old'`);
+      await c.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('dh-old', 'p', 'W', false)`,
+      );
+      await c.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         SELECT date_trunc('minute', now()) - INTERVAL '40 days', id, 1, 1, 1, 6, 6, 0
+           FROM tag WHERE device_id = 'dh-old'`,
+      );
+      const window = () => {
+        const to = Date.now();
+        return `from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
+      };
+      const meter = async (extra: string) => {
+        const r = await get(`/data-health?siteId=s1&${window()}${extra}`);
+        return r.body.devices.find((d: { id: string }) => d.id === 'dh-old');
+      };
+      // the service caches an answer per query, so each step asks with its own window
+      const put = (age: string) =>
+        c.query(
+          `INSERT INTO device_last_good (device_id, last_good_at)
+           VALUES ('dh-old', date_trunc('minute', now()) - $1::interval)
+           ON CONFLICT (device_id) DO UPDATE SET last_good_at = EXCLUDED.last_good_at`,
+          [age],
+        );
+      // a collector that started long ago, so the meter is past its first-start wait
+      await c.query(
+        `INSERT INTO collector_heartbeat (id, first_started_at, started_at, beat_at)
+         VALUES (1, now() - INTERVAL '90 days', now(), now())
+         ON CONFLICT (id) DO UPDATE SET first_started_at = EXCLUDED.first_started_at`,
+      );
+      // a value left in the future by a wrong clock is ignored, so the outage still shows
+      await put('-1 year');
+      expect((await meter('')).noData).toMatchObject({ overLookback: true });
+      await new Promise((r) => setTimeout(r, 20));
+      await put('40 days');
+      expect((await meter('')).noData).toMatchObject({ overLookback: true });
+      await put('2 days');
+      await new Promise((r) => setTimeout(r, 20));
+      const recent = (await meter('')).noData;
+      expect(recent.overLookback).toBeUndefined();
+      expect(Date.now() - Date.parse(recent.since)).toBeLessThan(2 * 86_400_000 + 120_000);
+    } finally {
+      await c.end();
+    }
+  });
 });
 
 describe('data health: window starts at the first reading (e2e)', () => {
@@ -278,6 +334,8 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   let fixture: Fixture;
   let app: NestFastifyApplication;
   let c: Client;
+  /** The minute after g3's newest stored reading: no row exists from here on. */
+  let g3End: number;
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -328,6 +386,10 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
          FROM generate_series(1, 3000) AS i
          CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'dev-g3') t`,
     );
+    const newest = await c.query(
+      `SELECT max(s.bucket) AS at FROM sample_1m s JOIN tag t ON t.id = s.tag_id WHERE t.device_id = 'dev-g3'`,
+    );
+    g3End = (newest.rows[0].at as Date).getTime() + 60_000;
     app = await createApp(
       { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
@@ -353,8 +415,7 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   };
   // each call uses a new window end, so the 60 s cache never serves an old answer
   let n = 0;
-  const live = async (site = 'g1') => {
-    const to = Date.now() - 61_000 - 1000 * ++n;
+  const live = async (site = 'g1', to = Date.now() - 61_000 - 1000 * ++n) => {
     const url = `/data-health?siteId=${site}&from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
     const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
     return res.json();
@@ -418,7 +479,8 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
 
   it('a re-enabled meter with older history: good minutes are counted from the same start as expected ones, never over 100 %', async () => {
     await heartbeat(5000, 3);
-    const b = await live('g3');
+    // the fixture stops writing rows at g3End, so the window must end there, not at the moving clock
+    const b = await live('g3', g3End);
     expect(b.expectedSlots).toBeGreaterThanOrEqual(25);
     expect(b.expectedSlots).toBeLessThanOrEqual(30);
     // the data from before enabled_at is not counted: good equals expected exactly (not 60 of 30)
@@ -426,8 +488,16 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     expect(b.pct).toBe(100);
     expect(b.devices[0]).toMatchObject({ id: 'dev-g3', pct: 100 });
     const checks = app.get(SystemHealthChecks, { strict: false });
-    expect(await checks.dataHealth('g3', ['dev-g3'], Date.now())).toEqual([
+    expect(await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000)).toEqual([
       { deviceId: 'dev-g3', pct: 100 },
     ]);
+    // one minute missing since the re-enable must show: the older data must not fill the gap (the 100 % cap hides it)
+    await c.query(
+      `DELETE FROM sample_1m WHERE bucket = $1 AND tag_id IN (SELECT id FROM tag WHERE device_id = 'dev-g3')`,
+      [new Date(g3End - 5 * 60_000)],
+    );
+    const [gap] = await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000);
+    expect(gap!.pct).toBeGreaterThan(95);
+    expect(gap!.pct).toBeLessThan(100);
   });
 });

@@ -16,6 +16,11 @@ import {
 } from './store';
 
 export const POLL_FALLBACK_MS = 5000;
+/**
+ * The engine sends its message before the row is stored (alarms show live with the database down too), so a list
+ * read at once can miss rows. It is read once more this long after the last message.
+ */
+export const ALARM_SETTLE_MS = 2000;
 
 /**
  * Mount once (see app/providers). Opens the shared EventSource and, while it is down, polls
@@ -26,29 +31,31 @@ export function useLiveConnection(): void {
 
   // A dropped stream may be an expired session: GET /auth/me answers 401, which the client's
   // unauthorized handler turns into a redirect to /login (the stream itself cannot show its status).
-  useEffect(
-    () =>
-      connectLive({
-        store: liveStore,
-        onFail: () => runAsBackground(() => void api.me().catch(() => undefined)),
-        // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
-        // The stream missed frames while it was down: refetch the lists once it is back.
-        onReconnect: () =>
-          runAsBackground(() => {
-            void refreshQueries(qc, ALARM_QUERY_PREFIX);
-            void refreshQueries(qc, INCIDENT_QUERY_PREFIX);
-          }),
-        onAlarmFrame: (kind) =>
-          runAsBackground(
-            () =>
-              void refreshQueries(
-                qc,
-                kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX,
-              ),
-          ),
-      }),
-    [qc],
-  );
+  useEffect(() => {
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const refresh = (key: typeof ALARM_QUERY_PREFIX | typeof INCIDENT_QUERY_PREFIX) =>
+      runAsBackground(() => void refreshQueries(qc, key));
+    const both = () => {
+      refresh(ALARM_QUERY_PREFIX);
+      refresh(INCIDENT_QUERY_PREFIX);
+    };
+    const stop = connectLive({
+      store: liveStore,
+      onFail: () => runAsBackground(() => void api.me().catch(() => undefined)),
+      // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
+      // The stream missed frames while it was down: refetch the lists once it is back.
+      onReconnect: both,
+      onAlarmFrame: (kind) => {
+        refresh(kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX);
+        clearTimeout(settle);
+        settle = setTimeout(both, ALARM_SETTLE_MS);
+      },
+    });
+    return () => {
+      clearTimeout(settle);
+      stop();
+    };
+  }, [qc]);
 
   useEffect(() => {
     const unsub = qc.getQueryCache().subscribe((ev) => {

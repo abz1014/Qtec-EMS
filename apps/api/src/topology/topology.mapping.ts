@@ -8,7 +8,12 @@ import type {
   TopologyQuality,
 } from '@qtech-ems/contracts';
 import { TOPOLOGY_CONNECTION_TYPES, roleAtLeast } from '@qtech-ems/contracts';
-import type { DeviceRecord, LatestRecord } from '../history/history.repository';
+import {
+  lastSeenMs,
+  type DeviceRecord,
+  type LastGoodRecord,
+  type LatestRecord,
+} from '../history/history.repository';
 
 /** Minimum role that sees host, port and serial port. */
 export const ENDPOINT_ROLE: Role = 'engineer';
@@ -121,6 +126,8 @@ export interface BuildInput {
   /** Device id to hierarchy node id. */
   nodeOfDevice: ReadonlyMap<string, string>;
   latest: readonly LatestRecord[];
+  /** Stored last-good-reading times (device_last_good). */
+  lastGood: readonly LastGoodRecord[];
   /** Counted-alarm tally per device id (already filtered by `isCountedAd3`). */
   alarmsByDevice: ReadonlyMap<string, number>;
   /** Connections of the newest config revision, null when it has none. */
@@ -142,6 +149,7 @@ export function buildTopology(i: BuildInput): TopologyDto {
     l.push(r);
     rows.set(r.device_id, l);
   }
+  const stored = new Map(i.lastGood.map((r) => [r.device_id, r]));
   const visible = canSeeEndpoint(i.role);
 
   const devicesOf = new Map<string, TopologyDeviceDto[]>();
@@ -152,6 +160,7 @@ export function buildTopology(i: BuildInput): TopologyDto {
     let lastGood = 0;
     for (const r of recs) if (r.quality === 0) lastGood = Math.max(lastGood, r.time.getTime());
     newest = Math.max(newest, lastGood);
+    const seen = lastSeenMs(lastGood, stored.get(d.id));
     const dto: TopologyDeviceDto = {
       id: d.id,
       name: d.name,
@@ -159,7 +168,7 @@ export function buildTopology(i: BuildInput): TopologyDto {
       unitId: d.unit_id,
       nodeId: i.nodeOfDevice.get(d.id) ?? null,
       online: lastGood > 0 && nowMs - lastGood <= i.onlineThresholdMs,
-      lastSeen: lastGood > 0 ? new Date(lastGood).toISOString() : null,
+      lastSeen: seen > 0 ? new Date(seen).toISOString() : null,
       worstQuality: worstQuality(recs.map((r) => r.quality)),
       activeAlarms: i.alarmsByDevice.get(d.id) ?? 0,
     };

@@ -218,6 +218,12 @@ export abstract class HierarchyRepository {
     retiredAt: Date | null,
     setBy: string | null,
   ): Promise<DeviceRetirementResult>;
+  /**
+   * The newest good reading of a meter (analog or counter), suggested as its retirement date (owner answer 8).
+   * Null = none found,
+   * 'not_found' = no such device. PostgreSQL only.
+   */
+  abstract lastGoodReading(deviceId: string): Promise<Date | null | 'not_found'>;
   abstract getCurrent(siteId: string): Promise<HierarchyState>;
   /**
    * Atomically replaces the site's node rows and appends a revision, but only when

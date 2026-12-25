@@ -124,6 +124,8 @@ export interface CostResponse {
   buckets: CostBucket[];
   /** Human readable data problems (missing rates, incomplete energy). */
   warnings: string[];
+  /** A meter of this cost is missing or under 95% of the period: no loss may be worked out from it (answer 18). */
+  incomplete?: boolean;
 }
 
 /**
@@ -153,6 +155,8 @@ export interface TariffVersion {
 /** GET /api/v1/cost/tariff/versions. Versions are ordered by start (version 1 first). */
 export interface TariffVersionList {
   versions: TariffVersion[];
+  /** Changes with every change of the versions; send it back with a change (two administrators). */
+  revision: string;
 }
 
 /** A start: `YYYY-MM-DD` (site midnight) or an ISO date-time on a whole site hour. */
@@ -166,12 +170,97 @@ const startField = () =>
       "start must be a date (YYYY-MM-DD) or an ISO date-time",
     );
 
+export const NO_ENERGY_RATES_MESSAGE =
+  "Enter the energy rates: the off-peak rate, and the peak rate when there are peak hours";
+
 /** POST body (effectiveFrom required once a version exists; ignored for the very first version) and PUT body. */
 export const TariffVersionInputSchema = /* @__PURE__ */ z.object({
   effectiveFrom: /* @__PURE__ */ startField().nullish(),
-  tariff: TariffDocSchema,
+  /** A rate set with no energy rates is a setup error and cannot be saved (owner answer 149). */
+  tariff: /* @__PURE__ */ TariffDocSchema.refine(
+    isTariffConfigured,
+    NO_ENERGY_RATES_MESSAGE,
+  ),
+  /** `TariffVersionList.revision` the change was made from: another one stored now is a 409. */
+  revision: /* @__PURE__ */ z.string().max(100).optional(),
+  /** The `confirm` of the preview; needed when a past month with data gets a new price (answers 145, 150). */
+  confirm: /* @__PURE__ */ z.string().max(200).optional(),
 });
 export type TariffVersionInput = z.infer<typeof TariffVersionInputSchema>;
+
+/** POST /api/v1/cost/tariff/versions/preview: the change that would be saved. `id` for update and delete. */
+export const TariffChangeInputSchema = /* @__PURE__ */ z.object({
+  action: /* @__PURE__ */ z.enum(["create", "update", "delete"]),
+  id: /* @__PURE__ */ z.string().max(100).optional(),
+  effectiveFrom: /* @__PURE__ */ startField().nullish(),
+  tariff: /* @__PURE__ */ z.unknown().optional(),
+  revision: /* @__PURE__ */ z.string().max(100).optional(),
+});
+export type TariffChangeInput = z.infer<typeof TariffChangeInputSchema>;
+
+/** Cost of one month, PKR; `energy` is peak plus off-peak. Null = not computed (no data, or no rate). */
+export interface TariffCostParts {
+  energy: number | null;
+  mdi: number | null;
+  fixed: number | null;
+  total: number | null;
+}
+
+/** One past calendar month (site time, midnight to midnight) that gets a new price; the whole site. */
+export interface TariffMonthChange {
+  /** `YYYY-MM`. */
+  month: string;
+  /** The month still running: the amounts are up to `asOf`. */
+  soFar: boolean;
+  /** Energy readings are missing for all or part of the month. */
+  incomplete: boolean;
+  old: TariffCostParts;
+  new: TariffCostParts;
+}
+
+/** The answer of the preview, and `details` of the 409 that refuses an unconfirmed or outdated save. */
+export interface TariffChangePreview {
+  /** A month with data changes, or no energy cost is left: the save must send `confirm`. */
+  confirmRequired: boolean;
+  confirm: string | null;
+  /** Data up to this instant is in the amounts (site ISO with +05:00). */
+  asOf: string;
+  months: TariffMonthChange[];
+  /** After the change no rate set has energy rates, so there is no energy cost at all. */
+  noCostAfter: boolean;
+  /** A large site: not all months are worked out yet. Ask again with the same body; `months` is empty till then. */
+  pending?: { done: number; total: number };
+}
+
+/** Everything of a rate set that decides a price (peak hours as a set; the peak rate only counts with them). */
+function priceKey(t: TariffDoc): string {
+  const peak = Array.from({ length: 24 }, (_, h) => (isPeakHour(t, h) ? 1 : 0)).join("");
+  return JSON.stringify([
+    peak,
+    peak.includes("1") ? t.peakRatePerKwh : null,
+    t.offPeakRatePerKwh,
+    t.mdiRatePerKw,
+    t.fixedChargePerMonth,
+  ]);
+}
+
+/** The stretches of time before `now` that are priced differently by `after` than by `before`. */
+export function changedSpans(
+  before: readonly TariffSlice[],
+  after: readonly TariffSlice[],
+  now: number,
+): { from: number; to: number }[] {
+  const edges = [...new Set([-Infinity, ...before.map((s) => s.from), ...after.map((s) => s.from)])].sort(
+    (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+  );
+  const out: { from: number; to: number }[] = [];
+  edges.forEach((from, k) => {
+    const to = Math.min(edges[k + 1] ?? Infinity, now);
+    if (from < now && priceKey(tariffAt(before, from).tariff) !== priceKey(tariffAt(after, from).tariff))
+      out.push({ from, to });
+  });
+  return out;
+}
 
 /** A stored version as the calculation sees it: `from` is epoch ms, -Infinity for version 1. */
 export interface TariffSlice {

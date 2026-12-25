@@ -1,4 +1,4 @@
-import type { HierarchyResponse } from '@qtech-ems/contracts';
+import { DEFAULT_CALENDAR_RULE, type HierarchyResponse } from '@qtech-ems/contracts';
 import { ReportError } from '../report.model';
 import { energyUsageTemplate } from './energy-usage';
 import {
@@ -10,6 +10,7 @@ import {
   resolveScope,
   snapshotForWindow,
   sumScope,
+  withPeriodNote,
 } from './report-scope';
 import { NOW, params, siteWithRetiredOnlyArea, siteWithUnplacedRetired } from './scope.fixtures';
 import {
@@ -246,5 +247,29 @@ describe('snapshotForWindow (OD-05, C-4)', () => {
       ),
     };
     expect(snapshotForWindow(withDate, from, to).retired.map((r) => r.id)).toContain('d7');
+  });
+});
+
+describe('withPeriodNote (F-1d: reports still run from midnight)', () => {
+  const ports = {
+    ...fakePorts({}),
+    productionCut: async () => ({ rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' }),
+  };
+  const model = { meta: { periodText: 'x' } } as never;
+  const note = async (over: Record<string, unknown>) =>
+    (
+      await withPeriodNote(
+        model,
+        ports,
+        { ...tmplParams(), ...over } as never,
+        new AbortController().signal,
+        NOW,
+      )
+    ).meta.periodNote;
+
+  it('names the day start on Last 30 days; not on This week or the demand report', async () => {
+    expect(await note({ template: 'energy_usage', period: 'last_30d' })).toContain('from 06:00');
+    expect(await note({ template: 'energy_usage', period: 'this_week' })).toBeUndefined();
+    expect(await note({ template: 'demand_mdi', period: 'last_30d' })).toBeUndefined();
   });
 });

@@ -5,6 +5,7 @@ import {
   rebucketManyToProductionPeriods,
   reportBucketStarts,
   reportPeriodWindow,
+  reportMidnightNote,
   reportRangeText,
   reportRawRange,
   reportRollup,
@@ -20,6 +21,7 @@ import {
   type HierarchyNode,
   type HierarchyResponse,
   type HierarchyRetiredDevice,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
   type PeriodCut,
@@ -150,7 +152,7 @@ export type ReportDataPorts = ScopePorts & {
   deviceEnergy(
     q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }>;
   /**
    * The time with data the Energy Usage average divides by (`EnergyAverageService.average`, B-1): the selected meters'
    * hours counted in production days, months or hours up to `now`. Epoch milliseconds in, the basis out.
@@ -185,11 +187,16 @@ export type ReportDataPorts = ScopePorts & {
   ): Promise<PortStatEntry[][][]>;
   /** `GET /cost` with grain total; empty `nodeIds` is the site total. */
   cost(q: { nodeIds: string[]; from: Date; to: Date }, signal: AbortSignal): Promise<CostResponse>;
-  /** Site settings: contract MDI and emission factor (null = not set). */
+  /** Site settings: contract MDI, emission factor, PF minimum and MDI warning level (null = not set). */
   siteSettings(
     siteId: string,
     signal: AbortSignal,
-  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }>;
+  ): Promise<{
+    contractMdiKw: number | null;
+    emissionFactorKgPerKwh: number | null;
+    pfAlarmMin?: number | null;
+    mdiAlarmPct?: number | null;
+  }>;
   /** `DataHealthService.summary` for the site: every device that has analog tags. `to` is never in the future. */
   availability(
     q: { siteId: string; from: Date; to: Date },
@@ -524,6 +531,21 @@ export async function reportWindowFor(
       ? await abortable(signal, () => ports.productionCut!(params.siteId, signal))
       : null;
   return reportWindow(params, now, cut);
+}
+
+/** Adds the line under the period when this report's days run from midnight and the dashboards' days do not. */
+export async function withPeriodNote(
+  model: ReportModel,
+  ports: ReportPorts,
+  params: ReportParams,
+  signal: AbortSignal,
+  now: number = Date.now(),
+): Promise<ReportModel> {
+  if (!reportUsesProductionDay(params.template) || !ports.productionCut) return model;
+  const cut = await abortable(signal, () => ports.productionCut!(params.siteId, signal));
+  const w = reportPeriodWindow(params, now, cut);
+  const note = reportMidnightNote(params.period, w.from, w.to, cut, now);
+  return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
 }
 
 /**

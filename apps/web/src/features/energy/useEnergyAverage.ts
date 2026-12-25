@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { AverageBasis, AverageUnit } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { api, ApiError } from '@/shared/api/client';
-import { energyRefetchMs } from '@/shared/api/queries';
+import { energyRefetchMs, isLongRange } from '@/shared/api/queries';
 
 /**
  * The server's refusal of a request that is too big for one report (more meters x days than the cap): the plain
@@ -19,7 +19,7 @@ export function tooBigText(e: unknown): string | null {
  * The time with data an Energy Usage average divides by (B-1), counted on the server where the hour data is (one
  * small answer, never the hour rows of a long period): the selected meters over [from, to) in hours, production days
  * or months. `now` is the time the report is made (the Energy page leaves it out: the server's clock). A period that
- * ends in the future is read again every minute (`energyRefetchMs`); a closed one never changes.
+ * ends in the future is read again (`energyRefetchMs`); a closed one never changes.
  */
 export function useEnergyAverage(p: {
   /** The site the meters belong to (the server needs it with more than one site). */
@@ -73,7 +73,7 @@ export function useEnergyAverage(p: {
     // a refusal for size is final: no second try
     retry: (n, e) => tooBigText(e) === null && n < 1,
     placeholderData: keepPreviousData,
-    refetchInterval: energyRefetchMs(to, p.refetchMs),
+    refetchInterval: energyRefetchMs(to, p.refetchMs, Date.now(), isLongRange(p.from, p.to)),
   });
   const refetch = q.refetch;
   const retry = useCallback(() => void refetch(), [refetch]);

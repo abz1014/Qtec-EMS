@@ -4,9 +4,9 @@
  * field by field. Scope is resolved by the caller (`ScopeResolver`).
  */
 import {
-  ALARM_FALLBACKS,
   ALARM_HYSTERESIS,
   ALARM_KIND_INFO,
+  LIMIT_DEFAULTS,
   AlarmRuleDocSchema,
   type AlarmCategory,
   type AlarmKind,
@@ -54,6 +54,7 @@ function legacyRule(
   ids: readonly string[],
   refs: DeviceRefs,
   group: number,
+  mdiAlarmPct: number,
 ): EngineRule {
   const base: RuleBase = {
     id: engineRuleId(w5.id, group),
@@ -68,8 +69,8 @@ function legacyRule(
   };
   switch (w5.kind) {
     case 'voltage_ln': {
-      const nominal = w5.params['nominalV'] ?? refs.nominalV ?? ALARM_FALLBACKS.nominalV;
-      const tol = w5.params['tolPct'] ?? refs.tolPct ?? ALARM_FALLBACKS.tolPct;
+      const nominal = w5.params['nominalV'] ?? refs.nominalV ?? LIMIT_DEFAULTS.vlnNominalV;
+      const tol = w5.params['tolPct'] ?? refs.tolPct ?? LIMIT_DEFAULTS.voltageAlarmPct;
       return {
         ...base,
         type: 'threshold',
@@ -85,8 +86,8 @@ function legacyRule(
       };
     }
     case 'frequency': {
-      const nominal = w5.params['nominalHz'] ?? refs.nominalHz ?? ALARM_FALLBACKS.nominalHz;
-      const tol = w5.params['tolHz'] ?? refs.tolHz ?? ALARM_FALLBACKS.tolHz;
+      const nominal = w5.params['nominalHz'] ?? refs.nominalHz ?? LIMIT_DEFAULTS.freqNominalHz;
+      const tol = w5.params['tolHz'] ?? refs.tolHz ?? LIMIT_DEFAULTS.freqWarnHz;
       return {
         ...base,
         type: 'threshold',
@@ -103,7 +104,7 @@ function legacyRule(
       return {
         ...base,
         type: 'pf_min',
-        min: w5.params['min'] ?? refs.pfMin ?? ALARM_FALLBACKS.pfMin,
+        min: w5.params['min'] ?? refs.pfMin ?? LIMIT_DEFAULTS.pfAlarmMin,
         lagOnly: false,
         deadband: { abs: ALARM_HYSTERESIS.pf },
       };
@@ -111,7 +112,7 @@ function legacyRule(
       return {
         ...base,
         type: 'demand_mdi',
-        warnPct: w5.params['pct'] ?? ALARM_FALLBACKS.mdiPct,
+        warnPct: w5.params['pct'] ?? mdiAlarmPct,
       };
     case 'comm_loss':
       return { ...base, type: 'comm_loss' };
@@ -126,9 +127,10 @@ export function legacyToEngineRules(
   w5: LegacyRuleInput,
   deviceIds: readonly string[],
   refsOf: (deviceId: string) => DeviceRefs,
+  mdiAlarmPct: number = LIMIT_DEFAULTS.mdiAlarmPct,
 ): EngineRule[] {
   if (w5.kind === 'comm_loss' || w5.kind === 'demand_mdi' || deviceIds.length === 0) {
-    return [legacyRule(w5, deviceIds, refsOf(deviceIds[0] ?? ''), 0)];
+    return [legacyRule(w5, deviceIds, refsOf(deviceIds[0] ?? ''), 0, mdiAlarmPct)];
   }
   const groups = new Map<string, { ids: string[]; refs: DeviceRefs }>();
   for (const id of deviceIds) {
@@ -138,7 +140,7 @@ export function legacyToEngineRules(
     if (g) g.ids.push(id);
     else groups.set(sig, { ids: [id], refs });
   }
-  return [...groups.values()].map((g, i) => legacyRule(w5, g.ids, g.refs, i));
+  return [...groups.values()].map((g, i) => legacyRule(w5, g.ids, g.refs, i, mdiAlarmPct));
 }
 
 /** Engine rule of a rule document over its resolved meters. */

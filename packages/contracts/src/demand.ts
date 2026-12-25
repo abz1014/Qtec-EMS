@@ -4,6 +4,7 @@
  * length; only complete intervals count (a minute with an estimated, reset or missing reading makes the interval
  * "not measured"); only incomers marked utility feed it.
  */
+import { ENERGY_SETTLE_MIN } from './coverage';
 import { DEFAULT_SUPPLY_TYPE, type HierarchyNode } from "./hierarchy";
 import { incomerDeviceIds } from "./nodeEnergy";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
@@ -159,10 +160,9 @@ export interface DemandMinute {
 
 /**
  * How long after an interval ends an interval without a figure is "pending", not "not measured": the minute energies are
- * written by the energy job every 5 minutes, so two runs are allowed. Same value and reason as `ENERGY_SETTLE_MIN` of
- * the coverage rules (F-10, owner answer D2); use that one here once it is on main.
+ * written by the energy job every 5 minutes, so two runs are allowed (the coverage rules' settle time).
  */
-export const DEMAND_SETTLE_MIN = 10;
+export const DEMAND_SETTLE_MIN = ENERGY_SETTLE_MIN;
 
 export interface DemandInterval {
   startMs: number;

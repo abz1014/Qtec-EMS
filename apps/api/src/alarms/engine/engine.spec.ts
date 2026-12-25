@@ -780,7 +780,8 @@ describe('built-in system rules, events and data health', () => {
         T0 + 500 * S,
       );
       // G3: the line alarm ends; the two low-health meters stay folded, as ONE data-gap record of the line
-      expect(transitions(r)).toEqual(['dropout', 'pickup']);
+      // the record arrives already answered: no acknowledgement of its own (owner, 2026-12-18)
+      expect(transitions(r)).toEqual(['dropout', 'pickup', 'ack']);
       expect(e.snapshot('sys.data_health|m1|on')?.suppressed).toBe(true);
       expect(e.snapshot('sys.data_health|m2|on')?.state ?? 'normal').toBe('normal');
       expect(e.snapshot('sys.line_gap|gw1|on')?.ruleName).toBe(
@@ -1011,13 +1012,13 @@ describe('F-12a: the data gap after a line outage is one record (owner answer G3
       'Data gap after line outage: 3 meters, 12 min',
     );
     e.dataHealth(low(onLine, 95), T0 + 22 * MIN);
-    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('normal');
   });
 
   it('after the health window the gap is no longer explained by the outage', () => {
     const e = outage();
     e.tick(T0 + 12 * MIN + 66 * MIN);
-    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('normal');
     e.dataHealth(low(onLine), T0 + 12 * MIN + 67 * MIN);
     expect(visibleHealth(e)).toEqual([...ids].sort());
   });
@@ -1025,7 +1026,7 @@ describe('F-12a: the data gap after a line outage is one record (owner answer G3
   it('a new outage replaces the old gap record', () => {
     const e = outage();
     e.events([{ ...lineDown, id: 3, time: T0 + 20 * MIN }], T0 + 20 * MIN);
-    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e.snapshot('sys.line_gap|gw1|on')?.state).toBe('normal');
     expect(e.snapshot('sys.line_down|gw1|on')?.state).toBe('active_unacked');
   });
 
@@ -1054,9 +1055,9 @@ describe('F-12a: the data gap after a line outage is one record (owner answer G3
     e2.restore(stored, T0 + 100 * MIN);
     // the rebuild skips an expired gap, so nothing holds the stored record
     expect(transitions(e2.applyGap('gw1', onLine, T0, T0 + 12 * MIN, T0 + 100 * MIN))).toEqual([]);
-    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('active_unacked');
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('active_acked');
     e2.reconcileLines(new Set(ids), T0 + 100 * MIN);
-    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('rtn_unacked');
+    expect(e2.snapshot('sys.line_gap|gw1|on')?.state).toBe('normal');
   });
 
   it('a new outage during a gap does not flicker the meters', () => {

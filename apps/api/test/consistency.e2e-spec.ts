@@ -18,6 +18,7 @@ import {
 import { ScopeResolver } from '../src/alarms/scope-resolver';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates } from './tariff-save';
 
 /**
  * X3.2a: API half of the consistency suite (checks 1, 3, 4, 5, 7, 8, 9 and 10 of the plan; the web half is
@@ -406,7 +407,7 @@ describe('consistency e2e (API half of X3.2)', () => {
 
   describe('with the tariff stored', () => {
     beforeAll(async () => {
-      expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+      await setRates(call, TARIFF);
     });
 
     // ---------------------------------------------------------------------------------------------- 5. retired meters
@@ -571,8 +572,23 @@ describe('consistency e2e (API half of X3.2)', () => {
       // the energy in the cost is the energy of /energy/nodes for the same day
       close(costKwh(r), nodeOf(await energy(D1), 'plant').total!);
 
-      // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge)
-      expect((await call('PUT', '/cost/tariff', EMPTY_TARIFF)).status).toBe(200);
+      // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge). Rates
+      // without energy rates cannot be saved (answer 149), so the stored rows are emptied directly
+      const refused = await call('POST', '/cost/tariff/versions/preview', {
+        action: 'create',
+        effectiveFrom: '2030-01-01',
+        tariff: EMPTY_TARIFF,
+      });
+      expect(refused.status).toBe(400);
+      const db = new Client({ connectionString: fixture.dsn });
+      await db.connect();
+      try {
+        await db.query('UPDATE app.tariff_version SET rates = $1::jsonb', [
+          JSON.stringify(EMPTY_TARIFF),
+        ]);
+      } finally {
+        await db.end();
+      }
       const off = await cost(D1);
       expect(off.configured).toBe(false);
       expect(off.totals).toEqual({
@@ -582,7 +598,7 @@ describe('consistency e2e (API half of X3.2)', () => {
         fixed: null,
         total: null,
       });
-      expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+      await setRates(call, TARIFF);
     });
 
     // ---------------------------------------------------------------------------------------- 10. demand rule sources

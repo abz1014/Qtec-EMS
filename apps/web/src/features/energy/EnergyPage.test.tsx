@@ -205,8 +205,8 @@ describe('EnergyPage', () => {
     setup((u) => {
       if (!u.pathname.endsWith('/energy/nodes') || u.searchParams.get('grain') !== 'day')
         return withAverage(u);
-      // a day bucket starts at site midnight
-      const day = Date.parse('2026-12-01T19:00:00Z');
+      // today is a production day: the server's bucket starts at its day start (06:00)
+      const day = Date.parse('2026-12-02T01:00:00Z');
       const r = energyFor(u);
       return json({
         ...r,
@@ -218,6 +218,12 @@ describe('EnergyPage', () => {
     const figures = await screen.findByRole('region', { name: 'Key figures' });
     await waitFor(() => expect(figures).toHaveTextContent('Average per production day'));
     expect(figures).toHaveTextContent(/data for [\d.]+ of [\d.]+ production days?/);
+    expect(
+      calls.some(
+        (u) =>
+          u.pathname.endsWith('/energy/nodes') && u.searchParams.get('dayCut') === 'production',
+      ),
+    ).toBe(true);
     // the hour energy is not downloaded for it: the only hour-grain request is the page's own (first) one
     const hourRows = calls.filter(
       (u) => u.pathname.endsWith('/energy/nodes') && u.searchParams.get('grain') === 'hour',
@@ -307,15 +313,57 @@ describe('EnergyPage', () => {
     const table = await screen.findByRole('table');
     // Metered total: the plain meters actually summed (Compressor + HVAC Plant), not the Total meter
     const metered = within(table).getByRole('row', { name: /Metered total/ });
-    expect(metered).toHaveTextContent('data from 1 of 2 meters (HVAC Plant: communication lost)');
+    expect(metered).toHaveTextContent('data from 1 of 2 meters (HVAC Plant: comm lost)');
     // Unmetered / loss: the Total meter and both feeders
     const row = within(table).getByRole('row', { name: /Unmetered \/ loss/ });
-    expect(row).toHaveTextContent('data from 2 of 3 meters (HVAC Plant: communication lost)');
+    expect(row).toHaveTextContent('data from 2 of 3 meters (HVAC Plant: comm lost)');
     expect(row).toHaveTextContent('—');
     expect(row).not.toHaveTextContent(/\d kWh/);
     // the Total meter itself has all its data: no note on the key figure
     const figures = screen.getByRole('region', { name: 'Key figures' });
     expect(within(figures).queryByTestId('coverage-note')).toBeNull();
+  });
+
+  it('F-10: a meter at 93% (only low, none missing) turns the remainder into a dash with "incomplete data" (answers 18, 19)', async () => {
+    const low = [{ id: 'm-c', name: 'HVAC Plant', pct: 0.93 }];
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(treeDevices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r: ReturnType<typeof treeResponse> = treeResponse(u);
+      r.nodes = r.nodes.map((n) =>
+        n.nodeId === 'site'
+          ? {
+              ...n,
+              unmeteredTotal: null,
+              unmeteredPct: null,
+              unmeteredCoverage: { expected: 3, withData: 3, missing: [], low },
+            }
+          : n,
+      ) as typeof r.nodes;
+      return json(r);
+    });
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    const row = within(table).getByRole('row', { name: /Unmetered \/ loss/ });
+    expect(row).toHaveTextContent('incomplete data (HVAC Plant: 93% of period)');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent(/\d kWh/);
+  });
+
+  it('F-10: the share the API gives for a feeder (93%) is named in the Metered total note', async () => {
+    setup((u) => {
+      if (u.pathname.endsWith('/devices')) return json(treeDevices);
+      if (!u.pathname.endsWith('/energy/nodes')) return json({}, 404);
+      const r: ReturnType<typeof treeResponse> = treeResponse(u);
+      r.devices = r.devices.map((d) =>
+        d.deviceId === 'c' ? { ...d, coverage: 0.93 } : d,
+      ) as typeof r.devices;
+      return json(r);
+    });
+    await screen.findAllByTestId('chart');
+    const table = await screen.findByRole('table');
+    const metered = within(table).getByRole('row', { name: /Metered total/ });
+    expect(metered).toHaveTextContent('incomplete data (HVAC Plant: 93% of period)');
   });
 
   it('keeps at least one meter selected', async () => {
@@ -357,13 +405,27 @@ describe('EnergyPage', () => {
     expect(screen.getByRole('radio', { name: 'Hour' })).toBeDisabled();
   });
 
+  it('says that a custom range over 62 days has its bars cut at midnight', async () => {
+    const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+    setup();
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Custom' }));
+    expect(screen.queryByText(/cut at midnight/)).toBeNull();
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: daysAgo(100) } });
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: daysAgo(0) } });
+    expect(await screen.findByText(/longer than 62 days.*cut at midnight/)).toBeInTheDocument();
+  });
+
   it('preselects meters, period and metric from the link (a gadget detail opens Trends this way)', async () => {
     setup(undefined, '?preset=7d&meters=b&metric=e_react_del');
     expect(screen.getByRole('radio', { name: 'Last 7 days' })).toBeChecked();
     await waitFor(() => {
       const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
+      // day bars on the production day (C3): the server adds them up from 06:00
       expect(last.searchParams.get('grain')).toBe('day');
+      expect(last.searchParams.get('dayCut')).toBe('production');
+      expect(last.searchParams.get('from')).toContain('T06:00:00+05:00');
     });
     // ?meters=b keeps only that meter selected (the page reads every meter in one request)
     await waitFor(() =>
@@ -414,5 +476,58 @@ describe('EnergyPage with a day start that is not a whole hour', () => {
     });
     expect(await screen.findByText(SUB_HOUR_DAY_START_MESSAGE)).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading energy' })).toBeNull();
+  });
+});
+
+describe('EnergyPage month bars on the production day (A1)', () => {
+  it('a range from the 1st at 06:00 keeps its month bar, and the bar is the total', async () => {
+    let csv = '';
+    vi.stubGlobal(
+      'Blob',
+      class {
+        constructor(parts: string[]) {
+          csv = parts.join('');
+        }
+      },
+    );
+    URL.createObjectURL = () => 'blob:x';
+    URL.revokeObjectURL = () => undefined;
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    setup((u) => {
+      if (u.pathname.endsWith('/sites')) return json([{ id: 'site', name: 'Plant' }]);
+      if (u.pathname.endsWith('/devices')) return json(devices);
+      if (u.pathname.endsWith('/energy/nodes')) {
+        // days are cut at the day start (the window's own start); months at midnight, as the service does
+        const from = Date.parse(u.searchParams.get('from')!);
+        const site = new Date(from + 5 * 3_600_000);
+        const monthly = u.searchParams.get('grain') === 'month';
+        const start = monthly
+          ? Date.UTC(site.getUTCFullYear(), site.getUTCMonth(), 1) - 5 * 3_600_000
+          : from;
+        return json({
+          ...energyFor(u),
+          devices: ['a', 'b'].map((id) => ({
+            deviceId: id,
+            tagKey: 'e_act_del',
+            unit: 'Wh',
+            series: [bucket(start, 101_000, true)],
+            total: 101,
+            complete: true,
+          })),
+        });
+      }
+      return json({}, 404);
+    }, '?preset=month');
+    await screen.findAllByTestId('chart');
+    fireEvent.click(screen.getByRole('radio', { name: 'Month' }));
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      const lines = csv.trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain('101.000,101.000,202.000');
+    });
+    click.mockRestore();
   });
 });

@@ -1,21 +1,31 @@
 import { Injectable } from '@nestjs/common';
 import {
   buildCoverage,
+  COVERAGE_MISSING_BELOW,
   coverageNote,
+  isIncomplete,
+  coverageShare,
   CostQuerySchema,
   isTariffConfigured,
+  periodNeedsSubHourData,
   retiredForWindow,
   TariffDocSchema,
   unallocatedNote,
+  windowOnProductionDay,
   type CostResponse,
+  type PeriodCut,
+  type MissingReason,
   type TariffDoc,
+  type TariffSlice,
 } from '@qtech-ems/contracts';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
@@ -25,6 +35,8 @@ import { computeCost, monthSegments, type CostHour, type MonthPeaks } from './co
 import { resolveCostDevices } from './cost.sources';
 
 export const COST_ENERGY_TAG = 'e_act_del';
+export const ONE_STEP_SAVE_GONE =
+  'This page is out of date: reload it. Rates are now saved with a start date, by an administrator, in Setup > Tariff.';
 const HOUR_MS = 3_600_000;
 
 /** The part of an hour bucket the cost cares about (the fields of an energy bucket it reads). */
@@ -149,6 +161,7 @@ export class CostService {
     private readonly stats: StatsService,
     private readonly versions: TariffVersionsService,
     private readonly audit: AuditService,
+    private readonly calendar: ProductionCalendarService,
   ) {}
 
   /** The tariff in force now (the newest version that has started). */
@@ -157,18 +170,18 @@ export class CostService {
   }
 
   /**
-   * Legacy single-tariff save: validate (400 with the zod path), then store and audit `tariff_update` with the old and
-   * new rates. On PostgreSQL the rates also go to version 1, all in one transaction (see TariffVersionsService); with
-   * two or more versions it is refused (409): an admin adds or edits a version instead (C-3, OD-06).
+   * The old one-step save, SQL Server only (no versions there). PostgreSQL answers 410: rates are saved as versions
+   * with a start date, by an administrator (owner answers 148, 153). Validate (400 with the zod path), then store
+   * and audit `tariff_update` with the old and new rates.
    */
   async setTariff(body: unknown, req: AuthedRequest): Promise<TariffDoc> {
+    if (this.versions.supported) throw new GoneException(ONE_STEP_SAVE_GONE);
     const parsed = TariffDocSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
       );
     }
-    if (this.versions.supported) return this.versions.legacySave(parsed.data, req);
     const before = await this.settings.get('tariff_doc');
     const stored = await this.settings.set('tariff_doc', parsed.data, req, null);
     await this.audit.record(req, {
@@ -181,24 +194,37 @@ export class CostService {
   }
 
   async cost(q: CostQueryParsed): Promise<CostResponse> {
-    const versions = await this.versions.slices();
+    const [response] = await this.costWith(q, [await this.versions.slices()]);
+    return response!;
+  }
+
+  /**
+   * The cost of one period under each of several sets of versions, from one read of the readings (the tariff change
+   * preview prices a month with the old and with the new versions).
+   */
+  async costWith(q: CostQueryParsed, sets: TariffSlice[][]): Promise<CostResponse[]> {
     const from = q.from.getTime();
     const to = q.to.getTime();
     // the versions that price part of the period (the first one when the period is before every start)
-    const used = versions.filter(
-      (v, k) => v.from < to && (k + 1 >= versions.length || versions[k + 1]!.from > from),
+    const usedOf = sets.map((versions) =>
+      versions.filter(
+        (v, k) => v.from < to && (k + 1 >= versions.length || versions[k + 1]!.from > from),
+      ),
     );
+    const used = usedOf.flat();
     if (!used.some((v) => isTariffConfigured(v.tariff))) {
-      return computeCost({
-        tariff: (used[0] ?? versions[0]!).tariff,
-        versions,
-        from,
-        to,
-        grain: q.grain,
-        hours: [],
-        hasEnergy: false,
-        peaks: new Map(),
-      });
+      return sets.map((versions, i) =>
+        computeCost({
+          tariff: (usedOf[i]![0] ?? versions[0]!).tariff,
+          versions,
+          from,
+          to,
+          grain: q.grain,
+          hours: [],
+          hasEnergy: false,
+          peaks: new Map(),
+        }),
+      );
     }
 
     const warnings: string[] = [];
@@ -237,46 +263,111 @@ export class CostService {
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
 
-    const { hours, hasEnergy, incomplete, withData } = await this.hourlyEnergy(
+    const { hours, hasEnergy, incomplete, withData, shares, setup } = await this.hourlyEnergy(
       sel.deviceIds,
       q.from,
       q.to,
       warnings,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
-    // B-2: name the meters that have no energy at all, next to the total (the cost itself is unchanged)
-    const cov = buildCoverage(
-      sel.deviceIds.map((id) => ({
-        name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
-        hasData: withData.has(id),
-      })),
+    // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
+    // total (the cost itself is unchanged): a cost built on partial data says so (owner answers 28, 200)
+    // one share and one reason per meter over the whole period (the 62-day chunks are added up first), measured from
+    // the same start as data health (#286)
+    const starts = await this.energy.startsFor(sel.deviceIds, q.to);
+    const shareOf = new Map<string, number>();
+    for (const id of sel.deviceIds) {
+      // whole hours only, as the cost counts them (see `energyIn`)
+      // a meter retired inside the window is judged up to its retirement date (owner answer D4)
+      const retiredAt = state.retired.find((r) => r.id === id)?.retiredAt;
+      const until =
+        retiredAt && Date.parse(retiredAt) < q.to.getTime() ? Date.parse(retiredAt) : null;
+      const pct = withData.has(id)
+        ? coverageShare(shares.get(id) ?? [], {
+            from: Math.ceil(from / HOUR_MS) * HOUR_MS,
+            to: Math.floor(to / HOUR_MS) * HOUR_MS,
+            now: Date.now(),
+            start: starts.get(id) ?? null,
+            until,
+          })
+        : null;
+      if (pct !== null) shareOf.set(id, pct);
+    }
+    const lacking = sel.deviceIds.filter(
+      (id) => !withData.has(id) || (shareOf.get(id) ?? 1) < COVERAGE_MISSING_BELOW,
     );
-    const covNote = coverageNote(cov);
+    const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG, setup });
+    const cov = buildCoverage(
+      sel.deviceIds.map((id) => {
+        const r = reasons.get(id) ?? null;
+        return {
+          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          hasData: withData.has(id),
+          // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
+          reason: withData.has(id) && r !== 'communication_lost' ? null : r,
+          ...(shareOf.has(id) ? { pct: shareOf.get(id)! } : {}),
+        };
+      }),
+    );
+    // answers 19, 200: below 100% is already partial data and the cost says so. Such a meter (95% or more) is neither
+    // missing nor "low", so it does not hide a loss (answer 18): `incomplete` below stays false for it
+    const under = sel.deviceIds.filter((id) => (shareOf.get(id) ?? 1) < 1);
+    const covNote =
+      coverageNote(cov) ??
+      coverageNote({
+        expected: cov.expected,
+        withData: cov.expected,
+        missing: [],
+        low: under.map((id) => ({
+          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          reason: null,
+          pct: shareOf.get(id)!,
+        })),
+      });
     if (covNote) warnings.push(`The total is partial: ${covNote}.`);
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
       ? new Map()
       : await this.monthPeaks(sel.deviceIds, from, to, warnings);
-    const cost = computeCost({
-      tariff: used[0]!.tariff,
-      versions,
-      from,
-      to,
-      grain: q.grain,
-      hours,
-      hasEnergy,
-      peaks,
-      warnings,
-      meterCount: sel.deviceIds.length,
+    const dayCut = q.grain === 'day' ? await this.productionCut(siteId, from, to) : {};
+    return sets.map((versions, i) => {
+      const cost = computeCost({
+        tariff: (usedOf[i]![0] ?? versions[0]!).tariff,
+        versions,
+        from,
+        to,
+        grain: q.grain,
+        hours,
+        hasEnergy,
+        peaks,
+        warnings,
+        meterCount: sel.deviceIds.length,
+        ...dayCut,
+      });
+      return afterDate
+        ? {
+            ...cost,
+            warnings: cost.warnings.filter(
+              (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
+            ),
+          }
+        : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
     });
-    return afterDate
-      ? {
-          ...cost,
-          warnings: cost.warnings.filter(
-            (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
-          ),
-        }
-      : cost;
+  }
+
+  /**
+   * The site calendar when the asked window is cut on the production day: its day buckets are production days
+   * (owner answer C5). A midnight window (bills, reports) and a half-hour day start keep midnight buckets.
+   */
+  private async productionCut(
+    siteId: string,
+    from: number,
+    to: number,
+  ): Promise<{ cut?: PeriodCut }> {
+    const cut: PeriodCut = await this.calendar.calendarOf(siteId);
+    return windowOnProductionDay(cut, from, to) && !periodNeedsSubHourData(cut, from, to)
+      ? { cut }
+      : {};
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
@@ -287,6 +378,7 @@ export class CostService {
         tasks.push({ deviceId, s, e });
       }
     }
+    const setup = new Map<string, MissingReason>();
     const results = await mapLimit(tasks, COST_CONCURRENCY, async (t) => {
       try {
         return await this.energy.nodeEnergy({
@@ -295,9 +387,13 @@ export class CostService {
           to: new Date(t.e),
           grain: 'hour',
           deviceIds: [t.deviceId],
+          lookups: false, // the buckets of every chunk are added first, then each meter is asked about once
         });
       } catch (err) {
         if (err instanceof NotFoundException || err instanceof BadRequestException) {
+          // a setup failure says so (owner answer 22), taken from the message as the report ports do
+          const why = setupReasonOfError(err.message);
+          if (why) setup.set(t.deviceId, why);
           return `Meter "${t.deviceId}": ${err.message}`;
         }
         throw err;
@@ -309,18 +405,29 @@ export class CostService {
     let incomplete = false;
     const failed = new Set<string>();
     const withData = new Set<string>();
+    const shares = new Map<string, { ts: string; minutes: number; expectedMinutes: number }[]>();
     let unallocated = 0;
-    results.forEach((r) => {
+    results.forEach((r, idx) => {
       if (typeof r === 'string') {
         if (!failed.has(r)) warnings.push(r);
         failed.add(r);
         return;
       }
       for (const w of r.warnings) warnings.push(w);
+      if (!r.devices[0]) {
+        const why = setupReasonOfWarnings(r.warnings);
+        if (why) setup.set(tasks[idx]!.deviceId, why);
+      }
       unallocated += r.devices[0]?.unallocated ?? 0;
-      for (const b of r.devices[0]?.series ?? []) {
+      const dv = r.devices[0];
+      for (const b of dv?.series ?? []) {
         const state = costBucketState(b, from.getTime(), to.getTime());
         if (!state.counted) continue;
+        if (dv) {
+          const l = shares.get(dv.deviceId) ?? [];
+          l.push({ ts: b.ts, minutes: b.minutes, expectedMinutes: b.expectedMinutes });
+          shares.set(dv.deviceId, l);
+        }
         if (b.energy !== null && r.devices[0]) withData.add(r.devices[0].deviceId);
         if (b.energy === null) {
           incomplete = true;
@@ -341,7 +448,7 @@ export class CostService {
     const hours: CostHour[] = [...sums]
       .map(([t, kwh]) => ({ t, kwh, meters: metersAt.get(t) ?? 0 }))
       .sort((a, b) => a.t - b.t);
-    return { hours, hasEnergy, incomplete, withData };
+    return { hours, hasEnergy, incomplete, withData, shares, setup };
   }
 
   /**
