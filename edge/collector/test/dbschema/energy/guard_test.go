@@ -533,6 +533,31 @@ func TestGuardLaterChangeDoesNotJudgeAgain(t *testing.T) {
 	}
 }
 
+// The same for the site tolerance (answer 41): a recount judges each interval with the tolerance of its own time.
+func TestGuardLaterToleranceDoesNotJudgeAgain(t *testing.T) {
+	e := guardEnv(t, 554) // 1.5: a minute allows 13.85 kWh, at 3 it allows 27.7
+	tag := e.unitTag("kwh", "kWh")
+	old := time.Now().Add(-3 * time.Hour).Truncate(time.Minute)
+	e.seq(tag, old, []int{0, 1}, []int64{1000, 1020}) // 20 kWh: held at 1.5
+	e.compute(old, old.Add(time.Hour))
+	e.exec(`INSERT INTO app.site_setting(site_id,key,value) VALUES ('s1','energy_guard_tolerance','{"v": 3}')`)
+	e.compute(old, old.Add(time.Hour))
+	if e.held(tag) != 1 || e.total(tag) != 0 {
+		t.Fatalf("raised tolerance judged old readings again: held %d total %d", e.held(tag), e.total(tag))
+	}
+	later := time.Now().Add(time.Hour).Truncate(time.Minute)
+	e.seq(tag, later, []int{0, 1}, []int64{1040, 1060}) // 20 kWh in a minute, after the save: counted
+	e.compute(later.Add(-30*time.Minute), later.Add(time.Hour))
+	if e.open(tag) != 1 { // only the old one: the slow jump into the new readings is under both limits
+		t.Fatalf("new tolerance: open %d", e.open(tag))
+	}
+	e.exec(`UPDATE app.site_setting SET value = '{"v": 1}' WHERE key = 'energy_guard_tolerance'`)
+	e.compute(later.Add(-30*time.Minute), later.Add(time.Hour))
+	if e.open(tag) != 1 {
+		t.Fatalf("lowered tolerance judged old readings again: open %d", e.open(tag))
+	}
+}
+
 func TestGuardMigrationDownUp(t *testing.T) {
 	e := guardEnv(t, 0)
 	tag := e.unitTag("kwh", "kWh")
