@@ -34,9 +34,10 @@ describe('commissioning report', () => {
     expect(m.subTables.map((t) => t.title)).toEqual([
       'Pass/fail checks',
       'Meter identity: serial number, CT/PT ratios, wiring mode, model, firmware',
+      'Before signing',
       'Sign-off',
     ]);
-    expect(m.subTables[2]?.rows).toEqual([
+    expect(m.subTables[3]?.rows).toEqual([
       ['Engineer', 'E. Engineer', '', ''],
       ['Client representative', 'C. Client', '', ''],
     ]);
@@ -303,7 +304,6 @@ describe('only a full pass is printed as PASS', () => {
       'is for the engineer to confirm',
       'a kWh counter that stands still',
       'all three CTs moved by one phase',
-      'Max kW set in the EMS: ____________ kW (required before signing)',
     ];
     const pdf = (await pdfOf(m)).replace(/\s+/g, ' '); // long notes wrap
     const wb = new ExcelJS.Workbook();
@@ -331,6 +331,24 @@ describe('only a full pass is printed as PASS', () => {
     const device = { ...passed().device, siteName: 'Plant A' };
     expect(commissioningModel(passed({ device })).subtitle).toContain('Site: Plant A.');
     expect(commissioningModel(passed()).subtitle).toContain('Site: ____________.');
+  });
+
+  it('has the Max kW line directly before the sign-off, in the PDF and on the Excel sheet', async () => {
+    const line = 'Max kW set in the EMS: ____________ kW (required before signing)';
+    const m = commissioningModel(passed());
+    const pdf = (await pdfOf(m)).replace(/\s+/g, ' ');
+    const sheet = (await sheetOf(m)).flat().join('\n');
+    for (const text of [pdf, sheet]) {
+      expect(text).toContain(line);
+      expect(text.indexOf(line)).toBeLessThan(text.indexOf('Sign-off'));
+      expect(text.indexOf(line)).toBeGreaterThan(text.indexOf('Meter identity'));
+    }
+  });
+
+  it('does not print PASS for an old PASS file without the kWh check', () => {
+    const old = passedChecks().filter((c) => c.name !== 'kWh and total kW values');
+    const m = commissioningModel(passed({ checks: old }));
+    expect(m.kpis[0]).toMatchObject({ value: 'INCOMPLETE' });
   });
 
   it('lists the faults that can pass every check', () => {

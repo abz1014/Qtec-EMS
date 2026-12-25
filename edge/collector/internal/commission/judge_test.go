@@ -894,3 +894,66 @@ func TestKWhCounterThatStandsStill(t *testing.T) {
 		assert.Equal(t, StatusPass, ok.Overall, ok.Reasons)
 	}
 }
+
+// kwhRun judges one reading per pair: p_total and e_act_del (scale 10 Wh).
+func kwhRun(kw, kwh []float64) *Verdict {
+	return Judge(full(fullFacts, all(func(p *[]PointResult) {
+		for i := range *p {
+			pnt := &(*p)[i]
+			first := pnt.Samples[0]
+			for len(pnt.Samples) < len(kwh) {
+				pnt.Samples = append(pnt.Samples, first)
+			}
+			for n := range pnt.Samples {
+				switch pnt.Tag.Key {
+				case "e_act_del":
+					pnt.Samples[n] = pt(pnt.Tag.Key, "Wh", kwh[n]).Samples[0]
+					pnt.Tag.Scale = 10
+				case "p_total":
+					pnt.Samples[n] = pt(pnt.Tag.Key, "kW", kw[n]).Samples[0]
+				}
+			}
+		}
+	})))
+}
+
+func TestKWhCounterMovement(t *testing.T) {
+	const down = "e_act_del went down between the readings (reset, rollover or fault)"
+	for name, c := range map[string]struct {
+		kw, kwh []float64
+		result  Status
+		detail  string
+	}{
+		"lower":                 {[]float64{15, 15}, []float64{5000, 4000}, StatusNotVerified, down},
+		"to zero":               {[]float64{15, 15}, []float64{5000, 0}, StatusNotVerified, down},
+		"lower without load":    {[]float64{0, 0}, []float64{5000, 4000}, StatusNotVerified, down},
+		"lower in the third":    {[]float64{15, 15, 15}, []float64{10, 20, 15}, StatusNotVerified, down},
+		"moves in the third":    {[]float64{15, 15, 15}, []float64{1000, 1000, 1010}, StatusPass, ""},
+		"stands, scale 10":      {[]float64{15, 15, 15}, []float64{1000, 1000, 1000}, StatusNotVerified, "(one register step is 10 Wh)"},
+		"one reading":           {[]float64{15}, []float64{1000}, StatusPass, "counter movement not checked: one reading only"},
+		"load in one reading":   {[]float64{15, 0}, []float64{1000, 1000}, StatusPass, "counter movement not checked: no load in reading 2"},
+		"no load in the second": {[]float64{15, 0, 15}, []float64{1000, 1000, 1000}, StatusPass, "no load in reading 2"},
+		"export":                {[]float64{-15, -15}, []float64{1000, 1000}, StatusPass, "no load in reading 1"},
+	} {
+		got := check(kwhRun(c.kw, c.kwh), kwhCheck)
+		assert.Equal(t, c.result, got.Result, name)
+		if c.detail == "" {
+			assert.Empty(t, got.Detail, name)
+		} else {
+			assert.Contains(t, got.Detail, c.detail, name)
+		}
+	}
+}
+
+// A kWh or total kW value the template's range refuses is not checked.
+func TestKWhOrTotalKWOutsideTheTemplatesRange(t *testing.T) {
+	for _, key := range []string{"e_act_del", "p_total"} {
+		v := Judge(full(fullFacts, all(func(p *[]PointResult) {
+			i := slices.IndexFunc(*p, func(x PointResult) bool { return x.Tag.Key == key })
+			(*p)[i].Samples[0].Decoded = &Decoded{Quality: "bad_value", Text: "5"}
+		})))
+		assert.Equal(t, StatusNotChecked, check(v, kwhCheck).Result, key)
+		assert.Equal(t, key+": value outside the template's range", check(v, kwhCheck).Detail)
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+	}
+}

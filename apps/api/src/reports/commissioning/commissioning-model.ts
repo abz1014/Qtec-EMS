@@ -168,8 +168,6 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     'Whether the serial number, CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.',
     "These can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the phases; a current far above the CT primary; a very small kW; a wiring mode code that is not in the maker's list.",
     'A 3-wire meter that gives no phase-to-neutral values can never reach PASS.',
-    // This tool reads no database, so the engineer writes the setting in.
-    'Max kW set in the EMS: ____________ kW (required before signing)',
     'Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.',
   );
 
@@ -265,6 +263,13 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     notes.push(
       'This meter template lists no serial number, CT/PT ratio or wiring mode register, so none was read. Write them from the meter screen in the meter identity table.',
     );
+  // Directly before the sign-off, in the table part of both files. This tool reads no database, so the
+  // engineer writes the setting in.
+  model.subTables.push({
+    title: 'Before signing',
+    headers: ['Write in from the EMS'],
+    rows: [['Max kW set in the EMS: ____________ kW (required before signing)']],
+  });
   model.subTables.push({
     title: 'Sign-off',
     headers: ['Role', 'Name', 'Signature', 'Date'],

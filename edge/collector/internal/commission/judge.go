@@ -229,14 +229,10 @@ func Judge(r *Report) *Verdict {
 		}
 		v.Points[k] = pv
 	}
-	// (c) Under load, a kWh counter that reads the same in the first and the
-	// last reading proves nothing: the billed figure may be stuck. Never FAIL,
-	// and a meter without load is left alone.
-	if stood := counterStoodUnderLoad(r); stood != "" {
-		for j := range v.Checks {
-			if c := &v.Checks[j]; c.Name == kwhCheck && c.Result == StatusPass {
-				c.Result, c.Detail = StatusNotVerified, stood
-			}
+	// The kWh counter's movement between the readings (answer 11 of 25 December).
+	for j := range v.Checks {
+		if c := &v.Checks[j]; c.Name == kwhCheck && c.Result == StatusPass {
+			c.Result, c.Detail = counterMovement(r)
 		}
 	}
 	conclude(r, v)
@@ -245,12 +241,13 @@ func Judge(r *Report) *Verdict {
 
 const kwhCheck = "kWh and total kW values"
 
-// counterStoodUnderLoad says so, or "": there are two or more readings of
-// e_act_del, all the same, while p_total was above zero in every reading. The
-// text gives the counter's own step, so a run that was too short is seen.
-func counterStoodUnderLoad(r *Report) string {
-	values := func(key string) []float64 {
-		var out []float64
+// counterMovement compares every reading of e_act_del with the one before. It
+// never fails: a counter that went down, or stood still while p_total was above
+// zero in every reading, is NOT VERIFIED. When the movement could not be judged
+// the result stays PASS and the detail says why.
+func counterMovement(r *Report) (Status, string) {
+	// values holds the value of each reading, by the reading's place.
+	values := func(key string) (out []float64) {
 		for _, p := range r.Points {
 			if p.Tag.Key != key {
 				continue
@@ -264,19 +261,29 @@ func counterStoodUnderLoad(r *Report) string {
 		return out
 	}
 	kwh, kw := values("e_act_del"), values("p_total")
-	if len(kwh) < 2 || len(kw) == 0 || slices.Min(kw) <= 0 {
-		return ""
+	if len(kwh) < 2 {
+		return StatusPass, "counter movement not checked: one reading only"
 	}
-	if slices.Min(kwh) != slices.Max(kwh) {
-		return ""
+	for i := 1; i < len(kwh); i++ {
+		if kwh[i] < kwh[i-1] {
+			return StatusNotVerified, "e_act_del went down between the readings (reset, rollover or fault)"
+		}
+	}
+	for i, val := range kw {
+		if val <= 0 {
+			return StatusPass, fmt.Sprintf("counter movement not checked: no load in reading %d", i+1)
+		}
+	}
+	if slices.Max(kwh) != kwh[0] {
+		return StatusPass, ""
 	}
 	why := "e_act_del did not move between the readings under load"
 	for _, p := range r.Points {
 		if p.Tag.Key == "e_act_del" && p.Tag.Unit != "" {
-			why += fmt.Sprintf(" (one step of the counter is %s %s)", fnum(ScaleOf(p.Tag)), p.Tag.Unit)
+			why += fmt.Sprintf(" (one register step is %s %s)", fnum(ScaleOf(p.Tag)), p.Tag.Unit)
 		}
 	}
-	return why + "; read again further apart (-interval)"
+	return StatusNotVerified, why + "; read again further apart (-interval)"
 }
 
 // severity orders results from harmless to worst, to keep the worst reading.
@@ -647,6 +654,19 @@ func judgeReading(r *Report) *Verdict {
 		c := Check{Name: kwhCheck, Limit: "both give a value", Result: StatusPass}
 		if _, missing := readings("e_act_del", "p_total"); len(missing) > 0 {
 			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")
+		}
+		// A value the template's own range refuses is not a reading to bill from.
+		for _, key := range []string{"e_act_del", "p_total"} {
+			if s, ok := byKey[key].lastGood(); ok && s.Decoded != nil && s.Decoded.Quality != model.QualityGood.String() {
+				if _, has := valueOf(byKey[key]); has {
+					c.Result = StatusNotChecked
+					why := key + ": value outside the template's range"
+					if c.Detail != "" {
+						why = c.Detail + "; " + why
+					}
+					c.Detail = why
+				}
+			}
 		}
 		add(c)
 	}

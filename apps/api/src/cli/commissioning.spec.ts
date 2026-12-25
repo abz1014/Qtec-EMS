@@ -190,6 +190,14 @@ describe('commissioning render', () => {
       expect(existsSync(join(root, 'config', 'new.pdf'))).toBe(false);
     });
 
+    it('refuses the Excel file there too', async () => {
+      const { root, json } = install();
+      const xlsx = join(root, 'data', 'new.xlsx');
+      const args = ['commissioning', 'render', json, '--xlsx', xlsx, '--force'];
+      expect(await runCli(args, {}, io)).toBe(1);
+      expect(existsSync(xlsx)).toBe(false);
+    });
+
     it('allows a folder beside them, and data folders that are not an install', async () => {
       const { root, json } = install();
       expect(await to(json, join(root, 'report.pdf'))).toBe(0);

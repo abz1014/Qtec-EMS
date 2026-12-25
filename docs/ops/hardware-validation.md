@@ -180,7 +180,7 @@ $collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
 C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
-Save reports outside the install folder: the collector and `commissioning render` refuse any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
+Save reports outside the install folder: the collector and `commissioning render` refuse any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`. A bare `--pdf r.pdf` is written in the folder you are in (through `ems-cli.ps1` that is the API folder), so give a full path.
 
 If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
 
@@ -228,7 +228,7 @@ The PM5500 gap at registers 21336-21337 is no longer a failure: the template rea
 
 A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
 
-**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. With `-samples 2` or more under load, an `e_act_del` that reads the same in every reading is NOT VERIFIED; use `-interval 60s` so a working counter has time to move.
+**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. With `-samples 2` or more under load, an `e_act_del` that reads the same in every reading is NOT VERIFIED; use `-interval 60s` so a working counter has time to move. A reading lower than the one before it is NOT VERIFIED (reset, rollover or fault). A value outside the template's own range is NOT CHECKED. When the movement could not be judged (one reading only, or no load in a reading), the line can PASS and its detail says so.
 
 **A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
 

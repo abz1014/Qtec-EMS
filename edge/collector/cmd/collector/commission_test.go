@@ -1099,7 +1099,7 @@ func TestKWhCounterOnTheSimulator(t *testing.T) {
 			if moves {
 				want = "| kWh and total kW values | required | both give a value | PASS |"
 			} else {
-				assert.Contains(t, string(raw), "one step of the counter is 1 "+unit)
+				assert.Contains(t, string(raw), "one register step is 1 "+unit)
 			}
 			assert.Contains(t, string(raw), want, "%s, moves %v", unit, moves)
 			assert.Contains(t, string(raw), "Max kW set in the EMS: ____________ kW (required before signing)")
