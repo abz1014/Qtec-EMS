@@ -32,6 +32,8 @@ To roll back everything, set every flag to `false`. `whats-new` and `reports` ha
 
 - **Saved trends and alarm views.** They have no v1 screen. After a rollback, `/trends/my/:id` and `/alarms/views/:id` go to `/dashboards` (`V2Only` fallback). The saved documents are kept and open again once v2 is back.
 - **Redesign gadgets in a v1 dashboard (data compatibility check).** A dashboard saved or copied in v2 can hold gadget types that v1 does not know (for example `sankey`, `cost_total`). Checked in X3.1b: the v1 `DashboardRenderer` does not crash; each such gadget draws a neutral card titled "Shown in the new interface" (no alert), and the other gadgets render normally. Covered by a vitest in `DashboardRenderer.test.tsx`. Nothing is deleted from the document.
+- **Saved reports under v1.** The old Saved Reports page shows only energy reports; for the others it gives a link to the new look.
+- **That link switches the look.** It switches the browser tab to the new look; `?ui=v1` brings the old one back.
 - **Tabs left open across the cutover deploy.** A browser tab that still runs the old bundle asks for chunk files that no longer exist. The app reloads once on `vite:preloadError` (guarded by the `qtech-chunk-reload` sessionStorage flag) and shows a reload button on route errors.
 
 ## Wave 4 gate

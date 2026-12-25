@@ -63,7 +63,7 @@ export function SavedReportsPage() {
           <EmptyState
             as="h2"
             title="No saved reports yet"
-            description="Every report you generate is kept here so you can open it again."
+            description="Reports are kept here when you press Save, so you can open them again."
             action={
               <Link to="/reports" className="mt-3 inline-block underline">
                 Go to Reports
