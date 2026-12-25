@@ -259,8 +259,10 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect(code).toBe(1);
       expect(await audits()).toEqual([]);
       const dry = io();
-      expect(await correctUnitCommand(APPLY(), false, env(), dry)).toBe(0);
+      expect(await correctUnitCommand(APPLY(), false, env(), dry)).toBe(1);
       expect(dry.text()).toContain('not yet refreshed');
+      expect(dry.text()).toContain('is not finished');
+      expect(dry.text()).not.toContain('the words at the end');
       expect(await correctUnitCommand(APPLY(), true, env(), io())).toBe(0);
       await expectCorrected();
       expect(await audits()).toHaveLength(1);
@@ -614,6 +616,137 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     } finally {
       await collector.end();
     }
+  });
+
+  describe('the dry run refuses what the real run would refuse', () => {
+    const CLOSING = 'run the same command again with these words at the end';
+    /** Dry run and real run must give the same refusal; the dry run exits non-zero and changes nothing. */
+    const both = async (id: number, key: string, factor: string, text: RegExp) => {
+      const args = ['--meter', 'mtr-10', '--counter', key];
+      const before = await dump(id);
+      const dry = await cli(args);
+      expect(dry.out).toMatch(text);
+      expect(dry.code).not.toBe(0);
+      expect(dry.out).not.toContain(CLOSING);
+      expect(dry.out).not.toContain('Check on the display');
+      const real = await cli([
+        ...args,
+        '--apply',
+        '--confirm-meter',
+        'mtr-10',
+        '--confirm-factor',
+        factor,
+        '--reason',
+        'r',
+      ]);
+      expect([real.code, real.out.match(text)?.[0]]).toEqual([dry.code, dry.out.match(text)?.[0]]);
+      expect(await dump(id)).toBe(before);
+    };
+    const held = async (key: string, factor: string, values: number[]) => {
+      const id = await counter('mtr-10', key, 'Wh');
+      await insert(
+        id,
+        values.map((v, i) => [M(i), v]),
+      );
+      await hold(id, 'Wh', factor);
+      return id;
+    };
+
+    it('an accepted history still prints the closing words and says the checks run again', async () => {
+      const r = await cli(BASE);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('checks run again at the real run');
+      expect(r.out).toContain(CLOSING);
+    });
+
+    it('two units, the newer part bigger', async () => {
+      const id = await held('e_up', '1000', [730, 731, 732_000]);
+      await both(id, 'e_up', '1000', /part of the history is in another unit.*/);
+    });
+
+    it('two units, the newer part smaller', async () => {
+      const id = await held('e_down', '1000', [730_000, 731_000, 732]);
+      await both(id, 'e_down', '1000', /part of the history is in another unit.*/);
+    });
+
+    it('a reading that would be too large', async () => {
+      const id = await held('e_big', '1000', [5, 1e17]);
+      await both(id, 'e_big', '1000', /the reading at .* is too large.*/);
+    });
+
+    it('a counter that is not held', async () => {
+      const id = await counter('mtr-10', 'e_free', 'Wh');
+      await both(id, 'e_free', '1000', /there is nothing to correct.*/);
+    });
+
+    it('a wrong factor', async () => {
+      const before = await dump(tag);
+      const dry = await cli([...BASE, '--confirm-factor', '100']);
+      const real = await cli(REAL.map((a, i) => (REAL[i - 1] === '--confirm-factor' ? '100' : a)));
+      expect([dry.code, real.code]).toEqual([2, 2]);
+      expect(dry.out).toContain('--confirm-factor must be 1000');
+      expect(real.out).toContain('--confirm-factor must be 1000');
+      expect(dry.out).not.toContain(CLOSING);
+      expect(await dump(tag)).toBe(before);
+    });
+
+    it('a "meter replaced" jump that would now be counted, also a rollover that would turn into a reset', async () => {
+      await c.query(`UPDATE energy_guard_setting SET effective_from = '2020-01-01Z'`);
+      const replaced = async (key: string, meta: object, values: number[]) => {
+        const id = await counter('mtr-10', key, 'Wh', meta);
+        await insert(
+          id,
+          values.map((v, i) => [M(i), v]),
+        );
+        await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+        await c.query(
+          `SELECT ems_energy_review($1, (SELECT prev_time FROM energy_held WHERE tag_id = $1),
+                                    'meter_replaced', NULL, 'engineer', 'new meter')`,
+          [id],
+        );
+        return id;
+      };
+      // 1000 times too big: 6000 kWh in a minute now, 6 kWh after the correction
+      const big = await replaced('e_replaced', { counter_factor: '1000' }, [1_000_000, 7_000_000]);
+      await hold(big, 'Wh', '1');
+      await both(big, 'e_replaced', '0.001', /reviewed as "meter replaced".*/);
+      // a rollover of 200 kWh; without a rollover size in the new setting it is a reset and not held
+      const roll = await replaced(
+        'e_replroll',
+        { rollover_modulus: '1000000' },
+        [900_000, 100_000],
+      );
+      await hold(roll, 'Wh', '1000');
+      await both(roll, 'e_replroll', '1000', /reviewed as "meter replaced".*/);
+    });
+
+    it('writes nothing and takes no lock the collector or the energy job waits for', async () => {
+      const other1 = await connect();
+      const other2 = await connect();
+      try {
+        // the dry run finishes while the energy lock and the counter's row are held by others
+        await other1.query(`SELECT pg_advisory_lock(297650028545)`);
+        await other2.query('BEGIN');
+        await other2.query(`SELECT 1 FROM tag WHERE id = $1 FOR UPDATE`, [tag]);
+        const before = await dump(tag);
+        expect((await cli(BASE)).code).toBe(0);
+        await other2.query('ROLLBACK');
+        await other1.query(`SELECT pg_advisory_unlock_all()`);
+        expect(await dump(tag)).toBe(before);
+
+        // and while the check's transaction is still open, both go on at once
+        await other1.query('BEGIN READ ONLY');
+        await other1.query(`SELECT ems_check_counter_unit($1)`, [tag]);
+        await other2.query(`SET lock_timeout = '1s'`);
+        await other2.query(COLLECTOR_INSERT, [new Date().toISOString(), other, 2000]);
+        await other2.query(`UPDATE tag SET meta = meta WHERE id = $1`, [tag]);
+        await other2.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(13 * DAY)]);
+        await other1.query('ROLLBACK');
+      } finally {
+        await other1.end();
+        await other2.end();
+      }
+    });
   });
 
   describe('with the Max kW guard (0029)', () => {

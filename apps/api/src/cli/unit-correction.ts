@@ -65,6 +65,7 @@ export async function correctUnitCommand(
   let writing = false; // inside the correction transaction
   try {
     db = await PgUnitCorrectionRepository.connect(databaseUrl);
+    if (!apply) await db.readOnly();
     const tag = await db.counter(meter, key);
     if (!tag) {
       const found = await db.meter(meter);
@@ -85,10 +86,10 @@ export async function correctUnitCommand(
         `The stored values are already corrected (factor ${done}); the hourly and daily totals are not yet refreshed.`,
       );
       if (!apply) {
-        io.out(
-          'Dry run: nothing changed. Run again with --apply to finish (no value is multiplied again).',
+        io.err(
+          'Dry run: nothing changed. An earlier correction of this counter is not finished. Run the same command with --apply --confirm-meter, --confirm-factor and --reason to finish it (no value is multiplied again).',
         );
-        return 0;
+        return 1;
       }
       if (!sameFactor(confirmed, done)) {
         io.err(`--confirm-factor must be ${done}`);
@@ -107,6 +108,11 @@ export async function correctUnitCommand(
     const factor = Number(tag.pending_factor) / Number(tag.counter_factor);
     io.out(`new unit ${tag.pending_unit}`);
     io.out(`factor  ${factor}`);
+    // a factor given to a dry run is checked like the real one
+    if (!apply && flags.has('confirm-factor') && !sameFactor(confirmed, factor)) {
+      io.err(`--confirm-factor must be ${factor}`);
+      return 2;
+    }
     if (!apply) return await dryRun(db, tag, meter, key, factor, io);
 
     if (!sameFactor(confirmed, factor)) {
@@ -223,12 +229,15 @@ async function dryRun(
   }
   for (const time of await db.resets(tag.id, tag.timezone))
     io.out(`counter reset at ${time}: check that the unit was the same before and after`);
+  // the same database function as the real run; a refusal is thrown and ends the dry run here
+  await db.check(tag.id, null);
   const latest = rows.at(-1);
   if (latest) {
     io.out(
       `Check on the display of THIS meter (${tag.name}): it must show about ${number(latest.kilo)} ${kilo}. If it does not, stop. Other meters with the same template are held too; check each one separately.`,
     );
   }
+  io.out('These checks run again at the real run, because new readings may arrive in between.');
   io.out(
     'Dry run: nothing changed. Take a backup, then run the same command again with these words at the end:',
   );

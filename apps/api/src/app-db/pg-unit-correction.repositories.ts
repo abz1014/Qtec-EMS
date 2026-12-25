@@ -73,6 +73,16 @@ export class PgUnitCorrectionRepository {
     return r.rows[0];
   }
 
+  /** For a dry run: this connection can no longer write. */
+  async readOnly(): Promise<void> {
+    await this.db.query(`SET default_transaction_read_only = on`);
+  }
+
+  /** Throws what the real run would refuse with (ems_check_counter_unit, the same function it calls). */
+  async check(tagId: number, factor: string | null): Promise<void> {
+    await this.db.query(`SELECT ems_check_counter_unit($1, $2::numeric)`, [tagId, factor]);
+  }
+
   /** The meter's name and counter keys, to explain a name that was not found. */
   async meter(meter: string): Promise<{ name: string; counters: string[] } | undefined> {
     const r = await this.db.query<{ name: string; counters: string[] }>(

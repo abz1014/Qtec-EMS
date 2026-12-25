@@ -99,6 +99,8 @@ The upgrade itself is in [../docs/runbooks/upgrading-the-software.md](../docs/ru
    C:\ProgramData\QtecEMS\bin\ems-cli.ps1 counters correct-unit --meter mtr-10 --counter e_act_del
    ```
 
+   The dry run makes the same checks as the real run and writes nothing. If it ends with a refusal instead of the words to add, do not go on: call the developer. The checks run again at the real run, because new readings may arrive in between.
+
    On a developer PC, in `apps/api`: `node dist/cli.js counters correct-unit ...`. If it says "Use the database owner login", stop and call the developer.
 5. Stand at the meter (check the name and number on it) and compare its display with the last "after" value, for example 1,334,635,000 Wh = 1,334,635 kWh. A little more on the display is normal. If it differs by 10, 100 or 1,000 times, stop and call the developer. Do this for every meter: all meters with the same template are held, also one that did not need the change. If the dry run lists a counter reset, check that the unit was the same before and after.
 6. Run the same command again with the words the dry run printed at the end (`--apply --confirm-meter ... --confirm-factor ... --reason "<why>"`). It takes about 20 to 30 seconds for one meter with a year of data (up to 90 seconds on a busy PC). Do not close the window; wait for "done: ... audit entry written".

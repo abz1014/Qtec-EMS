@@ -71,6 +71,93 @@ LANGUAGE sql STABLE AS $$
    LIMIT 1
 $$;
 
+-- Every refusal that can be known without writing. Both the dry run and ems_correct_counter_unit call it, so they
+-- cannot say different things. It only reads and takes no lock that the collector or an energy job waits for.
+-- p_factor, when given, is what the person confirmed. Returns when the correction would be accepted as the data is now.
+CREATE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  v_tag    record;
+  v_new    numeric;              -- pending factor
+  v_old    numeric;              -- saved factor
+  v_unit   text;                 -- pending unit
+  v_mod    numeric;              -- pending rollover size
+  v_switch timestamptz;
+  v_big    record;
+  v_counted timestamptz;
+BEGIN
+  SELECT t.id, t.device_id, t.meta INTO v_tag FROM tag t WHERE t.id = p_tag AND t.is_counter;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'tag % is not a counter', p_tag USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF EXISTS (SELECT 1 FROM ems_unit_correction c WHERE c.tag_id = p_tag AND c.completed_at IS NULL) THEN
+    RAISE EXCEPTION 'an earlier correction of this counter is not finished; run the command again'
+      USING ERRCODE = 'unique_violation';
+  END IF;
+  IF NOT v_tag.meta ? 'pending_unit' THEN
+    RAISE EXCEPTION 'this counter is not held by the collector: there is nothing to correct'
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  v_new := (v_tag.meta ->> 'pending_factor')::numeric;
+  v_old := coalesce(v_tag.meta ->> 'counter_factor', '1')::numeric;
+  IF v_new IS NULL OR v_new <= 0 OR v_old <= 0 THEN
+    RAISE EXCEPTION 'the counter has no usable pending factor' USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+  IF p_factor IS NOT NULL AND abs(p_factor * v_old - v_new) > v_new * 0.000000001 THEN
+    RAISE EXCEPTION 'the factor to correct by is % / %, not %', v_new, v_old, p_factor
+      USING ERRCODE = 'invalid_parameter_value';
+  END IF;
+
+  v_switch := ems_unit_switch_time(p_tag, v_new / v_old);
+  IF v_switch IS NOT NULL THEN
+    RAISE EXCEPTION 'the stored values already jump by this factor at %: part of the history is in another unit, so it cannot all be multiplied',
+      to_char(v_switch AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- values are numeric(20,0)
+  SELECT r.time, r.value INTO v_big FROM counter_reading r
+   WHERE r.tag_id = p_tag AND round(r.value * v_new / v_old) >= 1e20
+   ORDER BY r.time LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'the reading at % (value %) is too large to be stored after multiplying; nothing was changed',
+      to_char(v_big.time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), v_big.value
+      USING ERRCODE = 'numeric_value_out_of_range';
+  END IF;
+
+  -- "meter replaced" keeps a jump out of the totals only while the guard still holds it. The same rule as
+  -- ems_compute_energy_tag (0029), applied to the two readings as they will be.
+  v_unit := v_tag.meta ->> 'pending_unit';
+  v_mod := (v_tag.meta ->> 'pending_rollover_modulus')::numeric;
+  SELECT h.prev_time INTO v_counted
+    FROM energy_held h
+    JOIN energy_guard_review v ON v.tag_id = h.tag_id AND v.prev_time = h.prev_time AND v.cur_time = h.cur_time
+                              AND v.prev_value = h.prev_value AND v.cur_value = h.cur_value
+   CROSS JOIN LATERAL (
+     SELECT CASE
+              WHEN round(h.cur_value * v_new / v_old) >= round(h.prev_value * v_new / v_old)
+              THEN round(h.cur_value * v_new / v_old) - round(h.prev_value * v_new / v_old)
+              -- a rollover: without a rollover size it becomes a reset, which is not held
+              WHEN h.status = 3
+              THEN round(h.cur_value * v_new / v_old) + v_mod - round(h.prev_value * v_new / v_old)
+            END AS delta) d
+    LEFT JOIN LATERAL (
+      SELECT g.max_kw, g.tolerance FROM energy_guard_limit g
+       WHERE g.device_id = v_tag.device_id AND g.effective_from <= h.cur_time
+       ORDER BY g.effective_from DESC LIMIT 1) l ON true
+   WHERE h.tag_id = p_tag AND v.decision = 'meter_replaced'
+     AND NOT coalesce(
+           h.cur_time >= (SELECT g.effective_from FROM energy_guard_setting g LIMIT 1)
+           AND ems_counter_to_kilo(v_unit, d.delta) * 3600
+               > coalesce(l.max_kw, 5000) * coalesce(l.tolerance, 1.5)
+                 * greatest(extract(epoch FROM (h.cur_time - h.prev_time)), 60), false)
+   ORDER BY h.prev_time LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it is below the limit and would be counted; this counter cannot be corrected by this command',
+      to_char(v_counted AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
+  END IF;
+END $$;
+
 -- All or nothing: either the whole history is corrected, logged and the counter released, or nothing changes.
 -- p_factor is what the person confirmed; it must be the factor the collector asked for.
 CREATE FUNCTION ems_correct_counter_unit(
@@ -87,7 +174,6 @@ DECLARE
   v_old      numeric;              -- saved factor
   v_first    timestamptz;
   v_last     timestamptz;
-  v_switch   timestamptz;
   v_counter  bigint;
   v_energy   bigint;
   v_unalloc  bigint;
@@ -99,7 +185,6 @@ DECLARE
   v_from_t   timestamptz[];        -- stretches to compute again
   v_to_t     timestamptz[];
   i          integer;
-  v_big      record;               -- the first reading too large to store after multiplying
 BEGIN
   IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_by), '') = '' THEN
     RAISE EXCEPTION 'a reason and the name of the person are required' USING ERRCODE = 'invalid_parameter_value';
@@ -116,38 +201,13 @@ BEGIN
     RAISE EXCEPTION 'tag % is not a counter', p_tag USING ERRCODE = 'invalid_parameter_value';
   END IF;
 
-  IF EXISTS (SELECT 1 FROM ems_unit_correction c WHERE c.tag_id = p_tag AND c.completed_at IS NULL) THEN
-    RAISE EXCEPTION 'an earlier correction of this counter is not finished; run the command again'
-      USING ERRCODE = 'unique_violation';
-  END IF;
-  IF NOT v_tag.meta ? 'pending_unit' THEN
-    RAISE EXCEPTION 'this counter is not held by the collector: there is nothing to correct'
-      USING ERRCODE = 'object_not_in_prerequisite_state';
+  -- the same checks as the dry run, now with the counter locked
+  PERFORM ems_check_counter_unit(p_tag, p_factor);
+  IF p_factor IS NULL THEN
+    RAISE EXCEPTION 'the factor to correct by must be given' USING ERRCODE = 'invalid_parameter_value';
   END IF;
   v_new := (v_tag.meta ->> 'pending_factor')::numeric;
   v_old := coalesce(v_tag.meta ->> 'counter_factor', '1')::numeric;
-  IF v_new IS NULL OR v_new <= 0 OR v_old <= 0 THEN
-    RAISE EXCEPTION 'the counter has no usable pending factor' USING ERRCODE = 'invalid_parameter_value';
-  END IF;
-  IF p_factor IS NULL OR abs(p_factor * v_old - v_new) > v_new * 0.000000001 THEN
-    RAISE EXCEPTION 'the factor to correct by is % / %, not %', v_new, v_old, p_factor
-      USING ERRCODE = 'invalid_parameter_value';
-  END IF;
-  v_switch := ems_unit_switch_time(p_tag, v_new / v_old);
-  IF v_switch IS NOT NULL THEN
-    RAISE EXCEPTION 'the stored values already jump by this factor at %: part of the history is in another unit, so it cannot all be multiplied',
-      to_char(v_switch AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
-  END IF;
-
-  -- values are numeric(20,0); said before anything is written, with the reading named
-  SELECT r.time, r.value INTO v_big FROM counter_reading r
-   WHERE r.tag_id = p_tag AND round(r.value * v_new / v_old) >= 1e20
-   ORDER BY r.time LIMIT 1;
-  IF FOUND THEN
-    RAISE EXCEPTION 'the reading at % (value %) is too large to be stored after multiplying; nothing was changed',
-      to_char(v_big.time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), v_big.value
-      USING ERRCODE = 'numeric_value_out_of_range';
-  END IF;
 
   SELECT min(r.time), max(r.time) INTO v_first, v_last FROM counter_reading r WHERE r.tag_id = p_tag;
 
@@ -283,6 +343,7 @@ BEGIN
     PERFORM ems_compute_energy_tag(p_tag, v_from_t[i], v_to_t[i]);
   END LOOP;
 
+  -- the check above has said so already; this stops the correction if the judging ever disagrees with it
   FOR i IN 1 .. coalesce(cardinality(v_replaced), 0) LOOP
     IF NOT EXISTS (SELECT 1 FROM energy_held h
                     WHERE h.tag_id = p_tag AND h.prev_time = v_replaced[i] AND h.cur_time = v_replaced_to[i]) THEN
@@ -319,5 +380,6 @@ BEGIN
   RETURN true;
 END $$;
 
+REVOKE ALL ON FUNCTION ems_check_counter_unit(integer, numeric) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ems_correct_counter_unit(integer, numeric, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION ems_finish_unit_correction(bigint) FROM PUBLIC;
