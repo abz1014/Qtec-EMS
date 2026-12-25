@@ -41,7 +41,7 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     collector: { version: 'dev', platform: 'x/y' },
     startedAt: '2026-12-18T08:00:00Z',
     finishedAt: '2026-12-18T08:01:00Z',
-    samples: 1,
+    samples: 2, // a pass needs two readings of the kWh counter
     overall: 'fail',
     reasons: ['Frequency: 50.6 Hz'],
     missingRegisters: [],
@@ -114,4 +114,10 @@ export const passedChecks = (): CommissioningReport['checks'] =>
 
 /** A file of a run where everything passed. */
 export const passed = (over: Partial<CommissioningReport> = {}): CommissioningReport =>
-  report({ overall: 'pass', reasons: [], checks: passedChecks(), points: [point()], ...over });
+  report({
+    overall: 'pass',
+    reasons: [],
+    checks: passedChecks(),
+    points: [point()],
+    ...over,
+  });

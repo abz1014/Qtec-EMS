@@ -113,8 +113,9 @@ export async function commissioningCommand(args: string[], io: CliIo): Promise<n
       return 1;
     }
     // Never another kind of file: --force must not replace a template or a settings file.
-    if (out && !/\.(pdf|xlsx)$/i.test(out)) {
-      io.err(`${out} does not end in .pdf or .xlsx`);
+    const end = out === pdf ? '.pdf' : '.xlsx';
+    if (out && !out.toLowerCase().endsWith(end)) {
+      io.err(`${out} does not end in ${end}`);
       return 2;
     }
     if (out && existsSync(out) && !force) {

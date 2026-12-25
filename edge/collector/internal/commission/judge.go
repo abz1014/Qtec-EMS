@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
@@ -242,48 +244,78 @@ func Judge(r *Report) *Verdict {
 const kwhCheck = "kWh and total kW values"
 
 // counterMovement compares every reading of e_act_del with the one before. It
-// never fails: a counter that went down, or stood still while p_total was above
-// zero in every reading, is NOT VERIFIED. When the movement could not be judged
-// the result stays PASS and the detail says why.
+// never fails. A pass needs at least two readings (owner, 25 December, number
+// 60). There is load when the total or any phase kW is not zero (58), and a
+// counter that stands still under load is judged only after enough time for two
+// register steps at that load (59).
 func counterMovement(r *Report) (Status, string) {
-	// values holds the value of each reading, by the reading's place.
-	values := func(key string) (out []float64) {
+	// samples holds the readings of a point that carry a value.
+	samples := func(key string) (tag config.Tag, at []time.Time, out []float64) {
 		for _, p := range r.Points {
 			if p.Tag.Key != key {
 				continue
 			}
+			tag = p.Tag
 			for _, sm := range p.Samples {
 				if val, ok := valueOf(PointResult{Samples: []Sample{sm}}); ok && sm.Outcome.OK() {
-					out = append(out, val)
+					at, out = append(at, sm.Outcome.At), append(out, val)
 				}
 			}
 		}
-		return out
+		return tag, at, out
 	}
-	kwh, kw := values("e_act_del"), values("p_total")
+	// mean is the mean size of a kW point over its readings, 0 without any.
+	mean := func(key string) (m float64) {
+		_, _, vals := samples(key)
+		for _, val := range vals {
+			m += math.Abs(val) / float64(len(vals))
+		}
+		return m
+	}
+	tag, at, kwh := samples("e_act_del")
 	if len(kwh) < 2 {
-		return StatusPass, "counter movement not checked: one reading only"
+		return StatusNotVerified, "one reading only: a pass needs at least two; read again with -samples 2 -interval 60s under load"
 	}
 	for i := 1; i < len(kwh); i++ {
 		if kwh[i] < kwh[i-1] {
 			return StatusNotVerified, "e_act_del went down between the readings (reset, rollover or fault); read again, and compare the counter with the meter screen"
 		}
 	}
-	for i, val := range kw {
-		if val <= 0 {
-			return StatusPass, fmt.Sprintf("counter movement not checked: total kW was zero or negative in reading %d; compare it with the three phases and the meter screen", i+1)
-		}
-	}
 	if slices.Max(kwh) != kwh[0] {
 		return StatusPass, ""
 	}
-	why := "e_act_del did not move between the readings under load"
-	for _, p := range r.Points {
-		if p.Tag.Key == "e_act_del" && p.Tag.Unit != "" {
-			why += fmt.Sprintf(" (one register step is %s %s)", fnum(ScaleOf(p.Tag)), p.Tag.Unit)
-		}
+	// The measured load: the total, or the phases where the total reads zero.
+	load := mean("p_total")
+	if load == 0 {
+		load = mean("p_a") + mean("p_b") + mean("p_c")
 	}
-	return StatusNotVerified, why + "; read again further apart (-interval)"
+	if load == 0 {
+		return StatusPass, "counter movement not checked: total kW and every phase kW read zero; compare the counter with the meter screen"
+	}
+	const still = "e_act_del did not move between the readings under load"
+	step, known := stepKWh(tag)
+	if !known {
+		return StatusNotVerified, still + " (the template does not give the size of one register step); read again further apart (-interval)"
+	}
+	size := fmt.Sprintf("%s %s", fnum(ScaleOf(tag)), tag.Unit)
+	need := time.Duration(2 * step / load * float64(time.Hour))
+	if at[len(at)-1].Sub(at[0]) < need {
+		minutes := int(math.Ceil(need.Minutes() - 1e-6))
+		return StatusNotVerified, fmt.Sprintf("%s, but they are too close together to judge (two register steps of %s at %s kW); read again after %d min (-samples 2 -interval %dm)",
+			still, size, fnum(math.Round(load*1000)/1000), minutes, minutes)
+	}
+	return StatusNotVerified, fmt.Sprintf("%s (one register step is %s); compare the counter with the meter screen and check the register in the template", still, size)
+}
+
+// stepKWh is the size of one register step of an energy counter. An integer
+// register steps by 1, so the step is the scale in the unit; a float register
+// states no step.
+func stepKWh(t config.Tag) (float64, bool) {
+	if t.Type == model.Float32 {
+		return 0, false
+	}
+	perUnit, known := map[string]float64{"Wh": 0.001, "kWh": 1, "MWh": 1000}[t.Unit]
+	return ScaleOf(t) * perUnit, known
 }
 
 // severity orders results from harmless to worst, to keep the worst reading.

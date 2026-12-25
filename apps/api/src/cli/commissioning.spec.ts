@@ -208,6 +208,15 @@ describe('commissioning render', () => {
         expect(await runCli(args, {}, io)).toBe(2);
       }
       expect(readFileSync(template, 'utf8')).toBe('keep');
+      // Each flag takes its own kind of file only.
+      for (const [flag, file] of [
+        ['--pdf', 'swapped.xlsx'],
+        ['--xlsx', 'swapped.pdf'],
+      ] as const) {
+        const args = ['commissioning', 'render', json, flag, join(dir, file)];
+        expect(await runCli(args, {}, io)).toBe(2);
+        expect(existsSync(join(dir, file))).toBe(false);
+      }
       expect(await to(json, join(dir, 'R.PDF'))).toBe(0);
     });
 

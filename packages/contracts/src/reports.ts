@@ -36,13 +36,7 @@ export const REPORT_PREVIEW_TEMPLATES: readonly ReportTemplateId[] = [];
 export const REPORT_FORMATS = ["pdf", "xlsx", "csv"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
 
-export const REPORT_RUN_STATUSES = [
-  "queued",
-  "running",
-  "done",
-  "failed",
-  "cancelled",
-] as const;
+export const REPORT_RUN_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;
 export type ReportRunStatus = (typeof REPORT_RUN_STATUSES)[number];
 
 export const REPORT_MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -53,94 +47,58 @@ export const REPORT_MAX_RUN_ROWS = 10_000;
 export const REPORT_MAX_CUSTOM_DAYS = 366;
 /** The hourly rollup is offered for at most this many days. */
 export const REPORT_MAX_HOURLY_DAYS = 7;
-export const REPORT_HOURLY_NOTICE =
-  "Hourly rollup is limited to 7 days, so this report uses Daily.";
+export const REPORT_HOURLY_NOTICE = "Hourly rollup is limited to 7 days, so this report uses Daily.";
 
 export const REPORT_ROLLUPS = ["hour", "day", "month"] as const;
 export type ReportRollup = (typeof REPORT_ROLLUPS)[number];
 
 const DAY_MS = 24 * 3_600_000;
-const toMs = (v: number | string): number =>
-  typeof v === "number" ? v : Date.parse(v);
+const toMs = (v: number | string): number => (typeof v === "number" ? v : Date.parse(v));
 
 /** Offset-carrying site/UTC ISO time: ends in Z or +-HH:MM, so a request means the same instant on every server. */
 const OffsetIso = /* @__PURE__ */ z
   .string()
   .min(10)
   .max(40)
-  .regex(
-    /(Z|[+-]\d{2}:\d{2})$/,
-    "Use a time with an offset, e.g. 2026-12-01T00:00:00+05:00",
-  );
+  .regex(/(Z|[+-]\d{2}:\d{2})$/, "Use a time with an offset, e.g. 2026-12-01T00:00:00+05:00");
 
 /** The unrefined params object, for `.pick/.omit/.partial/.extend`; `ReportParamsSchema` adds the custom-range checks. */
 export const ReportParamsBaseSchema = /* @__PURE__ */ z.object({
-  template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS),
-  /** Site the report is for; absent = the caller's only/default site (older clients). */
-  siteId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
-  /** Hierarchy node ids or device ids; empty = the site total meter. */
-  sources: /* @__PURE__ */ z
-    .array(
-      /* @__PURE__ */ z.object({
-        kind: /* @__PURE__ */ z.enum(["device", "node"]),
-        id: /* @__PURE__ */ z.string().min(1).max(64),
-      }),
-    )
-    .max(200)
-    .default([]),
-  /** A preset, "last_week" (reports only: the Monday-based week before this one), or "custom" with `from`/`to`. */
-  period: /* @__PURE__ */ z.union([
-    PeriodPresetSchema,
-    /* @__PURE__ */ z.literal("last_week"),
-    /* @__PURE__ */ z.literal("custom"),
-  ]),
-  /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
-  from: OffsetIso.optional(),
-  to: OffsetIso.optional(),
-  /** Requested rollup; the effective one is `reportRollup(from, to, rollup)`. */
-  rollup: /* @__PURE__ */ z.enum(REPORT_ROLLUPS).default("day"),
-  /** Compare with the previous period of the same shape. */
-  compare: /* @__PURE__ */ z.boolean().default(false),
-  includeQuality: /* @__PURE__ */ z.boolean().default(false),
-  /** Template-specific extras (power-factor threshold, ...); validated by the template. */
-  options: /* @__PURE__ */ z
-    .record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown())
-    .default({}),
+    template: /* @__PURE__ */ z.enum(REPORT_TEMPLATE_IDS),
+    /** Site the report is for; absent = the caller's only/default site (older clients). */
+    siteId: /* @__PURE__ */ z.string().min(1).max(64).optional(),
+    /** Hierarchy node ids or device ids; empty = the site total meter. */
+    sources: /* @__PURE__ */ z
+      .array(/* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.enum(["device", "node"]), id: /* @__PURE__ */ z.string().min(1).max(64) }))
+      .max(200)
+      .default([]),
+    /** A preset, "last_week" (reports only: the Monday-based week before this one), or "custom" with `from`/`to`. */
+    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("last_week"), /* @__PURE__ */ z.literal("custom")]),
+    /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
+    from: OffsetIso.optional(),
+    to: OffsetIso.optional(),
+    /** Requested rollup; the effective one is `reportRollup(from, to, rollup)`. */
+    rollup: /* @__PURE__ */ z.enum(REPORT_ROLLUPS).default("day"),
+    /** Compare with the previous period of the same shape. */
+    compare: /* @__PURE__ */ z.boolean().default(false),
+    includeQuality: /* @__PURE__ */ z.boolean().default(false),
+    /** Template-specific extras (power-factor threshold, ...); validated by the template. */
+    options: /* @__PURE__ */ z.record(/* @__PURE__ */ z.string(), /* @__PURE__ */ z.unknown()).default({}),
 });
 
-export const ReportParamsSchema =
-  /* @__PURE__ */ ReportParamsBaseSchema.superRefine((p, ctx) => {
+export const ReportParamsSchema = /* @__PURE__ */ ReportParamsBaseSchema.superRefine((p, ctx) => {
     if (p.period !== "custom") return;
     for (const k of ["from", "to"] as const) {
-      if (p[k] === undefined)
-        ctx.addIssue({
-          code: "custom",
-          path: [k],
-          message: `${k} is required for a custom range`,
-        });
-      else if (!Number.isFinite(Date.parse(p[k]!)))
-        ctx.addIssue({
-          code: "custom",
-          path: [k],
-          message: `${k} is not a valid date`,
-        });
+      if (p[k] === undefined) ctx.addIssue({ code: "custom", path: [k], message: `${k} is required for a custom range` });
+      else if (!Number.isFinite(Date.parse(p[k]!))) ctx.addIssue({ code: "custom", path: [k], message: `${k} is not a valid date` });
     }
     if (p.from === undefined || p.to === undefined) return;
     const a = Date.parse(p.from);
     const b = Date.parse(p.to);
     if (!Number.isFinite(a) || !Number.isFinite(b)) return;
-    if (b <= a)
-      ctx.addIssue({
-        code: "custom",
-        path: ["to"],
-        message: "The end must be after the start",
-      });
+    if (b <= a) ctx.addIssue({ code: "custom", path: ["to"], message: "The end must be after the start" });
     else if (b - a > REPORT_MAX_CUSTOM_DAYS * DAY_MS)
-      ctx.addIssue({
-        code: "custom",
-        path: ["to"],
-        message: `A custom range is at most ${REPORT_MAX_CUSTOM_DAYS} days`,
-      });
+      ctx.addIssue({ code: "custom", path: ["to"], message: `A custom range is at most ${REPORT_MAX_CUSTOM_DAYS} days` });
   });
 export type ReportParams = z.infer<typeof ReportParamsSchema>;
 
@@ -150,10 +108,7 @@ export function reportRollup(
   to: number | string,
   rollup: ReportRollup,
 ): { rollup: ReportRollup; notice: string | null } {
-  if (
-    rollup === "hour" &&
-    toMs(to) - toMs(from) > REPORT_MAX_HOURLY_DAYS * DAY_MS
-  )
+  if (rollup === "hour" && toMs(to) - toMs(from) > REPORT_MAX_HOURLY_DAYS * DAY_MS)
     return { rollup: "day", notice: REPORT_HOURLY_NOTICE };
   return { rollup, notice: null };
 }
@@ -163,31 +118,18 @@ export function reportRollup(
  * the bucket count. An empty source list counts as one source (the site total). A preset resolves against `now`.
  */
 export function estimateReportRows(
-  params: Pick<
-    ReportParams,
-    "period" | "from" | "to" | "rollup" | "sources"
-  > & { template?: ReportTemplateId },
+  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources"> & { template?: ReportTemplateId },
   opts: { now?: number; perSource?: boolean; cut?: PeriodCut | null } = {},
 ): number {
-  const w = reportRawRange(
-    { template: "energy_usage", ...params },
-    opts.now ?? Date.now(),
-    opts.cut,
-  );
-  if (
-    params.period === "custom" &&
-    (!Number.isFinite(w.from) || !Number.isFinite(w.to) || w.to <= w.from)
-  )
-    return 0;
+  const w = reportRawRange({ template: "energy_usage", ...params }, opts.now ?? Date.now(), opts.cut);
+  if (params.period === "custom" && (!Number.isFinite(w.from) || !Number.isFinite(w.to) || w.to <= w.from)) return 0;
   const grain: PeriodGrain = reportRollup(w.from, w.to, params.rollup).rollup;
   // legacy count: the buckets from `from` to the end of the period, unclamped (a guard on size, not the report itself)
   const starts = w.production
     ? reportBucketStarts(w.from, w.to, grain, w.production).starts
     : bucketStarts(w.from, w.to, grain);
   const buckets = starts.length;
-  return opts.perSource === false
-    ? buckets
-    : buckets * Math.max(1, params.sources.length);
+  return opts.perSource === false ? buckets : buckets * Math.max(1, params.sources.length);
 }
 
 /** POST /reports/preview body. */
@@ -230,16 +172,10 @@ export interface ReportRunDto {
   fileSize: number | null;
 }
 
-const Cell = /* @__PURE__ */ z.union([
-  z.string().max(1000),
-  z.number().finite(),
-  z.null(),
-]);
+const Cell = /* @__PURE__ */ z.union([z.string().max(1000), z.number().finite(), z.null()]);
 const Table = /* @__PURE__ */ z.object({
   headers: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(60),
-  rows: /* @__PURE__ */ z
-    .array(/* @__PURE__ */ z.array(Cell).max(60))
-    .max(REPORT_MAX_RUN_ROWS),
+  rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS),
   /** Filled in by hand: the files keep the table on one page, with tall rows and wide empty columns. */
   writeIn: /* @__PURE__ */ z.boolean().optional(),
 });
@@ -248,16 +184,12 @@ const Table = /* @__PURE__ */ z.object({
 export const ReportChartSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
   /* @__PURE__ */ z.object({
     kind: /* @__PURE__ */ z.enum(["bar", "line", "stackedBar"]),
-    categories: /* @__PURE__ */ z
-      .array(/* @__PURE__ */ z.string().max(100))
-      .max(2000),
+    categories: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(100)).max(2000),
     series: /* @__PURE__ */ z
       .array(
         /* @__PURE__ */ z.object({
           name: /* @__PURE__ */ z.string().max(200),
-          data: /* @__PURE__ */ z
-            .array(/* @__PURE__ */ z.number().finite().nullable())
-            .max(2000),
+          data: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite().nullable()).max(2000),
           color: /* @__PURE__ */ z.string().max(32).optional(),
         }),
       )
@@ -265,22 +197,13 @@ export const ReportChartSchema = /* @__PURE__ */ z.discriminatedUnion("kind", [
     /** Axis name. */
     yName: /* @__PURE__ */ z.string().max(100),
     unit: /* @__PURE__ */ z.string().max(32).optional(),
-    limit: /* @__PURE__ */ z
-      .object({
-        value: /* @__PURE__ */ z.number().finite(),
-        label: /* @__PURE__ */ z.string().max(100),
-      })
-      .optional(),
+    limit: /* @__PURE__ */ z.object({ value: /* @__PURE__ */ z.number().finite(), label: /* @__PURE__ */ z.string().max(100) }).optional(),
     legend: /* @__PURE__ */ z.boolean().optional(),
   }),
   /* @__PURE__ */ z.object({
     kind: /* @__PURE__ */ z.literal("hbar"),
-    categories: /* @__PURE__ */ z
-      .array(/* @__PURE__ */ z.string().max(200))
-      .max(2000),
-    values: /* @__PURE__ */ z
-      .array(/* @__PURE__ */ z.number().finite())
-      .max(2000),
+    categories: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(2000),
+    values: /* @__PURE__ */ z.array(/* @__PURE__ */ z.number().finite()).max(2000),
     unit: /* @__PURE__ */ z.string().max(32),
   }),
 ]);
@@ -331,13 +254,7 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
     /** Index of a percentage column (cells stay numbers; the screen shows them as shares). */
     shareCol: /* @__PURE__ */ z.number().int().min(0).max(59).optional(),
   }),
-  subTables: /* @__PURE__ */ z
-    .array(
-      /* @__PURE__ */ Table.extend({
-        title: /* @__PURE__ */ z.string().max(200),
-      }),
-    )
-    .max(10),
+  subTables: /* @__PURE__ */ z.array(/* @__PURE__ */ Table.extend({ title: /* @__PURE__ */ z.string().max(200) })).max(10),
   /** Data-quality notes; incomplete data is flagged, never filled. */
   notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
   /** First-cut flat table (B5.0), optional. */
@@ -352,9 +269,6 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
     )
     .max(60)
     .optional(),
-  rows: /* @__PURE__ */ z
-    .array(/* @__PURE__ */ z.array(Cell).max(60))
-    .max(REPORT_MAX_RUN_ROWS)
-    .optional(),
+  rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS).optional(),
 });
 export type ReportModel = z.infer<typeof ReportModelSchema>;

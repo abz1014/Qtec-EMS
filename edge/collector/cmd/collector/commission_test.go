@@ -631,7 +631,22 @@ func TestCommissionExitCodes(t *testing.T) {
 		return b.run(append([]string{"commission", "-type", "modbus_tcp", "-host", host, "-port", port,
 			"-unit", "10", "-template-file", tpl}, extra...)...)
 	}
-	inputs := []string{"-nominal-voltage", "230", "-nominal-voltage-ll", "400", "-feeder", "importing"}
+	inputs := []string{"-nominal-voltage", "230", "-nominal-voltage-ll", "400", "-feeder", "importing",
+		"-samples", "2", "-interval", "300ms"}
+	// A pass needs a counter that moves between two readings.
+	stop, done := make(chan struct{}), make(chan struct{})
+	defer func() { close(stop); <-done }()
+	go func() {
+		defer close(done)
+		for n := int64(1000); ; n++ {
+			b.sim.SetInt64(10, 3204, n)
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}()
 
 	code, out, errs := run(inputs...)
 	assert.Equal(t, 0, code, errs+out)
@@ -1067,7 +1082,7 @@ func TestKWhCounterOnTheSimulator(t *testing.T) {
 	for _, unit := range []string{"Wh", "kWh"} {
 		for _, moves := range []bool{false, true} {
 			b := newBench(t)
-			b.sim.SetFloat32(10, 3060, 0.4) // a low load
+			b.sim.SetFloat32(10, 3060, 20) // two steps take 0.36 s of 1 Wh, 6 min of 1 kWh
 			tpl := filepath.Join(b.dir, "counter.yaml")
 			re := regexp.MustCompile(`(key: e_act_del,.*unit: )Wh`)
 			require.True(t, re.Match(src))
@@ -1099,7 +1114,11 @@ func TestKWhCounterOnTheSimulator(t *testing.T) {
 			if moves {
 				want = "| kWh and total kW values | required | both give a value; the kWh counter moves under load (2 or more readings) | PASS |"
 			} else {
-				assert.Contains(t, string(raw), "one register step is 1 "+unit)
+				why := "(one register step is 1 Wh); compare"
+				if unit == "kWh" {
+					why = "too close together to judge (two register steps of 1 kWh at 20 kW); read again after 6 min"
+				}
+				assert.Contains(t, string(raw), why)
 			}
 			assert.Contains(t, string(raw), want, "%s, moves %v", unit, moves)
 			assert.Contains(t, string(raw), "Max kW set in the EMS: ____________ kW (required before signing)")
