@@ -22,7 +22,8 @@ vi.mock('@/shared/hierarchy/useHierarchy', async (orig) => ({
   ...(await orig<typeof import('@/shared/hierarchy/useHierarchy')>()),
   useHierarchy: () => ({ data: hier, isLoading: false }),
 }));
-vi.mock('@/shared/api/client', () => ({
+vi.mock('@/shared/api/client', async (orig) => ({
+  ...(await orig<typeof import('@/shared/api/client')>()),
   api: {
     nodeEnergy: async () => ({ devices: [] }),
   },

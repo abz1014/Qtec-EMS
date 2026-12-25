@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import type { HeldEnergy } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
@@ -21,6 +22,8 @@ export interface HeldEnergyNoteProps {
   treeIds?: readonly string[] | null;
   /** For a small card: the count only. */
   short?: boolean;
+  /** Gets the full sentence (also of a short note), for the CSV download; null when there is nothing to say. */
+  onText?: (text: string | null) => void;
 }
 
 /** The link is for the people who may decide; only rendered when there is a note. */
@@ -38,6 +41,9 @@ function ReviewLink({
     <Link to={`/setup/held-energy${only}`}>{short ? 'Review' : 'Review held readings'}</Link>
   ) : null;
 }
+
+const CHECK_FAILED =
+  'Could not check for held energy readings, so this total may leave energy out.';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -81,18 +87,23 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   const held = (open.data?.items ?? []).filter(keep);
   const waiting = (pending.data ?? []).filter(keep);
   const tooMany = open.data?.truncated;
-  const text = props.short
-    ? cardNoteText(held.length, waiting.length, tooMany)
-    : heldNoteText(held, waiting, {
-        amounts: !!props.deviceIds,
-        tooMany,
-        // a meter that is switched off or retired is in no list of meters: not known to be under one
-        below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
-      });
+  const full = heldNoteText(held, waiting, {
+    amounts: !!props.deviceIds,
+    tooMany,
+    // a meter that is switched off or retired is in no list of meters: not known to be under one
+    below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
+  });
+  const text = props.short ? cardNoteText(held.length, waiting.length, tooMany) : full;
+  const said = full ?? (failed ? CHECK_FAILED : null);
+  const { onText } = props;
+  useEffect(() => {
+    onText?.(said);
+    return () => onText?.(null);
+  }, [said, onText]);
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">
-      {text ?? 'Could not check for held energy readings, so this total may leave energy out.'}{' '}
+      {text ?? CHECK_FAILED}{' '}
       {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
     </p>
   );

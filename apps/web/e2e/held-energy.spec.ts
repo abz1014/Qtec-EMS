@@ -212,3 +212,65 @@ for (const [name, path] of [
     });
   }
 }
+
+const csvOfDownload = async (page: Page, click: () => Promise<void>) => {
+  const download = page.waitForEvent('download');
+  await click();
+  const stream = await (await download).createReadStream();
+  const parts: Buffer[] = [];
+  for await (const part of stream) parts.push(part as Buffer);
+  return Buffer.concat(parts).toString('utf8');
+};
+// Energy by Meter draws the meters under the main meter, so the main meter's jump is not in its figures
+const CSV_LINE =
+  /Energy held for review: 2 readings need review \(Compressor Room, HVAC Plant, .* kWh\)/;
+
+for (const [width, height] of SIZES) {
+  test(`the note on a kWh trend and in its CSV at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/trends/energy-meter');
+    const note = page.getByTestId('held-note');
+    await expect(note).toContainText('Compressor Room, HVAC Plant');
+    await noOverflow(page);
+    await noViolations(page, '.held-note');
+    await page.screenshot({ path: info.outputPath(`trend-${width}.png`) });
+    const csv = await csvOfDownload(page, () =>
+      page.getByRole('button', { name: /CSV/ }).first().click(),
+    );
+    expect(csv.trim().split('\r\n').at(-1)).toMatch(CSV_LINE);
+
+    await page.goto('/trends/new');
+    await expect(page.getByRole('checkbox', { name: 'HVAC Plant' })).toBeChecked();
+    await page.getByLabel('Quantity').selectOption('kwh');
+    await page.getByRole('combobox', { name: 'Period' }).selectOption('last_30d');
+    await page.getByRole('button', { name: 'Plot' }).click();
+    await expect(note).toContainText('Energy held for review');
+    await noOverflow(page);
+    await page.screenshot({ path: info.outputPath(`builder-${width}.png`) });
+
+    // the saved trend says it too, on screen and in its CSV
+    await page.getByRole('button', { name: 'Save as' }).click();
+    await page.getByRole('textbox', { name: 'Trend name' }).fill('Held kWh');
+    await page.getByRole('button', { name: 'Save', exact: true }).last().click();
+    await expect(page.getByRole('heading', { level: 2, name: 'Held kWh' })).toBeVisible();
+    await expect(note).toContainText('Energy held for review');
+    await noOverflow(page);
+    const saved = await csvOfDownload(page, () =>
+      page.getByRole('button', { name: /CSV/ }).first().click(),
+    );
+    expect(saved.trim().split('\r\n').at(-1)).toMatch(/^Energy held for review: |^"Energy held/);
+  });
+
+  test(`a card's CSV carries the note at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/dashboards/plant-energy/ranking');
+    await expect(page.getByTestId('held-note').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    const csv = await csvOfDownload(page, () =>
+      page.getByRole('menuitem', { name: 'Export CSV' }).click(),
+    );
+    expect(csv.trim().split('\r\n').at(-1)).toMatch(
+      /Energy held for review: 1 reading needs review \(Main Incomer\)/,
+    );
+  });
+}

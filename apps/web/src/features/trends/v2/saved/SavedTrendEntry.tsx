@@ -24,6 +24,7 @@ import {
   productionDayParam,
 } from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { HeldEnergyNote } from '@/shared/energyReview';
 import { useLibraryItem } from '@/shared/library/useLibrary';
 import { alignBatch, LIVE_MS, useLiveTrendBatch, useNow } from '../batch';
 import {
@@ -38,7 +39,7 @@ import {
   TREND_PERIODS,
   withTodayText,
 } from '../model';
-import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData } from '../parts';
+import { csvNum, isZoomed, Legend, saveCsv, Toolbar, withNote, type CsvData } from '../parts';
 import { energyGrid } from '../stack';
 import { trendLineOption } from '../trendOption';
 import { batchNotes, docToBuilder, mixesKwh, planBatch, resolveDoc, savedRange } from './api';
@@ -240,7 +241,9 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
     [cats, aligned, doc.yAxes, C, rows.map((r) => r.name).join('|')],
   );
 
-  const csv = (): CsvData => ({
+  const [heldText, setHeldText] = useState<string | null>(null);
+  const csv = (): CsvData => withNote(table(), heldText);
+  const table = (): CsvData => ({
     filename: name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'saved-trend',
     headers: ['Time', ...rows.map((r) => (r.unit ? `${r.name} (${r.unit})` : r.name))],
     rows: aligned.times.map((t, k) => [fmtDateTime(t), ...rows.map((r) => csvNum(r.data[k]))]),
@@ -313,6 +316,15 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
           };
         })}
       />
+      {isKwh && ids.length > 0 && (
+        <HeldEnergyNote
+          from={range.from}
+          to={range.to}
+          deviceIds={ids}
+          counters={['e_act_del']}
+          onText={setHeldText}
+        />
+      )}
       {resolved.series.length === 0 && !hier.isLoading ? (
         <div className="trends-empty" role="status">
           None of the meters of this trend can be shown.

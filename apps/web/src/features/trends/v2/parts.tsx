@@ -9,6 +9,10 @@ export interface CsvData {
   rows: CsvCell[][];
 }
 
+/** The held-readings sentence as the last row, when there is one. */
+export const withNote = (d: CsvData, note: string | null): CsvData =>
+  note ? { ...d, rows: [...d.rows, [note]] } : d;
+
 export function saveCsv(d: CsvData): void {
   downloadCsv(`${d.filename}.csv`, toCsv({ header: d.headers, rows: d.rows }));
 }

@@ -5,6 +5,7 @@ import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
 import { CoverageNote } from '@/shared/ui';
+import { HeldEnergyNote } from '@/shared/energyReview';
 import { api } from '@/shared/api/client';
 import {
   usePeriodCut,
@@ -32,7 +33,7 @@ import {
   withTodayText,
   type TrendPeriodId,
 } from './model';
-import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
+import { csvNum, Legend, saveCsv, Toolbar, withNote, type CsvData } from './parts';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { builderMeters, deviceCoverage, energyGrid, stackSources, subtreeMeters } from './stack';
 import { trendStackedOption } from './trendOption';
@@ -171,7 +172,9 @@ export function EnergyByMeter({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [view, grain, range],
   );
-  const csv = (): CsvData => ({
+  const [heldText, setHeldText] = useState<string | null>(null);
+  const csv = (): CsvData => withNote(table(), heldText);
+  const table = (): CsvData => ({
     filename: `energy-by-meter-${range.id}-${grain}`,
     headers: ['Time', ...view.rows.map((r) => `${r.name} (kWh)`)],
     rows: view.times.map((t, k) => [fmtDateTime(t), ...view.rows.map((r) => csvNum(r.data[k]))]),
@@ -219,6 +222,15 @@ export function EnergyByMeter({
             </button>
           )}
         </div>
+      )}
+      {ids.length > 0 && (
+        <HeldEnergyNote
+          from={range.from}
+          to={range.to}
+          deviceIds={ids}
+          counters={['e_act_del']}
+          onText={setHeldText}
+        />
       )}
       {q.isError ? (
         <div className="g-error" role="alert">

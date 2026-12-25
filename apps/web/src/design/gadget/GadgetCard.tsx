@@ -32,6 +32,8 @@ export interface GadgetCardProps {
   trendId?: string;
   /** Tabular data for the current period: drives Export CSV and the maximize table. */
   toCsv?: (period: PeriodPreset | null) => GadgetCsv | null;
+  /** A sentence about the figures, added as the last row of the CSV. */
+  csvNote?: string | null;
   /** Registry detail content shown in the maximize overlay instead of chart + table. */
   detail?: ReactNode;
   /** "Edit" menu entry. Disabled with `editDisabledReason` when the dashboard is read-only. */
@@ -63,6 +65,7 @@ export function GadgetCard(props: GadgetCardProps) {
     onPeriodChange,
     trendId,
     toCsv,
+    csvNote,
     detail,
     onEdit,
     editDisabledReason,
@@ -112,7 +115,7 @@ export function GadgetCard(props: GadgetCardProps) {
     if (!csv) return;
     downloadCsv(
       `${csv.filename ?? slug(title)}.csv`,
-      csvText({ header: csv.headers, rows: csv.rows }),
+      csvText({ header: csv.headers, rows: csvNote ? [...csv.rows, [csvNote]] : csv.rows }),
     );
   };
 

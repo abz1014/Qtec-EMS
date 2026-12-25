@@ -33,6 +33,14 @@ vi.mock('@/shared/api/client', () => ({
   },
 }));
 
+const noted: Array<{ deviceIds?: readonly string[] | null; counters?: readonly string[] }> = [];
+vi.mock('@/shared/energyReview', () => ({
+  HeldEnergyNote: (p: (typeof noted)[number]) => {
+    noted.push(p);
+    return <p data-testid="held-note" />;
+  },
+}));
+
 import { ChartPanel, dpFor, type ChartPanelProps } from './ChartPanel';
 import type { EntityIn } from './model';
 
@@ -215,6 +223,25 @@ describe('energy', () => {
   it('an energy counter that is not drawn yet is named', () => {
     show(props({ tags: ['e_react_del'] }));
     expect(screen.getByText(/Reactive energy delivered: not drawn in Trends yet/)).toBeTruthy();
+  });
+});
+
+describe('held readings (C-1)', () => {
+  it('an energy chart notes the held readings of its meters on the kWh counter', () => {
+    noted.length = 0;
+    show(
+      props({
+        entities: [ent('m1'), ent('m2')],
+        tags: ['e_act_del'],
+        tagUnits: new Map([['e_act_del', 'kWh']]),
+      }),
+    );
+    expect(screen.getByTestId('held-note')).toBeTruthy();
+    expect(noted.at(-1)).toMatchObject({ deviceIds: ['m1', 'm2'], counters: ['e_act_del'] });
+  });
+  it('a power chart reads no counter and has no note', () => {
+    show(props());
+    expect(screen.queryByTestId('held-note')).toBeNull();
   });
 });
 

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GadgetDoc } from '@qtech-ems/contracts';
 import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
 import { backend, wrap } from '@/features/setup/testBackend';
+import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { ENERGY_GADGET_PERIOD, GadgetHeldNote } from './heldNote';
 
 beforeEach(() => resetMockEnergyGuard());
@@ -41,5 +42,29 @@ describe('the note on a dashboard card', () => {
       />,
     );
     expect(await screen.findByTestId('held-note')).toHaveTextContent('(HVAC Plant, 800 kWh)');
+  });
+
+  // Energy by Area and the ranking by day draw the meters under the site: the main meter is in none of their figures
+  it.each([
+    ['heatmap', { view: 'by_area' }],
+    ['ranking_by_day', {}],
+  ] as const)('leaves the main meter out of a whole-site %s card', async (type, options) => {
+    const { qc } = backend('engineer');
+    wrap(
+      qc,
+      <GadgetHeldNote
+        g={{ ...gadget(type), options }}
+        period="last_30d"
+        cut={null}
+        maximized
+        hierarchy={mockHierarchy()}
+        sources={{ deviceIds: ['mtr-10'], groups: null }}
+      />,
+    );
+    const note = await screen.findByTestId('held-note');
+    expect(note).toHaveTextContent(
+      '2 readings need review (Compressor Room, HVAC Plant, 9,800 kWh)',
+    );
+    expect(note).not.toHaveTextContent('Main Incomer');
   });
 });
