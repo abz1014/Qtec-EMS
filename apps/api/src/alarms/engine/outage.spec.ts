@@ -1,7 +1,7 @@
 /** F-9b, owner answers 161/169, 182 and 196/201 (162 and 195 are stored by the service: see the e2e). */
 import { BUCKET_MS, replayWindow, type BucketRow } from './catchup';
 import { END_NOT_KNOWN_NOTE, AlarmEngineCore } from './engine';
-import { endedAndCameBack, incidentEnd, recordedEnd } from './outage';
+import { endedAndCameBack, incidentEnd, recordedEnd, SeenMinutes } from './outage';
 import type { InstanceSnapshot } from './state';
 import { T0, engineWith, hiRule, upserts } from './testkit';
 
@@ -147,5 +147,36 @@ describe('the end of an incident open at the stop (196, 201)', () => {
 
   it('is never before the start, also when the restart time is (clock set back)', () => {
     expect(incidentEnd([null], min(1), started)).toEqual({ endedAt: started, approximate: true });
+  });
+});
+
+describe('the minutes before an end (196)', () => {
+  const pair = [{ deviceId: 'm1', tagKey: 'v_an' }];
+  const seenWith = (...good: number[]) => {
+    const seen = new SeenMinutes();
+    seen.add(
+      good.map((n) => ({ bucketMs: min(n), deviceId: 'm1', tagKey: 'v_an', avg: 200, quality: 0 })),
+    );
+    return seen;
+  };
+
+  it.each([
+    ['all there', [1, 2, 3, 4, 5], 5, 1, true],
+    ['two minutes missing', [1, 2, 5], 5, 1, true],
+    ['three minutes missing', [1, 5], 5, 1, false],
+    ['nothing before it', [5], 5, 1, false],
+    ['nothing at all', [], 5, 1, false],
+    ['a hole that ended before the normal minutes began', [1, 7, 8, 9, 10, 11], 11, 3, true],
+    ['a hole inside the clear delay', [1, 2, 7, 8], 8, 3, false],
+  ])('%s', (_name, good, at, offMinutes, expected) => {
+    expect(seenWith(...good).before(pair, min(at), offMinutes)).toBe(expected);
+  });
+
+  it('asks for every reading the history had, and not for one it never had', () => {
+    const both = [...pair, { deviceId: 'm1', tagKey: 'v_bn' }];
+    const seen = seenWith(1, 2, 3, 4, 5, 6, 7);
+    expect(seen.before(both, min(7), 1)).toBe(true);
+    seen.add([{ bucketMs: min(1), deviceId: 'm1', tagKey: 'v_bn', avg: 200, quality: 0 }]);
+    expect(seen.before(both, min(7), 1)).toBe(false);
   });
 });

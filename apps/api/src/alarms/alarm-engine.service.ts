@@ -36,6 +36,7 @@ import {
   type AlarmDbKind,
   type AlarmInstanceRecord,
   type AlarmPickupInput,
+  type AlarmPeak,
 } from '../app-db/alarm.repositories';
 import { DuplicateError, SettingsRepository } from '../app-db/app.repositories';
 import { AppConfig } from '../config';
@@ -47,7 +48,13 @@ import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { HeldReadings } from './held-readings';
 import { CatchUpHistory } from './catchup-history';
-import { endedAndCameBack, incidentEnd, recordedEnd } from './engine/outage';
+import {
+  endedAndCameBack,
+  incidentEnd,
+  MAX_MISSING_MIN,
+  recordedEnd,
+  SeenMinutes,
+} from './engine/outage';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
 import { NO_REFS, refsFromTags, withSiteLimits, type DeviceRefs } from './device-refs';
 import { readSiteLimits } from '../settings/site-limits';
@@ -70,6 +77,7 @@ import {
   planWindow,
   readPairs,
   replayWindow,
+  wholeMinutes,
   type CatchUpWindow,
 } from './engine/catchup';
 import {
@@ -368,6 +376,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
   private shelfInfo = new Map<string, { by: string; actorId: string | null; note: string }>();
+  /** Which stored minutes each window of this start had, by window start: an end after a hole is not real. */
+  private seenByWindow = new Map<number, SeenMinutes>();
+  /** The windows replayed by this start. */
+  private replayedWindows: PendingWindow[] = [];
+  /** The window being replayed, and whether it has to stay on record. */
+  private recheckWindow: PendingWindow | undefined;
+  private holdWindow = false;
   /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
   private groups = new Map<string, Set<string>>();
   private published = new Map<string, boolean>();
@@ -1465,10 +1480,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         throw new Error('the catch-up windows could not be put on record');
     }
     // every window is tried; one that fails stays on record and does not hold the ones behind it
-    const replayed: PendingWindow[] = [];
+    this.replayedWindows = [];
     for (const win of [...this.pendingWindows]) {
       let done = false;
       this.applyStarted = false;
+      this.holdWindow = false;
       for (let attempt = 1; attempt <= 3 && !this.stopped && !done; attempt++) {
         try {
           await this.catchUp(now, {
@@ -1495,15 +1511,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         );
         continue;
       }
+      // it waits for an older window that is still on record
+      if (this.holdWindow) continue;
+      this.replayedWindows.push(win);
+      try {
+        await this.correctIncidentEnds(this.replayedWindows, win);
+      } catch (e) {
+        // the window stays on record, so the correction is tried again at the next start
+        this.log.error(`alarm catch-up: incident ends not corrected: ${(e as Error).message}`);
+        continue;
+      }
       this.pendingWindows.splice(this.pendingWindows.indexOf(win), 1);
-      replayed.push(win);
       await this.savePending();
-    }
-    try {
-      await this.correctIncidentEnds(replayed);
-    } catch (e) {
-      // the ends stay marked approximate
-      this.log.error(`alarm catch-up: incident ends not corrected: ${(e as Error).message}`);
     }
     await this.announce();
     this.catchUpDone = true;
@@ -1513,7 +1532,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * Owner answers 196 and 201: an end marked approximate is replaced once the recorded minutes give the real end of
    * every alarm of the incident. Only windows before that end (the restart that closed it) say anything about it.
    */
-  private async correctIncidentEnds(windows: readonly PendingWindow[]): Promise<void> {
+  private async correctIncidentEnds(
+    windows: readonly PendingWindow[],
+    current: PendingWindow,
+  ): Promise<void> {
     const { incidents } = this;
     if (!incidents.correctEnd || !incidents.approximateEnds || windows.length === 0) return;
     const since = new Date(Math.min(...windows.map((w) => w.from)));
@@ -1526,15 +1548,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const open: AlarmInstanceRecord[] = [];
         for (const id of (await incidents.get(inc.id))?.alarmIds ?? []) {
           const row = await this.instances.get(id);
-          const end = row ? recordedEnd(row, restart) : null;
-          if (row && end === null) open.push(row);
-          else ends.push(end);
+          // on at the restart, or cleared later by live readings: only the recorded minutes can say when it ended
+          if (row && (!row.clearedAt || row.clearedAt.getTime() > restart)) open.push(row);
+          else ends.push(row ? this.memberEnd(row, restart, before) : null);
         }
         const found = await this.endsFromHistory(open, before);
         for (const row of open) ends.push(found.get(row.id) ?? null);
         const end = incidentEnd(ends, restart, inc.startedAt.getTime());
         // a window still on record that begins before this end could hold an earlier one
-        if (end.approximate || this.pendingWindows.some((w) => w.from < end.endedAt)) continue;
+        if (end.approximate) continue;
+        if (this.pendingWindows.some((w) => w !== current && w.from < end.endedAt)) continue;
         await incidents.correctEnd(inc.id, new Date(end.endedAt));
       }
     }
@@ -1561,10 +1584,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // only alarms already on when the window begins
       const here = alarms.filter((a) => a.row.startedAt.getTime() < win.from && !out.has(a.row.id));
       if (here.length === 0) continue;
-      const rules = [...new Set(here.map((a) => a.rule))].map((rule) => ({
-        ...rule,
-        deviceIds: [...new Set(here.filter((a) => a.rule === rule).map((a) => a.row.deviceId))],
-      }));
+      // with the other levels of the same limit: a warning that was raised to alarm level did not end
+      const rules = replayable.flatMap((rule) => {
+        const devices = here
+          .filter((a) => baseRuleId(a.rule.id) === baseRuleId(rule.id))
+          .map((a) => a.row.deviceId);
+        return devices.length > 0 ? [{ ...rule, deviceIds: [...new Set(devices)] }] : [];
+      });
       const core = new AlarmEngineCore({}, { newIncidentId: randomUUID });
       core.setDeviceInfo(this.deviceInfo);
       core.setRules(rules, win.from);
@@ -1591,6 +1617,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         win.from,
       );
       const pairs = readPairs(rules);
+      const seen = this.seenByWindow.get(win.from);
       await replayWindow(
         core,
         { fromMs: win.from, toMs: win.to },
@@ -1604,7 +1631,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             ids.delete(c.instance.key);
             // a level raised or a rule gone: the condition did not end
             const { note } = c.transition;
-            if (note !== LEVEL_RAISED_NOTE && note !== RULE_REMOVED_NOTE)
+            if (note === LEVEL_RAISED_NOTE || note === RULE_REMOVED_NOTE) continue;
+            const { ruleId, deviceId } = c.instance;
+            if (seen && this.seenEnd(seen, ruleId, deviceId, c.transition.at))
               out.set(id, c.transition.at);
           }
         },
@@ -1613,9 +1642,59 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
+  /** The stored minutes show the alarm up to its end, not a hole and then a normal value. */
+  private seenEnd(seen: SeenMinutes, ruleId: string, deviceId: string, at: number): boolean {
+    const rule = this.engineRules.get(ruleId);
+    if (!rule) return false;
+    return seen.before(
+      readPairs([{ ...rule, deviceIds: [deviceId] }]),
+      at,
+      Math.max(1, wholeMinutes(rule.delayOffS) / 60),
+    );
+  }
+
+  /** The real end of an alarm row, or null (`recordedEnd`); one a recheck wrote also needs the minutes before it. */
+  private memberEnd(
+    row: AlarmInstanceRecord,
+    notAfter: number,
+    windows: readonly PendingWindow[],
+  ): number | null {
+    const end = recordedEnd(row, notAfter);
+    if (end === null) return null;
+    const win = windows.find((w) => end >= w.from && end < w.to);
+    const seen = win && this.seenByWindow.get(win.from);
+    if (!seen) return end;
+    const rule = this.engineIdOfRow(row);
+    return !rule || this.seenEnd(seen, rule, row.deviceId, end) ? end : null;
+  }
+
+  /**
+   * Closes an incident a recheck wrote: at the last real end of its alarms, else at `at` marked approximate (an
+   * alarm still on, its end not known, or a hole before it). SQL Server cannot mark: it closes at `at`, as before.
+   */
+  private async closeRecheckIncident(
+    id: string,
+    at: Date,
+    windows: readonly PendingWindow[],
+  ): Promise<void> {
+    if (!this.incidents.correctEnd) {
+      await this.incidents.close(id, at);
+      return;
+    }
+    const inc = await this.incidents.get(id);
+    if (!inc || inc.endedAt) return;
+    const ends: (number | null)[] = [];
+    for (const alarmId of inc.alarmIds) {
+      const row = await this.instances.get(alarmId);
+      ends.push(row ? this.memberEnd(row, at.getTime(), windows) : null);
+    }
+    const end = incidentEnd(ends, at.getTime(), inc.startedAt.getTime());
+    await this.incidents.close(id, new Date(end.endedAt), end.approximate);
+  }
+
   private async closeDeferredIncidents(now: number): Promise<void> {
     for (const id of [...this.deferredIncidentCloses]) {
-      await this.incidents.close(id, new Date(now));
+      await this.closeRecheckIncident(id, new Date(now), this.replayedWindows);
       this.deferredIncidentCloses.delete(id);
     }
   }
@@ -1843,6 +1922,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // phase 1: read and replay everything; apply nothing
       const stored = await this.storedStarts(win, !newest);
       const pairs = readPairs(replayable);
+      const record: PendingWindow = { from: win.fromMs, to: win.toMs, truncated: win.truncated };
+      const seen = new SeenMinutes();
+      // the minutes just before the window: an end at its start is real only when they are there. A window cut to
+      // the newest 24 hours has none: what came before the cut was never looked at.
+      if (!win.truncated) {
+        const off = Math.max(1, ...replayable.map((r) => r.delayOffS / 60 + 1));
+        const since = win.fromMs - (off + MAX_MISSING_MIN) * 60_000;
+        seen.add(await history.buckets(pairs, new Date(since), new Date(win.fromMs)));
+      }
+      this.seenByWindow.set(win.fromMs, seen);
+      this.recheckWindow = record;
       rows = (
         await replayWindow(
           core,
@@ -1850,16 +1940,48 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           pairs,
           async (from, to) => {
             if (this.stopped) throw new Error('the service is stopping');
-            return history.buckets(pairs, new Date(from), new Date(to));
+            const got = await history.buckets(pairs, new Date(from), new Date(to));
+            seen.add(got);
+            return got;
           },
           (out) => outputs.push(out),
         )
       ).rows;
 
-      for (const key of watched.keys()) {
+      /** When each split alarm really ended and came back, and the row it had. */
+      const splits = new Map<string, { oldId: string; endAt: number; returnAt: number }>();
+      for (const [key, before] of watched) {
         const after = core.snapshot(key);
         // ended and came back; otherwise the record stays as it is (today's behaviour)
-        if (after && endedAndCameBack(after, win.fromMs) && stillOpen(key)) split.add(key);
+        if (!after || !endedAndCameBack(after, win.fromMs) || !stillOpen(key)) continue;
+        let endAt: number | undefined;
+        let returnAt: number | undefined;
+        for (const out of outputs)
+          for (const c of out.commands) {
+            if (c.kind !== 'upsert' || c.instance.key !== key || !c.transition) continue;
+            if (c.transition.kind === 'dropout') endAt ??= c.transition.at;
+            else if (c.transition.kind === 'pickup' && endAt !== undefined)
+              returnAt ??= c.transition.at;
+          }
+        const oldId = this.meta.get(key)?.id;
+        if (endAt === undefined || returnAt === undefined || !oldId) continue;
+        if (!this.seenEnd(seen, before.ruleId, before.deviceId, endAt)) continue;
+        // an older window still on record could hold an earlier end: it goes first, this one waits for it
+        const started = before.startedAt ?? 0;
+        if (this.pendingWindows.some((w) => w.from < win.fromMs && w.to > started)) {
+          this.holdWindow = true;
+          continue;
+        }
+        const row = await this.instances.get(this.rowOf(oldId));
+        // the new record stays shelved under the operator's own name and note
+        if (row?.shelvedUntil && !this.shelfInfo.has(key))
+          this.shelfInfo.set(key, {
+            by: row.shelvedBy ?? 'system',
+            actorId: null,
+            note: row.shelveNote ?? '',
+          });
+        split.add(key);
+        splits.set(key, { oldId: this.rowOf(oldId), endAt, returnAt });
       }
       // when each pick-up of the replay really ended (not by the end of the window)
       const ends = new Map<EngineCommand, EpisodeEnd>();
@@ -2079,22 +2201,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const snap = incomplete ? last.get(key) : core.snapshot(key);
           const live = this.engine.snapshot(key);
           if (snap && (snap.startedAt ?? 0) >= win.fromMs && live && isActiveState(live.state))
-            final.set(key, snap);
+            final.set(key, await this.withLaterFacts(snap, splits.get(key)!));
         }
         this.handOver(final, incidentIds, now);
       }
       if (incomplete) throw incomplete;
+      await this.moveToNewRows(splits);
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         const id = incidentIds.get(inc.id) ?? incId(inc);
         const endAt = new Date(newest ? now : win.toMs);
-        this.enqueue(`incident close ${id}`, () => this.incidents.close(id, endAt));
+        this.enqueue(`incident close ${id}`, () => this.closeRecheckIncident(id, endAt, [record]));
         this.deferredIncidentCloses.delete(id);
       }
     } finally {
       // whatever an older window left behind (an error path) goes as soon as its writes are done
       this.sweepOld();
       this.catchingUp = false;
+      this.recheckWindow = undefined;
       this.replayCore = undefined;
       this.catchUpMark = null;
       if (this.rebuildAfterCatchUp) {
@@ -2127,6 +2251,84 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     return this.lastCatchUp;
   }
 
+  /** An acknowledgement or a worse peak of the old row that came after the return is the running alarm's. */
+  private async withLaterFacts(
+    snap: Partial<InstanceSnapshot>,
+    split: { oldId: string; returnAt: number },
+  ): Promise<Partial<InstanceSnapshot>> {
+    const row = await this.instances.get(split.oldId);
+    if (!row) return snap;
+    let out = snap;
+    const acked = row.acknowledgedAt?.getTime();
+    if (acked !== undefined && acked >= split.returnAt && row.acknowledgedBy !== 'system') {
+      const m = snap.key ? this.meta.get(snap.key) : undefined;
+      if (m) m.ack = { at: acked, by: row.acknowledgedBy, note: row.ackNote };
+    }
+    const at = row.extremeAt?.getTime();
+    const value = row.extremeValue;
+    if (at !== undefined && at >= split.returnAt && value !== null) {
+      const now = out.extremeValue ?? null;
+      if (now === null || (out.direction === 'low' ? value < now : value > now))
+        out = { ...out, extremeValue: value, extremeAt: at, extremePhase: row.extremePhase };
+    }
+    return out;
+  }
+
+  /** The same move in the database, once both rows are written. */
+  private async moveToNewRows(
+    splits: ReadonlyMap<string, { oldId: string; endAt: number; returnAt: number }>,
+  ): Promise<void> {
+    if (!this.instances.moveSince || splits.size === 0) return;
+    await this.drainAll();
+    for (const [key, split] of splits) {
+      const newId = this.meta.get(key)?.id;
+      const row = await this.instances.get(split.oldId);
+      if (!newId || !row) continue;
+      const peak = (row.extremeAt?.getTime() ?? 0) >= split.returnAt;
+      await this.instances.moveSince(
+        split.oldId,
+        this.rowOf(newId),
+        new Date(split.returnAt),
+        peak ? await this.peakUntil(row, split.endAt) : null,
+      );
+    }
+  }
+
+  /** The worst value of an alarm from its start to `endAt`, read again from the stored minutes. */
+  private async peakUntil(row: AlarmInstanceRecord, endAt: number): Promise<AlarmPeak | null> {
+    const history = this.catchUpHistory;
+    const engineId = this.engineIdOfRow(row);
+    const rule = partitionRules(this.engineRules.values()).replayable.find(
+      (r) => r.id === engineId,
+    );
+    if (!history || !rule) return null;
+    const rules = [{ ...rule, deviceIds: [row.deviceId] }];
+    const from = Math.floor(row.startedAt.getTime() / 60_000) * 60_000 - rule.delayOnS * 1000;
+    const core = new AlarmEngineCore({}, { newIncidentId: randomUUID });
+    core.setDeviceInfo(this.deviceInfo);
+    core.setRules(rules, from);
+    const pairs = readPairs(rules);
+    const key = `${rule.id}|${row.deviceId}|${engineLevel(rule.type, row.level)}`;
+    let peak: AlarmPeak | null = null;
+    let ended = false;
+    await replayWindow(
+      core,
+      { fromMs: from, toMs: endAt + 60_000 },
+      pairs,
+      (a, b) => history.buckets(pairs, new Date(a), new Date(b)),
+      (out) => {
+        for (const c of out.commands) {
+          if (ended || c.kind !== 'upsert' || c.instance.key !== key) continue;
+          const { extremeValue, extremeAt, extremePhase } = c.instance;
+          if (extremeValue !== null && extremeAt !== null)
+            peak = { value: extremeValue, at: new Date(extremeAt), phase: dbPhase(extremePhase) };
+          ended = c.transition?.kind === 'dropout';
+        }
+      },
+    );
+    return peak;
+  }
+
   /** Gives the live engine the state a recheck ended in. */
   private handOver(
     final: Map<string, Partial<InstanceSnapshot>>,
@@ -2157,11 +2359,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   ): string {
     const at = pickup.transition!.at;
     const m = this.newMeta({ ...pickup.instance, key });
-    const input = this.pickupInput(
-      { ...end.instance, key, lastValue: pickup.instance.lastValue },
-      m,
-      at,
-    );
+    // without the mark a kill here leaves a row the next run does not know as its own
+    if (this.catchUpMark) m.catchUpMark = this.catchUpMark;
+    const { extremeAt } = end.instance;
+    const input = {
+      ...this.pickupInput({ ...end.instance, key, lastValue: pickup.instance.lastValue }, m, at),
+      ...(extremeAt === null ? {} : { extremeAt: new Date(extremeAt) }),
+    };
     this.enqueue(`history ${key}`, async () => {
       await this.instances.storeCleared!(
         input,
@@ -2868,8 +3072,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (a) await this.incidents.attach(inc.id, a, inc.title);
       });
     } else {
+      const recheck = this.replaying ? this.recheckWindow : undefined;
       this.enqueue(`incident close ${inc.id}`, async () => {
-        await this.incidents.close(inc.id, new Date(inc.endedAt ?? this.now()));
+        const at = new Date(inc.endedAt ?? this.now());
+        if (recheck) await this.closeRecheckIncident(inc.id, at, [recheck]);
+        else await this.incidents.close(inc.id, at);
       });
     }
   }

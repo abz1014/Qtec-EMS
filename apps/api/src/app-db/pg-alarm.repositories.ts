@@ -10,6 +10,7 @@ import {
   AlarmListFilter,
   AlarmListPage,
   AlarmPickupInput,
+  AlarmPeak,
   AlarmPickupResult,
   AlarmRow,
   AlarmRuleRecord,
@@ -398,7 +399,7 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
           i.unit ?? '',
           i.direction,
           JSON.stringify(detail),
-          extreme === null ? null : i.at,
+          extreme === null ? null : (i.extremeAt ?? i.at),
           i.extremePhase ?? null,
         ],
       );
@@ -414,6 +415,75 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
           value: i.value,
           at,
         });
+    });
+  }
+
+  async moveSince(
+    oldId: string,
+    newId: string,
+    since: Date,
+    oldPeak: AlarmPeak | null,
+  ): Promise<void> {
+    type Row = {
+      id: string;
+      site_id: string;
+      direction: string;
+      acknowledged_at: Date | null;
+      acknowledged_by: string | null;
+      ack_note: string | null;
+      extreme_value: number | null;
+      extreme_at: Date | null;
+      extreme_phase: string | null;
+    };
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query<Row>(
+        `SELECT id, site_id, direction, acknowledged_at, acknowledged_by, ack_note, extreme_value, extreme_at,
+                extreme_phase
+           FROM alarm WHERE id = $1 OR id = $2 FOR UPDATE`,
+        [oldId, newId],
+      );
+      const old = rows.find((r) => r.id === oldId);
+      const now = rows.find((r) => r.id === newId);
+      if (!old || !now) return;
+      // the system's own "superseded" mark is not an operator's acknowledgement
+      if (old.acknowledged_at && old.acknowledged_at >= since && old.acknowledged_by !== 'system') {
+        await tx.execute(
+          `UPDATE alarm SET acknowledged_at = $2, acknowledged_by = $3, ack_note = $4, revision = revision + 1
+            WHERE id = $1 AND acknowledged_at IS NULL`,
+          [newId, old.acknowledged_at, old.acknowledged_by, old.ack_note],
+        );
+        await tx.execute(
+          `UPDATE alarm_transition SET alarm_id = $2 WHERE alarm_id = $1 AND kind = 'ack' AND time >= $3`,
+          [oldId, newId, since],
+        );
+        const note = 'superseded by a new pick-up';
+        await tx.execute(
+          `UPDATE alarm SET acknowledged_at = $2, acknowledged_by = 'system', ack_note = $3,
+                            revision = revision + 1
+            WHERE id = $1`,
+          [oldId, since, note],
+        );
+        await insertTransition(tx, {
+          alarmId: oldId,
+          siteId: old.site_id,
+          kind: 'ack',
+          actorName: 'system',
+          note,
+          at: since,
+        });
+      }
+      if (old.extreme_at && old.extreme_at >= since && old.extreme_value !== null) {
+        const worse =
+          now.extreme_value === null ||
+          (old.direction === 'low'
+            ? old.extreme_value < now.extreme_value
+            : old.extreme_value > now.extreme_value);
+        const set = `UPDATE alarm SET extreme_value = $2, peak_value = $2, extreme_at = $3, extreme_phase = $4,
+                                      revision = revision + 1 WHERE id = $1`;
+        if (worse)
+          await tx.execute(set, [newId, old.extreme_value, old.extreme_at, old.extreme_phase]);
+        if (oldPeak) await tx.execute(set, [oldId, oldPeak.value, oldPeak.at, oldPeak.phase]);
+      }
     });
   }
 

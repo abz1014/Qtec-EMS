@@ -286,8 +286,16 @@ export interface AlarmPickupInput {
   /** Starting extreme (default = `value`). */
   extremeValue?: number | null;
   extremePhase?: AlarmExtremePhaseDb | null;
+  /** When the starting extreme was read (default = `at`). */
+  extremeAt?: Date | null;
   /** On an already active row: clear its acknowledgement (new pick-up on an acked alarm, AD-B3). */
   rearm?: boolean;
+}
+
+export interface AlarmPeak {
+  value: number;
+  at: Date;
+  phase: AlarmExtremePhaseDb | null;
 }
 
 export type AlarmPickupResult =
@@ -414,6 +422,11 @@ export abstract class AlarmInstanceRepository {
    * Server (frozen), where such an occurrence is skipped.
    */
   storeCleared?(input: AlarmPickupInput, clearedAt: Date, clearReason?: string): Promise<void>;
+  /**
+   * A recheck split a row in two (owner answer 182): an operator's acknowledgement and a peak that are dated
+   * `since` (the return) or later belong to the new row. `oldPeak` is what the closed row then keeps. Repeatable.
+   */
+  moveSince?(oldId: string, newId: string, since: Date, oldPeak: AlarmPeak | null): Promise<void>;
   /**
    * Active -> cleared with a `dropout` transition. null when the alarm is not active. `clearReason` is kept in
    * `detail.clearReason` when the clear is not the condition ending (`rule_removed`: its rule or meter went away).

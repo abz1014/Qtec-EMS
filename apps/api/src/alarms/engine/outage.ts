@@ -2,7 +2,59 @@
  * Decisions about old outages (plan item F-9b). Pure: no Nest, DB or clock. Each one reads only what is stored or
  * what the replay found, never the live readings, which may arrive before or after the recheck.
  */
+import { BUCKET_MS, type BucketRow } from './catchup';
 import { isActiveState, type InstanceSnapshot } from './state';
+
+/** An end read from stored minutes is real only if no more than this many minutes are missing before it. */
+export const MAX_MISSING_MIN = 2;
+
+/**
+ * Which minutes of each reading the history has (a good value), kept as the holes between them. Feed it the stored
+ * minutes in time order. A first normal minute after a hole says nothing about when the alarm ended (owner answer
+ * 196: the real end from the data, otherwise approximate).
+ */
+export class SeenMinutes {
+  private readonly last = new Map<string, number>();
+  /** `[first missing minute, next good minute)` of runs longer than `MAX_MISSING_MIN`. */
+  private readonly holes = new Map<string, [number, number][]>();
+
+  add(rows: readonly BucketRow[]): void {
+    for (const r of [...rows].sort((a, b) => a.bucketMs - b.bucketMs)) {
+      if (r.avg === null || !Number.isFinite(r.avg)) continue;
+      const k = `${r.deviceId}|${r.tagKey}`;
+      const prev = this.last.get(k);
+      const from = prev === undefined ? -Infinity : prev + BUCKET_MS;
+      if (r.bucketMs - from > MAX_MISSING_MIN * BUCKET_MS) {
+        const list = this.holes.get(k) ?? [];
+        list.push([from, r.bucketMs]);
+        this.holes.set(k, list);
+      }
+      this.last.set(k, r.bucketMs);
+    }
+  }
+
+  /**
+   * Every reading is there up to `at`, from the minutes before the `offMinutes` normal ones that ended the alarm.
+   * A reading the history never had at all (a phase the meter does not send) is not asked for.
+   */
+  before(
+    pairs: readonly { deviceId: string; tagKey: string }[],
+    at: number,
+    offMinutes: number,
+  ): boolean {
+    const since = at - (offMinutes + MAX_MISSING_MIN) * BUCKET_MS;
+    const known = pairs.map((p) => `${p.deviceId}|${p.tagKey}`).filter((k) => this.last.has(k));
+    return (
+      known.length > 0 &&
+      known.every((k) => {
+        const tail: [number, number] = [this.last.get(k)! + BUCKET_MS, Infinity];
+        return [...(this.holes.get(k) ?? []), tail].every(
+          ([s, e]) => Math.min(e, at) - Math.max(s, since) <= MAX_MISSING_MIN * BUCKET_MS,
+        );
+      })
+    );
+  }
+}
 
 /**
  * Owner answer 182: an alarm that was open before the window, ended inside it and came back. Only then does the data
