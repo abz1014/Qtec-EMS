@@ -406,6 +406,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                             size="sm"
                             variant="primary"
                             aria-label={`Confirm delete rule ${i + 1}`}
+                            disabled={remove.isPending}
                             onClick={() =>
                               remove.mutate(confirm, {
                                 onSuccess: () => {
@@ -499,7 +500,8 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           onSave={(f) =>
             add.mutateAsync(toInput(f)).then(() => {
               setMsg('Change added.');
-              setMode(null);
+              // only the window that was saved: another may have been opened meanwhile
+              setMode((m) => (m === 'add' ? null : m));
             })
           }
           onCancel={() => {
@@ -524,7 +526,8 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
               })
               .then(() => {
                 setMsg('Change saved.');
-                setMode(null);
+                const saved = typeof mode === 'object' ? mode?.n : undefined;
+                setMode((m) => (typeof m === 'object' && m?.n === saved ? null : m));
               })
           }
           onCancel={() => {

@@ -119,6 +119,73 @@ describe('ProductionDayPage', () => {
     expect(screen.queryByText(/Someone deleted/)).toBeNull();
   });
 
+  it('the refusal of a delete reloads the table', async () => {
+    const page = await twoPeople();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete rule 2' }));
+    await page.rename();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete rule 2' }));
+    expect(await screen.findByText(/Nothing was deleted/)).toBeInTheDocument();
+    expect(await within(page.table).findByText(/X A 06:00/)).toBeInTheDocument();
+  });
+
+  /** Holds back the answer of the first request with `method`; `answer` lets it through. */
+  const holdBack = (method: string) => {
+    const real = globalThis.fetch;
+    let answer = () => {};
+    const gate = new Promise<void>((done) => (answer = done));
+    let held = false;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await real(input, init);
+      if (init?.method === method && !held) {
+        held = true;
+        await gate;
+      }
+      return response;
+    });
+    return () => act(async () => answer());
+  };
+
+  it('"Yes, delete" is off while the delete runs, so it is sent once', async () => {
+    const page = await twoPeople();
+    const answer = holdBack('DELETE');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete rule 2' }));
+    const yes = screen.getByRole('button', { name: 'Confirm delete rule 2' });
+    fireEvent.click(yes);
+    await waitFor(() => expect(off(yes)).toBe(true));
+    fireEvent.click(yes);
+    await answer();
+    expect(await screen.findByText('Rule deleted.')).toBeInTheDocument();
+    expect(page.calls.filter((c) => c.method === 'DELETE')).toHaveLength(1);
+  });
+
+  it.each(['edit', 'add'])(
+    'the end of a slow %s does not close a window opened meanwhile',
+    async (first) => {
+      const page = await twoPeople();
+      const answer = holdBack(first === 'edit' ? 'PUT' : 'POST');
+      if (first === 'edit') {
+        await page.edit();
+        typeDayStart();
+        saveChange();
+      } else {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Change day start or shifts from a date' }),
+        );
+        const from = addLabelDays(new Date().toISOString().slice(0, 10), 40);
+        fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: from } });
+        fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+      }
+      await page.edit();
+      fireEvent.change(screen.getByLabelText('Shift 1 name'), { target: { value: 'Mine' } });
+      await answer();
+      expect(
+        await screen.findByText(first === 'edit' ? 'Change saved.' : 'Change added.'),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText('Shift 1 name')).toHaveValue('Mine');
+      expect(screen.getByRole('button', { name: 'Save change' })).toBeInTheDocument();
+    },
+  );
+
   it('a delete of a rule changed meanwhile is refused', async () => {
     const page = await twoPeople();
     fireEvent.click(await screen.findByRole('button', { name: 'Delete rule 2' }));
