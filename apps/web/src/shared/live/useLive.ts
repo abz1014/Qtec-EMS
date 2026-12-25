@@ -32,30 +32,27 @@ export function useLiveConnection(): void {
   // A dropped stream may be an expired session: GET /auth/me answers 401, which the client's
   // unauthorized handler turns into a redirect to /login (the stream itself cannot show its status).
   useEffect(() => {
-    const settle: Partial<Record<'alarm' | 'incident', ReturnType<typeof setTimeout>>> = {};
-    const refresh = (kind: 'alarm' | 'incident') =>
-      runAsBackground(
-        () =>
-          void refreshQueries(qc, kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX),
-      );
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const refresh = (key: typeof ALARM_QUERY_PREFIX | typeof INCIDENT_QUERY_PREFIX) =>
+      runAsBackground(() => void refreshQueries(qc, key));
+    const both = () => {
+      refresh(ALARM_QUERY_PREFIX);
+      refresh(INCIDENT_QUERY_PREFIX);
+    };
     const stop = connectLive({
       store: liveStore,
       onFail: () => runAsBackground(() => void api.me().catch(() => undefined)),
       // Alarm and incident lists refetch when the engine pushes a change (no polling while SSE is up).
       // The stream missed frames while it was down: refetch the lists once it is back.
-      onReconnect: () => {
-        refresh('alarm');
-        refresh('incident');
-      },
+      onReconnect: both,
       onAlarmFrame: (kind) => {
-        refresh(kind);
-        clearTimeout(settle[kind]);
-        settle[kind] = setTimeout(() => refresh(kind), ALARM_SETTLE_MS);
+        refresh(kind === 'alarm' ? ALARM_QUERY_PREFIX : INCIDENT_QUERY_PREFIX);
+        clearTimeout(settle);
+        settle = setTimeout(both, ALARM_SETTLE_MS);
       },
     });
     return () => {
-      clearTimeout(settle.alarm);
-      clearTimeout(settle.incident);
+      clearTimeout(settle);
       stop();
     };
   }, [qc]);
