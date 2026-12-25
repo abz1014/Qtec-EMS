@@ -45,6 +45,7 @@ export class TopologyService {
     ]);
     const inSite = new Set(siteDevices.map((d) => d.id));
     const devices = all.filter((d) => inSite.has(d.id));
+    const lastGood = await this.history.lastGoodReadings([...inSite]);
     const nodeOfDevice = new Map<string, string>();
     for (const n of state.nodes)
       if (n.deviceId && !nodeOfDevice.has(n.deviceId)) nodeOfDevice.set(n.deviceId, n.id);
@@ -67,6 +68,7 @@ export class TopologyService {
       devices,
       nodeOfDevice,
       latest,
+      lastGood,
       alarmsByDevice: counted,
       specConnections: revision ? parseSpecConnections(revision.spec) : null,
       configAppliedAt: revision?.appliedAt ?? null,

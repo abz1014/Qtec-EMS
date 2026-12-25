@@ -603,8 +603,8 @@ const COMM_LOSS_TEXT = 'No response from meter (timeout)';
 const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind) && !isHousekeeping(e);
 
 /** A feed event without its own message: the partial reads by their label, the rest by their kind. */
-const systemText = (kind: string) =>
-  kind.startsWith('partial_read') ? kindMeta(kind).label : kind.replace(/_/g, ' ');
+const systemText = ({ kind, detail }: EventItem) =>
+  kind.startsWith('partial_read') ? kindMeta(kind, detail).label : kind.replace(/_/g, ' ');
 
 /**
  * Communication Events (mockup): the period's communication-loss alarms and system events (device-event feed)
@@ -648,7 +648,7 @@ export function commTimeline(
       active: false,
       durationMs: null,
       deviceId: e.deviceId,
-      text: typeof msg === 'string' && msg ? msg : systemText(e.kind),
+      text: typeof msg === 'string' && msg ? msg : systemText(e),
     });
   }
   return rows.sort((a, b) => b.at - a.at);
