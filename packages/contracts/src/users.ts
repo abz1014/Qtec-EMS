@@ -132,6 +132,7 @@ export const AUDIT_ACTIONS = [
   "bill_date_update",
   "bill_date_delete",
   "weather_location_update",
+  "energy_held_review",
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -211,6 +212,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   bill_date_update: "Bill date moved",
   bill_date_delete: "Bill date deleted",
   weather_location_update: "Weather location updated",
+  energy_held_review: "Held energy reading reviewed",
 };
 
 /** Action groups for the viewer's filter; every action is in exactly one group. */
@@ -266,6 +268,7 @@ export const AUDIT_ACTION_GROUPS: ReadonlyArray<{
       "hierarchy.save",
       "device_settings_update",
       "device_retirement_update",
+      "energy_held_review",
     ],
   },
   {
