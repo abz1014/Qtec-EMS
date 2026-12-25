@@ -221,6 +221,18 @@ export function HierarchyEditor({
     return m;
   }, [server]);
 
+  /** Every retired meter with no date, placed in the tree or not. */
+  const undated = [...hierarchy.retired, ...(hierarchy.retiredUnplaced ?? [])].filter(
+    // null = no date; absent = this database keeps no dates (SQL Server), so none can be missing
+    (d) => d.retiredAt === null,
+  );
+  // from the freshly loaded hierarchy, so a date just saved leaves the list
+  const undatedNote = undated.length > 0 && (
+    <p className="m-0 mb-1 text-sm text-bad-text" data-testid="retired-undated">
+      No retirement date, so not counted in any total: {undated.map((d) => d.name).join(', ')}.
+    </p>
+  );
+
   const placed = useMemo(
     () => new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null)),
     [nodes],
@@ -661,6 +673,7 @@ export function HierarchyEditor({
 
       {nodes.length === 0 ? (
         <Panel>
+          {undatedNote}
           <EmptyState
             title="No hierarchy yet"
             description="Start with the site, then add areas and feeders and place your meters. Names are yours to choose."
@@ -905,6 +918,7 @@ export function HierarchyEditor({
             </Panel>
 
             <Panel title={`Retired meters (${retired.length})`}>
+              {undatedNote}
               {retired.length === 0 ? (
                 <p className="m-0 text-sm text-muted">No placed meter has been retired.</p>
               ) : (

@@ -514,7 +514,12 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       await c.end();
     }
     const h = (await get('/hierarchy')).body;
-    expect(h.retiredUnplaced).toContainEqual({ id: 'g-loose', name: 'Loose', enabled: false });
+    expect(h.retiredUnplaced).toContainEqual({
+      id: 'g-loose',
+      name: 'Loose',
+      enabled: false,
+      retiredAt: null,
+    });
     expect(h.retiredUnplaced.map((d: { id: string }) => d.id)).not.toContain('g-nodate');
     expect(h.unassigned.map((d: { id: string }) => d.id)).not.toContain('g-loose');
   });

@@ -45,6 +45,11 @@ describe('Setup warning (owner answer 88)', () => {
     ).toBeInTheDocument();
     const loads = () => calls.filter((c) => c.method === 'GET' && c.path === '/hierarchy').length;
     const before = loads();
+    const note = () => screen.getByTestId('retired-undated');
+    // every retired meter without a date is named, placed or not
+    expect(note()).toHaveTextContent(
+      'No retirement date, so not counted in any total: Old Chiller, Old Pump.',
+    );
     fireEvent.click(
       await screen.findByRole('button', { name: 'Use last good reading for Old Chiller' }),
     );
@@ -53,5 +58,31 @@ describe('Setup warning (owner answer 88)', () => {
     await waitFor(() =>
       expect(screen.getByTestId('retired-date-mtr-9')).toHaveTextContent('Retired on'),
     );
+    await waitFor(() => expect(note()).not.toHaveTextContent('Old Chiller'));
+    expect(note()).toHaveTextContent('Old Pump');
+  });
+
+  it('names a retired meter with no date also when there is no tree yet', async () => {
+    const { qc } = backend('admin', (_method, path) =>
+      path === '/hierarchy'
+        ? Response.json({
+            siteId: 's1',
+            revision: 0,
+            nodes: [],
+            unassigned: [],
+            retired: [],
+            retiredUnplaced: [
+              { id: 'a', name: 'No date', enabled: false, retiredAt: null },
+              { id: 'b', name: 'Dated', enabled: false, retiredAt: '2025-01-01T00:00:00.000Z' },
+              { id: 'c', name: 'Dates not kept', enabled: false },
+            ],
+          })
+        : undefined,
+    );
+    wrap(qc, <HierarchyPage />);
+    expect(await screen.findByTestId('retired-undated')).toHaveTextContent(
+      'No retirement date, so not counted in any total: No date.',
+    );
+    expect(screen.getByText('No hierarchy yet')).toBeInTheDocument();
   });
 });

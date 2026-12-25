@@ -178,7 +178,13 @@ function respond(): HierarchyResponse {
       })),
     retiredUnplaced: placed.has(MOCK_RETIRED.unplaced.id)
       ? []
-      : [{ ...MOCK_RETIRED.unplaced, enabled: false }],
+      : [
+          {
+            ...MOCK_RETIRED.unplaced,
+            enabled: false,
+            retiredAt: mockRetiredAt(MOCK_RETIRED.unplaced.id),
+          },
+        ],
   };
 }
 

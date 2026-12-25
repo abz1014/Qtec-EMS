@@ -675,7 +675,7 @@ paths:
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
         `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
         totals, OD-05; null = no known date, never counted); `retiredUnplaced` = disabled devices not placed in the
-        tree (Setup warns about them). Types: `HierarchyResponse` in
+        tree (Setup warns about them), with their `retiredAt`. Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
