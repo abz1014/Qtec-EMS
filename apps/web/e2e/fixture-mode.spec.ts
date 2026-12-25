@@ -46,6 +46,7 @@ test.describe('fixture mode (mockup topology)', () => {
       siteId: 'site1',
       contractMdiKw: 1100,
       emissionFactorKgPerKwh: 0.4,
+      energyGuardTolerance: null,
       demandIntervalMin: 30,
       demandMethod: 'fixed',
       vlnNominalV: null,

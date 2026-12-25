@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ctVoltageKw,
   DEVICE_SETTING_MAX,
+  ENERGY_GUARD_TOLERANCE_DEFAULT,
   type DeviceSettings,
   type DeviceSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -11,6 +12,8 @@ import { Button, Field, Pill, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { api } from '@/shared/api/client';
+import { useSiteSettings } from '@/shared/api/pageQueries';
+import { useActiveSite } from '@/shared/site';
 
 const FIELDS = [
   {
@@ -34,6 +37,12 @@ const kw = (n: number) =>
 
 /** Rounded UP to one decimal, so a suggested limit is never below the calculated one. */
 const roundUp = (n: number) => Math.ceil(n * 10) / 10;
+
+/** The tolerance in use; `undefined` while it has not been read, `null` when the site has none of its own. */
+const toleranceNow = (t: number | null | undefined) => {
+  if (t === undefined) return 'set on Limits and targets';
+  return t === null ? `${ENERGY_GUARD_TOLERANCE_DEFAULT}, the default` : `${t}`;
+};
 
 /** Blank clears; a plain positive decimal within the bound sets; anything else is a typing error. */
 function parse(text: string, max: number): number | null | undefined {
@@ -68,6 +77,7 @@ export function MaxKwFields({
 }) {
   const qc = useQueryClient();
   const reason = useDisabledReason('devices.settings.write');
+  const tolerance = useSiteSettings(useActiveSite().siteId).data?.energyGuardTolerance;
   const q = useQuery({
     queryKey: ['device-settings', deviceId] as const,
     queryFn: ({ signal }) => api.deviceSettings(deviceId, signal),
@@ -208,7 +218,7 @@ export function MaxKwFields({
       <p className="q-hed-sub m-0">
         Max kW used by the bad-reading check: {kw(limit)} kW ({SOURCE_TEXT[s.maxKwSource]}). An
         energy jump is held for review only when it means more power than this number times the site
-        tolerance (1.5 unless changed).
+        tolerance ({toleranceNow(tolerance)}).
       </p>
       <p className="q-hed-sub m-0">
         A change to Max kW, CT primary or line voltage counts only from the moment it is saved.

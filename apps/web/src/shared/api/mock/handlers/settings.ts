@@ -56,6 +56,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   if (siteId !== SITE) return notFound(`site "${siteId}" not found`);
   const stored = (): SiteSettings => ({
     ...NOT_SET,
+    energyGuardTolerance: null,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
     emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
@@ -77,8 +78,17 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
       const message = bad.map((e) => e.text).join(' ');
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
-    edits = { ...edits, ...parsed.data };
-    if (parsed.data.contractMdiKw !== undefined) mockOneFigure.write?.(parsed.data.contractMdiKw);
+    const { energyGuardToleranceWas, ...patch } = parsed.data;
+    if (
+      patch.energyGuardTolerance !== undefined &&
+      energyGuardToleranceWas !== now().energyGuardTolerance
+    ) {
+      const message =
+        'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored. Reload the page and check before you try again.';
+      return json({ statusCode: 409, error: 'Conflict', message }, 409);
+    }
+    edits = { ...edits, ...patch };
+    if (patch.contractMdiKw !== undefined) mockOneFigure.write?.(patch.contractMdiKw);
   } else if (method !== 'GET') return undefined;
   return json(now());
 };

@@ -18,11 +18,14 @@ import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { useBilling } from '@/features/setup/v2/bill/useBilling';
-import { api } from '@/shared/api/client';
+import { api, ApiError } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
 import { FIELDS, GROUPS, type FieldName, type LimitField } from './fields';
+
+const NO_ANSWER =
+  'The database did not answer. Your change may or may not have been saved. Reload the page and check before you try again.';
 
 const settingsKey = (siteId: string) => ['site-settings', siteId] as const;
 
@@ -49,6 +52,10 @@ function hintOf(f: LimitField, text: string): string | undefined {
   return [unset, f.hint].filter(Boolean).join(' ') || undefined;
 }
 
+/** SQL Server has no bad-reading guard, so its tolerance is not offered there. */
+const shown = (f: LimitField, data: SiteSettings) =>
+  f.name !== 'energyGuardTolerance' || data.energyGuardSupported !== false;
+
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   // with one utility connection the contract demand is its sanctioned load, typed on the bill page
@@ -68,6 +75,15 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const [interval, setInterval] = useState<DemandIntervalMin>(intervalNow);
   const [method, setMethod] = useState<DemandMethod>(methodNow);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // The tolerance this page's box was filled from. The server refuses a change made from a value that is gone by
+  // then, so a reload in the background must not move it under something typed.
+  const [opened, setOpened] = useState(data.energyGuardTolerance);
+  if (data.energyGuardTolerance !== opened && text.energyGuardTolerance === show(opened)) {
+    setOpened(data.energyGuardTolerance);
+    setText((t) => ({ ...t, energyGuardTolerance: show(data.energyGuardTolerance) }));
+  }
+  const savedValue = (name: FieldName) =>
+    (name === 'energyGuardTolerance' ? opened : data[name]) ?? null;
 
   // a value that lives on the bill page is shown as it is now, and never sent from here
   const shownText = (name: FieldName) =>
@@ -77,13 +93,14 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const changes: SiteSettingsUpdate = {
     ...Object.fromEntries(
       parsed
-        .filter((p) => !p.error && p.value !== (data[p.f.name] ?? null))
+        .filter((p) => !p.error && p.value !== savedValue(p.f.name))
         .map((p) => [p.f.name, p.value]),
     ),
     ...(interval !== intervalNow ? { demandIntervalMin: interval } : {}),
     ...(method !== methodNow ? { demandMethod: method } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
+  if (changes.energyGuardTolerance !== undefined) changes.energyGuardToleranceWas = opened;
   // the server refuses these too; here each is shown under the box that was changed
   const pairs = limitPairErrors(data, changes);
   const pairError = (name: FieldName): string | undefined =>
@@ -95,18 +112,32 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   ).filter((w) => !pairs.some((e) => e.warn === w.warn));
 
   const m = useMutation({
-    mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
-    onSuccess: (res) => {
+    // `sent`: the tolerance box as it was when Save was pressed
+    mutationFn: ({ body }: { body: SiteSettingsUpdate; sent: string }) =>
+      api.putSiteSettings(data.siteId, body),
+    onSuccess: (res, { sent }) => {
+      setOpened(res.energyGuardTolerance);
+      // something typed while the save ran stays
+      setText((t) =>
+        t.energyGuardTolerance === sent
+          ? { ...t, energyGuardTolerance: show(res.energyGuardTolerance) }
+          : t,
+      );
       qc.setQueryData(settingsKey(data.siteId), res);
       setMsg({ ok: true, text: 'Settings saved.' });
     },
-    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+    // only a 4xx says that nothing was saved
+    onError: (e) =>
+      setMsg({
+        ok: false,
+        text: e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER,
+      }),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
     if (demandReason || invalid || !dirty) return;
-    m.mutate(changes);
+    m.mutate({ body: changes, sent: text.energyGuardTolerance });
   };
   // without the limits permission only the demand calculation can have changed
   const saveReason =
@@ -133,22 +164,24 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       {GROUPS.map((g) => (
         <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">
           <legend className="mb-1 p-0 text-sm font-semibold">{g.title}</legend>
-          {g.fields.map((f) => (
-            <Field
-              key={f.name}
-              label={f.label}
-              hint={hintOf(f, shownText(f.name))}
-              error={parse(shownText(f.name), f).error ?? pairError(f.name)}
-            >
-              <TextInput
-                inputMode="decimal"
-                value={shownText(f.name)}
-                readOnly={!!reason || (fromBill && f.name === 'contractMdiKw')}
-                onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
-                placeholder="Not set"
-              />
-            </Field>
-          ))}
+          {g.fields
+            .filter((f) => shown(f, data))
+            .map((f) => (
+              <Field
+                key={f.name}
+                label={f.label}
+                hint={hintOf(f, shownText(f.name))}
+                error={parse(shownText(f.name), f).error ?? pairError(f.name)}
+              >
+                <TextInput
+                  inputMode="decimal"
+                  value={shownText(f.name)}
+                  readOnly={!!reason || (fromBill && f.name === 'contractMdiKw')}
+                  onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
+                  placeholder="Not set"
+                />
+              </Field>
+            ))}
           {fromBill && g.fields.some((f) => f.name === 'contractMdiKw') && (
             <p className="m-0 text-sm text-muted">
               The contract maximum demand is the sanctioned load of the utility connection.{' '}
