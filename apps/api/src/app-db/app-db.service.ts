@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { Pool, PoolClient, QueryResultRow } from 'pg';
+import { Pool, QueryResultRow } from 'pg';
 import { AppConfig } from '../config';
+import { checkOut, isUnanswered, QUERY_TIMEOUT_MS } from '../db/pg-client';
 import { poolQuery } from '../db/query-cancel';
 import { APP_CONFIG } from '../db/db.service';
 
@@ -29,6 +30,7 @@ export class AppDbService implements OnModuleDestroy {
       connectionTimeoutMillis: 3000,
       idleTimeoutMillis: 30000,
       statement_timeout: 10000,
+      query_timeout: QUERY_TIMEOUT_MS,
       application_name: 'qtech-ems-api-app',
       options: '-c search_path=app',
     });
@@ -52,22 +54,30 @@ export class AppDbService implements OnModuleDestroy {
    * throws). The callback gets a client-bound executor with the same query/execute shape.
    */
   async transaction<R>(fn: (tx: AppTx) => Promise<R>): Promise<R> {
-    const client: PoolClient = await this.pool.connect();
+    const { client, release } = await checkOut(this.pool);
     const tx: AppTx = {
       query: async <T extends QueryResultRow>(text: string, params: unknown[] = []) =>
         (await client.query<T>(text, params)).rows,
       execute: async (text, params = []) => (await client.query(text, params)).rowCount ?? 0,
     };
+    let broken = false;
     try {
       await client.query('BEGIN');
       const result = await fn(tx);
       await client.query('COMMIT');
       return result;
     } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      // A refused save leaves a healthy connection, which goes back to the pool. It is dropped when the statement
+      // had no answer (the server then rolls back by itself) or when ROLLBACK fails, as on a broken connection.
+      broken =
+        isUnanswered(err) ||
+        (await client.query('ROLLBACK').then(
+          () => false,
+          () => true,
+        ));
       throw err;
     } finally {
-      client.release();
+      release(broken);
     }
   }
 
