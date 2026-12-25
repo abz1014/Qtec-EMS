@@ -21,6 +21,7 @@ import type {
   LibraryListResponse,
   RenameLibraryItemRequest,
   EnergyBalance,
+  DemandResult,
   AverageBasis,
   AverageUnit,
   NodeEnergy,
@@ -324,6 +325,21 @@ export const api = {
     q: { siteId?: string; tagKey: string; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
+  /** The one demand figure (F-2): site by default, or a node or one meter. */
+  demand: (
+    q: {
+      siteId?: string;
+      nodeId?: string;
+      deviceId?: string;
+      from: string;
+      to: string;
+      by?: 'hour' | 'day' | 'month';
+      /** Comma-separated instants; each neighbouring pair is one bucket. */
+      cuts?: string;
+      series?: 'true';
+    },
+    signal?: AbortSignal,
+  ) => request<DemandResult>('/demand', q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   productionCalendar: (siteId: string, signal?: AbortSignal) =>
