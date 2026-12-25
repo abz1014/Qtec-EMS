@@ -109,6 +109,11 @@ export const REBUILD_MS = 5 * 60_000;
 export const HEARTBEAT_MS = 15_000;
 /** Commands applied by a catch-up between two waits for the write queue to drain. */
 export const CATCHUP_APPLY_BATCH = 500;
+/**
+ * A read of the review list that has no answer by now is given up. The pool's 10 s statement limit is the server's:
+ * it cannot end a query on a line that has gone silent.
+ */
+export const HELD_READ_TIMEOUT_MS = 15_000;
 /** Site setting that holds the last sign of life (`{ v: epoch ms }`). */
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
 /**
@@ -365,6 +370,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private retiredIds = new Set<string>();
   /** True while a catch-up replays history: live readings wait, notifications are held, rows carry the mark. */
   private catchingUp = false;
+  /** N-42: one read of the review list at a time, so an earlier answer never follows a later one. */
+  private readingHeld = false;
   private catchUpMark: Record<string, unknown> | null = null;
   /** The replay's own core while a catch-up runs: operator acks and shelves go to it too (the hand-off would undo them). */
   private replayCore: AlarmEngineCore | undefined;
@@ -692,11 +699,27 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** N-42: the held-reading alarms follow the review list (30 s). */
   async pollHeldReadings(now = this.now()): Promise<void> {
-    if (!this.heldReadings || this.catchingUp) return;
-    const waiting = await this.heldReadings.waitingByDevice();
-    // a catch-up may have started while the list was read: the next round sets the alarms
-    if (this.catchingUp) return;
-    this.handle(this.engine.heldReadings(waiting, now));
+    if (!this.heldReadings || this.catchingUp || this.readingHeld) return;
+    this.readingHeld = true;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const waiting = await Promise.race([
+        this.heldReadings.waitingByDevice(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('the list of held readings did not answer')),
+            HELD_READ_TIMEOUT_MS,
+          );
+          timer.unref();
+        }),
+      ]);
+      // a catch-up may have started while the list was read: the next round sets the alarms
+      if (this.catchingUp) return;
+      this.handle(this.engine.heldReadings(waiting, now));
+    } finally {
+      clearTimeout(timer);
+      this.readingHeld = false;
+    }
   }
 
   private knownDeviceIds(): Set<string> {
