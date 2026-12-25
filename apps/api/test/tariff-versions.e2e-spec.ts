@@ -179,6 +179,18 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     }
   });
 
+  const NO_ENERGY = { ...A, peakRatePerKwh: null, offPeakRatePerKwh: null, mdiRatePerKw: 1250 };
+
+  it('rates with no energy rates are refused and nothing is stored (answer 149)', async () => {
+    const add = await call('admin', 'POST', '/cost/tariff/versions', { tariff: NO_ENERGY });
+    expect(add.status).toBe(400);
+    expect(add.body.message).toMatch(/Enter the energy rates/);
+    const old = await call('engineer', 'PUT', '/cost/tariff', NO_ENERGY);
+    expect(old.status).toBe(400);
+    expect(old.body.message).toMatch(/Enter the energy rates/);
+    expect((await call('viewer', 'GET', '/cost/tariff/versions')).body.versions).toEqual([]);
+  });
+
   it('the first version is from the beginning; the cost is version A alone (16800)', async () => {
     const r = await call('admin', 'POST', '/cost/tariff/versions', { tariff: A });
     expect(r.status).toBe(201);
@@ -211,6 +223,15 @@ describe('tariff versions e2e (PostgreSQL)', () => {
       before: { peakRatePerKwh: 21 },
       after: { peakRatePerKwh: 20 },
     });
+    expect(await total()).toBe(16800);
+  });
+
+  it('a saved version cannot be changed to one with no energy rates', async () => {
+    const r = await call('admin', 'PUT', `/cost/tariff/versions/${firstId}`, {
+      tariff: { ...A, peakRatePerKwh: null },
+    });
+    expect(r.status).toBe(400);
+    expect((await call('viewer', 'GET', '/cost/tariff')).body).toEqual(A);
     expect(await total()).toBe(16800);
   });
 

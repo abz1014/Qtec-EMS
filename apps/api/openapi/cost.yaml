@@ -43,7 +43,8 @@ paths:
     put:
       summary: Store the single site tariff (engineer)
       description: |
-        Body is a `TariffDoc`. Peak windows must not overlap (400 with the path). Records a
+        Body is a `TariffDoc`. Peak windows must not overlap (400 with the path). On PostgreSQL rates with no
+        energy rates (no off-peak rate, or no peak rate while peak windows exist) are refused (400). Records a
         `tariff_update` audit event. Returns the stored `TariffDoc`. On PostgreSQL the rates also become
         version 1 (created when none exists). With two or more tariff versions it answers 409: an admin adds
         or edits a version instead.
@@ -73,7 +74,8 @@ paths:
       description: |
         Body `{ effectiveFrom, tariff }`. `effectiveFrom` is a date (`YYYY-MM-DD`, site midnight) or an ISO
         date-time on a whole site hour; required once a version exists, and not used for the very first
-        version (it is from the beginning). A start in the past is accepted. 409 when another version starts at
+        version (it is from the beginning). A start in the past is accepted. 400 when the rates have no energy rates
+        (no off-peak rate, or no peak rate while peak windows exist). 409 when another version starts at
         the same time. Audited as `tariff_version_create`.
       requestBody:
         required: true

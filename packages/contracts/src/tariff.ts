@@ -168,10 +168,17 @@ const startField = () =>
       "start must be a date (YYYY-MM-DD) or an ISO date-time",
     );
 
+export const NO_ENERGY_RATES_MESSAGE =
+  "Enter the energy rates: the off-peak rate, and the peak rate when there are peak hours";
+
 /** POST body (effectiveFrom required once a version exists; ignored for the very first version) and PUT body. */
 export const TariffVersionInputSchema = /* @__PURE__ */ z.object({
   effectiveFrom: /* @__PURE__ */ startField().nullish(),
-  tariff: TariffDocSchema,
+  /** A rate set with no energy rates is a setup error and cannot be saved (owner answer 149). */
+  tariff: /* @__PURE__ */ TariffDocSchema.refine(
+    isTariffConfigured,
+    NO_ENERGY_RATES_MESSAGE,
+  ),
 });
 export type TariffVersionInput = z.infer<typeof TariffVersionInputSchema>;
 

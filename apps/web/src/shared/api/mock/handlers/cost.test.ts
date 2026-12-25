@@ -58,6 +58,12 @@ describe('mock cost handler', () => {
     expect(call('/cost/tariff', 'PUT', bad)!.status).toBe(400);
   });
 
+  it('rates with no energy rates are 400, on the single save and on a new version (answer 149)', () => {
+    const none = { ...TARIFF, offPeakRatePerKwh: null, peakRatePerKwh: null };
+    expect(call('/cost/tariff', 'PUT', none)!.status).toBe(400);
+    expect(call('/cost/tariff/versions', 'POST', { tariff: none })!.status).toBe(400);
+  });
+
   it('bad query is 400', () => {
     expect(call('/cost?from=x&to=y')!.status).toBe(400);
   });
