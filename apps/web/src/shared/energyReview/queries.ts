@@ -21,6 +21,8 @@ const SCAN_PAGES = 5;
 export type HeldFilter = {
   siteId?: string;
   deviceId?: string;
+  /** Comma separated: any of these meters. */
+  deviceIds?: string;
   from?: string;
   to?: string;
 };

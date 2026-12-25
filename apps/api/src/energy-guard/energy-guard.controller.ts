@@ -29,6 +29,8 @@ function readFilter(query: Record<string, unknown>) {
   const filter = {
     siteId: q.id('siteId', false),
     deviceId: q.id('deviceId', false),
+    // several meters: the note on a chart must count these, not the whole site
+    deviceIds: q.idList('deviceIds', 1000, false),
     from: q.instant('from', false),
     to: q.instant('to', false),
   };

@@ -237,7 +237,10 @@ for (const [width, height] of SIZES) {
     const csv = await csvOfDownload(page, () =>
       page.getByRole('button', { name: /CSV/ }).first().click(),
     );
-    expect(csv.trim().split('\r\n').at(-1)).toMatch(CSV_LINE);
+    const lines = csv.trim().split('\r\n');
+    expect(lines.at(-1)).toMatch(CSV_LINE);
+    // empty cells up to the columns: "Time,Production (kWh),Utilities (kWh)" has two after the note
+    expect(lines.at(-1)).toMatch(/",,$/);
 
     await page.goto('/trends/new');
     await expect(page.getByRole('checkbox', { name: 'HVAC Plant' })).toBeChecked();

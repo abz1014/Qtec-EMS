@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { PeriodPreset } from '@qtech-ems/contracts';
 import { PopMenu, type PopItem } from '@/app/shell/PopMenu';
-import { downloadCsv, toCsv as csvText } from '@/features/dashboards/gadgets/csv';
+import { downloadCsv, toCsv as csvText, withCsvNote } from '@/features/dashboards/gadgets/csv';
 import { GadgetIcon } from './icons';
 import { MaximizeOverlay, type GadgetCsv } from './MaximizeOverlay';
 import { PeriodSelect } from './PeriodSelect';
@@ -115,7 +115,7 @@ export function GadgetCard(props: GadgetCardProps) {
     if (!csv) return;
     downloadCsv(
       `${csv.filename ?? slug(title)}.csv`,
-      csvText({ header: csv.headers, rows: csvNote ? [...csv.rows, [csvNote]] : csv.rows }),
+      csvText({ header: csv.headers, rows: withCsvNote(csv.rows, csv.headers.length, csvNote) }),
     );
   };
 

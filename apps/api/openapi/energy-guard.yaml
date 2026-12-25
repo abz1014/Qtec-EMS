@@ -16,6 +16,12 @@ paths:
           }
         - { name: siteId, in: query, schema: { type: string } }
         - { name: deviceId, in: query, schema: { type: string } }
+        - {
+            name: deviceIds,
+            in: query,
+            description: 'any of these meters, comma separated, at most 1000',
+            schema: { type: string },
+          }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }

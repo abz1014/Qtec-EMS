@@ -302,6 +302,7 @@ function page(url: URL, status: string, by: (x: HeldEnergy) => string): Response
         x.status === status &&
         (!q.get('siteId') || x.siteId === q.get('siteId')) &&
         (!q.get('deviceId') || x.deviceId === q.get('deviceId')) &&
+        (!q.get('deviceIds') || q.get('deviceIds')!.split(',').includes(x.deviceId)) &&
         Date.parse(by(x)) >= from &&
         Date.parse(by(x)) < to,
     )

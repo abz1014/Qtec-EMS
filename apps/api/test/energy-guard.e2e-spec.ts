@@ -191,6 +191,11 @@ describe('energy guard e2e (held readings and their review)', () => {
     ]);
     expect(await held('siteId=s1&pageSize=100')).toHaveLength(9);
     expect(await held('siteId=nowhere')).toEqual([]);
+    // several meters at once, as the note on a chart asks for them
+    expect(
+      (await held('deviceIds=acc,low,nobody&pageSize=100')).map((x) => x.deviceId).sort(),
+    ).toEqual(['acc', 'low']);
+    expect(await held('deviceIds=nobody')).toEqual([]);
     // from/to filter the later reading: 'acc' jumps at minute 2, 'low' at minute 1
     expect((await held(`to=${at(2)}`)).map((x) => x.deviceId)).toEqual(['low']);
     expect(await held(`from=${at(3)}`)).toEqual([]);

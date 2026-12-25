@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { downloadCsv, toCsv, type CsvCell } from '@/features/dashboards/gadgets/csv';
+import { downloadCsv, toCsv, withCsvNote, type CsvCell } from '@/features/dashboards/gadgets/csv';
 import { fmtNum } from './model';
 import './trends.css';
 
@@ -11,7 +11,7 @@ export interface CsvData {
 
 /** The held-readings sentence as the last row, when there is one. */
 export const withNote = (d: CsvData, note: string | null): CsvData =>
-  note ? { ...d, rows: [...d.rows, [note]] } : d;
+  note ? { ...d, rows: withCsvNote(d.rows, d.headers.length, note) } : d;
 
 export function saveCsv(d: CsvData): void {
   downloadCsv(`${d.filename}.csv`, toCsv({ header: d.headers, rows: d.rows }));

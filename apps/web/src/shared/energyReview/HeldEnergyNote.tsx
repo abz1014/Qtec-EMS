@@ -69,9 +69,13 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
  * nothing is held (and on SQL Server, which has no guard). The link is for the people who may decide.
  */
 export function HeldEnergyNote(props: HeldEnergyNoteProps) {
+  // the meters are named to the server, so that "more than 1,000" is about them and not about the whole site
+  const ids = props.deviceIds;
   const open = useOpenScan({
     siteId: props.siteId,
-    deviceId: props.deviceIds?.length === 1 ? props.deviceIds[0] : undefined,
+    deviceId: ids?.length === 1 ? ids[0] : undefined,
+    // the server takes 1,000 meters; past that the whole site is read
+    deviceIds: ids && ids.length > 1 && ids.length <= 1000 ? ids.join(',') : undefined,
     // to the hour, so that a moving period does not ask again at every render; the exact start is checked below
     from:
       props.from === undefined
@@ -86,7 +90,8 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
     scoped(h) && (!main || !props.treeIds || props.treeIds.includes(h.deviceId));
   const held = (open.data?.items ?? []).filter(keep);
   const waiting = (pending.data ?? []).filter(keep);
-  const tooMany = open.data?.truncated;
+  // no meter drawn, nothing to say
+  const tooMany = ids?.length === 0 ? false : open.data?.truncated;
   const full = heldNoteText(held, waiting, {
     amounts: !!props.deviceIds,
     tooMany,
