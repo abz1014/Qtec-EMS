@@ -6,7 +6,7 @@ import { api } from '@/shared/api/client';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices, readAt } from './data';
 import { dayLabel, hhmm, liveTotal, peakBasisLabel, sumPoints, toKw } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -201,7 +201,7 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
       : null,
     refined,
   );
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(...(results.length ? results : [overview])) };
 }
 
 function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) {

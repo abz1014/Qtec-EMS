@@ -1,6 +1,7 @@
 import {
   coverageFromIds,
   planNodeEnergy,
+  rebucketManyToProductionDays,
   type MissingReason,
   type Energy,
   type EnergyBucket,
@@ -105,7 +106,18 @@ function nodeEnergy(q: URLSearchParams): Response {
     .map((m) => m.id);
   const ids = filter.length ? filter : placed;
   const retiredIds = new Set(placed.filter((id) => !activeDeviceIds().includes(id)));
-  const devices = ids.map((id) => deviceEnergy(id, tagKey, range.from, range.to, grain));
+  // like the real service: production days are summed from the hour rows, totals stay those of the hours
+  const production = q.get('dayCut') === 'production';
+  const devices = ids.map((id) =>
+    deviceEnergy(id, tagKey, range.from, range.to, production ? 'hour' : grain),
+  );
+  if (production) {
+    const days = rebucketManyToProductionDays(
+      devices.map((d) => d.series),
+      DEFAULT_MOCK_CUT,
+    );
+    devices.forEach((d, i) => (d.series = days[i]!));
+  }
 
   const amounts = new Map(
     devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),

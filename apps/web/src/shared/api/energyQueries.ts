@@ -12,7 +12,7 @@ import {
   type PeriodCut,
 } from '@qtech-ems/contracts';
 import { api } from './client';
-import { energyRefetchMs, hourReadFrom, toEnergy } from './queries';
+import { energyRefetchMs, hourReadFrom, isLongRange, orRetry, toEnergy } from './queries';
 import type { EnergyGrain, NodeEnergy } from './types';
 
 // Energy reads on the production day (F-1b). In a module of its own so the entry chunk, which loads
@@ -25,17 +25,20 @@ export interface EnergyParams {
   to: string;
   grain: EnergyGrain;
   /**
-   * Set on a period cut on the production day (F-1b). A "day" bucket is then a production day: the hours are read and
-   * added up per production day. Ignored for other grains. A day that does not start on a whole hour has no
-   * figure (nothing is requested).
+   * Set on a period cut on the production day (F-1b). A "day" bucket is then a production day, summed from its hours
+   * by the server. Ignored for other grains. A day that does not start on a whole hour has no figure (nothing is
+   * requested).
    */
   cut?: PeriodCut | null;
 }
 
-/** The longest span read as hours (the API refuses more: 62 days). */
+/**
+ * The longest span summed per production day, and read as hours for production months (the API refuses more for
+ * both: 62 days).
+ */
 const MAX_HOUR_READ_MS = 62 * 86_400_000;
 
-/** True when a day-grain request is read as hours and added up per production day. */
+/** True when a day-grain request asks the server for production days. */
 export function readsProductionDays(p: {
   grain: EnergyGrain;
   from: string;
@@ -45,6 +48,10 @@ export function readsProductionDays(p: {
   const span = Date.parse(p.to) - Date.parse(p.from);
   return !!p.cut && p.grain === 'day' && span > 0 && span <= MAX_HOUR_READ_MS;
 }
+
+/** The query parameter that asks for production days. */
+export const productionDayParam = (days: boolean): { dayCut?: 'production' } =>
+  days ? { dayCut: 'production' } : {};
 
 /**
  * A window cut on the production day (it starts on a production day start) cannot be built when a day starts on a
@@ -164,18 +171,17 @@ export interface NodeEnergyParams {
  */
 export function useNodeEnergy(
   p: NodeEnergyParams | null,
-  opts: { refetchMs?: number | false } = {},
+  opts: { refetchMs?: number | false; long?: boolean } = {},
 ) {
   const days = p !== null && readsProductionDays(p);
   const months = p !== null && readsProductionMonths(p);
-  const hours = days || months;
   // over 62 days the hours cannot be read in one go (reports stay on midnight there)
   const monthly = p !== null && !months && readsMonthByMonth(p);
   const blocked = p !== null && productionDaysBlocked(p);
   const cut = p?.cut ?? null;
   const select = useCallback(
-    (d: NodeEnergy) => (hours && cut ? withProductionDays(d, cut, months ? 'month' : 'day') : d),
-    [hours, months, cut],
+    (d: NodeEnergy) => (months && cut ? withProductionDays(d, cut, 'month') : d),
+    [months, cut],
   );
   return useQuery({
     queryKey: [
@@ -183,7 +189,13 @@ export function useNodeEnergy(
       'all',
       p === null
         ? null
-        : { ...p, cut: undefined, productionMonths: undefined, grain: hours ? 'hour' : p.grain },
+        : {
+            ...p,
+            cut: undefined,
+            productionMonths: undefined,
+            ...productionDayParam(days),
+            ...(months ? { grain: 'hour' as const } : {}),
+          },
       ...(monthly ? ['production-months'] : []),
     ] as const,
     queryFn: ({ signal }) => {
@@ -197,28 +209,35 @@ export function useNodeEnergy(
           cut!,
         );
       return api.nodeEnergy(
-        { ...rest, from: hourReadFrom(rest.from), ...(hours ? { grain: 'hour' as const } : {}) },
+        {
+          ...rest,
+          from: hourReadFrom(rest.from),
+          ...productionDayParam(days),
+          ...(months ? { grain: 'hour' as const } : {}),
+        },
         signal,
       );
     },
     select,
     enabled: p !== null && !blocked,
     placeholderData: keepPreviousData,
-    refetchInterval: p === null ? false : energyRefetchMs(p.to, opts.refetchMs),
+    refetchInterval: orRetry(
+      p === null
+        ? false
+        : energyRefetchMs(p.to, opts.refetchMs, Date.now(), opts.long ?? isLongRange(p.from, p.to)),
+    ),
   });
 }
 
 /** Device-only view of the same service, as bucket series. Keeps the previous chart on screen while a new range loads. */
-export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
+export function useEnergy(
+  p: EnergyParams,
+  opts: { refetchMs?: number | false; long?: boolean } = {},
+) {
   const ids = [...p.deviceIds].sort();
   const days = readsProductionDays(p);
   const monthly = readsMonthByMonth(p);
   const blocked = productionDaysBlocked(p);
-  const cut = p.cut ?? null;
-  const select = useCallback(
-    (d: NodeEnergy) => toEnergy(days && cut ? withProductionDays(d, cut) : d),
-    [days, cut],
-  );
   return useQuery({
     queryKey: [
       'node-energy',
@@ -227,20 +246,32 @@ export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } 
       p.tagKey,
       p.from,
       p.to,
-      days ? 'hour' : p.grain,
+      p.grain,
+      days,
       ...(monthly ? ['production-months'] : []),
     ] as const,
     queryFn: ({ signal }) => {
-      const grain = days ? ('hour' as const) : p.grain;
       const read = (from: string, to: string) =>
-        api.nodeEnergy({ deviceId: ids, tagKey: p.tagKey, from, to, grain }, signal);
+        api.nodeEnergy(
+          {
+            deviceId: ids,
+            tagKey: p.tagKey,
+            from,
+            to,
+            grain: p.grain,
+            ...productionDayParam(days),
+          },
+          signal,
+        );
       return monthly
-        ? fetchProductionMonths(read, p.from, p.to, cut!)
+        ? fetchProductionMonths(read, p.from, p.to, p.cut!)
         : read(hourReadFrom(p.from), p.to);
     },
-    select,
+    select: toEnergy as (d: NodeEnergy) => ReturnType<typeof toEnergy>,
     enabled: ids.length > 0 && !blocked,
     placeholderData: keepPreviousData,
-    refetchInterval: energyRefetchMs(p.to, opts.refetchMs),
+    refetchInterval: orRetry(
+      energyRefetchMs(p.to, opts.refetchMs, Date.now(), opts.long ?? isLongRange(p.from, p.to)),
+    ),
   });
 }

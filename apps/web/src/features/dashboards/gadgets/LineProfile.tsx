@@ -14,7 +14,7 @@ import { api } from '@/shared/api/client';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { Trend } from '@/shared/api/types';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, liveOptional, sourceUnits, useSourceDevices, readAt } from './data';
 import { dayLabel, hhmm, liveTotal, peakBasisLabel, sumPoints } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -166,7 +166,7 @@ function useLineProfile(ctx: GadgetContext<Options>): GadgetResult<LineProfileDa
   );
   if (data.peak === null)
     return { state: 'empty', reason: 'No good readings for this measurement in this period.' };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(...(results.length ? results : [overview])) };
 }
 
 function View({ data, ctx }: { data: LineProfileData; ctx: GadgetContext<Options> }) {
