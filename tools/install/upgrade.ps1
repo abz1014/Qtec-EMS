@@ -209,8 +209,9 @@ try {
     # ----------------------------------------------------------------- replace
     Write-Head 'Replace'
     if (-not $WhatIfPreference) { Write-Warn 'If the power fails now, EMS will not start by itself: run upgrade.ps1 again.' }
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $prevDir = Join-Path $Root "previous\$stamp"
+    # never reuse a folder: it holds the files of an earlier run (same second, or a PC clock that was set back)
+    $when = Get-Date
+    do { $prevDir = Join-Path $Root "previous\$($when.ToString('yyyyMMdd-HHmmss'))"; $when = $when.AddSeconds(1) } while (Test-Path -LiteralPath $prevDir)
     # a release with a bundled Node.js (answer 156) replaces node\ too (the old copy goes to previous\ with the rest)
     $replaceDirs = @('bin', 'api', 'web', 'db')
     if ((Get-BundledNode $ReleaseDir) -and (Test-Path -LiteralPath (Join-Path $Root 'node'))) { $replaceDirs += 'node' }

@@ -2463,6 +2463,14 @@ Describe 'review A2: the gaps a power cut could fall into (the real upgrade.ps1 
     It 'program folders moved aside by install.ps1 do not start with the PC' {
         (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install.ps1') -Raw) | Should Match '(?s)-BeforeQuarantine \{.{0,300}Set-ServicesStartByHandForReplace'
     }
+    It 'an existing previous\ folder with the same time in its name is not reused' {
+        $s = New-Site 'samestamp'
+        $now = Get-Date
+        0..90 | ForEach-Object { $null = New-Item -ItemType Directory -Force -Path (Join-Path $s.Root ("previous\{0}\bin" -f $now.AddSeconds($_).ToString('yyyyMMdd-HHmmss'))) }
+        $r = Invoke-Harness $s 'upgrade.ps1' @{} @('-KeepPrevious', '100')
+        $r.Code | Should Be 0
+        txt $s 'api\f.txt' | Should Be 'new'
+    }
     It 'a run that fails before it can repair starts nothing and says so, with no empty path' {
         $s = New-Site 'norepair'
         (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'migrate'; migrateTo = '24/false' }).Code | Should Be 7
