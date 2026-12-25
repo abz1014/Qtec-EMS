@@ -213,7 +213,7 @@ function view(): UtilityBillingResponse {
         deviceId: d,
         supplyType: 'utility',
         assignable: false,
-        retiredAt: retirements.get(d) ?? null,
+        retiredAt: mockRetiredAt(d),
         connectionId: null,
       });
     }
