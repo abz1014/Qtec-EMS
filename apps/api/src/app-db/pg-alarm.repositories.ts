@@ -10,6 +10,7 @@ import {
   AlarmListFilter,
   AlarmListPage,
   AlarmPickupInput,
+  AlarmPeak,
   AlarmPickupResult,
   AlarmRow,
   AlarmRuleRecord,
@@ -62,6 +63,7 @@ const PG: SqlDialect = {
   tsParam: (ph) => `${ph}::timestamptz`,
 };
 const ALARM_SELECT_COLS = alarmSelectCols(PG);
+const PG_INCIDENT_COLS = `${INCIDENT_SELECT_COLS}, end_approximate`;
 
 /** 23505 = unique_violation. */
 const isUniqueViolation = (err: unknown): boolean => (err as { code?: string }).code === '23505';
@@ -365,6 +367,129 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
       }
     }
     throw new DuplicateError('alarm pick-up kept racing');
+  }
+
+  async storeCleared(i: AlarmPickupInput, clearedAt: Date, clearReason?: string): Promise<void> {
+    const extreme = i.extremeValue === undefined ? i.value : i.extremeValue;
+    const detail = { ...i.detail, ...(clearReason ? { clearReason } : {}) };
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query<{ id: string }>(
+        `INSERT INTO alarm (id, site_id, rule_id, rule_revision, kind, level, category, device_id, tag_key,
+                            priority, state, started_at, last_pickup_at, cleared_at, peak_value, last_value,
+                            threshold, unit, direction, detail, extreme_value, extreme_at, extreme_phase, revision)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'cleared', $11, $11, $12, $13, $14, $15, $16, $17,
+                 $18::jsonb, $13, $19, $20, 1)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [
+          i.id,
+          i.siteId,
+          i.ruleId,
+          i.ruleRevision,
+          i.kind,
+          i.level,
+          i.category,
+          i.deviceId,
+          i.tagKey,
+          i.priority,
+          i.at,
+          clearedAt,
+          extreme,
+          i.value,
+          i.setpoint,
+          i.unit ?? '',
+          i.direction,
+          JSON.stringify(detail),
+          extreme === null ? null : (i.extremeAt ?? i.at),
+          i.extremePhase ?? null,
+        ],
+      );
+      if (!rows[0]) return;
+      for (const [kind, at] of [
+        ['pickup', i.at],
+        ['dropout', clearedAt],
+      ] as const)
+        await insertTransition(tx, {
+          alarmId: rows[0].id,
+          siteId: i.siteId,
+          kind,
+          value: i.value,
+          at,
+        });
+    });
+  }
+
+  async moveSince(
+    oldId: string,
+    newId: string,
+    since: Date,
+    oldPeak: AlarmPeak | null,
+  ): Promise<void> {
+    type Row = {
+      id: string;
+      site_id: string;
+      direction: string;
+      acknowledged_at: Date | null;
+      acknowledged_by: string | null;
+      ack_note: string | null;
+      extreme_value: number | null;
+      extreme_at: Date | null;
+      extreme_phase: string | null;
+    };
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query<Row>(
+        `SELECT id, site_id, direction, acknowledged_at, acknowledged_by, ack_note, extreme_value, extreme_at,
+                extreme_phase
+           FROM alarm WHERE id = $1 OR id = $2 FOR UPDATE`,
+        [oldId, newId],
+      );
+      const old = rows.find((r) => r.id === oldId);
+      const now = rows.find((r) => r.id === newId);
+      if (!old || !now) return;
+      // the system's own "superseded" mark is not an operator's acknowledgement
+      if (old.acknowledged_at && old.acknowledged_at >= since && old.acknowledged_by !== 'system') {
+        await tx.execute(
+          `UPDATE alarm SET acknowledged_at = $2, acknowledged_by = $3, ack_note = $4, revision = revision + 1
+            WHERE id = $1 AND acknowledged_at IS NULL`,
+          [newId, old.acknowledged_at, old.acknowledged_by, old.ack_note],
+        );
+        await tx.execute(
+          `UPDATE alarm_transition SET alarm_id = $2 WHERE alarm_id = $1 AND kind = 'ack' AND time >= $3`,
+          [oldId, newId, since],
+        );
+        const note = 'superseded by a new pick-up';
+        await tx.execute(
+          `UPDATE alarm SET acknowledged_at = $2, acknowledged_by = 'system', ack_note = $3,
+                            revision = revision + 1
+            WHERE id = $1`,
+          [oldId, since, note],
+        );
+        await insertTransition(tx, {
+          alarmId: oldId,
+          siteId: old.site_id,
+          kind: 'ack',
+          actorName: 'system',
+          note,
+          at: since,
+        });
+      }
+      if (old.extreme_at && old.extreme_at >= since && old.extreme_value !== null) {
+        const worse =
+          now.extreme_value === null ||
+          (old.direction === 'low'
+            ? old.extreme_value < now.extreme_value
+            : old.extreme_value > now.extreme_value);
+        const set = `UPDATE alarm SET extreme_value = $2, peak_value = $2, extreme_at = $3, extreme_phase = $4,
+                                      revision = revision + 1 WHERE id = $1`;
+        if (worse)
+          await tx.execute(set, [newId, old.extreme_value, old.extreme_at, old.extreme_phase]);
+      }
+      if (oldPeak)
+        await tx.execute(
+          `UPDATE alarm SET extreme_value = $2, peak_value = $2, extreme_at = $3, extreme_phase = $4,
+                            revision = revision + 1 WHERE id = $1`,
+          [oldId, oldPeak.value, oldPeak.at, oldPeak.phase],
+        );
+    });
   }
 
   async dropout(
@@ -708,7 +833,7 @@ export class PgIncidentRepository implements IncidentRepository {
 
   private async getRecord(id: string): Promise<IncidentRecord | null> {
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE id = $1`,
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE id = $1`,
       [id],
     );
     return rows[0] ? toIncidentRecord(rows[0]) : null;
@@ -758,12 +883,28 @@ export class PgIncidentRepository implements IncidentRepository {
     return ok ? this.getRecord(incidentId) : null;
   }
 
-  async close(id: string, endedAt: Date): Promise<IncidentRecord | null> {
-    await this.db.execute(`UPDATE incident SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`, [
-      id,
-      endedAt,
-    ]);
+  async close(id: string, endedAt: Date, approximate = false): Promise<IncidentRecord | null> {
+    await this.db.execute(
+      `UPDATE incident SET ended_at = $2, end_approximate = $3 WHERE id = $1 AND ended_at IS NULL`,
+      [id, endedAt, approximate],
+    );
     return this.getRecord(id);
+  }
+
+  async correctEnd(id: string, endedAt: Date): Promise<void> {
+    await this.db.execute(
+      `UPDATE incident SET ended_at = $2, end_approximate = false WHERE id = $1 AND end_approximate`,
+      [id, endedAt],
+    );
+  }
+
+  async approximateEnds(siteId: string, since: Date): Promise<IncidentRecord[]> {
+    const rows = await this.db.query<IncidentRow>(
+      `SELECT ${PG_INCIDENT_COLS} FROM incident
+        WHERE site_id = $1 AND end_approximate AND ended_at >= $2 ORDER BY started_at, id`,
+      [siteId, since],
+    );
+    return rows.map(toIncidentRecord);
   }
 
   async find(id: string): Promise<IncidentRecord | null> {
@@ -782,7 +923,7 @@ export class PgIncidentRepository implements IncidentRepository {
 
   async listOpen(siteId: string): Promise<IncidentRecord[]> {
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE site_id = $1 AND ended_at IS NULL
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE site_id = $1 AND ended_at IS NULL
         ORDER BY started_at DESC, id DESC`,
       [siteId],
     );
@@ -807,7 +948,7 @@ export class PgIncidentRepository implements IncidentRepository {
     }
     const lim = add(limit + 1);
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE ${where.join(' AND ')}
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE ${where.join(' AND ')}
         ORDER BY started_at DESC, id DESC LIMIT ${lim}`,
       params,
     );
