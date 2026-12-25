@@ -25,6 +25,19 @@ const NOT_SET = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])) as SiteLim
 
 let edits: Partial<SiteSettings> = {};
 
+/** Registered by the billing mock: with one utility connection the contract MDI is its sanctioned load. */
+export const mockOneFigure: {
+  /** Undefined: no single figure, the setting holds. */
+  read?: () => number | null | undefined;
+  write?: (kw: number | null) => void;
+  reset?: () => void;
+} = {};
+
+/** A second connection ends the single figure: the setting keeps the value in force. */
+export function keepMockContractMdi(kw: number | null): void {
+  edits = { ...edits, contractMdiKw: kw };
+}
+
 /** The demo site's contract MDI now (the billing mock copies it as the first sanctioned load). */
 export const mockContractMdiKw = (): number | null =>
   edits.contractMdiKw !== undefined ? edits.contractMdiKw : mdiOff() ? null : 750;
@@ -32,6 +45,7 @@ export const mockContractMdiKw = (): number | null =>
 /** Test helper: back to the seeded values. */
 export function resetMockSettings(): void {
   edits = {};
+  mockOneFigure.reset?.();
 }
 
 /** GET/PUT /settings/site/:id for the single demo site. The mock does not enforce roles (the UI does). */
@@ -40,7 +54,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   if (!m) return undefined;
   const siteId = decodeURIComponent(m[1]!);
   if (siteId !== SITE) return notFound(`site "${siteId}" not found`);
-  const now = (): SiteSettings => ({
+  const stored = (): SiteSettings => ({
     ...NOT_SET,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
@@ -49,6 +63,11 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
     demandMethod: 'fixed',
     ...edits,
   });
+  const now = (): SiteSettings => {
+    const s = stored();
+    const figure = mockOneFigure.read?.();
+    return figure === undefined ? s : { ...s, contractMdiKw: figure };
+  };
   if (method === 'PUT') {
     const parsed = SiteSettingsUpdateSchema.safeParse(body);
     if (!parsed.success)
@@ -59,6 +78,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
     edits = { ...edits, ...parsed.data };
+    if (parsed.data.contractMdiKw !== undefined) mockOneFigure.write?.(parsed.data.contractMdiKw);
   } else if (method !== 'GET') return undefined;
   return json(now());
 };

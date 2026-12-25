@@ -597,8 +597,14 @@ export function ConnectionCard({
         <p className="bill-value">{kwText(c.sanctionedLoadKw)} today</p>
       )}
       <p className="k2-note">
-        Demand alarms use the contract maximum demand, a separate figure in{' '}
-        <Link to="/setup/settings">Limits and targets</Link>.
+        {state.connections.length === 1 ? (
+          'This is also the contract maximum demand used by gauges, reports and demand alarms.'
+        ) : (
+          <>
+            With several connections there is no single figure: gauges, reports and demand alarms
+            use the contract maximum demand in <Link to="/setup/settings">Limits and targets</Link>.
+          </>
+        )}
       </p>
       {loads.length > 0 && (
         <ul className="bill-rows" aria-label={`Sanctioned loads of ${c.name}`}>

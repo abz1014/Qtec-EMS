@@ -1,7 +1,8 @@
-import type { Role, UtilityBillingResponse } from '@qtech-ems/contracts';
+import type { Role, SiteSettings, UtilityBillingResponse } from '@qtech-ems/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { initMockAuth } from './auth';
 import { billingHandler, bumpMockBillingRevision, resetMockBilling } from './billing';
+import { resetMockSettings, settingsHandler } from './settings';
 
 const as = (role: Role) => {
   window.history.replaceState(null, '', `/?mockRole=${role}`);
@@ -26,6 +27,7 @@ const C = '/connections/conn-1';
 
 beforeEach(() => {
   sessionStorage.clear();
+  resetMockSettings();
   resetMockBilling();
   as('admin');
 });
@@ -37,6 +39,25 @@ describe('billing mock', () => {
     expect(body.connections[0]).toMatchObject({ billingDay: 1, sanctionedLoadKw: 750 });
     expect(body.connections[0]!.incomerDeviceIds).toEqual(['mtr-10']);
     expect(body.unassignedDeviceIds).toEqual([]);
+  });
+
+  it('gives the settings the sanctioned load of the only connection', async () => {
+    const mdi = async () => {
+      const path = '/settings/site/site1';
+      const r = settingsHandler({
+        path,
+        url: new URL(`http://x${path}`),
+        method: 'GET',
+        body: undefined,
+        headers: new Headers(),
+      })!;
+      return ((await r.json()) as SiteSettings).contractMdiKw;
+    };
+    await call('POST', `${C}/sanctioned-loads`, { revision: 1, startDate: '2020-01-01', kw: 900 });
+    expect(await mdi()).toBe(900);
+    await call('POST', '/connections', { name: 'Second' });
+    await call('POST', `${C}/sanctioned-loads`, { revision: 2, startDate: '2021-01-01', kw: 1200 });
+    expect(await mdi()).toBe(900);
   });
 
   it('stores the demand choice, keeps it when left out, and refuses another', async () => {

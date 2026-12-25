@@ -56,10 +56,7 @@ describe('BillPage', () => {
     expect(screen.queryByRole('button', { name: /Choose meters/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete Utility/ })).toBeNull();
     expect(screen.queryByText(/same prices/)).toBeNull();
-    expect(screen.getByRole('link', { name: 'Limits and targets' })).toHaveAttribute(
-      'href',
-      '/setup/settings',
-    );
+    expect(screen.getByText(/also the contract maximum demand/)).toBeInTheDocument();
   });
 
   it('an admin sets the billing day, adds and changes bill dates over a year end', async () => {
@@ -266,6 +263,10 @@ describe('BillPage', () => {
     expect(problems).toHaveTextContent('is not assigned to any connection');
     expect(problems).not.toHaveTextContent('mtr-10');
     expect(screen.getByText(/All connections use the same prices/)).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Limits and targets' })[0]).toHaveAttribute(
+      'href',
+      '/setup/settings',
+    );
     expect(screen.getAllByText(/This bill has no meter/)).toHaveLength(2);
 
     await press('Choose meters for Second bill');

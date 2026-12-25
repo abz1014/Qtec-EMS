@@ -29,7 +29,7 @@ import {
 import * as engine from '../engine';
 import { currentMockRole } from './auth';
 import { mockHierarchy } from './hierarchy';
-import { mockContractMdiKw } from './settings';
+import { keepMockContractMdi, mockContractMdiKw, mockOneFigure } from './settings';
 import { json, notFound, type MockHandler } from './types';
 
 /**
@@ -92,6 +92,23 @@ function state(): Row[] {
   }
   return rows;
 }
+
+/** The load in force today on a site with one connection, or undefined. */
+function figure(): number | null | undefined {
+  const [c, ...more] = state();
+  if (!c || more.length > 0) return undefined;
+  const p = zonedParts(Date.now(), SITE_TIMEZONE);
+  return sanctionedLoadOn(c.sanctionedLoads, `${p.y}-${pad(p.m)}-${pad(p.d)}`)?.kw ?? null;
+}
+
+mockOneFigure.read = figure;
+mockOneFigure.reset = () => resetMockBilling();
+mockOneFigure.write = (kw) => {
+  const c = state()[0]!;
+  if (figure() === undefined || figure() === kw) return;
+  c.sanctionedLoads = kw === null ? [] : [{ id: `load-new-${++seq}`, startDate: null, kw }];
+  c.revision += 1;
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -307,6 +324,8 @@ function write(rest: string, method: string, body: unknown, url: URL): string | 
   if (!id) {
     const input = parse(ConnectionCreateSchema, body);
     freeName(input.name);
+    const only = figure();
+    if (only !== undefined) keepMockContractMdi(only);
     state().push({
       id: `conn-new-${++seq}`,
       name: input.name,

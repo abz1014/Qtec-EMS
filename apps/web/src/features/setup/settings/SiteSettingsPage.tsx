@@ -13,9 +13,11 @@ import {
 } from '@qtech-ems/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { useBilling } from '@/features/setup/v2/bill/useBilling';
 import { api } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
@@ -49,6 +51,8 @@ function hintOf(f: LimitField, text: string): string | undefined {
 
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
+  // with one utility connection the contract demand is its sanctioned load, typed on the bill page
+  const fromBill = useBilling(data.siteId).data?.connections.length === 1;
   const reason = useDisabledReason('limits.write');
   const [text, setText] = useState(
     () =>
@@ -65,7 +69,10 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const [method, setMethod] = useState<DemandMethod>(methodNow);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const parsed = FIELDS.map((f) => ({ f, ...parse(text[f.name], f) }));
+  // a value that lives on the bill page is shown as it is now, and never sent from here
+  const shownText = (name: FieldName) =>
+    fromBill && name === 'contractMdiKw' ? show(data.contractMdiKw) : text[name];
+  const parsed = FIELDS.map((f) => ({ f, ...parse(shownText(f.name), f) }));
   // only the changed fields are sent, so the audit log names exactly what changed
   const changes: SiteSettingsUpdate = {
     ...Object.fromEntries(
@@ -130,18 +137,28 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             <Field
               key={f.name}
               label={f.label}
-              hint={hintOf(f, text[f.name])}
-              error={parse(text[f.name], f).error ?? pairError(f.name)}
+              hint={hintOf(f, shownText(f.name))}
+              error={parse(shownText(f.name), f).error ?? pairError(f.name)}
             >
               <TextInput
                 inputMode="decimal"
-                value={text[f.name]}
-                readOnly={!!reason}
+                value={shownText(f.name)}
+                readOnly={!!reason || (fromBill && f.name === 'contractMdiKw')}
                 onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
                 placeholder="Not set"
               />
             </Field>
           ))}
+          {fromBill && g.fields.some((f) => f.name === 'contractMdiKw') && (
+            <p className="m-0 text-sm text-muted">
+              The contract maximum demand is the sanctioned load of the utility connection. Change
+              it on the{' '}
+              <Link className="underline" to="/setup/utility-connection">
+                Utility connection (bill)
+              </Link>{' '}
+              page.
+            </p>
+          )}
           {inactive
             .filter((w) => g.fields.some((f) => f.name === w.warn))
             .map((w) => (
