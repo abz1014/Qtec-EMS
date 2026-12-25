@@ -141,8 +141,8 @@ export function evaluateThreshold(rule: ThresholdRule, ctx: EvalCtx): Condition[
     readings,
     rule.tagKey,
     undefined,
-    rule.delayOnS > 0,
-    rule.delayOffS > 0,
+    rule.delayed?.on ?? rule.delayOnS > 0,
+    rule.delayed?.off ?? rule.delayOffS > 0,
   );
 }
 
@@ -161,7 +161,7 @@ export function evaluateDerived(rule: DerivedRule, ctx: EvalCtx): Condition[] {
     r ? [r] : [],
     null,
     rule.metric,
-    rule.delayOnS > 0,
-    rule.delayOffS > 0,
+    rule.delayed?.on ?? rule.delayOnS > 0,
+    rule.delayed?.off ?? rule.delayOffS > 0,
   );
 }

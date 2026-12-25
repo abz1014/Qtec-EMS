@@ -57,6 +57,8 @@ export interface RuleBase {
   deviceIds: readonly string[];
   delayOnS: number;
   delayOffS: number;
+  /** Replay copies only: whether the rule's own delays are set (the replay's `delayOnS` can be 0 for a set delay). */
+  delayed?: { on: boolean; off: boolean };
   /** Built-in rule (priority and enabled are the only editable parts). */
   builtIn?: boolean;
   /**

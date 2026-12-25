@@ -49,9 +49,9 @@ export function evaluateMdi(rule: DemandMdiRule, ctx: EvalCtx): Condition[] {
       ? null
       : Math.round((kw / mdi) * 1000) / 10;
   };
-  const pct = pctOf(extremeFor('high', rule.delayOnS > 0));
+  const pct = pctOf(extremeFor('high', rule.delayed?.on ?? rule.delayOnS > 0));
   // a rule with a clear delay clears only when the whole replayed minute was back (live: the same reading)
-  const backPct = rule.delayOffS > 0 ? pctOf('max') : pct;
+  const backPct = (rule.delayed?.off ?? rule.delayOffS > 0) ? pctOf('max') : pct;
   const statusOf = (limit: number): Condition['status'] => {
     if (pct === null || backPct === null) return 'unknown';
     if (levelStatus('high', pct, limit, MDI_DEADBAND_POINTS) === 'violating') return 'violating';

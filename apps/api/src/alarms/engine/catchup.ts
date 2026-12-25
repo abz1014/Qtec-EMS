@@ -10,7 +10,8 @@
  * `SKIPPED_REASON`.
  *
  * A stored minute carries its average, lowest and highest reading. Which one a limit is checked against is decided
- * by the evaluators (`extremeFor`, owner answer 30); rule delays are whole minutes here (`wholeMinutes`).
+ * by the evaluators (`extremeFor`, owner answer 30). Delays are counted in whole minutes (`wholeMinutes`); a found
+ * alarm is stamped with the start of the last minute its delay needed (`replayDelayS`, from answer 32).
  */
 import type { AlarmEngineCore } from './engine';
 import { tagFamily } from './derived';
@@ -51,15 +52,24 @@ export const SKIPPED_REASON: Partial<Record<RuleType, string>> = {
 
 /**
  * Minute data cannot show less than a minute: a delay is rounded up to whole minutes. Owner answer 31 covers only
- * delays under 60 s (up to 1 minute); longer ones are rounded the same way here. Answer 32 covers the time stamp of
- * a found alarm (the start of the minute), not the delays.
+ * delays under 60 s (up to 1 minute); longer ones are rounded the same way here.
  */
 export function wholeMinutes(delayS: number): number {
   return Math.ceil(delayS / (BUCKET_MS / 1000)) * (BUCKET_MS / 1000);
 }
 
+/**
+ * The delay a replay core counts. A delay needs `wholeMinutes` of minutes that show the condition; the alarm is
+ * decided when the readings of the last of them arrive and stamped with that minute's start ("start of the minute",
+ * owner answer 32), so the replay counts one minute less: 30 s and 60 s count as 0, 150 s as 120 s. The clear delay
+ * the same way.
+ */
+function replayDelayS(delayS: number): number {
+  return delayS > 0 ? wholeMinutes(delayS) - BUCKET_MS / 1000 : 0;
+}
+
 export interface RulePartition {
-  /** Copies with their delays in whole minutes: for the replay core only. */
+  /** Copies with their delays as a replay counts them (`replayDelayS`): for the replay core only. */
   replayable: EngineRule[];
   /** Enabled rules left out, counted by type. */
   skipped: Map<RuleType, number>;
@@ -83,8 +93,9 @@ export function partitionRules(rules: Iterable<EngineRule>): RulePartition {
     if (CATCHUP_TYPES.has(type))
       replayable.push({
         ...r,
-        delayOnS: wholeMinutes(r.delayOnS),
-        delayOffS: wholeMinutes(r.delayOffS),
+        delayOnS: replayDelayS(r.delayOnS),
+        delayOffS: replayDelayS(r.delayOffS),
+        delayed: { on: r.delayOnS > 0, off: r.delayOffS > 0 },
       });
     else skipped.set(type, (skipped.get(type) ?? 0) + 1);
   }
@@ -222,13 +233,14 @@ export async function replayWindow(
           deltas.push({ deviceId: p.deviceId, tagKey: p.tagKey, v: null, q: 2, t: b });
         }
       }
-      advance(b);
+      // no tick on the minute's start before its readings: a delay is decided on them, never on the minute before
+      advance(b - REPLAY_TICK_MS);
       if (deltas.length > 0) {
         buckets += 1;
         emit(core.ingest(deltas, b));
       }
     }
   }
-  advance(win.toMs);
+  advance(win.toMs - REPLAY_TICK_MS);
   return { buckets, rows };
 }
