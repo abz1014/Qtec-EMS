@@ -3,6 +3,7 @@ import { auditHandler } from './audit';
 import { deviceExtHandler } from './devices-ext';
 import { authHandler } from './auth';
 import { devicesHandler } from './devices';
+import { energyGuardHandler } from './energyGuard';
 import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { incidentsHandler } from './incidents';
@@ -53,6 +54,7 @@ export const mockHandlers: readonly MockHandler[] = [
   overviewHandler,
   devicesHandler,
   healthHandler,
+  energyGuardHandler,
   energyHandler,
   eventsHandler,
   alarmsHandler,

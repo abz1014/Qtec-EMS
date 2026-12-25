@@ -870,11 +870,19 @@ paths:
         other children (the Energy balance residual); it is null when the Total or any child has no
         data, never an inflated number. `coverage` / `unmeteredCoverage` say how many of the meters behind
         the total or the remainder have data and name the missing ones with the reason
-        (`communication_lost`, `no_data`); a retired meter counts only for time before its retirement date (never listed after it). A node without a
+        (`communication_lost` live only, `no_data` for the period, `no_energy_reading`, `setup_no_tag`, `setup_not_counter`, `setup_unit`); a meter with data for under 90% of the period is also listed missing (with its share `pct`, 0..1), one at 90 to 95% is listed in `low`, and either makes `unmeteredTotal` null (F-10); a retired meter counts only for time before its retirement date (never listed after it). A node without a
         Total meter is the sum of its measured children. With `deviceId` the call is device-only and
         `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
         hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
+
+        Each device also carries `coverage` (0..1, F-10): the share of the period it has data for, counted over
+        all the minutes of the period (estimated gap minutes count as covered), from the later of the meter's
+        enabled date and its first reading (the same start as data health); the hour in progress, and the hour that just
+        ended for its first 10 minutes, are not judged. A meter retired inside the window is judged up to its
+        retirement date. It is absent when the meter has no data or the period is not yet judged. `reason` (same values as above) is set only on a device-only call, and only when the meter has no data in
+        the period or is offline now; a meter with some data online shows its
+        `coverage` instead.
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - name: tagKey
@@ -965,7 +973,11 @@ paths:
         no data in the period, `coverage` names it and the summary residual is null (never an inflated one) while
         the summary incomer and children are the sums of the meters with data. Retired
         (disabled) devices count only for time before their retirement date, and never when they have none (OD-05,
-        replacing the 2026-12-04 rule). Type: `EnergyBalance` in `@qtech-ems/contracts`.
+        replacing the 2026-12-04 rule). The estimated part of the incomer and children energy (gap energy spread from
+        the meter counter, #304; shared out by the estimated minutes of each bucket) is `incomerEstimatedKwh` and
+        `childrenEstimatedKwh` in the summary and per bucket; `estimatedPct` is the estimated share, in percent, of the
+        larger of the two sums. Screens mark the estimated part and add a note to the loss % above 5%.
+        Type: `EnergyBalance` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
@@ -1001,10 +1013,11 @@ paths:
         '200': { description: SiteSettings }
         '404': { $ref: '#/components/responses/Error' }
     put:
-      summary: Change site settings (engineer)
+      summary: Change site settings (limits admin, demand setup engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}`: the first two a positive number, or null to clear;
-        omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}` and the "Limits and targets"
+        numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
+        administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
       parameters:
         - name: id

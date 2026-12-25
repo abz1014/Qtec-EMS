@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
+import { CoverageNote } from '@/shared/ui';
 import { api } from '@/shared/api/client';
 import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
@@ -27,7 +28,7 @@ import {
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { builderMeters, energyGrid, stackSources, subtreeMeters } from './stack';
+import { builderMeters, deviceCoverage, energyGrid, stackSources, subtreeMeters } from './stack';
 import { trendStackedOption } from './trendOption';
 
 type Grain = 'hour' | 'day';
@@ -46,7 +47,8 @@ export function EnergyByMeter({
   const h = useHierarchy();
   // An old /trends/energy link (meters, metric, preset, from, to) opens the same view; read once per mount.
   const [params] = useSearchParams();
-  const [legacy] = useState(() => parseLegacyQuery('energy', params, Date.now()));
+  const cut = usePeriodCut();
+  const legacy = useMemo(() => parseLegacyQuery('energy', params, Date.now(), cut), [params, cut]);
   const allSources = useMemo(() => stackSources(h.data), [h.data]);
   // `meters` narrows the bars to the bar holding each linked meter (an area's own Total meter counts for the
   // meters below it). Meters that no longer exist or are retired are dropped; the user can undo the narrowing.
@@ -88,7 +90,6 @@ export function EnergyByMeter({
     legacy.period === 'today' || legacy.period === 'yesterday' ? 'hour' : 'day',
   );
   const now = useNow(period === 'today' || period === 'last_24h' ? 60_000 : null);
-  const cut = usePeriodCut();
   const todayText = useTodayLabel();
   const range = useMemo(
     () => trendRange(period, now, customWindow, cut),
@@ -145,6 +146,11 @@ export function EnergyByMeter({
     }));
     return { times: g.times, rows };
   }, [q.data, sources]);
+
+  const coverage = useMemo(
+    () => deviceCoverage(q.data?.devices ?? [], sources, h.data),
+    [q.data, sources, h.data],
+  );
 
   const cats = view.times.map((t) =>
     grain === 'hour'
@@ -229,11 +235,15 @@ export function EnergyByMeter({
         </div>
       ) : (
         <>
+          <CoverageNote coverage={coverage} className="trends-warn" />
           <Legend
             items={view.rows.map((r) => ({
               name: r.name,
               color: r.color,
-              val: r.data.reduce<number>((a, v) => a + (v ?? 0), 0),
+              // a meter with no reading at all has no total: a dash, never 0 kWh
+              val: r.data.every((v) => v === null)
+                ? null
+                : r.data.reduce<number>((a, v) => a + (v ?? 0), 0),
               unit: 'kWh',
               dp: 0,
             }))}

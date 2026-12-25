@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -25,8 +26,12 @@ type Store struct {
 	pool     *pgxpool.Pool
 	password string
 	desc     string
+	log      *slog.Logger  // nil = slog.Default
 	lastGood lastGoodState // markLastGood's failures: the skip and the warnings
 }
+
+// SetLogger sets where Sync reports held counters.
+func (s *Store) SetLogger(l *slog.Logger) { s.log = l }
 
 // New builds a Store for the configured database. It does not connect: the
 // pool dials lazily, so the collector can start (and buffer) while the
@@ -67,10 +72,10 @@ func New(ctx context.Context, db config.Database, password string) (*Store, erro
 func checkCAFile(path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("store: database.sslrootcert %q cannot be read: %w", path, err)
+		return fmt.Errorf("store: database.sslrootcert \"%s\" cannot be read: %w", path, err)
 	}
 	if !x509.NewCertPool().AppendCertsFromPEM(b) {
-		return fmt.Errorf("store: database.sslrootcert %q holds no PEM certificate", path)
+		return fmt.Errorf("store: database.sslrootcert \"%s\" holds no PEM certificate", path)
 	}
 	return nil
 }
@@ -129,11 +134,11 @@ func scrub(err error, password string) error {
 
 func init() {
 	storage.Register(config.EnginePostgres, func(ctx context.Context, db config.Database, password string) (storage.Backend, error) {
-		s, err := New(ctx, db, password)
+		g, err := newGuard(ctx, db, password)
 		if err != nil {
 			return nil, err
 		}
-		return s, nil
+		return g, nil
 	})
 }
 

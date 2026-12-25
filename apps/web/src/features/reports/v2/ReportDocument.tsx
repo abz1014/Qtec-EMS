@@ -17,15 +17,30 @@ import {
   type ReportChart,
   type ReportMeta,
   type ReportView,
+  splitColumns,
 } from './view';
 import './reports-v2.css';
+
+/** Most series that get a legend, on paper and on a wide screen; above that it is longer than it is useful. */
+const MAX_LEGEND_SERIES = 25;
+/** Most series whose legend a phone-width screen shows; the stylesheet swaps it for the sentence above that. */
+const MAX_LEGEND_SERIES_NARROW = 5;
 
 /**
  * The mockup chart preset as an ECharts option, drawn by the all-modules `EChart`. (`PresetChart` creates its
  * instance before its lazy chart modules are registered, so a bar or line series is never laid out the first
  * time a page uses it: a kit follow-up, see the PR.)
  */
-function Chart({ chart, label }: { chart: ReportChart; label: string }) {
+function Chart({
+  chart,
+  label,
+  manySeries,
+}: {
+  chart: ReportChart;
+  label: string;
+  /** One series per source: the legend is drawn under the chart, not on it, however many lines it takes. */
+  manySeries?: boolean;
+}) {
   const option = useMemo(() => {
     const C = readPresetColors();
     if (chart.kind === 'hbar')
@@ -38,7 +53,7 @@ function Chart({ chart, label }: { chart: ReportChart; label: string }) {
       series: chart.series,
       yName: chart.yName,
       ...(chart.unit ? { unit: chart.unit } : {}),
-      ...(chart.legend === false ? { legend: false } : {}),
+      ...(chart.legend === false || manySeries ? { legend: false } : {}),
       ...(chart.limit ? { limit: chart.limit } : {}),
     };
     return chart.kind === 'line'
@@ -46,11 +61,39 @@ function Chart({ chart, label }: { chart: ReportChart; label: string }) {
       : chart.kind === 'stackedBar'
         ? stackedBarOption(data, C)
         : barOption(data, C);
-  }, [chart]);
+  }, [chart, manySeries]);
+  const count = manySeries && chart.kind !== 'hbar' ? chart.series.length : 0;
+  // from 6 to 25 sources both the list and the sentence are there, and the stylesheet picks one:
+  // paper always has the list, a phone-width screen the sentence, also after a resize
+  const swap = count > MAX_LEGEND_SERIES_NARROW && count <= MAX_LEGEND_SERIES ? ' rep-swap' : '';
+  // the same colours the preset gave the bars
+  const legend =
+    count > 0 && count <= MAX_LEGEND_SERIES
+      ? (option.series as { name: string; itemStyle?: { color?: string } }[])
+          .slice(0, count)
+          .map((s) => ({ name: s.name, color: s.itemStyle?.color }))
+      : null;
   return (
-    <div role="img" aria-label={label}>
-      <EChart option={option} height={300} />
-    </div>
+    <>
+      <div role="img" aria-label={label}>
+        <EChart option={option} height={300} />
+      </div>
+      {legend && (
+        <ul className={`rep-legend${swap}`} aria-label="Chart legend">
+          {legend.map((s, i) => (
+            <li key={i}>
+              <span style={{ background: s.color }} aria-hidden="true" />
+              {s.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      {count > MAX_LEGEND_SERIES_NARROW && (
+        <div className={`rep-kn rep-nolegend${swap}`}>
+          Chart legend not shown: too many sources. Each one has its own column in the table below.
+        </div>
+      )}
+    </>
   );
 }
 
@@ -170,6 +213,10 @@ export function ReportDocument({
               <div key={k}>
                 <dt>{k}</dt>
                 <dd>{v}</dd>
+                {/* printed only: on screen the same line is the footnote under the last block */}
+                {k === 'Period' && meta.periodNote && (
+                  <dd className="rep-pnote">{meta.periodNote}</dd>
+                )}
               </div>
             ))}
           </dl>
@@ -185,22 +232,32 @@ export function ReportDocument({
             ))}
           </div>
           <div className="rep-chart">
-            <Chart chart={view.chart} label={`${title} chart`} />
-          </div>
-          <div
-            className="rep-tblwrap"
-            tabIndex={0}
-            role="group"
-            aria-label={`${meta.title} table, scrollable`}
-          >
-            <Table
-              headers={view.headers}
-              rows={view.rows}
-              totalRow={view.totalRow}
-              shareCol={view.shareCol}
-              label={`${meta.title} table`}
+            <Chart
+              chart={view.chart}
+              label={`${title} chart`}
+              manySeries={view.columnsPerTable !== undefined}
             />
           </div>
+          {splitColumns(view.headers, view.rows, view.columnsPerTable).map((t, i, all) => {
+            const part = all.length > 1 ? ` ${i + 1} of ${all.length}` : '';
+            return (
+              <div
+                key={i}
+                className={`rep-tblwrap${view.columnsPerTable ? ' rep-bysource' : ''}`}
+                tabIndex={0}
+                role="group"
+                aria-label={`${meta.title} table${part}, scrollable`}
+              >
+                <Table
+                  headers={t.headers}
+                  rows={t.rows}
+                  totalRow={view.totalRow}
+                  shareCol={view.shareCol}
+                  label={`${meta.title} table${part}`}
+                />
+              </div>
+            );
+          })}
           {[...(view.sub ? [view.sub] : []), ...(view.moreSubs ?? [])].map((sub) => (
             <Fragment key={sub.title}>
               <h3 className="rep-h3">{sub.title}</h3>
@@ -224,6 +281,7 @@ export function ReportDocument({
               </ul>
             </>
           )}
+          {meta.periodNote && <p className="rep-footnote rep-noprint">{meta.periodNote}</p>}
         </div>
         <div className="rep-docfoot">
           <span>Generated by Q-Tech EMS</span>

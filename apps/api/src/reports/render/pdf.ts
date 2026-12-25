@@ -247,6 +247,12 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   doc.font(B).fontSize(18).fillColor(INK);
   oneLine(doc, model.title, left, y, contentW);
   y += 24;
+  if (model.banner) {
+    doc.font(B).fontSize(10).fillColor(INK);
+    const h = doc.heightOfString(model.banner, { width: contentW });
+    doc.text(model.banner, left, y, { width: contentW });
+    y += h + 4;
+  }
   if (model.subtitle) {
     doc.font(R).fontSize(9.5).fillColor(MUTED);
     const h = doc.heightOfString(model.subtitle, { width: contentW });
@@ -277,6 +283,12 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       rowH = Math.max(rowH, h);
     }
     y += Math.max(rowH, 11) + 3;
+    // the line under the period, under the row that holds it
+    if (i === 2 && model.meta.periodNote) {
+      doc.font(R).fontSize(7.5).fillColor(MUTED);
+      doc.text(model.meta.periodNote, left, y - 2, { width: contentW });
+      y += doc.heightOfString(model.meta.periodNote, { width: contentW }) + 1;
+    }
   }
   y += 4;
 

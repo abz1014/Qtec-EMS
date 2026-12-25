@@ -265,10 +265,12 @@ describe("presets cut on the production day (F-1b)", () => {
     expect(iso(jan.current.from)).toBe("2026-12-01T06:00:00+05:00");
   });
 
-  it("the other presets keep their midnight cuts even with a calendar", () => {
+  it("without a calendar (reports) the rolling presets are as they were", () => {
     const now = pkt(2026, 12, 3, 3, 0);
     for (const p of ["last_24h", "last_7d", "last_30d", "this_year", "last_12m_over_prev"] as const)
-      expect(resolvePeriod(p, now, "none", cut)).toEqual(resolvePeriod(p, now));
+      expect(resolvePeriod(p, now).cut).toBeNull();
+    expect(iso(resolvePeriod("last_7d", now).current.from)).toBe("2026-11-27T00:00:00+05:00");
+    expect(iso(resolvePeriod("this_year", now).current.from)).toBe("2026-01-01T00:00:00+05:00");
   });
 
   it("a 07:00 day start moves every cut", () => {

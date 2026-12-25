@@ -107,6 +107,8 @@ async function make(
     retired?: string[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
+    /** "Limits and targets" values by setting key; read at every rule rebuild, so a test may change them. */
+    limits?: Record<string, number>;
     /** Catch-up (D-3): the stored sign of life of the previous run, and the 1-minute history of the gap. */
     heartbeat?: number;
     /** A catch-up window an earlier run left unfinished (`alarm_catchup_pending`). */
@@ -233,6 +235,7 @@ async function make(
       get: jest.fn(async (_site: string, key: string) => {
         if (opts.failSettingsGet && (key === HEARTBEAT_KEY || key === PENDING_KEY))
           throw new Error('database blip');
+        if (opts.limits && key in opts.limits) return { value: { v: opts.limits[key] } };
         if (key === HELD_KEY) return opts.held ? { value: opts.held } : null;
         return key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
@@ -3727,6 +3730,219 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
   });
 });
 
+describe('N-12 two alarm levels in the engine host', () => {
+  const ROW = '22222222-2222-4222-8222-222222222222';
+  /** The seeded W5 rule with every value empty: it follows "Limits and targets". */
+  const seeded = (kind: string, params: Record<string, null>) =>
+    ruleRec({
+      name: kind === 'voltage_ln' ? 'Phase voltage' : 'Power factor',
+      kind,
+      legacy: true,
+      params,
+      doc: {},
+    });
+  const volts = seeded('voltage_ln', { nominalV: null, tolPct: null });
+  const openRow = (over: Record<string, unknown> = {}) => ({
+    id: ROW,
+    siteId: 's1',
+    ruleId: RULE_ID,
+    ruleRevision: 3,
+    kind: 'voltage_ln',
+    level: 'hihi',
+    category: 'power_quality',
+    deviceId: 'm1',
+    tagKey: 'v_an',
+    priority: 'high',
+    state: 'active',
+    ackState: 'active_unacked',
+    startedAt: new Date(T0 - 60_000),
+    lastPickupAt: new Date(T0 - 60_000),
+    lastPickupKey: new Date(T0 - 60_000).toISOString(),
+    clearedAt: null,
+    lastValue: 260,
+    setpoint: 253,
+    unit: 'V',
+    direction: 'high',
+    detail: {},
+    extremeValue: 260,
+    extremeAt: new Date(T0 - 30_000),
+    extremePhase: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    incidentId: null,
+    chattering: false,
+    revision: 5,
+    ...over,
+  });
+  const on = (f: Fixture) =>
+    f.host.engine
+      .snapshots()
+      .filter((s) => s.ruleId === RULE_ID)
+      .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+      .map((s) => s.level);
+
+  /** Stored pick-ups of the rule under test (built-in system alarms are not counted). */
+  const pickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.filter((c) => c[0].kind !== 'system');
+
+  it('an open alarm survives a restart and no warning is added next to it', async () => {
+    const f = await make({ rules: [volts], activeRows: [openRow()] });
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    await f.host.flush(1000);
+    expect(pickups(f)).toEqual([]);
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+  });
+
+  it('the warning row that the database keeps under another id is the one closed', async () => {
+    const OTHER = '77777777-7777-4777-8777-777777777777';
+    const f = await make({ rules: [volts] });
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; level: string }) => ({
+      kind: 'updated',
+      alarm: { id: i.level === 'hi' ? OTHER : i.id },
+    }));
+    // both transitions are queued before the warning's write has answered
+    await step(f, 'm1', 'v_an', 245);
+    await step(f, 'm1', 'v_an', 260);
+    await f.host.flush(1000);
+    expect(f.instances['dropout']!.mock.calls).toEqual([
+      [OTHER, expect.any(Date), 245, 'raised_to_alarm'],
+    ]);
+    await f.host.onModuleDestroy();
+  });
+
+  describe('beside other rules', () => {
+    const node = (id: string, parentId: string | null, kind: string, over: object) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      sortOrder: 0,
+      deviceId: null,
+      isTotal: false,
+      tariffTag: null,
+      ...over,
+    });
+    const incomer = [
+      node('site', null, 'site', { path: '/site/' }),
+      node('i1', 'site', 'meter', { deviceId: 'm1', isTotal: true, path: '/site/i1/' }),
+    ];
+    const demandId = '33333333-3333-4333-8333-333333333333';
+    const demand = (over: Record<string, unknown> = {}) =>
+      ruleRec({
+        id: demandId,
+        kind: 'demand_mdi',
+        name: 'Demand',
+        doc: {
+          schemaVersion: 1,
+          id: demandId,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'medium',
+          scope: { kind: 'all' },
+          delayOnS: 0,
+          delayOffS: 0,
+          ...over,
+        },
+      });
+    const levels = (f: Fixture, ruleId: string) =>
+      f.host.engine
+        .snapshots()
+        .filter((s) => s.ruleId === ruleId)
+        .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+        .map((s) => s.level);
+
+    it("a demand rule without percentages follows the site's two levels", async () => {
+      const f = await make({
+        rules: [demand()],
+        nodes: incomer,
+        contractMdiKw: 1000,
+        limits: { mdi_warning_pct: 70, mdi_alarm_pct: 80 },
+      });
+      await step(f, 'm1', 'p_dmd_present', 750);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a warning typed into the demand rule ends the alarm level it no longer has', async () => {
+      const f = await make({ rules: [demand()], nodes: incomer, contractMdiKw: 1000 });
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['high']);
+      f.setRules([demand({ warnPct: 80 })]);
+      await f.host.requestRebuild();
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it("a user's rule at the built-in limit reports it alone", async () => {
+      const mine = ruleRec(
+        { id: demandId },
+        {
+          id: demandId,
+          tagKey: 'v_ln_avg',
+          phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+          levels: { hi: { setpoint: 253, priority: 'high' } },
+        },
+      );
+      const f = await make({ rules: [volts, mine] });
+      await step(f, 'm1', 'v_an', 260);
+      await step(f, 'm1', 'v_an', 260);
+      expect(levels(f, demandId)).toEqual(['hi']);
+      expect(on(f)).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  it('a warning that becomes an alarm is stored as such', async () => {
+    const f = await make({ rules: [volts] });
+    await step(f, 'm1', 'v_an', 245);
+    expect(on(f)).toEqual(['hi']);
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    await f.host.flush(1000);
+    expect(pickups(f)).toHaveLength(2);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[3])).toEqual(['raised_to_alarm']);
+  });
+
+  it('a changed limit takes effect on the open alarm without a restart', async () => {
+    const limits: Record<string, number> = {};
+    const f = await make({ rules: [volts], limits });
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    Object.assign(limits, {
+      voltage_warning_deviation_pct: 20,
+      voltage_alarm_deviation_pct: 30,
+    });
+    await f.host.requestRebuild();
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual([]);
+  });
+
+  it('an open row of the old single power factor level is closed and raised again as the alarm level', async () => {
+    const f = await make({
+      rules: [seeded('power_factor', { min: null })],
+      activeRows: [
+        openRow({ kind: 'pf_min', level: '', tagKey: 'pf_total', direction: 'low', unit: '' }),
+      ],
+    });
+    expect(f.instances['dropout']).toHaveBeenCalledWith(
+      ROW,
+      expect.any(Date),
+      260,
+      'startup_close',
+    );
+    await step(f, 'm1', 'pf_total', 0.5);
+    expect(on(f)).toEqual(['lolo']);
+  });
+});
+
 describe('F-12b: meter-offline messages are held for 60 s (owner answer G4)', () => {
   const MIN = 60_000;
   const line = (id: string, t: number, devices: string[]) => ({
@@ -4030,7 +4246,7 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     const held = () =>
       puts.filter(([k]) => k === HELD_KEY).at(-1)?.[1] as {
         items: { id: string; due: number }[];
-        incidents?: { ids: string[] }[];
+        incidents?: { meters: { id: string; due: number }[] }[];
       };
     return { f, notifiedDto, notifiedIncidents, puts, held };
   };
@@ -4191,6 +4407,226 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     expect(alarmFrames(f).at(-1)?.alarm.detail['linkedAlarmId']).toBe(GAP_ID);
   });
 
+  it('a meter that joins during the hold has its own 60 s before the incident goes out', async () => {
+    const { f, notifiedIncidents } = await setup();
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    f.now.t = T0 + 30_000;
+    f.device('m1', true);
+    f.now.t = T0 + 44_000;
+    lost(f, 'm2');
+    await tickAt(f, T0 + 59_000);
+    await tickAt(f, T0 + 75_000);
+    expect(notifiedIncidents).toHaveLength(0);
+    await tickAt(f, T0 + 119_000);
+    expect(notifiedIncidents).toHaveLength(1);
+  });
+
+  it('just after the start a message that is already due waits for the meters status', async () => {
+    const { f, notifiedDto } = await setup({
+      held: { items: [{ id: COMM_ID, due: T0 - MIN }] },
+      activeRows: [commRow()],
+    });
+    await tickAt(f, T0 + 9_000);
+    expect(notifiedDto).toHaveLength(0);
+    await tickAt(f, T0 + 10_000);
+    expect(notifiedDto).toHaveLength(1);
+  });
+
+  it('a dropped stream does not become the start of a meter in the next record', async () => {
+    const { f } = await setup();
+    f.device('m1', true);
+    f.device('m2', true);
+    f.now.t = T0 + MIN;
+    inner(f).live.status = () => 'down';
+    f.device('m1', false);
+    f.device('m2', false);
+    inner(f).onUpstream('down');
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+    };
+    f.now.t = T0 + 30 * MIN;
+    await poll([
+      ev(1, T0 + 30 * MIN, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+    ]);
+    f.now.t = T0 + 40 * MIN;
+    await poll([
+      ev(2, T0 + 40 * MIN, 'comm_restored', 'm1'),
+      ev(3, T0 + 40 * MIN, 'line_restored', null, { connection: 'gw1' }),
+    ]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
+    await f.host.runHealth(T0 + 41 * MIN);
+    const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
+    expect(record?.extra?.['meters']).toContainEqual({ deviceId: 'm1', minutes: 10 });
+  });
+
+  describe('a closed incident takes no more meters', () => {
+    type Held = {
+      heldIncidents: Map<string, { dto: { id: string } }>;
+      announceIncident: (c: unknown, dto: unknown) => void;
+    };
+    const close = (f: F) => {
+      const h = f.host as unknown as Held;
+      const [{ dto }] = [...h.heldIncidents.values()];
+      h.announceIncident({ kind: 'incident', op: 'close', incident: dto }, dto);
+    };
+    const size = (f: F) => (f.host as unknown as Held).heldIncidents.size;
+    const back = async () => {
+      const s = await setup();
+      lost(s.f, 'm1');
+      await tickAt(s.f, T0 + 15_000);
+      s.f.now.t = T0 + 30_000;
+      s.f.device('m1', true);
+      return s;
+    };
+
+    it('closed during the hold: dropped when its time comes with every meter back', async () => {
+      const { f } = await back();
+      close(f);
+      expect(size(f)).toBe(1);
+      await tickAt(f, T0 + 75_000);
+      expect(size(f)).toBe(0);
+    });
+
+    it('closed after every meter came back in time: dropped at once', async () => {
+      const { f } = await back();
+      await tickAt(f, T0 + 75_000);
+      expect(size(f)).toBe(1);
+      close(f);
+      expect(size(f)).toBe(0);
+    });
+
+    it('read back after a restart it counts as closed', async () => {
+      const first = await setup();
+      lost(first.f, 'm1');
+      await tickAt(first.f, T0 + 15_000);
+      await first.f.host.flush();
+      const value = first.held();
+      const second = await setup({
+        held: value as unknown as Record<string, unknown>,
+        activeRows: [{ ...commRow(), id: value.items[0]!.id }],
+      });
+      second.f.device('m1', true);
+      await tickAt(second.f, T0 + 75_000);
+      expect(size(second.f)).toBe(0);
+    });
+  });
+
+  it('two outages of one line in one poll: the old record ends with its text, the new row has its own', async () => {
+    const { f } = await setup();
+    // rows as the repositories keep them: one open row per rule and source, a second pick-up renames it
+    type Row = { id: string; ruleId: string; deviceId: string; open: boolean; name: unknown };
+    const rows: Row[] = [];
+    type In = { id: string; ruleId: string; deviceId: string; detail: Record<string, unknown> };
+    f.instances['pickup']!.mockImplementation(async (i: In) => {
+      const open = rows.find((r) => r.open && r.ruleId === i.ruleId && r.deviceId === i.deviceId);
+      if (open) open.name = i.detail['ruleName'];
+      else rows.push({ ...i, open: true, name: i.detail['ruleName'] });
+      return { kind: open ? 'existing' : 'opened', alarm: { id: open?.id ?? i.id } };
+    });
+    f.instances['dropout']!.mockImplementation(async (id: string) => {
+      const row = rows.find((r) => r.id === id);
+      if (row) row.open = false;
+      return null;
+    });
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+      await f.host.flush();
+    };
+    const line = (n: number, t: number, kind: string) =>
+      ev(n, t, kind, null, { connection: 'gw1', devices: ['m1', 'm2'] });
+    f.now.t = T0 + MIN;
+    await poll([line(1, T0 + MIN, 'line_down')]);
+    f.now.t = T0 + 13 * MIN;
+    await poll([line(2, T0 + 13 * MIN, 'line_restored')]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 14 * MIN);
+    await f.host.flush();
+    f.now.t = T0 + 26 * MIN;
+    await poll([line(3, T0 + 20 * MIN, 'line_down'), line(4, T0 + 25 * MIN, 'line_restored')]);
+    const records = rows.filter((r) => r.ruleId === systemRuleUuid('sys.line_gap'));
+    expect(records.map((r) => [r.open, r.name])).toEqual([
+      [false, 'Data gap after line outage: 2 meters, 12 min'],
+      [true, 'Data gap after line outage: 2 meters, 5 min'],
+    ]);
+  });
+
+  it('writes the suppression of an alarm that joined a stored row on that row', async () => {
+    const { f } = await setup();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    const commRule = systemRuleUuid('sys.comm_lost');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (held || i.ruleId !== commRule) return { kind: 'opened', alarm: { id: i.id } };
+      held = true;
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    lost(f, 'm1');
+    await tickAt(f, T0 + 15_000);
+    // the line is reported down while the meter's pick-up is still being written
+    inner(f).history.eventsSince.mockResolvedValueOnce([
+      ev(1, T0 + 16_000, 'line_down', null, { connection: 'gw1', devices: ['m1', 'm2'] }),
+    ]);
+    f.now.t = T0 + 16_000;
+    await f.host.pollEvents(f.now.t);
+    release();
+    await f.host.flush();
+    expect(f.instances['setSuppressed']!.mock.calls.map((c) => [c[0], c[1]])).toContainEqual([
+      stored,
+      true,
+    ]);
+  });
+
+  it('writes the later meter times of a data-gap record on the stored row it joined', async () => {
+    const { f } = await setup();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    const gapRule = systemRuleUuid('sys.line_gap');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (i.ruleId !== gapRule) return { kind: 'opened', alarm: { id: i.id } };
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    const poll = async (events: unknown[]) => {
+      inner(f).history.eventsSince.mockResolvedValueOnce(events);
+      await f.host.pollEvents(f.now.t);
+    };
+    const line = (n: number, t: number, kind: string) =>
+      ev(n, t, kind, null, { connection: 'gw1', devices: ['m1', 'm2'] });
+    f.now.t = T0 + MIN;
+    await poll([line(1, T0 + MIN, 'line_down')]);
+    f.now.t = T0 + 13 * MIN;
+    await poll([line(2, T0 + 13 * MIN, 'line_restored')]);
+    (
+      f.host as unknown as { health: { dataHealth: jest.Mock } }
+    ).health.dataHealth.mockResolvedValue([
+      { deviceId: 'm1', pct: 40 },
+      { deviceId: 'm2', pct: 40 },
+    ]);
+    await f.host.runHealth(T0 + 14 * MIN);
+    // a meter is seen back while the record's pick-up is still being written
+    f.now.t = T0 + 20 * MIN;
+    f.device('m2', true);
+    release();
+    await f.host.flush();
+    const lists = f.instances['setDetail']!.mock.calls.filter((c) => 'meters' in (c[1] as object));
+    expect(lists.length).toBeGreaterThan(0);
+    expect(lists.map((c) => c[0])).toEqual(lists.map(() => stored));
+  });
+
   it('a catch-up never announces the data-gap record, whatever its priority', async () => {
     const notified: [string, string][] = [];
     const { f } = await setup({
@@ -4211,5 +4647,117 @@ describe('F-12b review: held messages, restarts and the live stream', () => {
     await f.host.flush();
     expect(notified.map((n) => n[1])).toContain(LINE_ID);
     expect(notified.map((n) => n[1])).not.toContain(GAP_ID);
+  });
+});
+
+describe('an alarm that ends and starts again before its rows are written', () => {
+  it('writes the drop-out on the row of the occurrence that ended', async () => {
+    const f = await make();
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    await f.host.flush();
+    // both changes before the queue runs
+    f.feed('m1', 'v_an', 50);
+    f.host.flushDeltas();
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    await f.host.flush();
+    const [first, second] = f.instances['pickup']!.mock.calls.map(
+      (c) => c[0] as { id: string; ruleId: string },
+    )
+      .filter((i) => i.ruleId === RULE_ID)
+      .map((i) => i.id);
+    expect(second).not.toBe(first);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[0])).toEqual([first]);
+  });
+
+  const twice = (f: Fixture, between: () => void = () => undefined) => {
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 50);
+    f.host.flushDeltas();
+    between();
+    f.now.t += 1000;
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+  };
+  const pickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.map((c) => c[0] as { id: string; ruleId: string })
+      .filter((i) => i.ruleId === RULE_ID)
+      .map((i) => i.id);
+
+  it('links each occurrence to the incident, not the newer one twice', async () => {
+    const f = await make();
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    await f.host.flush();
+    const [first, second] = pickups(f);
+    expect(second).not.toBe(first);
+    expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([first, second]);
+  });
+
+  it('acknowledges nothing when the new pick-up joins the same row (the drop-out write failed)', async () => {
+    const f = await make();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) =>
+      i.ruleId === RULE_ID
+        ? { kind: 'existing', alarm: { id: stored } }
+        : { kind: 'opened', alarm: { id: i.id } },
+    );
+    // a constraint error: the write is given up at once, the row stays open
+    f.instances['dropout']!.mockRejectedValue(
+      Object.assign(new Error('refused'), { code: '23514' }),
+    );
+    jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+    jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined);
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    await f.host.flush();
+    expect(pickups(f)).toHaveLength(2);
+    expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    expect(f.instances['ack']).not.toHaveBeenCalled();
+  });
+
+  it('sends every queued write of an alarm that joined a stored row to that row, then forgets it', async () => {
+    const f = await make();
+    const stored = '33333333-3333-4333-8333-333333333333';
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let held = false;
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; ruleId: string }) => {
+      if (held || i.ruleId !== RULE_ID) return { kind: 'opened', alarm: { id: i.id } };
+      held = true;
+      await gate;
+      return { kind: 'existing', alarm: { id: stored } };
+    });
+    f.device('m1', true);
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    // its priority changed, then cleared and raised again while the first pick-up is still being written
+    f.setRules([
+      ruleRec(
+        { priority: 'medium', revision: 4 },
+        { priority: 'medium', levels: { hi: { setpoint: 100, priority: 'medium' } } },
+      ),
+    ]);
+    await f.host.requestRebuild();
+    f.feed('m1', 'v_an', 150);
+    f.host.flushDeltas();
+    twice(f);
+    release();
+    await f.host.flush();
+    const [asked, refreshed, second] = pickups(f);
+    expect(asked).not.toBe(stored);
+    expect(refreshed).toBe(stored);
+    expect(second).not.toBe(stored);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[0])).toEqual([stored]);
+    expect(f.instances['ack']!.mock.calls.map((c) => c[0])).toEqual([stored]);
+    expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([stored, second]);
+    expect((f.host as unknown as { storedAs: Map<string, string> }).storedAs.size).toBe(0);
   });
 });

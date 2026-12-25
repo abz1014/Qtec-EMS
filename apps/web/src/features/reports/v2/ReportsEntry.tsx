@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import type { EnergyUsageReportDoc, ServerReportDoc } from '@qtech-ems/contracts';
+import {
+  reportMidnightNote,
+  type EnergyUsageReportDoc,
+  type PeriodCut,
+  type ServerReportDoc,
+} from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { toCsv } from '@/features/dashboards/gadgets/csv';
@@ -50,8 +55,19 @@ const withNotice = (v: ReportView, notice: string | null): ReportView =>
 const saveName = (tpl: ReportTemplate, preset: string, from: number, to: number) =>
   `${tpl.title} - ${periodName(preset, { from, to })}`;
 
-function energyMeta(doc: EnergyUsageReportDoc, tpl: ReportTemplate): ReportMeta {
+export function energyMeta(
+  doc: EnergyUsageReportDoc,
+  tpl: ReportTemplate,
+  cut: PeriodCut | null,
+): ReportMeta {
   return {
+    periodNote: reportMidnightNote(
+      doc.period.preset,
+      Date.parse(doc.period.from),
+      Date.parse(doc.period.to),
+      cut,
+      Date.now(),
+    ),
     title: tpl.title,
     preview: false,
     siteName: doc.siteName,
@@ -63,6 +79,7 @@ function energyMeta(doc: EnergyUsageReportDoc, tpl: ReportTemplate): ReportMeta 
 }
 
 function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack: () => void }) {
+  const calendar = useCalendarCut();
   const { can } = useAuth();
   const { siteId } = useActiveSite();
   const rep = useEnergyReport(run);
@@ -150,7 +167,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     );
   return (
     <ReportDocument
-      meta={energyMeta(doc, tpl)}
+      meta={energyMeta(doc, tpl, calendar)}
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },

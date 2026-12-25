@@ -46,13 +46,22 @@ export function nodeEnergy(
   buckets: number[] = [],
   per: Record<string, Array<number | null>> = {},
   retired: ReadonlySet<string> = new Set(),
+  /** Share of the period each device has data for (0..1); a device not listed counts as fully covered. */
+  shares: Record<string, number> = {},
 ): NodeEnergy {
   const plan = planNodeEnergy(
     nodes,
-    (d) => (d in totals ? { total: totals[d]!, complete: true } : undefined),
+    (d) =>
+      d in totals
+        ? { total: totals[d]!, complete: true, ...(d in shares ? { coverage: shares[d]! } : {}) }
+        : undefined,
     { retired },
   );
   const nameOf = (id: string) => nodes.find((n) => n.id === id)?.name ?? id;
+  const nodeShare = (id: string) => {
+    const d = nodes.find((n) => n.id === id)?.deviceId;
+    return d && d in shares ? shares[d]! : null;
+  };
   return {
     siteId: 'site',
     tagKey: 'e_act_del',
@@ -75,8 +84,18 @@ export function nodeEnergy(
         childrenTotal: a.childrenTotal,
         unmeteredTotal: a.unmeteredTotal,
         unmeteredPct: null,
-        coverage: coverageFromIds(a.coverage, nameOf),
-        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf),
+        coverage: coverageFromIds(
+          a.coverage,
+          nameOf,
+          () => null,
+          (id) => nodeShare(id),
+        ),
+        unmeteredCoverage: coverageFromIds(
+          a.unmeteredCoverage,
+          nameOf,
+          () => null,
+          (id) => nodeShare(id),
+        ),
       };
     }),
     devices: Object.keys(totals).map((id) => ({
@@ -91,7 +110,7 @@ export function nodeEnergy(
           : [
               {
                 ts: new Date(t).toISOString(),
-                energy: null,
+                energy: String(per[id]![i]!),
                 energyKwh: per[id]![i]!,
                 nOk: 1,
                 nGap: 0,

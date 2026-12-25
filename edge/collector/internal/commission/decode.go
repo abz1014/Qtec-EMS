@@ -68,10 +68,13 @@ func formatValue(t config.Tag, r decode.Result) string {
 	if r.Int != nil && scale == 1 {
 		return strconv.FormatInt(*r.Int, 10)
 	}
-	if t.Type == model.Float32 || t.Type == model.PF4Q {
+	switch t.Type {
+	case model.Float32, model.PF4Q:
 		return strconv.FormatFloat(*r.Float, 'g', 7, 64)
 	}
-	return strconv.FormatFloat(*r.Float, 'g', -1, 64)
+	// Whole-number types are never written with an exponent: a serial number of
+	// 1,234,567 is "1234567", not "1.234567e+06".
+	return strconv.FormatFloat(*r.Float, 'f', -1, 64)
 }
 
 // ScaleOf is the effective scale of a tag (the template's 0 means 1).

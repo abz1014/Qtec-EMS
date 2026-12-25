@@ -38,8 +38,8 @@ test('Carbon gadget shows today and this month, or asks for the emission factor'
 test('Carbon gadget without a factor shows the empty state, never 0', async ({ page }) => {
   await open(page, '?ef=off');
   const carbon = gadget(page, 'Carbon');
-  await expect(carbon).toContainText('Set emission factor in Site settings');
-  await expect(carbon.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+  await expect(carbon).toContainText('Set emission factor in Limits and targets');
+  await expect(carbon.getByRole('link', { name: 'Open Limits and targets' })).toHaveAttribute(
     'href',
     '/setup/settings',
   );
@@ -78,7 +78,7 @@ test('MDI not configured is an explicit state, not a zero or a missing gauge', a
   await open(page, '?mdi=off');
   const g = gadget(page, 'Peak demand vs MDI');
   await expect(g).toContainText('MDI not configured');
-  await expect(g).toContainText('Setup › Site settings');
+  await expect(g).toContainText('Setup › Limits and targets');
   await expect(g.getByRole('progressbar')).toHaveCount(0);
 });
 

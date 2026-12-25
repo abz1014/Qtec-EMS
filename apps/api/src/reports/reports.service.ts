@@ -50,7 +50,7 @@ import { REPORT_GENERIC_FAILURE_TEXT, ReportRunner } from './report-runner.servi
 import { csvRenderer } from './render/csv';
 import { pdfRenderer } from './render/pdf';
 import { xlsxRenderer } from './render/xlsx';
-import type { ReportDataPorts } from './templates/report-scope';
+import { withPeriodNote, type ReportDataPorts } from './templates/report-scope';
 import { alarmSummaryTemplate } from './templates/alarm-summary';
 import { co2Template } from './templates/co2';
 import { dataHealthTemplate } from './templates/data-health';
@@ -261,11 +261,16 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       this.previewTimeoutMs,
     );
     try {
-      const model = await this.registry[parsed.data.template].build(
+      const model = await withPeriodNote(
+        await this.registry[parsed.data.template].build(
+          this.ports,
+          parsed.data,
+          ac.signal,
+          requesterOf(user),
+        ),
         this.ports,
         parsed.data,
         ac.signal,
-        requesterOf(user),
       );
       if (ac.signal.aborted || modelRowCount(model) > REPORT_PREVIEW_MAX_ROWS)
         throw new ReportError(PREVIEW_TOO_LARGE_TEXT);

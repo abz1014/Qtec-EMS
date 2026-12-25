@@ -1,4 +1,9 @@
-import { EMPTY_TARIFF, siteMidnight, type TariffDoc } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  EMPTY_TARIFF,
+  siteMidnight,
+  type TariffDoc,
+} from '@qtech-ems/contracts';
 import { computeCost, monthSegments, type CostHour } from './cost.calc';
 
 const H = 3_600_000;
@@ -298,5 +303,118 @@ describe('computeCost', () => {
     expect(r.peakKwh).toBe(0);
     expect(r.totals.peak).toBe(0);
     expect(r.offpeakKwh).toBe(24);
+  });
+});
+
+describe('computeCost on the production day (C5)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  /** 06:00 site time on a day of December 2026. */
+  const at6 = (d: number) => siteMidnight(2026, 11, d) + 6 * H;
+  /** A different figure every hour, so a misplaced hour changes a sum. */
+  const uneven = (from: number, to: number) =>
+    hoursOf(from, to, 0).map((h, i) => ({ t: h.t, kwh: 10 + (i % 24) }));
+  const run = (from: number, to: number, extra: Partial<Parameters<typeof computeCost>[0]> = {}) =>
+    computeCost({
+      tariff,
+      from,
+      to,
+      grain: 'day',
+      cut,
+      hours: uneven(at6(1), at6(20)),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 11, 1), 500]]),
+      now: at6(25),
+      ...extra,
+    });
+
+  it('seven production days add up to the production week', () => {
+    const week = run(at6(7), at6(14));
+    expect(week.buckets).toHaveLength(7);
+    expect(week.buckets[0]!.ts).toBe('2026-12-07T06:00:00+05:00');
+    for (const k of ['offpeak', 'peak', 'mdi', 'fixed', 'total'] as const) {
+      const days = week.buckets.reduce((a, b) => a + b[k]!, 0);
+      expect(days).toBeCloseTo(week.totals[k]!, 1);
+    }
+    const oneByOne = Array.from({ length: 7 }, (_, i) => run(at6(7 + i), at6(8 + i)));
+    for (const k of ['offpeak', 'peak'] as const) {
+      expect(oneByOne.reduce((a, r) => a + r.totals[k]!, 0)).toBeCloseTo(week.totals[k]!, 6);
+      oneByOne.forEach((r, i) => expect(r.totals[k]).toBe(week.buckets[i]![k]));
+    }
+    expect(oneByOne.every((r) => r.buckets.length === 1 && !r.buckets[0]!.partial)).toBe(true);
+  });
+
+  it('prices the hours either side of a peak edge and of midnight at their own rate', () => {
+    const d = siteMidnight(2026, 11, 7);
+    const hours = [5, 6, 17, 18, 21, 22, 29, 30].map((h) => ({ t: d + h * H, kwh: 100 }));
+    const r = run(at6(7), at6(8), { hours });
+    // 05:00 (the day before) and 06:00 next day are outside; 18:00 and 21:00 are peak
+    expect(r.peakKwh).toBe(200);
+    expect(r.offpeakKwh).toBe(400);
+    expect(r.totals.peak).toBe(200 * 41);
+    expect(r.totals.offpeak).toBe(400 * 32);
+  });
+
+  it('prices each hour of a production day with the tariff version in force at that hour', () => {
+    const change = siteMidnight(2026, 11, 8);
+    const dearer = { ...tariff, offPeakRatePerKwh: 50 };
+    const hours = [
+      { t: change - H, kwh: 100 },
+      { t: change, kwh: 100 },
+    ];
+    const r = run(at6(7), at6(8), {
+      hours,
+      versions: [
+        { from: -Infinity, tariff },
+        { from: change, tariff: dearer },
+      ],
+    });
+    expect(r.totals.offpeak).toBe(100 * 32 + 100 * 50);
+    expect(r.buckets[0]!.offpeak).toBe(100 * 32 + 100 * 50);
+  });
+
+  it('leaves the billing month as it was: calendar month, midnight buckets, whole charges', () => {
+    const from = siteMidnight(2026, 11, 1);
+    const to = siteMidnight(2027, 0, 1);
+    const hours = uneven(from, to);
+    const bill = run(from, to, { hours, cut: undefined, now: to });
+    const kwhAt = (peak: boolean) =>
+      hours
+        .filter((h) => {
+          const hour = new Date(h.t + 5 * H).getUTCHours();
+          return (hour >= 18 && hour < 22) === peak;
+        })
+        .reduce((a, h) => a + h.kwh, 0);
+    expect(bill.totals).toEqual({
+      offpeak: kwhAt(false) * 32,
+      peak: kwhAt(true) * 41,
+      mdi: 500 * 1250,
+      fixed: 150000,
+      total: kwhAt(false) * 32 + kwhAt(true) * 41 + 500 * 1250 + 150000,
+    });
+    expect(bill.buckets[0]!.ts).toBe('2026-12-01T00:00:00+05:00');
+    expect(bill.buckets).toHaveLength(31);
+  });
+
+  it('a dated day-start change makes a 23 hour and a 25 hour day', () => {
+    const rule = (effectiveFrom: string, dayStart: string) => ({
+      effectiveFrom,
+      dayStart,
+      shifts: [{ name: 'A', start: dayStart, lengthMinutes: 1440 }],
+    });
+    for (const [dayStart, length] of [
+      ['07:00', 25],
+      ['05:00', 23],
+    ] as const) {
+      const changed = {
+        rules: [DEFAULT_CALENDAR_RULE, rule('2026-12-08', dayStart)],
+        timeZone: 'Asia/Karachi',
+      };
+      const end = siteMidnight(2026, 11, 8) + Number(dayStart.slice(0, 2)) * H;
+      const hours = hoursOf(at6(1), at6(20), 1);
+      const r = run(at6(7), end, { cut: changed, hours });
+      expect(r.buckets).toHaveLength(1);
+      expect(r.buckets[0]!.partial).toBe(false);
+      expect(r.offpeakKwh! + r.peakKwh!).toBe(length);
+    }
   });
 });

@@ -47,7 +47,7 @@ test('tapping the link of the page you are already on closes the menu', async ({
 });
 
 test('menu button toggles closed again', async ({ page }) => {
-  await page.goto('/reports');
+  await page.goto('/saved-reports');
   await page.getByRole('button', { name: 'Open menu' }).tap();
   await page.getByRole('button', { name: 'Close menu' }).tap();
   await expect(page.locator('#mobile-nav')).toHaveCount(0);

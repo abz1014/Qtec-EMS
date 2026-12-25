@@ -859,6 +859,8 @@ describe('reports API on PostgreSQL (B5.4e)', () => {
     const ok = await call('viewerA', 'POST', '/reports/preview', body);
     expect(ok.status).toBe(200);
     expect(ok.body.table.rows).toHaveLength(2);
+    // whole dates from midnight: the answer says so (F-1d)
+    expect(ok.body.meta.periodNote).toContain('Days in this report run from midnight to midnight.');
     expect((await call('viewerA', 'POST', '/reports/preview', { template: 'nope' })).status).toBe(
       400,
     );
