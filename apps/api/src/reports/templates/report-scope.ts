@@ -5,6 +5,7 @@ import {
   rebucketManyToProductionPeriods,
   reportBucketStarts,
   reportPeriodWindow,
+  reportMidnightNote,
   reportRangeText,
   reportRawRange,
   reportRollup,
@@ -530,6 +531,21 @@ export async function reportWindowFor(
       ? await abortable(signal, () => ports.productionCut!(params.siteId, signal))
       : null;
   return reportWindow(params, now, cut);
+}
+
+/** Adds the line under the period when this report's days run from midnight and the dashboards' days do not. */
+export async function withPeriodNote(
+  model: ReportModel,
+  ports: ReportPorts,
+  params: ReportParams,
+  signal: AbortSignal,
+  now: number = Date.now(),
+): Promise<ReportModel> {
+  if (!reportUsesProductionDay(params.template) || !ports.productionCut) return model;
+  const cut = await abortable(signal, () => ports.productionCut!(params.siteId, signal));
+  const w = reportPeriodWindow(params, now, cut);
+  const note = reportMidnightNote(params.period, w.from, w.to, cut, now);
+  return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
 }
 
 /**

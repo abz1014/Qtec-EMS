@@ -55,6 +55,8 @@ test.describe('dashboards v2', () => {
     await expect(page).toHaveURL(/edit=1/);
 
     const list = page.getByLabel('New gadget');
+    // the editor is loaded on demand, and evaluateAll does not wait for it
+    await expect(list).toBeVisible();
     const values = await list
       .locator('option')
       .evaluateAll((os) => os.map((o) => o.getAttribute('value')));

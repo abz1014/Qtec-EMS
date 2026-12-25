@@ -154,6 +154,7 @@ const DEFAULT_RULES: CalendarRule[] = [DEFAULT_CALENDAR_RULE];
 export function useCalendarCut(enabled = true): {
   rules: CalendarRule[];
   timeZone: string;
+  weekStartDay: number;
   settled: boolean;
 } {
   const q = useProductionCalendar(enabled);
@@ -161,6 +162,7 @@ export function useCalendarCut(enabled = true): {
   return {
     rules: q.data?.rules ?? DEFAULT_RULES,
     timeZone: q.data?.timeZone ?? SITE_TIMEZONE,
+    weekStartDay: q.data?.weekStartDay ?? 1,
     // not settled while the sites list or the calendar is still loading
     settled: !q.isLoading && !site.isLoading,
   };
@@ -168,8 +170,8 @@ export function useCalendarCut(enabled = true): {
 
 /** The site's production calendar as the period presets cut with it (one object while the calendar is unchanged). */
 export function usePeriodCut(enabled = true): PeriodCut {
-  const { rules, timeZone } = useCalendarCut(enabled);
-  return useMemo(() => ({ rules, timeZone }), [rules, timeZone]);
+  const { rules, timeZone, weekStartDay } = useCalendarCut(enabled);
+  return useMemo(() => ({ rules, timeZone, weekStartDay }), [rules, timeZone, weekStartDay]);
 }
 
 /** The day start ("06:00") of the running production day of the site. */
@@ -309,13 +311,23 @@ export interface BalanceParams {
   grain: EnergyGrain;
 }
 
+/**
+ * An energy read starts on a whole hour. "Last 24 h" starts inside an hour (now minus 24 h), but the hourly
+ * roll-ups cannot split that hour: without this the whole of it would be added, more than 24 hours.
+ */
+export function hourReadFrom(from: string): string {
+  const t = Date.parse(from);
+  if (!(t % 3_600_000)) return from;
+  return new Date(Math.ceil(t / 3_600_000) * 3_600_000).toISOString();
+}
+
 /** GET /nodes/:id/energy-balance. */
 export function useEnergyBalance(p: BalanceParams | null) {
   return useQuery({
     queryKey: ['energy-balance', p] as const,
     queryFn: ({ signal }) => {
       const { nodeId, ...q } = p as BalanceParams;
-      return api.energyBalance(nodeId, q, signal);
+      return api.energyBalance(nodeId, { ...q, from: hourReadFrom(q.from) }, signal);
     },
     enabled: p !== null,
     refetchInterval: 60_000,

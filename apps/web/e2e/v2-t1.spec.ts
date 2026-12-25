@@ -205,7 +205,7 @@ test.describe('trends v2', () => {
       await expect(canvas(page)).toBeVisible();
     });
 
-    test('trendsHref custom dates: a window of those whole days; other metric is noted', async ({
+    test('trendsHref custom dates: a window of those production days (06:00); other metric is noted', async ({
       page,
     }) => {
       // trendsHref('e_react_del', ['m02'], custom 2026-11-24..2026-11-26), pinned in model.test.ts.
@@ -214,7 +214,7 @@ test.describe('trends v2', () => {
       await page.goto(url(href));
       await expect(page.getByRole('combobox', { name: 'Period' })).toHaveValue('window');
       await expect(page.locator('.g-sub')).toContainText(
-        '24 Nov 2026 00:00 – 27 Nov 2026 00:00 (Pakistan Time)',
+        '24 Nov 2026 06:00 – 27 Nov 2026 06:00 (Pakistan Time)',
       );
       await expect(page.locator('.trends-warn')).toContainText('Only active energy');
       await expect(page.locator('.trends-chip')).toHaveCount(1);
