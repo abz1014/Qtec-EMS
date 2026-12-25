@@ -175,14 +175,6 @@
     gap: 12px;
     font-size: 10pt;
   }
-  .q-rpt-panel,
-  .q-rpt-panel .q-panel-b {
-    padding: 0 !important;
-    border: 0 !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    background: transparent !important;
-  }
   .q-rpt h3 {
     break-after: avoid;
   }

@@ -261,6 +261,8 @@ export function bucketLabelOf(ts: string, rollup: EnergyGrain): string {
 
 export function periodText(doc: EnergyUsageReportDoc): string {
   const from = Date.parse(doc.period.from);
+  // a run cut on the production day: its days are not calendar days, so the hours are shown
+  if (from !== startOfSiteDay(from)) return `${stamp(doc.period.from)} to ${stamp(doc.period.to)}`;
   const last = Date.parse(doc.period.to) - 1;
   const d = (ms: number) => bucketLabelLong(startOfSiteDay(ms), 'day');
   return startOfSiteDay(from) === startOfSiteDay(last) ? d(from) : `${d(from)} to ${d(last)}`;

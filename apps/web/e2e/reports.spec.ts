@@ -59,8 +59,24 @@ const CLASSIC_RUN = {
   notes: [],
 };
 
+/** The classic run with `extra` more sources, so its tables are wide. */
+function withSources(extra: number) {
+  const names = Array.from({ length: extra }, (_, i) => `Feeder number ${i + 1}`);
+  return {
+    ...CLASSIC_RUN,
+    sources: [
+      ...CLASSIC_RUN.sources,
+      ...names.map((label, i) => ({ ...CLASSIC_RUN.sources[2]!, id: `more-${i}`, label })),
+    ],
+    buckets: CLASSIC_RUN.buckets.map((b) => ({
+      ...b,
+      values: [...b.values, ...names.map(() => 40)],
+    })),
+  };
+}
+
 /** Stores the run in the mock library (it persists in localStorage) and returns its id. */
-async function storeClassicRun(page: Page): Promise<string> {
+async function storeClassicRun(page: Page, extraSources = 0): Promise<string> {
   await page.clock.setFixedTime(NOW);
   await page.goto('/saved-reports');
   await settle(page);
@@ -81,12 +97,12 @@ async function storeClassicRun(page: Page): Promise<string> {
       if (r.status !== 201) throw new Error(`save failed: ${r.status} ${await r.text()}`);
       return ((await r.json()) as { id: string }).id;
     },
-    [RUN_NAME, CLASSIC_RUN] as const,
+    [RUN_NAME, withSources(extraSources)] as const,
   );
 }
 
-async function openClassicRun(page: Page) {
-  await storeClassicRun(page);
+async function openClassicRun(page: Page, extraSources = 0) {
+  await storeClassicRun(page, extraSources);
   await page.goto('/saved-reports');
   await settle(page);
   await page.getByRole('link', { name: RUN_NAME }).click();
@@ -100,7 +116,7 @@ test('a stored midnight-day run opens unchanged from Saved Reports, and download
   await openClassicRun(page);
   const report = page.getByRole('article', { name: 'Energy usage report' });
   await expect(report).toContainText('Asia/Karachi');
-  await expect(report).toContainText('Sun 1 Nov 2026 to Mon 30 Nov 2026');
+  await expect(report).toContainText('Last month: Sun 1 Nov 2026 to Mon 30 Nov 2026');
   await expect(page.getByRole('table', { name: 'Energy by period' }).getByRole('row')).toHaveCount(
     30 + 2,
   );
@@ -140,6 +156,54 @@ test('?ui=v1 opens the new report at both Reports addresses', async ({ page }) =
     await expect(page).toHaveURL(/\/reports\/energy-usage/);
     await expect(page.getByRole('heading', { name: 'Energy Usage Report' })).toBeVisible();
   }
+});
+
+test('the legacy Reports menu link opens the new report', async ({ page }) => {
+  await page.goto('/saved-reports');
+  await settle(page);
+  await expect(page.getByTestId('shell-v2')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Reports', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/reports\/energy-usage/);
+  await expect(page.getByTestId('shell-v2')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Energy Usage Report' })).toBeVisible();
+});
+
+test('a report only the new look can draw says so on the old page and links to it', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(NOW);
+  await page.goto('/reports/demand-mdi');
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  await expect(page.getByRole('article', { name: 'Demand / MDI Report' })).toBeVisible();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Saved to Saved Reports.' }),
+  ).toBeVisible();
+
+  await page.goto('/saved-reports');
+  await settle(page);
+  await page.getByRole('link', { name: /^Demand \/ MDI/ }).click();
+  await expect(page.getByText('saved by a newer version')).toHaveCount(0);
+  await page.getByRole('link', { name: 'Open this report in the new look' }).click();
+  await expect(page.getByTestId('shell-v2')).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Demand / MDI Report' })).toBeVisible();
+});
+
+test('a legacy run with many sources prints with no column cut off', async ({ page }) => {
+  await openClassicRun(page, 12);
+  // A4 landscape less the margins, in CSS pixels
+  await page.setViewportSize({ width: 1047, height: 718 });
+  await page.emulateMedia({ media: 'print' });
+  const table = page.getByRole('table', { name: 'Energy by period' });
+  await expect(table.getByRole('columnheader', { name: /Feeder number 12/ })).toBeVisible();
+  const over = await page.evaluate(() => {
+    const art = document.querySelector('article.q-rpt') as HTMLElement;
+    const right = art.getBoundingClientRect().right;
+    return [...art.querySelectorAll('table th, table td')].filter(
+      (e) => e.getBoundingClientRect().right > right + 1,
+    ).length;
+  });
+  expect(over).toBe(0);
 });
 
 test('prints on A4 without clipping, in light colours and ignores an old stored theme key', async ({

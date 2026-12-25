@@ -3173,9 +3173,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3228,9 +3228,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3278,9 +3278,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3328,9 +3328,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "2",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "2/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3378,9 +3378,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3428,9 +3428,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3478,9 +3478,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "1/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3525,9 +3525,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3574,9 +3574,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3626,9 +3626,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3682,9 +3682,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 0"
+        "label": "Meters online",
+        "value": "0/0",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3729,9 +3729,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "1/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3776,9 +3776,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3831,9 +3831,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",

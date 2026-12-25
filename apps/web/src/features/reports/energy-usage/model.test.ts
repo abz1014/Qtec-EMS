@@ -4,7 +4,14 @@ import { mockHandlers } from '@/shared/api/mock/handlers';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { resolveSources } from '@/shared/hierarchy';
 import { presetRange, toSiteIso } from '@/features/energy/model';
-import { REPORT_PRESETS, buildEnergyUsageReport, carbonFactor, carbonOf, reportCsv } from './model';
+import {
+  REPORT_PRESETS,
+  buildEnergyUsageReport,
+  carbonFactor,
+  carbonOf,
+  periodText,
+  reportCsv,
+} from './model';
 
 const AVG = { unit: 'day' as const, dataUnits: 7, periodUnits: 7, estimatedMinutes: 0 };
 const ask = async (search: string): Promise<NodeEnergy> => {
@@ -28,6 +35,34 @@ describe('report presets', () => {
       'last_month',
       'custom',
     ]);
+  });
+});
+
+describe('periodText', () => {
+  const text = (from: string, to: string) =>
+    periodText({ period: { from, to } } as Parameters<typeof periodText>[0]);
+
+  it('shows the hours of a run cut on the production day', () => {
+    expect(text('2026-12-23T06:00:00+05:00', '2026-12-24T06:00:00+05:00')).toBe(
+      'Wed 23 Dec 2026, 06:00 to Thu 24 Dec 2026, 06:00',
+    );
+    expect(text('2026-11-01T06:00:00+05:00', '2026-12-01T06:00:00+05:00')).toBe(
+      'Sun 1 Nov 2026, 06:00 to Tue 1 Dec 2026, 06:00',
+    );
+    // today so far: starts at the day start, ends now
+    expect(text('2026-12-24T06:00:00+05:00', '2026-12-24T14:30:00+05:00')).toBe(
+      'Thu 24 Dec 2026, 06:00 to Thu 24 Dec 2026, 14:30',
+    );
+  });
+
+  it('keeps dates only for a run that starts at midnight', () => {
+    expect(text('2026-11-01T00:00:00+05:00', '2026-12-01T00:00:00+05:00')).toBe(
+      'Sun 1 Nov 2026 to Mon 30 Nov 2026',
+    );
+    expect(text('2026-12-23T00:00:00+05:00', '2026-12-24T00:00:00+05:00')).toBe('Wed 23 Dec 2026');
+    expect(text('2026-12-18T00:00:00+05:00', '2026-12-24T14:30:00+05:00')).toBe(
+      'Fri 18 Dec 2026 to Thu 24 Dec 2026',
+    );
   });
 });
 
