@@ -773,6 +773,94 @@ describe('energy guard e2e (held readings and their review)', () => {
     });
   });
 
+  it('keeps the microseconds of the readings, so the rejection finds them', async () => {
+    await meter('micro', []);
+    const times = ['123456', '123457', '123458'].map((f, i) => at(i).replace('000Z', `${f}Z`));
+    for (const [i, v] of [1000, 2000, 500_000].entries()) {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [times[i], tags.micro, v],
+      );
+    }
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [
+      tags.micro,
+      at(-1),
+    ]);
+    const item = await openOf('micro');
+    expect(item.id).toMatch(/123457\.\d+123458$/);
+    const r = await decide(item, 'engineer', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'spike',
+    });
+    expect(r.statusCode).toBe(200);
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json().readings.map((x: { rejected: boolean }) => x.rejected)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it('a reject does not list a jump that was already accepted as closed by it', async () => {
+    await meter('mix', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=mix');
+    expect((await decide(first, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    const r = await decide(second, 'admin', {
+      decision: 'reject',
+      wrongReading: 'previous',
+      note: 'spike',
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().alsoClosed).toEqual([]);
+  });
+
+  it('an accept points to the jump that still waits, not to an earlier decided one', async () => {
+    await meter('order', [1000]);
+    const insert = async (minute: number, value: number) =>
+      db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [at(minute), tags.order, value],
+      );
+    const calculate = () =>
+      db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.order, at(-1)]);
+    const accept = { decision: 'accept', note: 'real' };
+    await insert(10, 5_000_000);
+    await calculate();
+    const first = await openOf('order');
+    expect((await decide(first, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    await insert(2, 2000);
+    await insert(3, 900_000);
+    await insert(5, 901_000);
+    await insert(6, 4_900_000);
+    await calculate();
+    const [later, earlier] = await held('deviceId=order');
+    expect((await decide(earlier, 'engineer', accept)).statusCode).toBe(200);
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: later.id, heldAgainOpen: true });
+  });
+
+  it('after two rejections and an accept the first one points to the accepted stretch', async () => {
+    await meter('chain', [1000, 2000, 900_000, 500_000, 501_000]);
+    const first = await openOf('chain');
+    const reject = { decision: 'reject', wrongReading: 'current', note: 'spike' };
+    expect((await decide(first, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const second = await openOf('chain');
+    expect((await decide(second, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const third = await openOf('chain');
+    expect((await decide(third, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    await recount();
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: third.id, heldAgainOpen: false });
+  });
+
   it('works with the rights of the API role (ems_app_rw) only', async () => {
     const c = new Client({ connectionString: fixture.dsn });
     await c.connect();

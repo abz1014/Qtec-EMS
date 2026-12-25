@@ -132,7 +132,7 @@ const itemId = (a: string) =>
 const spanning = (
   table: string,
   rank: number,
-) => `SELECT ${rank} AS rank, x.prev_time, ${itemId('x')} AS id
+) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
    AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
@@ -144,14 +144,14 @@ const spanning = (
 const overlapping = (
   table: string,
   rank: number,
-) => `SELECT ${rank} AS rank, x.prev_time, ${itemId('x')} AS id
+) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
    AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
        IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)`;
 
 const first = (arms: string[]) =>
-  `(SELECT a.id FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time LIMIT 1)`;
+  `(SELECT a.id FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
 
 /**
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
