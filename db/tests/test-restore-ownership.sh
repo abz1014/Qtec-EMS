@@ -113,12 +113,14 @@ echo "2. a dump from the unchanged backup.sh restores ready to start"
 backup
 restore "$dump" "$dst" || fail "restore failed"
 said "ready to start the services that sign in as $app" || fail "the restore did not say for which login it is ready"
+said "TEST SWITCH: NOLOGIN is allowed" || fail "the test switch is on without a word"
 [ "$(rights "$dst")" = "$(rights "$src")" ] || fail "rights on functions or tables differ from the source"
 works_as_app "$dst"
 said "ready" || true
 q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
 said "^NOT OK" || fail "a login that may not sign in is accepted"
 said "may not sign in" || fail "no message about the login that may not sign in"
+if said "TEST SWITCH"; then fail "the test switch is named although it is off"; fi
 q "$dst" -c "DROP TRIGGER ems_note_shift_late ON counter_reading"
 check "$dst"; said "^NOT OK" && said "ems_note_shift_late" || fail "a missing trigger is not reported"
 q "$dst" -c "ALTER TABLE counter_reading DROP CONSTRAINT counter_reading_pkey"
@@ -169,6 +171,9 @@ for secret in 'FAKEsecret' 'FAKE/secret'; do
 done
 if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
 said "onnection" || fail "the real reason is not shown"
+if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres"; then fail "a badly written address was accepted"; fi
+if said FAKE; then fail "a password with a badly written % was printed"; fi
+said "database address could not be read" || fail "no general message for a badly written address"
 [ "$(count "$dst")" = 0 ] || fail "a database was created by a refused restore"
 [ "$(q "$src" -c "SELECT count(*) FROM counter_reading")" = "$rows" ] || fail "a refused restore wrote into the source"
 

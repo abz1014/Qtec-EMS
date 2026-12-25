@@ -66,6 +66,13 @@ tdsn="$(printf '%s' "$admin" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\1/$target#")"
 case "$tdsn" in *"/$target"|*"/$target?"*) ;; *) echo "could not build target dsn (admin dsn needs /dbname)" >&2; exit 2;; esac
 psqla() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$admin" "$@"; }
 psqlt() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$tdsn" "$@"; }
+# psql quotes a piece of an address it cannot read, which can be the password: try once and keep its text back
+if ! probe="$(psqla -c 'SELECT 1' 2>&1)"; then
+  if printf '%s' "$probe" | grep -qiE 'percent|URI'; then
+    echo "the database address could not be read (check how it is written). Nothing was restored." >&2
+  else printf '%s\n' "$probe" | mask >&2; fi
+  exit 1
+fi
 
 if [ "$skipsum" = 0 ]; then
   [ -f "$dump.sha256" ] || { echo "missing $dump.sha256 (use -C to skip verification)" >&2; exit 1; }

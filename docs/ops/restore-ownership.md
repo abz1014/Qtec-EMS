@@ -37,7 +37,7 @@ Use this for a copy restored before this check existed, or when the restore said
    cd C:\ProgramData\QtecEMS\db\scripts
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -X -q -At -h 127.0.0.1 -U postgres -d <database>_restored -f check-ownership.sql
    ```
-   If the first line starts with `OK:`, nothing needs repair. `OK` covers the owner (and an obviously unfinished copy), not the version of the database. Start the services (step 5).
+   If the first line starts with `OK:`, nothing needs repair. `OK` covers the owner (and an obviously unfinished copy), not the version of the database. If the restore said `run the migrations first` or `newer than the software`, do not start them, even when this says OK: call the developer. Otherwise start the services (step 5).
 3. Repair:
    ```powershell
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d <database>_restored -f repair-ownership.sql

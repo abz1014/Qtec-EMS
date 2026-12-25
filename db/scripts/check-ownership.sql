@@ -33,7 +33,8 @@ things (kind, owner) AS (
    WHERE n.nspname IN ('public', 'app')
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
 ),
--- the triggers the migrations give, each from the migration number on that adds it
+-- the triggers the migrations give, each from the migration number on that adds it.
+-- A migration that drops or renames one of these must change this list.
 expected (since, name) AS (
   VALUES (17, 'device_retirement_clear'), (20, 'ems_note_late_counter'), (20, 'ems_note_late_sample'),
          (22, 'device_stamp_enabled_at'), (29, 'ems_energy_guard_device'), (29, 'ems_energy_guard_device_setting'),
@@ -71,4 +72,5 @@ SELECT line FROM (
                       THEN 'NOT OK: the EMS cannot run on this database'
                       ELSE 'OK: everything belongs to the application login ' || (SELECT name FROM login) END AS line
   UNION ALL SELECT 1, '  - ' || line FROM problems
+  UNION ALL SELECT 2, 'TEST SWITCH: NOLOGIN is allowed' WHERE :'allow_nologin' <> ''
 ) x ORDER BY n, line;
