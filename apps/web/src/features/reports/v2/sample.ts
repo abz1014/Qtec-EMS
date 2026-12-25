@@ -1,3 +1,4 @@
+import { onlineFraction } from '@/shared/live/metersOnline';
 import type { ReportTemplateId } from '@qtech-ems/contracts';
 import { bucketStarts, sitePartsOf } from '@/features/energy/model';
 import type { EnergyGrain } from '@/shared/api/types';
@@ -136,7 +137,7 @@ export function sampleView(i: SampleInput): ReportView {
       return {
         kpis: [
           { l: 'Meters in scope', v: String(rows.length), u: '', n: 'retired excluded' },
-          { l: 'Online now', v: String(rows.length - off), u: `of ${rows.length}` },
+          { l: 'Meters online', v: onlineFraction(rows.length - off, rows.length), u: '' },
           { l: 'Offline now', v: String(off), u: '' },
           { l: 'Average availability', v: avg.toFixed(1), u: '%' },
         ],

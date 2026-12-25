@@ -8,13 +8,17 @@ import {
   describeEvent,
   fmtEventTime,
   flattenPages,
+  isHousekeeping,
   kindMeta,
 } from '@/features/events/model';
 
 /** Events for this device only: communication failures and recoveries, quality and counter events. */
 export function LogsTab({ id }: { id: string }) {
   const q = useEvents({ deviceId: id }, { pageSize: 25, refetchMs: 30_000 });
-  const items = useMemo(() => flattenPages(q.data?.pages), [q.data]);
+  const items = useMemo(
+    () => flattenPages(q.data?.pages).filter((e) => !isHousekeeping(e)),
+    [q.data],
+  );
 
   if (q.isPending) {
     return (
