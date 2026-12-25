@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmRule, AlarmRuleV2Dto } from '@qtech-ems/contracts';
 import { mockRules, setMockRules } from '@/shared/api/mock/alarms';
@@ -574,4 +574,40 @@ describe('demand source on the alarm rules page', () => {
       expect(calls.some((x) => ['PATCH', 'PUT', 'POST'].includes(x.method))).toBe(false);
     },
   );
+});
+
+describe('adding a demand rule', () => {
+  it('sends one rule for a double click', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const add = await screen.findByRole('region', { name: 'Add a demand rule' });
+    fireEvent.change(within(add).getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Second' },
+    });
+    const yes = within(add).getByRole('button', { name: 'Add demand rule' });
+    await waitFor(() => expect(yes.getAttribute('aria-disabled')).not.toBe('true'));
+    await act(async () => {
+      fireEvent.click(yes);
+      fireEvent.click(yes);
+    });
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('saving a demand rule', () => {
+  it('sends one save for a double Enter', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter or device' }), {
+      target: { value: 'mtr-12' },
+    });
+    const form = c.querySelector('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(calls.filter((x) => x.method === 'PUT' || x.method === 'PATCH')).toHaveLength(1);
+  });
 });

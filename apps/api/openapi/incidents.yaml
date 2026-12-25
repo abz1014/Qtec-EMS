@@ -6,6 +6,7 @@ paths:
       description: |
         Query: `open` (`true|false`), `from`, `to` (on the start), `cursor`, `limit` (1 to 200, default 50).
         Keyset `(started at, id)`. Type `IncidentListResponse`.
+        `endApproximate`: `endedAt` is not the real end; it is the restart or recheck time, or the first normal reading after a hole in the data (always false on SQL Server).
       parameters:
         - $ref: '#/components/parameters/SiteId'
       responses:

@@ -6,6 +6,7 @@ import {
   useRenameLibraryItem,
 } from '@/shared/library/useLibrary';
 import { api } from '@/shared/api/client';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import type { LibItem } from '../librarySpec';
 
 /** Callbacks the host can override; every one is optional (a missing one disables its menu entry). */
@@ -25,6 +26,9 @@ export const SHARED_REASON = 'Only engineers and admins can save shared dashboar
 export const SHARED_CHANGE_REASON = 'Only engineers and admins can change shared dashboards.';
 export const NO_ID_REASON = 'This item has no stored copy to change.';
 
+/** A copy that failed while its source was read: nothing was sent to be stored. */
+class NothingSent extends Error {}
+
 /** Human message for a failed write; a 409 means someone else changed or deleted the item. */
 export function writeError(err: unknown, verb: string): string {
   const c = conflictOf(err);
@@ -33,7 +37,9 @@ export function writeError(err: unknown, verb: string): string {
       ? 'This item was deleted elsewhere. Refresh the list.'
       : `This item was changed elsewhere. Refresh the list, then ${verb} again.`;
   }
-  return `Could not ${verb} this item.`;
+  const refused = `Could not ${verb} this item.`;
+  if (err instanceof NothingSent) return refused;
+  return lostAnswerText(err) ?? refused;
 }
 
 /** Writes on stored items (rename with If-Match, duplicate, delete, copy). */
@@ -48,7 +54,9 @@ export function useLibraryWrites() {
   );
   const copyItem = useCallback(
     async (item: LibItem, name: string, scope: 'private' | 'shared' = 'private') => {
-      const full = await api.libraryItem(item.apiId!);
+      const full = await api.libraryItem(item.apiId!).catch(() => {
+        throw new NothingSent();
+      });
       return create.mutateAsync({
         kind:
           full.kind === 'report' || full.kind === 'trend' || full.kind === 'alarm_view'

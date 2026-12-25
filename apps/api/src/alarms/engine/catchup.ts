@@ -177,10 +177,11 @@ export type FetchBuckets = (fromMs: number, toMs: number) => Promise<BucketRow[]
  * minute it had one before is fed as a bad reading, so a value held over a hole in the history can never raise or
  * clear anything (bad data holds the state, and a running delay starts again). `onOutput` gets every non-empty
  * output in order. `core` must be a core of its own: it stays in replay mode.
+ * A window with `newest: false` is an old one: what is still on at its end is closed there (`endFoundAlarms`).
  */
 export async function replayWindow(
   core: AlarmEngineCore,
-  win: Pick<CatchUpWindow, 'fromMs' | 'toMs'>,
+  win: Pick<CatchUpWindow, 'fromMs' | 'toMs' | 'newest'>,
   pairs: readonly { deviceId: string; tagKey: string }[],
   fetch: FetchBuckets,
   onOutput: (out: EngineOutput) => void,
@@ -242,5 +243,6 @@ export async function replayWindow(
     }
   }
   advance(win.toMs - REPLAY_TICK_MS);
+  if (win.newest === false) emit(core.endFoundAlarms(win.toMs));
   return { buckets, rows };
 }

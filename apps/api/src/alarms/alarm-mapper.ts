@@ -211,6 +211,7 @@ export const incidentToDto = (i: IncidentRecord): IncidentDto => ({
   title: i.title,
   startedAt: i.startedAt.toISOString(),
   endedAt: i.endedAt ? i.endedAt.toISOString() : null,
+  endApproximate: i.endApproximate === true,
   maxPriority: i.maxPriority,
   alarmCount: i.alarmCount,
   deviceCount: i.deviceCount,

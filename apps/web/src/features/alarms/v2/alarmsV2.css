@@ -404,18 +404,40 @@
   gap: 8px;
   margin-top: 12px;
 }
-.alarms-toast {
+.alarms-toasts {
   position: fixed;
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.alarms-toast {
   background: #2b343b;
   color: #fff;
   padding: 8px 16px;
   border-radius: var(--r-sm);
   font-size: 13px;
-  z-index: 60;
   box-shadow: var(--sh);
+}
+/* a failure that waits for the person: above the short messages, readable on a phone */
+.alarms-toast-stays {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.alarms-toast-stays button {
+  background: none;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: var(--r-sm);
+  color: inherit;
+  padding: 2px 10px;
+  cursor: pointer;
 }
 .alarms-drawer {
   position: fixed;
