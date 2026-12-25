@@ -92,14 +92,16 @@ func TestGuard(t *testing.T) {
 }
 
 func TestGuardRemoteNeedsVerifyFull(t *testing.T) {
-	db := config.Database{Host: "db.example.invalid", Port: 5432, Name: "d", User: "u", SSLMode: "prefer"}
-	g, err := newGuard(context.Background(), db, "pw")
-	require.NoError(t, err, "the collector must still start")
-	defer g.Close()
-	err = pingGuard(g)
-	require.True(t, errors.Is(err, storage.ErrSecureConnection), "%v", err)
-	assert.Contains(t, err.Error(), "verify-full")
-	assert.Nil(t, g.store, "nothing may be dialled without TLS")
+	for _, mode := range []string{"disable", "allow", "prefer", "require", "verify-ca"} {
+		db := config.Database{Host: "db.example.invalid", Port: 5432, Name: "d", User: "u", SSLMode: mode}
+		g, err := newGuard(context.Background(), db, "pw")
+		require.NoError(t, err, "%s: the collector must still start", mode)
+		err = pingGuard(g)
+		require.True(t, errors.Is(err, storage.ErrSecureConnection), "%s: %v", mode, err)
+		assert.Contains(t, err.Error(), "verify-full", mode)
+		assert.Nil(t, g.store, "%s: nothing may be dialled", mode)
+		g.Close()
+	}
 }
 
 func TestGuardSamePCUnchanged(t *testing.T) {

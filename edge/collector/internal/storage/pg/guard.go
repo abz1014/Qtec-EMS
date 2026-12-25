@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -26,7 +27,8 @@ type guard struct {
 	password string
 
 	mu     sync.Mutex
-	store  *Store // nil until the settings are usable
+	store  *Store       // nil until the settings are usable
+	log    *slog.Logger // handed to every store built
 	caSum  [sha256.Size]byte
 	closed bool
 }
@@ -72,6 +74,7 @@ func (g *guard) open(ctx context.Context) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.SetLogger(g.log)
 	if g.store != nil {
 		go g.store.Close() // Close waits for connections in use
 	}
@@ -79,14 +82,29 @@ func (g *guard) open(ctx context.Context) (*Store, error) {
 	return s, nil
 }
 
-// secure marks certificate and TLS failures of a checked connection.
+// SetLogger sets where Sync reports held counters (see Store.SetLogger).
+func (g *guard) SetLogger(l *slog.Logger) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.log = l
+	if g.store != nil {
+		g.store.SetLogger(l)
+	}
+}
+
+// secure marks certificate and TLS failures of a checked connection. The text
+// is checked too: not every TLS error has its own type, and scrubbing a
+// password out of an error drops the type.
 func (g *guard) secure(err error) error {
 	if err == nil || (g.db.SSLMode != "require" && g.db.SSLMode != "verify-ca" && g.db.SSLMode != "verify-full") {
 		return err
 	}
 	var ce *tls.CertificateVerificationError
-	if errors.As(err, &ce) || strings.Contains(err.Error(), "server refused TLS") {
-		return fmt.Errorf("%w: %w", storage.ErrSecureConnection, err)
+	msg := err.Error()
+	for _, mark := range []string{"server refused TLS", "x509:", "tls:"} {
+		if errors.As(err, &ce) || strings.Contains(msg, mark) {
+			return fmt.Errorf("%w: %w", storage.ErrSecureConnection, err)
+		}
 	}
 	return err
 }
@@ -123,6 +141,15 @@ func (g *guard) LatestCounters(ctx context.Context) (map[quality.Key]int64, erro
 	return s.LatestCounters(ctx)
 }
 
+// ChangedCounters lists the counters held for a unit change (see Store.ChangedCounters).
+func (g *guard) ChangedCounters(ctx context.Context, spec storage.SyncSpec) (map[quality.Key]bool, error) {
+	s, err := g.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.ChangedCounters(ctx, spec)
+}
+
 // Beat is the collector heartbeat (see Store.Beat).
 func (g *guard) Beat(ctx context.Context, version string, started bool) error {
 	s, err := g.open(ctx)
@@ -152,4 +179,17 @@ func (g *guard) String() string {
 // GoString implements fmt.GoStringer so %#v does not dump the password.
 func (g *guard) GoString() string { return g.String() }
 
-var _ storage.Backend = (*guard)(nil)
+// optional is what the app looks for on a backend by type assertion. A missing
+// one fails silently there, so it is checked here (and every Store method by
+// TestGuardHasEveryStoreMethod).
+type optional interface {
+	storage.Backend
+	SetLogger(*slog.Logger)
+	ChangedCounters(context.Context, storage.SyncSpec) (map[quality.Key]bool, error)
+	Beat(ctx context.Context, version string, started bool) error
+}
+
+var (
+	_ optional = (*guard)(nil)
+	_ optional = (*Store)(nil)
+)

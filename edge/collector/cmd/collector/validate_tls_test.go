@@ -111,3 +111,17 @@ func TestValidateInInstallFolder(t *testing.T) {
 	assert.Contains(t, validate(site("other", "ems")), "WARNING: the collector writes to database localhost:5432/other")
 	assert.Contains(t, validate(site("ems", "other")), `WARNING: database.user is "other"`)
 }
+
+// Scripts see the exit code of the command, not of cmdValidate.
+func TestRunValidateExitCode3(t *testing.T) {
+	text, err := os.ReadFile("../../config/site.dev.yaml")
+	require.NoError(t, err)
+	tpl, err := filepath.Abs("../../templates")
+	require.NoError(t, err)
+	y := strings.Replace(string(text), "host: localhost", "host: db.example.internal", 1)
+	y = strings.Replace(y, "templates_dir: ../templates", "templates_dir: '"+filepath.ToSlash(tpl)+"'", 1)
+	p := filepath.Join(t.TempDir(), "site.yaml")
+	require.NoError(t, os.WriteFile(p, []byte(y), 0o600))
+	var out, errOut bytes.Buffer
+	assert.Equal(t, 3, run([]string{"validate", "-config", p}, &out, &errOut), "%s%s", out.String(), errOut.String())
+}

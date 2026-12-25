@@ -52,7 +52,9 @@ func (c *Config) CheckInstall() []string {
 		return out
 	}
 	u, err := url.Parse(dsn)
-	if dsn == "" || err != nil {
+	// Without a user part, or with a piece of it behind the host, the URL was
+	// split in the wrong place (a password holding / # or ?): use nothing of it.
+	if err != nil || u.User == nil || u.Fragment != "" || strings.Contains(u.Path+u.RawQuery, "@") {
 		warn("the database settings were not compared: no usable DATABASE_URL in %s", env)
 		return out
 	}

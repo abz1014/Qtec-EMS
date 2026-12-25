@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -555,10 +556,13 @@ func (s *Sink) logInsecure(err error) bool {
 	if !errors.Is(err, storage.ErrSecureConnection) {
 		return false
 	}
+	// Go puts the time of the attempt into the text of an expired certificate:
+	// cut it off, or every retry looks like a new problem.
+	key, _, _ := strings.Cut(err.Error(), ": current time")
 	s.stateMu.Lock()
-	again := err.Error() != s.insecureMsg || time.Since(s.insecureLog) >= insecureLogEvery
+	again := key != s.insecureMsg || time.Since(s.insecureLog) >= insecureLogEvery
 	if again {
-		s.insecureMsg, s.insecureLog = err.Error(), time.Now()
+		s.insecureMsg, s.insecureLog = key, time.Now()
 	}
 	s.stateMu.Unlock()
 	if again {

@@ -51,7 +51,7 @@ func TestCheckInstall(t *testing.T) {
 		"default port off": {env: env("postgres://ems@localhost/ems"), change: func(c *Config, _ string) { c.Database.Port = 5433 }, want: "localhost:5432/ems"},
 		"name":             {env: apiEnv, change: func(c *Config, _ string) { c.Database.Name = "other" }, want: "localhost:5432/other"},
 		"user":             {env: apiEnv, change: func(c *Config, _ string) { c.Database.User = "someone" }, want: `database.user is "someone"`},
-		"no user in URL":   {env: env("postgres://localhost:5432/ems")},
+		"no user in URL":   {env: env("postgres://localhost:5432/ems"), want: "no usable DATABASE_URL"},
 		"templates":        {env: apiEnv, change: func(c *Config, root string) { c.TemplatesDir = filepath.Join(root, "x") }, want: "templates_dir"},
 		"buffer":           {env: apiEnv, change: func(c *Config, root string) { c.Buffer.Path = filepath.Join(root, "buffer.db") }, want: "buffer.path"},
 		"logs":             {env: apiEnv, change: func(c *Config, root string) { c.Logging.File = filepath.Join(root, "c.log") }, want: "logging.file"},
@@ -100,4 +100,17 @@ func TestCheckInstallPaths(t *testing.T) {
 	w := cfg.CheckInstall()
 	require.Len(t, w, 1)
 	assert.Contains(t, w[0], `"`+cfg.TemplatesDir+`"`)
+}
+
+// A password with "/" or "#" splits the URL in the wrong place: nothing taken
+// from it may be printed.
+func TestCheckInstallNeverPrintsAPassword(t *testing.T) {
+	for _, pw := range []string{"4321/zz", "4321#zz", "4321?zz", "ab@zz9#4321", "ab@zz9/4321"} {
+		cfg, _ := installed(t, "DATABASE_URL=postgres://ems:"+pw+"@localhost:5432/ems\n")
+		w := cfg.CheckInstall()
+		require.Len(t, w, 1, "%s: %v", pw, w)
+		assert.Contains(t, w[0], "no usable DATABASE_URL", pw)
+		assert.NotContains(t, w[0], "4321", pw)
+		assert.NotContains(t, w[0], "zz", pw)
+	}
 }

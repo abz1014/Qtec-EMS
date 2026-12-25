@@ -124,3 +124,17 @@ func TestSinkDeliversAfterCertificateFixed(t *testing.T) {
 		return conn.QueryRow(ctx, `SELECT count(*) FROM counter_reading`).Scan(&n) == nil && n == 510
 	}, 30*time.Second, 100*time.Millisecond, logs.String)
 }
+
+// An expired server certificate, tried again and again for some seconds: one
+// error line.
+func TestSinkExpiredCertificateLoggedOnce(t *testing.T) {
+	ca := certtest.NewCA(t, "ca", time.Now().Add(24*time.Hour))
+	port := certtest.Front(t, ca.Server(t, "localhost", time.Now().Add(-time.Hour)), "127.0.0.1:1")
+	_, _, logs := tlsSink(t, config.Database{Host: "localhost", Port: port, Name: "d", User: "u",
+		SSLMode: "verify-full", SSLRootCert: ca.Write(t, filepath.Join(t.TempDir(), "ca.pem")),
+		ConnectTimeout: 3 * time.Second}, "pw", 1<<20, storage.SyncSpec{})
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "has expired") }, 10*time.Second, 50*time.Millisecond)
+	time.Sleep(3 * time.Second)
+	assert.Equal(t, 1, strings.Count(logs.String(), "DATABASE CERTIFICATE OR SECURE CONNECTION PROBLEM"), logs.String())
+	assert.Contains(t, logs.String(), "level=ERROR")
+}
