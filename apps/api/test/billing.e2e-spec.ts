@@ -740,6 +740,12 @@ describe('utility connections e2e (PostgreSQL)', () => {
       s = await state();
       expect(s.warnings).toContain("Old incomer is not in this site's bills.");
       expect(s.warnings.join(' ')).not.toContain('so no bill includes it');
+      // out of the tree it is still refused by name while it is on the connection
+      const kept = await save(['grid-b', 'grid-old']);
+      expect([kept.status, kept.body.message]).toEqual([
+        400,
+        'Old incomer now belongs to another site. Take it off this connection.',
+      ]);
       expect((await save(['grid-b'])).status).toBe(200);
     } finally {
       await db.query(`UPDATE public.device SET site_id = 's1' WHERE id IN ('grid-a', 'grid-old')`);

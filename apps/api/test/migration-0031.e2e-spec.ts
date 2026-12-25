@@ -142,7 +142,10 @@ describe('migration 0031 on a filled database', () => {
         `INSERT INTO app.utility_incomer (device_id, connection_id) VALUES ('other-site', $1)`,
         [id],
       );
-    await expect(assign()).rejects.toThrow('another site');
+    await expect(assign()).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'utility_incomer_same_site',
+    });
   });
 
   it('gives a new site its connection even for a role with no right to add one', async () => {

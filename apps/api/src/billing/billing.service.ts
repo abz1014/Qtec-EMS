@@ -108,6 +108,10 @@ const movedAwayText = (names: string[]) =>
     : `${names.join(', ')} now belong to another site and cannot be assigned here. ` +
       "Remove them from this site's hierarchy.";
 
+const stillInTreeText = (meter: string) =>
+  `${meter} now belongs to another site but is still in this site's hierarchy. ` +
+  'Remove it from the hierarchy.';
+
 /** A refusal of the database that the checks here could not prevent, as a 4xx; anything else unchanged. */
 function refusal(err: unknown): unknown {
   const { constraint } = (err ?? {}) as { constraint?: string };
@@ -295,14 +299,13 @@ export class BillingService {
     const assigned = new Set(rows.flatMap((c) => c.deviceIds));
     for (const i of found) {
       if (elsewhere.has(i.deviceId) && !assigned.has(i.deviceId)) {
-        warnings.push(
-          `${name(i.deviceId)} now belongs to another site but is still in this site's hierarchy. ` +
-            'Remove it from the hierarchy.',
-        );
+        warnings.push(stillInTreeText(name(i.deviceId)));
       }
     }
+    // disabled with no date: not in `found`, so reported here
     for (const d of undated) {
-      if (!elsewhere.has(d) && !assigned.has(d)) warnings.push(undatedText(name(d)));
+      if (assigned.has(d)) continue;
+      warnings.push(elsewhere.has(d) ? stillInTreeText(name(d)) : undatedText(name(d)));
     }
     const unassignedDeviceIds = unassignedIncomerDeviceIds([...running].sort(), shape).filter(
       (d) => !elsewhere.has(d),
@@ -446,7 +449,9 @@ export class BillingService {
       this.current(c, input.revision);
       const elsewhere = await tx.otherSiteDevices();
       const moved = input.deviceIds.filter(
-        (d) => elsewhere.has(d) && (c.deviceIds.includes(d) || found.some((x) => x.deviceId === d)),
+        (d) =>
+          elsewhere.has(d) &&
+          (c.deviceIds.includes(d) || undated.has(d) || found.some((x) => x.deviceId === d)),
       );
       if (moved.length > 0) {
         const held = moved.filter((d) => c.deviceIds.includes(d));

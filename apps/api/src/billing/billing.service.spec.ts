@@ -190,3 +190,56 @@ describe('a refusal of the database', () => {
     expect((err as Error).message).toContain(text);
   });
 });
+
+/** Disabled with no retirement date, moved to another site, still in this site's tree, on no connection. */
+describe('a moved meter with no retirement date', () => {
+  const connection = {
+    id: 'c1',
+    name: 'Grid',
+    billingDay: null,
+    demandCombination: 'coincident',
+    revision: 1,
+    deviceIds: [],
+    billDates: [],
+    sanctionedLoads: [],
+  };
+  const elsewhere = async () => new Set(['d']);
+  const service = new BillingService(
+    {
+      list: async () => [connection],
+      otherSiteDevices: elsewhere,
+      change: async (_site: string, fn: (tx: unknown) => unknown) =>
+        fn({ list: async () => [connection], otherSiteDevices: elsewhere }),
+    } as unknown as BillingRepository,
+    {
+      listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
+      getCurrent: async () => ({
+        nodes: [
+          { id: 'site', parentId: null, kind: 'site', name: 'Site' },
+          { id: 'sup', parentId: 'site', kind: 'supply', name: 'Feed' },
+          { id: 'm', parentId: 'sup', kind: 'meter', name: 'm', deviceId: 'd', isTotal: true },
+        ],
+      }),
+    } as unknown as HierarchyRepository,
+    {
+      listDevices: async () => [{ id: 'd', name: 'Grid B', enabled: false, retired_at: null }],
+    } as unknown as HistoryRepository,
+  );
+
+  it('is reported as still in the hierarchy, not as missing a date', async () => {
+    const { warnings } = await service.get('s1');
+    expect(warnings).toEqual([
+      "Grid B now belongs to another site but is still in this site's hierarchy. Remove it from the hierarchy.",
+    ]);
+  });
+
+  it('is refused as moved, not for its missing date', async () => {
+    const err = await service
+      .setIncomers('s1', 'c1', { revision: 1, deviceIds: ['d'] }, 'a')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect((err as Error).message).toBe(
+      "Grid B now belongs to another site and cannot be assigned here. Remove it from this site's hierarchy.",
+    );
+  });
+});
