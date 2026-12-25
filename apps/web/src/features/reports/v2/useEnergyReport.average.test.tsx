@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useEnergyReport, type RunParams } from './useEnergyReport';
+import { useEnergyReport, type RunParams, useReportCost } from './useEnergyReport';
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
@@ -193,5 +193,29 @@ describe('Energy Usage report: the average call (B-1)', () => {
     const { result } = render(client());
     await waitFor(() => expect(result.current.state).toBe('error'));
     expect(result.current.state === 'error' && result.current.tooBig).toBe(null);
+  });
+});
+
+describe('useReportCost (answer 200)', () => {
+  it('passes on that the cost is partial, worded as the energy cost', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          configured: true,
+          totals: { total: 100 },
+          warnings: ['The total is partial: incomplete data (M1: 96% of period).'],
+        }),
+      ),
+    );
+    const { result } = renderHook(() => useReportCost({ nodeIds: [], from: 0, to: 1 }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client()}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.state).toBe('value'));
+    expect(result.current).toMatchObject({
+      partial: 'The energy cost is partial: incomplete data (M1: 96% of period).',
+    });
   });
 });

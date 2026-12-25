@@ -223,3 +223,37 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
     expect(doc.notes.join(' ')).not.toMatch(/no meters below it/);
   });
 });
+
+describe('Energy usage report: partial totals (F-10)', () => {
+  it('names the missing meters in the quality notes', async () => {
+    const h = mockHierarchy();
+    const range = reportRange('7d', Date.now())!;
+    const data = await ask(
+      `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
+    );
+    const doc = buildEnergyUsageReport({
+      data: {
+        ...data,
+        nodes: data.nodes.map((n) => ({
+          ...n,
+          coverage: {
+            expected: 2,
+            withData: 1,
+            missing: [{ id: 'b', name: 'B', reason: 'communication_lost' as const }],
+          },
+        })),
+      },
+      sources: resolveSources(['prod'], h),
+      siteId: 'site1',
+      siteName: 'Demo Plant',
+      generatedBy: 'Tester',
+      now: Date.now(),
+      preset: '7d',
+      range,
+      rollup: 'day',
+      average: AVG,
+      includeQuality: true,
+    });
+    expect(doc.notes).toContain('The totals are partial: data from 1 of 2 meters (B: comm lost).');
+  });
+});

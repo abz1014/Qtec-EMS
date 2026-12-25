@@ -13,6 +13,8 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  combineCoverage,
+  coverageNote,
   savedAverageFigure,
   siteParts,
   toSiteIso,
@@ -83,7 +85,7 @@ export const ENERGY_TAG = 'e_act_del';
 
 /** What the Energy cost tile shows (web `CostTile`, without the loading state). */
 export type CostTile =
-  | { state: 'value'; total: number; note: string }
+  | { state: 'value'; total: number; note: string; partial?: string }
   | { state: 'unset' }
   /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
   | { state: 'notCounted' }
@@ -338,6 +340,13 @@ function qualityNotes(
     out.push(
       'Some sources overlap (for example an incomer and its feeders). Each total is correct on its own; do not add the totals together.',
     );
+  // the totals add up several meters: say which have no data or too little of the period (OD-11)
+  const note = coverageNote(
+    combineCoverage(
+      sources.map((s) => data.nodes.find((n) => n.nodeId === s.selectionId)?.coverage),
+    ),
+  );
+  if (note) out.push(`The totals are partial: ${note}.`);
   for (const w of data.warnings) out.push(w);
   return out;
 }
@@ -390,7 +399,12 @@ export function energyModelOf(
       note: peak?.label ?? '',
     },
     cost.state === 'value'
-      ? { label: 'Energy cost', value: numText(cost.total), unit: 'PKR', note: cost.note }
+      ? {
+          label: 'Energy cost',
+          value: numText(cost.total),
+          unit: 'PKR',
+          note: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+        }
       : {
           label: 'Energy cost',
           value: '—',
@@ -423,6 +437,8 @@ export function energyModelOf(
     ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
+    // a cost built on partial data says so (answer 200), as on screen
+    ...(cost.state === 'value' && cost.partial ? [cost.partial] : []),
   ];
   const table: ReportModel['table'] = {
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
@@ -493,8 +509,12 @@ async function costTile(
     const c = await abortable(signal, () =>
       ports.cost({ nodeIds, from: new Date(from), to: new Date(to) }, signal),
     );
-    if (c.configured && c.totals.total !== null)
-      return { state: 'value', total: c.totals.total, note: '' };
+    if (c.configured && c.totals.total !== null) {
+      const partial = c.warnings
+        ?.find((w) => w.startsWith('The total is partial:'))
+        ?.replace('The total is', 'The energy cost is');
+      return { state: 'value', total: c.totals.total, note: '', ...(partial ? { partial } : {}) };
+    }
     // a tariff is set but the only meters were retired before the period: not "Set tariff"
     if (
       c.configured &&

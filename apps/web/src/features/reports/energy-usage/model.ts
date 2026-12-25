@@ -3,6 +3,8 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  combineCoverage,
+  coverageNote,
   estimatedEnergyLines,
   gapStatsOfMeters,
   type AverageBasis,
@@ -222,6 +224,13 @@ export function qualityNotes(
     out.push(
       'Some sources overlap (for example an incomer and its feeders). Each total is correct on its own; do not add the totals together.',
     );
+  // the totals add up several meters: say which have no data or too little of the period (OD-11)
+  const note = coverageNote(
+    combineCoverage(
+      sources.map((s) => data.nodes.find((n) => n.nodeId === s.selectionId)?.coverage),
+    ),
+  );
+  if (note) out.push(`The totals are partial: ${note}.`);
   for (const w of data.warnings) out.push(w);
   return out;
 }
