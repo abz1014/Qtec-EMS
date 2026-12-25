@@ -371,6 +371,13 @@ describe('Max kW settings of a meter', () => {
 });
 
 describe('supply, transformer, ratings and icons', () => {
+  it('shows the supply type to a viewer but does not let them change it', async () => {
+    wrap(backend('viewer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Utility Supply');
+    expect(await screen.findByLabelText('Supply type')).toBeDisabled();
+  });
+
   it('sends a changed supply type with the save', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <HierarchyPage />);
