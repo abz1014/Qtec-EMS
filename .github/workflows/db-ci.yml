@@ -122,7 +122,8 @@ jobs:
       - name: Restore into ems_restored
         run: |
           dump="$(ls "$RUNNER_TEMP"/backups/*.dump | tail -n 1)"
-          db/scripts/restore.sh -b "$dump" -a "$ADMIN_DSN" -t ems_restored
+          # the source of this job belongs to the administrator, so the login is named (-u)
+          db/scripts/restore.sh -b "$dump" -a "$ADMIN_DSN" -t ems_restored -u postgres
 
       - name: Compare source and restored
         run: |

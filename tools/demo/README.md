@@ -70,7 +70,7 @@ Stop the demo API first. Use the lightest step that fixes the problem.
 
    ```powershell
    .\db\scripts\restore.ps1 -Backup D:\Backups\ems\ems_demo-<yyyyMMdd-HHmmss>.dump `
-       -AdminDsn postgres://<user>@127.0.0.1:<port>/postgres -Target ems_demo -Force -SkipVersionCheck
+       -AdminDsn postgres://<user>@127.0.0.1:<port>/postgres -Target ems_demo -Force -SkipVersionCheck -AppUser <user>
    ```
 
    `-Force` drops the existing database first, so check the dump against its `.sha256` file, and try the restore into a different `-Target` name first when in doubt. Then redeploy the build you recorded in step 1 of the owner steps. The build `pre-wave4-retire` needs version 12, so it does NOT run on a version 8 restore: use the recorded SHA.

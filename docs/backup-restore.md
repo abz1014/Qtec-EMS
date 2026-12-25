@@ -137,7 +137,7 @@ Use this when the installer says the services are left stopped and you want to g
    After a failed `install.ps1` there is no `previous` folder: use `db\scripts` of the release that matches the database in the backup (the one that was installed when it was taken).
 4. Check the owner, then swap the names.
 
-   **Do not start the services on a restored database until the check says `OK: everything belongs to ems`** (or the login your site uses). A database that belongs to the administrator looks fine on screen, but the collector's readings are refused, database jobs fail and the next upgrade fails.
+   **Do not start the services on a restored database until the check says `OK: everything belongs to the application login ems`** (or the login your site uses). A database that belongs to the administrator looks fine on screen, but the collector's readings are refused, database jobs fail and the next upgrade fails.
 
    A current `restore.ps1` keeps the owners and ends with `RESULT: ready to start the services`. An older one (the copy in `previous\<time>` can be older) does not say this, and gives everything to the administrator. In that case, or if it says `do not start the services`, run the repair and then the check, with the two files from the `db\scripts` folder of the newest release you have:
    ```powershell

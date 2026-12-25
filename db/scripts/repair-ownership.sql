@@ -11,6 +11,8 @@ SELECT set_config('ems.app_login', :'app', false) AS _ \gset
 DO $repair$
 DECLARE app text := NULLIF(current_setting('ems.app_login'), ''); r record;
 BEGIN
+  IF current_setting('timescaledb.restoring', true) = 'on' THEN
+    RAISE EXCEPTION 'this copy is only half restored (restore mode is still on): delete it and restore again'; END IF;
   IF app IS NULL THEN
     SELECT min(pg_get_userbyid(owner::oid)) INTO app FROM timescaledb_information.jobs WHERE job_id >= 1000
     HAVING count(DISTINCT owner::oid) = 1;

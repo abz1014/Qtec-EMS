@@ -10,6 +10,9 @@
   when restoring an older backup on purpose) -> check-ownership.sql, ending in "ready to start the services" or
   "do not start the services" (exit code 1). A pg_restore that ends early counts as a failure: the only accepted
   non-zero end is exit code 1 after its closing line "errors ignored on restore".
+  The last line names the login the copy is ready for. That login is read from the dump; -AppUser names it yourself,
+  which is needed when the services really sign in as the administrator. With -SkipVersionCheck an older backup ends
+  with exit code 0 and "do not start the services: run the migrations first".
   -Target: small letters, digits and _, not starting with a digit, 63 characters at most; never postgres or a template.
   -AdminDsn: after the ? only sslmode, sslrootcert, sslcert, sslkey, connect_timeout and application_name may follow.
   Expected, filtered pg_restore errors: 'extension "timescaledb" already exists' (step 3 created it) and its
@@ -26,7 +29,8 @@ param(
     [switch]$Force,
     [string]$PasswordFile,
     [switch]$SkipVersionCheck,
-    [switch]$SkipChecksum
+    [switch]$SkipChecksum,
+    [string]$AppUser
 )
 $ErrorActionPreference = 'Stop'
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -40,10 +44,19 @@ function Find-PgTool([string]$name) {
 }
 $psql = Find-PgTool 'psql'
 $pgrestore = Find-PgTool 'pg_restore'
+# psql's own text can quote a piece of an address: no password may come with it
+function Hide-Secrets([string]$text, [string]$dsn) {
+    if ($text -match '(?i)percent|URI') { return 'the database address could not be read (check how it is written)' }
+    $secrets = @($env:PGPASSWORD)
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@') { $secrets += $Matches[1]; $secrets += [uri]::UnescapeDataString($Matches[1]) }
+    foreach ($s in $secrets) { if ($s) { $text = $text.Replace($s, '****') } }
+    $text -replace '(://[^:/@\s]*):[^@\s]*@', '$1:****@' -replace '(password=)[^&\s]*', '$1****'
+}
 $masked = $AdminDsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]password=)[^&]*', '$1****'
 
 if (-not (Test-Path -LiteralPath $Backup)) { throw "dump not found: $Backup" }
 if ($AdminDsn -notmatch '^postgres(ql)?://') { throw 'AdminDsn must be a postgres:// URI' }
+if ($AdminDsn -match '^[a-z]+://[^:/?@]*:[^@?]*/[^?]*@') { throw 'the password in AdminDsn holds a /, so the address cannot be read. Use -PasswordFile. Nothing was restored.' }
 # something like ?dbname=... (also %-encoded) would restore into another database than -Target
 $query = (($AdminDsn -split '\?', 2) + '')[1]
 foreach ($kv in @($query -split '&' | Where-Object { $_ })) {
@@ -62,6 +75,7 @@ $tdsn = $AdminDsn -replace '^([a-z]+://[^/]*)/[^?]*', "`$1/$Target"
 if ($tdsn -notmatch "/$Target(\?|$)") { throw 'could not build target dsn (AdminDsn needs /dbname)' }
 
 $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the script
+$unfinished = $false
 try {
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
@@ -81,7 +95,10 @@ function Invoke-Psql([string]$dsn, [string]$sql) {
         $ErrorActionPreference = $prevEap
         if ($null -eq $prevOpts) { Remove-Item Env:\PGOPTIONS -ErrorAction SilentlyContinue } else { $env:PGOPTIONS = $prevOpts }
     }
-    if ($rc -ne 0) { throw "psql failed ($rc): $sql" }
+    if ($rc -ne 0) {
+        $why = (($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { $_.Exception.Message }) -join ' ').Trim()
+        throw "psql failed ($rc): $sql -- $(Hide-Secrets $why $dsn)"
+    }
     (($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] }) | Out-String).Trim()
 }
 
@@ -134,13 +151,20 @@ if (Invoke-Psql $AdminDsn "SELECT 1 FROM pg_database WHERE datname = '$Target'")
 }
 Write-Host "[restore] creating $Target on $masked"
 Invoke-Psql $AdminDsn "CREATE DATABASE `"$Target`"" | Out-Null
+$unfinished = $true   # until the check at the end has looked at the copy
 Invoke-Psql $tdsn 'CREATE EXTENSION IF NOT EXISTS timescaledb' | Out-Null
 Invoke-Psql $tdsn 'SELECT timescaledb_pre_restore()' | Out-Null
 
 $errFile = [System.IO.Path]::GetTempFileName()
 try {
-    $p = Start-Process -FilePath $pgrestore -ArgumentList @('-Fc', '-d', "`"$tdsn`"", "`"$Backup`"") `
-        -NoNewWindow -Wait -PassThru -RedirectStandardError $errFile
+    # the script reads pg_restore's English text, also on a PC or server set to another language
+    $before = @{}; foreach ($v in 'LC_ALL', 'LC_MESSAGES', 'LANGUAGE', 'PGOPTIONS') { $before[$v] = [Environment]::GetEnvironmentVariable($v) }
+    try {
+        $env:LC_ALL = ''; $env:LC_MESSAGES = 'C'; $env:LANGUAGE = 'C'
+        $env:PGOPTIONS = ((@($before['PGOPTIONS'], '-c lc_messages=C') | Where-Object { $_ }) -join ' ')
+        $p = Start-Process -FilePath $pgrestore -ArgumentList @('-Fc', '-d', "`"$tdsn`"", "`"$Backup`"") `
+            -NoNewWindow -Wait -PassThru -RedirectStandardError $errFile
+    } finally { foreach ($v in $before.Keys) { [Environment]::SetEnvironmentVariable($v, $before[$v]) } }
     $rc = $p.ExitCode
     $expected = 'extension "timescaledb" already exists|^Command was: (CREATE EXTENSION|COMMENT ON EXTENSION)|^pg_restore: (warning: errors ignored on restore|while PROCESSING TOC|from TOC entry .*(EXTENSION|COMMENT))|^\s*$'
     $bad = @(Get-Content -LiteralPath $errFile | Where-Object { $_ -notmatch $expected })
@@ -181,9 +205,13 @@ elseif ($version -gt $want) { $misfit = "this database is newer than the softwar
 else { $misfit = "run the migrations first (version $version, software $want)" }
 Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)
 
-$report = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $tdsn -f (Join-Path $PSScriptRoot 'check-ownership.sql'))
+$named = @()
+if ($AppUser) { $named += '-v', "app=$AppUser" }
+if ($env:EMS_TEST_ALLOW_NOLOGIN -eq '1') { $named += '-v', 'allow_nologin=1' }   # the test of this script only
+$report = @(& $psql -X -q -At -v ON_ERROR_STOP=1 @named -d $tdsn -f (Join-Path $PSScriptRoot 'check-ownership.sql'))
 $checkRc = $LASTEXITCODE
 $report | ForEach-Object { Write-Host "[restore] $_" }
+if ($checkRc -eq 0 -and $report.Count -gt 0) { $unfinished = $false }
 if ($checkRc -ne 0 -or $report.Count -eq 0 -or $report[0] -notlike 'OK:*') {
     Write-Host "[restore] RESULT: do not start the services on $Target. See docs\ops\restore-ownership.md." -ForegroundColor Red
     $why = if ($checkRc -ne 0 -or $report.Count -eq 0) { 'the ownership check could not run' } else { ($report | Select-Object -Skip 1 | ForEach-Object { $_.Trim(' -') }) -join '; ' }
@@ -191,9 +219,15 @@ if ($checkRc -ne 0 -or $report.Count -eq 0 -or $report[0] -notlike 'OK:*') {
 }
 if ($misfit) {
     Write-Host "[restore] RESULT: do not start the services on ${Target}: $misfit." -ForegroundColor Red
-    throw "do not start the services on ${Target}: $misfit"
+    # an older backup was asked for on purpose (-SkipVersionCheck): the restore itself succeeded
+    if ($version -gt $want -or $got -like '*/true') { throw "do not start the services on ${Target}: $misfit" }
+} else {
+    $login = if ($report[0] -match 'application login (.+)$') { $Matches[1] } else { '?' }
+    Write-Host "[restore] RESULT: ready to start the services that sign in as $login (database $Target)." -ForegroundColor Green
 }
-Write-Host "[restore] RESULT: ready to start the services on $Target." -ForegroundColor Green
 } finally {
+    if ($unfinished) {
+        Write-Host "[restore] The unfinished copy $Target is still on the server. Do not use it. Delete it before you try again, in psql as the administrator: DROP DATABASE $Target;" -ForegroundColor Yellow
+    }
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
 }

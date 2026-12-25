@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: restore.sh -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-S] [-C]
+# Usage: restore.sh -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-u <app-login>] [-S] [-C]
 #
 # Restores a backup.sh dump into a NEW database <target-db> on the server of <admin-dsn>
 # (<admin-dsn> must point at a maintenance DB such as postgres, for a PostgreSQL superuser). Steps:
@@ -10,6 +10,9 @@
 #   6 SELECT timescaledb_post_restore(), then the database is given to the owner of schema app
 #   7 schema_migrations version == highest db/migrations file (skip with -S)
 #   8 check-ownership.sql: "ready to start the services" or "do not start the services" (exit code 1)
+# The last line names the login the copy is ready for. That login is read from the dump; -u names it yourself, which
+# is needed when the services really sign in as the administrator. With -S an older backup ends with exit code 0 and
+# "do not start the services: run the migrations first".
 # A pg_restore that ends early is a failure: the only accepted non-zero end is exit code 1 after its closing line
 # "errors ignored on restore". <target-db>: small letters, digits and _, not starting with a digit, 63 characters at
 # most, never postgres or a template. After the ? of <admin-dsn> only sslmode, sslrootcert, sslcert, sslkey,
@@ -20,13 +23,13 @@
 set -euo pipefail
 start_s=$SECONDS
 
-dump=""; admin=""; target=""; force=0; pwfile=""; skipver=0; skipsum=0
-while getopts "b:a:t:p:fSC" o; do
-  case "$o" in b) dump="$OPTARG";; a) admin="$OPTARG";; t) target="$OPTARG";; p) pwfile="$OPTARG";;
+dump=""; admin=""; target=""; force=0; pwfile=""; skipver=0; skipsum=0; appuser=""
+while getopts "b:a:t:p:u:fSC" o; do
+  case "$o" in b) dump="$OPTARG";; a) admin="$OPTARG";; t) target="$OPTARG";; p) pwfile="$OPTARG";; u) appuser="$OPTARG";;
     f) force=1;; S) skipver=1;; C) skipsum=1;; *) exit 2;; esac
 done
 if [ -z "$dump" ] || [ -z "$admin" ] || [ -z "$target" ]; then
-  echo "usage: $0 -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-S] [-C]" >&2; exit 2
+  echo "usage: $0 -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-u <app-login>] [-S] [-C]" >&2; exit 2
 fi
 # PostgreSQL cuts a name off at 63 characters: the restore (with -f: the drop) would hit another database
 if ! (LC_ALL=C; [[ "$target" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]) || [[ "$target" =~ ^(postgres|template0|template1)$ ]]; then
@@ -44,6 +47,9 @@ mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1***
 
 # target DSN = admin DSN with the database replaced (URI form only: postgres://user@host:port/db?opts)
 case "$admin" in postgres://*|postgresql://*) ;; *) echo "admin dsn must be a postgres:// URI" >&2; exit 2;; esac
+if [[ "$admin" =~ ^[a-z]+://[^:/?@]*:[^@?]*/[^?]*@ ]]; then
+  echo "the password in the admin address holds a /, so it cannot be read. Use -p <password-file>. Nothing was restored." >&2; exit 2
+fi
 # something like ?dbname=... (also %-encoded) would restore into another database than <target-db>
 case "$admin" in
   *\?*) IFS='&' read -r -a extras <<< "${admin#*\?}"
@@ -70,7 +76,14 @@ if [ "$skipsum" = 0 ]; then
 fi
 
 # The owners, and the logins that are granted rights, must exist before anything is created: read them from the dump.
-errs="$(mktemp)"; dumptext="$(mktemp)"; trap 'rm -f "$errs" "$dumptext"' EXIT
+errs="$(mktemp)"; dumptext="$(mktemp)"; unfinished=0
+on_exit() {
+  rm -f "$errs" "$dumptext"
+  if [ "$unfinished" = 1 ]; then
+    echo "[restore] The unfinished copy $target is still on the server. Do not use it. Delete it before you try again, in psql as the administrator: DROP DATABASE $target;" >&2
+  fi
+}
+trap on_exit EXIT
 dump_text() { "$(bin pg_restore)" "$@" -f "$dumptext" "$dump" 2>"$errs" || { cat "$errs" >&2; echo "cannot read the backup file: $dump. Nothing was restored." >&2; exit 1; }; }
 name='("([^"]|"")+"|[A-Za-z0-9_$]+)'
 dump_text --schema-only
@@ -102,11 +115,13 @@ if [ -n "$exists" ]; then
 fi
 echo "[restore] creating $target on $(printf '%s' "$admin" | mask)"
 psqla -c "CREATE DATABASE \"$target\""
+unfinished=1   # until the check at the end has looked at the copy
 psqlt -c "CREATE EXTENSION IF NOT EXISTS timescaledb"
 psqlt -c "SELECT timescaledb_pre_restore()" >/dev/null
 
 set +e
-"$(bin pg_restore)" -Fc -d "$tdsn" "$dump" 2>"$errs"
+# the script reads pg_restore's English text, also on a server set to another language
+LC_ALL= LC_MESSAGES=C LANGUAGE=C PGOPTIONS="${PGOPTIONS:+$PGOPTIONS }-c lc_messages=C" "$(bin pg_restore)" -Fc -d "$tdsn" "$dump" 2>"$errs"
 rc=$?
 set -e
 # filter expected harmless errors; pg_restore prints "pg_restore: error: could not execute query: ERROR: ..." + context lines
@@ -141,11 +156,21 @@ else misfit="run the migrations first (version $version, software $want)"
 fi
 echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
 
-report="$(psqlt -f "$here/check-ownership.sql" | tr -d '\r')" || report="NOT OK: the ownership check could not run"
+named=()
+[ -z "$appuser" ] || named+=(-v "app=$appuser")
+[ "${EMS_TEST_ALLOW_NOLOGIN:-}" != 1 ] || named+=(-v allow_nologin=1)   # the test of this script only
+if report="$(psqlt ${named[@]+"${named[@]}"} -f "$here/check-ownership.sql" | tr -d '\r')"; then unfinished=0
+else report="NOT OK: the ownership check could not run"; fi
 printf '%s\n' "$report" | sed 's/^/[restore] /'
 case "$report" in
   OK:*)
-    [ -z "$misfit" ] || { echo "[restore] RESULT: do not start the services on $target: $misfit." >&2; exit 1; }
-    echo "[restore] RESULT: ready to start the services on $target." ;;
+    if [ -n "$misfit" ]; then
+      echo "[restore] RESULT: do not start the services on $target: $misfit." >&2
+      # an older backup was asked for on purpose (-S): the restore itself succeeded
+      if [ "$version" -gt "$want" ] || [ "${got#*/}" = true ]; then exit 1; fi
+    else
+      login="${report%%$'\n'*}"; login="${login##*application login }"
+      echo "[restore] RESULT: ready to start the services that sign in as $login (database $target)."
+    fi ;;
   *) echo "[restore] RESULT: do not start the services on $target (reasons above). See docs/ops/restore-ownership.md." >&2; exit 1 ;;
 esac

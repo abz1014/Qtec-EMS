@@ -1,11 +1,17 @@
 -- Read only. Says whether everything in an EMS database belongs to the application login, so that the services can run
--- on it. The first line starts with "OK:" or "NOT OK:"; the lines after it give the reasons.
+-- on it, and whether the copy is obviously unfinished (restore mode on, half-done migration, key or triggers gone). The first line starts with "OK:" or "NOT OK:"; the lines after it give the reasons.
 --   psql -X -q -At -h 127.0.0.1 -U postgres -d <database> -f check-ownership.sql
--- The login is read from the database (the owner of its background jobs). To name it yourself: -v app=<login>
+-- The login is read from the database (the owner of its background jobs). To name it yourself: -v app=<login>. A
+-- database that belongs to the administrator (a superuser) is only OK when you name that login.
+-- -v allow_nologin=1 is for the test of the scripts only (its stand-in login cannot sign in).
 -- See docs/ops/restore-ownership.md.
 \if :{?app}
 \else
   \set app ''
+\endif
+\if :{?allow_nologin}
+\else
+  \set allow_nologin ''
 \endif
 WITH jobs AS (
   SELECT pg_get_userbyid(owner::oid) AS owner FROM timescaledb_information.jobs WHERE job_id >= 1000
@@ -27,8 +33,30 @@ things (kind, owner) AS (
    WHERE n.nspname IN ('public', 'app')
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
 ),
+-- the triggers the migrations give, each from the migration number on that adds it
+expected (since, name) AS (
+  VALUES (17, 'device_retirement_clear'), (20, 'ems_note_late_counter'), (20, 'ems_note_late_sample'),
+         (22, 'device_stamp_enabled_at'), (29, 'ems_energy_guard_device'), (29, 'ems_energy_guard_device_setting'),
+         (29, 'ems_energy_guard_site_setting'), (29, 'ems_energy_guard_review_keep'), (31, 'utility_incomer_same_site'),
+         (31, 'utility_connection_for_new_site'), (33, 'ems_note_shift_late')
+),
 problems (line) AS (
-  SELECT 'the application login ' || name || ' does not exist on this server' FROM login
+  SELECT 'this copy is only half restored (restore mode is still on): delete it and restore again'
+   WHERE current_setting('timescaledb.restoring', true) = 'on'
+  UNION ALL SELECT 'a database update (migration) stopped half way at version ' || version FROM schema_migrations WHERE dirty
+  UNION ALL SELECT 'the table counter_reading has no primary key, so this copy is not complete'
+   WHERE NOT EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'p' AND conrelid = to_regclass('public.counter_reading'))
+  UNION ALL SELECT 'triggers are missing, so this copy is not complete: ' || string_agg(e.name, ', ' ORDER BY e.name)
+    FROM expected e
+   WHERE e.since <= (SELECT max(version) FROM schema_migrations)
+     AND NOT EXISTS (SELECT 1 FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+                      WHERE t.tgname = e.name AND n.nspname IN ('public', 'app'))
+  HAVING count(*) > 0
+  UNION ALL SELECT 'it belongs to the administrator (' || name || '); if your site really signs in as ' || name || ', name it'
+    FROM login JOIN pg_roles r ON r.rolname = login.name WHERE r.rolsuper AND :'app' = ''
+  UNION ALL SELECT 'the login ' || name || ' may not sign in (NOLOGIN), so the services and background jobs cannot use it'
+    FROM login JOIN pg_roles r ON r.rolname = login.name WHERE NOT r.rolcanlogin AND :'allow_nologin' = ''
+  UNION ALL SELECT 'the application login ' || name || ' does not exist on this server' FROM login
    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = name)
   UNION ALL SELECT 'the database has no app schema, so it is not a complete EMS database' WHERE to_regnamespace('app') IS NULL
   UNION ALL SELECT 'the database has no background jobs, so energy would not be calculated' WHERE NOT EXISTS (SELECT 1 FROM jobs)

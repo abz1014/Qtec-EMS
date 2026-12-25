@@ -4,7 +4,8 @@
 # ADMIN_DSN: a PostgreSQL superuser on a TEST server with TimescaleDB. PG_BIN as in restore.sh.
 # RESTORE=ps1 tests restore.ps1 (Windows PowerShell) instead of restore.sh.
 # Creates its own databases and one role that cannot log in (names start with e2t_), and drops them at the end.
-# A login of a real site is never used: the test role stands in for "ems" through SET ROLE.
+# A login of a real site is never used: the test role stands in for "ems" through SET ROLE. It cannot sign in, which
+# the check refuses; EMS_TEST_ALLOW_NOLOGIN=1 (and -v allow_nologin=1) lets the test pass that one point.
 set -euo pipefail
 : "${ADMIN_DSN:?set ADMIN_DSN to a superuser on a test server}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,6 +15,7 @@ dsn() { printf '%s' "$ADMIN_DSN" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\1/$1#"; }
 q() { local db="$1"; shift; "$(bin psql)" -X -w -q -At -v ON_ERROR_STOP=1 -d "$(dsn "$db")" "$@" | tr -d '\r'; }
 fail() { echo "FAIL: $1" >&2; [ -f "$work/out" ] && cat "$work/out" >&2; exit 1; }
 
+export EMS_TEST_ALLOW_NOLOGIN=1
 id="$$_$RANDOM"
 app="e2t_app_$id"; src="e2t_src_$id"; dst="e2t_dst_$id"
 work="$(mktemp -d)"
@@ -29,6 +31,7 @@ restore() { # <dump> <target> [force] [skipver] [admin-dsn]; output in $work/out
   local a="${5:-$ADMIN_DSN}" sh_opts=() ps_opts=()
   [ -z "${3:-}" ] || { sh_opts+=(-f); ps_opts+=(-Force); }
   [ -z "${4:-}" ] || { sh_opts+=(-S); ps_opts+=(-SkipVersionCheck); }
+  [ -z "${APPUSER:-}" ] || { sh_opts+=(-u "$APPUSER"); ps_opts+=(-AppUser "$APPUSER"); }
   if [ "${RESTORE:-sh}" = ps1 ]; then
     powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$scripts/restore.ps1")" -Backup "$(cygpath -w "$1")" \
       -AdminDsn "$a" -Target "$2" ${ps_opts[@]+"${ps_opts[@]}"} >"$work/out" 2>&1
@@ -48,7 +51,11 @@ fake_pg_restore() {
   cat > "$work/fake/pg_restore" <<EOF
 #!/usr/bin/env bash
 [ "\$1" = -Fc ] || exec "$real" "\$@"
-if [ "\$FAKE" = complete-with-errors ]; then "$real" "\$@"; echo "pg_restore: warning: errors ignored on restore: 1" >&2; exit 1; fi
+if [ "\$FAKE" = complete-with-errors ]; then
+  "$real" "\$@"; line="Warnung: Fehler beim Wiederherstellen ignoriert: 1"
+  if [ "\$LC_MESSAGES" = C ] && [[ "\$PGOPTIONS" == *lc_messages=C* ]]; then line="warning: errors ignored on restore: 1"; fi
+  echo "pg_restore: \$line" >&2; exit 1
+fi
 "$real" --section=pre-data --section=data "\$@"
 [ "\$FAKE" != killed ] || kill -9 \$\$
 exit "\$FAKE"
@@ -57,7 +64,8 @@ EOF
   if [ "${RESTORE:-sh}" = ps1 ]; then
     real="$(cygpath -w "$real")"
     printf '%s\r\n' '@echo off' 'if "%~1"=="-Fc" goto restore' "\"$real\" %*" 'exit /b %errorlevel%' ':restore' \
-      'if not "%FAKE%"=="complete-with-errors" goto half' "\"$real\" %*" '1>&2 echo pg_restore: warning: errors ignored on restore: 1' 'exit /b 1' \
+      'if not "%FAKE%"=="complete-with-errors" goto half' "\"$real\" %*" 'if not "%LC_MESSAGES%"=="C" goto other' 'if "%PGOPTIONS:lc_messages=C=%"=="%PGOPTIONS%" goto other' \
+      '1>&2 echo pg_restore: warning: errors ignored on restore: 1' 'exit /b 1' ':other' '1>&2 echo pg_restore: Warnung: Fehler ignoriert: 1' 'exit /b 1' \
       ':half' "\"$real\" --section=pre-data --section=data %*" 'if "%FAKE%"=="killed" exit /b -1' 'exit /b %FAKE%' > "$work/fakecmd/pg_restore.cmd"
   fi
 }
@@ -74,6 +82,7 @@ rights() { q "$1" -c "SELECT p.oid::regprocedure::text || ' ' || coalesce(p.proa
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
   UNION ALL SELECT c.oid::regclass::text || ' ' || coalesce(c.relacl::text, '-') || ' false' FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'app') ORDER BY 1"; }
+check() { q "$1" -v allow_nologin=1 -f "$scripts/check-ownership.sql" >"$work/out"; }
 # what the collector, the next upgrade and the job scheduler do, as the application login
 works_as_app() { # <db>
   q "$1" -c "SET ROLE $app" -c "INSERT INTO counter_reading (time, tag_id, value, quality) VALUES (now(), 1, 2, 0)" >"$work/out" 2>&1 || fail "$1: the application login cannot save a reading"
@@ -103,9 +112,19 @@ works_as_app "$src"
 echo "2. a dump from the unchanged backup.sh restores ready to start"
 backup
 restore "$dump" "$dst" || fail "restore failed"
-said "ready to start the services" || fail "the restore did not say it is ready"
+said "ready to start the services that sign in as $app" || fail "the restore did not say for which login it is ready"
 [ "$(rights "$dst")" = "$(rights "$src")" ] || fail "rights on functions or tables differ from the source"
 works_as_app "$dst"
+said "ready" || true
+q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
+said "^NOT OK" || fail "a login that may not sign in is accepted"
+said "may not sign in" || fail "no message about the login that may not sign in"
+q "$dst" -c "DROP TRIGGER ems_note_shift_late ON counter_reading"
+check "$dst"; said "^NOT OK" && said "ems_note_shift_late" || fail "a missing trigger is not reported"
+q "$dst" -c "ALTER TABLE counter_reading DROP CONSTRAINT counter_reading_pkey"
+check "$dst"; said "primary key" || fail "a missing primary key is not reported"
+q "$dst" -c "UPDATE schema_migrations SET dirty = true"
+check "$dst"; said "stopped half way" || fail "a half-done migration is not reported by the check"
 q postgres -c "DROP DATABASE $dst"
 
 echo "2b. a restore that stops half way is never ready"
@@ -114,6 +133,12 @@ for how in 1 137 killed; do
   if restore_with_fake "$how" "$dump" "$dst"; then fail "a half restore (pg_restore ends: $how) succeeded"; fi
   said "ready to start the services" && fail "a half restore (pg_restore ends: $how) is called ready"
   said "ended early" || fail "no message about the early end ($how)"
+  said "DROP DATABASE $dst" || fail "no word on how to delete the half copy ($how)"
+  check "$dst"; said "^NOT OK" || fail "the check says OK on a half restore ($how)"
+  said "only half restored" || fail "the check does not say the copy is half restored ($how)"
+  if q "$dst" -v app="$app" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1; then fail "the repair ran on a half restore ($how)"; fi
+  said "only half restored" || fail "the repair does not say why it refused ($how)"
+  check "$dst"; said "^NOT OK" || fail "the check says OK after repair was tried on a half restore ($how)"
   q postgres -c "DROP DATABASE $dst"
 done
 restore_with_fake complete-with-errors "$dump" "$dst" || fail "a complete restore with ignored errors was refused"
@@ -138,6 +163,12 @@ for secret in 'ab?FAKEsecret' 'ab?x&FAKEsecret' 'ab?x=1&FAKEsecret'; do
   said "unknown setting after the ?" || fail "a password with a ?: no plain message"
   if said FAKEsecret; then fail "part of a password was printed"; fi
 done
+for secret in 'FAKEsecret' 'FAKE/secret'; do
+  if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
+  if said FAKE; then fail "a password was printed"; fi
+done
+if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
+said "onnection" || fail "the real reason is not shown"
 [ "$(count "$dst")" = 0 ] || fail "a database was created by a refused restore"
 [ "$(q "$src" -c "SELECT count(*) FROM counter_reading")" = "$rows" ] || fail "a refused restore wrote into the source"
 
@@ -146,7 +177,10 @@ latest="$(q "$src" -c "SELECT version FROM schema_migrations")"
 for v in "$((latest - 1))" 999; do
   q "$src" -c "UPDATE schema_migrations SET version = $v"
   backup
-  if restore "$dump" "$dst" "" skipver; then fail "version $v: the restore succeeded"; fi
+  rc=0; restore "$dump" "$dst" "" skipver || rc=$?
+  # an older backup was asked for on purpose: the restore itself succeeded; a newer one is a failure
+  if [ "$v" = 999 ]; then [ "$rc" != 0 ] || fail "version $v: the restore succeeded"
+  else [ "$rc" = 0 ] || fail "version $v: restoring an older backup on purpose failed"; fi
   said "ready to start the services" && fail "version $v is called ready"
   if said "$v/false"; then fail "version $v: the message shows /false"; fi
   if [ "$v" = 999 ]; then said "newer than the software" || fail "version $v: no 'newer' message"
@@ -168,10 +202,10 @@ said "ready to start the services" || fail "same version with -SkipVersionCheck 
 
 echo "3. a copy made the old way (everything owned by the administrator) is reported, then repaired"
 old_way "$dst" || fail "could not break the copy"
-q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
+check "$dst"
 said "^NOT OK" || fail "the check did not report the wrong owner"
 q "$dst" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1 || fail "repair failed"
-q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
+check "$dst"
 said "^OK: " || fail "still not OK after the repair"
 works_as_app "$dst"
 q postgres -c "DROP DATABASE $dst"
@@ -182,6 +216,22 @@ backup
 if restore "$dump" "$dst"; then fail "the restore of a wrongly owned database succeeded"; fi
 said "do not start the services" || fail "no 'do not start' message"
 q postgres -c "DROP DATABASE $dst"
+
+echo "4b. a database that belongs to the administrator is ready only when that login is named"
+q postgres -c "DROP DATABASE IF EXISTS $dst"
+q "$src" -v app="$admin" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1 || fail "could not give the source to the administrator"
+q "$src" -c "UPDATE _timescaledb_config.bgw_job SET owner = '$admin'::regrole WHERE id >= 1000"
+backup
+if restore "$dump" "$dst"; then fail "a database of the administrator is called ready"; fi
+said "belongs to the administrator" || fail "no message that it belongs to the administrator"
+q postgres -c "DROP DATABASE $dst"
+APPUSER="$admin" restore "$dump" "$dst" || fail "naming the administrator did not work"
+said "ready to start the services that sign in as $admin" || fail "not ready for the named login"
+q postgres -c "DROP DATABASE $dst"
+q "$src" -v app="$app" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1 || fail "could not give the source back"
+q "$src" -c "UPDATE _timescaledb_config.bgw_job SET owner = '$app'::regrole WHERE id >= 1000"
+old_way "$src" || fail "could not break the source again"
+backup
 
 echo "5. a server without the login is refused before anything is created"
 q postgres -c "DROP DATABASE $src"
