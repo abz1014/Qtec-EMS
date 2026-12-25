@@ -51,7 +51,7 @@ export function LogsTab({ id }: { id: string }) {
     <Panel className="mt-3" title="Device events">
       <ul aria-label="Device events">
         {items.map((e) => {
-          const meta = kindMeta(e.kind);
+          const meta = kindMeta(e.kind, e.detail);
           const sev = SEVERITY_STYLE[meta.severity];
           const { cause, action } = describeEvent(e.kind, e.detail);
           return (
