@@ -26,12 +26,20 @@ export interface BillPart {
   offPeakKwh: number | null;
   peakKwh: number | null;
   /**
+   * Days of the part with energy data, 0 to `days`; a partly read day counts as a fraction. 0 exactly when
+   * both kWh are null.
+   */
+  energyDaysRead: number;
+  /**
    * Highest demand measured in the part, kW; null = no reading. The bill uses the single highest over all
    * parts. Where incomers' own peaks are added (`separatePeaks`), the sum is of each one's peak over the whole
    * bill, so give that one figure on every part that has readings.
    */
   mdiKw: number | null;
-  /** Days of the part with demand readings, 0 to `days`; 0 exactly when `mdiKw` is null. */
+  /**
+   * Days of the part with demand readings, 0 to `days`; a partly read day counts as a fraction. 0 exactly when
+   * `mdiKw` is null.
+   */
   demandDaysRead: number;
   /** PKR. Null = not set; 0 is a real (free) rate. */
   offPeakRatePerKwh: number | null;
@@ -83,6 +91,8 @@ export interface BillDemandPart {
 
 export interface BillDemandLine extends LineBase {
   id: "demand";
+  /** Days of the bill without demand readings. The line can be `ok` with some unread: see the total. */
+  daysUnread: number;
   /** The single highest MDI of the whole bill. */
   measuredKw: number | null;
   /** These four are null when the parts differ; see `split`. */
@@ -107,6 +117,8 @@ export type BillLine = BillEnergyLine | BillDemandLine | BillFixedLine | BillPfL
 
 /** What an amount is still missing; each is 0 when nothing of that kind is. */
 export interface BillIncompleteReasons {
+  /** Days without energy data: the energy lines cover only what was read. */
+  energyDaysMissing: number;
   /** Days without demand readings, where there is a charge per kW: the real peak may be higher. */
   demandDaysUnread: number;
   /** Days without a charge per kW or a flat charge while other days of the bill have one. */
@@ -127,7 +139,7 @@ export type BillTotal = {
   | { state: "complete"; amountPkr: number }
   | { state: "incomplete"; amountSoFarPkr: number; reasons: BillIncompleteReasons }
   /** A line is not known: no amount at all. */
-  | { state: "not_known"; notKnown: BillLine["id"][] }
+  | { state: "not_known"; notKnown: BillLine["id"][]; reasons: BillIncompleteReasons }
 );
 
 export interface Bill {
@@ -152,6 +164,15 @@ function check(name: string, v: number | null): void {
     throw new RangeError(`${name} must be zero or more, got ${v}`);
 }
 
+/** Days with data: within the part, and none exactly when there is no figure. */
+function daysRead(name: string, read: number, days: number, figure: string, none: boolean): void {
+  // the same margin as the days of the parts: 11 hours added one by one is a hair above 11/24
+  if (!(Number.isFinite(read) && read >= 0 && read - days < 1e-6))
+    throw new RangeError(`${name} must be 0 to ${days}, got ${read}`);
+  if ((read === 0) !== none)
+    throw new RangeError(`${name} is ${read} but ${figure} is ${none ? "not known" : "given"}`);
+}
+
 /** Refuses negative, non-finite and missing (undefined) figures, as powerFactor.ts does. */
 function checkInput(input: BillInput): void {
   if (input.parts.length === 0) throw new RangeError("A bill needs at least one part");
@@ -173,11 +194,9 @@ function checkInput(input: BillInput): void {
       "minimumPercent",
     ] as const)
       check(name, p[name]);
-    const read = p.demandDaysRead;
-    if (!(Number.isFinite(read) && read >= 0 && read <= p.days))
-      throw new RangeError(`demandDaysRead must be 0 to ${p.days}, got ${read}`);
-    if ((read === 0) !== (p.mdiKw === null))
-      throw new RangeError(`demandDaysRead is ${read} but mdiKw is ${p.mdiKw}`);
+    daysRead("demandDaysRead", p.demandDaysRead, p.days, "mdiKw", p.mdiKw === null);
+    const noEnergy = p.offPeakKwh === null && p.peakKwh === null;
+    daysRead("energyDaysRead", p.energyDaysRead, p.days, "energy", noEnergy);
   }
   const days = input.parts.reduce((a, p) => a + p.days, 0);
   // parts may be fractions of a day (rates change on a whole hour)
@@ -218,12 +237,21 @@ export function calculateBill(input: BillInput): Bill {
   const daysWhere = (test: (p: BillPart) => boolean) =>
     round3(parts.reduce((a, p) => a + (test(p) ? p.days : 0), 0));
   const days = round3(billDays);
+  /** Days of the bill without data; never below 0 (a sum of fractions can be a hair above the days). */
+  const daysWithout = (readOf: (p: BillPart) => number) =>
+    Math.max(0, round3(billDays - parts.reduce((a, p) => a + readOf(p), 0)));
   const reasons: BillIncompleteReasons = {
+    energyDaysMissing: 0,
     demandDaysUnread: 0,
     kwRateDaysMissing: 0,
     flatRateDaysMissing: 0,
     unpricedGapKwh: round3(input.unpricedGapKwh),
   };
+  reasons.energyDaysMissing = daysWithout((p) => p.energyDaysRead);
+  if (reasons.energyDaysMissing > 0) {
+    const read = round3(days - reasons.energyDaysMissing);
+    notes.push(`Energy data for ${read} of ${days} days; energy not read is missing from the bill`);
+  }
   /** A charge empty in every part is unused; empty in only some, the bill says so. */
   const used = (
     charge: string,
@@ -252,10 +280,10 @@ export function calculateBill(input: BillInput): Bill {
       return { days: p.days, minimumKw, billableKw, applied, ratePerKw: p.mdiRatePerKw };
     });
 
-    const read = round3(parts.reduce((a, p) => a + p.demandDaysRead, 0));
-    reasons.demandDaysUnread = round3(days - read);
+    reasons.demandDaysUnread = daysWithout((p) => p.demandDaysRead);
+    const read = round3(days - reasons.demandDaysUnread);
     // OD-02's wording; with no reading at all the line itself is not known
-    if (measuredKw !== null && read < days)
+    if (measuredKw !== null && reasons.demandDaysUnread > 0)
       notes.push(`Demand data for ${read} of ${days} days; the real peak may be higher`);
     const noMinimum = daysWhere((p) => p.sanctionedLoadKw === null || p.minimumPercent === null);
     if (noMinimum === days) notes.push("Sanctioned load or minimum % is not set; no minimum demand applied");
@@ -274,11 +302,12 @@ export function calculateBill(input: BillInput): Bill {
       id: "demand",
       state: amount === null ? "not_known" : "ok",
       amountPkr: amount === null ? null : round2(amount),
+      daysUnread: reasons.demandDaysUnread,
       measuredKw,
       minimumKw: common(charged.map((s) => s.minimumKw)),
       billableKw: common(charged.map((s) => s.billableKw)),
       applied: new Set(charged.map((s) => s.applied)).size > 1 ? "mixed" : charged[0]!.applied,
-      ratePerKw: common(split.map((s) => s.ratePerKw)),
+      ratePerKw: common(charged.map((s) => s.ratePerKw)),
       split,
     };
   };
@@ -319,7 +348,7 @@ export function calculateBill(input: BillInput): Bill {
     pfPenaltyNotIncluded: true,
   } as const;
   const total: BillTotal = notKnown.length
-    ? { ...head, state: "not_known", notKnown }
+    ? { ...head, state: "not_known", notKnown, reasons }
     : Object.values(reasons).some((v) => v > 0)
       ? { ...head, state: "incomplete", amountSoFarPkr: sum, reasons }
       : { ...head, state: "complete", amountPkr: sum };

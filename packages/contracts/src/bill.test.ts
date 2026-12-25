@@ -14,7 +14,7 @@ import { billingPeriodForDate } from "./billingPeriods";
 
 // Made-up demo values only (the demo tariff and a flat 60 kWh per hour), not a real tariff or bill.
 const DAYS = 31;
-const month: Omit<BillPart, "demandDaysRead"> = {
+const month: Omit<BillPart, "demandDaysRead" | "energyDaysRead"> = {
   days: DAYS,
   offPeakKwh: 60 * 20 * DAYS, // 37,200
   peakKwh: 60 * 4 * DAYS, // 7,440: peak 18-22
@@ -33,12 +33,18 @@ const calendarMonth = (date: string) =>
 const JANUARY = calendarMonth("2027-01-01"); // 31 days
 const NOVEMBER = calendarMonth("2026-11-01"); // 30 days
 
-/** Demand is read on every day of a part unless a test says otherwise. */
+/** Energy and demand are read on every day of a part unless a test says otherwise. */
 const part = (p: Partial<BillPart>): BillPart => {
   const merged = { ...month, ...p };
   return {
     ...merged,
     demandDaysRead: "demandDaysRead" in p ? p.demandDaysRead! : merged.mdiKw === null ? 0 : merged.days,
+    energyDaysRead:
+      "energyDaysRead" in p
+        ? p.energyDaysRead!
+        : merged.offPeakKwh === null && merged.peakKwh === null
+          ? 0
+          : merged.days,
   };
 };
 const bill = (p: Partial<BillPart> = {}, rest: Partial<BillInput> = {}): Bill =>
@@ -391,11 +397,96 @@ describe("calculateBill", () => {
     expect(line(b, "demand")).toMatchObject({ applied: "minimum", minimumKw: 600, billableKw: 600 });
   });
 
+  /** 30 November days, of which only the first `read` have energy so far. */
+  const runningEnergy = (read: number) => ({
+    days: 30,
+    offPeakKwh: 60 * 20 * read,
+    peakKwh: 60 * 4 * read,
+    energyDaysRead: read,
+  });
+
+  it("does not call a flat-only bill on day 3 of 30 complete", () => {
+    const b = billOf({ ...runningEnergy(3), mdiRatePerKw: null, demandDaysRead: 3 });
+    // 115,200 + 29,520 + 150,000
+    expect(b.total).toMatchObject({
+      state: "incomplete",
+      amountSoFarPkr: 294_720,
+      reasons: { energyDaysMissing: 27, demandDaysUnread: 0 },
+    });
+    expect(b.total).not.toHaveProperty("amountPkr");
+    expect(b.notes).toContain("Energy data for 3 of 30 days; energy not read is missing from the bill");
+  });
+
+  it("marks missing energy when demand was read every day", () => {
+    const b = billOf(runningEnergy(20));
+    expect(line(b, "demand").daysUnread).toBe(0);
+    expect(b.total).toMatchObject({ state: "incomplete", reasons: { energyDaysMissing: 10 } });
+  });
+
+  it("carries the unread days on the demand line and the reasons on a total that is not known", () => {
+    const b = billOf({ days: 30, demandDaysRead: 10, offPeakRatePerKwh: null });
+    expect(line(b, "demand")).toMatchObject({ state: "ok", daysUnread: 20 });
+    expect(b.total).toMatchObject({ state: "not_known", reasons: { demandDaysUnread: 20 } });
+    expect(b.notes).toContain("Demand data for 10 of 30 days; the real peak may be higher");
+  });
+
+  it("does not round half an hour unread away", () => {
+    const b = billOf({ days: 30, demandDaysRead: 30 - 1 / 48, energyDaysRead: 30 - 1 / 48 });
+    expect(b.total).toMatchObject({
+      state: "incomplete",
+      reasons: { demandDaysUnread: 0.021, energyDaysMissing: 0.021 },
+    });
+  });
+
+  it("accepts days added up hour by hour", () => {
+    const elevenHours = Array.from({ length: 11 }, () => 1 / 24).reduce((a, h) => a + h);
+    expect(elevenHours).toBeGreaterThan(11 / 24);
+    const b = billOf(
+      { days: 11 / 24, demandDaysRead: elevenHours, energyDaysRead: elevenHours },
+      { days: 30 - 11 / 24 },
+    );
+    expect(b.total).toMatchObject({ state: "complete" });
+  });
+
+  it("holds the days of the parts and the days read to within 1e-6", () => {
+    expect(() => billOf({ days: 30 + 2e-6 })).toThrow("the bill has 30");
+    for (const field of ["demandDaysRead", "energyDaysRead"] as const)
+      expect(() => billOf({ days: 30, [field]: 30 + 2e-6 })).toThrow(field);
+  });
+
+  it("counts the MDI of a part without a charge per kW", () => {
+    // answer 147: one maximum for the whole bill; 900 kW x 1,250 x 10/30
+    const b = billOf({ days: 10, mdiKw: 512 }, { days: 20, mdiKw: 900, mdiRatePerKw: null });
+    expect(line(b, "demand")).toMatchObject({
+      measuredKw: 900,
+      billableKw: 900,
+      ratePerKw: 1250,
+      amountPkr: 375_000,
+    });
+  });
+
+  it("takes a reading of 0 kW as a reading, and applies the minimum", () => {
+    const b = bill({ mdiKw: 0 });
+    expect(line(b, "demand")).toMatchObject({ measuredKw: 0, applied: "minimum", amountPkr: 750_000 });
+    expect(b.total.state).toBe("complete");
+  });
+
+  it("refuses energy days that do not fit the part or its energy", () => {
+    for (const read of [-1, 32, NaN, undefined])
+      expect(() => bill({ energyDaysRead: read })).toThrow("energyDaysRead must be 0 to 31");
+    expect(() => bill({ energyDaysRead: 0 })).toThrow("energyDaysRead is 0 but energy is given");
+    expect(() => bill({ offPeakKwh: null, peakKwh: null, energyDaysRead: 5 })).toThrow(
+      "energyDaysRead is 5 but energy is not known",
+    );
+  });
+
   it("refuses demand days that do not fit the part or its reading", () => {
     for (const read of [-1, 32, NaN, undefined])
       expect(() => bill({ demandDaysRead: read })).toThrow(RangeError);
-    expect(() => bill({ demandDaysRead: 0 })).toThrow("demandDaysRead is 0 but mdiKw is 512");
-    expect(() => bill({ mdiKw: null, demandDaysRead: 5 })).toThrow("demandDaysRead is 5 but mdiKw is null");
+    expect(() => bill({ demandDaysRead: 0 })).toThrow("demandDaysRead is 0 but mdiKw is given");
+    expect(() => bill({ mdiKw: null, demandDaysRead: 5 })).toThrow(
+      "demandDaysRead is 5 but mdiKw is not known",
+    );
   });
 
   it("refuses 29.5 days against a bill of 30", () => {
