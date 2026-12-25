@@ -186,7 +186,7 @@ describe('Power Quality trends', () => {
     expect(thd.tagName).toBe('P');
     expect(thd).toHaveTextContent(/Not measured by this meter's template/);
     expect(
-      within(screen.getByTestId('pq-freq')).getByText(/Band 49\.50 to 50\.50 Hz/),
+      within(screen.getByTestId('pq-freq')).getByText(/Warning band 49\.50 to 50\.50 Hz/),
     ).toBeVisible();
     expect(within(screen.getByTestId('pq-pf')).getByText(/Minimum 0\.90/)).toBeVisible();
   });

@@ -22,7 +22,7 @@
  * Active alarms: a converted rule keeps its id, so its active alarm carries on. A merged W5 rule disappears, so the
  * engine closes its alarm with the note "rule removed" (the documented drop-out) and the target raises its own.
  */
-import { AlarmRuleDocSchema, ALARM_FALLBACKS, RULE_DELAY_MAX_S } from '@qtech-ems/contracts';
+import { AlarmRuleDocSchema, LIMIT_DEFAULTS, RULE_DELAY_MAX_S } from '@qtech-ems/contracts';
 import type { AlarmRuleRecord } from '../app-db/alarm.repositories';
 import {
   W5DemandRetireRepository,
@@ -85,7 +85,7 @@ function docScopeIsAll(doc: unknown): boolean {
   return scope?.kind === 'all';
 }
 
-const eff = (warnPct: number | null | undefined): number => warnPct ?? ALARM_FALLBACKS.mdiPct;
+const eff = (warnPct: number | null | undefined): number => warnPct ?? LIMIT_DEFAULTS.mdiAlarmPct;
 
 /** Pure plan of one W5 demand row (called by the repository inside the site transaction). */
 export function planW5Demand(input: W5RetireInput): W5Plan {

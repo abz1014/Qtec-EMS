@@ -33,6 +33,7 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "GET /hierarchy/revisions/:revision": "data.read",
   "GET /nodes/:id/energy-balance": "data.read",
   "GET /settings/site/:id": "data.read",
+  // Any limit additionally needs limits.write (checked against the body); the demand setup alone does not.
   "PUT /settings/site/:id": "settings.write",
   "GET /library": "data.read",
   "GET /library/items/:id": "data.read",
