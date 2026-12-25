@@ -1,6 +1,6 @@
 -- 0031_utility_connection.up.sql : the utility connection (the bill) of a site (plan item F-4; owner answers Q2, N-3,
--- N-4 and 168). PostgreSQL only; SQL Server stays frozen at version 15 (no db/mssql twin). It merges after
--- 0025-0030 (numbers held by open PRs) and may need a rename at merge time. It does not depend on any of them.
+-- N-4 and 168). PostgreSQL only; SQL Server stays frozen at version 15 (no db/mssql twin). It comes after 0029 and
+-- 0030 (merged before it, or this file is renumbered) and does not depend on them.
 -- utility_connection: one bill. utility_incomer: the meters assigned to it (one connection per meter at most).
 -- sanctioned_load: kW from a start date (NULL = from the beginning). billing_period: the bill (meter-reading) dates
 -- as typed; only starts are stored, a bill ends where the next one starts.
