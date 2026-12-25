@@ -2575,10 +2575,68 @@ Describe 'review A3: repair, way back and marker (the real upgrade.ps1 and insta
     }
     It '4: an older robocopy without /IM still copies' {
         $script:tries = @()
-        Mock Invoke-Native { $script:tries += ($ArgList -join ' '); @{ Code = $(if ($script:tries[-1] -match '/IM') { 16 } else { 1 }); Out = 'x' } }
+        Mock Invoke-Native { $script:tries += ($ArgList -join ' '); @{ Code = $(if ($script:tries[-1] -match '/IM') { 16 } else { 1 }); Out = 'ERROR : Invalid Parameter #11 : "/IM"' } }
         Copy-Tree (Join-Path $script:h 'from') (Join-Path $script:h 'to') -Force
         $script:tries.Count | Should Be 2
         $script:tries[1] | Should Match '/IS /IT$'
+    }
+    It '4: another exit 16 of robocopy is not repeated' {
+        $script:tries = @()
+        Mock Invoke-Native { $script:tries += 'x'; @{ Code = 16; Out = 'ERROR 2 (0x00000002) Accessing Source Directory X:\no\ The system cannot find the file specified.' } }
+        { Copy-Tree (Join-Path $script:h 'from') (Join-Path $script:h 'to') -Force } | Should Throw 'exit 16'
+        $script:tries.Count | Should Be 1
+    }
+    It 'R5-1: the old collector is warned about after a failed run that had started the new one' {
+        $s = New-Site 'failedran'
+        # no migration to apply; PostgreSQL stops, so the run cannot tell and keeps the new files
+        (Invoke-Harness $s 'upgrade.ps1' @{ healthy = $false; migrateTo = '' }).Code | Should Be 1
+        (mark $s).Phase | Should Be 'failed'
+        (mark $s).Ran | Should Be $true
+        setDb $s '23/false'; breakBackup $s
+        $r = Invoke-Harness $s 'upgrade.ps1' $stoppedByHand
+        txt $s 'api\f.txt' | Should Be 'old'
+        $r.Out | Should Match "$warn.*Old collector THE OLD COLLECTOR"
+    }
+    It 'R5-1: it is not forgotten when the files are replaced again' {
+        $s = New-Site 'ranfiles'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'health' }).Code | Should Be 7
+        (Invoke-Harness $s 'upgrade.ps1' ($stoppedByHand + @{ cut = 'files' })).Code | Should Be 7
+        (mark $s).Phase | Should Be 'files'
+        (mark $s).Ran | Should Be $true
+        breakBackup $s
+        (Invoke-Harness $s 'upgrade.ps1' $stoppedByHand).Out | Should Match $warn
+    }
+    It 'R5-2: the marker write after the migrations is tried again' {
+        $s = New-Site 'retrystart'
+        $r = Invoke-Harness $s 'upgrade.ps1' @{ markerFail = @{ phase = 'start'; times = 2 } }
+        $r.Code | Should Be 0
+        $r.Out | Should Match 'try 2 of 5'
+    }
+    It 'R5-4: a first marker write that fails leaves no temporary file for the next run to act on' {
+        $s = New-Site 'firstfail'
+        $r = Invoke-Harness $s 'upgrade.ps1' @{ markerFail = @{ phase = 'files'; times = 99 } }
+        $r.Code | Should Be 1
+        Test-Path -LiteralPath (Join-Path $s.Root 'previous\upgrade-in-progress.json.tmp') | Should Be $false
+        $r = Invoke-Harness $s 'upgrade.ps1'
+        $r.Code | Should Be 0
+        $r.Out | Should Not Match 'Interrupted'
+    }
+    It 'R5-4: clearing the marker removes the temporary file too' {
+        $s = New-Site 'cleartmp'
+        $f = Join-Path $s.Root 'previous\upgrade-in-progress.json'
+        Set-Content -LiteralPath $f -Value 'x'; Set-Content -LiteralPath "$f.tmp" -Value 'x'
+        Clear-UpgradeMarker $s.Root
+        Test-Path -LiteralPath $f | Should Be $false
+        Test-Path -LiteralPath "$f.tmp" | Should Be $false
+    }
+    It 'R5-5: the repair notes a service on automatic that the marker does not name' {
+        $s = New-Site 'unnamed'
+        (Invoke-Harness $s 'upgrade.ps1' @{ cut = 'files' }).Code | Should Be 7
+        $f = Join-Path $s.Root 'previous\upgrade-in-progress.json'
+        $m = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; $m.manual = @()
+        Set-Content -LiteralPath $f -Value ($m | ConvertTo-Json)
+        (Invoke-Harness $s 'upgrade.ps1' @{ status = 'Stopped'; startType = 'Automatic'; cut = 'restore' }).Code | Should Be 7
+        ((mark $s).Manual -join ',') | Should Be 'F14cFakeApi,F14cFakeCollector'
     }
     It '5: a marker that cannot be written does not stop the way back' {
         $s = New-Site 'fullback'

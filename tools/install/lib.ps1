@@ -398,9 +398,9 @@ function Copy-Tree {
     # (/IM: same size and time but changed since; without it robocopy leaves such a file)
     if ($Force) { $a += '/IS', '/IT', '/IM' }
     $r = Invoke-Native 'robocopy.exe' $a
-    # an older robocopy may not know /IM (exit 16, nothing copied). Without that switch it has no "changed" class,
-    # and /IS takes those files too.
-    if ($r.Code -eq 16 -and $a -contains '/IM') { $r = Invoke-Native 'robocopy.exe' @($a | Where-Object { $_ -ne '/IM' }) }
+    # an older robocopy may not know /IM (it then says Invalid Parameter #n : "/IM" and copies nothing). Without that
+    # switch it has no "changed" class, and /IS takes those files too. Exit 16 also means other errors: not repeated.
+    if ($r.Code -eq 16 -and $a -contains '/IM' -and "$($r.Out)" -match '"/IM"') { $r = Invoke-Native 'robocopy.exe' @($a | Where-Object { $_ -ne '/IM' }) }
     if ($r.Code -ge 8) { throw "robocopy $From -> $To failed (exit $($r.Code)): $($r.Out)" }
 }
 

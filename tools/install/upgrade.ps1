@@ -278,7 +278,7 @@ try {
         try { & (Join-Path $Root 'db\scripts\apply-migrations.ps1') -Dsn $dsn -Direction up } finally { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue }
     }
     $dbPw = $null
-    if (-not $WhatIfPreference) { Set-UpgradeMarker $Root $prevDir $replaceDirs $schemaBefore -Phase start -Manual $manual -Release $releaseVersion -Ran:$newRan }
+    if (-not $WhatIfPreference) { Set-UpgradeMarker $Root $prevDir $replaceDirs $schemaBefore -Phase start -Manual $manual -Release $releaseVersion -Ran:$newRan -Tries 5 }
     Set-Result 'Migrate' 'ok'
 
     # ------------------------------------------------------------------- start
@@ -335,11 +335,10 @@ try {
             Set-Result 'Interrupted' "NOT repaired: this run started nothing. Fix the error above and run upgrade.ps1 again; do not start stopped services before that."
         }
         if ($moved.Count -eq 0 -and -not $forward -and -not $unrepaired -and -not $WhatIfPreference) {
-            # nothing was replaced: set the start type back, then the marker of this run has nothing to repair
-            if ($markerSet) {
-                $auto = Restore-ServicesStartAutomatic -Names $manual; if ($auto) { Set-Result 'Start type' $auto }
-                if ($auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
-            }
+            # nothing was replaced: set the start type back, then nothing is left to repair. Also when the marker write
+            # itself failed: it can have left a complete .tmp that the next run would act on.
+            $auto = Restore-ServicesStartAutomatic -Names $manual; if ($auto) { Set-Result 'Start type' $auto }
+            if ($auto -notmatch 'COULD NOT') { Clear-UpgradeMarker $Root }
             # put the services back as they were (API first, then the collector)
             foreach ($n in $both) {
                 if ($wasRunning -contains $n) {
@@ -385,7 +384,7 @@ try {
             # may take over (phase failed); after a power cut only the same one may.
             $kept = if ($prevDir) { $prevDir } else { $marker.PrevDir }
             $keptDirs = if ($moved.Count) { $moved } else { $marker.Dirs }
-            try { Set-UpgradeMarker $Root $kept $keptDirs $schemaBefore -Phase failed -Manual $manual -Release $releaseVersion }
+            try { Set-UpgradeMarker $Root $kept $keptDirs $schemaBefore -Phase failed -Manual $manual -Release $releaseVersion -Ran:$newRan }
             catch { Write-Warn "could not update the upgrade marker: $($_.Exception.Message)" }
             $installed = @($script:ApiService); if ($haveCollector) { $installed += $script:CollectorService }
             Set-Result 'Services' (Restore-ServicesAfterFailure -WasRunning $installed -FilesIntact $false -DatabaseIntact $false `
