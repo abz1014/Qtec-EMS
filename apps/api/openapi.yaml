@@ -601,7 +601,10 @@ paths:
         '401': { description: no valid session }
         '403': { description: not an admin, or missing X-EMS-CSRF header }
         '404': { description: unknown user }
-        '409': { description: 'self change, last admin, or role or disabled changed since (roleWas, disabledWas); nothing is stored' }
+        '409':
+          {
+            description: 'self change, last admin, or role or disabled changed since (roleWas, disabledWas); nothing is stored',
+          }
   /users/{id}/password:
     post:
       summary: Reset a user's password (admin; revokes all their sessions, clears lockout)
