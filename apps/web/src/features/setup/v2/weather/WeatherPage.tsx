@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { ApiError } from '@/shared/api/client';
 import '../tariff/setupCard.css';
 import {
   EXAMPLE_LAHORE,
@@ -20,7 +21,11 @@ import {
 } from './useWeather';
 
 const CHANGED_ELSEWHERE =
-  'Someone changed the location after you opened this page. Nothing was saved. Check it and save again.';
+  'Someone changed the location after you opened this page. Nothing was saved. The new location is shown; type your change again.';
+const CLEARED_ELSEWHERE =
+  'Someone cleared the location after you opened this page. Nothing was saved. Type your change again.';
+const savedText = (location: WeatherLocation | null) =>
+  location ? 'Location saved.' : 'Location cleared.';
 
 const sameLocation = (a: WeatherLocation | null, b: WeatherLocation | null) =>
   JSON.stringify(toLocationForm(a)) === JSON.stringify(toLocationForm(b));
@@ -131,6 +136,8 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
   const bad = !v.blank && !v.location;
   // The location as it was when the person began to change it: what they type is a change to that one.
   const base = useRef(saved);
+  // what was sent without an answer coming back: finding it stored is not someone else's change
+  const unanswered = useRef<{ location: WeatherLocation | null } | null>(null);
   const change = (next: (t: Partial<LocationForm>) => Partial<LocationForm>) => {
     if (!Object.keys(typed).length) base.current = saved;
     setTyped(next);
@@ -138,8 +145,9 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
+    // a submit that does nothing (Enter again, or held) leaves the message as it is
     if (saveReason || busy) return;
+    setMsg(null);
     const sent = typed;
     // The location is one record: if someone else changed it, mixing theirs with what was typed here could make
     // a place nobody chose.
@@ -150,11 +158,24 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
       setMsg({ ok: false, text: 'Could not load the location. Nothing was saved.' });
       return;
     }
+    const lost = unanswered.current;
+    if (lost && sameLocation(now.location, lost.location)) {
+      // this person's own save was stored after all
+      base.current = now.location;
+      unanswered.current = null;
+      if (!Object.keys(differing(sent, toLocationForm(now.location))).length) {
+        qc.setQueryData(locationKey, now);
+        setTyped({});
+        setMsg({ ok: true, text: savedText(now.location) });
+        return;
+      }
+    }
     if (!sameLocation(now.location, base.current)) {
+      // drop what was typed: laid over another location it could make a place nobody chose
       base.current = now.location;
       qc.setQueryData(locationKey, now);
-      setTyped((t) => differing(t, toLocationForm(now.location)));
-      setMsg({ ok: false, text: CHANGED_ELSEWHERE });
+      setTyped({});
+      setMsg({ ok: false, text: now.location ? CHANGED_ELSEWHERE : CLEARED_ELSEWHERE });
       return;
     }
     const next = validateLocation({ ...toLocationForm(now.location), ...sent });
@@ -163,13 +184,17 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
     save.mutate(next.location, {
       onSuccess: () => {
         base.current = next.location;
+        unanswered.current = null;
         // what was typed while the save ran stays
         setTyped((t) =>
           Object.fromEntries(KEYS.filter((k) => t[k] !== sent[k]).map((k) => [k, t[k]])),
         );
-        setMsg({ ok: true, text: next.blank ? 'Location cleared.' : 'Location saved.' });
+        setMsg({ ok: true, text: savedText(next.location) });
       },
       onError: (err) => {
+        // a refusal (below 500) is an answer: nothing was stored
+        unanswered.current =
+          err instanceof ApiError && err.status < 500 ? null : { location: next.location };
         setTyped((t) => differing(t, stored));
         setMsg({ ok: false, text: errorText(err) });
       },

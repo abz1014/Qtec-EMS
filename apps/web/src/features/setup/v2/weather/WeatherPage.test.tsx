@@ -1,5 +1,5 @@
 import { onlineManager } from '@tanstack/react-query';
-import { act, fireEvent, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../../testBackend';
 import { WeatherPage } from './WeatherPage';
@@ -97,7 +97,12 @@ describe('WeatherPage', () => {
   });
 
   const CHANGED =
-    'Someone changed the location after you opened this page. Nothing was saved. Check it and save again.';
+    'Someone changed the location after you opened this page. Nothing was saved. The new location is shown; type your change again.';
+  const CLEARED =
+    'Someone cleared the location after you opened this page. Nothing was saved. Type your change again.';
+  /** Enter in a box: the form is submitted whether or not the button looks off. */
+  const enter = () => fireEvent.submit(screen.getByLabelText('Latitude').closest('form')!);
+  const settle = () => act(() => new Promise((done) => setTimeout(done, 30)));
 
   it.each([
     ['not reloaded', false],
@@ -111,16 +116,33 @@ describe('WeatherPage', () => {
       await changeElsewhere({ name: 'Karachi', latitude: 24.86, longitude: 67 }, reloaded);
       fireEvent.click(saveButton());
       expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
-      expect(puts()).toEqual([]);
-      // what is stored now is shown, with what was typed still on top
-      expect(screen.getByLabelText('Place name')).toHaveValue('Karachi');
-      expect(lat).toHaveValue('31.6');
-      // checked and saved again: this is now a choice
+      // what was typed is dropped: what is shown is what is stored
+      await waitFor(() => expect(screen.getByLabelText('Place name')).toHaveValue('Karachi'));
+      expect(lat).toHaveValue('24.86');
+      expect(off(saveButton())).toBe(true);
       fireEvent.click(saveButton());
-      expect(await screen.findByText('Location saved.')).toBeInTheDocument();
-      expect(puts()).toEqual([{ name: 'Karachi', latitude: 31.6, longitude: 67 }]);
+      // Enter pressed again, and held
+      for (let i = 0; i < 4; i += 1) {
+        enter();
+        await settle();
+      }
+      expect(puts()).toEqual([]);
+      expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
     },
   );
+
+  it('Enter pressed twice stores nothing and keeps the refusal', async () => {
+    const { changeElsewhere, puts } = shared();
+    fireEvent.change(await screen.findByLabelText('Latitude'), { target: { value: '31.6' } });
+    await changeElsewhere({ name: 'Karachi', latitude: 24.86, longitude: 67 }, false);
+    enter();
+    enter();
+    expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
+    enter();
+    await settle();
+    expect(puts()).toEqual([]);
+    expect(screen.getByRole('alert')).toHaveTextContent(CHANGED);
+  });
 
   it('saves nothing when someone else cleared the location meanwhile', async () => {
     let location: typeof OLD | null = { ...OLD };
@@ -131,9 +153,75 @@ describe('WeatherPage', () => {
     fireEvent.change(await screen.findByLabelText('Latitude'), { target: { value: '31.6' } });
     location = null;
     fireEvent.click(saveButton());
-    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(await screen.findByText(CLEARED)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Latitude')).toHaveValue(''));
+    enter();
+    await settle();
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
-    expect(screen.getByLabelText('Place name')).toHaveValue('');
+    expect(screen.getByText(CLEARED)).toBeInTheDocument();
+  });
+
+  it('a change begun after a reload brought another location is saved', async () => {
+    const { changeElsewhere, puts } = shared();
+    const lat = await screen.findByLabelText('Latitude');
+    await changeElsewhere({ name: 'Karachi', latitude: 24.86, longitude: 67 });
+    fireEvent.change(lat, { target: { value: '24.9' } });
+    fireEvent.click(saveButton());
+    expect(await screen.findByText('Location saved.')).toBeInTheDocument();
+    expect(puts()).toEqual([{ name: 'Karachi', latitude: 24.9, longitude: 67 }]);
+  });
+
+  /** The first save is stored, but its answer never comes back. */
+  const lostAnswer = () => {
+    let location: typeof OLD | null = { ...OLD };
+    let lose = true;
+    const { qc, calls } = backend('engineer', (m, p, body) => {
+      if (p !== '/weather/location') return undefined;
+      if (m === 'PUT') {
+        location = body as typeof OLD;
+        if (lose) {
+          lose = false;
+          return new Response('<html>', { status: 502 });
+        }
+      }
+      return new Response(JSON.stringify({ location }));
+    });
+    wrap(qc, <WeatherPage />);
+    return () => calls.filter((c) => c.method === 'PUT').map((c) => c.body);
+  };
+
+  it.each([
+    ['change', 'Location saved.'],
+    ['clear', 'Location cleared.'],
+  ])(
+    'after a lost answer for a %s that was stored, Save says so and does not blame someone else',
+    async (what, said) => {
+      const puts = lostAnswer();
+      const lat = await screen.findByLabelText('Latitude');
+      if (what === 'change') fireEvent.change(lat, { target: { value: '31.6' } });
+      else fireEvent.click(screen.getByRole('button', { name: 'Clear location' }));
+      fireEvent.click(saveButton());
+      await screen.findByRole('alert');
+      fireEvent.click(saveButton());
+      expect(await screen.findByText(said)).toBeInTheDocument();
+      expect(screen.queryByText(/Someone/)).toBeNull();
+      expect(puts()).toHaveLength(1);
+    },
+  );
+
+  it('after a lost answer a further change is saved on top of what was stored', async () => {
+    const puts = lostAnswer();
+    const lat = await screen.findByLabelText('Latitude');
+    fireEvent.change(lat, { target: { value: '31.6' } });
+    fireEvent.click(saveButton());
+    await screen.findByRole('alert');
+    fireEvent.change(screen.getByLabelText('Place name'), { target: { value: 'Plant' } });
+    fireEvent.click(saveButton());
+    expect(await screen.findByText('Location saved.')).toBeInTheDocument();
+    expect(puts()).toEqual([
+      { name: 'Lahore', latitude: 31.6, longitude: 74.3 },
+      { name: 'Plant', latitude: 31.6, longitude: 74.3 },
+    ]);
   });
 
   it('with no network and no answer it says so at once, and nothing is sent later', async () => {
