@@ -3,8 +3,9 @@ import { REPORT_MAX_FILE_BYTES } from '@qtech-ems/contracts';
 import type { ReportFormat, ReportRunStatus, ReportTemplateId } from '@qtech-ems/contracts';
 
 /**
- * Rows `purge` may delete in one statement. A row holds up to 20 MiB, so one MSSQL delete of 5000 rows would blow
- * up the transaction log; the alarm purge batch (PURGE_BATCH_SIZE, 5000) is not used here.
+ * Rows one call of `purge` may delete. A row holds up to 20 MiB, so one MSSQL delete of 5000 rows would blow up the
+ * transaction log; the alarm purge batch (PURGE_BATCH_SIZE, 5000) is not used here. SQL Server deletes them in one
+ * statement; PostgreSQL in steps of 5.
  */
 export const REPORT_PURGE_BATCH_SIZE = 50;
 
