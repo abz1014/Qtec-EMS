@@ -364,11 +364,51 @@ const PLAIN: Record<string, string> = {
   other: 'Send only decision, wrongReading, note, previousValue and currentValue.',
 };
 
+/** The note lines of a report (API `held-report-note.ts`), over the mock's kWh items of these meters. */
+function reportNotes(url: URL): Response {
+  const q = url.searchParams;
+  const ids = (q.get('deviceIds') ?? '').split(',');
+  const from = Date.parse(q.get('from') ?? '');
+  const to = Date.parse(q.get('to') ?? '');
+  const items = (isFixtureMode() ? [] : store)
+    .filter((x) => !x.closedBy)
+    .map(view)
+    .filter(
+      (x) =>
+        x.tagKey === 'e_act_del' &&
+        ids.includes(x.deviceId) &&
+        Date.parse(x.current.time) > from &&
+        Date.parse(x.previous.time) < to,
+    );
+  const open = items.filter((x) => x.status === 'open');
+  const waiting = items.filter((x) =>
+    ['pending', 'late'].includes(x.review?.totals.status ?? ''),
+  ).length;
+  const names = [...new Set(open.map((x) => x.deviceName))].sort().join(', ');
+  const notes: string[] = [];
+  if (open.length === 1)
+    notes.push(
+      `1 reading was held for review when this report was made (${names}). It is not counted.`,
+    );
+  if (open.length > 1)
+    notes.push(
+      `${open.length} readings were held for review when this report was made (${names}). They are not counted.`,
+    );
+  if (waiting === 1)
+    notes.push('1 decision on a held reading was not in the totals yet when this report was made.');
+  if (waiting > 1)
+    notes.push(
+      `${waiting} decisions on held readings were not in the totals yet when this report was made.`,
+    );
+  return json({ notes });
+}
+
 export const energyGuardHandler: MockHandler = ({ path, method, body, url }) => {
   if (!path.startsWith('/energy-guard/')) return undefined;
   if (method === 'GET' && path === '/energy-guard/held') {
     return page(url, url.searchParams.get('status') || 'open', (x) => x.current.time);
   }
+  if (method === 'GET' && path === '/energy-guard/report-notes') return reportNotes(url);
   if (method === 'GET' && path === '/energy-guard/reviews') {
     return page(url, 'reviewed', (x) => x.review!.reviewedAt);
   }
