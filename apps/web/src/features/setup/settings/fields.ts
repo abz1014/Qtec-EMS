@@ -1,5 +1,8 @@
 import {
   EMISSION_FACTOR_MAX,
+  ENERGY_GUARD_TOLERANCE_DEFAULT,
+  ENERGY_GUARD_TOLERANCE_MAX,
+  ENERGY_GUARD_TOLERANCE_MIN,
   LIMIT_BOUNDS,
   LIMIT_DEFAULTS,
   MDI_MAX_KW,
@@ -9,7 +12,7 @@ import {
 
 export type FieldName = Exclude<
   keyof SiteSettings,
-  'siteId' | 'demandIntervalMin' | 'demandMethod'
+  'siteId' | 'demandIntervalMin' | 'demandMethod' | 'energyGuardSupported'
 >;
 
 export interface LimitField {
@@ -86,6 +89,15 @@ export const GROUPS: { title: string; fields: LimitField[] }[] = [
   {
     title: 'Energy',
     fields: [
+      {
+        name: 'energyGuardTolerance',
+        label: 'Bad reading guard tolerance (times Max kW)',
+        unit: 'times Max kW',
+        min: ENERGY_GUARD_TOLERANCE_MIN,
+        max: ENERGY_GUARD_TOLERANCE_MAX,
+        fallback: ENERGY_GUARD_TOLERANCE_DEFAULT,
+        hint: 'A jump in a meter reading bigger than Max kW x the time passed x this number is held for review instead of being counted. A change counts from the moment it is saved: readings before that are not checked again, and readings already held stay held. A higher number lets bigger false jumps into the totals. Example: Max kW 554 and 10: a false jump of up to 92 kWh in one minute, or 5,540 kWh after an hour without readings, is counted. A meter without Max kW uses 5,000 kW.',
+      },
       {
         name: 'emissionFactorKgPerKwh',
         label: 'Emission factor (kg CO2 per kWh)',
