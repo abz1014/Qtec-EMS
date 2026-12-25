@@ -421,6 +421,8 @@
   html,
   body,
   #root,
+  .ems-v2,
+  #app,
   #body,
   #content,
   .view,
@@ -458,6 +460,22 @@
   }
   .ems-v2 .rep-tbl thead {
     display: table-header-group;
+  }
+  /* one column per source: wrap the headings and tighten the cells so every column is on the paper */
+  .ems-v2 .rep-bysource .rep-tbl {
+    font-size: 10px;
+  }
+  .ems-v2 .rep-bysource .rep-tbl th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 4px;
+  }
+  .ems-v2 .rep-bysource .rep-tbl td {
+    padding: 3px 4px;
+  }
+  .ems-v2 .rep-bysource .rep-tbl th:first-child,
+  .ems-v2 .rep-bysource .rep-tbl td:first-child {
+    white-space: nowrap;
   }
   .ems-v2 .rep-chart {
     width: 100% !important;
