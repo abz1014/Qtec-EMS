@@ -5,20 +5,24 @@ import {
   EMPTY_TARIFF,
   isPeakHour,
   isTariffConfigured,
-  NO_ENERGY_RATES_MESSAGE,
   siteMidnight,
   siteParts,
   productionBucketStarts,
   startOfSiteDay,
   windowOnProductionDay,
   startOfSiteMonth,
-  TariffDocSchema,
+  changedSpans,
+  tariffAt,
+  TariffChangeInputSchema,
   TariffVersionInputSchema,
   toSiteIso,
   type CostBucket,
   type CostComponents,
   type CostResponse,
+  type TariffChangePreview,
+  type TariffCostParts,
   type TariffDoc,
+  type TariffSlice,
   type TariffVersion,
 } from '@qtech-ems/contracts';
 import { mockCalendarCut } from './productionCalendar';
@@ -40,6 +44,7 @@ export function resetMockTariff(): void {
   tariff = EMPTY_TARIFF;
   versions = [];
   versionSeq = 0;
+  revisionSeq = 0;
 }
 
 const NOW_ISO = () => new Date().toISOString();
@@ -71,11 +76,96 @@ function startIso(raw: string): string | null {
   return Number.isFinite(t) && t % HOUR === 0 ? toSiteIso(t) : null;
 }
 
+/** Counts the changes of the versions, as the API's `revision`. */
+let revisionSeq = 0;
+const revision = () => `mock-r${revisionSeq}`;
+
+/** A short token of the previewed change (the API's `confirm` is at most 200 characters). */
+function token(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 33) + text.charCodeAt(i)) >>> 0;
+  return `mock.${h.toString(36)}`;
+}
+
+type Change = { action: 'create' | 'update' | 'delete'; id?: string };
+
+function sliceList(list: TariffVersion[]): TariffSlice[] {
+  return list
+    .map((v) => ({
+      from: v.effectiveFrom ? Date.parse(v.effectiveFrom) : -Infinity,
+      tariff: v.tariff,
+    }))
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+}
+
+/** The mock cost of one month under a list of versions (no versions: the empty tariff). */
+function monthParts(list: TariffSlice[], from: number, to: number): TariffCostParts {
+  const edges = [from, ...list.map((s) => s.from).filter((t) => t > from && t < to), to];
+  const all = edges.slice(0, -1).map((s, i) => {
+    const t = list.length ? tariffAt(list, s).tariff : EMPTY_TARIFF;
+    return isTariffConfigured(t) ? parts(t, s, edges[i + 1]!) : null;
+  });
+  const of = (k: keyof CostComponents) => sum(all.map((p) => (p ? p[k] : null)));
+  return {
+    energy: sum([of('offpeak'), of('peak')]),
+    mdi: of('mdi'),
+    fixed: of('fixed'),
+    total: of('total'),
+  };
+}
+
+/** As the API's preview. The mock site has readings for the last twelve months. */
+function mockPreview(change: Change, from: string | null, doc?: TariffDoc): TariffChangePreview {
+  const before = sliceList(versions);
+  const others = versions.filter((v) => v.id !== change.id);
+  const after = sliceList(
+    doc ? [...others, { effectiveFrom: from, tariff: doc } as TariffVersion] : others,
+  );
+  const now = Date.now();
+  const spans = changedSpans(
+    before.length ? before : [{ from: -Infinity, tariff: EMPTY_TARIFF }],
+    after,
+    now,
+  );
+  const months: TariffChangePreview['months'] = [];
+  const p = siteParts(now);
+  for (let k = 11; k >= 0; k--) {
+    const m = siteMidnight(p.y, p.m - k, 1);
+    const next = siteMidnight(p.y, p.m - k + 1, 1);
+    if (!spans.some((s) => s.from < next && s.to > m)) continue;
+    const end = Math.min(next, now);
+    months.push({
+      month: toSiteIso(m).slice(0, 7),
+      soFar: next > now,
+      incomplete: false,
+      old: monthParts(before, m, end),
+      new: monthParts(after, m, end),
+    });
+  }
+  const noCostAfter =
+    !after.some((s) => isTariffConfigured(s.tariff)) &&
+    before.some((s) => isTariffConfigured(s.tariff));
+  const confirmRequired = noCostAfter || months.length > 0;
+  return {
+    confirmRequired,
+    confirm: confirmRequired
+      ? token(JSON.stringify([change.action, change.id ?? null, from, doc ?? null, revision()]))
+      : null,
+    asOf: toSiteIso(now),
+    months,
+    noCostAfter,
+  };
+}
+
+const STALE =
+  'Someone else changed the tariff while you were working on it. Nothing was saved. Check your change again.';
+
 function versionsHandler(
   path: string,
   method: string,
   body: unknown,
   headers: Headers,
+  url: URL,
 ): Response | undefined {
   // as the real server (Fastify): a JSON content type with no body is a 400
   if (
@@ -85,58 +175,82 @@ function versionsHandler(
   ) {
     return bad("Body cannot be empty when content-type is set to 'application/json'");
   }
-  if (path === '/cost/tariff/versions' && method === 'GET') return json({ versions });
-  if (path === '/cost/tariff/versions' && method === 'POST') {
-    const p = TariffVersionInputSchema.safeParse(body);
-    if (!p.success) return bad(p.error.issues.map((i) => i.message).join('; '));
-    let from: string | null = null;
-    if (versions.length > 0) {
-      from = p.data.effectiveFrom ? startIso(p.data.effectiveFrom) : null;
-      if (!from) return bad('effectiveFrom: a start date is required for a new version');
-      if (versions.some((v) => v.effectiveFrom === from))
-        return bad('Another tariff version already starts at that time.', 409);
-    }
-    const v: TariffVersion = {
-      id: `mock-v${++versionSeq}`,
-      effectiveFrom: from,
-      tariff: p.data.tariff,
-      createdAt: NOW_ISO(),
-      createdBy: 'mock',
-      updatedAt: NOW_ISO(),
-      updatedBy: 'mock',
-      inForce: false,
-    };
-    versions.push(v);
-    refreshInForce();
-    return json(v, 201);
-  }
+  if (path === '/cost/tariff/versions' && method === 'GET')
+    return json({ versions, revision: revision() });
+
+  const preview = path === '/cost/tariff/versions/preview' && method === 'POST';
   const m = /^\/cost\/tariff\/versions\/([^/]+)$/.exec(path);
-  if (!m) return undefined;
-  const v = versions.find((x) => x.id === m[1]);
-  if (!v)
+  let change: Change;
+  let raw = body as Record<string, unknown> | undefined;
+  if (preview) {
+    const c = TariffChangeInputSchema.safeParse(body);
+    if (!c.success) return bad(c.error.issues.map((i) => i.message).join('; '));
+    change = c.data;
+  } else if (path === '/cost/tariff/versions' && method === 'POST') change = { action: 'create' };
+  else if (m && method === 'PUT') change = { action: 'update', id: m[1] };
+  else if (m && method === 'DELETE') {
+    change = { action: 'delete', id: m[1] };
+    raw = Object.fromEntries(url.searchParams);
+  } else return undefined;
+
+  if (typeof raw?.revision === 'string' && raw.revision !== revision()) return bad(STALE, 409);
+  const v = versions.find((x) => x.id === change.id);
+  if (change.action !== 'create' && !v)
     return json({ statusCode: 404, error: 'Not Found', message: 'tariff version not found' }, 404);
-  if (method === 'PUT') {
-    const p = TariffVersionInputSchema.safeParse(body);
+  let from: string | null = null;
+  let doc: TariffDoc | undefined;
+  if (change.action === 'delete') {
+    if (v!.effectiveFrom === null) return bad('The first tariff version cannot be deleted', 409);
+  } else {
+    const p = TariffVersionInputSchema.safeParse(raw);
     if (!p.success) return bad(p.error.issues.map((i) => i.message).join('; '));
-    if (v.effectiveFrom !== null) {
-      const from = p.data.effectiveFrom ? startIso(p.data.effectiveFrom) : null;
+    doc = p.data.tariff;
+    if (change.action === 'create' ? versions.length > 0 : v!.effectiveFrom !== null) {
+      from = p.data.effectiveFrom ? startIso(p.data.effectiveFrom) : null;
       if (!from) return bad('effectiveFrom: a start date is required');
-      if (versions.some((x) => x.id !== v.id && x.effectiveFrom === from))
+      if (versions.some((x) => x.id !== change.id && x.effectiveFrom === from))
         return bad('Another tariff version already starts at that time.', 409);
-      v.effectiveFrom = from;
     }
-    v.tariff = p.data.tariff;
-    v.updatedAt = NOW_ISO();
-    refreshInForce();
-    return json(v);
   }
-  if (method === 'DELETE') {
-    if (v.effectiveFrom === null) return bad('The first tariff version cannot be deleted', 409);
-    versions = versions.filter((x) => x.id !== v.id);
+  const seen = mockPreview(change, from, doc);
+  if (preview) return json(seen);
+  if (seen.confirm !== (raw?.confirm ?? null)) {
+    return json(
+      {
+        statusCode: 409,
+        error: 'Conflict',
+        message: 'This changes the cost of past months. Check them and confirm. Nothing was saved.',
+        details: seen,
+      },
+      409,
+    );
+  }
+  revisionSeq += 1;
+  if (change.action === 'delete') {
+    versions = versions.filter((x) => x.id !== v!.id);
     refreshInForce();
     return new Response(null, { status: 204 });
   }
-  return undefined;
+  if (change.action === 'update') {
+    v!.effectiveFrom = from;
+    v!.tariff = doc!;
+    v!.updatedAt = NOW_ISO();
+    refreshInForce();
+    return json(v);
+  }
+  const added: TariffVersion = {
+    id: `mock-v${++versionSeq}`,
+    effectiveFrom: from,
+    tariff: doc!,
+    createdAt: NOW_ISO(),
+    createdBy: 'mock',
+    updatedAt: NOW_ISO(),
+    updatedBy: 'mock',
+    inForce: false,
+  };
+  versions.push(added);
+  refreshInForce();
+  return json(added, 201);
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -252,35 +366,20 @@ function offlineNote(nodeIds: string | null): string | null {
 
 /** Real-mode mock handler for /cost (owner: K1). `configured: false` until a tariff is stored in the session. */
 export const costHandler: MockHandler = ({ path, method, body, url, headers }) => {
-  const vr = versionsHandler(path, method, body, headers);
+  const vr = versionsHandler(path, method, body, headers, url);
   if (vr) return vr;
   if (path === '/cost/tariff' && method === 'GET') return json(tariff);
   if (path === '/cost/tariff' && method === 'PUT') {
-    const parsed = TariffDocSchema.safeParse(body);
-    if (!parsed.success) {
-      const message = parsed.error.issues
-        .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
-        .join('; ');
-      return json({ statusCode: 400, error: 'Bad Request', message }, 400);
-    }
-    if (!isTariffConfigured(parsed.data)) return bad(NO_ENERGY_RATES_MESSAGE);
-    if (versions.length > 1) return bad('There is more than one tariff version', 409);
-    tariff = parsed.data;
-    // as the API: the single save is also version 1
-    if (versions[0]) versions[0].tariff = tariff;
-    else {
-      versions.push({
-        id: `mock-v${++versionSeq}`,
-        effectiveFrom: null,
-        tariff,
-        createdAt: NOW_ISO(),
-        createdBy: 'mock',
-        updatedAt: NOW_ISO(),
-        updatedBy: 'mock',
-        inForce: true,
-      });
-    }
-    return json(tariff);
+    // as the API on PostgreSQL: the one-step save is closed
+    return json(
+      {
+        statusCode: 410,
+        error: 'Gone',
+        message:
+          'This page is out of date: reload it. Rates are now saved with a start date, by an administrator, in Setup > Tariff.',
+      },
+      410,
+    );
   }
   if (path === '/cost' && method === 'GET') {
     const from = Date.parse(url.searchParams.get('from') ?? '');
