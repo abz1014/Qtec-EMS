@@ -149,6 +149,11 @@ export interface IncidentDto {
   title: string;
   startedAt: string;
   endedAt: string | null;
+  /**
+   * `endedAt` is not the real end; it is the restart or recheck time, or the first normal reading after a hole in
+   * the data (always false on SQL Server).
+   */
+  endApproximate?: boolean;
   maxPriority: (typeof ALARM_PRIORITIES_V2)[number];
   alarmCount: number;
   deviceCount: number;
