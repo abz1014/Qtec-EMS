@@ -898,6 +898,14 @@ paths:
           in: query
           required: true
           schema: { type: string, enum: [hour, day, month] }
+        - name: dayCut
+          in: query
+          description: >-
+            `production` (only with grain=day, at most 62 days): a bucket is a production day of the meter's site
+            (its day start and time zone, dated changes included), summed from the same hour rows grain=hour returns.
+            `ts` is the day start. A bucket is `complete` only with every hour of the day complete; the device `total`
+            and `complete` are the same as for grain=hour. A day that does not start on a whole hour is a 400.
+          schema: { type: string, enum: [production] }
       responses:
         '200': { description: NodeEnergy }
         '400': { $ref: '#/components/responses/Error' }

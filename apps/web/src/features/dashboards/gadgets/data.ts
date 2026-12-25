@@ -34,6 +34,12 @@ export function lifecycle(
   return null;
 }
 
+/** When the figures of these queries were read: the oldest of them; null before any has data. */
+export function readAt(...queries: Array<{ dataUpdatedAt: number }>): number | null {
+  const at = queries.map((q) => q.dataUpdatedAt).filter((t) => t > 0);
+  return at.length > 0 ? Math.min(...at) : null;
+}
+
 /** The live overview only refines a gadget (merges the current value): while it loads the gadget waits, if it fails the gadget still renders. */
 export function liveOptional<T extends { isPending: boolean; refetch: () => unknown }>(q: T) {
   return { isPending: q.isPending, isError: false, error: null, refetch: q.refetch };
@@ -47,6 +53,8 @@ export function useGadgetEnergy(
   tagKey: string,
   range: { from: string; to: string } | null,
   grain: 'hour' | 'day' | 'month',
+  /** `long`: the whole period is "This month" or longer, although the request may stop short of it. */
+  opts: { long?: boolean } = {},
 ) {
   const cut = usePeriodCut();
   // The range comes from a period preset. A day-grain range cut on the production day (F-1b) has production days
@@ -54,14 +62,17 @@ export function useGadgetEnergy(
   // The hour grain and the guard for a half-hour day start use the same rule, so every grain is passed the cut.
   const production =
     range !== null && windowOnProductionDay(cut, Date.parse(range.from), Date.parse(range.to));
-  return useEnergy({
-    deviceIds: range ? ids : [],
-    tagKey,
-    from: range?.from ?? '',
-    to: range?.to ?? '',
-    grain,
-    cut: production ? cut : null,
-  });
+  return useEnergy(
+    {
+      deviceIds: range ? ids : [],
+      tagKey,
+      from: range?.from ?? '',
+      to: range?.to ?? '',
+      grain,
+      cut: production ? cut : null,
+    },
+    opts,
+  );
 }
 
 /** What one row, bar or line of a gadget stands for: a source (node or device) and the devices behind it. */

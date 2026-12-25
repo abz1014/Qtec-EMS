@@ -205,8 +205,8 @@ describe('EnergyPage', () => {
     setup((u) => {
       if (!u.pathname.endsWith('/energy/nodes') || u.searchParams.get('grain') !== 'day')
         return withAverage(u);
-      // a day bucket starts at site midnight
-      const day = Date.parse('2026-12-01T19:00:00Z');
+      // today is a production day: the server's bucket starts at its day start (06:00)
+      const day = Date.parse('2026-12-02T01:00:00Z');
       const r = energyFor(u);
       return json({
         ...r,
@@ -218,6 +218,12 @@ describe('EnergyPage', () => {
     const figures = await screen.findByRole('region', { name: 'Key figures' });
     await waitFor(() => expect(figures).toHaveTextContent('Average per production day'));
     expect(figures).toHaveTextContent(/data for [\d.]+ of [\d.]+ production days?/);
+    expect(
+      calls.some(
+        (u) =>
+          u.pathname.endsWith('/energy/nodes') && u.searchParams.get('dayCut') === 'production',
+      ),
+    ).toBe(true);
     // the hour energy is not downloaded for it: the only hour-grain request is the page's own (first) one
     const hourRows = calls.filter(
       (u) => u.pathname.endsWith('/energy/nodes') && u.searchParams.get('grain') === 'hour',
@@ -416,8 +422,9 @@ describe('EnergyPage', () => {
     await waitFor(() => {
       const last = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
       expect(last.searchParams.get('tagKey')).toBe('e_react_del');
-      // day bars on the production day (C3): hours are read and added up from 06:00
-      expect(last.searchParams.get('grain')).toBe('hour');
+      // day bars on the production day (C3): the server adds them up from 06:00
+      expect(last.searchParams.get('grain')).toBe('day');
+      expect(last.searchParams.get('dayCut')).toBe('production');
       expect(last.searchParams.get('from')).toContain('T06:00:00+05:00');
     });
     // ?meters=b keeps only that meter selected (the page reads every meter in one request)
