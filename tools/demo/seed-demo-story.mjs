@@ -418,6 +418,11 @@ async function insertRaw(db, tagId, rows) {
   }
 }
 
+/** Math.max(...list) overflows the call stack on a long list (90 days of minutes). */
+function highest(list) {
+  return list.reduce((a, b) => Math.max(a, b), -Infinity);
+}
+
 function findRuns(times, pred) {
   const runs = [];
   let cur = null;
@@ -661,7 +666,7 @@ async function main() {
     };
     for (const r of runs.demand) {
       const slice = demand1.slice(r.i0, r.i1 + 1);
-      const peak = Math.max(...slice);
+      const peak = highest(slice);
       addAlarm({
         key: `mdi-${r.from}`,
         kind: 'demand_mdi',
@@ -816,12 +821,23 @@ async function main() {
         [uuid(`${args.site}:event:${e.kind}:${e.t}`), e.t, e.dev, e.kind, JSON.stringify(e.detail)],
       );
     }
+    // the seed writes sample_1m itself, so it also sets each meter's last good reading (migration 0026)
+    if ((await db.query("SELECT to_regclass('device_last_good') AS t")).rows[0].t) {
+      await db.query('DELETE FROM device_last_good WHERE device_id IN (SELECT device_id FROM tag WHERE id = ANY($1))', [ids]);
+      await db.query(
+        `INSERT INTO device_last_good (device_id, last_good_at)
+         SELECT t.device_id, max(s.bucket) FROM sample_1m s JOIN tag t ON t.id = s.tag_id
+          WHERE s.tag_id = ANY($1) AND s.n_good > 0 AND s.bucket <= now() GROUP BY t.device_id`,
+        [ids],
+      );
+    }
     // tariff (system setting, shared by the whole database): written only when none exists, or with --overwrite-tariff.
     // Validated with the API's own schema and audited like PUT /settings/tariff (tariff_update).
     const tariff = TariffDocSchema.parse(STORY.tariff);
     // The API's own lock for tariff writes, held to the end of this transaction: a rate change in the web page waits
     // until the seed has committed (and is then refused as out of date), or was committed before the reads below. So
     // the versions are counted again here; the count made before the data was written may be old by now.
+    // This block stays last before COMMIT, so that the lock is held only for a moment.
     await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('tariff_version', 0))`);
     await refuseSeveralVersions();
     // With the versions table the tariff of the database is version 1 (what the API reads); tariff_doc is kept in step
@@ -863,16 +879,6 @@ async function main() {
       const same = canon(cur.rows[0].value?.v) === canon(tariff);
       log(same ? 'The tariff in this database is already the story tariff.' : 'A different tariff already exists in this database and is kept (use --overwrite-tariff to replace it).');
     }
-    // the seed writes sample_1m itself, so it also sets each meter's last good reading (migration 0026)
-    if ((await db.query("SELECT to_regclass('device_last_good') AS t")).rows[0].t) {
-      await db.query('DELETE FROM device_last_good WHERE device_id IN (SELECT device_id FROM tag WHERE id = ANY($1))', [ids]);
-      await db.query(
-        `INSERT INTO device_last_good (device_id, last_good_at)
-         SELECT t.device_id, max(s.bucket) FROM sample_1m s JOIN tag t ON t.id = s.tag_id
-          WHERE s.tag_id = ANY($1) AND s.n_good > 0 AND s.bucket <= now() GROUP BY t.device_id`,
-        [ids],
-      );
-    }
     await db.query('COMMIT');
 
     // --- derived data (outside the transaction: aggregate refresh cannot run inside one)
@@ -894,7 +900,7 @@ async function main() {
     const energy = (id) => (gen.pArr.get(id).reduce((a, b) => a + b, 0) / 60) | 0;
     const feederKwh = FEEDERS.reduce((a, m) => a + energy(m.id), 0);
     const incKwh = energy('dm-01');
-    const peak = Math.max(...demand1);
+    const peak = highest(demand1);
     const peakAt = times[demand1.indexOf(peak)];
     log('');
     log('Story summary');

@@ -19,8 +19,12 @@ const script = resolve(__dirname, '..', '..', '..', 'tools', 'demo', 'seed-demo-
 const GATE = 4_411;
 /** Before the seed reads or writes the tariff (its events are written just before). */
 const BEFORE_TARIFF = 'event';
-/** After the seed has read and written the tariff, before it commits. */
-const AFTER_TARIFF = 'device_last_good';
+/** After the seed has read and written the tariff (its audit row is the last write), before it commits. */
+const AFTER_TARIFF = 'app.audit_event';
+/** After the commit, while the script is still running: the energy it then computes. */
+const AFTER_COMMIT = 'energy_1m';
+/** The API's lock for tariff writes. */
+const TARIFF_LOCK = `hashtextextended('tariff_version', 0)`;
 
 const rates = (offPeak: number) => ({
   schemaVersion: 1,
@@ -87,8 +91,11 @@ describe('demo seed beside tariff changes (PostgreSQL)', () => {
   /** Make the script wait when it first writes `table`; returns how to let it go on. */
   const gate = async (table: string) => {
     await db.query(`SELECT pg_advisory_lock(${GATE})`);
+    // the audit log gets the web page's rows too: only the script's own row waits
+    const each =
+      table === AFTER_TARIFF ? `ROW WHEN (NEW.actor_name = 'seed-demo-story')` : `STATEMENT`;
     await db.query(
-      `CREATE TRIGGER seed_gate BEFORE INSERT ON ${table} FOR EACH STATEMENT EXECUTE FUNCTION seed_gate()`,
+      `CREATE TRIGGER seed_gate BEFORE INSERT ON ${table} FOR EACH ${each} EXECUTE FUNCTION seed_gate()`,
     );
     let open = false;
     const release = async () => {
@@ -131,13 +138,17 @@ describe('demo seed beside tariff changes (PostgreSQL)', () => {
     fixture = await createFixture(adminDsn);
     db = new Client({ connectionString: fixture.dsn });
     await db.connect();
+    // no background job may write energy and stop at a gate in the script's place
+    await db.query(
+      `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+    );
     // one site in the database, the demo's: the tariff preview does not work with two (known, not this change)
     await db.query('DELETE FROM tag');
     await db.query('DELETE FROM device');
     await db.query('DELETE FROM site');
     await db.query(
       `CREATE FUNCTION seed_gate() RETURNS trigger LANGUAGE plpgsql AS $$
-       BEGIN PERFORM pg_advisory_xact_lock_shared(${GATE}); RETURN NULL; END $$`,
+       BEGIN PERFORM pg_advisory_xact_lock_shared(${GATE}); RETURN NEW; END $$`,
     );
     app = await createApp({
       databaseUrl: fixture.dsn,
@@ -232,6 +243,57 @@ describe('demo seed beside tariff changes (PostgreSQL)', () => {
       expect(end.code).toBe(0);
       expect(end.out).toContain('A different tariff already exists in this database and is kept');
       expect(await stored()).toEqual([33]);
+    } finally {
+      await g.remove();
+    }
+  });
+
+  it('the versions are counted after the lock is taken, not before', async () => {
+    await reset(10);
+    await db.query(`SELECT pg_advisory_lock(${TARIFF_LOCK})`);
+    let locked = true;
+    try {
+      const run = seed('--overwrite-tariff');
+      await until(async () => {
+        const r = await db.query(
+          `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+             AND wait_event = 'advisory' AND query LIKE '%tariff_version%'`,
+        );
+        return r.rowCount! > 0;
+      });
+      // committed while the script waits for the lock
+      await db.query(
+        `INSERT INTO app.tariff_version (id, effective_from, rates, created_at, created_by, updated_at, updated_by)
+         VALUES (gen_random_uuid(), '2030-01-01', $1::jsonb, now(), 'test', now(), 'test')`,
+        [JSON.stringify(rates(32))],
+      );
+      await db.query(`SELECT pg_advisory_unlock(${TARIFF_LOCK})`);
+      locked = false;
+      const end = await run.done;
+      expect(end.code).not.toBe(0);
+      expect(end.out).toContain('--overwrite-tariff refused: this database has 2 tariff versions');
+      expect(await stored()).toEqual([10, 32]);
+    } finally {
+      if (locked) await db.query(`SELECT pg_advisory_unlock(${TARIFF_LOCK})`);
+    }
+  });
+
+  it('the lock is free again while the script goes on after its commit', async () => {
+    await reset(10);
+    const g = await gate(AFTER_COMMIT);
+    try {
+      const run = seed('--overwrite-tariff');
+      await g.reached();
+      expect(run.child.exitCode).toBeNull();
+      const free = await db.query(`SELECT pg_try_advisory_lock(${TARIFF_LOCK}) AS ok`);
+      expect(free.rows[0].ok).toBe(true);
+      await db.query(`SELECT pg_advisory_unlock(${TARIFF_LOCK})`);
+      expect(
+        (await saveVersion(send, { effectiveFrom: '2030-01-01', tariff: rates(32) })).status,
+      ).toBe(201);
+      await g.release();
+      expect((await run.done).code).toBe(0);
+      expect((await stored())[1]).toBe(32);
     } finally {
       await g.remove();
     }
