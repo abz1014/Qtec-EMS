@@ -14,7 +14,7 @@ import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 const REFINE_SPAN_MS = { '1m': 60_000, '1h': 3_600_000, '1d': 86_400_000 } as const;
 
 const optionsSchema = z.object({
-  /** Contract maximum demand in kW; null = not configured (Setup › Site settings). */
+  /** Contract maximum demand in kW; null = not configured (Setup › Limits and targets). */
   contractMdiKw: z.number().positive().nullable().default(null),
   maxPoints: z.number().int().min(50).max(5000).default(2000),
 });
@@ -271,7 +271,8 @@ function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) 
             MDI not configured
           </Pill>
           <p className="gx-note">
-            Set the contract maximum demand in Setup › Site settings to compare the peak against it.
+            Set the contract maximum demand in Setup › Limits and targets to compare the peak
+            against it.
           </p>
         </div>
       )}

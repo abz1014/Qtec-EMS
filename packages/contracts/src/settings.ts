@@ -9,12 +9,13 @@ import {
   type DemandIntervalMin,
   type DemandMethod,
 } from "./demand";
+import { LIMIT_BOUNDS, type LimitName, type SiteLimits } from "./limits";
 
 export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
 export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
 
 /** GET and PUT /api/v1/settings/site/:id. A value that was never set is null (never 0). */
-export interface SiteSettings {
+export interface SiteSettings extends SiteLimits {
   siteId: string;
   contractMdiKw: number | null;
   emissionFactorKgPerKwh: number | null;
@@ -39,6 +40,12 @@ export const EMISSION_FACTOR_MAX = 10;
 const nullablePositive = (max: number) =>
   z.number().finite().positive().max(max).nullable();
 
+const limit = (name: LimitName) => {
+  const b = LIMIT_BOUNDS[name];
+  const n = z.number().finite().positive().max(b.max);
+  return (b.min === undefined ? n : n.min(b.min)).nullable().optional();
+};
+
 /** PUT /settings/site/:id body. Omitted keys are left unchanged; null clears a value. */
 export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
   .object({
@@ -48,6 +55,21 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
       .union([z.literal(DEMAND_INTERVALS[0]), z.literal(DEMAND_INTERVALS[1])])
       .optional(),
     demandMethod: z.enum(DEMAND_METHODS).optional(),
+    vlnNominalV: limit("vlnNominalV"),
+    vllNominalV: limit("vllNominalV"),
+    voltageWarnPct: limit("voltageWarnPct"),
+    voltageAlarmPct: limit("voltageAlarmPct"),
+    vUnbalanceAlarmPct: limit("vUnbalanceAlarmPct"),
+    freqNominalHz: limit("freqNominalHz"),
+    freqWarnHz: limit("freqWarnHz"),
+    freqAlarmHz: limit("freqAlarmHz"),
+    iUnbalanceAlarmPct: limit("iUnbalanceAlarmPct"),
+    thdVWarnPct: limit("thdVWarnPct"),
+    thdVAlarmPct: limit("thdVAlarmPct"),
+    pfWarnMin: limit("pfWarnMin"),
+    pfAlarmMin: limit("pfAlarmMin"),
+    mdiWarnPct: limit("mdiWarnPct"),
+    mdiAlarmPct: limit("mdiAlarmPct"),
   })
   .strict();
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;
