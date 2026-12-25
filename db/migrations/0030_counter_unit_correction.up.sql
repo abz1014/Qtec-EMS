@@ -48,9 +48,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS ems_unit_correction_open ON ems_unit_correctio
 COMMENT ON TABLE ems_unit_correction IS
 'One row per unit correction of a held counter (F-5). completed_at null means the command must be started again to refresh the rollups. Kept by the down migration.';
 
--- The first good reading that is about p_factor times the one before it: part of the history is then already in the
--- other unit (another meter, or values changed by hand). Null when there is no such jump. Only asked for factors of
--- 100 and more (or 0.01 and less); a smaller factor cannot be told from ordinary counting.
+-- The first good reading where the values jump by about p_factor, up or down: part of the history is then already in
+-- the other unit (another meter, or values changed by hand). Up: it is about p_factor times the one before. Down: the
+-- one before it is about p_factor times this one (a history whose newer part is in the old unit). Null when there is no
+-- such jump. Only asked for factors of 100 and more (or 0.01 and less); a smaller factor cannot be told from ordinary
+-- counting, and nor can a jump from a reading under 100. A real counter reset to about 1/1000 of its value looks the
+-- same and is refused too.
 CREATE FUNCTION ems_unit_switch_time(p_tag integer, p_factor numeric)
 RETURNS timestamptz
 LANGUAGE sql STABLE AS $$
@@ -62,7 +65,8 @@ LANGUAGE sql STABLE AS $$
                               WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
                                 AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
    WHERE (p_factor >= 100 OR p_factor <= 0.01)
-     AND s.prev >= 100 AND s.value / (s.prev * p_factor) BETWEEN 0.5 AND 2
+     AND ((s.prev >= 100 AND s.value / (s.prev * p_factor) BETWEEN 0.5 AND 2)
+       OR (s.value >= 100 AND s.prev / nullif(s.value * p_factor, 0) BETWEEN 0.5 AND 2))
    ORDER BY s.time
    LIMIT 1
 $$;
@@ -95,6 +99,7 @@ DECLARE
   v_from_t   timestamptz[];        -- stretches to compute again
   v_to_t     timestamptz[];
   i          integer;
+  v_big      record;               -- the first reading too large to store after multiplying
 BEGIN
   IF coalesce(btrim(p_reason), '') = '' OR coalesce(btrim(p_by), '') = '' THEN
     RAISE EXCEPTION 'a reason and the name of the person are required' USING ERRCODE = 'invalid_parameter_value';
@@ -134,6 +139,16 @@ BEGIN
       to_char(v_switch AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
   END IF;
 
+  -- values are numeric(20,0); said before anything is written, with the reading named
+  SELECT r.time, r.value INTO v_big FROM counter_reading r
+   WHERE r.tag_id = p_tag AND round(r.value * v_new / v_old) >= 1e20
+   ORDER BY r.time LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'the reading at % (value %) is too large to be stored after multiplying; nothing was changed',
+      to_char(v_big.time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), v_big.value
+      USING ERRCODE = 'numeric_value_out_of_range';
+  END IF;
+
   SELECT min(r.time), max(r.time) INTO v_first, v_last FROM counter_reading r WHERE r.tag_id = p_tag;
 
   SELECT array_agg(h.prev_time), array_agg(h.cur_time) INTO v_replaced, v_replaced_to
@@ -157,6 +172,12 @@ BEGIN
   UPDATE counter_reading r SET value = round(r.value * v_new / v_old)
    WHERE r.tag_id = p_tag AND r.value IS NOT NULL;
   GET DIAGNOSTICS v_counter = ROW_COUNT;
+
+  -- held jumps: the size follows the new unit even when the values do not change (a factor of 1). The values are
+  -- written by the judging below; 0029 does not rewrite a row whose values and limit are the same.
+  UPDATE energy_held h
+     SET jump_kwh = coalesce(ems_counter_to_kilo(v_tag.unit, round(h.delta * v_new / v_old)), h.jump_kwh)
+   WHERE h.tag_id = p_tag;
 
   -- reviews: the same decision, person and time for the same two readings in the new unit
   INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,

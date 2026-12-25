@@ -12,6 +12,8 @@ export interface CounterTag {
   pending_unit: string | null;
   pending_factor: string | null;
   counter_factor: string;
+  /** The site's time zone; the dry run prints times in it. */
+  timezone: string;
 }
 
 export interface UnitCorrection {
@@ -28,15 +30,21 @@ export interface CorrectionPreview {
   unallocated: string;
   jumps: string;
   reviews: string;
-  first: Date | null;
-  last: Date | null;
+  first: string | null;
+  last: string | null;
 }
 
 export interface SampleReading {
-  time: Date;
+  /** In the site's time zone. */
+  time: string;
   value: string;
   after: string;
+  /** The value after the correction in kWh, kvarh or kVAh. */
+  kilo: string;
 }
+
+const LOCAL = (column: string, zone: string) =>
+  `to_char(${column} AT TIME ZONE ${zone}, 'YYYY-MM-DD HH24:MI:SS')`;
 
 const CORRECTION = `SELECT id, factor::text, t_from, t_to, completed_at FROM ems_unit_correction`;
 
@@ -56,12 +64,44 @@ export class PgUnitCorrectionRepository {
   async counter(meter: string, key: string): Promise<CounterTag | undefined> {
     const r = await this.db.query<CounterTag>(
       `SELECT t.id, t.unit, d.name, t.meta->>'pending_unit' AS pending_unit,
-              t.meta->>'pending_factor' AS pending_factor, coalesce(t.meta->>'counter_factor', '1') AS counter_factor
-         FROM tag t JOIN device d ON d.id = t.device_id
+              t.meta->>'pending_factor' AS pending_factor, coalesce(t.meta->>'counter_factor', '1') AS counter_factor,
+              s.timezone
+         FROM tag t JOIN device d ON d.id = t.device_id JOIN site s ON s.id = d.site_id
         WHERE t.device_id = $1 AND t.key = $2 AND t.is_counter`,
       [meter, key],
     );
     return r.rows[0];
+  }
+
+  /** The meter's name and counter keys, to explain a name that was not found. */
+  async meter(meter: string): Promise<{ name: string; counters: string[] } | undefined> {
+    const r = await this.db.query<{ name: string; counters: string[] }>(
+      `SELECT d.name, array_remove(array_agg(t.key ORDER BY t.key), NULL) AS counters
+         FROM device d LEFT JOIN tag t ON t.device_id = d.id AND t.is_counter
+        WHERE d.id = $1 GROUP BY d.id`,
+      [meter],
+    );
+    return r.rows[0];
+  }
+
+  /** Good readings lower than the one before (a rollover is not one), in the site's time zone. */
+  async resets(tagId: number, zone: string): Promise<string[]> {
+    const r = await this.db.query<{ time: string }>(
+      `SELECT ${LOCAL('s.time', '$2')} AS time
+         FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
+                      CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
+                           THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
+                 FROM counter_reading r JOIN tag t ON t.id = r.tag_id
+                WHERE r.tag_id = $1 AND r.quality = 0 AND r.value IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                   WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
+                                     AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
+        WHERE s.value < s.prev
+          AND NOT coalesce(s.prev < s.modulus AND s.value < s.modulus AND s.prev - s.value > s.modulus / 2, false)
+        ORDER BY s.time`,
+      [tagId, zone],
+    );
+    return r.rows.map((x) => x.time);
   }
 
   async correctionOfTag(tagId: number): Promise<UnitCorrection | undefined> {
@@ -107,32 +147,31 @@ export class PgUnitCorrectionRepository {
     return r.rows[0];
   }
 
-  async preview(tagId: number): Promise<CorrectionPreview> {
+  async preview(tagId: number, zone: string): Promise<CorrectionPreview> {
     const r = await this.db.query<CorrectionPreview>(
       `SELECT (SELECT count(*) FROM counter_reading WHERE tag_id = $1 AND value IS NOT NULL) AS readings,
               (SELECT count(*) FROM energy_1m WHERE tag_id = $1) AS energy,
               (SELECT count(*) FROM energy_unallocated WHERE tag_id = $1) AS unallocated,
               (SELECT count(*) FROM energy_held WHERE tag_id = $1) AS jumps,
               (SELECT count(*) FROM energy_guard_review WHERE tag_id = $1) AS reviews,
-              (SELECT min(time) FROM counter_reading WHERE tag_id = $1 AND value IS NOT NULL) AS first,
-              (SELECT max(time) FROM counter_reading WHERE tag_id = $1 AND value IS NOT NULL) AS last`,
-      [tagId],
+              (SELECT ${LOCAL('min(time)', '$2')} FROM counter_reading WHERE tag_id = $1 AND value IS NOT NULL) AS first,
+              (SELECT ${LOCAL('max(time)', '$2')} FROM counter_reading WHERE tag_id = $1 AND value IS NOT NULL) AS last`,
+      [tagId, zone],
     );
     return r.rows[0];
   }
 
   /** The first or last three readings with the value they will have. */
-  async sample(
-    tagId: number,
-    pending: string,
-    saved: string,
-    which: 'first' | 'last',
-  ): Promise<SampleReading[]> {
+  async sample(tag: CounterTag, which: 'first' | 'last'): Promise<SampleReading[]> {
     const r = await this.db.query<SampleReading>(
-      `SELECT time, value::text, round(value * $2::numeric / $3::numeric)::text AS after FROM counter_reading
-        WHERE tag_id = $1 AND value IS NOT NULL ORDER BY time ${which === 'last' ? 'DESC' : 'ASC'} LIMIT 3`,
-      [tagId, pending, saved],
+      `SELECT ${LOCAL('x.time', '$4')} AS time, x.value::text, x.after::text,
+              ems_counter_to_kilo($5, x.after)::text AS kilo
+         FROM (SELECT time, value, round(value * $2::numeric / $3::numeric) AS after FROM counter_reading
+                WHERE tag_id = $1 AND value IS NOT NULL
+                ORDER BY time ${which === 'last' ? 'DESC' : 'ASC'} LIMIT 3) x
+        ORDER BY x.time`,
+      [tag.id, tag.pending_factor, tag.counter_factor, tag.timezone, tag.pending_unit],
     );
-    return which === 'last' ? r.rows.reverse() : r.rows;
+    return r.rows;
   }
 }
