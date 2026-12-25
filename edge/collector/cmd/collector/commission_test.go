@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -969,4 +970,89 @@ func TestReportNamesTheSiteAndHelpSaysIncomplete(t *testing.T) {
 		assert.Contains(t, string(raw), want)
 	}
 	assert.Contains(t, commissionUsage, "3 INCOMPLETE")
+}
+
+// -force may replace nothing of an installed service: its password, its unsent
+// readings and its settings are refused under any spelling of the path.
+func TestOutputMayNotBeInsideTheInstall(t *testing.T) {
+	b := newBench(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "QtecEMS-install")
+	was := executableDir
+	t.Cleanup(func() { executableDir = was })
+	files := []string{"bin/ems-cli.ps1", "config/api.env", "secrets/db-password.txt", "data/buffer.db", "logs/api.log", "data/old/buffer.db"}
+	for i, f := range files {
+		files[i] = filepath.Join(root, filepath.FromSlash(f))
+		require.NoError(t, os.MkdirAll(filepath.Dir(files[i]), 0o700))
+		require.NoError(t, os.WriteFile(files[i], []byte("keep"), 0o600))
+	}
+	installedCfg := filepath.Join(root, "config", "site.yaml")
+	cfg, err := os.ReadFile(b.cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(installedCfg, cfg, 0o600))
+	tpl, err := filepath.Abs(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+
+	link := filepath.Join(base, "hard.md")
+	require.NoError(t, os.Link(files[2], link))
+	outs := append(append([]string{}, files...), link,
+		filepath.Join(root, "data", "new-report.md"),
+		filepath.Join(root, "logs", "sub", "new.md"),
+		root+string(filepath.Separator)+"templates"+string(filepath.Separator)+".."+string(filepath.Separator)+"secrets"+string(filepath.Separator)+"db-password.txt")
+	if runtime.GOOS == "windows" {
+		outs = append(outs, strings.ToUpper(files[3]))
+		for name, target := range map[string]string{"j-data": filepath.Join(root, "data"), "j-sub": filepath.Join(root, "data", "old"), "j-root": root} {
+			j := filepath.Join(base, name)
+			out, err := exec.Command("cmd", "/c", "mklink", "/J", j, target).CombinedOutput()
+			require.NoError(t, err, string(out))
+			t.Cleanup(func() { _ = os.Remove(j) })
+			file := "buffer.db"
+			if name == "j-root" {
+				file = filepath.Join("secrets", "db-password.txt")
+			}
+			outs = append(outs, filepath.Join(j, file))
+		}
+		// The short (8.3) name, when the volume makes them.
+		sc := exec.Command("cmd", "/c", "for %I in (.) do @echo %~sI") // no quoting needed
+		sc.Dir = root
+		short, err := sc.Output()
+		t.Log("short name:", strings.TrimSpace(string(short)), err)
+		if s := strings.TrimSpace(string(short)); err == nil && s != "" && !strings.EqualFold(s, root) {
+			outs = append(outs, filepath.Join(s, "secrets", "db-password.txt"))
+		}
+	}
+
+	host, port, _ := strings.Cut(b.sim.Addr(), ":")
+	direct := []string{"-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10", "-template-file", tpl}
+	// The program in the install's bin (all three ways), and a program built
+	// elsewhere that reads the install's config.
+	for _, run := range []struct {
+		exe  string
+		args []string
+	}{
+		{filepath.Join(root, "bin"), direct},
+		{filepath.Join(root, "bin"), []string{"-config", installedCfg, "-device", "mtr-tcp"}},
+		{filepath.Join(root, "bin"), []string{"-config", b.cfg, "-device", "mtr-tcp"}},
+		{b.dir, []string{"-config", installedCfg, "-device", "mtr-tcp"}},
+	} {
+		executableDir = func() string { return run.exe }
+		for _, out := range outs {
+			code, _, errs := b.run(append([]string{"commission", "-force", "-json", out}, run.args...)...)
+			assert.Equal(t, 2, code, "%s %v: %s", out, run.args, errs)
+		}
+	}
+	for _, f := range files {
+		got, err := os.ReadFile(f)
+		require.NoError(t, err)
+		assert.Equal(t, "keep", string(got), f)
+	}
+	assert.Empty(t, b.sim.Requests())
+
+	// A report folder beside them is allowed, and a folder without the install
+	// layout (a developer's checkout) is as before.
+	assert.NoError(t, checkOutsideInstall(installRoots(filepath.Join(root, "bin"), ""), filepath.Join(base, "r.md")))
+	dev := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dev, "config"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(dev, "data"), 0o700))
+	assert.NotContains(t, installRoots(filepath.Join(dev, "bin"), filepath.Join(dev, "config", "site.yaml")), dev)
 }

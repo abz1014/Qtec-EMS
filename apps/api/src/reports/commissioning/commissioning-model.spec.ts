@@ -147,6 +147,9 @@ describe('commissioning report', () => {
       'Meter identity: serial number, CT/PT ratios, wiring mode, model, firmware',
     );
     expect(m.notes.some((n) => n.includes('lists no serial number'))).toBe(true);
+    expect(m.notes.join(' ')).toContain(
+      'Write them from the meter screen in the meter identity table.',
+    );
   });
 
   it('renders a PDF and an Excel file; a formula-like name stays text', async () => {
@@ -326,6 +329,7 @@ describe('only a full pass is printed as PASS', () => {
   it('names the site', () => {
     const device = { ...passed().device, siteName: 'Plant A' };
     expect(commissioningModel(passed({ device })).subtitle).toContain('Site: Plant A.');
+    expect(commissioningModel(passed()).subtitle).toContain('Site: ____________.');
   });
 
   it('lists the faults that can pass every check', () => {

@@ -186,7 +186,7 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
           banner: `INCOMPLETE: register numbers not configured for: ${r.missingRegisters.join(', ')}`,
         }
       : {}),
-    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. ${r.device.siteName ? `Site: ${r.device.siteName}. ` : ''}Result: ${overall.toUpperCase()}.`,
+    subtitle: `${r.template.vendor} ${r.template.model}, template ${r.template.name}. Site: ${r.device.siteName || '____________'}. Result: ${overall.toUpperCase()}.`,
     generatedAt: r.finishedAt,
     generatedBy: r.signoff.engineer || 'collector commission',
     meta: {

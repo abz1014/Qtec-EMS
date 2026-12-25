@@ -76,7 +76,8 @@ Power quality checks (THD) are optional and never change the result. THD of curr
 warning, and is not applicable below 10 % of the CT primary.
 Output files are checked before the meter is read.
 An output file may not be the site config (also the one in the default place) or a template in use,
-not even with -force.
+not even with -force, and nothing may be written in the bin, config, secrets, data or logs folder of an
+installed site.
 Sign-off names and roles are at most 200 characters each.
 Every reading is judged (-samples N): one bad reading fails that check. A phase with exactly 0 kW shows
 "not verified", whatever its current.
@@ -227,6 +228,14 @@ func cmdProbe(name string, args []string, stdout, stderr io.Writer) int {
 	}
 	// -force must never replace the file the run is configured by.
 	if err := checkNotInUse(tgt.inUse, f.out, f.csvPath, f.jsonPath); err != nil {
+		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
+		return exitNotCompleted
+	}
+	cfgUsed := f.cfgPath
+	if f.device != "" && cfgUsed == "" {
+		cfgUsed = defaultConfigPath(executableDir())
+	}
+	if err := checkOutsideInstall(installRoots(executableDir(), cfgUsed), f.out, f.csvPath, f.jsonPath); err != nil {
 		_, _ = fmt.Fprintf(stderr, "collector %s: %v\n", name, err)
 		return exitNotCompleted
 	}
@@ -573,6 +582,95 @@ func yamlFiles(dir string) []string {
 		}
 	}
 	return out
+}
+
+// installRoots are the install folders (the installer's layout) this run knows
+// of: the one the program is in, the one the config is in, and the standard
+// one. A folder counts only with both bin and secrets in it, so a developer's
+// checkout is none.
+func installRoots(exe, cfgPath string) []string {
+	candidates := []string{filepath.Dir(exe)}
+	if cfgPath != "" {
+		if abs, err := filepath.Abs(cfgPath); err == nil {
+			candidates = append(candidates, filepath.Dir(filepath.Dir(abs)))
+		}
+	}
+	if pd := os.Getenv("ProgramData"); pd != "" {
+		candidates = append(candidates, filepath.Join(pd, "QtecEMS"))
+	}
+	isDir := func(p string) bool {
+		s, err := os.Stat(p)
+		return err == nil && s.IsDir()
+	}
+	var out []string
+	for _, c := range candidates {
+		if isDir(filepath.Join(c, "bin")) && isDir(filepath.Join(c, "secrets")) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// checkOutsideInstall refuses an output in an install's program, config,
+// secret, data or log folder: the service's settings, password and unsent
+// readings are there. Files are compared by identity, not by name, so another
+// spelling, "..", a short name, a junction or a hard link is refused too.
+func checkOutsideInstall(roots []string, outputs ...string) error {
+	var held []os.FileInfo
+	var collect func(path string)
+	collect = func(path string) {
+		info, err := os.Stat(path)
+		if err != nil {
+			return
+		}
+		held = append(held, info)
+		if !info.IsDir() {
+			return
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil {
+			return
+		}
+		for _, e := range entries {
+			// A link inside these folders is not followed (no loops).
+			if e.Type()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+				collect(filepath.Join(path, e.Name()))
+			}
+		}
+	}
+	for _, root := range roots {
+		for _, sub := range []string{"bin", "config", "secrets", "data", "logs"} {
+			collect(filepath.Join(root, sub))
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	for _, out := range outputs {
+		if out == "" {
+			continue
+		}
+		p, err := filepath.Abs(out)
+		if err != nil {
+			return fmt.Errorf("%s: %w", out, err)
+		}
+		// The file itself, then every folder above it.
+		for {
+			if info, err := os.Stat(p); err == nil {
+				for _, h := range held {
+					if os.SameFile(info, h) {
+						return fmt.Errorf("%s is inside the installed program's folders (bin, config, secrets, data, logs); save the report somewhere else", out)
+					}
+				}
+			}
+			parent := filepath.Dir(p)
+			if parent == p {
+				break
+			}
+			p = parent
+		}
+	}
+	return nil
 }
 
 // checkNotInUse refuses an output path that is one of the files the run reads

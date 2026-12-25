@@ -180,6 +180,8 @@ $collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
 C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
+Save reports outside the install folder: the collector refuses any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
+
 If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
 
 **From the source code**, in PowerShell, starting in the repository folder, with your site config at `edge\collector\config\site.yaml`. If the installed collector service runs on the same PC, stop it first and start it again afterwards. Build the program and run it (`go run` would hide exit codes 2 and 3 behind its own code 1):
@@ -226,7 +228,7 @@ A point the meter answers with no value (a "not available" sentinel, NaN or Inf)
 
 **A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
 
-Not decided by this report (the same section name is in the report): whether the serial number, CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing, and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
+Not decided by this report (the same section name is in the report): whether the serial number, CT/PT ratios and wiring mode are correct (the engineer compares them with the meter screen and the site drawing), and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
 
 ---
 

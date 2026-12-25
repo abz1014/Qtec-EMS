@@ -343,9 +343,11 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	if f.DeviceName != "" {
 		dev += " (" + f.DeviceName + ")"
 	}
-	if f.SiteName != "" {
-		row("Site", f.SiteName)
+	site := f.SiteName
+	if site == "" {
+		site = "____________" // no config read: write it in
 	}
+	row("Site", site)
 	row("Device", dev)
 	row("Template", fmt.Sprintf("%s (%s %s), word order %s, addressing %s", tpl.Template, tpl.Vendor, tpl.Model, tpl.WordOrder, tpl.Addressing))
 	row("Connection", fmt.Sprintf("%s: %s %s", f.ConnID, f.ConnType, f.Endpoint))

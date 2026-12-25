@@ -825,6 +825,7 @@ func TestMarkdownForTheEngineer(t *testing.T) {
 		"| Serial number | - | - | - | - | - |  |",
 		"| Meter model (exact, from the label) |",
 		"| Firmware version |",
+		"| Site | ____________ |",
 		"a kWh counter that stands still",
 		"a kW scale 1000 times too high",
 		"A 3-wire meter that gives no phase-to-neutral values can never reach PASS.",
