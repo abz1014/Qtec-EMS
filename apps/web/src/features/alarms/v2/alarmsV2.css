@@ -417,6 +417,23 @@
   z-index: 60;
   box-shadow: var(--sh);
 }
+/* a failure that waits for the person: above the short toasts, readable on a phone */
+.alarms-toast-stays {
+  bottom: 62px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+}
+.alarms-toast-stays button {
+  background: none;
+  border: 1px solid rgb(255 255 255 / 0.6);
+  border-radius: var(--r-sm);
+  color: inherit;
+  padding: 2px 10px;
+  cursor: pointer;
+}
 .alarms-drawer {
   position: fixed;
   top: 0;

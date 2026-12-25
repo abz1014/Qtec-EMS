@@ -3140,10 +3140,13 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     });
     await g.host.flush();
     expect(calls.length).toBeGreaterThan(0);
+    // besides the windows, only the few minutes just before each are read (is its first normal minute a real end?)
     for (const [from, to] of calls)
-      expect((from >= T0 - 10 * M && to <= T0 - 5 * M) || (from >= T0 - 1 * M && to <= T0)).toBe(
-        true,
-      );
+      expect(
+        (from >= T0 - 10 * M && to <= T0 - 5 * M) ||
+          (from >= T0 - 1 * M && to <= T0) ||
+          ([T0 - 10 * M, T0 - 1 * M].includes(to) && to - from <= 10 * M),
+      ).toBe(true);
     expect(windowsOf(g)).toEqual([]);
   });
 
