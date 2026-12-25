@@ -4,6 +4,7 @@ import { useAuth } from '@/app/auth';
 import { writeError } from '@/app/shell/library/actions';
 import { useCreateLibraryItem, useUpdateLibraryItem } from '@/shared/library/useLibrary';
 import type { TrendDoc } from '@qtech-ems/contracts';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 type Scope = 'private' | 'shared';
 
@@ -41,6 +42,7 @@ export function SaveTrend({
     setOpen(false);
     opener.current?.focus();
   };
+  const once = useOneAtATime();
   const save = async () => {
     const n = name.trim();
     if (!doc || !n) return;
@@ -70,7 +72,7 @@ export function SaveTrend({
           className="trends-btn"
           disabled={reason !== null || busy}
           title={reason ?? `Replace ${editing.name} with this chart`}
-          onClick={() => void saveOver()}
+          onClick={() => void once(saveOver)}
         >
           Save changes
         </button>
@@ -94,7 +96,7 @@ export function SaveTrend({
           aria-label="Save as trend"
           onSubmit={(e) => {
             e.preventDefault();
-            void save();
+            void once(save);
           }}
         >
           <label className="trends-fld">
