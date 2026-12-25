@@ -69,7 +69,9 @@ export function endedAndCameBack(
 
 /**
  * The real end written on an alarm row, or null: not ended by `notAfter` (the restart: a later clear is by live
- * readings, not by the recorded data), or ended by housekeeping or by the end of a recheck window (`clearReason`).
+ * readings, not by the recorded data), or ended by housekeeping or by the end of a recheck window (`clearReason`),
+ * or written by a recheck that did not see the minutes before it (`endNotSeen`: after a hole, or at the cut of a
+ * window longer than 24 hours). The mark is on the row, so a later start reads the same answer.
  * A warning raised to alarm level did end as a row; the alarm that took over is a member of its own.
  */
 export function recordedEnd(
@@ -78,6 +80,7 @@ export function recordedEnd(
 ): number | null {
   const at = row.clearedAt?.getTime();
   if (at === undefined || at > notAfter || at < row.startedAt.getTime()) return null;
+  if (row.detail?.['endNotSeen'] === true) return null;
   const reason = row.detail?.['clearReason'];
   return typeof reason === 'string' && reason !== 'raised_to_alarm' ? null : at;
 }

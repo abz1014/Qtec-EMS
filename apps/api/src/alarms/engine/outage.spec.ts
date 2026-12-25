@@ -121,6 +121,11 @@ describe('the end of an alarm row (196, 201)', () => {
     ['closed by housekeeping', row(12, 'startup_close'), null],
     ['closed at the end of a recheck window', row(12, 'end_not_known'), null],
     ['cleared before it began', row(4), null],
+    [
+      'cleared by a recheck that did not see it end',
+      { ...row(12), detail: { endNotSeen: true } },
+      null,
+    ],
   ])('%s', (_name, r, expected) => {
     expect(recordedEnd(r, restart)).toBe(expected);
   });

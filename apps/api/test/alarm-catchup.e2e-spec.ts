@@ -1029,6 +1029,90 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(await alarms()).toHaveLength(0);
   });
 
+  /** A start with the window that begins `from` minutes before B unreadable, then one that reads it. */
+  const twoStarts = async (from: number, between: () => Promise<void>): Promise<void> => {
+    const spy = failWindow(from);
+    try {
+      await start();
+      await host.flush();
+      await between();
+      await stop();
+    } finally {
+      spy.mockRestore();
+    }
+    await start();
+    await host.flush();
+  };
+
+  it('a first normal minute after a hole stays approximate at the next start too (F-9b)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    await store([...span(299, 31, 270), ...span(9, 1, 200)]);
+    await setAliveRaw(B - 40 * M);
+    await pending([299, 240]);
+    await twoStarts(299, async () => expect((await incident(id)).approximate).toBe(true));
+    expect((await incident(id)).approximate).toBe(true);
+  }, 60_000);
+
+  it('the cut of a 24 hour window stays approximate at the next start too (F-9b)', async () => {
+    await openSince(320, 300);
+    await pg.query(`UPDATE app.alarm SET started_at = to_timestamp($1 / 1000.0)`, [B - 4700 * M]);
+    const id = await openIncident();
+    await pg.query('DELETE FROM sample_1m');
+    await store(span(1500, 1, 200));
+    await setAliveRaw(B - 3 * 1440 * M);
+    await pending([4600, 4500]);
+    await twoStarts(4600, async () => expect((await incident(id)).approximate).toBe(true));
+    expect((await incident(id)).approximate).toBe(true);
+  }, 60_000);
+
+  it('an end a later window proved is not lost while an older one is still on record (F-9b)', async () => {
+    await openSince(700, 690);
+    const id = await openIncident();
+    await store([...span(600, 500, 270), ...span(299, 191, 270), ...span(190, 150, 200)]);
+    await setAliveRaw(B - 2 * M);
+    await pending([600, 500], [299, 150]);
+    await twoStarts(600, async () => expect((await incident(id)).approximate).toBe(true));
+    expect(await incident(id)).toEqual({ ago: 190, approximate: false });
+  }, 60_000);
+
+  /** An alarm on before the window, acknowledged `ackAgo` minutes before B, then the window's readings. */
+  const splitAcked = async (ackAgo: number, rows: [number, number][]): Promise<void> => {
+    await openSince(320, 300);
+    await pg.query(
+      `UPDATE app.alarm SET acknowledged_at = to_timestamp($1 / 1000.0), acknowledged_by = 'eng'`,
+      [B - ackAgo * M],
+    );
+    await store(rows);
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    await start();
+    await host.flush();
+  };
+
+  it('with two returns in one outage an earlier acknowledgement does not reach the running record (F-9b)', async () => {
+    await splitAcked(265, [
+      ...span(299, 281, 270),
+      ...span(280, 271, 200),
+      ...span(270, 260, 270),
+      ...span(259, 251, 200),
+      ...span(250, 240, 270),
+    ]);
+    expect(await history()).toMatchObject([
+      row(320, 280, 'eng'),
+      row(270, 259, 'system'),
+      row(250, null),
+    ]);
+  });
+
+  it('an acknowledgement given exactly at the return belongs to the running record (F-9b)', async () => {
+    await splitAcked(250, [...span(299, 281, 270), ...span(280, 251, 200), ...span(250, 240, 270)]);
+    expect(await history()).toMatchObject([row(320, 280, 'system'), row(250, null, 'eng')]);
+    expect(
+      host.engine.snapshots().find((x) => x.level === 'hi' && x.startedAt === B - 250 * M),
+    ).toMatchObject({ state: 'active_acked' });
+  });
+
   it('a warning raised to alarm level is not the end of the condition (F-9b, answer 201)', async () => {
     // the built-in voltage rule: one value is one alarm, the warning gives way to the alarm
     const first = ruleId;

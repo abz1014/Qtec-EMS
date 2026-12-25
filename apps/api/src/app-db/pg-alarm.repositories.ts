@@ -482,8 +482,13 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
                                       revision = revision + 1 WHERE id = $1`;
         if (worse)
           await tx.execute(set, [newId, old.extreme_value, old.extreme_at, old.extreme_phase]);
-        if (oldPeak) await tx.execute(set, [oldId, oldPeak.value, oldPeak.at, oldPeak.phase]);
       }
+      if (oldPeak)
+        await tx.execute(
+          `UPDATE alarm SET extreme_value = $2, peak_value = $2, extreme_at = $3, extreme_phase = $4,
+                            revision = revision + 1 WHERE id = $1`,
+          [oldId, oldPeak.value, oldPeak.at, oldPeak.phase],
+        );
     });
   }
 
