@@ -252,8 +252,10 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
     // the audit log says who cleared it, too
     const log = await call('GET', '/audit?action=device_settings_update&targetId=mtr-12', 'admin');
     expect(log.statusCode).toBe(200);
-    expect(log.body).toContain('u-engineer');
-    expect(log.body).toContain('"max_kw":null');
+    const events = log.json().events as { actorName: string; detail: Record<string, unknown> }[];
+    expect(events.filter((e) => e.detail.max_kw === null).map((e) => e.actorName)).toEqual([
+      'u-engineer',
+    ]);
   });
 
   it('PUT writes a device_settings_update audit row naming the changed keys', async () => {

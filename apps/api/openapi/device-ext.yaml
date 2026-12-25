@@ -143,6 +143,10 @@ paths:
                   { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
                 ratedKva: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
                 wiring: { type: integer, enum: [3, 4], nullable: true }
+                maxKw: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
+                ctPrimaryA: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
+                lineVoltageV:
+                  { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
       responses:
         '200':
           description: the settings after the change

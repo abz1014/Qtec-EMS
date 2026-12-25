@@ -25,11 +25,10 @@ const settings = (g: Partial<Guard> = {}) => ({
   ...withKwLimit({ maxKw: null, ctPrimaryA: null, lineVoltageV: null, ...g }),
 });
 
-const show = () =>
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const show = (qc = client()) =>
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={qc}>
       <MaxKwFields deviceId="d1" name="Meter One" />
     </QueryClientProvider>,
   );
@@ -60,12 +59,12 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        'Max kW used by the bad-reading check: 5,000 kW (the default; enter both CT primary and line voltage to calculate it). A reading is held only when its jump is above this times the site tolerance.',
+        'Max kW used by the bad-reading check: 5,000 kW (the default; enter both CT primary and line voltage to calculate it). An energy jump is held for review only when it means more power than this number times the site tolerance (1.5 unless changed).',
       ),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        'A change to Max kW, CT primary or line voltage counts only from the moment it is saved. It does not release readings already held.',
+        'A change to Max kW, CT primary or line voltage counts only from the moment it is saved. Readings already held stay held until an engineer or admin reviews them.',
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
@@ -227,11 +226,41 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     expect(screen.queryByText(/less than half/)).toBeNull();
   });
 
+  it('the warning uses the typed CT and voltage when they are valid, else the saved ones', async () => {
+    get.mockResolvedValue(settings({ maxKw: 90 }));
+    show();
+    await loaded();
+    expect(screen.queryByText(/less than half/)).toBeNull();
+    fireEvent.change(ct(), { target: { value: '800' } });
+    fireEvent.change(volts(), { target: { value: '400' } });
+    expect(screen.getByText(lowText).getAttribute('role')).toBe('status');
+    fireEvent.change(ct(), { target: { value: 'abc' } });
+    expect(screen.queryByText(/less than half/)).toBeNull();
+  });
+
+  it('"saved" goes when a box changes, and "Not saved yet" shows only while a value differs', async () => {
+    put.mockResolvedValue(settings({ maxKw: 90 }));
+    show();
+    await loaded();
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    save();
+    await screen.findByText('Max kW settings of Meter One saved.');
+    fireEvent.change(maxKw(), { target: { value: '91' } });
+    expect(screen.queryByText('Max kW settings of Meter One saved.')).toBeNull();
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    fireEvent.change(maxKw(), { target: { value: '90.0' } });
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+    fireEvent.blur(maxKw());
+    expect(maxKw().value).toBe('90');
+  });
+
   it('sends only the values that changed', async () => {
     get.mockResolvedValue(settings({ maxKw: 90, ctPrimaryA: 800, lineVoltageV: 400 }));
     show();
     await loaded();
-    fireEvent.change(maxKw(), { target: { value: '90' } });
+    fireEvent.change(maxKw(), { target: { value: '90.0' } });
     fireEvent.change(ct(), { target: { value: '1000' } });
     save();
     await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { ctPrimaryA: 1000 }));
@@ -269,10 +298,18 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
   });
 
   it('is not shown when the database cannot store these settings (SQL Server)', async () => {
+    // the answer is there from the first render, so an empty result is not just "still loading"
+    const seeded = (extra: object) => {
+      const qc = client();
+      qc.setQueryData(['device-settings', 'd1'], { ...settings(), ...extra });
+      return qc;
+    };
+    const shown = show(seeded({}));
+    expect(maxKw()).toBeTruthy();
+    shown.unmount();
     get.mockResolvedValue({ ...settings(), guardSettingsSupported: false });
-    const { container } = show();
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    await waitFor(() => expect(container.firstChild).toBeNull());
+    const { container } = show(seeded({ guardSettingsSupported: false }));
+    expect(container.firstChild).toBeNull();
   });
 
   it('a failed save is shown as an alert and keeps what was typed', async () => {
@@ -281,7 +318,7 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     await loaded();
     fireEvent.change(maxKw(), { target: { value: '90' } });
     save();
-    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Not saved: /);
     expect(maxKw().value).toBe('90');
   });
 });

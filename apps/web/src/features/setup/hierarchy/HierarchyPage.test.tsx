@@ -351,6 +351,25 @@ describe('import and export', () => {
   });
 });
 
+describe('Max kW settings of a meter', () => {
+  it('keeps a typed, unsaved value while another node is looked at, and says so', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    clickNode('Main Incomer');
+    fireEvent.change(await screen.findByLabelText('Max kW'), { target: { value: '90' } });
+    expect(screen.getByText('Unsaved Max kW settings')).toBeInTheDocument();
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+    clickNode('Production');
+    expect(screen.queryByLabelText('Max kW')).toBeNull();
+    expect(screen.getByText('Unsaved Max kW settings')).toBeInTheDocument();
+    clickNode('Main Incomer');
+    expect(await screen.findByLabelText('Max kW')).toHaveValue('90');
+    expect(screen.getByText('Not saved yet')).toBeInTheDocument();
+  });
+});
+
 describe('supply, transformer, ratings and icons', () => {
   it('sends a changed supply type with the save', async () => {
     const { qc, calls } = backend('engineer');

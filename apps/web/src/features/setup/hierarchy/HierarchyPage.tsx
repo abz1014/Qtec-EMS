@@ -33,7 +33,7 @@ import './iconPicker.css';
 import { ConflictPanel, type ConflictState } from './ConflictPanel';
 import { HistoryDialog } from './HistoryDialog';
 import { ImportDialog } from './ImportDialog';
-import { MaxKwFields } from './MaxKwFields';
+import { MaxKwFields, type MaxKwDrafts } from './MaxKwFields';
 import { RetiredDate } from './RetiredDate';
 import { WiringField } from './WiringField';
 import {
@@ -175,6 +175,9 @@ export function HierarchyEditor({
   const focusName = useRef(false);
 
   const dirty = signature(nodes) !== baseSig;
+  /** Max kW values typed and not yet saved, per device: kept while other nodes are looked at. */
+  const [kwDrafts, setKwDrafts] = useState<Record<string, MaxKwDrafts>>({});
+  const kwUnsaved = Object.values(kwDrafts).some((d) => Object.keys(d).length > 0);
 
   const adopt = useCallback((res: HierarchyResponse) => {
     const n = toEditNodes(res.nodes);
@@ -193,11 +196,11 @@ export function HierarchyEditor({
 
   // Leaving with unsaved edits asks first (browser level; in-app links are not intercepted).
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !kwUnsaved) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [dirty, kwUnsaved]);
 
   useEffect(() => {
     if (selected === null && nodes.length > 0)
@@ -585,6 +588,11 @@ export function HierarchyEditor({
             Unsaved changes
           </Pill>
         )}
+        {kwUnsaved && (
+          <Pill tone="warn" shape>
+            Unsaved Max kW settings
+          </Pill>
+        )}
         <div className="q-hed-actions ml-auto">
           <Button size="sm" onClick={() => setDialog('history')}>
             History
@@ -873,6 +881,11 @@ export function HierarchyEditor({
                           key={`${sel.deviceId}-kw`}
                           deviceId={sel.deviceId}
                           name={sel.name}
+                          drafts={kwDrafts[sel.deviceId] ?? {}}
+                          onDrafts={(change) => {
+                            const id = sel.deviceId!;
+                            setKwDrafts((all) => ({ ...all, [id]: change(all[id] ?? {}) }));
+                          }}
                         />
                       )}
                     </>

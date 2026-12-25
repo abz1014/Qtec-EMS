@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { ROUTE_ACCESS } from '@qtech-ems/contracts';
+import { DEVICE_SETTING_FIELDS, DEVICE_SETTING_MAX, ROUTE_ACCESS } from '@qtech-ems/contracts';
 
 /** Base file plus one fragment per feature (`openapi/<feature>.yaml`, each with a `paths` map). */
 function loadMerged(): { paths: Record<string, Record<string, unknown>>; dup: string[] } {
@@ -40,6 +40,19 @@ describe('openapi.yaml', () => {
       .map((k) => k.replace(/:([A-Za-z]+)/g, '{$1}'))
       .sort();
     expect(documented).toEqual(registered);
+  });
+
+  it('documents exactly the keys PUT /devices/{id}/settings takes, with their bounds', () => {
+    const put = loadMerged().paths['/devices/{id}/settings'].put as {
+      requestBody: {
+        content: { 'application/json': { schema: { properties: Record<string, unknown> } } };
+      };
+    };
+    const props = put.requestBody.content['application/json'].schema.properties;
+    expect(Object.keys(props).sort()).toEqual(Object.values(DEVICE_SETTING_FIELDS).sort());
+    for (const [key, max] of Object.entries(DEVICE_SETTING_MAX)) {
+      expect({ key, max: (props[key] as { maximum?: number }).maximum }).toEqual({ key, max });
+    }
   });
 
   it('resolves every $ref', () => {

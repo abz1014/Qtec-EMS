@@ -21,6 +21,8 @@ const FIELDS = [
   { key: 'lineVoltageV', label: 'Line voltage, line to line (V)', hint: undefined },
 ] as const;
 type Key = (typeof FIELDS)[number]['key'];
+/** What has been typed and not saved: only the boxes someone typed in. */
+export type MaxKwDrafts = Partial<Record<Key, string>>;
 
 /** One decimal; a tiny value keeps two significant digits, so it never reads as 0. */
 const kw = (n: number) =>
@@ -51,7 +53,18 @@ const SOURCE_TEXT: Record<DeviceSettings['maxKwSource'], string> = {
  * own button, apart from the tree. The CT and voltage result is only a suggestion: it is stored as Max kW only when
  * someone clicks it. Engineers and admins change them, everyone sees them.
  */
-export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string }) {
+export function MaxKwFields({
+  deviceId,
+  name,
+  drafts: kept,
+  onDrafts,
+}: {
+  deviceId: string;
+  name: string;
+  /** Typed values held by the page, so they are still there after another meter was looked at. */
+  drafts?: MaxKwDrafts;
+  onDrafts?: (change: (d: MaxKwDrafts) => MaxKwDrafts) => void;
+}) {
   const qc = useQueryClient();
   const reason = useDisabledReason('devices.settings.write');
   const q = useQuery({
@@ -60,8 +73,10 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
     retry: false,
     staleTime: 60_000,
   });
-  // Only the boxes someone typed in; the others show the saved value.
-  const [drafts, setDrafts] = useState<Partial<Record<Key, string>>>({});
+  // The boxes nobody typed in show the saved value.
+  const [own, setOwn] = useState<MaxKwDrafts>({});
+  const drafts = kept ?? own;
+  const setDrafts = onDrafts ?? setOwn;
   const [errors, setErrors] = useState<Partial<Record<Key, string>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,12 +103,28 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   // What the button shows, saves and leaves in the box. None when the API would refuse it.
   const rounded = derived === null ? null : roundUp(derived);
   const suggestion = rounded !== null && rounded <= DEVICE_SETTING_MAX.maxKw ? rounded : null;
-  // Warned, never refused: an entered Max kW below half of what CT and voltage allow (typed or saved).
-  const shownMaxKw = parse(
-    drafts.maxKw ?? (s.maxKw === null ? '' : String(s.maxKw)),
-    DEVICE_SETTING_MAX.maxKw,
-  );
-  const tooLow = rounded !== null && typeof shownMaxKw === 'number' && shownMaxKw < derived! / 2;
+  /** The typed value when it is a valid one (blank = cleared), else the saved one. */
+  const typedOrSaved = (key: Key) => {
+    const text = drafts[key];
+    const v = text === undefined ? undefined : parse(text, DEVICE_SETTING_MAX[key]);
+    return v === undefined ? s[key] : v;
+  };
+  // Warned, never refused: a Max kW below half of what CT and voltage allow.
+  const allowed = ctVoltageKw(typedOrSaved('ctPrimaryA'), typedOrSaved('lineVoltageV'));
+  const shownMaxKw = typedOrSaved('maxKw');
+  const tooLow = allowed !== null && shownMaxKw !== null && shownMaxKw < allowed / 2;
+  const unsaved = FIELDS.some(({ key }) => {
+    const text = drafts[key];
+    return text !== undefined && parse(text, DEVICE_SETTING_MAX[key]) !== s[key];
+  });
+  /** A box left holding the saved value is no longer a typed value. */
+  const dropIfSaved = (key: Key) =>
+    setDrafts((d) => {
+      if (d[key] === undefined || parse(d[key], DEVICE_SETTING_MAX[key]) !== s[key]) return d;
+      const next = { ...d };
+      delete next[key];
+      return next;
+    });
   const limit = s.maxKwSource === 'derived' ? roundUp(s.effectiveMaxKw) : s.effectiveMaxKw;
   const readOnly = reason !== null;
 
@@ -117,7 +148,7 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
       setDone(`Max kW settings of ${name} saved.`);
       return true;
     } catch (e) {
-      setError(errorText(e));
+      setError(`Not saved: ${errorText(e)}`);
       return false;
     } finally {
       setBusy(false);
@@ -168,12 +199,13 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
         </div>
       )}
       <p className="q-hed-sub m-0">
-        Max kW used by the bad-reading check: {kw(limit)} kW ({SOURCE_TEXT[s.maxKwSource]}). A
-        reading is held only when its jump is above this times the site tolerance.
+        Max kW used by the bad-reading check: {kw(limit)} kW ({SOURCE_TEXT[s.maxKwSource]}). An
+        energy jump is held for review only when it means more power than this number times the site
+        tolerance (1.5 unless changed).
       </p>
       <p className="q-hed-sub m-0">
-        A change to Max kW, CT primary or line voltage counts only from the moment it is saved. It
-        does not release readings already held.
+        A change to Max kW, CT primary or line voltage counts only from the moment it is saved.
+        Readings already held stay held until an engineer or admin reviews them.
       </p>
       {FIELDS.map(({ key, label, hint }) => (
         <Field key={key} label={label} hint={hint} error={errors[key]}>
@@ -182,14 +214,19 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
             readOnly={readOnly}
             title={reason ?? undefined}
             value={drafts[key] ?? (s[key] === null ? '' : String(s[key]))}
-            onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
+            onChange={(e) => {
+              const text = e.target.value;
+              setDone(null);
+              setDrafts((d) => ({ ...d, [key]: text }));
+            }}
+            onBlur={() => dropIfSaved(key)}
           />
         </Field>
       ))}
       {tooLow && (
-        <p className="m-0 text-sm text-warn-text">
-          Max kW is less than half of what CT primary and line voltage allow ({kw(rounded)} kW).
-          Real readings may be held.
+        <p role="status" className="m-0 text-sm text-warn-text">
+          Max kW is less than half of what CT primary and line voltage allow ({kw(roundUp(allowed))}{' '}
+          kW). Real readings may be held.
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
@@ -203,7 +240,7 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
         )}
       </div>
       <p role="status" aria-live="polite" className="m-0 text-sm text-muted">
-        {done}
+        {done ?? (unsaved ? 'Not saved yet' : null)}
       </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-bad-text">
