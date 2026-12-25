@@ -19,6 +19,7 @@ import {
   costRoutes,
   weatherRoutes,
   productionCalendarRoutes,
+  billingRoutes,
   energyGuardRoutes,
 } from "./routes";
 
@@ -66,6 +67,10 @@ export const PERMISSIONS = {
   "tariff.manage": "admin",
   /** Add, edit and delete production calendar rules: the day start and the shifts (F-1). */
   "calendar.manage": "admin",
+  /** Utility connections, their incomers, billing day and sanctioned load (F-4). */
+  "billing.manage": "admin",
+  /** Enter, move and delete bill dates (F-4, owner answer N-3). */
+  "billing.dates.write": "engineer",
   /** Accept or reject a held energy reading (owner 2026-12-24). */
   "energy.review": "engineer",
   /** Read the audit log. */
@@ -108,6 +113,7 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   ...costRoutes,
   ...weatherRoutes,
   ...productionCalendarRoutes,
+  ...billingRoutes,
   ...energyGuardRoutes,
 };
 
