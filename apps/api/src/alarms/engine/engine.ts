@@ -6,6 +6,7 @@
  * One alarm instance per (rule, device, level). Every method takes `now` in epoch milliseconds.
  * (Named `AlarmEngineCore`; W5 keeps `alarms/engine.ts` until B1.10 retires it. Import explicit files.)
  */
+import { ENERGY_HELD_TEXT } from '@qtech-ems/contracts';
 import type { AlarmTransitionKind } from '@qtech-ems/contracts';
 import { Correlator } from './correlator';
 import { tagFamily } from './derived';
@@ -100,6 +101,7 @@ const SYS_LINE_DOWN = 'sys.line_down';
 const SYS_LINE_GAP = 'sys.line_gap';
 export const LINE_GAP_KEEP_MS = 65 * 60_000;
 const SYS_PARTIAL_READ = 'sys.partial_read';
+const SYS_ENERGY_HELD = 'sys.energy_held';
 const PARTIAL_READ_TEXT = 'Partial read: check the register map or meter template';
 /** No acknowledgement is asked for the data-gap record: the line alarm is the one to answer. */
 export const LINE_GAP_ACK_NOTE = 'no separate acknowledgement: see the line or gateway alarm';
@@ -143,6 +145,7 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'line_down',
   'line_gap',
   'partial_read',
+  'energy_held',
 ]);
 
 const newGap = (devs: readonly string[], from: number, to: number): Gap => ({
@@ -318,7 +321,12 @@ export class AlarmEngineCore {
       inst.extremeValue = s.extremeValue ?? null;
       inst.extremePhase = s.extremePhase ?? null;
       inst.extremeAt = s.extremeAt ?? null;
-      if (s.ruleName && (u.rule.id === SYS_LINE_GAP || u.rule.id === SYS_PARTIAL_READ))
+      if (
+        s.ruleName &&
+        (u.rule.id === SYS_LINE_GAP ||
+          u.rule.id === SYS_PARTIAL_READ ||
+          u.rule.id === SYS_ENERGY_HELD)
+      )
         u.label = s.ruleName;
       inst.shelvedUntil = s.shelvedUntil ?? null;
       if (inst.shelvedUntil !== null) this.shelved.add(inst);
@@ -446,6 +454,33 @@ export class AlarmEngineCore {
     if (unresolved) {
       for (const inst of renamed) {
         if (!isActiveState(inst.state)) continue;
+        const alarm = this.snap(inst);
+        out.commands.push({ kind: 'upsert', instance: alarm, transition: null });
+        out.frames.push({ type: 'alarm', transition: 'update', alarm });
+      }
+    }
+    return this.finish(out);
+  }
+
+  /** N-42: `waiting` = meter -> its energy jumps that wait for a review (never 0); one alarm per meter. */
+  heldReadings(waiting: ReadonlyMap<string, number>, now: number): EngineOutput {
+    const out = emptyOutput();
+    const rule = this.sysRule('energy_held');
+    if (!rule) return out;
+    for (const s of this.snapshots())
+      if (s.ruleId === SYS_ENERGY_HELD && isActiveState(s.state) && !waiting.has(s.deviceId))
+        this.setSystemState('energy_held', s.deviceId, false, now, out);
+    for (const [deviceId, n] of waiting) {
+      const u = this.lazyUnit(rule, deviceId);
+      const label = `${ENERGY_HELD_TEXT}: ${n} waiting`;
+      // an alarm already out keeps its row; only its text changes, so it is stored and published again
+      const active = [...u.insts.values()].filter((i) => isActiveState(i.state));
+      // a retired meter's alarm is not written; the text follows once the meter is back
+      if (active.some((i) => i.suppressed)) continue;
+      const renamed = u.label === label ? [] : active;
+      u.label = label;
+      this.setSystemState('energy_held', deviceId, true, now, out);
+      for (const inst of renamed) {
         const alarm = this.snap(inst);
         out.commands.push({ kind: 'upsert', instance: alarm, transition: null });
         out.frames.push({ type: 'alarm', transition: 'update', alarm });

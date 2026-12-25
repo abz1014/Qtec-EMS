@@ -57,6 +57,9 @@ export const ALARM_HYSTERESIS = {
 
 export const RULE_DELAY_MAX_S = 3600;
 
+/** The text of the held-reading alarm (N-42); the web finds its link to the review screen by it. */
+export const ENERGY_HELD_TEXT = "Energy reading held for review";
+
 export interface AlarmRule {
   id: string;
   siteId: string;
