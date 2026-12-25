@@ -50,6 +50,20 @@ describe('TariffPage', () => {
     expect(screen.getByText('Configured')).toBeInTheDocument();
   });
 
+  it('a refused save shows why, keeps what was typed and does not say saved', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <TariffPage />);
+    const mdi = await screen.findByLabelText('MDI charge (PKR per kW)');
+    fireEvent.change(mdi, { target: { value: '1250' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save tariff' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Enter the energy rates: the off-peak rate, and the peak rate when there are peak hours',
+    );
+    expect(mdi).toHaveValue('1250');
+    expect(screen.queryByText('Tariff saved.')).toBeNull();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(true);
+  });
+
   it('rejects overlapping windows and blocks save', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <TariffPage />);

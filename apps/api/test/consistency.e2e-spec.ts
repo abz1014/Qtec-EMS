@@ -571,8 +571,18 @@ describe('consistency e2e (API half of X3.2)', () => {
       // the energy in the cost is the energy of /energy/nodes for the same day
       close(costKwh(r), nodeOf(await energy(D1), 'plant').total!);
 
-      // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge)
-      expect((await call('PUT', '/cost/tariff', EMPTY_TARIFF)).status).toBe(200);
+      // with no tariff the API says so and gives no amounts (the web page then shows the Preview badge). Rates
+      // without energy rates can no longer be saved (answer 149), so the stored rows are emptied directly
+      expect((await call('PUT', '/cost/tariff', EMPTY_TARIFF)).status).toBe(400);
+      const db = new Client({ connectionString: fixture.dsn });
+      await db.connect();
+      try {
+        await db.query('UPDATE app.tariff_version SET rates = $1::jsonb', [
+          JSON.stringify(EMPTY_TARIFF),
+        ]);
+      } finally {
+        await db.end();
+      }
       const off = await cost(D1);
       expect(off.configured).toBe(false);
       expect(off.totals).toEqual({
