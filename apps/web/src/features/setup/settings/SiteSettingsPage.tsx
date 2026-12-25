@@ -12,7 +12,7 @@ import {
   type SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
@@ -59,8 +59,9 @@ interface Edit<V, F = V> {
 }
 /**
  * The edit after the person typed or chose `value`. `from` stays what it was when this change began; putting back the
- * value stored now ends the change, so the box follows the stored value again. While a save runs nothing is ended:
- * what counts as stored is about to change.
+ * value stored now ends the change, so the box follows the stored value again. Not when something else has been stored
+ * since it began: the person may only be passing that value on the way to another, and `from` must stay. While a save
+ * runs nothing is ended: what counts as stored is about to change.
  */
 function nextEdit<V, F>(
   prev: Edit<V, F> | undefined,
@@ -69,7 +70,7 @@ function nextEdit<V, F>(
   same: V,
   saving: boolean,
 ): Edit<V, F> | undefined {
-  if (!saving && value === same) return undefined;
+  if (!saving && value === same && (!prev || prev.from === stored)) return undefined;
   return { value, from: prev ? prev.from : stored };
 }
 /**
@@ -140,7 +141,38 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     Object.fromEntries(parsed.map((p) => [p.f.name, p.error ? data[p.f.name] : p.value])),
   ).filter((w) => !pairs.some((e) => e.warn === w.warn));
 
+  // set at once, while the pending state of the mutation reaches the screen a moment later
+  const saving = useRef(false);
+  /**
+   * Ends the edits that are no change: a number equal to the one it was changed from, or to the one stored now, would
+   * later be written over a newer one. The tolerance is checked against the first only: the server refuses it when it
+   * was changed from an old value. A box that cannot be read keeps what is in it.
+   */
+  const settle = () => {
+    if (saving.current) return;
+    setTyped((t) =>
+      Object.fromEntries(
+        FIELDS.flatMap((f) => {
+          const e = t[f.name];
+          if (!e) return [];
+          const p = parse(e.value, f);
+          const done =
+            !p.error &&
+            (p.value === e.from ||
+              (f.name !== 'energyGuardTolerance' && p.value === stored(f.name)));
+          return done ? [] : [[f.name, e]];
+        }),
+      ),
+    );
+    setIntervalEdit((c) => (c?.value === intervalNow ? undefined : c));
+    setMethodEdit((c) => (c?.value === methodNow ? undefined : c));
+  };
+  // when the stored values change, not while typing
+  useEffect(settle, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   const m = useMutation({
+    onSettled: () => {
+      saving.current = false;
+    },
     // `sent`: what the boxes held when Save was pressed
     mutationFn: ({ body }: { body: SiteSettingsUpdate; sent: Sent }) =>
       api.putSiteSettings(data.siteId, body),
@@ -155,22 +187,16 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       );
       setIntervalEdit((e) => afterSave(e, sent.interval, res.demandIntervalMin));
       setMethodEdit((e) => afterSave(e, sent.method, res.demandMethod));
+      // a read that started before the save would bring the old values back
+      void qc.cancelQueries({ queryKey: settingsKey(data.siteId) }, { revert: false });
       qc.setQueryData(settingsKey(data.siteId), res);
       setMsg({ ok: true, text: 'Settings saved.' });
     },
     // only a 4xx says that nothing was saved
     onError: (e) => {
       // what was put back to the stored value while the save ran is no change
-      setTyped((t) =>
-        Object.fromEntries(
-          FIELDS.flatMap(({ name }) => {
-            const e = t[name];
-            return e && e.value !== show(data[name]) ? [[name, e]] : [];
-          }),
-        ),
-      );
-      setIntervalEdit((c) => (c?.value === intervalNow ? undefined : c));
-      setMethodEdit((c) => (c?.value === methodNow ? undefined : c));
+      saving.current = false;
+      settle();
       setMsg({
         ok: false,
         text: e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER,
@@ -179,7 +205,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   });
   const type = (name: FieldName, value: string) =>
     setTyped((t) => {
-      const next = nextEdit(t[name], value, stored(name), show(data[name]), m.isPending);
+      const next = nextEdit(t[name], value, stored(name), show(data[name]), saving.current);
       const rest = { ...t };
       delete rest[name];
       return next ? { ...rest, [name]: next } : rest;
@@ -187,7 +213,8 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    if (demandReason || invalid || !dirty) return;
+    if (saving.current || demandReason || invalid || !dirty) return;
+    saving.current = true;
     m.mutate({
       body: changes,
       sent: { typed, interval: intervalEdit?.value, method: methodEdit?.value },
@@ -267,7 +294,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             disabled={!!demandReason}
             onChange={(e) => {
               const v = Number(e.target.value) as DemandIntervalMin;
-              setIntervalEdit(nextEdit(intervalEdit, v, intervalNow, intervalNow, m.isPending));
+              setIntervalEdit(nextEdit(intervalEdit, v, intervalNow, intervalNow, saving.current));
             }}
           >
             {DEMAND_INTERVALS.map((i) => (
@@ -287,7 +314,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             disabled={!!demandReason}
             onChange={(e) => {
               const v = e.target.value as DemandMethod;
-              setMethodEdit(nextEdit(methodEdit, v, methodNow, methodNow, m.isPending));
+              setMethodEdit(nextEdit(methodEdit, v, methodNow, methodNow, saving.current));
             }}
           >
             {DEMAND_METHODS.map((x) => (

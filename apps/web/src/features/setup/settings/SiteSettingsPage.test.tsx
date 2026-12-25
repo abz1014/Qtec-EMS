@@ -460,6 +460,153 @@ describe('SiteSettingsPage', () => {
     expect(puts(calls)[1]).toEqual({ demandMethod: 'fixed' });
   });
 
+  /** The server for every call, except what `answer` takes over. */
+  const serve = (
+    answer: (
+      method: string,
+      url: string,
+      pass: () => Promise<Response>,
+    ) => Promise<Response> | null,
+  ) => {
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const pass = () => real(input, init);
+      return answer(init?.method ?? 'GET', String(input), pass) ?? pass();
+    });
+  };
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it('a tolerance typed through the value another admin saved is still refused', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    await reload(qc, { energyGuardTolerance: 1.5 });
+    type(TOLERANCE, '');
+    await reload(qc, { energyGuardTolerance: 2 });
+    type(TOLERANCE, '2');
+    type(TOLERANCE, '2.5');
+    save();
+    await waitFor(() =>
+      expect(puts(calls)).toEqual([{ energyGuardTolerance: 2.5, energyGuardToleranceWas: 1.5 }]),
+    );
+  });
+
+  it('a number written another way is not written back over a newer one', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    type(EMISSION, '0.450');
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.55');
+    type(TOLERANCE, '2');
+    save();
+    await waitFor(() =>
+      expect(puts(calls)).toEqual([{ energyGuardTolerance: 2, energyGuardToleranceWas: null }]),
+    );
+  });
+
+  it.each([
+    ['after the answer was lost', false],
+    ['while the save was still running', true],
+  ])(
+    'a stored change whose answer was lost, read again %s, is not written back',
+    async (_name, during) => {
+      const { qc, calls } = backend('admin');
+      wrap(qc, <SiteSettingsPage />);
+      await screen.findByLabelText(EMISSION);
+      let lose = () => {};
+      let lost = false;
+      serve((method, _url, pass) => {
+        if (method !== 'PUT' || lost) return null;
+        lost = true;
+        // stored, but the answer does not arrive
+        return pass().then(
+          () => new Promise((_r, reject) => (lose = () => reject(new TypeError('network')))),
+        );
+      });
+      type(EMISSION, '0.55');
+      save();
+      await waitFor(() => expect(puts(calls)).toHaveLength(1));
+      if (during) await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+      await act(async () => lose());
+      expect(await screen.findByRole('alert')).toHaveTextContent('may or may not');
+      if (!during) await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+      // another admin saves after that read
+      await reload(qc, { emissionFactorKgPerKwh: 0.7 });
+      expect(screen.getByLabelText(EMISSION)).toHaveValue('0.7');
+      type(TOLERANCE, '2');
+      save();
+      await waitFor(() => expect(puts(calls)).toHaveLength(2));
+      expect(puts(calls)[1]).toEqual({ energyGuardTolerance: 2, energyGuardToleranceWas: null });
+    },
+  );
+
+  it('an older read that arrives after the save does not bring the old number back', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    let release = () => {};
+    let held = false;
+    serve((method, url, pass) => {
+      if (method !== 'GET' || !url.includes('/settings/site/') || held) return null;
+      held = true;
+      const old = pass();
+      return new Promise((resolve) => (release = () => resolve(old)));
+    });
+    act(() => void qc.invalidateQueries({ queryKey: ['site-settings', 'site1'] }));
+    await waitFor(() => expect(held).toBe(true));
+    type(EMISSION, '0.5');
+    save();
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    await act(async () => {
+      release();
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.5');
+  });
+
+  it('two presses in the same instant send one save', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    type(EMISSION, '0.5');
+    const form = screen.getByRole('button', { name: 'Save settings' }).closest('form')!;
+    // inside one act: the page is not drawn again between the two
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(puts(calls)).toHaveLength(1);
+  });
+
+  it('keeps an interval chosen while a save runs', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const interval = await screen.findByLabelText('Demand interval');
+    type('Demand interval', '15');
+    save();
+    type('Demand interval', '30');
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(interval).toHaveValue('30');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(2));
+    expect(puts(calls)[1]).toEqual({ demandIntervalMin: 30 });
+  });
+
+  it('a value put back while a save fails is no change', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    serve((method) => (method === 'PUT' ? Promise.reject(new TypeError('network')) : null));
+    type(EMISSION, '0.5');
+    save();
+    type(EMISSION, '0.45');
+    expect(await screen.findByRole('alert')).toHaveTextContent('may or may not');
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+  });
+
   it('forgets what was typed when the site is switched', async () => {
     const answer = (body: unknown) => new Response(JSON.stringify(body));
     const { qc, calls } = backend('admin', (method, path) => {
@@ -487,7 +634,13 @@ describe('SiteSettingsPage', () => {
         <SiteSettingsPage />
       </>,
     );
-    fireEvent.change(await screen.findByLabelText(EMISSION), { target: { value: '0.5' } });
+    await screen.findByLabelText(EMISSION);
+    // read both once, so that the switch below does not pass through "loading"
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    await waitFor(() => expect(screen.getByLabelText(EMISSION)).toHaveValue('0.7'));
+    fireEvent.click(screen.getByRole('button', { name: 'go site1' }));
+    await waitFor(() => expect(screen.getByLabelText(EMISSION)).toHaveValue('0.45'));
+    fireEvent.change(screen.getByLabelText(EMISSION), { target: { value: '0.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
     await waitFor(() => expect(screen.getByLabelText(EMISSION)).toHaveValue('0.7'));
     expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
