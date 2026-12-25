@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AppDbService } from './app-db.service';
 import {
   REPORT_ERROR_MAX_CHARS,
@@ -27,6 +28,12 @@ interface RunRow {
   file_name: string | null;
   file_size: number | null;
 }
+
+/**
+ * Report runs deleted by one statement of the clean-up. A file is up to 20 MiB and one statement must end within the
+ * server's limit of 10 s: 50 files in one took 20 s on the test machine; 5 take up to about a third of that limit.
+ */
+const PURGE_STEP = 5;
 
 /** Every column except file_bytes, plus the requester's display name. */
 const RUN_COLS = `r.id, r.site_id, r.template, r.format, r.status, r.params, r.error, r.requested_by,
@@ -59,6 +66,8 @@ function beforeSql(page: ReportPage, params: unknown[]): string {
 
 /** PostgreSQL report runs. */
 export class PgReportRunRepository extends ReportRunRepository {
+  private readonly logger = new Logger(PgReportRunRepository.name);
+
   constructor(private readonly db: AppDbService) {
     super();
   }
@@ -166,11 +175,36 @@ export class PgReportRunRepository extends ReportRunRepository {
 
   async purge(cutoff: Date, batch: number): Promise<number> {
     assertPurgeBatch(batch);
-    return this.db.execute(
-      `DELETE FROM report_run WHERE id IN
-         (SELECT id FROM report_run WHERE requested_at < $1
-            AND status NOT IN ('queued', 'running') ORDER BY requested_at, id LIMIT $2)`,
-      [cutoff, batch],
-    );
+    let gone = 0;
+    let step = PURGE_STEP;
+    while (gone < batch) {
+      const want = Math.min(step, batch - gone);
+      let n: number;
+      try {
+        n = await this.db.execute(
+          `DELETE FROM report_run WHERE id IN
+             (SELECT id FROM report_run WHERE requested_at < $1
+                AND status NOT IN ('queued', 'running') ORDER BY requested_at, id LIMIT $2)`,
+          [cutoff, want],
+        );
+      } catch (err) {
+        if (want > 1) {
+          step = 1; // a slow disk may still manage one file at a time
+          this.logger.warn(`report clean-up goes on one file at a time: ${(err as Error).message}`);
+          continue;
+        }
+        // what is gone stays gone and is reported; the next night goes on, and fails here if it still cannot
+        if (gone > 0) {
+          this.logger.warn(
+            `report clean-up stopped after ${gone} files of this batch: ${(err as Error).message}`,
+          );
+          return gone;
+        }
+        throw err;
+      }
+      gone += n;
+      if (n < want) break;
+    }
+    return gone;
   }
 }
