@@ -47,5 +47,5 @@ the rest run in parallel, each with its own database, simulators and proxy.
 | 7 | `TestStartWithDBDown` | start with the DB unreachable, then sync and backfill; older rows replayed, all 16 counters present |
 | 8 | `TestRestartWhileDBDown` | stop with a non-empty buffer, second instance on the same SQLite file replays; DB rows == rows enqueued by both instances |
 | 9 | `TestCounterResetEvent` | lowering `e_act_del` stores the raw lower value and emits one `counter_reset` (prev/new as strings) |
-| 10 | `TestTinyBufferEvictsSamplesFirst` | 1 MB buffer (the config minimum) overflowed by 16 devices at 200 ms sampling: only samples evicted, counters complete, `buffer_eviction` events account for every evicted row |
+| 10 | `TestTinyBufferEvictsSamplesFirst` | 1 MB buffer (the config minimum) overflowed by 16 devices at 200 ms sampling: only samples evicted, every enqueued counter row stored, every device still polled while the buffer is full, `buffer_eviction` events account for every evicted row |
 | 11 | every test (cleanup in `startSim`) | `WriteAttempts()==0` and only function codes 3/4 reached any simulator |

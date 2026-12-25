@@ -152,9 +152,20 @@ func TestConnectionFailureCountsForEveryMeter(t *testing.T) {
 	for _, e := range h.sink.events(model.EventCommFail, "") {
 		assert.Equal(t, ReasonConnection, e.Detail["reason"])
 	}
-	// 3 attempts with backoff, not 3 per meter
+	// 3 attempts with backoff, not 3 per meter. Only the requests between the failure and the line_down event are
+	// counted: how many healthy cycles ran before depends on how long the sleep above really took.
 	assert.Less(t, time.Since(killed), 2*time.Second)
-	assert.LessOrEqual(t, lr.count(10)+lr.count(11)+lr.count(12)+lr.count(13)+lr.count(14), 40)
+	down := h.sink.events(model.EventLineDown, "")[0].Time
+	attempts := 0
+	for unit := uint8(10); unit <= 14; unit++ {
+		for _, at := range lr.since(unit, killed) {
+			if !at.After(down) {
+				attempts++
+			}
+		}
+	}
+	assert.Positive(t, attempts)
+	assert.LessOrEqual(t, attempts, 3)
 
 	lr.setConnErr(false)
 	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 2 },

@@ -217,6 +217,7 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	dropSamples0 := droppedMetric(t, metrics.TableSample)
 	dropCounters0 := droppedMetric(t, metrics.TableCounter)
 	dropEvents0 := droppedMetric(t, metrics.TableEvent)
+	enq0 := enqueuedMetric(t, metrics.TableCounter)
 
 	r := e.start(cfg)
 	probe := e.probeBuffer(cfg.Buffer.Path)
@@ -226,7 +227,15 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	eventually(t, 150*time.Second, "samples are evicted from the full buffer", func() bool {
 		return droppedMetric(t, metrics.TableSample)-dropSamples0 >= 3000
 	})
-	time.Sleep(3 * time.Second)
+	require.Zero(t, droppedMetric(t, metrics.TableCounter)-dropCounters0, "no counter row may be evicted while samples exist")
+	// Polling goes on while the buffer is full and evicting: every device adds
+	// counter rows from here on. Waiting for progress, not for a fixed time,
+	// keeps this true on a slow machine; the timeout only catches a stall.
+	full := time.Now()
+	atFull := probe.Stats().Counters
+	eventually(t, 120*time.Second, "polling continues while the buffer evicts", func() bool {
+		return probe.Stats().Counters >= atFull+3*len(devs)*len(counterTags)
+	})
 
 	during := probe.Stats()
 	assert.False(t, r.stats().DBUp)
@@ -236,6 +245,7 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	assert.Zero(t, droppedMetric(t, metrics.TableCounter)-dropCounters0, "no counter row may be evicted while samples exist")
 	assert.Zero(t, droppedMetric(t, metrics.TableEvent)-dropEvents0, "no event may be evicted while samples exist")
 
+	restored := time.Now()
 	e.proxy.SetEnabled(true)
 	eventually(t, 180*time.Second, "backfill drains the buffer", func() bool {
 		return r.stats().DBUp && probe.Stats().Rows() == 0
@@ -257,8 +267,21 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	assert.Zero(t, evCounters)
 	assert.Zero(t, evEvents)
 
-	// Counters are intact: all four tags of every device, no duplicates, no gaps.
-	e.checkCounterSeries(devs, 2500*time.Millisecond)
+	// Counters are intact: no duplicates, and every counter row the pollers
+	// handed to the sink is in the database (or still in the buffer). No limit on
+	// the gap between two rows: 16 meters fill the line, so a counter comes about
+	// every 2 s even on an idle machine, and a busy one adds to that.
+	total := e.checkCounterSeries(devs, 0)
+	assert.Equal(t, total, e.n(`SELECT count(*) FROM counter_reading`), "no stray counter rows")
+	leftCounters := probe.Stats().Counters
+	enq := int(enqueuedMetric(t, metrics.TableCounter) - enq0)
+	assert.LessOrEqual(t, total, enq, "no counter row is duplicated or invented")
+	assert.GreaterOrEqual(t, total+leftCounters, enq, "no counter row is lost")
+	for _, d := range devs {
+		assert.Positive(t, e.n(`SELECT count(*) FROM counter_reading c JOIN tag t ON t.id = c.tag_id
+			WHERE t.device_id = $1 AND c.time > $2 AND c.time < $3`, d, full, restored),
+			"%s: no counter row from the time the buffer was full", d)
+	}
 	st := r.stats()
 	assert.Zero(t, st.DroppedMemSamples+st.DroppedMemCounters+st.DroppedMemEvents, "the memory queue never overflowed")
 	assert.Zero(t, st.DeadLettered)

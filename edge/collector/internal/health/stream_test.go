@@ -114,7 +114,8 @@ func TestStreamSnapshotThenDelta(t *testing.T) {
 
 func TestStreamStaleDelta(t *testing.T) {
 	c := live.New(3)
-	c.Set("m1", "a", live.Entry{Value: f64(1), Quality: model.QualityGood, Time: time.Now(), Interval: 30 * time.Millisecond})
+	// Stale after 3 intervals (1.5 s): the client has that long to connect and read the good value.
+	c.Set("m1", "a", live.Entry{Value: f64(1), Quality: model.QualityGood, Time: time.Now(), Interval: 500 * time.Millisecond})
 	s := newStreamServer(t, c)
 	cl, _ := startStream(t, s)
 	name, data := cl.next(t)
