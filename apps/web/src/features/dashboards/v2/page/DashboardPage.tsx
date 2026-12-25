@@ -7,6 +7,7 @@ import {
   type GadgetType,
 } from '@qtech-ems/contracts';
 import { Button, Panel } from '@/design';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { useAuth } from '@/app/auth';
 import { conflictOf, useLibraryItem, useUpdateLibraryItem } from '@/shared/library/useLibrary';
 import { GadgetList } from '../../edit/GadgetList';
@@ -101,7 +102,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
                   ? c.currentRevision === null
                     ? 'This dashboard was deleted elsewhere.'
                     : 'This dashboard was changed elsewhere. Reload it, then edit again.'
-                  : 'Could not save this dashboard.',
+                  : (lostAnswerText(e) ?? 'Could not save this dashboard.'),
               );
             },
           }),
