@@ -551,14 +551,16 @@ async function main() {
     // version 1 there. A database with more than one version is never changed by --overwrite-tariff: refuse before
     // anything is written.
     const versionsTable = (await db.query("SELECT to_regclass('app.tariff_version') AS t")).rows[0].t !== null;
-    if (versionsTable && args.overwriteTariff) {
+    const refuseSeveralVersions = async () => {
+      if (!versionsTable || !args.overwriteTariff) return;
       const n = Number((await db.query('SELECT count(*) AS n FROM app.tariff_version')).rows[0].n);
       if (n > 1) {
         throw new Error(
           `--overwrite-tariff refused: this database has ${n} tariff versions. The seed only replaces a single tariff. Delete the extra versions in Setup > Tariff (as an administrator) first, or leave the tariff as it is.`,
         );
       }
-    }
+    };
+    await refuseSeveralVersions();
 
     // --- generate in memory (chunks are written inside one transaction)
     const gen = new Generator(start, ev);
@@ -817,6 +819,11 @@ async function main() {
     // tariff (system setting, shared by the whole database): written only when none exists, or with --overwrite-tariff.
     // Validated with the API's own schema and audited like PUT /settings/tariff (tariff_update).
     const tariff = TariffDocSchema.parse(STORY.tariff);
+    // The API's own lock for tariff writes, held to the end of this transaction: a rate change in the web page waits
+    // until the seed has committed (and is then refused as out of date), or was committed before the reads below. So
+    // the versions are counted again here; the count made before the data was written may be old by now.
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('tariff_version', 0))`);
+    await refuseSeveralVersions();
     // With the versions table the tariff of the database is version 1 (what the API reads); tariff_doc is kept in step
     // as the API's old single save does. Without the table (schema before 0019) the setting is the tariff.
     const setting = await db.query("SELECT value FROM app.system_setting WHERE key = 'tariff_doc'");
