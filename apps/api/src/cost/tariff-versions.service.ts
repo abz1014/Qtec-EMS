@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   EMPTY_TARIFF,
+  NO_ENERGY_RATES_MESSAGE,
   tariffAt,
   TariffDocSchema,
   TariffVersionInputSchema,
@@ -181,8 +182,15 @@ export class TariffVersionsService {
   private parseBody(body: unknown) {
     const parsed = TariffVersionInputSchema.safeParse(body);
     if (!parsed.success) {
+      // the energy-rates message is a sentence for the user: it goes without the field name, as in the one-step save
       throw new BadRequestException(
-        parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
+        parsed.error.issues
+          .map((i) =>
+            i.message === NO_ENERGY_RATES_MESSAGE
+              ? i.message
+              : `${i.path.join('.') || 'body'}: ${i.message}`,
+          )
+          .join('; '),
       );
     }
     return parsed.data;
