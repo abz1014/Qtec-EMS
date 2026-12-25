@@ -67,6 +67,102 @@ function minutesOfRecords(
   return out;
 }
 
+/**
+ * `ems_energy` for a meter that counts only from `start` and/or up to `end` (retired at 10:30 counts to 10:30, owner
+ * answers 80, 89 and 91). Whole hours come from the rollups as ever; the part of an hour next to a cut comes from the
+ * stored minutes, and a row that covers several minutes is split by time at the cut.
+ *   $1 tags, $2/$3 the whole hours, $4 grain, $5/$6/$7 the part hours (from, to, "starts at a cut"),
+ *   $8 where the meter stops, $9 where the part hour at the end begins, $10/$11 the counted range.
+ */
+const CUT_ENERGY_SQL = `
+WITH t AS (SELECT unnest($1::integer[]) AS id),
+p AS (SELECT * FROM unnest($5::timestamptz[], $6::timestamptz[], $7::boolean[]) AS u(a, b, head)),
+base AS (
+  SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes
+    FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)
+),
+-- the stored rows of the part hours; at a start cut also the last row before it, when it reaches over
+piece AS (
+  SELECT t.id AS tag_id, p.a, greatest(e.bucket, p.a) AS s,
+         least(e.bucket + e.span_minutes * INTERVAL '1 minute', $8::timestamptz) AS f,
+         e.span_minutes AS span, e.delta, e.status
+    FROM p CROSS JOIN t
+   CROSS JOIN LATERAL (
+     SELECT m.bucket, m.span_minutes, m.delta, m.status FROM energy_1m m
+      WHERE m.tag_id = t.id AND m.bucket >= p.a AND m.bucket < p.b
+     UNION ALL
+     (SELECT m.bucket, m.span_minutes, m.delta, m.status FROM energy_1m m
+       WHERE p.head AND m.tag_id = t.id AND m.bucket < p.a ORDER BY m.bucket DESC LIMIT 1)
+   ) e
+   WHERE e.span_minutes = 1 OR NOT EXISTS (
+     SELECT 1 FROM energy_zero_stretch z WHERE z.tag_id = t.id AND z.bucket = e.bucket)
+  UNION ALL
+  -- measured-zero stretches: only their minutes inside the part hour (ems_energy counts the rest)
+  SELECT z.tag_id, p.a, greatest(z.bucket, p.a),
+         least(z.bucket + z.span_minutes * INTERVAL '1 minute', p.b, $8::timestamptz), 1, NULL, 0
+    FROM p JOIN energy_zero_stretch z
+      ON z.tag_id = ANY ($1::integer[]) AND z.bucket < p.b AND z.cur_time > p.a
+),
+sized AS (
+  SELECT piece.*, floor(extract(epoch FROM (f - s)) / 60)::bigint AS ov FROM piece WHERE f > s
+),
+added AS (
+  SELECT tag_id, a AS at,
+         sum(CASE WHEN delta IS NULL THEN 0 ELSE delta * least(ov, span) / span END)
+           FILTER (WHERE status IN (0, 1, 3)) AS energy,
+         count(*) FILTER (WHERE status = 0) AS n_ok, count(*) FILTER (WHERE status = 1) AS n_gap,
+         count(*) FILTER (WHERE status = 2) AS n_reset, sum(ov)::bigint AS minutes
+    FROM sized GROUP BY tag_id, a
+),
+-- a row of several minutes that began in the whole hours and reaches past the end: what lies after it comes off
+over AS (
+  SELECT t.id AS tag_id, e.bucket AS at, -(e.delta * e.after / e.span_minutes) AS energy,
+         0::bigint AS n_ok, 0::bigint AS n_gap, 0::bigint AS n_reset, -e.after AS minutes
+    FROM t
+   CROSS JOIN LATERAL (
+     SELECT m.bucket, m.span_minutes, m.delta,
+            floor(extract(epoch FROM (m.bucket + m.span_minutes * INTERVAL '1 minute' - $8::timestamptz)) / 60)::bigint
+              AS after
+       FROM energy_1m m WHERE m.tag_id = t.id AND m.bucket < $9::timestamptz ORDER BY m.bucket DESC LIMIT 1
+   ) e
+   WHERE $2::timestamptz < $3::timestamptz AND e.bucket >= time_bucket('1 hour', $2::timestamptz) AND e.after > 0
+     AND NOT EXISTS (SELECT 1 FROM energy_zero_stretch z WHERE z.tag_id = t.id AND z.bucket = e.bucket)
+),
+extra AS (
+  SELECT x.tag_id,
+         CASE $4::text WHEN 'hour' THEN time_bucket('1 hour', x.at)
+                       WHEN 'day' THEN time_bucket('1 day', x.at, 'Asia/Karachi')
+                       ELSE time_bucket('1 month', x.at, 'Asia/Karachi') END AS ts,
+         x.energy, x.n_ok, x.n_gap, x.n_reset, x.minutes
+    FROM (SELECT * FROM added UNION ALL SELECT * FROM over) x
+),
+merged AS (
+  SELECT tag_id, ts, sum(energy) AS energy, sum(n_ok) AS n_ok, sum(n_gap) AS n_gap, sum(n_reset) AS n_reset,
+         sum(minutes) AS minutes
+    FROM (SELECT * FROM base UNION ALL SELECT * FROM extra) u
+   GROUP BY tag_id, ts
+),
+expd AS (
+  SELECT m.*, greatest(0, floor(extract(epoch FROM (
+           least(CASE $4::text
+                   WHEN 'hour' THEN m.ts + INTERVAL '1 hour'
+                   WHEN 'day' THEN ((m.ts AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 day') AT TIME ZONE 'Asia/Karachi'
+                   ELSE ((m.ts AT TIME ZONE 'Asia/Karachi') + INTERVAL '1 month') AT TIME ZONE 'Asia/Karachi'
+                 END, $11::timestamptz, now()) - greatest(m.ts, $10::timestamptz))) / 60))::bigint AS expected
+    FROM merged m
+)
+SELECT tag_id, ts, trim_scale(round(energy, 6)) AS energy, n_ok::bigint AS n_ok, n_gap::bigint AS n_gap,
+       n_reset::bigint AS n_reset, minutes::bigint AS minutes, expected AS expected_minutes,
+       (n_reset = 0 AND n_gap = 0 AND minutes = expected) AS complete
+  FROM expd
+ ORDER BY tag_id, ts`;
+
+const HOUR = 3_600_000;
+const hourFloor = (ms: number) => Math.floor(ms / HOUR) * HOUR;
+const hourCeil = (ms: number) => Math.ceil(ms / HOUR) * HOUR;
+/** A stored minute counts when it starts before the cut, so a cut inside a minute keeps that minute. */
+const minuteCeil = (ms: number) => Math.ceil(ms / 60_000) * 60_000;
+
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
 /** The energy rollups cut days at site midnight (Asia/Karachi, UTC+5 all year). */
 const SITE_OFFSET_MS = 5 * 3_600_000;
@@ -124,27 +220,78 @@ export class PgHistoryRepository extends HistoryRepository {
   }
 
   /**
-   * Energy per tag. A tag of a retired device with a retirement date strictly inside `(from, to)` is read only up to
-   * that date (C-4, OD-05: counted for time before it); every other tag reads the whole window. Callers that sum
+   * Energy per tag. A tag of a retired device with a retirement date before `to` is read only up to that minute (C-4,
+   * OD-05: counted for time before it; F-11: to the minute); every other tag reads the whole window. Callers that sum
    * decide which retired devices count at all (`retiredIdsForWindow`); this only cuts the end.
    */
   async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
     const cuts = await this.retirementCuts(tagIds, to);
-    const groups = new Map<string, number[]>();
+    const groups = new Map<string | undefined, number[]>();
     for (const id of tagIds) {
-      const end = cuts.get(id) ?? to.toISOString();
+      const end = cuts.get(id);
       groups.set(end, [...(groups.get(end) ?? []), id]);
     }
     const parts = await Promise.all(
       [...groups].map(([end, ids]) =>
-        this.db.query<EnergyRecord>(
-          `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
-             FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
-          [ids, from.toISOString(), end, grain],
-        ),
+        this.energyBetween(ids, from, to, grain, end ? { end: new Date(end) } : {}),
       ),
     );
     return parts.flat();
+  }
+
+  /**
+   * Energy of tags that count from `cut.start` and up to `cut.end`, both to the minute. Without a cut inside the window
+   * this is `ems_energy` over the window, whose edges are whole hours (the hour is the finest piece of the rollups).
+   */
+  async energyBetween(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    grain: Grain,
+    cut: { start?: Date; end?: Date },
+  ): Promise<EnergyRecord[]> {
+    const f = from.getTime();
+    const t = to.getTime();
+    const start = cut.start && minuteCeil(cut.start.getTime());
+    const end = cut.end && minuteCeil(cut.end.getTime());
+    const startCut = start !== undefined && start > f ? start : undefined;
+    const endCut = end !== undefined && end < t ? end : undefined;
+    const lo = startCut ?? f;
+    const hi = endCut ?? t;
+    if ((end !== undefined && end <= f) || hi <= lo) return [];
+    const iso = (ms: number) => new Date(ms).toISOString();
+    if (startCut === undefined && endCut === undefined) {
+      return this.db.query<EnergyRecord>(
+        `SELECT tag_id, ts, energy, n_ok, n_gap, n_reset, minutes, expected_minutes, complete
+           FROM ems_energy($1::integer[], $2::timestamptz, $3::timestamptz, $4::text)`,
+        [tagIds, from.toISOString(), to.toISOString(), grain],
+      );
+    }
+    const wholeFrom = startCut === undefined ? f : hourCeil(startCut);
+    const wholeTo = endCut === undefined ? t : hourFloor(endCut);
+    const parts: { a: number; b: number; head: boolean }[] = [];
+    if (startCut !== undefined && startCut < wholeFrom)
+      parts.push({ a: startCut, b: Math.min(wholeFrom, hi), head: true });
+    // the part hour at the end, unless the part at the start already reaches it
+    let tail = hi;
+    if (endCut !== undefined) {
+      tail = Math.max(wholeTo, hourFloor(f));
+      if (tail < endCut && !(parts[0] && parts[0].b >= endCut))
+        parts.push({ a: tail, b: endCut, head: false });
+    }
+    return this.db.query<EnergyRecord>(CUT_ENERGY_SQL, [
+      tagIds,
+      iso(wholeFrom),
+      iso(Math.max(wholeFrom, wholeTo)),
+      grain,
+      parts.map((p) => iso(p.a)),
+      parts.map((p) => iso(p.b)),
+      parts.map((p) => p.head),
+      iso(hi),
+      iso(tail),
+      iso(lo),
+      iso(hi),
+    ]);
   }
 
   async dataHours(tagIds: number[], from: Date, to: Date): Promise<DataHourRecord[]> {
@@ -155,8 +302,29 @@ export class PgHistoryRepository extends HistoryRepository {
       groups.set(end, [...(groups.get(end) ?? []), id]);
     }
     const parts: DataHourRecord[][] = [];
-    for (const [end, ids] of groups)
-      parts.push(await this.groupHours(ids, from, new Date(end), to));
+    for (const [end, ids] of groups) {
+      const cut = cuts.has(ids[0]!) ? minuteCeil(Date.parse(end)) : null;
+      if (cut === null || cut >= to.getTime()) {
+        parts.push(await this.groupHours(ids, from, to, to));
+        continue;
+      }
+      // the hours before the cut one as ever, and of the cut one only the minutes before the cut
+      const hour = hourFloor(cut);
+      parts.push(await this.groupHours(ids, from, new Date(Math.max(from.getTime(), hour)), to));
+      if (cut === hour) continue;
+      const lo = new Date(Math.max(from.getTime(), hour));
+      const rows = await this.energyBetween(ids, lo, to, 'hour', { end: new Date(cut) });
+      parts.push(
+        rows
+          .filter((r) => r.energy !== null)
+          .map((r) => {
+            const inside = (cut - Math.max(r.ts.getTime(), from.getTime())) / 60_000;
+            const minutes = Math.max(0, Math.min(Number(r.minutes), inside));
+            return { ts: r.ts, minutes, estimated: Math.min(Number(r.n_gap), minutes) };
+          })
+          .filter((r) => r.minutes > 0),
+      );
+    }
     const best = new Map<number, DataHourRecord>();
     for (const r of parts.flat()) {
       const k = r.ts.getTime();

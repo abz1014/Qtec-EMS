@@ -64,6 +64,8 @@ export function costBucketState(
   from: number,
   to: number,
   now: number = Date.now(),
+  /** The meter's retirement date, when it falls inside the window: the hour that holds it ends there. */
+  until: number = Infinity,
 ): { counted: boolean; complete: boolean } {
   const t = Date.parse(b.ts);
   if (t < Math.ceil(from / HOUR_MS) * HOUR_MS || t >= to) return { counted: false, complete: true };
@@ -71,7 +73,10 @@ export function costBucketState(
   // as `hoursIn` in cost.calc.ts does not call it missing either
   if (t + HOUR_MS > now) return { counted: true, complete: true };
   if (t + HOUR_MS <= to) return { counted: true, complete: b.complete };
-  const expected = Math.max(0, Math.min(60, Math.floor((now - t) / 60_000)));
+  const expected = Math.max(
+    0,
+    Math.min(60, Math.floor((Math.min(now, until + 59_999) - t) / 60_000)),
+  );
   return {
     counted: true,
     complete: b.nGap === 0 && b.nReset === 0 && b.minutes >= expected,
@@ -421,7 +426,8 @@ export class CostService {
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
-        const state = costBucketState(b, from.getTime(), to.getTime());
+        const until = dv?.countedUntil ? Date.parse(dv.countedUntil) : undefined;
+        const state = costBucketState(b, from.getTime(), to.getTime(), Date.now(), until);
         if (!state.counted) continue;
         if (dv) {
           const l = shares.get(dv.deviceId) ?? [];

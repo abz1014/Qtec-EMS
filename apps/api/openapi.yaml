@@ -873,8 +873,8 @@ paths:
         the total or the remainder have data and name the missing ones with the reason
         (`communication_lost` live only, `no_data` for the period, `no_energy_reading`, `setup_no_tag`, `setup_not_counter`, `setup_unit`); a meter with data for under 90% of the period is also listed missing (with its share `pct`, 0..1), one at 90 to 95% is listed in `low`, and either makes `unmeteredTotal` null (F-10); a retired meter counts only for time before its retirement date (never listed after it). A node without a
         Total meter is the sum of its measured children. With `deviceId` the call is device-only and
-        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
-        hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
+        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date, to the minute (retired at 10:30 counts
+        to 10:30) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
 
         Each device also carries `coverage` (0..1, F-10): the share of the period it has data for, counted over

@@ -1,0 +1,317 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { DbService } from '../src/db/db.service';
+import { PgHistoryRepository } from '../src/history/pg-history.repository';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+/**
+ * F-11 (R3-1): a meter retired at 10:30 counts to 10:30 (owner answers 79, 80, 89, 91). Every meter reads 1 kWh a
+ * minute (60 kW) from 04:00 to 14:00 UTC on 2025-03-10, so a figure in kWh is a number of minutes.
+ */
+describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let db: DbService;
+  let repo: PgHistoryRepository;
+  const DAY = '2025-03-10';
+  const z = (hhmm: string) => new Date(`${DAY}T${hhmm}:00Z`);
+
+  const sql = async (text: string, params: unknown[] = []) => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      return (await c.query(text, params)).rows;
+    } finally {
+      await c.end();
+    }
+  };
+  let unit = 60;
+  const addMeter = async (id: string) => {
+    await sql(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ($1, 's1', $1, 'generic', $2, 'tcp1', true)`,
+      [id, unit++],
+    );
+    const [t] = await sql(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'e_act_del', 'Wh', true) RETURNING id`,
+      [id],
+    );
+    return (t as { id: number }).id;
+  };
+  /** One reading a minute, 1 kWh apart, from `from` for `minutes` minutes. */
+  const run = (id: number, from: Date, minutes: number, start = 0) =>
+    sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT $2::timestamptz + i * INTERVAL '1 minute', $1, $3::bigint + 1000 * i, 0
+         FROM generate_series(0, $4::int) AS i`,
+      [id, from.toISOString(), start, minutes],
+    );
+  const refresh = async () => {
+    for (const cagg of ['energy_1h', 'energy_1d'])
+      await sql(
+        `CALL refresh_continuous_aggregate('${cagg}', '2025-02-01T00:00:00Z'::timestamptz, '2025-04-15T00:00:00Z'::timestamptz)`,
+      );
+  };
+  const compute = async (where = 'true') => {
+    await sql(
+      `SELECT ems_compute_energy_tag(id, '2025-03-01T00:00:00Z'::timestamptz, '2025-03-25T00:00:00Z'::timestamptz)
+         FROM tag WHERE ${where}`,
+    );
+    await refresh();
+  };
+  const retire = async (id: string, at: Date) => {
+    await sql(`UPDATE device SET enabled = false WHERE id = $1`, [id]);
+    await sql(`DELETE FROM app.device_retirement WHERE device_id = $1`, [id]);
+    await sql(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ($1, $2)`, [
+      id,
+      at.toISOString(),
+    ]);
+  };
+  const kwh = async (id: number, grain: 'hour' | 'day' | 'month' = 'hour') =>
+    (await repo.energy([id], z('04:00'), z('14:00'), grain)).map((r) => ({
+      ts: r.ts.toISOString().slice(11, 16),
+      kwh: r.energy === null ? null : Number(r.energy) / 1000,
+      minutes: Number(r.minutes),
+      expected: Number(r.expected_minutes),
+      complete: r.complete,
+    }));
+  const total = async (id: number, grain: 'hour' | 'day' | 'month' = 'hour') =>
+    (await kwh(id, grain)).reduce((a, r) => a + (r.kwh ?? 0), 0);
+
+  let cutId: number;
+  let liveId: number;
+  let gapId: number;
+  let zeroId: number;
+  let oldId: number;
+  let longId: number;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    await sql(
+      `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+    );
+    cutId = await addMeter('m-cut');
+    liveId = await addMeter('m-live');
+    await run(cutId, z('04:00'), 600);
+    await run(liveId, z('04:00'), 600);
+    // silent from 10:00 to 11:00 while the counter goes on: a gap, spread over its minutes
+    gapId = await addMeter('m-gap');
+    await run(gapId, z('04:00'), 360);
+    await run(gapId, z('11:00'), 180, 420_000);
+    // silent from 10:00 to 11:00 and the counter does not move: a measured zero, one stored row
+    zeroId = await addMeter('m-zero');
+    await run(zeroId, z('04:00'), 360);
+    await run(zeroId, z('11:00'), 180, 360_000);
+    // silent from 09:49 to 10:50, stored as one row as before 0021 (not spread): 61 kWh over 61 minutes
+    oldId = await addMeter('m-old');
+    await run(oldId, z('04:00'), 349);
+    await run(oldId, z('10:50'), 190, 410_000);
+    // 500 kWh over a gap of 10 days that begins at 05:00
+    longId = await addMeter('m-long');
+    await run(longId, z('04:00'), 60);
+    await run(longId, new Date('2025-03-20T05:00:00Z'), 1, 560_000);
+    await sql(
+      `UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00', enabled = false`,
+    );
+    await compute(`device_id = 'm-old'`);
+    await sql(`UPDATE ems_gap_spread_setting SET enabled = true`);
+    await compute(`device_id <> 'm-old'`);
+    db = new DbService({ databaseUrl: fixture.dsn } as never);
+    repo = new PgHistoryRepository(db);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  }, 300_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await db?.onModuleDestroy();
+    await fixture?.drop();
+  });
+
+  it.each([
+    ['10:00', 360],
+    ['10:01', 361],
+    ['10:30', 390],
+    ['10:59', 419],
+    ['11:00', 420],
+  ])('cut at %s: %d minutes from 04:00, the same by hour, day and month', async (at, minutes) => {
+    await retire('m-cut', z(at));
+    for (const grain of ['hour', 'day', 'month'] as const) {
+      expect(await total(cutId, grain)).toBe(minutes);
+      expect((await kwh(cutId, grain)).every((r) => r.complete && r.minutes === r.expected)).toBe(
+        true,
+      );
+    }
+    const hours = await repo.dataHours([cutId], z('04:00'), z('14:00'));
+    expect(hours.reduce((a, h) => a + h.minutes, 0)).toBe(minutes);
+  });
+
+  it('a date inside a minute keeps that minute; a date at the last reading keeps the last half hour', async () => {
+    await retire('m-cut', new Date(`${DAY}T10:29:30Z`));
+    expect(await total(cutId)).toBe(390);
+    await retire('m-cut', z('14:00'));
+    expect(await total(cutId)).toBe(600);
+  });
+
+  it('two meters with different dates in one hour, and one without a date', async () => {
+    await retire('m-cut', z('10:15'));
+    await retire('m-gap', z('10:45'));
+    const rows = await repo.energy([cutId, gapId, liveId], z('10:00'), z('11:00'), 'hour');
+    const by = new Map(rows.map((r) => [r.tag_id, Number(r.energy) / 1000]));
+    expect([by.get(cutId), by.get(gapId), by.get(liveId)]).toEqual([15, 45, 60]);
+  });
+
+  it('a one-hour gap over the date is split at the date (answer 91)', async () => {
+    await retire('m-gap', z('10:30'));
+    expect((await kwh(gapId)).at(-1)).toMatchObject({ ts: '10:00', kwh: 30, minutes: 30 });
+    expect(await total(gapId, 'day')).toBe(390);
+  });
+
+  it('a measured-zero stretch over the date counts its minutes up to the date', async () => {
+    await retire('m-zero', z('10:30'));
+    expect((await kwh(zeroId)).at(-1)).toMatchObject({
+      ts: '10:00',
+      kwh: 0,
+      minutes: 30,
+      expected: 30,
+      complete: true,
+    });
+    expect((await kwh(zeroId, 'day'))[0]).toMatchObject({ kwh: 360, minutes: 390, expected: 390 });
+  });
+
+  it.each([
+    ['10:00', 360],
+    ['10:30', 390],
+  ])('a gap kept as one row from 09:49 is split by time at %s', async (at, expected) => {
+    await retire('m-old', z(at));
+    for (const grain of ['hour', 'day', 'month'] as const)
+      expect(await total(oldId, grain)).toBeCloseTo(expected, 6);
+  });
+
+  it('pins today: a gap over 7 days that ends after the date is dropped whole', async () => {
+    await retire('m-long', new Date('2025-03-14T00:00:00Z'));
+    const window = [z('00:00'), new Date('2025-03-22T00:00:00Z')] as const;
+    expect(await repo.unallocated([longId], ...window)).toEqual([]);
+    const rows = await repo.energy([longId], ...window, 'day');
+    expect(rows.reduce((a, r) => a + Number(r.energy), 0)).toBe(60_000);
+  });
+
+  it('both edges are exact: a start and an end inside an hour', async () => {
+    const between = async (id: number, start: string, end: string) =>
+      (
+        await repo.energyBetween([id], z('04:00'), z('14:00'), 'hour', {
+          start: z(start),
+          end: z(end),
+        })
+      ).map((r) => [r.ts.toISOString().slice(11, 16), Number(r.energy) / 1000, r.complete]);
+    expect(await between(liveId, '09:40', '11:10')).toEqual([
+      ['09:00', 20, true],
+      ['10:00', 60, true],
+      ['11:00', 10, true],
+    ]);
+    // both inside one hour
+    expect(await between(liveId, '10:10', '10:30')).toEqual([['10:00', 20, true]]);
+    // a start inside a measured-zero stretch
+    expect(await between(zeroId, '10:20', '12:00')).toEqual([
+      ['10:00', 0, true],
+      ['11:00', 60, true],
+    ]);
+    // a start inside the one-row gap: 30 kWh of it lie after 10:20, and 10 kWh were read from 10:50 to 11:00
+    const old = await between(oldId, '10:20', '12:00');
+    expect(old[0]![1]).toBeCloseTo(40, 6);
+  });
+
+  it('a late reading inside the cut hour changes the figure as anywhere else', async () => {
+    const id = await addMeter('m-late');
+    await run(id, z('04:00'), 360);
+    await run(id, z('10:20'), 100, 380_000);
+    await compute(`id = ${id}`);
+    await retire('m-late', z('10:30'));
+    expect(await total(id)).toBe(390);
+    // the counter still stood at 360 kWh at 10:19
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, 360000, 0)`,
+      [z('10:19').toISOString(), id],
+    );
+    await compute(`id = ${id}`);
+    expect(await total(id)).toBe(390);
+    expect((await kwh(id)).at(-1)).toMatchObject({ kwh: 30, minutes: 30, complete: true });
+  });
+
+  it('a held and then rejected reading inside the cut hour', async () => {
+    await sql(`UPDATE energy_guard_setting SET effective_from = '2025-01-01T00:00:00Z'`);
+    const id = await addMeter('m-held');
+    await run(id, z('04:00'), 600);
+    await sql(`UPDATE counter_reading SET value = 3000000000000 WHERE tag_id = $1 AND time = $2`, [
+      id,
+      z('10:15').toISOString(),
+    ]);
+    await compute(`id = ${id}`);
+    await retire('m-held', z('10:30'));
+    // while the jump waits for a review its minute counts nothing
+    expect(await total(id)).toBeLessThan(390);
+    await sql(
+      `SELECT ems_energy_review(tag_id, prev_time, 'reject', cur_time, 'installer', 'wrong reading')
+         FROM energy_held WHERE tag_id = $1`,
+      [id],
+    );
+    await sql(`CALL ems_late_data_job(0, '{}'::jsonb)`);
+    await refresh();
+    expect(await total(id)).toBeCloseTo(390, 6);
+  });
+
+  it('report, node totals, energy per meter and demand all stop at the same minute', async () => {
+    await retire('m-cut', z('10:30'));
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: { 'if-match': '0', 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        siteId: 's1',
+        nodes: [
+          { id: 'plant', parentId: null, kind: 'site', name: 'Plant' },
+          { id: 'n-cut', parentId: 'plant', kind: 'meter', name: 'Cut', deviceId: 'm-cut' },
+        ],
+      }),
+    });
+    expect(put.statusCode).toBe(200);
+    const window = `from=${z('10:00').toISOString()}&to=${z('11:00').toISOString()}`;
+    const get = async (url: string) => {
+      const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+    const nodes = await get(`/energy/nodes?tagKey=e_act_del&grain=hour&${window}`);
+    expect(nodes.devices[0].total).toBe(30);
+    const one = await get(`/energy?deviceId=m-cut&tagKey=e_act_del&grain=hour&${window}`);
+    expect(Number(one.tags[0].series[0].energy)).toBe(30_000);
+    const report = await app.inject({
+      method: 'POST',
+      url: '/api/v1/reports/preview',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        template: 'energy_usage',
+        sources: [{ kind: 'device', id: 'm-cut' }],
+        period: 'custom',
+        from: z('10:00').toISOString(),
+        to: z('11:00').toISOString(),
+        rollup: 'hour',
+      }),
+    });
+    expect(report.statusCode).toBe(200);
+    expect(JSON.stringify(report.json().table.rows)).toContain('30');
+    const demand = await get(
+      `/demand?deviceId=m-cut&from=${z('04:00').toISOString()}&to=${z('14:00').toISOString()}`,
+    );
+    expect(demand.intervals).toMatchObject({ total: 13, measured: 13 });
+    expect(demand.lastFinished).toMatchObject({ kw: 60, end: z('10:30').toISOString() });
+  });
+});
