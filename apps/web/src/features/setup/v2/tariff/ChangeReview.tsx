@@ -49,13 +49,15 @@ export function ChangeReview({
       </p>
       {preview.noCostAfter && (
         <p role="alert" className="k2-msg bad">
-          After this there is no energy cost: no rates with energy rates are left.
+          After this no energy cost is shown any more, because no energy rates are left.
         </p>
       )}
-      <p className="k2-note">
-        Amounts are in PKR for the whole site, by calendar month from midnight on the 1st. A dash
-        means it cannot be computed (no readings or no rate). Reports already saved do not change.
-      </p>
+      {preview.months.length > 0 && (
+        <p className="k2-note">
+          Amounts are in PKR for the whole site, by calendar month from midnight on the 1st. A dash
+          means it cannot be computed (no readings or no rate). Reports already saved do not change.
+        </p>
+      )}
       {preview.months.length > 0 && (
         <div
           className="k2-scroll"

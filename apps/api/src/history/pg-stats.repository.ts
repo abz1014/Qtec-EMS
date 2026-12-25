@@ -21,6 +21,7 @@ export class PgStatsRepository extends StatsRepository {
     return this.db.query<MonthDemandRecord>(
       `SELECT date_trunc('month', s.bucket AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi' AS month,
               s.tag_id,
+              t.unit,
               max(s.max) AS max,
               sum(s.n_good)::float8 AS n_good,
               sum(s.avg * s.n_good)::float8 AS total
@@ -29,7 +30,7 @@ export class PgStatsRepository extends StatsRepository {
           AND s.bucket >= $2::timestamptz
           AND s.bucket < $3::timestamptz
           AND s.n_good > 0
-        GROUP BY 1, 2
+        GROUP BY 1, 2, 3
         ORDER BY 1, 2`,
       [keys, from.toISOString(), to.toISOString()],
     );

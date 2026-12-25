@@ -259,7 +259,10 @@ function TariffForm_({
       return;
     }
     save.mutate(v.doc, {
-      onSuccess: () => setMsg('Tariff saved.'),
+      onSuccess: () => {
+        setMsg('Tariff saved.');
+        setRefocus(true);
+      },
       onError: (err) => setMsg(errorText(err)),
     });
   };
@@ -499,12 +502,15 @@ function RateHistory({
   versions,
   revision,
   carried,
+  focusAdd,
   onOpen,
 }: {
   versions: TariffVersion[];
   revision: string;
   /** First rates typed while someone else saved theirs: they open as new rates from a date. */
   carried?: Carried | null;
+  /** The first rates were just saved: their form is gone, so the focus goes to the button for the next ones. */
+  focusAdd: boolean;
   /** A form or a delete opens. */
   onOpen: () => void;
 }) {
@@ -566,6 +572,9 @@ function RateHistory({
     setMode(next);
     setMsg(null);
   };
+  useEffect(() => {
+    if (focusAdd) setFocusOn('Add new rates from a date');
+  }, [focusAdd]);
   useEffect(() => {
     const after = number ? `Yes, delete version ${number}` : 'Add new rates from a date';
     const label = removal.error ? after : focusOn;
@@ -846,6 +855,7 @@ export function TariffPage() {
           versions={versions}
           revision={vq.data!.revision}
           carried={carried}
+          focusAdd={firstSaved}
           onOpen={() => setFirstSaved(false)}
         />
       )}

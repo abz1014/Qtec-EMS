@@ -196,7 +196,7 @@ export function useTariffChange(
     await refreshCost(qc);
     onSaved();
   };
-  const refused = async (change: VersionChange, err: unknown, mine: number) => {
+  const refused = async (change: VersionChange, err: unknown, mine: number, again = false) => {
     setReview(null);
     if (err instanceof NoAnswer) {
       setError(NO_ANSWER);
@@ -221,8 +221,12 @@ export function useTariffChange(
     try {
       const preview = await look(change, list.revision, mine);
       if (preview) setReview({ key: JSON.stringify(change), preview });
-    } catch (again) {
-      if (latest.current === mine) setError(errorText(again));
+    } catch (next) {
+      if (latest.current !== mine) return;
+      // someone saved while the months were worked out: read the list again and ask once more, once only
+      if (!again && next instanceof ApiError && next.status === 409) {
+        await refused(change, next, mine, true);
+      } else setError(errorText(next));
     }
   };
   const run = async (change: VersionChange, step: (mine: number) => Promise<void>) => {

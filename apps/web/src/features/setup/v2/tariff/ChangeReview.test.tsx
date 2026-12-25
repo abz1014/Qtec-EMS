@@ -30,7 +30,9 @@ describe('ChangeReview', () => {
     expect(cells('MDI charge')).toEqual(['MDI charge', '—', '—', '—']);
     expect(cells('Fixed charge')).toEqual(['Fixed charge', '50', '75', '+25']);
     expect(screen.getByRole('rowheader')).toHaveTextContent('November 2026 incomplete data');
-    expect(screen.getByRole('alert')).toHaveTextContent('After this there is no energy cost');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'After this no energy cost is shown any more, because no energy rates are left.',
+    );
     expect(screen.getByText(/Nothing is saved yet/)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Months that change' })).toHaveFocus();
   });
@@ -45,5 +47,6 @@ describe('ChangeReview', () => {
     expect(screen.getByText(/Nothing is deleted yet/)).toBeInTheDocument();
     expect(screen.getByText(/No past month changes/)).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByText(/Amounts are in PKR/)).toBeNull();
   });
 });

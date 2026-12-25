@@ -43,7 +43,7 @@ const STALE_CONFIRM =
 const EXPIRED_CONFIRM =
   'This check is more than an hour old. Nothing was saved. Check the months and confirm again.';
 const RECALCULATE =
-  'The figures must be calculated again. Nothing was saved. Check the months and confirm again.';
+  'The figures must be calculated again. Nothing was saved. Wait until the months are shown, then check them and confirm again.';
 /** When the preview read its data and when it was made (both epoch ms); both are part of the token. */
 interface Stamp {
   asOf: number;
@@ -191,7 +191,7 @@ export class TariffChangeService {
     const out = new Map<number, string>();
     for (const r of rows) {
       const m = r.month.getTime();
-      out.set(m, `${out.get(m) ?? ''}${r.tag_id}:${r.max}:${r.n_good}:${r.total};`);
+      out.set(m, `${out.get(m) ?? ''}${r.tag_id}:${r.unit}:${r.max}:${r.n_good}:${r.total};`);
     }
     return out;
   }

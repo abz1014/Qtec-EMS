@@ -139,6 +139,7 @@ describe('TariffPage', () => {
     expect(await screen.findByText('Tariff saved.')).toBeInTheDocument();
     expect(calls.find((c) => c.method === 'PUT')!.path).toBe('/cost/tariff');
     expect(screen.queryByRole('table', { name: 'Tariff versions' })).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save tariff' })).toHaveFocus());
   });
 
   it('rejects overlapping windows and blocks save', async () => {
@@ -662,6 +663,56 @@ describe('TariffPage', () => {
         expect(offPeak()).toHaveValue('32');
         more = false;
         expect(await screen.findByRole('button', { name: 'Confirm and save' })).toBeInTheDocument();
+      });
+
+      it('after the first rates the focus is on "Add new rates from a date"', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Add new rates from a date' })).toHaveFocus(),
+        );
+      });
+
+      /** The save must be calculated again, and `refusals` previews after it meet another administrator's save. */
+      const overtaken = async (refusals: number) => {
+        let saved = false;
+        let asked = 0;
+        const { qc } = backend('admin', (method, path) => {
+          if (path === PREVIEW) {
+            if (!saved) return staged(false, 't');
+            asked += 1;
+            return asked <= refusals
+              ? json({ message: 'Someone else changed the rates.' }, 409)
+              : staged(false, 't2');
+          }
+          if (method === 'POST' && path === '/cost/tariff/versions') {
+            saved = true;
+            return json({ message: 'The figures must be calculated again.' }, 409);
+          }
+          return undefined;
+        });
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await click('Confirm and save');
+        expect(await screen.findByText('Someone else changed the rates.')).toBeInTheDocument();
+        await new Promise((r) => setTimeout(r, 50));
+        return () => asked;
+      };
+
+      it('saved by someone else during the recalculation: the months are asked for once more', async () => {
+        const asked = await overtaken(1);
+        expect(asked()).toBe(2);
+        expect(screen.getByRole('button', { name: 'Confirm and save' })).toBeInTheDocument();
+        expect(offPeak()).toHaveValue('32');
+      });
+
+      it('and only once more', async () => {
+        const asked = await overtaken(5);
+        expect(asked()).toBe(2);
+        expect(screen.queryByRole('button', { name: 'Confirm and save' })).toBeNull();
       });
 
       it('leaving the page stops a staged preview', async () => {

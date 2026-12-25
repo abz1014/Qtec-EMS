@@ -422,6 +422,8 @@ describe('tariff change preview e2e (PostgreSQL)', () => {
     const months = (first.detail as { months: unknown[] }).months;
     expect(months).toHaveLength(ALL_MONTHS.length);
     expect(months[0]).toEqual({ month: '2025-10', oldTotal: null, newTotal: 19800 });
+    // the running month is kept as not yet whole
+    expect(months.at(-1)).toMatchObject({ month: '2026-12', soFar: true });
     expect(first.time).toBeInstanceOf(Date);
   });
 

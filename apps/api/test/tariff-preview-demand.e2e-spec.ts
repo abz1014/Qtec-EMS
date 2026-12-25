@@ -274,13 +274,26 @@ describe('tariff change preview: demand, late readings and old confirmations (Po
     expect(nov(again.body.details).old.mdi).toBe(900000);
   });
 
+  it('a large site: a corrected demand unit is seen by the save although the months were kept', async () => {
+    service.stageMs = 0;
+    const p = await whole();
+    const unit = (u: string) => sql(`UPDATE tag SET unit = '${u}' WHERE key = 'p_dmd_present'`);
+    await unit('kW');
+    try {
+      const again = await save(p.confirm, SINCE_JULY);
+      expect(again.status).toBe(409);
+    } finally {
+      await unit('W');
+    }
+  });
+
   it('kept months expire: the save asks for the figures to be worked out again, at once', async () => {
     service.stageMs = 0;
     const p = await whole();
     jest.setSystemTime(START + 16 * 60_000);
     const r = await save(p.confirm, SINCE_JULY);
     expect(r.status).toBe(409);
-    expect(r.body.message).toMatch(/calculated again/);
+    expect(r.body.message).toMatch(/calculated again.*Wait until the months are shown/);
     expect(r.body.details).toMatchObject({ confirmRequired: true, confirm: null, months: [] });
     expect(r.body.details.pending.total).toBeGreaterThan(r.body.details.pending.done);
   });

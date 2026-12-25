@@ -40,6 +40,8 @@ export interface WindowMaxRecord {
 export interface MonthDemandRecord {
   month: Date;
   tag_id: number;
+  /** The tag's unit: a corrected one changes the figures without a new reading. */
+  unit: string | null;
   max: number;
   n_good: number;
   total: number;
