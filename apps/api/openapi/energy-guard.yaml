@@ -74,7 +74,8 @@ paths:
                 previousValue: { type: number }
                 currentValue: { type: number }
       responses:
-        '200': { description: the reviewed HeldEnergy plus alsoClosed (EnergyReviewResult in contracts) }
+        '200':
+          { description: the reviewed HeldEnergy plus alsoClosed (EnergyReviewResult in contracts) }
         '400': { description: bad input, or SQL Server }
         '401': { description: not signed in }
         '403': { description: viewer or operator }
