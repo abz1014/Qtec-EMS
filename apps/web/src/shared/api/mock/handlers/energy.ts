@@ -3,6 +3,7 @@ import {
   coverageShare,
   COVERAGE_MISSING_BELOW,
   planNodeEnergy,
+  rebucketManyToProductionDays,
   type MissingReason,
   type NodeEnergy,
   type NodeEnergyUnit,
@@ -62,7 +63,8 @@ function nodeEnergy(q: URLSearchParams) {
   const ids = filter.length > 0 ? filter : all.filter((d) => d.enabled).map((d) => d.id);
   const eq = new URLSearchParams({
     tagKey,
-    grain: q.get('grain') ?? '',
+    // like the API: production days are summed from the hour rows
+    grain: q.get('dayCut') === 'production' ? 'hour' : (q.get('grain') ?? ''),
     from: q.get('from') ?? '',
     to: q.get('to') ?? '',
   });
@@ -101,6 +103,13 @@ function nodeEnergy(q: URLSearchParams) {
     };
   });
   const shareOf = new Map(devices.map((d) => [d.deviceId, d.coverage]));
+  if (q.get('dayCut') === 'production') {
+    const days = rebucketManyToProductionDays(
+      devices.map((d) => d.series),
+      mockCalendarCut(),
+    );
+    devices.forEach((d, i) => (d.series = days[i]!));
+  }
   const amounts = new Map(
     devices.map((d) => [
       d.deviceId,
