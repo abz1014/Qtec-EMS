@@ -31,18 +31,19 @@ describe('AlarmRulesPage', () => {
   ])(
     'with %i utility connection(s) says where the contract figure is typed',
     async (n, top, hint) => {
-      const { qc } = backend('engineer', (method, path) =>
-        method === 'GET' && path === '/alarms/rules'
-          ? new Response(JSON.stringify({ rules: [demandRule] }), { status: 200 })
-          : undefined,
-      );
-      if (n === 2) {
-        await fetch('/api/v1/billing/sites/site1/connections', {
-          method: 'POST',
-          body: JSON.stringify({ name: 'Second bill', billingDay: null }),
-        });
-      }
+      const json = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+      const { qc, calls } = backend('engineer', (method, path) => {
+        if (method !== 'GET') return undefined;
+        if (path === '/alarms/rules') return json({ rules: [demandRule] });
+        if (path === '/billing/sites/site1') {
+          return json({ connections: Array.from({ length: n }, () => ({})) });
+        }
+        return undefined;
+      });
       wrap(qc, <AlarmRulesPage />);
+      // the words for one connection are also what two must not turn into once the billing answer is in
+      await waitFor(() => expect(calls.some((c) => c.path.startsWith('/billing/'))).toBe(true));
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
       await waitFor(() => expect(document.body).toHaveTextContent(top));
       const card = await screen.findByRole('region', { name: /Demand.*rule, Whole site/i });
       const box = card.querySelector('input[inputmode="decimal"]')!;
