@@ -283,3 +283,48 @@ describe('custom ranges and the other screens start at 06:00', () => {
     });
   });
 });
+
+describe('Last 12 months on a site that went 06:00, 00:00, 06:00', () => {
+  it('has all twelve month bars, one for each month of the axis', async () => {
+    const rule = (effectiveFrom: string | null, start: string) => ({
+      effectiveFrom,
+      dayStart: start,
+      shifts: [{ name: 'A', start, lengthMinutes: 1440 }],
+    });
+    const moved: PeriodCut = {
+      rules: [rule(null, '06:00'), rule('2026-03-01', '00:00'), rule('2026-09-01', '06:00')],
+      timeZone: 'Asia/Karachi',
+    };
+    const now = at(2027, 3, 10, 12);
+    vi.spyOn(Date, 'now').mockReturnValue(now);
+    const r = resolvePeriod('last_12m_over_prev', now, 'none', moved);
+    const monthStart = (t: number) => {
+      const d = new Date(t + 5 * H);
+      return siteMidnight(d.getUTCFullYear(), d.getUTCMonth(), 1);
+    };
+    vi.spyOn(api, 'nodeEnergy').mockImplementation(async (p) => {
+      const from = Date.parse(p.from);
+      const to = Date.parse(p.to);
+      // the service cuts months at midnight
+      const starts: number[] = [];
+      for (let t = monthStart(from); t < Math.min(to, now); t = monthStart(t + 32 * 24 * H))
+        if (to - from > 32 * 24 * H || t === monthStart(from)) starts.push(t);
+      return response(starts.map((t) => bucket(t, 100)));
+    });
+    const { result } = renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: toSiteIso(r.current.from),
+          to: toSiteIso(r.current.to),
+          grain: 'month',
+          cut: r.cut,
+        }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    const got = result.current.data!.devices[0]!.series.map((b) => Date.parse(b.ts));
+    expect(r.buckets).toHaveLength(12);
+    expect(r.buckets.filter((t) => got.includes(t))).toHaveLength(12);
+  });
+});

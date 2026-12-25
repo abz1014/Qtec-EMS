@@ -28,7 +28,7 @@ const MidnightNote = ({ start, barsOnly }: { start: string; barsOnly?: boolean }
   <div className="op-cov op-midnight">
     {barsOnly
       ? `The total runs from ${start} to ${start}. The bars are cut at midnight, so the first and last bars are part days.`
-      : `Days on this card run from midnight to midnight. Other cards count days from ${start}, so totals can differ a little.`}
+      : `Days on this card run from midnight to midnight. Most other cards count days from ${start}, so totals can differ a little.`}
   </div>
 );
 /** "(12 kWh estimated)" next to a kWh figure; nothing when none of it is estimated. */

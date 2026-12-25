@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
-import { EMPTY_AUDIT_FILTERS, auditRange, auditRangeError, buildAuditQuery } from './auditQuery';
+import {
+  AUDIT_PRESETS,
+  EMPTY_AUDIT_FILTERS,
+  auditRange,
+  auditRangeError,
+  buildAuditQuery,
+} from './auditQuery';
 
 // Fri 04 Dec 2026 21:16 PKT.
 const NOW = Date.parse('2026-12-04T16:16:00Z');
@@ -131,5 +137,13 @@ describe('audit presets on the production day (F-1b)', () => {
       from: '2026-12-01T06:00:00+05:00',
       to: '2026-12-03T06:00:00+05:00',
     });
+  });
+});
+
+describe('the week presets', () => {
+  it('are named without week days, since the week start is a site setting', () => {
+    const label = (id: string) => AUDIT_PRESETS.find((p) => p.id === id)!.label;
+    expect(label('this_week')).toBe('This week');
+    expect(label('last_week')).toBe('Last week');
   });
 });

@@ -73,6 +73,8 @@ const json = (b: unknown, status = 200) =>
 
 /** The body of every `POST /reports/preview`. */
 let previews: { template: string; from?: string; to?: string }[] = [];
+/** What the server answers to a preview; null = it fails. */
+let served: unknown = null;
 
 function open(slug: string) {
   previews = [];
@@ -116,7 +118,7 @@ function open(slug: string) {
         });
       if (p.endsWith('/reports/preview') && init?.method === 'POST') {
         previews.push(JSON.parse(String(init.body)));
-        return json({}, 500);
+        return served ? json(served) : json({}, 500);
       }
       return json({}, 500);
     }),
@@ -210,5 +212,37 @@ describe('where the line about midnight days stands (F-1d)', () => {
     await generate('this_week');
     await rows();
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+describe('a report the server builds (F-1d)', () => {
+  afterEach(() => (served = null));
+
+  it('shows the server line about midnight days as the footnote under its last block', async () => {
+    served = {
+      title: 'Power Factor',
+      subtitle: 'd',
+      generatedAt: toSiteIso(NOW),
+      generatedBy: 'Engineer',
+      meta: {
+        siteName: 'Plant',
+        sourcesText: 'Site total',
+        periodText: '04 Nov 2026 to 03 Dec 2026 (Pakistan Time)',
+        periodNote: 'Days in this report run from midnight to midnight.',
+        rollupText: 'Daily',
+      },
+      kpis: [],
+      chart: { kind: 'bar', yName: 'PF', categories: [], series: [] },
+      table: { headers: ['Day'], rows: [] },
+      subTables: [],
+      notes: [],
+    };
+    open('power-factor');
+    await generate('last_30d');
+    const doc = await screen.findByRole('article', { name: 'Power Factor Report' });
+    const foot = within(doc)
+      .getAllByText('Days in this report run from midnight to midnight.')
+      .find((e) => e.classList.contains('rep-footnote'))!;
+    expect(foot.parentElement!.lastElementChild).toBe(foot);
   });
 });

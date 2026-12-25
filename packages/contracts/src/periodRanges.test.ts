@@ -266,3 +266,13 @@ describe("a time zone with a half-hour offset", () => {
       expect(costPeriodCut(preset, at(2026, 12, 17, 12), india)).toBeUndefined();
   });
 });
+
+describe("a day start moved from 00:00 to 06:00 inside the month", () => {
+  it("the calendar month is not a production-day window: it ends on a midnight that is no day start", () => {
+    const moved: PeriodCut = {
+      rules: [oneShift(null, "00:00"), oneShift("2026-12-15", "06:00")],
+      timeZone: "Asia/Karachi",
+    };
+    expect(windowOnProductionDay(moved, at(2026, 12, 1), at(2027, 1, 1))).toBe(false);
+  });
+});

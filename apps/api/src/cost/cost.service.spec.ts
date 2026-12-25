@@ -439,6 +439,30 @@ describe('CostService: B-2 partial total', () => {
       'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: unit not supported).',
     );
   });
+  it('a site whose day starts at 06:30 keeps midnight buckets: hourly data cannot be cut there', async () => {
+    const svc = make();
+    (svc as unknown as { calendar: unknown }).calendar = {
+      calendarOf: async () => ({
+        siteId: 's1',
+        timeZone: 'Asia/Karachi',
+        rules: [
+          {
+            effectiveFrom: null,
+            dayStart: '06:30',
+            shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+          },
+        ],
+      }),
+    };
+    const from = Date.parse('2026-12-01T06:30:00+05:00');
+    const r = await svc.cost({
+      ...q,
+      from: new Date(from),
+      to: new Date(from + 86_400_000),
+    } as never);
+    expect(r.buckets[0]!.ts).toBe('2026-12-01T00:00:00+05:00');
+  });
+
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);
     expect(r.warnings.join(' ')).not.toContain('data from');

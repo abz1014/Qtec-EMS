@@ -224,7 +224,7 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
       expect(
         screen.getByText(
           preset === 'last_7d'
-            ? 'Days on this card run from midnight to midnight. Other cards count days from 06:00, so totals can differ a little.'
+            ? 'Days on this card run from midnight to midnight. Most other cards count days from 06:00, so totals can differ a little.'
             : 'The total runs from 06:00 to 06:00. The bars are cut at midnight, so the first and last bars are part days.',
         ),
       ).toBeVisible();
@@ -256,7 +256,7 @@ describe('Balance cards: windows and notes', () => {
     warnings: [],
   };
   const NOTE =
-    'Days on this card run from midnight to midnight. Other cards count days from 06:00, so totals can differ a little.';
+    'Days on this card run from midnight to midnight. Most other cards count days from 06:00, so totals can differ a little.';
   const renderByArea = (period: 'last_7d' | 'this_week' | 'last_24h') => {
     calls = stubApi({
       '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
