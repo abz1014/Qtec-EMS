@@ -59,8 +59,13 @@ describe('site settings e2e', () => {
     await c.connect();
     try {
       await c.query(
-        `INSERT INTO app.site_setting (site_id, key, value) VALUES
-           ('s1', 'contract_mdi_kw', '{"v": 1500}'), ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+        `INSERT INTO app.site_setting (site_id, key, value)
+         VALUES ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+      );
+      // the contract MDI is the site's sanctioned load
+      await c.query(
+        `INSERT INTO app.sanctioned_load (id, connection_id, kw)
+         SELECT gen_random_uuid(), id, 1500 FROM app.utility_connection WHERE site_id = 's1'`,
       );
     } finally {
       await c.end();

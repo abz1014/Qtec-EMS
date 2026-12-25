@@ -111,7 +111,13 @@ export abstract class SettingsRepository {
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
-  abstract put(siteId: string, key: string, value: unknown): Promise<SettingRecord>;
+  /** `by` is recorded where the value is kept with its author (the contract MDI on PostgreSQL). */
+  abstract put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by?: string | null,
+  ): Promise<SettingRecord>;
 }
 
 export interface AuditEvent {
