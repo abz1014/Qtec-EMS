@@ -1,5 +1,5 @@
-/** A dash where a figure cannot be stated because a meter is missing; screen readers get the reason. */
-export function MissingDash({ text = 'not available: a meter is missing' }: { text?: string }) {
+/** A dash where a figure cannot be stated because a meter has incomplete data (owner answer 18); screen readers get the reason. */
+export function MissingDash({ text = 'not available: incomplete data' }: { text?: string }) {
   return (
     <>
       <span aria-hidden="true">—</span>

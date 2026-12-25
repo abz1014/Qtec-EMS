@@ -81,8 +81,13 @@ describe('BalanceService numbers', () => {
     unitOf: (d: string) => string = () => 'Wh',
     disabled: string[] = [],
     latestRows: unknown[] = [],
+    retiredAt: Record<string, Date> = {},
+    startsAt: Record<string, Date> = {},
   ) => {
     const hist = {
+      analogTagCounts: async () =>
+        Object.entries(startsAt).map(([device_id, enabled_at]) => ({ device_id, enabled_at })),
+      firstAnalogSamples: async () => [],
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs
           .filter(([d]) => tagIds[d] !== undefined)
@@ -96,7 +101,8 @@ describe('BalanceService numbers', () => {
       energy: async () => rows,
       unallocated: async () => [],
       latest: async () => latestRows,
-      listDevices: async () => disabled.map((id) => ({ id, name: id, enabled: false })),
+      listDevices: async () =>
+        disabled.map((id) => ({ id, name: id, enabled: false, retired_at: retiredAt[id] ?? null })),
     } as unknown as HistoryRepository;
     const repo = {
       siteExists: async () => true,
@@ -126,6 +132,8 @@ describe('BalanceService numbers', () => {
         residualPct: 5,
         byChild: [40, 50, 5, null],
         quality: 'good',
+        incomerEstimatedKwh: 0,
+        childrenEstimatedKwh: 0,
       },
     ]);
     expect(r.summary).toMatchObject({ residualPct: 5, coveredBuckets: 1, quality: 'good' });
@@ -181,9 +189,9 @@ describe('BalanceService numbers', () => {
   it('B-2: a child without data gives a dash summary remainder and a coverage note, never an inflated number', async () => {
     // d-m has no data; the incomer is 100 and the other children 90, so the old remainder would have been 10
     const now = Date.now();
-    const good = (device_id: string) => ({
+    const good = (device_id: string, key = 'e_import') => ({
       device_id,
-      key: 'e_act_del',
+      key,
       quality: 0,
       time: new Date(now),
     });
@@ -200,6 +208,212 @@ describe('BalanceService numbers', () => {
     expect(lost.coverage?.missing).toEqual([
       { id: 'd-m', name: 'M', reason: 'communication_lost' },
     ]);
+    // online, but its energy tag never recorded anything: "no energy reading" (owner answer 44)
+    const noEnergy = await make(
+      rows,
+      () => 'Wh',
+      [],
+      [good('d-inc'), good('d-m', 'p_total')],
+    ).balance('plant', q);
+    expect(noEnergy.coverage?.missing).toEqual([
+      { id: 'd-m', name: 'M', reason: 'no_energy_reading' },
+    ]);
+  });
+
+  it('F-10: a meter with a share of the period under 90% is missing, 90 to 95% blocks the loss figure (answers 18, 19, 134)', async () => {
+    const withMinutes = (r: EnergyRecord, minutes: number): EnergyRecord => ({
+      ...r,
+      minutes: String(minutes),
+      expected_minutes: '60',
+    });
+    const full = (n: number, v: number) => withMinutes(rec(n, T0, v), 60);
+    const base = [
+      full(1, 100_000),
+      full(2, 40_000),
+      full(3, 25_000),
+      full(4, 25_000),
+      full(5, 10_000),
+    ];
+    const ok = await make(base).balance('plant', q);
+    expect(ok.coverage).toMatchObject({ missing: [] });
+    expect(ok.summary.residualKwh).toBe(0);
+
+    // 56 of 60 minutes = 93%: not missing, but the loss figure is a dash and the note says incomplete data
+    const low = await make([
+      ...base.slice(0, 3),
+      withMinutes(rec(4, T0, 25_000), 56),
+      base[4]!,
+    ]).balance('plant', q);
+    expect(low.coverage?.missing).toEqual([]);
+    expect(low.coverage?.low).toMatchObject([{ id: 'd-y', pct: 56 / 60 }]);
+    expect(low.summary.residualKwh).toBeNull();
+    expect(low.summary.incomerKwh).toBe(100);
+    // the estimated part is reported on this path too (sums over every bucket)
+    expect(low.summary).toMatchObject({
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
+    });
+
+    // 30 of 60 minutes = 50%: missing, with its share named
+    const gone = await make([
+      ...base.slice(0, 3),
+      withMinutes(rec(4, T0, 25_000), 30),
+      base[4]!,
+    ]).balance('plant', q);
+    // offline now: its note says so; the share is kept
+    expect(gone.coverage?.missing).toMatchObject([
+      { id: 'd-y', reason: 'communication_lost', pct: 0.5 },
+    ]);
+    // online now: only its share is named, never "no data in period" for a meter that has data
+    const online = await make(
+      [...base.slice(0, 3), withMinutes(rec(4, T0, 25_000), 30), base[4]!],
+      () => 'Wh',
+      [],
+      [{ device_id: 'd-y', key: 'e_import', quality: 0, time: new Date() }],
+    ).balance('plant', q);
+    expect(online.coverage?.missing).toMatchObject([{ id: 'd-y', reason: null, pct: 0.5 }]);
+    expect(gone.summary.residualKwh).toBeNull();
+  });
+
+  // a four-hour window: hours 0-3 from T0
+  const H = 3_600_000;
+  const q4 = { ...q, to: new Date(T0.getTime() + 4 * H) };
+  const hoursOf = (n: number, hrs: number[], wh = 1000) =>
+    hrs.map((h) => rec(n, new Date(T0.getTime() + h * H), wh));
+  const others = [0, 1, 2, 3].flatMap((h) => [
+    rec(1, new Date(T0.getTime() + h * H), 100_000),
+    rec(2, new Date(T0.getTime() + h * H), 40_000),
+    rec(3, new Date(T0.getTime() + h * H), 25_000),
+    rec(5, new Date(T0.getTime() + h * H), 10_000),
+  ]);
+  it('an incomplete balance sums every hour, and its estimated part too (not only the hours with a remainder)', async () => {
+    // incomer: 4 hours of 100 kWh, the last one half estimated; the children only report in hours 0 and 1
+    const inc = [0, 1, 2, 3].map((h) => ({
+      ...rec(1, new Date(T0.getTime() + h * H), 100_000),
+      n_gap: h === 3 ? '30' : '0',
+    }));
+    const kids = [2, 3, 4, 5].flatMap((n) => hoursOf(n, [0, 1], 10_000));
+    const r = await make([...inc, ...kids]).balance('plant', q4);
+    expect(r.summary).toMatchObject({
+      incomerKwh: 400,
+      childrenKwh: 80,
+      residualKwh: null,
+      residualPct: null,
+      incomerEstimatedKwh: 50,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 12.5,
+    });
+  });
+
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    const run = (hrs: number[]) =>
+      make([...others, ...hoursOf(4, hrs)], () => 'Wh', ['d-y'], [], {
+        'd-y': new Date(T0.getTime() + 2 * H),
+      }).balance('plant', q4);
+    const full = await run([0, 1]);
+    expect(full.coverage?.missing ?? []).toEqual([]);
+    expect(full.coverage?.low ?? []).toEqual([]);
+    // a gap before the retirement is real missing data
+    const gap = await run([0]);
+    expect(gap.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+  });
+
+  it('F-10: buckets from before a meter was (re-)enabled do not hide a gap after it (answer D3)', async () => {
+    const late = { 'd-y': new Date(T0.getTime() + 2 * H) };
+    const run = (hrs: number[]) =>
+      make([...others, ...hoursOf(4, hrs)], () => 'Wh', [], [], {}, late).balance('plant', q4);
+    // data in hours 0-1, enabled at hour 2, data in hour 3 only: 1 of 2 hours
+    expect((await run([0, 1, 3])).coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+    expect((await run([0, 1, 2, 3])).coverage?.missing ?? []).toEqual([]);
+  });
+
+  it('F-10: a meter whose retirement date is after the window is judged like any other (same as node-energy)', async () => {
+    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
+    const rows = [
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      half(4, 25_000),
+      rec(5, T0, 10_000),
+    ];
+    const r = await make(rows, () => 'Wh', ['d-y'], [], {
+      'd-y': new Date(T1.getTime() + 3_600_000),
+    }).balance('plant', q);
+    expect(r.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+  });
+
+  it('F-10: a meter enabled 30 minutes into the hour is measured from then, so its 30 minutes are not flagged (same start as data health)', async () => {
+    const half = (n: number, v: number): EnergyRecord => ({ ...rec(n, T0, v), minutes: '30' });
+    const rows = [
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      half(4, 25_000),
+      rec(5, T0, 10_000),
+    ];
+    const late = new Date(T0.getTime() + 30 * 60_000);
+    const r = await make(rows, () => 'Wh', [], [], {}, { 'd-y': late }).balance('plant', q);
+    expect(r.coverage?.missing ?? []).toEqual([]);
+    expect(r.coverage?.low ?? []).toEqual([]);
+    const without = await make(rows).balance('plant', q);
+    expect(without.coverage?.missing).toMatchObject([{ id: 'd-y', pct: 0.5 }]);
+  });
+
+  it('the estimated part of the incomer and children kWh is reported, and its share of the larger side (owner answer, part 2)', async () => {
+    // n_gap = estimated minutes: 12 of 60 minutes of the incomer's 100 kWh are estimated (20 kWh), d-x 15 of 60 of 25 kWh
+    const est = (r: EnergyRecord, nGap: number): EnergyRecord => ({ ...r, n_gap: String(nGap) });
+    const rows = [
+      est(rec(1, T0, 100_000), 12),
+      rec(2, T0, 40_000),
+      est(rec(3, T0, 25_000), 15),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ];
+    const r = await make(rows).balance('plant', q);
+    expect(r.series[0]).toMatchObject({ incomerEstimatedKwh: 20, childrenEstimatedKwh: 6.25 });
+    expect(r.summary).toMatchObject({
+      incomerKwh: 100,
+      childrenKwh: 95,
+      incomerEstimatedKwh: 20,
+      childrenEstimatedKwh: 6.25,
+      estimatedPct: 20, // of the larger side, the incomer: 20 of 100
+    });
+    // nothing estimated: zero, and 0%
+    const none = await make([
+      rec(1, T0, 100_000),
+      rec(2, T0, 40_000),
+      rec(3, T0, 25_000),
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ]).balance('plant', q);
+    expect(none.summary).toMatchObject({
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
+    });
+  });
+
+  it('the larger side decides: when the children add up to more, their estimated share is used', async () => {
+    const est = (r: EnergyRecord, nGap: number): EnergyRecord => ({ ...r, n_gap: String(nGap) });
+    const rows = [
+      rec(1, T0, 50_000),
+      rec(2, T0, 40_000),
+      est(rec(3, T0, 25_000), 60), // fully estimated: 25 kWh
+      rec(4, T0, 25_000),
+      rec(5, T0, 5_000),
+    ];
+    const r = await make(rows).balance('plant', q);
+    expect(r.summary.childrenKwh).toBe(95);
+    expect(r.summary.estimatedPct).toBeCloseTo((100 * 25) / 95, 1);
+  });
+
+  it('F-10: a meter left out by its setup says so, never communication lost (answer 22)', async () => {
+    const r = await make(
+      [rec(1, T0, 100_000), rec(2, T0, 40_000), rec(3, T0, 25_000), rec(4, T0, 25_000)],
+      (d) => (d === 'd-m' ? 'furlongs' : 'Wh'),
+    ).balance('plant', q);
+    expect(r.coverage?.missing).toEqual([{ id: 'd-m', name: 'M', reason: 'setup_unit' }]);
   });
 
   it('B-2: no note and a real remainder when every meter has data', async () => {

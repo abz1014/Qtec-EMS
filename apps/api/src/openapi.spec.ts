@@ -63,4 +63,19 @@ describe('openapi.yaml', () => {
       expect({ ref, found: node !== undefined }).toEqual({ ref, found: true });
     }
   });
+
+  it('GET /energy/nodes lists its six parameters (a long description must not swallow them)', () => {
+    const params = doc.paths['/energy/nodes'].get.parameters as Array<{
+      name?: string;
+      $ref?: string;
+    }>;
+    expect(params.map((p) => p.name ?? p.$ref)).toEqual([
+      '#/components/parameters/SiteId',
+      'tagKey',
+      'deviceId',
+      '#/components/parameters/From',
+      '#/components/parameters/To',
+      'grain',
+    ]);
+  });
 });

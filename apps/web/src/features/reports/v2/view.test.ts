@@ -92,6 +92,17 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     expect(num(view.kpis[0]!.v)).toBe(Math.round(node('utilities').total as number));
   });
 
+  it('a cost built on partial data says so on the tile and in the notes (answer 200)', async () => {
+    const { doc } = await build([], null);
+    const sentence = 'The total is partial: data from 1 of 2 meters (B: comm lost).';
+    const v = energyView(doc, { state: 'value', total: 100, note: '', partial: sentence }, null);
+    expect(v.kpis[3]).toMatchObject({ l: 'Energy cost', n: 'partial' });
+    expect(v.notes).toContain(sentence);
+    expect(energyView(doc, { state: 'value', total: 100, note: '' }, null).notes).not.toContain(
+      sentence,
+    );
+  });
+
   it('shows a dash, never zero, when a figure is missing', async () => {
     const { doc } = await build([], null);
     const v = energyView(doc, { state: 'unset' }, null);
