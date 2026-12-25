@@ -155,6 +155,8 @@ export type EngineRule =
 export interface DeviceInfo {
   /** Contract maximum demand in kW (hierarchy `contract_mdi_kw`). */
   contractMdiKw?: number | null;
+  /** The site's MDI warning level (%), for a demand rule without its own; null = built-in. */
+  mdiAlarmPct?: number | null;
   ratedCurrentA?: number | null;
   /** Multiply `p_*` readings by this to get kW. */
   kwFactor?: number;

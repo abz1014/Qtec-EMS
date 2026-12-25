@@ -105,6 +105,10 @@ describe('ruleRows', () => {
   });
   it('says so when the contract MDI is not set', () => {
     expect(ruleRows([rule('demand_mdi')], null)[0]!.condition).toContain('not set');
+    // a rule that leaves its value empty reads the site's "Limits and targets"
+    expect(ruleRows([rule('demand_mdi')], 1000, [], { mdiAlarmPct: 80 })[0]!.condition).toContain(
+      'Above 80 %',
+    );
   });
   it('lists the site-wide demand document rule between power factor and comm loss (B2.6w)', () => {
     const doc = (over: Record<string, unknown> = {}) =>

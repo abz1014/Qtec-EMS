@@ -18,8 +18,8 @@ export const CARBON_TAG = 'e_act_del';
 
 export const FACTOR_EMPTY = {
   title: 'Emission factor not set',
-  reason: 'Set emission factor in Site settings',
-  action: { label: 'Open Site settings', to: '/setup/settings' } satisfies EmptyAction,
+  reason: 'Set emission factor in Limits and targets',
+  action: { label: 'Open Limits and targets', to: '/setup/settings' } satisfies EmptyAction,
 } as const;
 
 /** kgCO₂e = kWh × factor. The kWh always come from the shared energy service (GET /energy/nodes). */

@@ -10,8 +10,8 @@ const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
 describe('SiteSettingsPage', () => {
-  it('engineer edits MDI and emission factor and saves them', async () => {
-    const { qc, calls } = backend('engineer');
+  it('admin edits MDI and emission factor and saves them', async () => {
+    const { qc, calls } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     expect(mdi).toHaveValue('750');
@@ -44,7 +44,7 @@ describe('SiteSettingsPage', () => {
   });
 
   it('blank clears a value; nonsense is rejected inline', async () => {
-    const { qc, calls } = backend('engineer');
+    const { qc, calls } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     fireEvent.change(mdi, { target: { value: 'abc' } });
@@ -56,7 +56,29 @@ describe('SiteSettingsPage', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toMatchObject({ contractMdiKw: null });
   });
 
-  it.each(['operator', 'viewer'] as const)(
+  it('marks an empty limit as a default, saves a number, and clearing returns to the default', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const pf = await screen.findByLabelText('Power factor alarm: lowest allowed');
+    expect(screen.getByRole('heading', { name: 'Limits and targets' })).toBeInTheDocument();
+    expect(pf).toHaveValue('');
+    expect(screen.getByText('Using 0.9 (default, not set for this site).')).toBeInTheDocument();
+    fireEvent.change(pf, { target: { value: '0.4' } });
+    expect(screen.getByText('Must be at least 0.5')).toBeInTheDocument();
+    fireEvent.change(pf, { target: { value: '0.95' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(screen.queryByText('Using 0.9 (default, not set for this site).')).toBeNull();
+    fireEvent.change(pf, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PUT').map((c) => c.body)).toEqual([
+      { pfAlarmMin: 0.95 },
+      { pfAlarmMin: null },
+    ]);
+  });
+
+  it.each(['engineer', 'operator', 'viewer'] as const)(
     '%s reads the values and sees why they cannot edit',
     async (role) => {
       const { qc, calls } = backend(role);
@@ -64,9 +86,14 @@ describe('SiteSettingsPage', () => {
       const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
       expect(mdi).toHaveValue('750');
       expect(mdi).toHaveAttribute('readonly');
-      expect(screen.getByLabelText('Demand interval')).toBeDisabled();
-      expect(screen.getByLabelText('Demand method')).toBeDisabled();
-      expect(screen.getAllByText('Engineers can change this').length).toBeGreaterThan(0);
+      // the demand calculation is not a limit: an engineer still changes it
+      const demandOff = role !== 'engineer';
+      for (const name of ['Demand interval', 'Demand method']) {
+        const select = screen.getByLabelText(name);
+        if (demandOff) expect(select).toBeDisabled();
+        else expect(select).toBeEnabled();
+      }
+      expect(screen.getAllByText('Only administrators can change this').length).toBeGreaterThan(0);
       expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
       fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
       expect(calls.some((c) => c.method === 'PUT')).toBe(false);

@@ -31,6 +31,7 @@ import {
   type AlarmRuleDoc,
   type AlarmRulePreviewDto,
 } from '@qtech-ems/contracts';
+import { readSiteLimits } from '../settings/site-limits';
 import { SettingsRepository } from '../app-db/app.repositories';
 import { PreviewDb, type PreviewJob } from '../db/preview-db';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -311,10 +312,11 @@ export function demandStatement(
   mdiKw: number,
   from: Date,
   to: Date,
+  siteAlarmPct?: number | null,
 ): Statement {
   const p = new Params();
   const levels: { level: string; pct: number }[] = [
-    { level: 'warn', pct: doc.warnPct ?? MDI_DEFAULTS.warnPct },
+    { level: 'warn', pct: doc.warnPct ?? siteAlarmPct ?? MDI_DEFAULTS.warnPct },
   ];
   if (doc.highPct !== undefined) levels.push({ level: 'high', pct: doc.highPct });
   const src = `unnest(${p.add(
@@ -448,6 +450,7 @@ export class AlarmRulePreviewService {
             mdi,
             from,
             to,
+            (await readSiteLimits(this.settings, site)).mdiAlarmPct,
           ),
         ];
       }

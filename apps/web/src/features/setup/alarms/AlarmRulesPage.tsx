@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  ALARM_FALLBACKS,
   ALARM_KINDS,
+  DEFAULT_NOT_SET_TEXT,
+  resolveLimit,
   ALARM_KIND_INFO,
   ALARM_PARAMS,
   ALARM_PRIORITIES,
@@ -11,6 +12,8 @@ import {
   type AlarmKind,
   type AlarmPriority,
   type AlarmRule,
+  type LimitName,
+  type SiteLimits,
 } from '@qtech-ems/contracts';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Select, Skeleton, TextInput } from '@/design';
@@ -29,38 +32,36 @@ import { PageHead } from '../v2/PageHead';
 import '../setup.css';
 
 /** Plain-language label, unit and hint of every rule parameter. */
-const PARAM_UI: Record<string, { label: string; unit: string; hint: string }> = {
-  nominalV: {
-    label: 'Nominal voltage (line to neutral)',
-    unit: 'V',
-    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.nominalV} V.`,
-  },
-  tolPct: {
-    label: 'Allowed deviation',
-    unit: '%',
-    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.tolPct} %.`,
-  },
-  nominalHz: {
-    label: 'Nominal frequency',
-    unit: 'Hz',
-    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.nominalHz} Hz.`,
-  },
-  tolHz: {
-    label: 'Allowed deviation',
-    unit: 'Hz',
-    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.tolHz} Hz.`,
-  },
-  min: {
-    label: 'Lowest allowed power factor',
-    unit: '',
-    hint: `Empty: the meter template, else ${ALARM_FALLBACKS.pfMin}.`,
-  },
-  pct: {
-    label: 'Alert when demand reaches',
-    unit: '% of contract MDI',
-    hint: `Empty: ${ALARM_FALLBACKS.mdiPct} %. Needs the contract maximum demand in Site settings. ${DEMAND_CLEAR_TEXT}`,
-  },
+const PARAM_UI: Record<string, { label: string; unit: string }> = {
+  nominalV: { label: 'Nominal voltage (line to neutral)', unit: 'V' },
+  tolPct: { label: 'Allowed deviation', unit: '%' },
+  nominalHz: { label: 'Nominal frequency', unit: 'Hz' },
+  tolHz: { label: 'Allowed deviation', unit: 'Hz' },
+  min: { label: 'Lowest allowed power factor', unit: '' },
+  pct: { label: 'Alert when demand reaches', unit: '% of contract MDI' },
 };
+
+/** The "Limits and targets" value behind each rule parameter. */
+const PARAM_LIMIT: Record<string, LimitName> = {
+  nominalV: 'vlnNominalV',
+  tolPct: 'voltageAlarmPct',
+  nominalHz: 'freqNominalHz',
+  tolHz: 'freqWarnHz',
+  min: 'pfAlarmMin',
+  pct: 'mdiAlarmPct',
+};
+
+/** What an empty rule parameter means. */
+function paramHint(name: string, site: Partial<SiteLimits> | undefined): string {
+  const r = resolveLimit(PARAM_LIMIT[name]!, site);
+  const unit = PARAM_UI[name]!.unit;
+  const suffix = name === 'min' ? '' : ` ${name === 'pct' ? '%' : unit}`;
+  const from = r.source === 'default' ? DEFAULT_NOT_SET_TEXT : 'from Limits and targets';
+  const value = `${r.value}${suffix} (${from})`;
+  return name === 'pct'
+    ? `Empty: ${value}. Needs the contract maximum demand under Limits and targets. ${DEMAND_CLEAR_TEXT}`
+    : `Empty: the meter template, else ${value}.`;
+}
 
 const KIND_HELP: Record<AlarmKind, string> = {
   voltage_ln: 'Raised when any phase voltage leaves the allowed band around nominal.',
@@ -110,6 +111,7 @@ function RuleCard({
   onDeleted: () => void;
 }) {
   const qc = useQueryClient();
+  const site = useSiteSettings(rule.siteId).data;
   const names = ALARM_PARAMS[rule.kind];
   const [enabled, setEnabled] = useState(rule.enabled);
   const [priority, setPriority] = useState<AlarmPriority>(rule.priority);
@@ -238,7 +240,11 @@ function RuleCard({
           {names.map((n) => {
             const ui = PARAM_UI[n]!;
             return (
-              <Field key={n} label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`} hint={ui.hint}>
+              <Field
+                key={n}
+                label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`}
+                hint={paramHint(n, site)}
+              >
                 <TextInput
                   inputMode="decimal"
                   value={params[n] ?? ''}
@@ -477,8 +483,9 @@ export function AlarmRulesPage({ v2 = false }: { v2?: boolean } = {}) {
       />
       <p className="m-0 text-sm text-muted">
         These limits are checked on every meter's live readings. Leave a value empty to use the
-        meter's template (or a standard default). Contract maximum demand is{' '}
-        <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it under Site settings.
+        meter's template, then the value under Limits and targets, then a built-in default. Contract
+        maximum demand is <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it
+        under Limits and targets.
       </p>
       {readOnly && (
         <p role="status" className="q-hed-readonly m-0">

@@ -48,6 +48,15 @@ test.describe('fixture mode (mockup topology)', () => {
       emissionFactorKgPerKwh: 0.4,
       demandIntervalMin: 30,
       demandMethod: 'fixed',
+      vlnNominalV: null,
+      vllNominalV: null,
+      voltageAlarmPct: null,
+      vUnbalanceAlarmPct: null,
+      freqNominalHz: null,
+      freqWarnHz: null,
+      iUnbalanceAlarmPct: null,
+      pfAlarmMin: null,
+      mdiAlarmPct: null,
     });
   });
 

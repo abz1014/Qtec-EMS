@@ -1,5 +1,5 @@
 import {
-  ALARM_FALLBACKS,
+  LIMIT_DEFAULTS,
   ALARM_HYSTERESIS,
   ALARM_KIND_INFO,
   countAlarms,
@@ -169,8 +169,8 @@ function observe(
       };
     case 'voltage_ln': {
       if (!d.online) return UNKNOWN;
-      const nominal = rule.params['nominalV'] ?? ALARM_FALLBACKS.nominalV;
-      const tol = rule.params['tolPct'] ?? ALARM_FALLBACKS.tolPct;
+      const nominal = rule.params['nominalV'] ?? LIMIT_DEFAULTS.vlnNominalV;
+      const tol = rule.params['tolPct'] ?? LIMIT_DEFAULTS.voltageAlarmPct;
       const lo = nominal * (1 - tol / 100);
       const hi = nominal * (1 + tol / 100);
       const m = (nominal * ALARM_HYSTERESIS.voltagePct) / 100;
@@ -205,8 +205,8 @@ function observe(
     case 'frequency': {
       const v = d.online ? val('freq') : null;
       if (v === null) return UNKNOWN;
-      const nominal = rule.params['nominalHz'] ?? ALARM_FALLBACKS.nominalHz;
-      const tol = rule.params['tolHz'] ?? ALARM_FALLBACKS.tolHz;
+      const nominal = rule.params['nominalHz'] ?? LIMIT_DEFAULTS.freqNominalHz;
+      const tol = rule.params['tolHz'] ?? LIMIT_DEFAULTS.freqWarnHz;
       const b = band(v, nominal - tol, nominal + tol, ALARM_HYSTERESIS.hz);
       return { ...b, value: v, tagKey: 'freq', detail: { nominal, tolHz: tol } };
     }
@@ -214,7 +214,7 @@ function observe(
       const raw = d.online ? val('pf_total') : null;
       if (raw === null) return UNKNOWN;
       const v = Math.abs(raw);
-      const min = rule.params['min'] ?? ALARM_FALLBACKS.pfMin;
+      const min = rule.params['min'] ?? LIMIT_DEFAULTS.pfAlarmMin;
       const status = v < min ? 'violating' : v < min + ALARM_HYSTERESIS.pf ? 'hold' : 'ok';
       return {
         status,
