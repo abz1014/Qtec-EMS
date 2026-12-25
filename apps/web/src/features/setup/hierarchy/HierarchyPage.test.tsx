@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bumpMockHierarchyRevision } from '@/shared/api/mock/handlers/hierarchy';
 import { json } from '@/shared/api/mock/handlers/types';
@@ -621,5 +621,32 @@ describe('history', () => {
     const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
     expect(await within(dlg).findByText(/Revision 1/)).toBeInTheDocument();
     expect(within(dlg).getByRole('button', { name: 'View revision 1' })).toBeEnabled();
+  });
+});
+
+describe('a double click sends one save', () => {
+  const twice = (el: HTMLElement) =>
+    act(async () => {
+      fireEvent.click(el);
+      fireEvent.click(el);
+    });
+
+  it('"Save", then "Confirm restore"', async () => {
+    const { qc, calls } = backend('engineer');
+    const puts = () => calls.filter((c) => c.method === 'PUT').length;
+    wrap(qc, <HierarchyPage />);
+    await ready();
+    clickNode('Production');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod v2' } });
+    await twice(btn('Save'));
+    await screen.findByText('Saved as revision 2.');
+    expect(puts()).toBe(1);
+
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    fireEvent.click(await within(dlg).findByRole('button', { name: 'Restore revision 1' }));
+    await twice(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(puts()).toBe(2);
   });
 });

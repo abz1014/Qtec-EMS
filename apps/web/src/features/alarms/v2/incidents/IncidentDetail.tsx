@@ -256,7 +256,7 @@ export function IncidentDetail({ id }: { id: string }) {
           label={`${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`}
           busy={ackOne.isPending}
           error={ackError}
-          onSubmit={(n) => void once(() => submitAck(n))}
+          onSubmit={(n) => void once(() => submitAck(n), `ack:${ackTarget.id}`)}
           onClose={closeAck}
         />
       )}

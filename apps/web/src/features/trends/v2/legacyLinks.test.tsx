@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
@@ -22,11 +22,27 @@ vi.mock('@/shared/hierarchy/useHierarchy', async (orig) => ({
   ...(await orig<typeof import('@/shared/hierarchy/useHierarchy')>()),
   useHierarchy: () => ({ data: hier, isLoading: false }),
 }));
-const { create } = vi.hoisted(() => ({ create: vi.fn(() => new Promise(() => {})) }));
+const { create, update } = vi.hoisted(() => ({
+  create: vi.fn(() => new Promise(() => {})),
+  update: vi.fn(() => new Promise(() => {})),
+}));
 vi.mock('@/shared/api/client', () => ({
   api: {
     nodeEnergy: async () => ({ devices: [] }),
     createLibraryItem: () => create(),
+    libraryItem: async () => ({
+      id: 't1',
+      kind: 'trend',
+      scope: 'private',
+      name: 'Night load',
+      revision: 1,
+      doc: {
+        schemaVersion: 1,
+        period: 'last_24h',
+        series: [{ source: { kind: 'device', id: 'm1' }, tagKey: 'p_total' }],
+      },
+    }),
+    updateLibraryItem: () => update(),
   },
 }));
 
@@ -154,5 +170,18 @@ describe('TrendBuilder "Save as"', () => {
       fireEvent.submit(form);
     });
     expect(create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TrendBuilder "Save" of a saved trend', () => {
+  it('replaces it once for a double click', async () => {
+    render(wrap(<TrendBuilder />, '?doc=t1'));
+    const save = await screen.findByRole('button', { name: 'Save' });
+    await waitFor(() => expect(save).toHaveAttribute('title', 'Save changes to Night load'));
+    await act(async () => {
+      fireEvent.click(save);
+      fireEvent.click(save);
+    });
+    expect(update).toHaveBeenCalledTimes(1);
   });
 });

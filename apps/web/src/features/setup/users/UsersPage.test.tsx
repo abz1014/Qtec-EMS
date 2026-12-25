@@ -191,6 +191,22 @@ describe('"Sign out" of a session whose answer is lost', () => {
     await waitFor(() => expect(button).toBeEnabled());
   });
 
+  it('the button does not wait for the list to be read again', async () => {
+    const qc = lose(502);
+    const answered = globalThis.fetch;
+    let reads = 0;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/auth/sessions') && ++reads > 1
+        ? new Promise<Response>(() => {})
+        : answered(input, init),
+    );
+    wrap(qc, <AccountPage />);
+    const button = await press();
+    await screen.findByRole('alert');
+    await waitFor(() => expect(reads).toBe(2));
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
   it('a refusal keeps the words of the server', async () => {
     wrap(lose(403), <AccountPage />);
     await press();

@@ -66,6 +66,7 @@ function RuleDocCard({
   const info = TYPE_INFO[type];
   const label = `${rule.name}, ${scopeName}`;
   const reload = () => void refreshQueries(qc, ['alarms']);
+  const onceSave = useOneAtATime();
   const save = useMutation({
     mutationFn: (doc: AlarmRuleDoc) => api.replaceAlarmRuleDoc(rule.id, doc, rule.revision),
     onSuccess: () => {
@@ -136,7 +137,7 @@ function RuleDocCard({
                 onTouch={() => note && setNote(null)}
                 onSave={(doc) => {
                   setNote(null);
-                  save.mutate(doc);
+                  void onceSave(() => save.mutateAsync(doc).catch(() => undefined));
                 }}
                 label={label}
                 actions={

@@ -65,6 +65,8 @@ let events: unknown[] = [];
 let trendsAnswer: { status: number; body: unknown } | null = null;
 /** Answer of POST /alarms/:id/shelve in the shelve tests; null = the mock backend's own answer. */
 let shelveAnswer: { status: number; body: unknown } | null = null;
+/** A write that never answers. */
+let slow: { method: string; path: RegExp } | null = null;
 
 const server = createAlarmsV2Handler({
   alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
@@ -115,6 +117,7 @@ function boot(role: 'operator' | 'viewer', path: string, opt: { hierarchyFails?:
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
       return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
+    if (slow && method === slow.method && slow.path.test(p)) return new Promise<Response>(() => {});
     if (shelveAnswer && method === 'POST' && /^\/alarms\/[^/]+\/shelve$/.test(p))
       return new Response(JSON.stringify(shelveAnswer.body), { status: shelveAnswer.status });
     const ctx = { path: p, url, method, body, headers };
@@ -139,6 +142,7 @@ beforeEach(() => {
   events = [];
   trendsAnswer = null;
   shelveAnswer = null;
+  slow = null;
   chart.option = null;
   store = [
     alarm({
@@ -1220,5 +1224,55 @@ describe('a write is not sent twice by a double click or a double Enter', () => 
     fireEvent.change(within(dlg).getByLabelText('View name'), { target: { value: 'Highs' } });
     await twice(within(dlg).getByRole('button', { name: 'Save' }));
     expect(sent('POST', /^\/library\/items$/)).toHaveLength(1);
+  });
+});
+
+describe('a slow write holds back only itself', () => {
+  const sent = (method: string, path: RegExp) =>
+    calls.filter((c) => c.method === method && path.test(c.path));
+  const shelve = async (id: string) => {
+    fireEvent.click(rowMenu(id, 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await act(async () => {
+      fireEvent.click(within(dlg).getByRole('button', { name: /Shelve|Shelving/ }));
+    });
+    return dlg;
+  };
+
+  it('a slow shelve, Cancel, then an acknowledge of another alarm is sent', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    slow = { method: 'POST', path: /\/shelve$/ };
+    const dlg = await shelve('a2');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(rowOf('a1')).getByRole('button', { name: /^Acknowledge/ }));
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Acknowledge alarm' })).getByRole('button', {
+          name: 'Acknowledge',
+        }),
+      );
+    });
+    expect(sent('POST', /\/alarms\/a1\/ack$/)).toHaveLength(1);
+  });
+
+  it('unshelve from the row menu: once per alarm while it runs, another alarm still goes', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    await shelve('a2');
+    await screen.findByRole('button', { name: 'Shelved (1)' });
+    await shelve('a1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (2)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    slow = { method: 'DELETE', path: /\/shelve$/ };
+    for (const id of ['a2', 'a2', 'a1']) {
+      const item = rowMenu(id, 'Unshelve');
+      await act(async () => {
+        fireEvent.click(item);
+      });
+    }
+    expect(sent('DELETE', /\/alarms\/a2\/shelve$/)).toHaveLength(1);
+    expect(sent('DELETE', /\/alarms\/a1\/shelve$/)).toHaveLength(1);
   });
 });

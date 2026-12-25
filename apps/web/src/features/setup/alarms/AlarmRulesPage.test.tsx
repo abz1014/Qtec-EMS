@@ -182,3 +182,19 @@ describe('adding a rule for part of the plant', () => {
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 });
+
+describe('"Save rule"', () => {
+  it('sends one save for a double click', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await screen.findByRole('region', { name: 'Phase voltage rule, Whole site' });
+    fireEvent.click(within(c).getByRole('checkbox', { name: /enabled|on/i }));
+    const yes = within(c).getByRole('button', { name: 'Save rule: Phase voltage, Whole site' });
+    await waitFor(() => expect(off(yes)).toBe(false));
+    await act(async () => {
+      fireEvent.click(yes);
+      fireEvent.click(yes);
+    });
+    expect(calls.filter((x) => x.method === 'PUT' || x.method === 'PATCH')).toHaveLength(1);
+  });
+});

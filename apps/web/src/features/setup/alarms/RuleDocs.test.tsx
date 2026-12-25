@@ -503,3 +503,19 @@ describe('adding a rule', () => {
     expect(posted(calls)).toHaveLength(1);
   });
 });
+
+describe('saving a rule', () => {
+  it('sends one save for a double Enter', async () => {
+    seeded();
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await edit();
+    type(c, 'Name', 'Voltage high 2');
+    const form = field(c, 'Name').closest('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(calls.filter((x) => x.method === 'PUT' || x.method === 'PATCH')).toHaveLength(1);
+  });
+});

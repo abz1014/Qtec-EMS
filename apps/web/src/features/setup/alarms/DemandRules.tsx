@@ -138,6 +138,7 @@ function DemandRuleCard({
     (pinMissing ? 'Choose the meter to read' : null) ??
     (!dirty ? 'No changes to save' : null);
 
+  const onceSave = useOneAtATime();
   const save = useMutation({
     mutationFn: () => {
       if (docDirty) {
@@ -193,7 +194,7 @@ function DemandRuleCard({
     setNote(null);
     setSrcErr(null);
     if (reason) return;
-    save.mutate();
+    void onceSave(() => save.mutateAsync().catch(() => undefined));
   };
   const label = `${rule.name}, ${scopeName}`;
   return (

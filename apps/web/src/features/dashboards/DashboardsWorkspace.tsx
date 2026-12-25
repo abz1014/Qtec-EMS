@@ -254,15 +254,23 @@ export function DashboardsWorkspace({
   const doSave = (revision: number) => {
     if (!item || !draft) return;
     setError(null);
-    update.mutate(
-      { id: item.id, doc: draft, revision },
-      {
-        onSuccess: () => {
-          setDraft(null);
-          setConflict(null);
-        },
-        onError: (e) => fail(e, 'save', doSave),
-      },
+    const send = { id: item.id, doc: draft, revision };
+    void once(
+      () =>
+        new Promise<void>((done) =>
+          update.mutate(send, {
+            onSuccess: () => {
+              done();
+              setDraft(null);
+              setConflict(null);
+            },
+            onError: (e) => {
+              done();
+              fail(e, 'save', doSave);
+            },
+          }),
+        ),
+      'save',
     );
   };
 

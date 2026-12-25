@@ -391,7 +391,7 @@ export function AlarmListPage({
             canShelve={canShelve}
             onAck={(a) => setAckTarget(a)}
             onShelve={(a) => setShelveTarget(a)}
-            onUnshelve={(a) => void once(() => unshelve(a))}
+            onUnshelve={(a) => void once(() => unshelve(a), `unshelve:${a.id}`)}
             onOpen={setOpen}
             onTrend={(href) => navigate(href)}
           />
@@ -446,7 +446,7 @@ export function AlarmListPage({
           onAck={(a) => setAckTarget(a)}
           canShelve={canShelve}
           onShelve={(a) => setShelveTarget(a)}
-          onUnshelve={(a) => void once(() => unshelve(a))}
+          onUnshelve={(a) => void once(() => unshelve(a), `unshelve:${a.id}`)}
           error={unshelveError?.id === open.id ? unshelveError.message : null}
           onClose={() => {
             setOpen(null);
@@ -464,7 +464,9 @@ export function AlarmListPage({
           }
           busy={ackOne.isPending || bulk.isPending}
           error={ackError}
-          onSubmit={(n) => void once(() => submitAck(n))}
+          onSubmit={(n) =>
+            void once(() => submitAck(n), `ack:${ackTarget === 'all' ? 'all' : ackTarget.id}`)
+          }
           onClose={closeAck}
         />
       )}
@@ -473,7 +475,7 @@ export function AlarmListPage({
           label={`${alarmMessage(shelveTarget)} (${shelveTarget.deviceName ?? 'System'})`}
           busy={shelveOne.isPending}
           error={shelveError}
-          onSubmit={(m, n) => void once(() => submitShelve(m, n))}
+          onSubmit={(m, n) => void once(() => submitShelve(m, n), `shelve:${shelveTarget.id}`)}
           onClose={closeShelve}
         />
       )}

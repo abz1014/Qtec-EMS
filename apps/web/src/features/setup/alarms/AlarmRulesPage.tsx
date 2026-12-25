@@ -190,6 +190,7 @@ function RuleCard({
     clearN !== rule.clearDelayS ||
     names.some((n) => (parsedParams[n] ?? null) !== (rule.params[n] ?? null));
 
+  const onceSave = useOneAtATime();
   const save = useMutation({
     mutationFn: () =>
       api.updateAlarmRule(
@@ -229,7 +230,7 @@ function RuleCard({
     e.preventDefault();
     setMsg(null);
     if (readOnly || error || delaysBad || !dirty) return;
-    save.mutate();
+    void onceSave(() => save.mutateAsync().catch(() => undefined));
   };
   const saveReason =
     readOnly ??

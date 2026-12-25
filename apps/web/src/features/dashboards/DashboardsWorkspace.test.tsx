@@ -364,3 +364,26 @@ describe('DashboardsWorkspace "Save as"', () => {
     expect(posts).toHaveLength(1);
   });
 });
+
+describe('DashboardsWorkspace "Save"', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setRole('engineer');
+    installFetch();
+  });
+
+  it('sends one save for a double click', async () => {
+    renderWorkspace();
+    await createDashboard('Once');
+    click(btn('Edit'));
+    click((await screen.findAllByRole('button', { name: /^Remove / }))[0]!);
+    vi.stubGlobal('fetch', vi.fn(globalThis.fetch));
+    const save = btn('Save');
+    await act(async () => {
+      click(save);
+      click(save);
+    });
+    const puts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(puts).toHaveLength(1);
+  });
+});

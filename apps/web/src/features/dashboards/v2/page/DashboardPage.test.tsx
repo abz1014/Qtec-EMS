@@ -137,3 +137,16 @@ describe('save conflicts and revision', () => {
     expect(lib.mutate).not.toHaveBeenCalled();
   });
 });
+
+describe('a double click on Save', () => {
+  it('sends one save', () => {
+    current = item('private');
+    lib.mutate.mockReset();
+    mount('u-1', '/?edit=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    fireEvent.click(save);
+    expect(lib.mutate).toHaveBeenCalledTimes(1);
+  });
+});

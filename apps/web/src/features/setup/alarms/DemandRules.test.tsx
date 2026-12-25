@@ -593,3 +593,21 @@ describe('adding a demand rule', () => {
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
   });
 });
+
+describe('saving a demand rule', () => {
+  it('sends one save for a double Enter', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.click(within(c).getByRole('radio', { name: 'Specific meter' }));
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Meter or device' }), {
+      target: { value: 'mtr-12' },
+    });
+    const form = c.querySelector('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(calls.filter((x) => x.method === 'PUT' || x.method === 'PATCH')).toHaveLength(1);
+  });
+});
