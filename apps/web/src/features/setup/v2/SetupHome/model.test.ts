@@ -178,6 +178,19 @@ describe('usersForCard', () => {
 });
 
 describe('tileModels', () => {
+  it('says on the bill tile that SQL Server has no such page', () => {
+    const t = tileModels({
+      supplyNames: [],
+      tariff: undefined,
+      weather: undefined,
+      loaded: { supply: true, tariff: true, weather: true },
+      billsUnavailable: true,
+    });
+    expect(t.find((x) => x.id === 'bill')!.value).toBe(
+      'This page is not available on this installation (SQL Server).',
+    );
+  });
+
   const base = {
     supplyNames: [],
     tariff: EMPTY_TARIFF,

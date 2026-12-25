@@ -318,12 +318,17 @@ export class PgSettingsRepository implements SettingsRepository {
   }
 
   /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
-  async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+  async put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by: string | null = null,
+  ): Promise<SettingRecord> {
     if (value === null || typeof value !== 'object') {
       throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
     }
     if (key === SETTING_CONTRACT_MDI_KW) {
-      await this.db.transaction((tx) => writeContractMdi(tx, siteId, value));
+      await this.db.transaction((tx) => writeContractMdi(tx, siteId, value, by));
       return { siteId, key, value, updatedAt: new Date() };
     }
     const json = JSON.stringify(value);

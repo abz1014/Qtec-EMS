@@ -6,14 +6,16 @@ export function EditForm({
   label,
   submitLabel = 'Save',
   blocked,
+  onBlocked,
   onSubmit,
   onCancel,
   children,
 }: {
   label: string;
   submitLabel?: string;
-  /** Why it cannot be saved yet. */
-  blocked?: string;
+  /** True while a field is wrong: Save then only shows what is wrong. */
+  blocked?: boolean;
+  onBlocked?: () => void;
   /** Resolves to null when saved, else the words to show. */
   onSubmit: () => Promise<string | null>;
   onCancel: () => void;
@@ -22,12 +24,17 @@ export function EditForm({
   const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const message = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     form.current?.querySelector<HTMLElement>('input:not([disabled])')?.focus();
   }, []);
+  useEffect(() => {
+    if (problem) message.current?.focus();
+  }, [problem]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (blocked || busy) return;
+    if (busy) return;
+    if (blocked) return onBlocked?.();
     setBusy(true);
     setProblem(null);
     const failed = await onSubmit();
@@ -41,12 +48,12 @@ export function EditForm({
     <form ref={form} className="bill-form" aria-label={label} onSubmit={submit} noValidate>
       {children}
       {problem && (
-        <p role="alert" className="k2-msg bad">
+        <p ref={message} tabIndex={-1} role="alert" className="k2-msg bad">
           {problem}
         </p>
       )}
       <div className="k2-actions">
-        <Button type="submit" variant="primary" stableTree disabled={busy} disabledReason={blocked}>
+        <Button type="submit" variant="primary" stableTree disabled={busy}>
           {busy ? 'Saving...' : submitLabel}
         </Button>
         <Button onClick={onCancel}>Cancel</Button>
@@ -55,28 +62,46 @@ export function EditForm({
   );
 }
 
-/** "Delete ...?" with the focus on the yes button. */
+/**
+ * "Delete ...?" with the focus on the yes button. `revision` is the one of when the question was asked; it moves on
+ * only after somebody else's change was said.
+ */
 export function ConfirmDelete({
   question,
+  revision,
   onYes,
   onNo,
 }: {
   question: string;
-  onYes: () => Promise<string | null>;
+  revision?: number;
+  onYes: (
+    revision: number | undefined,
+    onStale: (revision: number) => void,
+  ) => Promise<string | null>;
   onNo: () => void;
 }) {
   const yes = useRef<HTMLButtonElement>(null);
+  const message = useRef<HTMLParagraphElement>(null);
+  const [asked, setAsked] = useState(revision);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => yes.current?.focus(), []);
+  useEffect(() => {
+    if (problem) message.current?.focus();
+  }, [problem]);
   return (
     <div className="bill-confirm" role="group" aria-label={question}>
       <p>{question}</p>
       {problem && (
-        <p role="alert" className="k2-msg bad">
+        <p ref={message} tabIndex={-1} role="alert" className="k2-msg bad">
           {problem}
         </p>
       )}
-      <Button ref={yes} size="sm" variant="primary" onClick={async () => setProblem(await onYes())}>
+      <Button
+        ref={yes}
+        size="sm"
+        variant="primary"
+        onClick={async () => setProblem(await onYes(asked, setAsked))}
+      >
         Yes, delete
       </Button>{' '}
       <Button size="sm" onClick={onNo}>
@@ -88,7 +113,7 @@ export function ConfirmDelete({
 
 /**
  * Which form is open in a card (one at a time). Closing it gives the focus back to the button that opened it
- * (`data-focus`), or to the card's heading when that button is gone.
+ * (`data-focus`), or to the card's heading when that button is gone. `focus` names another target.
  */
 export function useOpenForm() {
   const [open, setOpen] = useState<string | null>(null);
@@ -110,7 +135,8 @@ export function useOpenForm() {
       setOpen(key);
     },
     /** A save that answers late closes its own form only, never one opened since. */
-    close(key: string) {
+    close(key: string, focus?: string) {
+      if (focus) back.current = focus;
       setOpen((now) => (now === key ? null : now));
     },
   };

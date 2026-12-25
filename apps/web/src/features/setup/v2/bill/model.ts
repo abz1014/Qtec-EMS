@@ -4,7 +4,9 @@ import {
   calendarDateProblem,
   CONNECTION_NAME_MAX,
   LONG_BILL_DAYS,
+  SHORT_BILL_DAYS,
   MDI_MAX_KW,
+  zonedParts,
   type BillingPeriod,
   type BillingSettings,
   type DemandCombination,
@@ -25,10 +27,10 @@ export const billWords = (p: Pick<BillingPeriod, 'startDate' | 'lastDate'>) =>
 export const billWordsFull = (p: Pick<BillingPeriod, 'startDate' | 'lastDate'>) =>
   `${longDate(p.startDate)} to ${longDate(p.lastDate)}`;
 
-export { LONG_BILL_DAYS };
+export { LONG_BILL_DAYS, SHORT_BILL_DAYS };
 /** A bill shorter than this gets a warning, never a block (owner answer of 2026-12-25). */
-export const SHORT_BILL_DAYS = 20;
-export const isShortBill = (p: Pick<BillingPeriod, 'days'>) => p.days < SHORT_BILL_DAYS;
+export const isShortBill = (p: Pick<BillingPeriod, 'days' | 'startSource' | 'endSource'>) =>
+  p.days < SHORT_BILL_DAYS && p.startSource === 'entered' && p.endSource === 'entered';
 /** Longer than about 40 days (owner answer 6 of 2026-12-24); the server warns of saved ones itself. */
 export const isLongBill = (p: Pick<BillingPeriod, 'days'>) => p.days > LONG_BILL_DAYS;
 
@@ -41,8 +43,14 @@ const SOURCE = {
 /** Where the running bill's two ends come from. */
 export function billSourceText(p: BillingPeriod): string {
   const days = `${p.days} days.`;
-  if (p.label) return `${days} This is the ${p.label}.`;
+  if (p.label) return `${days} Calendar month, because no bill date is entered.`;
   return `${days} Start: ${SOURCE[p.startSource]}. End: ${SOURCE[p.endSource]}.`;
+}
+
+/** Today's date in site time, `YYYY-MM-DD`. */
+export function siteToday(timeZone: string, now = Date.now()): string {
+  const p = zonedParts(now, timeZone);
+  return `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}`;
 }
 
 /**
@@ -54,7 +62,7 @@ export function changedBills(
   after: BillingSettings,
   timeZone: string,
   touched: readonly string[],
-): BillingPeriod[] {
+): BillingPeriod[] | null {
   if (touched.length === 0) return [];
   const all = [...new Set([...before.enteredDates, ...after.enteredDates])].sort();
   const sorted = [...touched].sort();
@@ -63,8 +71,14 @@ export function changedBills(
   const at = (date: string, days: number) => Date.parse(`${addLabelDays(date, days)}T12:00:00Z`);
   const bills = (s: BillingSettings) =>
     billingPeriodsBetween(s, timeZone, at(from, -70), at(to, 70));
-  const old = new Set(bills(before).map((p) => `${p.startDate} ${p.endDate}`));
-  return bills(after).filter((p) => !old.has(`${p.startDate} ${p.endDate}`));
+  try {
+    const old = new Set(bills(before).map((p) => `${p.startDate} ${p.endDate}`));
+    return bills(after).filter((p) => !old.has(`${p.startDate} ${p.endDate}`));
+  } catch (e) {
+    // a date far away (a mistyped year) spans more bills than the list takes
+    if (e instanceof RangeError) return null;
+    throw e;
+  }
 }
 
 export function nameProblem(text: string): string | undefined {
@@ -101,9 +115,12 @@ export const kwText = (kw: number) =>
 
 /** How the demand of several main meters of one bill is added (owner answer N-2). */
 export const DEMAND_CHOICES: { value: DemandCombination; label: string }[] = [
-  { value: 'coincident', label: 'Added minute by minute (default)' },
+  { value: 'coincident', label: 'Highest total of all main meters at the same moment (default)' },
   { value: 'separatePeaks', label: "Each meter's own highest demand, added together" },
 ];
 
 export const BILLING_DAY_HINT =
   'The day the meter is usually read. 29, 30 or 31 means the last day of a shorter month. Empty = not set.';
+
+/** SQL Server has no utility connections: the server answers 409 to every billing route. */
+export const NOT_ON_SQL_SERVER = 'This page is not available on this installation (SQL Server).';

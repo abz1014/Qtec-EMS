@@ -26,6 +26,7 @@ import {
   parseBillingDay,
   parseKw,
   SHORT_BILL_DAYS,
+  siteToday,
 } from './model';
 import { ConfirmDelete, EditForm, useOpenForm } from './parts';
 import { useBillingWrite, useWriteProblem, type Write } from './useBilling';
@@ -42,30 +43,55 @@ export interface CardProps {
   /** Assigning meters is offered only with several bills or a meter in none. */
   assign: boolean;
   meterName: (deviceId: string) => string;
+  /** Called after this connection was deleted. */
+  onDeleted: () => void;
 }
 
 /** Sends a write; null when saved, else the words to show. */
-type Send = (w: Write, sentRevision?: number) => Promise<string | null>;
+type Send = (
+  w: Write,
+  sent?: number,
+  onStale?: (revision: number) => void,
+) => Promise<string | null>;
 
 const withRevision = (path: string, revision: number) => `${path}?revision=${revision}`;
 
-/** The bills a change would alter, said before it is saved. */
-function Preview({ bills }: { bills: BillingPeriod[] }) {
+/**
+ * The bills a change would alter, said before it is saved. With `all`, none is left out and `intro` says what else
+ * changes.
+ */
+function Preview({
+  bills,
+  intro = 'After saving, these bills change:',
+  all = false,
+}: {
+  bills: BillingPeriod[] | null;
+  intro?: string;
+  all?: boolean;
+}) {
+  if (bills === null) {
+    return (
+      <p className="bill-warn" role="status">
+        Too many bills change to list them here. Check the year of the date.
+      </p>
+    );
+  }
   if (bills.length === 0) return <p className="k2-note">No bill changes.</p>;
   // the odd ones first, so that a warning never hides behind "and N more"
   const odd = (b: BillingPeriod) => Number(isLongBill(b) || isShortBill(b));
-  const ordered = [...bills].sort((a, b) => odd(b) - odd(a));
+  const ordered = all ? bills : [...bills].sort((a, b) => odd(b) - odd(a));
+  const shown = all ? ordered : ordered.slice(0, PREVIEW_SHOWN);
   return (
     <div className="bill-preview" role="status">
-      <p>After saving, these bills change:</p>
+      <p>{intro}</p>
       <ul>
-        {ordered.slice(0, PREVIEW_SHOWN).map((b) => (
+        {shown.map((b) => (
           <li key={b.startDate}>
             {billWordsFull(b)} ({b.days} days)
           </li>
         ))}
       </ul>
-      {bills.length > PREVIEW_SHOWN && <p>And {bills.length - PREVIEW_SHOWN} more.</p>}
+      {bills.length > shown.length && <p>And {bills.length - shown.length} more.</p>}
       {bills.some(isLongBill) && (
         <p className="bill-warn">
           A bill would be longer than {LONG_BILL_DAYS} days. Check the dates; you can still save.
@@ -96,12 +122,16 @@ function NameForm({
   const d = parseBillingDay(day);
   const several = c.incomerDeviceIds.length > 1;
   const [demand, setDemand] = useState(c.demandCombination);
+  // the revision of when the form opened: a change made meanwhile is never overwritten unsaid
+  const [revision, setRevision] = useState(c.revision);
+  const [tried, setTried] = useState(false);
   const nameError = nameProblem(name);
   const moved = !d.error && d.value !== c.billingDay;
   return (
     <EditForm
       label={`Settings of ${c.name}`}
-      blocked={nameError || d.error ? 'Fix the highlighted fields first' : undefined}
+      blocked={!!(nameError || d.error)}
+      onBlocked={() => setTried(true)}
       onCancel={done}
       onSubmit={async () => {
         const failed = await send(
@@ -109,24 +139,29 @@ function NameForm({
             method: 'PUT',
             path: `/connections/${c.id}`,
             body: {
-              revision: c.revision,
+              revision,
               name: name.trim(),
               billingDay: d.value,
               // left out = kept
               ...(several && { demandCombination: demand }),
             },
           },
-          c.revision,
+          revision,
+          setRevision,
         );
         if (failed === null) done();
         return failed;
       }}
     >
       <div className="k2-grid">
-        <Field label="Name" error={nameError}>
+        <Field label="Name" error={tried ? nameError : undefined}>
           <TextInput value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
-        <Field label="Billing day (1 to 31)" hint={BILLING_DAY_HINT} error={d.error}>
+        <Field
+          label="Billing day (1 to 31)"
+          hint={BILLING_DAY_HINT}
+          error={tried ? d.error : undefined}
+        >
           <TextInput inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value)} />
         </Field>
       </div>
@@ -149,6 +184,8 @@ function NameForm({
       )}
       {moved && (
         <Preview
+          all
+          intro="Every bill without a typed date changes, past ones too. Around today:"
           bills={changedBills(
             billingSettingsOf(c),
             { enteredDates: c.billDates, billingDay: d.value },
@@ -176,14 +213,15 @@ function DateForm({
   done: () => void;
 }) {
   const [date, setDate] = useState(from ?? '');
-  const [touched, setTouched] = useState(false);
+  const [tried, setTried] = useState(false);
   const taken = date !== from && c.billDates.includes(date);
   const error = taken ? 'This date is already entered' : dateProblem(date);
   const base = `/connections/${c.id}/bill-dates`;
   return (
     <EditForm
       label={from ? `Change the bill date ${longDate(from)}` : 'Add a bill date'}
-      blocked={error ? 'Pick a date that is not entered yet' : undefined}
+      blocked={!!error}
+      onBlocked={() => setTried(true)}
       onCancel={done}
       onSubmit={async () => {
         const failed = await send(
@@ -196,9 +234,9 @@ function DateForm({
       }}
     >
       <Field
-        label="Meter-reading date"
+        label="Bill date (day the meter was read)"
         hint="The date on the bill when the meter was read. That day belongs to the new bill, which starts at midnight."
-        error={(date || touched) && error ? error : undefined}
+        error={tried ? error : undefined}
       >
         <TextInput
           type="date"
@@ -206,7 +244,6 @@ function DateForm({
           max="2100-12-31"
           value={date}
           onChange={(e) => setDate(e.target.value)}
-          onBlur={() => setTouched(true)}
         />
       </Field>
       {!error && date !== from && (
@@ -239,7 +276,8 @@ function LoadForm({
 }) {
   const [kw, setKw] = useState(load ? String(load.kw) : '');
   const [start, setStart] = useState(load?.startDate ?? '');
-  const [touched, setTouched] = useState(false);
+  const [revision, setRevision] = useState(c.revision);
+  const [tried, setTried] = useState(false);
   const k = parseKw(kw);
   const taken = c.sanctionedLoads.some((l) => l.id !== load?.id && (l.startDate ?? '') === start);
   const dateError =
@@ -253,40 +291,30 @@ function LoadForm({
   return (
     <EditForm
       label={load ? 'Change the sanctioned load' : 'Add a sanctioned load'}
-      blocked={k.error || dateError ? 'Fix the highlighted fields first' : undefined}
+      blocked={!!(k.error || dateError)}
+      onBlocked={() => setTried(true)}
       onCancel={done}
       onSubmit={async () => {
-        const body = { startDate: start || null, kw: k.value };
-        const failed = load
-          ? await send(
-              {
-                method: 'PUT',
-                path: `${base}/${load.id}`,
-                body: { revision: c.revision, ...body },
-              },
-              c.revision,
-            )
-          : await send(
-              { method: 'POST', path: base, body: { revision: c.revision, ...body } },
-              c.revision,
-            );
+        const body = { revision, startDate: start || null, kw: k.value };
+        const failed = await send(
+          load
+            ? { method: 'PUT', path: `${base}/${load.id}`, body }
+            : { method: 'POST', path: base, body },
+          revision,
+          setRevision,
+        );
         if (failed === null) done();
         return failed;
       }}
     >
       <div className="k2-grid">
-        <Field label="Sanctioned load (kW)" error={kw || touched ? k.error : undefined}>
-          <TextInput
-            inputMode="decimal"
-            value={kw}
-            onChange={(e) => setKw(e.target.value)}
-            onBlur={() => setTouched(true)}
-          />
+        <Field label="Sanctioned load (kW)" error={tried ? k.error : undefined}>
+          <TextInput inputMode="decimal" value={kw} onChange={(e) => setKw(e.target.value)} />
         </Field>
         <Field
           label="Applies from"
-          hint="Empty = from the beginning. It holds until the next one starts. A change in the middle of a bill splits the charge by days."
-          error={dateError}
+          hint="The first day of this load. Leave empty only if it always applied. It holds until the next one starts. A change in the middle of a bill will split the charge by days once cost uses these settings."
+          error={tried ? dateError : undefined}
         >
           <TextInput
             type="date"
@@ -326,6 +354,7 @@ function MetersForm({
   done: () => void;
 }) {
   const [picked, setPicked] = useState<string[]>(c.assignedDeviceIds);
+  const [revision, setRevision] = useState(c.revision);
   // the meters that can feed a bill, and any stored one that no longer counts, so that it can be taken off
   const rows = state.incomers.filter((i) => i.assignable || picked.includes(i.deviceId));
   const otherBill = (i: BillingIncomer) =>
@@ -340,9 +369,10 @@ function MetersForm({
           {
             method: 'PUT',
             path: `/connections/${c.id}/incomers`,
-            body: { revision: c.revision, deviceIds: picked },
+            body: { revision, deviceIds: picked },
           },
-          c.revision,
+          revision,
+          setRevision,
         );
         if (failed === null) done();
         return failed;
@@ -392,28 +422,48 @@ export function ConnectionCard({
   canDates,
   assign,
   meterName,
+  onDeleted,
 }: CardProps) {
   const form = useOpenForm();
   const [allDates, setAllDates] = useState(false);
   const write = useBillingWrite(state.siteId);
   const problem = useWriteProblem(state.siteId);
-  const send: Send = async (w, sentRevision) => {
+  const send: Send = async (w, sent, onStale) => {
     try {
       await write.mutateAsync(w);
       return null;
     } catch (e) {
-      return problem(e, c.id, sentRevision, w.method === 'DELETE');
+      return problem(e, {
+        connectionId: c.id,
+        sent,
+        onStale,
+        deleting: w.method === 'DELETE',
+        dates: w.path.includes('/bill-dates'),
+      });
     }
   };
   /** `revision` is sent for the connection and its loads; a bill date is deleted without one. */
-  const remove = async (key: string, path: string, revision?: number) => {
+  const remove = async (
+    key: string,
+    path: string,
+    revision?: number,
+    onStale?: (revision: number) => void,
+    focus?: string,
+  ) => {
     const failed = await send(
       { method: 'DELETE', path: revision ? withRevision(path, revision) : path },
       revision,
+      onStale,
     );
-    if (failed === null) form.close(key);
+    if (failed === null) form.close(key, focus);
     return failed;
   };
+  const single = state.connections.length === 1;
+  const other = state.connections.length === 2 && state.connections.find((x) => x.id !== c.id);
+  const today = siteToday(state.timeZone);
+  // the first load that has not started yet; never shown as today's
+  const later = c.sanctionedLoads.find((l) => l.startDate !== null && l.startDate > today);
+  const laterText = later && ` From ${longDate(later.startDate!)}: ${kwText(later.kw)}.`;
   const id = `bill-${c.id}`;
   // a row with an open form stays when somebody else removed it, so that the typed value and the words stay
   const seenLoads = useRef(new Map<string, SanctionedLoad>());
@@ -447,17 +497,12 @@ export function ConnectionCard({
             aria-label={`Edit name and billing day of ${c.name}`}
             onClick={() => form.show('name')}
           >
-            Edit
+            Edit name and billing day
           </Button>
         )}
       </div>
       <p className="bill-now">This bill: {billWords(c.currentBill)}</p>
       <p className="k2-note">{billSourceText(c.currentBill)}</p>
-      {isShortBill(c.currentBill) && (
-        <p className="bill-warn">
-          This bill is shorter than {SHORT_BILL_DAYS} days. Check the bill dates below.
-        </p>
-      )}
 
       <dl className="bill-facts">
         <dt>Billing day</dt>
@@ -487,6 +532,12 @@ export function ConnectionCard({
           </>
         )}
       </dl>
+      {single && !assign && (
+        <p className="k2-note">
+          Every utility main meter of the site is on this bill. To add one, mark it as incomer in
+          the <Link to="/setup/hierarchy">Hierarchy</Link>.
+        </p>
+      )}
       {form.open === 'name' && (
         <NameForm c={c} timeZone={state.timeZone} send={send} done={() => form.close('name')} />
       )}
@@ -510,7 +561,9 @@ export function ConnectionCard({
         />
       )}
 
-      <h3 className="k2-h">Bill dates</h3>
+      <h3 className="k2-h" tabIndex={-1} data-focus="dates-h">
+        Bill dates
+      </h3>
       {dates.length === 0 ? (
         <p className="k2-note">No bill date entered yet.</p>
       ) : (
@@ -562,7 +615,15 @@ export function ConnectionCard({
                   />
                   <ConfirmDelete
                     question={`Delete the bill date ${longDate(d)}?`}
-                    onYes={() => remove(`deldate-${d}`, `/connections/${c.id}/bill-dates/${d}`)}
+                    onYes={() =>
+                      remove(
+                        `deldate-${d}`,
+                        `/connections/${c.id}/bill-dates/${d}`,
+                        undefined,
+                        undefined,
+                        'dates-h',
+                      )
+                    }
                     onNo={() => form.close(`deldate-${d}`)}
                   />
                 </div>
@@ -592,12 +653,17 @@ export function ConnectionCard({
         <p className="bill-unset">
           <b>Not set{c.sanctionedLoads.length > 0 ? ' for today' : ''}.</b> The bill then charges
           the measured demand, with no minimum from the sanctioned load.
+          {single && ' Gauges and demand alarms have no contract figure until one applies.'}
+          {laterText}
         </p>
       ) : (
-        <p className="bill-value">{kwText(c.sanctionedLoadKw)} today</p>
+        <p className="bill-value">
+          {kwText(c.sanctionedLoadKw)} today{later ? '.' : ''}
+          {laterText}
+        </p>
       )}
       <p className="k2-note">
-        {state.connections.length === 1 ? (
+        {single ? (
           'This is also the contract maximum demand used by gauges, reports and demand alarms.'
         ) : (
           <>
@@ -639,11 +705,13 @@ export function ConnectionCard({
                 {form.open === `delload-${l.id}` && (
                   <ConfirmDelete
                     question={`Delete the sanctioned load ${what}?`}
-                    onYes={() =>
+                    revision={c.revision}
+                    onYes={(revision, onStale) =>
                       remove(
                         `delload-${l.id}`,
                         `/connections/${c.id}/sanctioned-loads/${l.id}`,
-                        c.revision,
+                        revision,
+                        onStale,
                       )
                     }
                     onNo={() => form.close(`delload-${l.id}`)}
@@ -661,22 +729,31 @@ export function ConnectionCard({
       )}
       {form.open === 'addload' && <LoadForm c={c} send={send} done={() => form.close('addload')} />}
 
-      {canManage && state.connections.length > 1 && (
+      {canManage && !single && (
         <div className="bill-remove">
           {form.open === 'remove' ? (
             <ConfirmDelete
-              question={`Delete ${c.name}? Its bill dates and sanctioned loads go with it. ${
-                state.connections.length === 2
-                  ? `The meters it had will then feed ${state.connections.find((x) => x.id !== c.id)!.name}.`
-                  : 'The meters it had stay on no connection until you choose one for them.'
+              question={`Delete ${c.name}? Its bill dates and sanctioned loads go with it.${
+                other
+                  ? ` All main meters will then be on ${other.name}. ${
+                      other.sanctionedLoadKw === null
+                        ? `Gauges, reports and demand alarms will then have no contract figure: ${other.name} has no sanctioned load for today.`
+                        : `The contract figure for gauges, reports and demand alarms will then be ${kwText(other.sanctionedLoadKw)}, the sanctioned load of ${other.name}.`
+                    }`
+                  : ''
               }`}
-              onYes={() => remove('remove', `/connections/${c.id}`, c.revision)}
+              revision={c.revision}
+              onYes={async (revision, onStale) => {
+                const failed = await remove('remove', `/connections/${c.id}`, revision, onStale);
+                if (failed === null) onDeleted();
+                return failed;
+              }}
               onNo={() => form.close('remove')}
             />
           ) : c.assignedDeviceIds.length > 0 ? (
             <>
-              <Button size="sm" disabled>
-                Delete {c.name}
+              <Button size="sm" disabled aria-label={`Delete this connection: ${c.name}`}>
+                Delete this connection
               </Button>
               <p className="k2-note">
                 It still has meters assigned ({c.assignedDeviceIds.map(meterName).join(', ')}). Take
@@ -684,8 +761,13 @@ export function ConnectionCard({
               </p>
             </>
           ) : (
-            <Button size="sm" data-focus="remove" onClick={() => form.show('remove')}>
-              Delete {c.name}
+            <Button
+              size="sm"
+              data-focus="remove"
+              aria-label={`Delete this connection: ${c.name}`}
+              onClick={() => form.show('remove')}
+            >
+              Delete this connection
             </Button>
           )}
         </div>

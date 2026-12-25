@@ -39,15 +39,15 @@ for (const [width, height] of SIZES) {
 
     // a bill date typed and saved without the mouse
     await page.getByRole('button', { name: 'Add bill date' }).press('Enter');
-    await expect(page.getByLabel('Meter-reading date')).toBeFocused();
-    await page.getByLabel('Meter-reading date').fill('2026-01-05');
+    await expect(page.getByLabel('Bill date (day the meter was read)')).toBeFocused();
+    await page.getByLabel('Bill date (day the meter was read)').fill('2026-01-05');
     // Save turns from grey to green over a short transition; axe must see the finished colour
     await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCSS(
       'background-color',
       'rgb(55, 125, 63)',
     );
     await clean(page);
-    await page.getByLabel('Meter-reading date').press('Enter');
+    await page.getByLabel('Bill date (day the meter was read)').press('Enter');
     await expect(page.getByRole('button', { name: 'Add bill date' })).toBeFocused();
     await expect(page.getByRole('list', { name: /^Bill dates/ })).toContainText('5 January 2026');
 

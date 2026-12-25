@@ -233,7 +233,7 @@ describe('utility connections e2e (PostgreSQL)', () => {
       await call('engineer', 'POST', date, { date: d });
     }
     expect((await state()).warnings.join(' ')).toContain(
-      'the bill from 2027-01-05 to 2027-03-04 is 59 days long',
+      'the bill from 5 January 2027 to 4 March 2027 is 59 days long',
     );
     for (const d of ['2027-01-05', '2027-03-05']) await call('engineer', 'DELETE', `${date}/${d}`);
     expect((await state()).warnings).toEqual([]);

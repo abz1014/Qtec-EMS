@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { UtilityBillingResponse } from '@qtech-ems/contracts';
+import type { QueryClient } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { billingHandler, bumpMockBillingRevision } from '@/shared/api/mock/handlers/billing';
 import { backend, wrap, type Override } from '../../testBackend';
@@ -23,7 +24,7 @@ const off = (el: HTMLElement) =>
 const now = () => screen.findByText(/^This bill:/);
 const addDate = async (date: string) => {
   await press('Add bill date');
-  type('Meter-reading date', date);
+  type('Bill date (day the meter was read)', date);
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Add bill date' });
 };
@@ -51,10 +52,20 @@ describe('BillPage', () => {
     const { qc } = backend('admin');
     wrap(qc, <BillPage />);
     expect(await now()).toHaveTextContent('This bill: 1 December to 31 December');
-    expect(screen.getByText(/bill dates not set\)\./)).toBeInTheDocument();
+    expect(screen.getByText(/because no bill date is entered/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Every utility main meter of the site is on this bill/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Hierarchy' })).toHaveAttribute(
+      'href',
+      '/setup/hierarchy',
+    );
+    expect(
+      screen.getByText(/are not used for cost yet\. The sanctioned load is used/),
+    ).toBeInTheDocument();
     expect(screen.getByText('750 kW today')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Choose meters/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Delete Utility/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Delete this connection/ })).toBeNull();
     expect(screen.queryByText(/same prices/)).toBeNull();
     expect(screen.getByText(/also the contract maximum demand/)).toBeInTheDocument();
   });
@@ -72,7 +83,7 @@ describe('BillPage', () => {
 
     await press('Add bill date');
     expect(screen.getByText(/That day belongs to the new bill/)).toBeInTheDocument();
-    type('Meter-reading date', '2027-01-07');
+    type('Bill date (day the meter was read)', '2027-01-07');
     expect(screen.getByRole('status')).toHaveTextContent(
       '5 December 2026 to 6 January 2027 (33 days)',
     );
@@ -83,7 +94,7 @@ describe('BillPage', () => {
     expect(calls.find((c) => c.path.endsWith('/bill-dates'))?.body).toEqual({ date: '2027-01-07' });
 
     await press('Change bill date 7 January 2027');
-    type('Meter-reading date', '2027-01-03');
+    type('Bill date (day the meter was read)', '2027-01-03');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await press('Delete bill date 3 January 2027');
     await press('Yes, delete');
@@ -95,7 +106,7 @@ describe('BillPage', () => {
     wrap(qc, <BillPage />);
     await addDate('2026-12-05');
     await press('Add bill date');
-    type('Meter-reading date', '2026-12-15');
+    type('Bill date (day the meter was read)', '2026-12-15');
     expect(screen.getByRole('status')).toHaveTextContent('shorter than 20 days');
     expect(off(screen.getByRole('button', { name: 'Save' }))).toBe(false);
   });
@@ -105,7 +116,7 @@ describe('BillPage', () => {
     wrap(qc, <BillPage />);
     await addDate('2026-10-05');
     await press('Add bill date');
-    type('Meter-reading date', '2027-01-05');
+    type('Bill date (day the meter was read)', '2027-01-05');
     expect(screen.getByRole('status')).toHaveTextContent('longer than 40 days');
     expect(off(screen.getByRole('button', { name: 'Save' }))).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -121,6 +132,8 @@ describe('BillPage', () => {
     await press('Edit name and billing day of Utility connection');
     type('Billing day (1 to 31)', '40');
     type('Name', ' ');
+    expect(screen.queryByText('Enter a name')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText('Enter a day from 1 to 31, or leave it empty')).toBeInTheDocument();
     expect(screen.getByText('Enter a name')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -129,7 +142,9 @@ describe('BillPage', () => {
     expect(await button('Edit name and billing day of Utility connection')).toHaveFocus();
 
     await press('Add sanctioned load');
+    expect(screen.queryByText(/already a load from the beginning/)).toBeNull();
     type('Sanctioned load (kW)', '-5');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText('Enter a number of kW above 0')).toBeInTheDocument();
     expect(
       screen.getByText('There is already a load from the beginning: pick a start date'),
@@ -189,7 +204,7 @@ describe('BillPage', () => {
     wrap(qc, <BillPage />);
     await addDate('2026-12-05');
     await press('Change bill date 5 December 2026');
-    type('Meter-reading date', '2026-12-07');
+    type('Bill date (day the meter was read)', '2026-12-07');
     billingHandler({
       path: '/billing/sites/site1/connections/conn-1/bill-dates/2026-12-05',
       url: new URL('http://x'),
@@ -199,7 +214,7 @@ describe('BillPage', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('is no longer there');
-    expect(screen.getByLabelText('Meter-reading date')).toHaveValue('2026-12-07');
+    expect(screen.getByLabelText('Bill date (day the meter was read)')).toHaveValue('2026-12-07');
   });
 
   it('lets a stored meter that may not stay be taken off, and says past bills change', async () => {
@@ -238,10 +253,10 @@ describe('BillPage', () => {
     type('Name', 'Renamed');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await press('Add bill date');
-    type('Meter-reading date', '2027-01-05');
+    type('Bill date (day the meter was read)', '2027-01-05');
     answer();
     expect(await screen.findByRole('heading', { level: 2, name: 'Renamed' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Meter-reading date')).toHaveValue('2027-01-05');
+    expect(screen.getByLabelText('Bill date (day the meter was read)')).toHaveValue('2027-01-05');
   });
 
   it('shows the server words for a taken name', async () => {
@@ -278,7 +293,7 @@ describe('BillPage', () => {
     expect(taken).toBeDisabled();
     expect(taken.closest('label')).toHaveTextContent('(on Second bill)');
 
-    const del = screen.getByRole('button', { name: 'Delete Second bill' });
+    const del = screen.getByRole('button', { name: 'Delete this connection: Second bill' });
     expect(del).toBeDisabled();
     expect(screen.getByText(/It still has meters assigned \(Main/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -288,9 +303,9 @@ describe('BillPage', () => {
     await waitFor(() =>
       expect(screen.queryByText(/It still has meters assigned \(Main/)).toBeNull(),
     );
-    await press('Delete Second bill');
+    await press('Delete this connection: Second bill');
     expect(screen.getByRole('group')).toHaveTextContent(
-      'The meters it had will then feed Utility connection.',
+      'All main meters will then be on Utility connection.',
     );
     await press('Yes, delete');
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Second bill' })).toBeNull());
@@ -324,7 +339,7 @@ describe('BillPage', () => {
     );
     wrap(qc, <BillPage />);
     expect(await screen.findByText(/no main meter yet/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Hierarchy' })).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'Hierarchy' })).not.toHaveLength(0);
     expect(screen.getByText('Not set.', { selector: 'dd b' })).toBeInTheDocument();
     expect(screen.getByText(/A month with no entered date/)).toBeInTheDocument();
     expect(screen.getByText(/no minimum from the sanctioned load/)).toBeInTheDocument();
@@ -358,7 +373,7 @@ describe('BillPage', () => {
     );
     wrap(qc, <BillPage />);
     await press('Edit name and billing day of Utility connection');
-    expect(screen.getByRole('radio', { name: /minute by minute/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /at the same moment/ })).toBeChecked();
     expect(screen.getByText('The second option has no effect yet.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: /own highest demand/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -401,7 +416,10 @@ describe('BillPage', () => {
         : undefined,
     );
     wrap(qc, <BillPage />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('not available on SQL Server');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This page is not available on this installation (SQL Server).',
+    );
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Add/ })).toBeNull();
   });
@@ -416,5 +434,250 @@ describe('BillPage', () => {
     );
     wrap(qc, <BillPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Not available on this database');
+  });
+});
+
+/** Another tab or person: the state on screen is read again while a form is open. */
+const othersSave = async (qc: QueryClient, name = 'Theirs') => {
+  bumpMockBillingRevision(name);
+  await qc.invalidateQueries({ queryKey: ['billing'] });
+  await screen.findByRole('heading', { level: 2, name });
+};
+const api = (method: string, rest: string, body?: unknown) => {
+  const url = new URL(`http://x/billing/sites/site1${rest}`);
+  return billingHandler({ path: url.pathname, url, method, body, headers: new Headers() })!;
+};
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+const saysStale = async (words = 'Somebody else saved this connection') => {
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(words);
+  await waitFor(() => expect(alert).toHaveFocus());
+};
+
+describe('two people at once, with the page refreshed in between', () => {
+  it('name and billing day: 409, their change stays until the save is pressed again', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press('Edit name and billing day of Utility connection');
+    type('Name', 'Mine');
+    await othersSave(qc);
+    save();
+    await saysStale();
+    expect(screen.getByRole('heading', { level: 2, name: 'Theirs' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('Mine');
+    save();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Mine' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Add sanctioned load', 'Applies from'],
+    [/^Change sanctioned load 750/, 'Sanctioned load (kW)'],
+  ])('sanctioned load (%s): 409', async (open, field) => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press(open);
+    type('Sanctioned load (kW)', '900');
+    if (field === 'Applies from') type(field, '2026-12-10');
+    await othersSave(qc);
+    save();
+    await saysStale();
+    expect(screen.getByText('750 kW today')).toBeInTheDocument();
+    save();
+    expect(await screen.findByText('900 kW today')).toBeInTheDocument();
+  });
+
+  it('meters: the form shows the conflict', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press('Add another utility connection');
+    type('Name', 'Second bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    await press('Choose meters for Second bill');
+    fireEvent.click(within(screen.getByRole('group')).getByRole('checkbox'));
+    api('PUT', '/connections/conn-new-1', { revision: 1, name: 'Theirs', billingDay: null });
+    await qc.invalidateQueries({ queryKey: ['billing'] });
+    await screen.findByRole('heading', { level: 2, name: 'Theirs' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save meters' }));
+    await saysStale();
+    expect(screen.getAllByText(/This bill has no meter/)).toHaveLength(2);
+    expect(within(screen.getByRole('group')).getByRole('checkbox')).toBeChecked();
+  });
+
+  it('a load delete and a connection delete delete nothing', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press(/^Delete sanctioned load 750/);
+    await othersSave(qc);
+    await press('Yes, delete');
+    await saysStale('nothing was deleted');
+    expect(screen.getByText('750 kW today')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
+
+    await press('Add another utility connection');
+    type('Name', 'Second bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    await press('Delete this connection: Second bill');
+    api('PUT', '/connections/conn-new-1', { revision: 1, name: 'Renamed', billingDay: null });
+    await qc.invalidateQueries({ queryKey: ['billing'] });
+    await screen.findByRole('heading', { level: 2, name: 'Renamed' });
+    await press('Yes, delete');
+    await saysStale('nothing was deleted');
+    expect(screen.getByRole('heading', { level: 2, name: 'Renamed' })).toBeInTheDocument();
+  });
+});
+
+describe('what the page says', () => {
+  it('a date in a far year: no list, the typed value stays', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await addDate('2026-12-05');
+    await press('Add bill date');
+    type('Bill date (day the meter was read)', '2096-12-05');
+    expect(screen.getByRole('status')).toHaveTextContent('Too many bills change to list them');
+    expect(screen.getByLabelText('Bill date (day the meter was read)')).toHaveValue('2096-12-05');
+  });
+
+  it('billing day: says past bills change and lists them all', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press('Edit name and billing day of Utility connection');
+    type('Billing day (1 to 31)', '5');
+    const preview = screen.getByRole('status');
+    expect(preview).toHaveTextContent(
+      'Every bill without a typed date changes, past ones too. Around today:',
+    );
+    expect(preview).not.toHaveTextContent(/And \d+ more/);
+    expect(within(preview).getAllByRole('listitem').length).toBeGreaterThan(4);
+  });
+
+  it('a load that starts later is named and never shown as today, to the second', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press('Add sanctioned load');
+    type('Sanctioned load (kW)', '900');
+    type('Applies from', '2027-03-01');
+    save();
+    await waitFor(() =>
+      expect(screen.getByText(/750 kW today/)).toHaveTextContent(
+        '750 kW today. From 1 March 2027: 900 kW.',
+      ),
+    );
+    expect(screen.queryByText(/900 kW today/)).toBeNull();
+  });
+
+  it.each([
+    ['2027-02-28T23:59:59+05:00', '750 kW today. From 1 March 2027: 900 kW.'],
+    ['2027-03-01T00:00:00+05:00', '900 kW today'],
+  ])('at %s shows "%s"', async (at, words) => {
+    vi.setSystemTime(new Date(at));
+    api('POST', '/connections/conn-1/sanctioned-loads', {
+      revision: 1,
+      startDate: '2027-03-01',
+      kw: 900,
+    });
+    const { qc } = backend('admin');
+    api('POST', '/connections/conn-1/sanctioned-loads', {
+      revision: 1,
+      startDate: '2027-03-01',
+      kw: 900,
+    });
+    wrap(qc, <BillPage />);
+    expect(await screen.findByText(/kW today/)).toHaveTextContent(words);
+  });
+
+  it('with no load says that gauges and alarms have no contract figure', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press(/^Delete sanctioned load 750/);
+    await press('Yes, delete');
+    expect(
+      await screen.findByText(/Gauges and demand alarms have no contract figure/),
+    ).toBeInTheDocument();
+  });
+
+  it('adding a connection says what happens to the meters; deleting it names the figure', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await press('Add another utility connection');
+    expect(
+      screen.getByText(/no main meter is on any bill until you choose the meters for both/),
+    ).toHaveTextContent('Past bills change too.');
+    type('Name', 'Second bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    await press('Delete this connection: Second bill');
+    expect(screen.getByRole('group')).toHaveTextContent(
+      'The contract figure for gauges, reports and demand alarms will then be 750 kW, the sanctioned load of Utility connection.',
+    );
+    await press('Yes, delete');
+    await waitFor(async () => expect(await button('Add another utility connection')).toHaveFocus());
+  });
+
+  it('moves the focus to the Bill dates heading after a date is deleted', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <BillPage />);
+    await addDate('2026-12-05');
+    await press('Delete bill date 5 December 2026');
+    await press('Yes, delete');
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 3, name: 'Bill dates' })).toHaveFocus(),
+    );
+  });
+
+  it('a saved load makes the contract figure be read again', async () => {
+    const { qc } = backend('admin');
+    const seen = vi.spyOn(qc, 'invalidateQueries');
+    wrap(qc, <BillPage />);
+    await press('Add sanctioned load');
+    type('Sanctioned load (kW)', '900');
+    type('Applies from', '2026-12-10');
+    save();
+    await screen.findByText('900 kW today');
+    expect(seen).toHaveBeenCalledWith({ queryKey: ['site-settings', 'site1'] });
+  });
+
+  it.each([
+    ['no answer', undefined, 'The server did not confirm the save. It may or may not'],
+    ['a 500 without words', 500, 'The server did not confirm the save.'],
+    ['403', 403, 'Only administrators can change this.'],
+  ])('a failed save (%s) is said in plain words', async (_what, status, words) => {
+    const { qc } = backend('admin', (method) => {
+      if (method !== 'PUT') return undefined;
+      if (!status) throw new TypeError('Failed to fetch');
+      return new Response(JSON.stringify({ message: 'Internal server error' }), { status });
+    });
+    wrap(qc, <BillPage />);
+    await press('Edit name and billing day of Utility connection');
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+  });
+
+  it('says who may change bill dates on a 403', async () => {
+    const { qc } = backend('engineer', (method) =>
+      method === 'POST'
+        ? new Response(JSON.stringify({ message: 'Insufficient role' }), { status: 403 })
+        : undefined,
+    );
+    wrap(qc, <BillPage />);
+    await press('Add bill date');
+    type('Bill date (day the meter was read)', '2026-12-05');
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Only engineers and administrators can change bill dates.',
+    );
+  });
+
+  it('offers to try a failed load again, and has words while loading', async () => {
+    let fail = true;
+    const { qc } = backend('admin', (_m, path) =>
+      fail && path.startsWith('/billing/')
+        ? new Response(JSON.stringify({ message: 'Database is down' }), { status: 500 })
+        : undefined,
+    );
+    wrap(qc, <BillPage />);
+    expect(screen.getByText('Loading the bill settings')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Database is down');
+    fail = false;
+    await press('Try again');
+    expect(await now()).toBeInTheDocument();
   });
 });

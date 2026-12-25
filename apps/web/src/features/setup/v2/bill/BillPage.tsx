@@ -4,16 +4,28 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '@/app/auth';
 import { Button, Field, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { ApiError } from '@/shared/api/client';
 import { useDevices } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../tariff/setupCard.css';
 import './bill.css';
 import { ConnectionCard, retiredText } from './ConnectionCard';
-import { BILLING_DAY_HINT, nameProblem, parseBillingDay } from './model';
+import { BILLING_DAY_HINT, NOT_ON_SQL_SERVER, nameProblem, parseBillingDay } from './model';
 import { EditForm } from './parts';
 import { useBilling, useBillingWrite, useWriteProblem } from './useBilling';
 
-function AddConnection({ siteId, first }: { siteId: string; first: boolean }) {
+function AddConnection({
+  state,
+  focusAsk,
+}: {
+  state: UtilityBillingResponse;
+  /** Raised to bring the focus here (after a connection was deleted). */
+  focusAsk: number;
+}) {
+  const siteId = state.siteId;
+  const first = state.connections.length === 0;
+  const only = state.connections.length === 1 ? state.connections[0]! : null;
+  const [tried, setTried] = useState(false);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [day, setDay] = useState('');
@@ -25,12 +37,16 @@ function AddConnection({ siteId, first }: { siteId: string; first: boolean }) {
     if (!open && back.current) opener.current?.focus();
     back.current = open;
   }, [open]);
+  useEffect(() => {
+    if (focusAsk > 0) opener.current?.focus();
+  }, [focusAsk]);
   const d = parseBillingDay(day);
   const nameError = nameProblem(name);
   const close = () => {
     setOpen(false);
     setName('');
     setDay('');
+    setTried(false);
   };
   if (!open)
     return (
@@ -49,10 +65,19 @@ function AddConnection({ siteId, first }: { siteId: string; first: boolean }) {
         Add one only for a separate bill from the utility. It has its own bill dates and sanctioned
         load and uses the same prices. With two or more, choose which main meters feed each.
       </p>
+      {only && (
+        <p className="bill-warn">
+          {only.assignedDeviceIds.length === 0
+            ? 'After you add it, no main meter is on any bill until you choose the meters for both connections.'
+            : 'After you add it, only the meters already chosen stay on a bill until you choose the others.'}{' '}
+          Past bills change too.
+        </p>
+      )}
       <EditForm
         label="New utility connection"
         submitLabel="Add connection"
-        blocked={nameError || d.error ? 'Give it a name first' : undefined}
+        blocked={!!(nameError || d.error)}
+        onBlocked={() => setTried(true)}
         onCancel={close}
         onSubmit={async () => {
           try {
@@ -69,10 +94,14 @@ function AddConnection({ siteId, first }: { siteId: string; first: boolean }) {
         }}
       >
         <div className="k2-grid">
-          <Field label="Name" error={name ? nameError : undefined}>
+          <Field label="Name" error={tried ? nameError : undefined}>
             <TextInput value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <Field label="Billing day (1 to 31)" hint={BILLING_DAY_HINT} error={d.error}>
+          <Field
+            label="Billing day (1 to 31)"
+            hint={BILLING_DAY_HINT}
+            error={tried ? d.error : undefined}
+          >
             <TextInput inputMode="numeric" value={day} onChange={(e) => setDay(e.target.value)} />
           </Field>
         </div>
@@ -85,6 +114,7 @@ function Connections({ state }: { state: UtilityBillingResponse }) {
   const { can } = useAuth();
   const canManage = can('billing.manage');
   const canDates = can('billing.dates.write');
+  const [deleted, setDeleted] = useState(0);
   const devices = useDevices();
   const names = new Map((devices.data ?? []).map((d) => [d.id, d.name]));
   const meterName = (id: string) => names.get(id) ?? id;
@@ -111,7 +141,7 @@ function Connections({ state }: { state: UtilityBillingResponse }) {
       )}
       {!state.incomers.some((i) => i.assignable) && (
         <p className="bill-warn">
-          This site has no main meter yet, so no bill has any energy. Mark the incomer meter in the{' '}
+          This site has no main meter yet, so no bill has any energy. Mark it as incomer in the{' '}
           <Link to="/setup/hierarchy">Hierarchy</Link>.
         </p>
       )}
@@ -141,6 +171,7 @@ function Connections({ state }: { state: UtilityBillingResponse }) {
           canDates={canDates}
           assign={several || loose || stuck}
           meterName={meterName}
+          onDeleted={() => setDeleted((n) => n + 1)}
         />
       ))}
       {otherSupply.length > 0 && (
@@ -149,7 +180,7 @@ function Connections({ state }: { state: UtilityBillingResponse }) {
           {otherSupply.map((i) => meterName(i.deviceId)).join(', ')}.
         </p>
       )}
-      {canManage && <AddConnection siteId={state.siteId} first={state.connections.length === 0} />}
+      {canManage && <AddConnection state={state} focusAsk={deleted} />}
     </>
   );
 }
@@ -172,16 +203,28 @@ export function BillPage() {
           together.
         </p>
         <p className="k2-note">
-          Cost and demand figures do not use these settings yet: they still follow the calendar
-          month.
+          Bill dates, billing day and meters are not used for cost yet. The sanctioned load is used
+          by gauges, reports and demand alarms.
         </p>
       </section>
       {q.isError ? (
-        <p role="alert" className="bill-warn">
-          Could not load the bill settings. {errorText(q.error)}
-        </p>
+        q.error instanceof ApiError && q.error.status === 409 ? (
+          <p role="alert" className="bill-warn">
+            {NOT_ON_SQL_SERVER}
+          </p>
+        ) : (
+          <div role="alert" className="bill-warn">
+            <p>Could not load the bill settings. {errorText(q.error)}</p>
+            <Button size="sm" onClick={() => void q.refetch()}>
+              Try again
+            </Button>
+          </div>
+        )
       ) : !q.data ? (
-        <Skeleton height={200} />
+        <div role="status">
+          <span className="sr-only">Loading the bill settings</span>
+          <Skeleton height={200} />
+        </div>
       ) : (
         <Connections key={q.data.siteId} state={q.data} />
       )}

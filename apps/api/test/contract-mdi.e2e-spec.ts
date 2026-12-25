@@ -146,9 +146,74 @@ describe('contract MDI is the sanctioned load e2e', () => {
       );
     expect(await set('650')).toBe(0);
     expect(await loads()).toEqual([[null, 650]]);
+    const audit = await db.query(
+      `SELECT actor_name, detail FROM app.audit_event WHERE action = 'settings_update'
+        ORDER BY id DESC LIMIT 1`,
+    );
+    expect(audit.rows[0].actor_name).toMatch(/^cli:/);
+    expect(audit.rows[0].detail).toEqual({
+      contractMdiKw: 650,
+      previous: { contractMdiKw: null },
+      via: 'cli',
+    });
+    const by = await db.query('SELECT updated_by FROM app.sanctioned_load');
+    expect(by.rows[0].updated_by).toMatch(/^cli:/);
+    expect(await set('10000001')).toBe(2);
+    expect(await loads()).toEqual([[null, 650]]);
     await addLoad('2020-01-01', 900);
     expect(await set('1000')).not.toBe(0);
     expect(out.join('\n')).toContain('dated values');
+  });
+
+  it('a load starts at 00:00 site time on its start date, not a second earlier', async () => {
+    await addLoad(null, 750);
+    await addLoad('2027-03-01', 900);
+    const at = async (instant: string) => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.parse(instant));
+      try {
+        return [...(await everyReader()), (await main()).sanctionedLoadKw];
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    expect(await at('2027-02-28T23:59:59+05:00')).toEqual([750, 750, 750, 750]);
+    expect(await at('2027-03-01T00:00:00+05:00')).toEqual([900, 900, 900, 900]);
+  });
+
+  it('a saved contract MDI waits for the lock of the site, as the page does', async () => {
+    await db.query('BEGIN');
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('utility_billing:' || $1, 0))`, [
+      's1',
+    ]);
+    let done = false;
+    const saving = app
+      .get(SettingsRepository)
+      .put('s1', SETTING_CONTRACT_MDI_KW, { v: 500 })
+      .then(() => (done = true));
+    try {
+      await new Promise((r) => setTimeout(r, 700));
+      expect(done).toBe(false);
+    } finally {
+      await db.query('COMMIT');
+    }
+    await saving;
+    expect(await loads()).toEqual([[null, 500]]);
+  });
+
+  it('warns of saved bills shorter than 20 and longer than 40 days, with dates as on the page', async () => {
+    const c = await main();
+    for (const date of ['2026-10-05', '2026-10-15', '2026-12-25']) {
+      await call('POST', `${BILL}/connections/${c.id}/bill-dates`, { date });
+    }
+    const { warnings } = (await call('GET', BILL)).body as UtilityBillingResponse;
+    expect(warnings).toContain(
+      '"Utility connection": the bill from 5 October 2026 to 14 October 2026 is 10 days long. ' +
+        'Check whether a bill date is wrong.',
+    );
+    expect(warnings).toContain(
+      '"Utility connection": the bill from 15 October 2026 to 24 December 2026 is 71 days long. ' +
+        'Check whether a bill date is missing.',
+    );
   });
 
   it('with two connections the settings keep the figure that was in force, until one is left', async () => {

@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
+import { ApiError } from '@/shared/api/client';
 import { useHeldCount } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
@@ -333,6 +334,7 @@ function Tiles() {
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
     kpiEntries: kpi.data,
     bills: billing.data?.connections,
+    billsUnavailable: billing.error instanceof ApiError && billing.error.status === 409,
     productionDay: calendar.data
       ? {
           dayStart: calendar.data.today.dayStart,

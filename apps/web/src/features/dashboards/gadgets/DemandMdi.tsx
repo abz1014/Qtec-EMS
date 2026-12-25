@@ -2,6 +2,7 @@ import { useQueries } from '@tanstack/react-query';
 import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
+import { useSingleConnection } from '@/features/setup/v2/bill/useBilling';
 import { api } from '@/shared/api/client';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { Trend } from '@/shared/api/types';
@@ -204,6 +205,18 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
   return { state: 'ready', data };
 }
 
+/** With one utility connection the figure is typed on the bill page; the Limits field is then locked. */
+function NoContractHint() {
+  const single = useSingleConnection();
+  return (
+    <p className="gx-note">
+      {single
+        ? 'Set the sanctioned load in Setup › Utility connection (bill) to compare the peak against it.'
+        : 'Set the contract maximum demand in Setup › Limits and targets to compare the peak against it.'}
+    </p>
+  );
+}
+
 function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) {
   return (
     <div className="gx-kpi" data-size={ctx.size}>
@@ -270,10 +283,7 @@ function View({ data, ctx }: { data: DemandData; ctx: GadgetContext<Options> }) 
           <Pill tone="nd" shape>
             MDI not configured
           </Pill>
-          <p className="gx-note">
-            Set the contract maximum demand in Setup › Limits and targets to compare the peak
-            against it.
-          </p>
+          <NoContractHint />
         </div>
       )}
       {data.sourceNote && <p className="gx-note">{data.sourceNote}</p>}

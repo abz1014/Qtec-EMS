@@ -151,8 +151,8 @@ function SettingsForm({ data }: { data: SiteSettings }) {
           ))}
           {fromBill && g.fields.some((f) => f.name === 'contractMdiKw') && (
             <p className="m-0 text-sm text-muted">
-              The contract maximum demand is the sanctioned load of the utility connection. Change
-              it on the{' '}
+              The contract maximum demand is the sanctioned load of the utility connection.{' '}
+              {reason ? 'An administrator changes it' : 'Change it'} on the{' '}
               <Link className="underline" to="/setup/utility-connection">
                 Utility connection (bill)
               </Link>{' '}

@@ -2,6 +2,7 @@ import type { UtilityBillingResponse } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorText } from '@/features/account/errors';
 import { ApiError, request } from '@/shared/api/client';
+import { useActiveSite } from '@/shared/site';
 
 export const billingKey = (siteId: string | undefined) => ['billing', siteId] as const;
 
@@ -35,8 +36,33 @@ export function useBillingWrite(siteId: string) {
           ? {}
           : { body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }),
       }),
-    onSuccess: (state) => qc.setQueryData(billingKey(siteId), state),
+    onSuccess: (state) => {
+      qc.setQueryData(billingKey(siteId), state);
+      // the contract figure of the gauges and of Limits and targets is the sanctioned load
+      void qc.invalidateQueries({ queryKey: ['site-settings', siteId] });
+    },
   });
+}
+
+/** True when the site has exactly one utility connection: its sanctioned load is then the contract figure. */
+export function useSingleConnection(): boolean {
+  const { siteId } = useActiveSite();
+  return useBilling(siteId).data?.connections.length === 1;
+}
+
+export const NOT_CONFIRMED =
+  'The server did not confirm the save. It may or may not have been saved. ' +
+  'Reload the page and check before you save again.';
+
+export interface Failed {
+  connectionId?: string;
+  /** The revision that was sent; absent for bill dates and a new connection. */
+  sent?: number;
+  deleting?: boolean;
+  /** The write was on a bill date, which engineers may change too. */
+  dates?: boolean;
+  /** Called when somebody else's change was said: the next save then replaces it knowingly. */
+  onStale?: (revision: number) => void;
 }
 
 /**
@@ -46,20 +72,34 @@ export function useBillingWrite(siteId: string) {
  */
 export function useWriteProblem(siteId: string) {
   const qc = useQueryClient();
-  return async (
-    e: unknown,
-    connectionId?: string,
-    sentRevision?: number,
-    deleting?: boolean,
-  ): Promise<string> => {
-    if (!(e instanceof ApiError) || ![404, 409, 500].includes(e.status)) return errorText(e);
-    await qc.refetchQueries({ queryKey: billingKey(siteId) });
+  return async (e: unknown, failed: Failed = {}): Promise<string> => {
+    const refresh = () => {
+      void qc.invalidateQueries({ queryKey: ['site-settings', siteId] });
+      return qc.refetchQueries({ queryKey: billingKey(siteId) });
+    };
+    // no answer at all, or one from something in between
+    if (!(e instanceof ApiError) || [502, 503, 504].includes(e.status)) {
+      void refresh();
+      return NOT_CONFIRMED;
+    }
+    if (e.status === 403) {
+      return failed.dates
+        ? 'Only engineers and administrators can change bill dates.'
+        : 'Only administrators can change this.';
+    }
+    if (e.status === 500) {
+      await refresh();
+      return e.body?.message?.includes('was saved') ? e.body.message : NOT_CONFIRMED;
+    }
+    if (e.status !== 409 && e.status !== 404) return errorText(e);
+    await refresh();
     const now = qc
       .getQueryData<UtilityBillingResponse>(billingKey(siteId))
-      ?.connections.find((c) => c.id === connectionId);
-    if (e.status === 409 && now && sentRevision !== undefined && now.revision !== sentRevision) {
+      ?.connections.find((c) => c.id === failed.connectionId);
+    if (e.status === 409 && now && failed.sent !== undefined && now.revision !== failed.sent) {
+      failed.onStale?.(now.revision);
       const start = 'Somebody else saved this connection while you were working, so ';
-      return deleting
+      return failed.deleting
         ? `${start}nothing was deleted. The page now shows their values: check them, then press ` +
             'Yes, delete again, or Keep.'
         : `${start}nothing was saved. What you typed is still here. The page now shows their ` +

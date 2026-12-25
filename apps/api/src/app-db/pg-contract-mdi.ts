@@ -75,7 +75,12 @@ export async function storeContractMdi(tx: AppTx, siteId: string, value: unknown
  * A save of the contract maximum demand (the settings route and the CLI). It writes the sanctioned load only where
  * that cannot change its history: no load yet, or one value "from the beginning". With dated values it refuses.
  */
-export async function writeContractMdi(tx: AppTx, siteId: string, value: unknown): Promise<void> {
+export async function writeContractMdi(
+  tx: AppTx,
+  siteId: string,
+  value: unknown,
+  by: string | null = null,
+): Promise<void> {
   await tx.query(BILLING_LOCK, [siteId]);
   const c = await onlyConnection(tx, siteId);
   const next = settingNumber(value);
@@ -90,20 +95,21 @@ export async function writeContractMdi(tx: AppTx, siteId: string, value: unknown
     if (next === null) {
       await tx.execute('DELETE FROM sanctioned_load WHERE connection_id = $1', [c.id]);
     } else if (first) {
-      await tx.execute('UPDATE sanctioned_load SET kw = $2, updated_at = now() WHERE id = $1', [
-        first.id,
-        next,
-      ]);
+      await tx.execute(
+        'UPDATE sanctioned_load SET kw = $2, updated_at = now(), updated_by = $3 WHERE id = $1',
+        [first.id, next, by],
+      );
     } else {
-      await tx.execute('INSERT INTO sanctioned_load (id, connection_id, kw) VALUES ($1, $2, $3)', [
-        randomUUID(),
-        c.id,
-        next,
-      ]);
+      await tx.execute(
+        `INSERT INTO sanctioned_load (id, connection_id, kw, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $4)`,
+        [randomUUID(), c.id, next, by],
+      );
     }
     await tx.execute(
-      'UPDATE utility_connection SET revision = revision + 1, updated_at = now() WHERE id = $1',
-      [c.id],
+      `UPDATE utility_connection SET revision = revision + 1, updated_at = now(), updated_by = $2
+        WHERE id = $1`,
+      [c.id, by],
     );
   }
   await storeContractMdi(tx, siteId, value);

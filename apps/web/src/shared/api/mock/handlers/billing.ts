@@ -19,6 +19,7 @@ import {
   billingPeriodForDate,
   incomersInWindow,
   LONG_BILL_DAYS,
+  SHORT_BILL_DAYS,
   zonedParts,
   type BillingIncomer,
   type BillingPeriod,
@@ -133,8 +134,16 @@ const nameOf = (id: string) =>
 const counted = (from: number, to: number) =>
   incomersInWindow(mockHierarchy().nodes, meters(), from, to).utility;
 
-/** The API's warning for the running bill and the bills next to a typed date. */
-function longBills(c: Row, running: BillingPeriod): string[] {
+const DAY_WORDS = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const dayWords = (date: string) => DAY_WORDS.format(new Date(`${date}T00:00:00Z`));
+
+/** The API's warnings for the running bill and the bills next to a typed date that are too long or too short. */
+function oddBills(c: Row, running: BillingPeriod): string[] {
   const bills = [
     running,
     ...c.billDates
@@ -143,12 +152,18 @@ function longBills(c: Row, running: BillingPeriod): string[] {
       .map((d) => billingPeriodForDate(billingSettingsOf(c), SITE_TIMEZONE, d)),
   ];
   return [...new Map(bills.map((b) => [b.startDate, b])).values()]
-    .filter((b) => b.days > LONG_BILL_DAYS)
+    .filter(
+      (b) =>
+        b.days > LONG_BILL_DAYS ||
+        (b.days < SHORT_BILL_DAYS && b.startSource === 'entered' && b.endSource === 'entered'),
+    )
     .sort((a, b) => a.startDate.localeCompare(b.startDate))
     .map(
       (b) =>
-        `"${c.name}": the bill from ${b.startDate} to ${b.lastDate} is ${b.days} days long. ` +
-        'Check whether a bill date is missing.',
+        `"${c.name}": the bill from ${dayWords(b.startDate)} to ${dayWords(b.lastDate)} is ${b.days} days long. ` +
+        (b.days > LONG_BILL_DAYS
+          ? 'Check whether a bill date is missing.'
+          : 'Check whether a bill date is wrong.'),
     );
 }
 
@@ -165,7 +180,7 @@ function view(): UtilityBillingResponse {
     const currentBill = billingPeriodAt(billingSettingsOf(c), SITE_TIMEZONE, at);
     const utility = counted(currentBill.start, currentBill.end);
     for (const d of utility) running.add(d);
-    warnings.push(...longBills(c, currentBill));
+    warnings.push(...oddBills(c, currentBill));
     return {
       id: c.id,
       name: c.name,
@@ -198,7 +213,7 @@ function view(): UtilityBillingResponse {
     for (const d of c.deviceIds) {
       if (found.some((x) => x.deviceId === d)) continue;
       warnings.push(
-        `${nameOf(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
+        `${nameOf(d)} is assigned to "${c.name}" but is not a main meter of this site, ` +
           'so no bill includes it.',
       );
       incomers.push({
@@ -370,7 +385,7 @@ function write(rest: string, method: string, body: unknown, url: URL): string | 
     current(c, input.revision);
     for (const d of input.deviceIds) {
       if (!found.some((x) => x.deviceId === d) && !c.deviceIds.includes(d))
-        refuse(400, `${nameOf(d)} is not an incoming meter of this site.`);
+        refuse(400, `${nameOf(d)} is not a main meter of this site.`);
       const other = state().find((r) => r.id !== id && r.deviceIds.includes(d));
       if (other)
         refuse(

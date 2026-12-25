@@ -12,6 +12,7 @@ import {
   calendarDateProblem,
   incomersInWindow,
   LONG_BILL_DAYS,
+  SHORT_BILL_DAYS,
   addLabelDays,
   billingPeriodForDate,
   type BillingPeriod,
@@ -45,6 +46,15 @@ export interface Change {
   audit: AuditInput;
   show: () => Promise<UtilityBillingResponse>;
 }
+
+const DAY_WORDS = new Intl.DateTimeFormat('en-GB', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+/** "5 December 2026", as the bill page writes it. */
+const dayWords = (date: string) => DAY_WORDS.format(new Date(`${date}T00:00:00Z`));
 
 const BAD_DATE = 'Enter a real date (year 2000 to 2100).';
 const BAD_REQUEST = 'The request is not in the expected form. Reload the page and try again.';
@@ -196,10 +206,11 @@ export class BillingService {
   }
 
   /**
-   * The running bill and the bills next to a typed date that are longer than `LONG_BILL_DAYS` (answer 6): most
-   * likely a bill date was forgotten. A warning only; nothing is filled in.
+   * The running bill and the bills next to a typed date that are longer than `LONG_BILL_DAYS` (answer 6, most
+   * likely a bill date was forgotten) or shorter than `SHORT_BILL_DAYS` (most likely a date is wrong). A warning
+   * only; nothing is filled in.
    */
-  private longBills(c: ConnectionRow, timeZone: string, running: BillingPeriod): string[] {
+  private oddBills(c: ConnectionRow, timeZone: string, running: BillingPeriod): string[] {
     const settings = billingSettingsOf(c);
     const bills = [
       running,
@@ -209,14 +220,24 @@ export class BillingService {
         .filter((d) => calendarDateProblem(d) === null)
         .map((d) => billingPeriodForDate(settings, timeZone, d)),
     ];
-    return [...new Map(bills.map((b) => [b.startDate, b])).values()]
-      .filter((b) => b.days > LONG_BILL_DAYS)
-      .sort((a, b) => a.startDate.localeCompare(b.startDate))
-      .map(
-        (b) =>
-          `"${c.name}": the bill from ${b.startDate} to ${b.lastDate} is ${b.days} days long. ` +
-          'Check whether a bill date is missing.',
-      );
+    return (
+      [...new Map(bills.map((b) => [b.startDate, b])).values()]
+        // short only between two typed dates: a bill with a guessed end is short by the guess, not by a mistake
+        .filter(
+          (b) =>
+            b.days > LONG_BILL_DAYS ||
+            (b.days < SHORT_BILL_DAYS && b.startSource === 'entered' && b.endSource === 'entered'),
+        )
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        .map(
+          (b) =>
+            `"${c.name}": the bill from ${dayWords(b.startDate)} to ${dayWords(b.lastDate)} is ` +
+            `${b.days} days long. ` +
+            (b.days > LONG_BILL_DAYS
+              ? 'Check whether a bill date is missing.'
+              : 'Check whether a bill date is wrong.'),
+        )
+    );
   }
 
   async get(siteId: string, at: number = Date.now()): Promise<UtilityBillingResponse> {
@@ -236,7 +257,7 @@ export class BillingService {
       const inBill = counted(currentBill.start, currentBill.end);
       for (const d of inBill.utility) running.add(d);
       for (const n of inBill.unmetered) unmetered.add(n);
-      warnings.push(...this.longBills(c, timeZone, currentBill));
+      warnings.push(...this.oddBills(c, timeZone, currentBill));
       return {
         id: c.id,
         name: c.name,
@@ -282,7 +303,7 @@ export class BillingService {
               : i
                 ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
                   'so no bill includes it.'
-                : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
+                : `${name(d)} is assigned to "${c.name}" but is not a main meter of this site, ` +
                   'so no bill includes it.',
         );
         if (!i) {
@@ -468,7 +489,7 @@ export class BillingService {
         if (i && i.supplyType !== 'utility') {
           throw new BadRequestException(
             `${name(d)} is on ${SUPPLY_WORDS[i.supplyType]} supply. ` +
-              'Generator and solar incoming meters cannot be assigned to a bill.',
+              'Generator and solar meters cannot be assigned to a bill.',
           );
         }
         // a meter that stopped being counted stays where it is; it cannot be newly assigned
@@ -479,7 +500,7 @@ export class BillingService {
                 'Enter the date on the Setup > Hierarchy page first.',
             );
           }
-          throw new BadRequestException(`${name(d)} is not an incoming meter of this site.`);
+          throw new BadRequestException(`${name(d)} is not a main meter of this site.`);
         }
       }
       for (const [d, other] of await tx.assignments(input.deviceIds)) {

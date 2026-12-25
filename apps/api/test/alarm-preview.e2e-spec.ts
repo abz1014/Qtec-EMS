@@ -290,7 +290,7 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     it('needs the contract MDI of the site', async () => {
       const res = await eng(demand());
       expect(res.status).toBe(422);
-      expect(JSON.stringify(res.body)).toContain('contract MDI');
+      expect(JSON.stringify(res.body)).toContain('Set the sanctioned load in Setup');
     });
 
     it('counts warn and high pick-ups of the pinned meter as a share of the MDI', async () => {
