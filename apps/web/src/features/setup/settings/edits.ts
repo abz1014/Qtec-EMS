@@ -9,8 +9,8 @@ import { FIELDS, type FieldName, type LimitField } from './fields';
 
 /*
  * What the form keeps of what the person did, apart from the stored values:
- * 1. An edit begins when the person types or chooses something other than what is stored, and remembers that stored value; for the tolerance, a refused save that has told the person the value stored now makes it remember that one.
- * 2. It ends when a save that sent what is in it succeeds (what was typed meanwhile stays, and remembers the saved value), when the site is switched, or when the person puts the stored value back as it is shown (the tolerance only while the value it remembers is still the stored one; nothing ends by typing while a save runs).
+ * 1. An edit begins when the person types or chooses something other than what is stored, and remembers that stored value.
+ * 2. It ends when a save that sent what is in it succeeds (what was typed meanwhile stays, and remembers the saved value), when the site is switched, or when the person puts the stored value back as it is shown (the tolerance only while the value it remembers is still the stored one; nothing ends by typing while a save runs); a tolerance edit also ends when its save is refused and the person is told the value stored now.
  * 3. A read ends the edit of any other box when its number equals the value stored just before the read or just after it; a read never ends a tolerance edit, and while a save runs a read ends nothing.
  * 4. When a save is over, success or failure, rule 3 is applied to the boxes it did not send, between the values stored when Save was pressed and stored now.
  * 5. Only edits that differ from the stored value are sent, the tolerance with the value it remembers, so that the server can refuse an old one.
@@ -48,7 +48,7 @@ export type Action =
   | { do: 'read'; data: SiteSettings }
   | { do: 'save' }
   | { do: 'saved'; res: SiteSettings; sent: Sent }
-  /** `told`: the save was refused, and the person is shown the stored values read after that. */
+  /** `told`: the tolerance was refused, and the person is shown the stored values read after that. */
   | { do: 'failed'; sent: Sent; told?: SiteSettings };
 
 export const start = (data: SiteSettings): Edits => ({
@@ -188,10 +188,11 @@ export function edits(s: Edits, a: Action): Edits {
     }
     case 'failed': {
       const left = settle({ ...s, saving: false }, s.pressed, a.told ?? s.seen, a.sent.body);
-      const tolerance = left.typed[KEEPS_FROM];
-      if (!a.told || !tolerance) return left;
-      const from = a.told[KEEPS_FROM] ?? null;
-      return { ...left, typed: { ...left.typed, [KEEPS_FROM]: { ...tolerance, from } } };
+      if (!a.told) return left;
+      // nothing of it stays in the box: pressing Save again must not store what was just refused
+      const typed = { ...left.typed };
+      delete typed[KEEPS_FROM];
+      return { ...left, typed };
     }
   }
 }

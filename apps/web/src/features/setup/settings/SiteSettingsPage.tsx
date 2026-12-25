@@ -43,6 +43,10 @@ function hintOf(f: LimitField, text: string): string | undefined {
 const shown = (f: LimitField, data: SiteSettings) =>
   f.name !== 'energyGuardTolerance' || data.energyGuardSupported !== false;
 
+/** The stored tolerance as a message names it. */
+const storedTolerance = (s: SiteSettings) =>
+  s.energyGuardTolerance ?? `not set (${ENERGY_GUARD_TOLERANCE_DEFAULT} is used)`;
+
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   // with one utility connection the contract demand is its sanctioned load, typed on the bill page
@@ -57,7 +61,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const demandReason = useDisabledReason('settings.write');
   const interval = state.interval?.value ?? intervalOf(data);
   const method = state.method?.value ?? methodOf(data);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; focus?: boolean } | null>(null);
   // a value that lives on the bill page is shown as it is now, and never sent from here
   const onBillPage = (name: FieldName) => fromBill && name === 'contractMdiKw';
   const shownText = (name: FieldName) =>
@@ -77,6 +81,12 @@ function SettingsForm({ data }: { data: SiteSettings }) {
 
   // set at once, while the pending state of the mutation reaches the screen a moment later
   const saving = useRef(false);
+  // a refused tolerance was part of a save with other boxes, which are still to be stored
+  const toleranceLeft = useRef(false);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (msg?.focus) alert.current?.focus();
+  }, [msg]);
   const m = useMutation({
     onSettled: () => {
       saving.current = false;
@@ -89,35 +99,43 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       // a read that started before the save would bring the old values back
       void qc.cancelQueries({ queryKey: settingsKey(data.siteId) }, { revert: false });
       qc.setQueryData(settingsKey(data.siteId), res);
-      setMsg({ ok: true, text: 'Settings saved.' });
+      const left = toleranceLeft.current && !('energyGuardTolerance' in sent.body);
+      toleranceLeft.current = false;
+      setMsg({
+        ok: true,
+        text: left
+          ? `Settings saved. The tolerance was not changed; ${storedTolerance(res)} is stored.`
+          : 'Settings saved.',
+      });
     },
     // only a 4xx says that nothing was saved
     onError: async (e, { body, sent }) => {
       let text = e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER;
       let told: SiteSettings | undefined;
-      // the tolerance was made from an old value: say what is stored now, so that the person can decide
       if (e instanceof ApiError && e.status === 409 && 'energyGuardTolerance' in body) {
-        told = await qc
-          .fetchQuery({
-            queryKey: settingsKey(data.siteId),
-            queryFn: () => api.siteSettings(data.siteId),
-            staleTime: 0,
-          })
-          .catch(() => undefined);
-        if (told) {
-          const now =
-            told.energyGuardTolerance ?? `not set (${ENERGY_GUARD_TOLERANCE_DEFAULT} is used)`;
-          text = `${text.replace(/ Reload the page.*$/, '')} Stored now: ${now}. Press Save again to save what the boxes show.`;
+        // read directly: a query waits while the browser says it is offline, and "Saving..." would stay
+        const now = await api.siteSettings(data.siteId).catch(() => undefined);
+        // The API gives this refusal no code. With the tolerance still what the change was made from, something
+        // else was refused (the contract demand), and its own words stay.
+        if (now && now.energyGuardTolerance !== body.energyGuardToleranceWas) {
+          told = now;
+          text = `${text.replace(/ Reload the page.*$/, '')} Stored now: ${storedTolerance(now)}, and the box shows it. Type your tolerance again if you still want to change it.`;
+          toleranceLeft.current = Object.keys(body).some((k) => !k.startsWith('energyGuard'));
         }
       }
       dispatch({ do: 'failed', sent, told });
-      setMsg({ ok: false, text });
+      if (told) {
+        void qc.cancelQueries({ queryKey: settingsKey(data.siteId) }, { revert: false });
+        qc.setQueryData(settingsKey(data.siteId), told);
+      }
+      setMsg({ ok: false, text, focus: !!told });
     },
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    setMsg(null);
+    // a press that sends nothing (Enter held down) leaves the message on the screen
     if (saving.current || demandReason || invalid || !dirty) return;
+    setMsg(null);
     saving.current = true;
     dispatch({ do: 'save' });
     m.mutate({
@@ -228,6 +246,8 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       </fieldset>
       {msg && (
         <p
+          ref={alert}
+          tabIndex={-1}
           role={msg.ok ? 'status' : 'alert'}
           className={`m-0 text-sm ${msg.ok ? 'text-muted' : 'text-bad-text'}`}
         >

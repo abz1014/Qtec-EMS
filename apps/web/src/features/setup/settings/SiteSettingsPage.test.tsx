@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useActiveSite } from '@/shared/site';
 import { backend, wrap } from '../testBackend';
@@ -209,7 +210,7 @@ describe('SiteSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored.',
     );
-    expect(tol).toHaveValue('2');
+    expect(tol).toHaveValue('3');
   });
 
   it('says it may or may not have been saved when no answer comes back', async () => {
@@ -662,8 +663,10 @@ describe('SiteSettingsPage', () => {
     expect(screen.getByLabelText(TOLERANCE)).toHaveValue('');
   });
 
+  const REFUSED =
+    'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored. Stored now: 3, and the box shows it. Type your tolerance again if you still want to change it.';
   /** A types 2 in the tolerance box while another admin has stored 3; the page has not read it. */
-  const refused = async () => {
+  const refused = async (also?: string) => {
     const { qc, calls } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
     await screen.findByLabelText(TOLERANCE);
@@ -673,33 +676,94 @@ describe('SiteSettingsPage', () => {
     });
     calls.length = 0;
     type(TOLERANCE, '2');
-    type(EMISSION, '0.5');
-    save();
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'This save was not stored. Stored now: 3. Press Save again to save what the boxes show.',
-    );
-    expect(screen.getByRole('alert')).not.toHaveTextContent('Reload');
-    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('2');
-    return calls;
+    if (also) type(EMISSION, also);
+    const form = screen.getByRole('button', { name: 'Save settings' }).closest('form')!;
+    // Enter twice before the page is drawn again
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED);
+    return { calls, form, qc };
+  };
+  /** Enter held down: the form is submitted again and again. */
+  const held = async (form: HTMLFormElement) => {
+    for (let n = 0; n < 5; n++)
+      await act(async () => {
+        fireEvent.submit(form);
+        await new Promise((done) => setTimeout(done, 20));
+      });
   };
 
-  it('after the refusal, Save again goes through', async () => {
-    const calls = await refused();
-    save();
-    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(puts(calls)[1]).toEqual({
-      energyGuardTolerance: 2,
-      energyGuardToleranceWas: 3,
-      emissionFactorKgPerKwh: 0.5,
-    });
+  it('after a refused tolerance, Enter again stores nothing: the box shows the stored value', async () => {
+    const { calls, form } = await refused();
+    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('3');
+    expect(screen.getByRole('alert')).toHaveFocus();
+    await held(form);
+    expect(puts(calls)).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent(REFUSED);
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
   });
 
-  it('after the refusal, typing the stored tolerance lets the other boxes through', async () => {
-    const calls = await refused();
-    type(TOLERANCE, '3');
+  it('after a refused tolerance, the next save stores the other box and says the tolerance was left', async () => {
+    const { calls, form } = await refused('0.5');
+    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('3');
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.5');
+    await held(form);
+    expect(puts(calls).slice(1)).toEqual([{ emissionFactorKgPerKwh: 0.5 }]);
+    expect(
+      screen.getByText('Settings saved. The tolerance was not changed; 3 is stored.'),
+    ).toBeInTheDocument();
+  });
+
+  it('after a refused tolerance, typing it again sends it from the value that was told', async () => {
+    const { calls } = await refused();
+    type(TOLERANCE, '2');
     save();
     expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
-    expect(puts(calls)[1]).toEqual({ emissionFactorKgPerKwh: 0.5 });
+    expect(puts(calls)[1]).toEqual({ energyGuardTolerance: 2, energyGuardToleranceWas: 3 });
+  });
+
+  it('the values after a refusal are read even when the browser says it is offline', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    await fetch('/api/v1/settings/site/site1', {
+      method: 'PUT',
+      body: JSON.stringify({ energyGuardTolerance: 3, energyGuardToleranceWas: null }),
+    });
+    calls.length = 0;
+    serve((method, _url, pass) => {
+      if (method !== 'PUT') return null;
+      return pass().then((res) => {
+        onlineManager.setOnline(false);
+        return res;
+      });
+    });
+    type(TOLERANCE, '2');
+    save();
+    try {
+      expect(await screen.findByRole('alert')).toHaveTextContent(REFUSED);
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('another refusal keeps its own words and what was typed in the tolerance box', async () => {
+    const words = 'The contract maximum demand is the sanctioned load, which has dated values.';
+    const { qc } = backend('admin', (method) =>
+      method === 'PUT'
+        ? new Response(JSON.stringify({ statusCode: 409, message: words }), { status: 409 })
+        : undefined,
+    );
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    type(TOLERANCE, '2');
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    expect(screen.getByRole('alert')).not.toHaveTextContent('tolerance');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Stored now');
+    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('2');
   });
 
   it.each(['succeeds', 'loses its answer'])(
