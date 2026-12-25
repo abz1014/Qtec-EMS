@@ -209,6 +209,37 @@ describe('WeatherPage', () => {
     },
   );
 
+  it('a change typed afresh forgets the unanswered save: finding it stored again is not accepted', async () => {
+    const SENT = { ...OLD, latitude: 31.6 };
+    let location = { ...OLD };
+    let lose = true;
+    const { qc, calls } = backend('engineer', (m, p, body) => {
+      if (p !== '/weather/location') return undefined;
+      if (m === 'PUT') {
+        location = body as typeof OLD;
+        if (lose) {
+          lose = false;
+          return new Response('<html>', { status: 502 });
+        }
+      }
+      return new Response(JSON.stringify({ location }));
+    });
+    wrap(qc, <WeatherPage />);
+    fireEvent.change(await screen.findByLabelText('Latitude'), { target: { value: '31.6' } });
+    fireEvent.click(saveButton());
+    await screen.findByRole('alert');
+    location = { name: 'Karachi', latitude: 24.86, longitude: 67 };
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Place name')).toHaveValue('Karachi'));
+    fireEvent.change(screen.getByLabelText('Longitude'), { target: { value: '68' } });
+    // someone puts back the place this person sent before
+    location = { ...SENT };
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1);
+  });
+
   it('after a lost answer a further change is saved on top of what was stored', async () => {
     const puts = lostAnswer();
     const lat = await screen.findByLabelText('Latitude');

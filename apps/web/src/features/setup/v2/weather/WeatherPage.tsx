@@ -139,7 +139,10 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
   // what was sent without an answer coming back: finding it stored is not someone else's change
   const unanswered = useRef<{ location: WeatherLocation | null } | null>(null);
   const change = (next: (t: Partial<LocationForm>) => Partial<LocationForm>) => {
-    if (!Object.keys(typed).length) base.current = saved;
+    if (!Object.keys(typed).length) {
+      base.current = saved;
+      unanswered.current = null;
+    }
     setTyped(next);
   };
 
