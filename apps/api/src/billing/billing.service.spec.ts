@@ -95,7 +95,7 @@ describe('the meters of the running bill', () => {
 });
 
 describe('what the warnings and today are read from', () => {
-  const service = (billDates: string[], isTotal = true) =>
+  const service = (billDates: string[], isTotal = true, supplyType?: string) =>
     new BillingService(
       {
         otherSiteDevices: async () => new Set<string>(),
@@ -120,13 +120,15 @@ describe('what the warnings and today are read from', () => {
         getCurrent: async () => ({
           nodes: [
             { id: 'site', parentId: null, kind: 'site', name: 'Site' },
-            { id: 'sup', parentId: 'site', kind: 'supply', name: 'Feed' },
+            { id: 'sup', parentId: 'site', kind: 'supply', name: 'Feed', supplyType },
             { id: 'm', parentId: 'sup', kind: 'meter', name: 'm', deviceId: 'd', isTotal },
           ],
         }),
       } as unknown as HierarchyRepository,
       {
-        listDevices: async () => [{ id: 'd', name: 'd', enabled: true, retired_at: null }],
+        listDevices: async () => [
+          { id: 'd', name: 'd', enabled: supplyType === undefined, retired_at: null },
+        ],
       } as unknown as HistoryRepository,
     );
   const at = Date.parse('2026-06-15T07:00:00Z');
@@ -142,6 +144,14 @@ describe('what the warnings and today are read from', () => {
   ])('a bill from 5 January to %s: %i long-bill warnings', async (next, count) => {
     const s = await service(['2026-01-05', next]).get('s1', at);
     expect(s.warnings.filter((w) => w.includes('days long'))).toHaveLength(count);
+  });
+
+  it.each([
+    ['utility', 1],
+    ['generator', 0],
+  ])('a disabled %s meter with no retirement date: %i warnings', async (supply, count) => {
+    const s = await service([], true, supply).get('s1', at);
+    expect(s.warnings.filter((w) => w.includes('no retirement date'))).toHaveLength(count);
   });
 
   it('names a place with meters but no Total meter', async () => {

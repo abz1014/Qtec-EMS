@@ -437,6 +437,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
       assignable: false,
       connectionId: b.id,
     });
+    expect(s.warnings.filter((w) => w.includes('retired but has no retirement date'))).toHaveLength(
+      1,
+    );
     const url = `${URL}/connections/${b.id}/incomers`;
     expect(
       (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
@@ -664,7 +667,11 @@ describe('utility connections e2e (PostgreSQL)', () => {
     });
     expect(of('utility_incomers_update')[0]!.detail).toMatchObject({
       connection: 'Second feed',
-      before: { deviceIds: d.assignedDeviceIds, meters: ['Grid B'] },
+      // which of the two the second feed holds depends on who won the race for Grid A above
+      before: {
+        deviceIds: d.assignedDeviceIds,
+        meters: d.assignedDeviceIds.map((x) => ({ 'grid-a': 'Grid A', 'grid-b': 'Grid B' })[x]),
+      },
       after: { deviceIds: [], meters: [] },
     });
     // a refused change leaves no row: only the successful creates (the second feed and "B")
@@ -737,5 +744,59 @@ describe('utility connections e2e (PostgreSQL)', () => {
     } finally {
       await db.query(`UPDATE public.device SET site_id = 's1' WHERE id IN ('grid-a', 'grid-old')`);
     }
+  });
+
+  it('audits every kind of change before the new state is read', async () => {
+    const count = async (action: string) =>
+      (await app.get(AuditRepository).list({ limit: 500 })).filter((e) => e.action === action)
+        .length;
+    /** The change is saved, the read after it fails: the audit entry must be there all the same. */
+    const unread = async (action: string, ...request: Parameters<typeof call>) => {
+      const before = await count(action);
+      const spy = jest
+        .spyOn(app.get(BillingRepository), 'list')
+        .mockRejectedValueOnce(new Error('connection lost'));
+      const res = await call(...request);
+      spy.mockRestore();
+      expect([action, res.status, await count(action)]).toEqual([action, 500, before + 1]);
+    };
+    const all = `${URL}/connections`;
+    await unread('utility_connection_create', 'admin', 'POST', all, { name: 'Unread' });
+    const id = (await byName('Unread')).id;
+    const url = `${all}/${id}`;
+    await unread('utility_connection_update', 'admin', 'PUT', url, {
+      revision: await rev(id),
+      name: 'Unread',
+      billingDay: 3,
+    });
+    await unread('utility_incomers_update', 'admin', 'PUT', `${url}/incomers`, {
+      revision: await rev(id),
+      deviceIds: [],
+    });
+    const loads = `${url}/sanctioned-loads`;
+    await unread('sanctioned_load_create', 'admin', 'POST', loads, {
+      revision: await rev(id),
+      startDate: null,
+      kw: 5,
+    });
+    const load = `${loads}/${(await byName('Unread')).sanctionedLoads[0]!.id}`;
+    await unread('sanctioned_load_update', 'admin', 'PUT', load, {
+      revision: await rev(id),
+      startDate: null,
+      kw: 6,
+    });
+    await unread('sanctioned_load_delete', 'admin', 'DELETE', `${load}?revision=${await rev(id)}`);
+    const dates = `${url}/bill-dates`;
+    await unread('bill_date_create', 'engineer', 'POST', dates, { date: '2027-01-05' });
+    await unread('bill_date_update', 'engineer', 'PUT', `${dates}/2027-01-05`, {
+      date: '2027-01-06',
+    });
+    await unread('bill_date_delete', 'engineer', 'DELETE', `${dates}/2027-01-06`);
+    await unread(
+      'utility_connection_delete',
+      'admin',
+      'DELETE',
+      `${url}?revision=${await rev(id)}`,
+    );
   });
 });

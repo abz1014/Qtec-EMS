@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   InternalServerErrorException,
+  Logger,
   Param,
   Post,
   Put,
@@ -18,11 +19,14 @@ import { BillingService, type Change } from './billing.service';
 
 const by = (req: AuthedRequest) => req.user?.username ?? null;
 
+const log = new Logger('Billing');
+
 /** The new state, read only after the change is committed and audited: a failed read must not lose the entry. */
 async function shown(c: Change): Promise<UtilityBillingResponse> {
   try {
     return await c.show();
-  } catch {
+  } catch (err) {
+    log.warn(`${c.audit.action} saved but not read back: ${(err as Error).message}`);
     throw new InternalServerErrorException(
       'Your change was saved, but it could not be shown. Reload the page.',
     );
