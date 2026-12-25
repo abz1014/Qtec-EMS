@@ -1,9 +1,10 @@
 import { Link, useParams } from 'react-router-dom';
-import { EnergyUsageReportDocSchema, type LibraryItemSummary } from '@qtech-ems/contracts';
+import type { LibraryItemSummary } from '@qtech-ems/contracts';
 import { Button, EmptyState, Panel, Skeleton } from '@/design';
 import { useAuth } from '@/app/auth';
 import { stamp } from './energy-usage/model';
 import { ReportView } from './energy-usage/ReportView';
+import { parseRunDoc } from './v2/savedRuns';
 import { useDeleteLibraryItem, useLibrary, useLibraryItem } from '@/shared/library/useLibrary';
 import { useActiveSite } from '@/shared/site';
 
@@ -62,7 +63,7 @@ export function SavedReportsPage() {
           <EmptyState
             as="h2"
             title="No saved reports yet"
-            description="Every report you generate is kept here so you can open it again."
+            description="Reports are kept here when you press Save, so you can open them again."
             action={
               <Link to="/reports" className="mt-3 inline-block underline">
                 Go to Reports
@@ -100,7 +101,7 @@ export function SavedReportsPage() {
 export function SavedReportPage() {
   const { id = '' } = useParams();
   const q = useLibraryItem(id);
-  const parsed = q.data ? EnergyUsageReportDocSchema.safeParse(q.data.doc) : null;
+  const run = q.data ? parseRunDoc(q.data.doc) : null;
   return (
     <div className="space-y-5">
       <div className="q-noprint">
@@ -113,7 +114,7 @@ export function SavedReportPage() {
       </div>
       {q.isPending ? (
         <Skeleton height={256} />
-      ) : !parsed?.success ? (
+      ) : !run ? (
         <Panel>
           <EmptyState
             as="h2"
@@ -121,9 +122,22 @@ export function SavedReportPage() {
             description="It may have been deleted, or it was saved by a newer version."
           />
         </Panel>
+      ) : run.kind !== 'energy' ? (
+        <Panel>
+          <EmptyState
+            as="h2"
+            title="Open this report in the new look"
+            description="This page cannot show this kind of report."
+            action={
+              <Link to={`/saved-reports/${id}?ui=v2`} className="mt-3 inline-block underline">
+                Open this report in the new look
+              </Link>
+            }
+          />
+        </Panel>
       ) : (
         <Panel>
-          <ReportView doc={parsed.data} />
+          <ReportView doc={run.doc} />
         </Panel>
       )}
     </div>

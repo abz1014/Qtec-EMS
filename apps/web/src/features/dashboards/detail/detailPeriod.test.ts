@@ -160,11 +160,19 @@ describe('detail periods on the production day (F-1b)', () => {
     expect(p.current.from).toBe(Date.parse('2026-12-01T01:00:00Z'));
     expect(p.inProgressIndex).toBe(21);
   });
-  it('last 24 hours, last 7 days and a custom range keep their cuts; without the calendar nothing changes', () => {
-    for (const key of ['last_24h', 'last_7d', 'last_30d'] as const)
-      expect(resolveDetailPeriod(key, NOW, 'none', undefined, cut).current).toEqual(
-        resolveDetailPeriod(key, NOW).current,
-      );
+  it('last 24 hours is rolling and last 7 / 30 days end with the running production day (C3); without the calendar nothing changes', () => {
+    const rolling = resolveDetailPeriod('last_24h', NOW, 'none', undefined, cut).current;
+    expect(rolling.to - rolling.from).toBe(86_400_000);
+    expect(rolling.to - NOW).toBeLessThanOrEqual(60_000);
+    const today = resolveDetailPeriod('today', NOW, 'none', undefined, cut).current;
+    for (const [key, n] of [
+      ['last_7d', 7],
+      ['last_30d', 30],
+    ] as const)
+      expect(resolveDetailPeriod(key, NOW, 'none', undefined, cut).current).toMatchObject({
+        from: today.from - (n - 1) * 86_400_000,
+        to: today.to,
+      });
     expect(resolveDetailPeriod('today', NOW).current.from).toBe(Date.parse('2026-12-01T19:00:00Z'));
     expect(resolveDetailPeriod('today', NOW).cut).toBeNull();
   });

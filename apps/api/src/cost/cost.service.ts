@@ -7,10 +7,13 @@ import {
   coverageShare,
   CostQuerySchema,
   isTariffConfigured,
+  periodNeedsSubHourData,
   retiredForWindow,
   TariffDocSchema,
   unallocatedNote,
+  windowOnProductionDay,
   type CostResponse,
+  type PeriodCut,
   type MissingReason,
   type TariffDoc,
 } from '@qtech-ems/contracts';
@@ -21,6 +24,7 @@ import { QueryReader } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import { hourChunks } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
@@ -154,6 +158,7 @@ export class CostService {
     private readonly stats: StatsService,
     private readonly versions: TariffVersionsService,
     private readonly audit: AuditService,
+    private readonly calendar: ProductionCalendarService,
   ) {}
 
   /** The tariff in force now (the newest version that has started). */
@@ -319,6 +324,7 @@ export class CostService {
       peaks,
       warnings,
       meterCount: sel.deviceIds.length,
+      ...(q.grain === 'day' ? await this.productionCut(siteId, from, to) : {}),
     });
     return afterDate
       ? {
@@ -328,6 +334,21 @@ export class CostService {
           ),
         }
       : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
+  }
+
+  /**
+   * The site calendar when the asked window is cut on the production day: its day buckets are production days
+   * (owner answer C5). A midnight window (bills, reports) and a half-hour day start keep midnight buckets.
+   */
+  private async productionCut(
+    siteId: string,
+    from: number,
+    to: number,
+  ): Promise<{ cut?: PeriodCut }> {
+    const cut: PeriodCut = await this.calendar.calendarOf(siteId);
+    return windowOnProductionDay(cut, from, to) && !periodNeedsSubHourData(cut, from, to)
+      ? { cut }
+      : {};
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
