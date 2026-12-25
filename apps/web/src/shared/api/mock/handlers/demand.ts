@@ -1,8 +1,9 @@
 import {
-  DEFAULT_DEMAND_SETUP,
   DEMAND_BUCKETS,
   DEMAND_CHECK_UNREADABLE_REASON,
   DEMAND_COUNTER_KEY,
+  demandBlocksBetween,
+  demandBlocksBetweenText,
   demandBuckets,
   demandIntervals,
   demandLabel,
@@ -16,12 +17,17 @@ import {
   type DemandResult,
   type DemandScope,
 } from '@qtech-ems/contracts';
+import { listDevices } from '../engine';
 import * as history from '../history';
 import { mockHierarchy } from './hierarchy';
+import { mockDemandSetup } from './settings';
 import { json, notFound, type MockHandler } from './types';
 
 const MIN = 60_000;
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const badRequest = (message: string) =>
+  json({ statusCode: 400, error: 'Bad Request', message }, 400);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 const peakOf = (p: DemandInterval | null) =>
@@ -42,15 +48,40 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
   const p = url.searchParams;
   const from = Date.parse(p.get('from') ?? '');
   const to = Date.parse(p.get('to') ?? '');
-  if (!(to > from))
-    return json({ statusCode: 400, error: 'Bad Request', message: 'from and to are needed' }, 400);
-  const h = mockHierarchy();
+  if (!(to > from)) return badRequest('from and to are needed');
+  const series = p.get('series') === 'true';
+  if (to - from > (series ? 32 : 400) * DAY)
+    return badRequest(`the range is at most ${series ? '32 days' : '400 days'}`);
   const nodeId = p.get('nodeId');
   const deviceId = p.get('deviceId');
+  if (nodeId && deviceId) return badRequest('give nodeId or deviceId, not both');
+  const by = DEMAND_BUCKETS.find((b) => b === p.get('by'));
+  if (p.has('by') && !by) return badRequest('by must be hour, day or month');
+  if (by && p.has('cuts')) return badRequest('give by or cuts, not both');
+  const cuts = p
+    .get('cuts')
+    ?.split(',')
+    .map((t) => Date.parse(t));
+  if (
+    cuts &&
+    !(cuts.length >= 2 && cuts.every((t, i) => t >= from && t <= to && !(t <= cuts[i - 1]!)))
+  )
+    return badRequest('cuts must be at least two rising instants between from and to');
+  const windows = by
+    ? demandBuckets(by, from, to)
+    : cuts?.slice(1).map((t, i) => ({ fromMs: cuts[i]!, toMs: t }));
+  if (windows && windows.length > 1000) return badRequest('at most 1000 buckets can be asked for');
+
+  const h = mockHierarchy();
+  const siteId = p.get('siteId');
+  if (siteId && siteId !== h.siteId) return notFound(`site "${siteId}" not found`);
   const node = nodeId ? h.nodes.find((n) => n.id === nodeId) : undefined;
   if (nodeId && !node) return notFound(`node "${nodeId}" not found`);
-  const scope: DemandScope = deviceId
-    ? { kind: 'meter', deviceId }
+  const meter = deviceId ?? (node?.kind === 'meter' ? node.deviceId : undefined);
+  if (meter && !listDevices().some((d) => d.id === meter))
+    return notFound(`meter "${meter}" not found`);
+  const scope: DemandScope = meter
+    ? { kind: 'meter', deviceId: meter }
     : node && node.kind !== 'site'
       ? { kind: 'node', nodeId: node.id }
       : { kind: 'site' };
@@ -65,7 +96,7 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
           scope.kind === 'node' ? scope.nodeId : undefined,
         );
 
-  const setup = DEFAULT_DEMAND_SETUP;
+  const setup = mockDemandSetup();
   const now = Date.now();
   const perMinute = new Map<number, { kwh: number; n: number }>();
   if (src.utility.length > 0 && src.unmetered.length === 0) {
@@ -94,14 +125,28 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
   const minutes: DemandMinute[] = [...perMinute].map(([ms, m]) => ({ ms, kwh: m.kwh, nOk: m.n }));
   const intervals = demandIntervals(minutes, src.utility.length, setup, from, to, now);
   const calc = summarizeDemand(intervals, setup.method, from, to);
-  const by = DEMAND_BUCKETS.find((b) => b === p.get('by'));
-  const cuts = p
-    .get('cuts')
-    ?.split(',')
-    .map((t) => Date.parse(t));
-  const windows = by
-    ? demandBuckets(by, from, to)
-    : cuts?.slice(1).map((t, i) => ({ fromMs: cuts[i]!, toMs: t }));
+  const warnings = [
+    ...src.excluded.map(
+      (e) =>
+        `Incomer "${e.deviceId}" is on a ${e.supplyType} supply: not counted for billing demand`,
+    ),
+    ...src.mixed.map(
+      (m) =>
+        `Total meter "${m.deviceId}" sits above a ${m.supplyType} supply: the figure may include ${m.supplyType} energy`,
+    ),
+    ...src.unmetered.map(
+      (u) =>
+        `"${u.name}" has meters but no Total meter: no demand figure is given (feeders never equal the bill)`,
+    ),
+  ];
+  if (src.utility.length === 0 && src.unmetered.length === 0)
+    warnings.push(
+      scope.kind === 'site'
+        ? 'No utility incomer meter found in the hierarchy'
+        : 'No meter found for this demand figure',
+    );
+  const between = demandBlocksBetween(setup, windows ?? [], from, now);
+  if (between > 0) warnings.push(demandBlocksBetweenText(between));
   const label = demandLabel(setup, 'Max demand');
 
   const result: DemandResult = {
@@ -124,7 +169,7 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
       start: iso(calc.lastFinished.startMs),
       end: iso(calc.lastFinished.endMs),
     },
-    ...(p.get('series') === 'true'
+    ...(series
       ? {
           series: intervalsInWindow(intervals, setup.method, from, to).map((i) => ({
             start: iso(i.startMs),
@@ -149,10 +194,7 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
       : {}),
     text: demandText(label, calc.peak?.kw ?? null, calc.skipped),
     meterCheck: { status: 'not_comparable', reason: DEMAND_CHECK_UNREADABLE_REASON },
-    warnings: src.unmetered.map(
-      (u) =>
-        `"${u.name}" has meters but no Total meter: no demand figure is given (feeders never equal the bill)`,
-    ),
+    warnings,
   };
   return json(result);
 };

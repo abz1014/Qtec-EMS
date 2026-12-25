@@ -192,6 +192,8 @@ describe('demand e2e (F-2)', () => {
     const demand = app.get(DemandService);
     const soon = await demand.demand(q, new Date('2026-11-10T02:16:00Z'));
     expect(soon.intervals).toEqual({ total: 1, measured: 0, skipped: 0, pending: 1 });
+    // a pending interval is not a fault: the text does not call it not measured
+    expect(soon.text).not.toContain('not measured');
     const later = await demand.demand(q, new Date('2026-11-10T02:40:00Z'));
     expect(later.intervals).toEqual({ total: 2, measured: 0, skipped: 2, pending: 0 });
   });
@@ -573,6 +575,72 @@ describe('demand e2e (F-2)', () => {
       }
     }
     await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+  });
+
+  it('a meter or node of another site is not found', async () => {
+    await sql(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
+    try {
+      for (const q of ['deviceId=d-util', 'nodeId=grid', 'nodeId=inc-util'])
+        expect((await get(`/demand?${RANGE}&siteId=s2&${q}`)).status).toBe(404);
+      expect((await get(`/demand?${RANGE}&siteId=s1&deviceId=d-util`)).status).toBe(200);
+    } finally {
+      await sql(`DELETE FROM site WHERE id = 's2'`);
+    }
+  });
+
+  it('time before the first reading is not counted; a retired meter alone ends at its date', async () => {
+    await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+    await addMeter('d-first');
+    await addMeter('d-younger');
+    await readings('d-first', '2026-11-17T10:00:00Z', 120, '1000 * i');
+    await readings('d-younger', '2026-11-17T11:00:00Z', 60, '1000 * i');
+    await compute('2026-11-17T00:00:00Z', '2026-11-18T00:00:00Z');
+    await saveTree([site, ...incomer('f1', 'd-first')]);
+    const range = 'from=2026-11-01T00:00:00Z&to=2026-11-17T12:00:00Z';
+    const alone = await get(`/demand?${range}&deviceId=d-first&series=false`);
+    expect(alone.body.intervals).toEqual({ total: 4, measured: 4, skipped: 0, pending: 0 });
+    const cut = await get(
+      `/demand?${range}&deviceId=d-first&cuts=2026-11-17T10:00:00Z,2026-11-17T10:45:00Z,2026-11-17T12:00:00Z`,
+    );
+    expect(
+      cut.body.buckets.map((b: { intervals: { total: number } }) => b.intervals.total),
+    ).toEqual([1, 2]);
+    expect(cut.body.warnings).toContain(
+      '1 interval crosses the end of a day or period and is counted in none of them',
+    );
+    // two incomers of different age: the time of the older one alone stays "not measured", as before
+    await saveTree([site, ...incomer('f1', 'd-first'), ...incomer('f2', 'd-younger')]);
+    expect((await get(`/demand?${range}`)).body.intervals).toEqual({
+      total: 4,
+      measured: 2,
+      skipped: 2,
+      pending: 0,
+    });
+    await sql(`UPDATE device SET enabled = false WHERE id = 'd-first'`);
+    await sql(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d-first', '2026-11-17T11:00:00Z')`,
+    );
+    const retired = await get(`/demand?${range}&deviceId=d-first`);
+    expect(retired.body.intervals).toEqual({ total: 2, measured: 2, skipped: 0, pending: 0 });
+  });
+
+  it('no minute is lost where one month read ends and the next begins', async () => {
+    await addMeter('d-long');
+    await saveTree([site, ...incomer('lg', 'd-long')]);
+    // 63 days: two edges between the reads of 31 days
+    await readings('d-long', '2026-08-01T00:00:00Z', 63 * 1440, '1000 * i');
+    await compute('2026-08-01T00:00:00Z', '2026-10-04T00:00:00Z');
+    const r = await get('/demand?from=2026-08-01T00:00:00Z&to=2026-10-03T00:00:00Z');
+    expect(r.body.intervals).toEqual({ total: 3024, measured: 3024, skipped: 0, pending: 0 });
+  });
+
+  it('a period that can never be measured is not waited for', async () => {
+    await saveTree([site, ...incomer('nc', 'd-nc')]);
+    const to = new Date('2026-11-10T03:00:00Z');
+    const r = await app
+      .get(DemandService)
+      .demand({ from: new Date('2026-11-10T02:00:00Z'), to }, new Date(to.getTime() + 60_000));
+    expect(r.intervals).toEqual({ total: 2, measured: 0, skipped: 2, pending: 0 });
   });
 
   it('sliding is stored, read back and named; another interval is refused', async () => {

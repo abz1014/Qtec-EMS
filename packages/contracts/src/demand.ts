@@ -266,7 +266,34 @@ export function intervalsInWindow(
   );
 }
 
-/** The figure of one window of time. Of equal peaks the first wins. */
+/** Figures that agree to 6 decimals are the same figure: sums of the same energies differ in the last bits. */
+const sameScale = (kw: number) => Math.round(kw * 1e6);
+
+/**
+ * How many fixed blocks belong to none of the windows because a window ends inside them (a day that starts at 06:15
+ * with 30-minute blocks). Only blocks that have ended by `nowMs` and start at or after `firstMs` are counted.
+ */
+export function demandBlocksBetween(
+  setup: DemandSetup,
+  windows: readonly DemandWindow[],
+  firstMs: number,
+  nowMs: number,
+): number {
+  if (setup.method !== "fixed") return 0;
+  const len = setup.intervalMin * MIN;
+  const lost = new Set<number>();
+  for (const w of windows) {
+    const s = Math.floor(w.toMs / len) * len;
+    if (s !== w.toMs && s >= Math.max(windows[0]!.fromMs, firstMs) && s + len <= nowMs)
+      lost.add(s);
+  }
+  return lost.size;
+}
+
+export const demandBlocksBetweenText = (n: number): string =>
+  `${n} interval${n === 1 ? "" : "s"} cross${n === 1 ? "es" : ""} the end of a day or period and ${n === 1 ? "is" : "are"} counted in none of them`;
+
+/** The figure of one window of time. Of equal peaks (to 6 decimals) the earliest wins. */
 export function summarizeDemand(
   intervals: readonly DemandInterval[],
   method: DemandMethod,
@@ -283,7 +310,7 @@ export function summarizeDemand(
     else {
       lastFinished = i;
       if (i.kw === null) skipped++;
-      else if (peak === null || i.kw > peak.kw!) peak = i;
+      else if (peak === null || sameScale(i.kw) > sameScale(peak.kw!)) peak = i;
     }
   }
   return { total: part.length, skipped, pending, peak, lastFinished };

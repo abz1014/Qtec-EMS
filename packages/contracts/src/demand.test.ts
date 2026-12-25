@@ -271,3 +271,18 @@ describe("demandIntervals against a plain sum over the minutes", () => {
     expect(measured).toBeGreaterThan(500);
   });
 });
+
+describe("equal peaks", () => {
+  it("the earliest wins when two peaks differ only in the last bits", () => {
+    const at = (n: number, kw: number) => ({
+      startMs: n * 1_800_000,
+      endMs: (n + 1) * 1_800_000,
+      kw,
+      pending: false,
+    });
+    const calc = summarizeDemand([at(0, 0.3), at(1, 0.1 + 0.2)], "fixed", 0, 3_600_000);
+    expect(calc.peak!.startMs).toBe(0);
+    const higher = summarizeDemand([at(0, 0.3), at(1, 0.300001)], "fixed", 0, 3_600_000);
+    expect(higher.peak!.startMs).toBe(1_800_000);
+  });
+});

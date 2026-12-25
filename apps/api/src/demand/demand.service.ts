@@ -4,6 +4,8 @@ import {
   DEMAND_BUCKETS,
   DEMAND_CHECK_UNREADABLE_REASON,
   DEMAND_COUNTER_KEY,
+  demandBlocksBetween,
+  demandBlocksBetweenText,
   demandBuckets,
   demandIntervals,
   demandLabel,
@@ -27,8 +29,10 @@ import {
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { parseIsoInstant, QueryReader } from '../common/query-reader';
+import { currentQuerySignal, withQuerySignal } from '../db/query-cancel';
 import { HistoryRepository, type TagInfo } from '../history/history.repository';
 import { SettingsService } from '../settings/settings.service';
+import { FairLimiter } from './fair-limiter';
 
 const DAY_MS = 86_400_000;
 /** 13 months: what the cost screens ask for. */
@@ -38,7 +42,10 @@ const MAX_SERIES_MS = 32 * DAY_MS;
 const MAX_BUCKETS = 1000;
 /** Long ranges are read in pieces of a month, so that no statement comes near the 10 s limit. */
 const CHUNK_MS = 31 * DAY_MS;
-/** Months read side by side. The API pool has 5 connections; two stay free for other requests. */
+/**
+ * Month reads running at once, over ALL demand requests together. The API pool has 5 connections, so two always stay
+ * free for other requests.
+ */
 const CHUNKS_AT_ONCE = 3;
 
 export interface DemandQuery {
@@ -118,13 +125,20 @@ const counts = (c: DemandCalc): DemandIntervalCounts => ({
  */
 @Injectable()
 export class DemandService {
+  private readonly reading = new FairLimiter(CHUNKS_AT_ONCE);
+
   constructor(
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
     private readonly settings: SettingsService,
   ) {}
 
-  async demand(q: DemandQuery, now: Date = new Date()): Promise<DemandResult> {
+  /** `signal`: the caller went away; its month reads leave the queue. */
+  async demand(
+    q: DemandQuery,
+    now: Date = new Date(),
+    signal: AbortSignal | undefined = currentQuerySignal(),
+  ): Promise<DemandResult> {
     const ids = q.siteId !== undefined ? [q.siteId] : await this.hierarchy.listSiteIds();
     if (ids.length !== 1 || !(await this.hierarchy.siteExists(ids[0]!))) {
       throw new NotFoundException(
@@ -142,7 +156,11 @@ export class DemandService {
       enabled: d.enabled,
       retiredAt: d.retired_at,
     }));
-    const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, devices);
+    const own =
+      q.scope?.kind === 'meter' || q.scope?.kind === 'node'
+        ? new Set((await this.hierarchy.listSiteDevices(siteId)).map((d) => d.id))
+        : new Set<string>();
+    const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, own);
     const from = q.from.getTime();
     const to = q.to.getTime();
 
@@ -161,14 +179,18 @@ export class DemandService {
       return { start, end, src: sourcesOf(scope, nodes, retired, retiring) };
     });
 
-    const tags = await this.history.findTags(
-      [...new Set(parts.flatMap((p) => p.src.utility))].map(
-        (d) => [d, DEMAND_COUNTER_KEY] as const,
-      ),
-    );
+    // every meter the scope has ever expected, also one retired before the range: see the first reading below
+    const ever = [
+      ...new Set([
+        ...sourcesOf(scope, nodes, new Set(), retiring).utility,
+        ...parts.flatMap((p) => p.src.utility),
+      ]),
+    ];
+    const tags = await this.history.findTags(ever.map((d) => [d, DEMAND_COUNTER_KEY] as const));
     const counters = counterTags(tags);
     const reads: (() => Promise<void>)[] = [];
-    const found: DemandMinute[][] = [];
+    // two arrays per month, not an object per minute: requests that wait their turn hold little memory
+    const found: { ms: Float64Array; kwh: Float64Array }[] = [];
     /** Parts in which nothing can ever be measured: their intervals are never waited for. */
     const dead: { start: number; end: number }[] = [];
     for (const { start, end, src } of parts) {
@@ -182,23 +204,48 @@ export class DemandService {
         continue;
       }
       for (let s = start; s < end; s += CHUNK_MS) {
-        const at = found.push([]) - 1;
-        reads.push(async () => {
-          const rows = await this.history.demandMinutes(
-            src.utility.map((d) => counters.get(d)!.id),
-            src.utility.map((d) => counters.get(d)!.factor),
-            new Date(s),
-            new Date(Math.min(s + CHUNK_MS, end)),
-          );
-          found[at] = rows
-            .filter((r) => r.n_ok === src.utility.length)
-            .map((r) => ({ ms: r.ms, kwh: r.kwh, nOk: 1 }));
-        });
+        const at = found.push({ ms: new Float64Array(0), kwh: new Float64Array(0) }) - 1;
+        const read = async () => {
+          const rows = (
+            await this.history.demandMinutes(
+              src.utility.map((d) => counters.get(d)!.id),
+              src.utility.map((d) => counters.get(d)!.factor),
+              new Date(s),
+              new Date(Math.min(s + CHUNK_MS, end)),
+            )
+          ).filter((r) => r.n_ok === src.utility.length);
+          found[at] = {
+            ms: Float64Array.from(rows, (r) => r.ms),
+            kwh: Float64Array.from(rows, (r) => r.kwh),
+          };
+        };
+        reads.push(signal ? () => withQuerySignal(signal, read) : read);
       }
     }
-    await inParallel(reads, CHUNKS_AT_ONCE);
-    const minutes = found.flat();
-    const intervals = demandIntervals(minutes, 1, setup, from, to, now.getTime());
+    await this.reading.run(reads, signal);
+    const minutes: DemandMinute[] = [];
+    for (const f of found)
+      for (let i = 0; i < f.ms.length; i++) minutes.push({ ms: f.ms[i]!, kwh: f.kwh[i]!, nOk: 1 });
+
+    // Demand starts where the data starts (answer A9, counted as data health does): time before the first reading of
+    // the oldest meter is not "not measured". A retired meter asked for alone ends at its retirement date.
+    const counted = ever.flatMap((d) => counters.get(d)?.id ?? []);
+    const first = await this.history.firstCounterReading(counted);
+    const firstMs =
+      counted.length === 0
+        ? -Infinity
+        : first
+          ? Math.floor(first.getTime() / 60_000) * 60_000
+          : Infinity;
+    const lastMs =
+      scope.kind === 'meter'
+        ? (devices
+            .filter((d) => d.id === scope.deviceId)
+            .flatMap((d) => retirementCutAt(d, q.to)?.getTime() ?? [])[0] ?? Infinity)
+        : Infinity;
+    const intervals = demandIntervals(minutes, 1, setup, from, to, now.getTime()).filter(
+      (i) => i.startMs >= firstMs && i.endMs <= lastMs,
+    );
     for (const i of intervals)
       if (i.pending && dead.some((d) => i.startMs < d.end && i.endMs > d.start)) i.pending = false;
 
@@ -207,6 +254,15 @@ export class DemandService {
     const sources = collectSources(inRange.map((p) => p.src));
     const noCounter = sources.deviceIds.filter((d) => !counters.has(d));
     const calc = summarizeDemand(intervals, setup.method, from, to);
+    const warnings = warningsOf(scope, sources, noCounter, counters);
+    if (firstMs === Infinity) warnings.push('No reading has been received yet');
+    const between = demandBlocksBetween(
+      setup,
+      q.windows ?? [],
+      firstMs,
+      Math.min(now.getTime(), lastMs),
+    );
+    if (between > 0) warnings.push(demandBlocksBetweenText(between));
     return {
       siteId,
       from: q.from.toISOString(),
@@ -253,33 +309,28 @@ export class DemandService {
       text: demandText(label, calc.peak?.kw ?? null, calc.skipped),
       // A5: the shipped templates carry no register for the meter's own demand interval, method or clock
       meterCheck: { status: 'not_comparable', reason: DEMAND_CHECK_UNREADABLE_REASON },
-      warnings: warningsOf(scope, sources, noCounter, counters),
+      warnings,
     };
   }
-}
-
-/** Runs the tasks, at most `limit` at a time. */
-async function inParallel(tasks: readonly (() => Promise<void>)[], limit: number): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < tasks.length) await tasks[next++]!();
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
 }
 
 /** The scope as asked, checked; the site node itself is the site. */
 function checkScope(
   scope: DemandScope,
   nodes: readonly HierarchyNode[],
-  devices: readonly { id: string }[],
+  own: ReadonlySet<string>,
 ): DemandScope {
-  if (scope.kind === 'meter' && !devices.some((d) => d.id === scope.deviceId))
+  if (scope.kind === 'meter' && !own.has(scope.deviceId))
     throw new NotFoundException(`meter "${scope.deviceId}" not found`);
   if (scope.kind === 'node') {
     const node = nodes.find((n) => n.id === scope.nodeId);
     if (!node) throw new NotFoundException(`node "${scope.nodeId}" not found`);
     if (node.kind === 'site') return { kind: 'site' };
-    if (node.kind === 'meter' && node.deviceId) return { kind: 'meter', deviceId: node.deviceId };
+    if (node.kind === 'meter' && node.deviceId) {
+      if (!own.has(node.deviceId))
+        throw new NotFoundException(`meter "${node.deviceId}" not found`);
+      return { kind: 'meter', deviceId: node.deviceId };
+    }
   }
   return scope;
 }

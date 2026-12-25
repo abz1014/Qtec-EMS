@@ -42,6 +42,12 @@ export function keepMockContractMdi(kw: number | null): void {
 export const mockContractMdiKw = (): number | null =>
   edits.contractMdiKw !== undefined ? edits.contractMdiKw : mdiOff() ? null : 750;
 
+/** The demo site's demand interval and method now. */
+export const mockDemandSetup = (): { intervalMin: 15 | 30; method: 'fixed' | 'sliding' } => ({
+  intervalMin: edits.demandIntervalMin ?? 30,
+  method: edits.demandMethod ?? 'fixed',
+});
+
 /** Test helper: back to the seeded values. */
 export function resetMockSettings(): void {
   edits = {};

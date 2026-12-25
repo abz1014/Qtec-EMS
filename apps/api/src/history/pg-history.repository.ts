@@ -310,6 +310,20 @@ export class PgHistoryRepository extends HistoryRepository {
     );
   }
 
+  async firstCounterReading(tagIds: number[]): Promise<Date | null> {
+    if (tagIds.length === 0) return null;
+    // per tag the first row is an index probe on (tag_id, time)
+    const rows = await this.db.query<{ first: Date | null }>(
+      `SELECT min(f.time) AS first
+         FROM unnest($1::integer[]) AS t(id)
+        CROSS JOIN LATERAL (SELECT r.time FROM counter_reading r
+                             WHERE r.tag_id = t.id AND r.quality = 0
+                             ORDER BY r.time LIMIT 1) f`,
+      [tagIds],
+    );
+    return rows[0]?.first ?? null;
+  }
+
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end
    * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
   private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {

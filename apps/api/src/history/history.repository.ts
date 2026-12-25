@@ -186,6 +186,10 @@ export abstract class HistoryRepository {
   ): Promise<DemandMinuteRecord[]> {
     return Promise.resolve([]);
   }
+  /** The time of the first good reading of any of these counter tags; null when there is none. */
+  firstCounterReading(_tagIds: number[]): Promise<Date | null> {
+    return Promise.resolve(null);
+  }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.
    * Restricted to one device when deviceId is given. Tags without a recent row are absent.
