@@ -98,6 +98,8 @@ function GadgetCell({
   const [period, setPeriod] = useState<PeriodPreset | null>(initial);
   // A saved change of the document's default period (after an edit) resets the view choice.
   useEffect(() => setPeriod(initial), [initial]);
+  // the held-readings sentence of this card's figures, for its CSV
+  const [heldText, setHeldText] = useState<string | null>(null);
   const hasPeriods = (g.periods?.length ?? 0) > 0;
   // A gadget with a period but no picker still shows its range line (the mockup does); weather has none.
   const showRange = g.type !== 'weather';
@@ -136,11 +138,14 @@ function GadgetCell({
             }
           : {})}
         periods={g.periods ?? []}
+        csvNote={heldText}
         {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending'
           ? {
               notice: (p: PeriodPreset | null, info: { maximized: boolean }) => (
                 <GadgetHeldNote
                   maximized={info.maximized}
+                  // the grid card's note is always there, so it alone feeds the CSV
+                  {...(info.maximized ? {} : { onText: setHeldText })}
                   g={g}
                   period={p}
                   cut={cut}
