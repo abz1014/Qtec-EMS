@@ -80,10 +80,30 @@ function Test({ saved }: { saved: WeatherLocation | null }) {
   );
 }
 
-function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
+const KEYS = ['name', 'latitude', 'longitude'] as const;
+
+/** The typed values that differ from the stored ones. */
+const differing = (typed: Partial<LocationForm>, stored: LocationForm): Partial<LocationForm> =>
+  Object.fromEntries(
+    KEYS.filter((k) => typed[k] !== undefined && typed[k] !== stored[k]).map((k) => [k, typed[k]]),
+  );
+
+/** `latest` reads the stored location again; undefined when it cannot be read. */
+function LocationForm_({
+  saved,
+  latest,
+}: {
+  saved: WeatherLocation | null;
+  latest: () => Promise<{ location: WeatherLocation | null } | undefined>;
+}) {
   const reason = useDisabledReason('settings.write');
   const save = useSaveWeatherLocation();
-  const [form, setForm] = useState<LocationForm>(() => toLocationForm(saved));
+  // Only what was typed is kept here; every other box shows the stored value, also after a reload.
+  const [typed, setTyped] = useState<Partial<LocationForm>>({});
+  const [reading, setReading] = useState(false);
+  const busy = reading || save.isPending;
+  const stored = toLocationForm(saved);
+  const form: LocationForm = { ...stored, ...typed };
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const v = validateLocation(form);
   const ro = !!reason;
@@ -103,18 +123,41 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
           : null);
   const bad = !v.blank && !v.location;
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    if (saveReason) return;
-    save.mutate(v.blank ? null : v.location, {
-      onSuccess: () =>
-        setMsg({ ok: true, text: v.blank ? 'Location cleared.' : 'Location saved.' }),
-      onError: (err) => setMsg({ ok: false, text: errorText(err) }),
+    if (saveReason || busy) return;
+    const sent = typed;
+    // The location is one record: the boxes not typed in are taken from what is stored at this moment.
+    setReading(true);
+    const now = await latest();
+    setReading(false);
+    if (!now) {
+      setMsg({ ok: false, text: 'Could not load the location. Nothing was saved.' });
+      return;
+    }
+    const next = validateLocation({ ...toLocationForm(now.location), ...sent });
+    // what was stored meanwhile may leave a box empty; its error then shows under the box
+    if (!next.blank && !next.location) return;
+    save.mutate(next.location, {
+      onSuccess: () => {
+        // what was typed while the save ran stays
+        setTyped((t) =>
+          Object.fromEntries(KEYS.filter((k) => t[k] !== sent[k]).map((k) => [k, t[k]])),
+        );
+        setMsg({ ok: true, text: next.blank ? 'Location cleared.' : 'Location saved.' });
+      },
+      onError: (err) => {
+        setTyped((t) => differing(t, stored));
+        setMsg({ ok: false, text: errorText(err) });
+      },
     });
   };
-  const set = (k: keyof LocationForm) => (e: { target: { value: string } }) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }));
+  // A box typed back to the stored value is untouched again, but not while a save is changing what is stored.
+  const set = (k: keyof LocationForm) => (e: { target: { value: string } }) => {
+    const value = e.target.value;
+    setTyped((t) => (busy ? { ...t, [k]: value } : differing({ ...t, [k]: value }, stored)));
+  };
 
   return (
     <form onSubmit={submit} noValidate>
@@ -168,15 +211,15 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
         <Button
           type="submit"
           variant="primary"
-          disabled={save.isPending}
+          disabled={busy}
           disabledReason={saveReason ?? undefined}
         >
-          {save.isPending ? 'Saving...' : 'Save location'}
+          {busy ? 'Saving...' : 'Save location'}
         </Button>
         {!ro && (
           <Button
             onClick={() => {
-              setForm(EXAMPLE_LAHORE);
+              setTyped(differing(EXAMPLE_LAHORE, stored));
               setMsg(null);
             }}
           >
@@ -186,7 +229,7 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
         {!ro && saved && (
           <Button
             onClick={() => {
-              setForm(toLocationForm(null));
+              setTyped(differing(toLocationForm(null), stored));
               setMsg(null);
             }}
           >
@@ -223,7 +266,15 @@ export function WeatherPage() {
             Could not load the location.
           </p>
         )}
-        {q.data && <LocationForm_ saved={saved} />}
+        {q.data && (
+          <LocationForm_
+            saved={saved}
+            latest={async () => {
+              const r = await q.refetch();
+              return r.isError ? undefined : r.data;
+            }}
+          />
+        )}
       </section>
       {q.data && (
         <section className="k2-card" aria-labelledby="k2-test-h">
