@@ -2,6 +2,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -241,21 +242,24 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
     };
 
     it('cost: only "was not counted", no "no energy data" or "MDI incomplete"', async () => {
-      const t = await app.inject({
-        method: 'PUT',
-        url: '/api/v1/cost/tariff',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({
-          schemaVersion: 1,
-          currency: 'PKR',
-          peakWindows: [{ startHour: 18, endHour: 22 }],
-          peakRatePerKwh: 41,
-          offPeakRatePerKwh: 32,
-          mdiRatePerKw: 1250,
-          fixedChargePerMonth: 150000,
-        }),
+      const send: Send = async (method, url, body) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+        });
+        return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+      };
+      await setRates(send, {
+        schemaVersion: 1,
+        currency: 'PKR',
+        peakWindows: [{ startHour: 18, endHour: 22 }],
+        peakRatePerKwh: 41,
+        offPeakRatePerKwh: 32,
+        mdiRatePerKw: 1250,
+        fixedChargePerMonth: 150000,
       });
-      expect(t.statusCode).toBe(200);
       const r = await get(`/cost?from=${FROM}&to=${TO}&nodeIds=n-hr`);
       expect(r.warnings).toEqual(['meter m-hr is retired and was not counted']);
     });
@@ -284,21 +288,24 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
 
     it('Energy Usage with the quality notes off still says "not counted", and the cost tile does not ask for a tariff', async () => {
       // a tariff IS set (energy rates only, so a period with no energy has no cost to show)
-      const tariff = await app.inject({
-        method: 'PUT',
-        url: '/api/v1/cost/tariff',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({
-          schemaVersion: 1,
-          currency: 'PKR',
-          peakWindows: [{ startHour: 18, endHour: 22 }],
-          peakRatePerKwh: 41,
-          offPeakRatePerKwh: 32,
-          mdiRatePerKw: null,
-          fixedChargePerMonth: null,
-        }),
+      const send: Send = async (method, url, body) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+        });
+        return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+      };
+      await setRates(send, {
+        schemaVersion: 1,
+        currency: 'PKR',
+        peakWindows: [{ startHour: 18, endHour: 22 }],
+        peakRatePerKwh: 41,
+        offPeakRatePerKwh: 32,
+        mdiRatePerKw: null,
+        fixedChargePerMonth: null,
       });
-      expect(tariff.statusCode).toBe(200);
       const res = await app.inject({
         method: 'POST',
         url: '/api/v1/reports/preview',

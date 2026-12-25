@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { permissionReason, useAuth, useDisabledReason } from '@/app/auth';
 import { Button, Field, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { ApiError } from '@/shared/api/client';
+import { ChangeReview } from './ChangeReview';
 import './setupCard.css';
 import {
   hourLabel,
@@ -16,8 +18,9 @@ import {
   useLastMonthCost,
   useSaveTariff,
   useTariff,
+  useTariffChange,
   useTariffVersions,
-  useVersionMutations,
+  type VersionChange,
 } from './useTariff';
 
 const pkr = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 2 });
@@ -147,7 +150,7 @@ function TariffForm_({
   startTime,
   readOnlyReason,
   submitLabel,
-  onSave,
+  versioned,
   onCancel,
 }: {
   saved: TariffDoc;
@@ -161,8 +164,12 @@ function TariffForm_({
   /** Set when the user may not save (replaces the settings.write check). */
   readOnlyReason?: string | null;
   submitLabel?: string;
-  /** Default: the single-tariff save (PUT /cost/tariff). */
-  onSave?: (doc: TariffDoc, start: string) => Promise<unknown>;
+  /** Save as a tariff version, with preview and confirmation. Default: the one-step save (SQL Server). */
+  versioned?: {
+    revision: string;
+    change: (doc: TariffDoc, start: string) => VersionChange;
+    onSaved: () => void;
+  };
   onCancel?: () => void;
 }) {
   const settingsReason = useDisabledReason('settings.write');
@@ -170,7 +177,10 @@ function TariffForm_({
   const save = useSaveTariff();
   const [form, setForm] = useState<TariffForm>(() => toForm(saved));
   const [start, setStart] = useState(startValue ?? '');
-  const [pending, setPending] = useState(false);
+  const flow = useTariffChange(versioned?.revision ?? '', () => {
+    setMsg('Tariff saved.');
+    versioned?.onSaved();
+  });
   const [msg, setMsg] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
   // a version form opens with the focus on its first field (the button that opened it is gone)
@@ -181,7 +191,11 @@ function TariffForm_({
   const ro = !!reason;
   const needsDate = !!withDate && !startLocked;
   const dateOk = !needsDate || DATE_RE.test(start);
-  const dirty = withDate ? true : JSON.stringify(v.doc) !== JSON.stringify(saved);
+  // the first version may repeat rates the page already shows (stored before there were versions)
+  const dirty =
+    withDate || (!!versioned && isTariffConfigured(saved))
+      ? true
+      : JSON.stringify(v.doc) !== JSON.stringify(saved);
   const saveReason =
     reason ??
     (!v.doc
@@ -202,12 +216,8 @@ function TariffForm_({
     e.preventDefault();
     setMsg(null);
     if (saveReason || !v.doc) return;
-    if (onSave) {
-      setPending(true);
-      onSave(v.doc, start)
-        .then(() => setMsg('Tariff saved.'))
-        .catch((err: unknown) => setMsg(errorText(err)))
-        .finally(() => setPending(false));
+    if (versioned) {
+      void flow.start(versioned.change(v.doc, start));
       return;
     }
     save.mutate(v.doc, {
@@ -215,6 +225,11 @@ function TariffForm_({
       onError: (err) => setMsg(errorText(err)),
     });
   };
+
+  const change = versioned && v.doc && dateOk ? versioned.change(v.doc, start) : null;
+  const seenReview = flow.reviewOf(change);
+  const review = seenReview?.confirmRequired ? seenReview : null;
+  const working = save.isPending || flow.busy !== null;
 
   return (
     <form onSubmit={submit} noValidate>
@@ -340,15 +355,41 @@ function TariffForm_({
           {msg}
         </p>
       )}
+      {flow.error && (
+        <p role="alert" className="k2-msg bad">
+          {flow.error}
+        </p>
+      )}
+      {flow.busy === 'preview' && (
+        <p role="status" className="k2-note">
+          {flow.working}
+        </p>
+      )}
+      {review && <ChangeReview preview={review} />}
       <div className="k2-actions">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={save.isPending || pending}
-          disabledReason={saveReason ?? undefined}
-        >
-          {save.isPending || pending ? 'Saving...' : (submitLabel ?? 'Save tariff')}
-        </Button>
+        {review && change ? (
+          <>
+            <Button
+              variant="primary"
+              disabled={working}
+              onClick={() => void flow.confirm(change, review)}
+            >
+              {working ? 'Saving...' : 'Confirm and save'}
+            </Button>
+            <Button disabled={working} onClick={flow.cancel}>
+              Back
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={working}
+            disabledReason={saveReason ?? undefined}
+          >
+            {save.isPending || flow.busy === 'save' ? 'Saving...' : (submitLabel ?? 'Save tariff')}
+          </Button>
+        )}
         {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         {!ro && !withDate && (
           <Button
@@ -386,11 +427,10 @@ const startInput = (v: TariffVersion) => (v.effectiveFrom ? v.effectiveFrom.slic
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
 
 /** Rate history (C-3): which rates applied from when, add a version from a date, change or delete one (admin). */
-function RateHistory({ versions }: { versions: TariffVersion[] }) {
+function RateHistory({ versions, revision }: { versions: TariffVersion[]; revision: string }) {
   const { can } = useAuth();
   const admin = can('tariff.manage');
   const reason = admin ? null : permissionReason('tariff.manage');
-  const { add, edit, remove } = useVersionMutations();
   const [mode, setMode] = useState<'add' | { id: string } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -406,6 +446,18 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
     }
   }, [mode]);
   const close = () => setMode(null);
+  const removal = useTariffChange(revision, () => {
+    setConfirm(null);
+    setMsg('Version deleted.');
+  });
+  const toRemove: VersionChange | null = confirm ? { action: 'delete', id: confirm } : null;
+  // Delete first asks what it would change; "Yes, delete" sends the confirmation of exactly that.
+  const shownRemoval = removal.reviewOf(toRemove);
+  const askDelete = (id: string) => {
+    setConfirm(id);
+    setMsg(null);
+    void removal.ask({ action: 'delete', id }, revision);
+  };
 
   return (
     <section className="k2-card" aria-labelledby="k2-history-h" ref={section}>
@@ -470,19 +522,20 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
                           size="sm"
                           variant="primary"
                           aria-label={`Confirm delete version ${i + 1}`}
+                          disabled={removal.busy !== null || !shownRemoval}
                           onClick={() =>
-                            remove.mutate(v.id, {
-                              onSuccess: () => {
-                                setConfirm(null);
-                                setMsg('Version deleted.');
-                              },
-                              onError: (err) => setMsg(errorText(err)),
-                            })
+                            void removal.confirm({ action: 'delete', id: v.id }, shownRemoval!)
                           }
                         >
                           Yes, delete
                         </Button>{' '}
-                        <Button size="sm" onClick={() => setConfirm(null)}>
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setConfirm(null);
+                            removal.cancel();
+                          }}
+                        >
                           Keep
                         </Button>
                       </>
@@ -491,7 +544,7 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
                         size="sm"
                         aria-label={`Delete version ${i + 1}`}
                         disabledReason={reason ?? undefined}
-                        onClick={() => setConfirm(v.id)}
+                        onClick={() => askDelete(v.id)}
                       >
                         Delete
                       </Button>
@@ -502,6 +555,17 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
           </tbody>
         </table>
       </div>
+      {removal.busy === 'preview' && (
+        <p role="status" className="k2-note">
+          {removal.working}
+        </p>
+      )}
+      {removal.error && (
+        <p role="alert" className="k2-msg bad">
+          {removal.error}
+        </p>
+      )}
+      {shownRemoval?.confirmRequired && <ChangeReview preview={shownRemoval} />}
       {msg && (
         <p role="status" className="k2-msg ok">
           {msg}
@@ -530,13 +594,15 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
           withDate
           readOnlyReason={reason}
           submitLabel="Add rates"
-          onSave={(doc, start) =>
-            add.mutateAsync({ effectiveFrom: start, tariff: doc }).then(() => {
+          versioned={{
+            revision,
+            change: (doc, start) => ({ action: 'create', effectiveFrom: start, tariff: doc }),
+            onSaved: () => {
               back.current = 'Add new rates from a date';
               setMsg('Rates added.');
               close();
-            })
-          }
+            },
+          }}
           onCancel={close}
         />
       )}
@@ -550,22 +616,23 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
           startTime={startTimeOf(editing)}
           readOnlyReason={reason}
           submitLabel="Save version"
-          onSave={(doc, start) =>
-            edit
-              .mutateAsync({
-                id: editing.id,
-                // the date may change; the time of day of the start stays as it was (site time, +05:00)
-                effectiveFrom:
-                  editing.effectiveFrom === null
-                    ? null
-                    : `${start}T${startTimeOf(editing) || '00:00'}:00+05:00`,
-                tariff: doc,
-              })
-              .then(() => {
-                setMsg('Version saved.');
-                close();
-              })
-          }
+          versioned={{
+            revision,
+            change: (doc, start) => ({
+              action: 'update',
+              id: editing.id,
+              // the date may change; the time of day of the start stays as it was (site time, +05:00)
+              effectiveFrom:
+                editing.effectiveFrom === null
+                  ? null
+                  : `${start}T${startTimeOf(editing) || '00:00'}:00+05:00`,
+              tariff: doc,
+            }),
+            onSaved: () => {
+              setMsg('Version saved.');
+              close();
+            },
+          }}
           onCancel={close}
         />
       )}
@@ -576,9 +643,11 @@ function RateHistory({ versions }: { versions: TariffVersion[] }) {
 export function TariffPage() {
   const q = useTariff();
   const vq = useTariffVersions();
+  const { can } = useAuth();
+  const [firstSaved, setFirstSaved] = useState(false);
   const versions = vq.data?.versions ?? [];
-  // With two or more versions the single save would be ambiguous (and could reprice old months): history takes over.
-  const history = versions.length >= 2;
+  // SQL Server keeps no versions (501): there the one-step save stays
+  const oneStep = vq.error instanceof ApiError && vq.error.status === 501;
   const configured = q.data ? isTariffConfigured(q.data) : false;
   return (
     <div className="k2-page">
@@ -594,10 +663,15 @@ export function TariffPage() {
           )}
         </div>
         <p className="k2-sub">Time-of-use energy rates, MDI and fixed charges, in PKR</p>
-        {q.isLoading && <Skeleton height={160} />}
+        {(q.isLoading || vq.isLoading) && <Skeleton height={160} />}
         {q.isError && (
           <p role="alert" className="k2-msg bad">
             Could not load the tariff.
+          </p>
+        )}
+        {vq.isError && !oneStep && (
+          <p role="alert" className="k2-msg bad">
+            Could not load the rate history, so rates cannot be changed now. Reload the page.
           </p>
         )}
         {q.data && (
@@ -609,18 +683,34 @@ export function TariffPage() {
               </p>
             )}
             <Summary doc={q.data} />
-            {history ? (
+            {oneStep && <TariffForm_ saved={q.data} />}
+            {vq.data && versions.length === 0 && (
+              <TariffForm_
+                saved={q.data}
+                readOnlyReason={can('tariff.manage') ? null : permissionReason('tariff.manage')}
+                submitLabel="Save rates"
+                versioned={{
+                  revision: vq.data.revision,
+                  change: (doc) => ({ action: 'create', effectiveFrom: null, tariff: doc }),
+                  onSaved: () => setFirstSaved(true),
+                }}
+              />
+            )}
+            {firstSaved && versions.length > 0 && (
+              <p role="status" className="k2-msg ok">
+                Tariff saved.
+              </p>
+            )}
+            {versions.length > 0 && (
               <p className="k2-note">
                 The rates have a history (see below). To change a rate, add new rates from a date or
                 edit a version.
               </p>
-            ) : (
-              <TariffForm_ saved={q.data} />
             )}
           </>
         )}
       </section>
-      {versions.length >= 1 && <RateHistory versions={versions} />}
+      {versions.length >= 1 && <RateHistory versions={versions} revision={vq.data!.revision} />}
       {q.data && (
         <section className="k2-card" aria-labelledby="k2-preview-h">
           <h2 id="k2-preview-h" className="k2-h" style={{ marginTop: 0 }}>

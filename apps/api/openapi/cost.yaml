@@ -41,29 +41,27 @@ paths:
         '200': { description: TariffDoc }
         '401': { $ref: '#/components/responses/Error' }
     put:
-      summary: Store the single site tariff (engineer)
+      summary: The one-step save, SQL Server only (engineer)
       description: |
-        Body is a `TariffDoc`. Peak windows must not overlap (400 with the path). On PostgreSQL rates with no
-        energy rates (no off-peak rate, or no peak rate while peak windows exist) are refused (400). Records a
-        `tariff_update` audit event. Returns the stored `TariffDoc`. On PostgreSQL the rates also become
-        version 1 (created when none exists). With two or more tariff versions it answers 409: an admin adds
-        or edits a version instead.
+        SQL Server: body is a `TariffDoc`; peak windows must not overlap (400 with the path); records a
+        `tariff_update` audit event and returns the stored `TariffDoc`. PostgreSQL: always 410 with a message to
+        reload; rates are saved as tariff versions with a start date, by an admin.
       requestBody:
         required: true
         content:
           application/json:
             schema: { type: object }
       responses:
-        '200': { description: TariffDoc }
+        '200': { description: TariffDoc (SQL Server) }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
-        '409': { $ref: '#/components/responses/Error' }
+        '410': { $ref: '#/components/responses/Error' }
   /cost/tariff/versions:
     get:
       summary: Tariff versions (C-3, OD-06)
       description: |
-        `{ versions: TariffVersion[] }`, version 1 first (`effectiveFrom: null` = from the beginning), then by
+        `{ versions: TariffVersion[], revision }`, version 1 first (`effectiveFrom: null` = from the beginning), then by
         start. `inForce` marks the one in force now. Each hour of a cost is priced with the version in force at
         that hour (site time). 501 on SQL Server.
       responses:
@@ -73,7 +71,10 @@ paths:
     post:
       summary: Add a tariff version (admin)
       description: |
-        Body `{ effectiveFrom, tariff }`. `effectiveFrom` is a date (`YYYY-MM-DD`, site midnight) or an ISO
+        Body `{ effectiveFrom, tariff, revision?, confirm? }`. 409 when `revision` is not the stored one (someone
+        else saved), and 409 with the preview in `details` when a month with data changes and `confirm` is missing
+        or is not the token of exactly this change and these readings. The same holds for PUT and DELETE.
+        `effectiveFrom` is a date (`YYYY-MM-DD`, site midnight) or an ISO
         date-time on a whole site hour; required once a version exists, and not used for the very first
         version (it is from the beginning). A start in the past is accepted. 400 when the rates have no energy rates
         (no off-peak rate, or no peak rate while peak windows exist). 409 when another version starts at
@@ -88,6 +89,28 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
+  /cost/tariff/versions/preview:
+    post:
+      summary: What a tariff change would do, without saving it (admin)
+      description: |
+        Body `{ action: create|update|delete, id?, effectiveFrom?, tariff?, revision? }`. Answers
+        `TariffChangePreview`: the past calendar months (site time, whole site, computed as the cost screens do)
+        that get a new price, with the old and new energy, MDI, fixed and total cost, `confirmRequired`, the
+        `confirm` token and `noCostAfter`. `incomplete` marks a month with missing readings; an amount that cannot
+        be computed is null, never 0. The month still running is taken up to the last settled hour (`asOf`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: TariffChangePreview }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '501': { $ref: '#/components/responses/Error' }
   /cost/tariff/versions/{id}:
@@ -116,9 +139,12 @@ paths:
     delete:
       summary: Delete a version (admin)
       description: |
-        The first version (and so the only one) cannot be deleted (409). Audited as `tariff_version_delete`.
+        The first version (and so the only one) cannot be deleted (409). `confirm` as for POST, also when no energy
+        rates are left afterwards. Audited as `tariff_version_delete`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: confirm, in: query, schema: { type: string } }
+        - { name: revision, in: query, schema: { type: string } }
       responses:
         '204': { description: Deleted }
         '401': { $ref: '#/components/responses/Error' }

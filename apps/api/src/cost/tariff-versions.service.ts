@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -10,6 +10,7 @@ import {
   EMPTY_TARIFF,
   NO_ENERGY_RATES_MESSAGE,
   tariffAt,
+  type TariffChangeInput,
   TariffDocSchema,
   TariffVersionInputSchema,
   toSiteIso,
@@ -21,7 +22,9 @@ import {
 import {
   TariffVersionNoFirst,
   TariffVersionRepository,
+  TariffVersionsChanged,
   TariffVersionStartTaken,
+  versionsFingerprint,
   type TariffVersionRecord,
 } from '../app-db/tariff-version.repositories';
 import { AuditService } from '../auth/audit.service';
@@ -29,6 +32,9 @@ import type { AuthedRequest } from '../auth/auth.guard';
 import { SystemSettingsService } from '../settings/system-settings.service';
 
 const HOUR_MS = 3_600_000;
+
+const revisionOf = (fingerprint: string): string =>
+  createHash('sha256').update(fingerprint).digest('hex').slice(0, 32);
 
 const START_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
@@ -119,36 +125,6 @@ export class TariffVersionsService {
     return tariffAt(await this.slices(), at).tariff;
   }
 
-  /**
-   * The old single-tariff save (the caller validated the document): rates of version 1 and the `tariff_doc` setting in
-   * one transaction under the version lock, refused (409) once there is more than one version. Audited as
-   * `tariff_update` with the old and the new rates.
-   */
-  async legacySave(tariff: TariffDoc, req: AuthedRequest): Promise<TariffDoc> {
-    const by = req.user ?? null;
-    const r = await this.repo.legacySave(
-      tariff,
-      new Date(),
-      by?.username ?? null,
-      by?.id ?? null,
-      randomUUID(),
-    );
-    // the repository stored `tariff_doc` itself: never serve the cached old value
-    this.settings.invalidate('tariff_doc');
-    if (r.conflict) {
-      throw new ConflictException(
-        'The tariff has more than one set of rates, so only an administrator can change it, by adding new rates from a date.',
-      );
-    }
-    await this.audit.record(req, {
-      action: 'tariff_update',
-      targetType: 'system_setting',
-      targetId: 'tariff_doc',
-      detail: { before: r.before, after: tariff },
-    });
-    return tariff;
-  }
-
   private toDto(r: TariffVersionRecord, inForce: boolean): TariffVersion {
     return {
       id: r.id,
@@ -169,7 +145,10 @@ export class TariffVersionsService {
     rows.forEach((r, k) => {
       if (k > 0 && r.effectiveFrom && r.effectiveFrom.getTime() <= now) inForce = k;
     });
-    return { versions: rows.map((r, k) => this.toDto(r, k === inForce)) };
+    return {
+      versions: rows.map((r, k) => this.toDto(r, k === inForce)),
+      revision: revisionOf(versionsFingerprint(rows)),
+    };
   }
 
   private need() {
@@ -196,122 +175,147 @@ export class TariffVersionsService {
     return parsed.data;
   }
 
-  private async record(
-    req: AuthedRequest,
-    action: 'tariff_version_create' | 'tariff_version_update' | 'tariff_version_delete',
-    id: string,
-    detail: Record<string, unknown>,
-  ) {
-    await this.audit.record(req, {
-      action,
-      targetType: 'tariff_version',
-      targetId: id,
-      detail,
-    });
-  }
-
   /**
-   * Add a version. The very first version is "from the beginning" (its start is not used); later ones need a start.
-   * A start in the past is accepted (default, owner to confirm): the hours from then on are priced with the new rates.
+   * Validate a change and work out what it does, without writing anything. `body` is the version body of a create
+   * or update. The first version is "from the beginning" (its start is not used); later ones need a start.
    */
-  async create(body: unknown, req: AuthedRequest): Promise<TariffVersion> {
+  async plan(
+    action: TariffChangeInput['action'],
+    id: string | undefined,
+    body: unknown,
+    revision?: string,
+  ) {
     await this.need();
-    const input = this.parseBody(body);
-    const existing = await this.repo.list();
+    const input = action === 'delete' ? null : this.parseBody(body);
+    const rows = await this.repo.list();
+    const state = versionsFingerprint(rows);
+    const seen = revision ?? input?.revision;
+    // first of all: what the administrator looked at is not what is stored now
+    if (seen !== undefined && seen !== revisionOf(state)) {
+      throw new ConflictException(new TariffVersionsChanged().message);
+    }
+    const prior = action === 'create' ? undefined : rows.find((r) => r.id === id);
+    if (action !== 'create' && !prior) {
+      throw new NotFoundException(`tariff version "${id ?? ''}" not found`);
+    }
     let from: Date | null = null;
-    if (existing.length > 0) {
-      if (!input.effectiveFrom) {
-        throw new BadRequestException('effectiveFrom: a start date is required for a new version');
+    if (action === 'delete') {
+      if (prior!.effectiveFrom === null) {
+        throw new ConflictException('The first tariff version cannot be deleted');
       }
-      from = parseVersionStart(input.effectiveFrom);
-    }
-    const now = new Date();
-    const by = req.user?.username ?? null;
-    const rec: TariffVersionRecord = {
-      id: randomUUID(),
-      effectiveFrom: from,
-      rates: input.tariff,
-      createdAt: now,
-      createdBy: by,
-      updatedAt: now,
-      updatedBy: by,
-    };
-    await this.insertOrConflict(rec);
-    await this.record(req, 'tariff_version_create', rec.id, {
-      effectiveFrom: from ? toSiteIso(from.getTime()) : null,
-      after: input.tariff,
-    });
-    return this.fresh(rec.id);
-  }
-
-  private async insertOrConflict(rec: TariffVersionRecord) {
-    try {
-      await this.repo.insert(rec);
-    } catch (e) {
-      if (e instanceof TariffVersionStartTaken) throw new ConflictException(e.message);
-      if (e instanceof TariffVersionNoFirst) throw new ConflictException(e.message);
-      throw e;
-    }
-  }
-
-  /** The version as listed now (with the right `inForce`). */
-  private async fresh(id: string): Promise<TariffVersion> {
-    return (await this.list()).versions.find((v) => v.id === id)!;
-  }
-
-  /** Change the rates and/or the start of a version. The first version keeps "from the beginning". Audited with old and new values. */
-  async update(id: string, body: unknown, req: AuthedRequest): Promise<TariffVersion> {
-    await this.need();
-    const input = this.parseBody(body);
-    const before = (await this.repo.list()).find((r) => r.id === id);
-    if (!before) throw new NotFoundException(`tariff version "${id}" not found`);
-    let from: Date | null = null;
-    if (before.effectiveFrom === null) {
-      if (input.effectiveFrom) {
+    } else if (action === 'create') {
+      if (rows.length > 0) {
+        if (!input!.effectiveFrom) {
+          throw new BadRequestException(
+            'effectiveFrom: a start date is required for a new version',
+          );
+        }
+        from = parseVersionStart(input!.effectiveFrom);
+      }
+    } else if (prior!.effectiveFrom === null) {
+      if (input!.effectiveFrom) {
         throw new BadRequestException(
           'effectiveFrom: the first version always applies from the beginning; its start cannot be changed',
         );
       }
     } else {
-      if (!input.effectiveFrom) {
+      if (!input!.effectiveFrom) {
         throw new BadRequestException('effectiveFrom: a start date is required');
       }
-      from = parseVersionStart(input.effectiveFrom);
+      from = parseVersionStart(input!.effectiveFrom);
     }
-    const now = new Date();
-    const by = req.user?.username ?? null;
-    try {
-      if (!(await this.repo.update(id, from, input.tariff, now, by))) {
-        throw new NotFoundException(`tariff version "${id}" not found`);
-      }
-    } catch (e) {
-      if (e instanceof TariffVersionStartTaken) throw new ConflictException(e.message);
-      throw e;
+    const others = rows.filter((r) => r !== prior);
+    if (from && others.some((r) => r.effectiveFrom?.getTime() === from.getTime())) {
+      throw new ConflictException(new TariffVersionStartTaken().message);
     }
-    await this.record(req, 'tariff_version_update', id, {
-      before: {
-        effectiveFrom: before.effectiveFrom ? toSiteIso(before.effectiveFrom.getTime()) : null,
-        tariff: before.rates,
-      },
-      after: {
-        effectiveFrom: from ? toSiteIso(from.getTime()) : null,
-        tariff: input.tariff,
-      },
+    const slice = (r: TariffVersionRecord): TariffSlice => ({
+      from: r.effectiveFrom ? r.effectiveFrom.getTime() : -Infinity,
+      tariff: this.doc(r.rates, r.id),
     });
-    return this.fresh(id);
+    const after = others.map(slice);
+    if (input) after.push({ from: from ? from.getTime() : -Infinity, tariff: input.tariff });
+    after.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+    return {
+      action,
+      prior,
+      from,
+      tariff: input?.tariff ?? null,
+      confirm: input?.confirm,
+      before: await this.slices(),
+      after,
+      state,
+      revision: revisionOf(state),
+    };
   }
 
-  /** Delete a version. The first version (and so the only one) cannot be deleted. */
-  async remove(id: string, req: AuthedRequest): Promise<void> {
-    await this.need();
-    const before = (await this.repo.list()).find((r) => r.id === id);
-    if (!before) throw new NotFoundException(`tariff version "${id}" not found`);
-    if (before.effectiveFrom === null) {
-      throw new ConflictException('The first tariff version cannot be deleted');
+  /**
+   * Write a planned change and log it with the old and the new start and rates (`extra` adds the months that got a
+   * new price). 409 when the versions are no longer the ones the plan was made from. Returns the version id.
+   */
+  async apply(
+    plan: TariffPlan,
+    req: AuthedRequest,
+    extra: Record<string, unknown> = {},
+  ): Promise<string> {
+    const { action, prior, from, tariff, state } = plan;
+    const id = prior?.id ?? randomUUID();
+    const now = new Date();
+    const by = req.user?.username ?? null;
+    let found = true;
+    try {
+      if (action === 'create') {
+        await this.repo.insert(
+          {
+            id,
+            effectiveFrom: from,
+            rates: tariff,
+            createdAt: now,
+            createdBy: by,
+            updatedAt: now,
+            updatedBy: by,
+          },
+          state,
+        );
+      } else if (action === 'update') {
+        found = await this.repo.update(id, from, tariff, now, by, state);
+      } else {
+        found = await this.repo.remove(id, state);
+      }
+    } catch (e) {
+      if (
+        e instanceof TariffVersionStartTaken ||
+        e instanceof TariffVersionNoFirst ||
+        e instanceof TariffVersionsChanged
+      ) {
+        throw new ConflictException(e.message);
+      }
+      throw e;
     }
-    await this.repo.remove(id);
-    await this.record(req, 'tariff_version_delete', id, {
-      before: { effectiveFrom: toSiteIso(before.effectiveFrom.getTime()), tariff: before.rates },
+    if (!found) throw new NotFoundException(`tariff version "${id}" not found`);
+    const iso = (d: Date | null) => (d ? toSiteIso(d.getTime()) : null);
+    // for an added or deleted version: the rates that priced, or price from now on, the instant it starts at
+    const at = (slices: TariffSlice[], d: Date | null) =>
+      tariffAt(slices, d ? d.getTime() : -Infinity).tariff;
+    const old = prior
+      ? { effectiveFrom: iso(prior.effectiveFrom), tariff: prior.rates }
+      : { tariff: at(plan.before, from) };
+    const next =
+      action === 'delete'
+        ? { tariff: at(plan.after, prior!.effectiveFrom) }
+        : { effectiveFrom: iso(from), tariff };
+    await this.audit.record(req, {
+      action: `tariff_version_${action}`,
+      targetType: 'tariff_version',
+      targetId: id,
+      detail: { before: old, after: next, ...extra },
     });
+    return id;
+  }
+
+  /** The version as listed now (with the right `inForce`). */
+  async fresh(id: string): Promise<TariffVersion> {
+    return (await this.list()).versions.find((v) => v.id === id)!;
   }
 }
+
+export type TariffPlan = Awaited<ReturnType<TariffVersionsService['plan']>>;
