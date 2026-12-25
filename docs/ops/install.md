@@ -61,7 +61,7 @@ On the site PC:
 1. Windows 10/11 or Server with Windows PowerShell 5.1 (the one built into Windows; the folder-permission code is written and tested for it only, not for PowerShell 7), and an Administrator account.
 2. PostgreSQL 15 or newer (the repo targets 17) with TimescaleDB installed and `timescaledb` in `shared_preload_libraries` (see `tools/dev-admin-setup.ps1`, step TimescaleDB, for how the dev PC was set up). The PostgreSQL client tools (`psql`) must be present.
 3. Node.js is **not** needed on the site PC when the release bundles it (`node\node.exe`, the default of `build-release.ps1`). A release without it needs Node.js 22 or newer for all users, or `-NodePath`.
-4. The password of the PostgreSQL administrator (`postgres`): in a one-line text file in a private folder, or typed when asked (hidden). Delete the file afterwards. The password of the application login is **made by the installer** (see "Database password"); you do not choose or type one.
+4. The password of the PostgreSQL administrator (`postgres`): in a one-line text file in a private folder, or typed when asked (hidden). Delete the file afterwards. The password of the application login is **made by the installer** (see "Database password"); you do not choose or type one. First make and lock the folder: `New-Item -ItemType Directory -Force C:\secure`, then the `icacls C:\secure` line under "Before a failure".
 5. A release folder. On a build PC with git, Go, Node.js 22 and pnpm:
 
    ```powershell
@@ -206,9 +206,12 @@ schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST
 Get-ChildItem D:\Backups\ems | Sort-Object LastWriteTime -Descending | Select-Object -First 4 Name, LastWriteTime
 ```
 
+Workgroup PC with a NAS: also `schtasks /Query /TN "QtecEMS-DB-Backup-Copy" /V /FO LIST`, Last Result 0. Look in the second location too: the newest dump there is from last night (workgroup PC: at most one day older).
+
 Keep the release folder of the running version, in a place only administrators can write. Do the same for `C:\secure` (your `site.yaml` and password files):
 
 ```powershell
+New-Item -ItemType Directory -Force C:\ems-releases
 icacls C:\ems-releases /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 icacls C:\secure /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```

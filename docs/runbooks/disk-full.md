@@ -36,6 +36,8 @@ Windows warns about low disk space, PostgreSQL stops or refuses writes, backups 
   .\install\install.ps1 -DbName <database-name> -BackupDir <new folder>
   ```
 
+  Run `Set-ExecutionPolicy -Scope Process Bypass` first. Give the same `-BackupTime`, `-KeepBackups` and other options as at the first install, else the defaults (02:00, 14) apply. The old dumps stay in the old folder.
+
 - Adding a disk or changing the retention rules is a developer decision - ask the developer.
 
 ## When to escalate

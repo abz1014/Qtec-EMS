@@ -53,6 +53,14 @@ Do not restore into a database that has data. Do not restore next to a running c
 
 If `restore.ps1` fails, the database it created is half-restored: drop it (`DROP DATABASE <target>;`) or run again with `-Force`. If the newest dump fails its checksum, try the next older dump in the second location, then the local copy of it, then the next older local dump; each step back loses another day of data. If none verifies, escalate. Never use `-SkipChecksum` to get past a mismatch. The person running the restore needs read access to the password file. Full steps: [../backup-restore.md](../backup-restore.md) ("If a restore fails").
 
+After a failed upgrade, finish all the steps of "Restoring after a failed install" in [../backup-restore.md](../backup-restore.md), including putting the old program files back. Only then set both services back to start automatically, or nothing starts after the next restart of Windows:
+
+```powershell
+Set-Service QtechEmsApi -StartupType Automatic
+Set-Service QtechEmsCollector -StartupType Automatic
+Start-Service QtechEmsApi, QtechEmsCollector
+```
+
 ## When to escalate
 
 - `checksum` fails, `pg_restore` reports errors, or the version check fails.

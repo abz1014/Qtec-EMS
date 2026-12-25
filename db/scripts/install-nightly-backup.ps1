@@ -5,7 +5,7 @@
   Idempotent: running it again replaces the task of the same name. Supports -WhatIf (shows what would be registered,
   changes nothing). No password is stored anywhere by this script: the task runs backup.ps1 with -PasswordFile, a
   one-line file that only the account running the task may read. Restrict it, for example:
-    icacls C:\ProgramData\QtecEMS\pgpass.txt /inheritance:r /grant:r "SYSTEM:R" "BUILTIN\Administrators:F"
+    icacls C:\ProgramData\QtecEMS\pgpass.txt /inheritance:r /grant:r "*S-1-5-18:R" "*S-1-5-32-544:F"
   The DSN must not contain a password (use a password file). If -CopyTo is a network share, the account that runs
   the task must be able to write to it. SYSTEM reaches a share as the computer account (DOMAIN\PCNAME$) on a domain
   PC. On a workgroup PC pass -CopyCredential: the dump stays a SYSTEM task and a second task "<TaskName>-Copy", run
@@ -52,7 +52,9 @@ if (-not (Test-Path -LiteralPath $PasswordFile)) {
     # warn if broad groups can read it
     $broad = @(Get-Acl -LiteralPath $PasswordFile).Access | Where-Object {
         $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -match '(^|\\)(Everyone|Users|Authenticated Users)$' }
-    if ($broad) { Write-Warning "password file is readable by $(($broad | ForEach-Object { $_.IdentityReference.Value }) -join ', '): restrict its ACL to $RunAs (icacls <file> /inheritance:r /grant:r ""${RunAs}:R"" ""BUILTIN\Administrators:F"")" }
+    # SIDs for SYSTEM and Administrators: their names differ on a Windows that is not in English
+    $who = if ($RunAs -eq 'SYSTEM') { '*S-1-5-18' } else { $RunAs }
+    if ($broad) { Write-Warning "password file is readable by $(($broad | ForEach-Object { $_.IdentityReference.Value }) -join ', '): restrict its ACL to $RunAs (icacls <file> /inheritance:r /grant:r ""${who}:R"" ""*S-1-5-32-544:F"")" }
 }
 
 # Windows command-line rule: backslashes right before a closing quote must be doubled, otherwise a path such as

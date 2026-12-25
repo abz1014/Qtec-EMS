@@ -11,7 +11,7 @@ Before you start:
 1. Get the exact build to install from the developer (a version or commit) and ask whether it includes database migrations. Migrations need the owner's approval first.
 2. Note what runs today: `collector.exe version`, and the API version in `curl.exe -s http://127.0.0.1:<api-port>/api/v1/health` (field `version`). Write them down for rollback.
 3. Pick a quiet time. Tell the users.
-4. Only one API instance may run against a database at a time. Stop the old API completely before you start the new one (check that no `node` process of the old one is left). A second instance that starts while the first still runs would mark the first one's running reports as failed.
+4. Do not stop the services yourself: `upgrade.ps1` stops the old API completely before it starts the new one, and starts them again if it fails early. Never start a second API by hand.
 
 ## Meters that do not count in Wh
 

@@ -2805,6 +2805,14 @@ Describe 'review B: damaged and changed dumps, the backup role, the guide texts'
         ($r.Out -replace '\s+', ' ') | Should Match 'CHECKSUM MISMATCH'
         Test-Path -LiteralPath $argsLog | Should Be $false
     }
+    It 'restore.ps1 refuses a dump without its .sha256 file' {
+        $bare = Join-Path $d 'bare.dump'; [IO.File]::WriteAllText($bare, 'x')
+        Remove-Item -LiteralPath $argsLog -ErrorAction SilentlyContinue
+        $r = run 'restore.ps1' @('-Backup', $bare, '-AdminDsn', 'postgres://u@127.0.0.1:1/postgres', '-Target', 'ems_t')
+        $r.Code | Should Not Be 0
+        ($r.Out -replace '\s+', '') | Should Match 'missing.*bare\.dump\.sha256\(use-SkipChecksum'
+        Test-Path -LiteralPath $argsLog | Should Be $false
+    }
     It 'a superuser is refused as the backup login: the query asks for it' {
         $script:asked = ''
         Mock Invoke-PsqlSql { $script:asked = $Sql; if ($Sql -match "CASE WHEN r\.rolsuper THEN 'is a superuser' END") { 'is a superuser' } }
