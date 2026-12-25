@@ -1516,6 +1516,9 @@ function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'docs\runbooks') -Filter *.md -File) {
         Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out "docs\runbooks\$($f.Name)")
     }
+    # the runbooks point here for the database certificate
+    $tls = Join-Path $Repo 'docs\ops\collector-db-tls.md'
+    if (Test-Path -LiteralPath $tls) { Copy-Item -LiteralPath $tls -Destination (Join-Path $Out 'docs\ops\collector-db-tls.md') }
     # the upgrade runbook points here for correcting a meter's counter unit
     $readme = Join-Path $Repo 'db\README.md'
     if (Test-Path -LiteralPath $readme) {
