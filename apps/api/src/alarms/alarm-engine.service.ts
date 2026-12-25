@@ -1659,7 +1659,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const alarms = rows.flatMap((row) => {
       const engineId = this.engineIdOfRow(row);
       const rule = replayable.find((r) => r.id === engineId);
-      return rule ? [{ row, rule }] : [];
+      // a row raised under other settings cannot be followed with today's
+      return rule && this.sameRule(row, engineId!) ? [{ row, rule }] : [];
     });
     for (const win of [...windows].sort((a, b) => a.from - b.from)) {
       // only alarms already on when the window begins (and not yet cleared then)
@@ -1725,6 +1726,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       );
     }
     return out;
+  }
+
+  /** The rule still has the settings the row was raised under: a changed limit would judge its old minutes anew. */
+  private sameRule(row: AlarmInstanceRecord, engineId: string): boolean {
+    const entry = this.ruleEntries.get(baseRuleId(engineId)) ?? this.ruleEntries.get(engineId);
+    return row.ruleRevision === entry?.revision;
   }
 
   /**
@@ -2105,13 +2112,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const oldId = this.meta.get(key)?.id;
         if (endAt === undefined || returnAt === undefined || !oldId) continue;
         if (!this.seenEnd(seen, key, before.ruleId, before.deviceId, endAt)) continue;
+        const row = await this.instances.get(this.rowOf(oldId));
+        if (row && !this.sameRule(row, before.ruleId)) continue;
         // an older window still on record could hold an earlier end: it goes first, this one waits for it
         const started = before.startedAt ?? 0;
         if (this.pendingWindows.some((w) => w.from < win.fromMs && w.to > started)) {
           this.holdWindow = true;
           continue;
         }
-        const row = await this.instances.get(this.rowOf(oldId));
         // the new record stays shelved under the operator's own name and note
         if (row?.shelvedUntil && !this.shelfInfo.has(key))
           this.shelfInfo.set(key, {
@@ -2186,6 +2194,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const dupRow = new Map<string, string>();
       /** Keys of open stored rows that already have their incident: no incident command is applied for them. */
       const incidentSkip = new Set<string>();
+      /** Incidents whose open was held back with its member: the first member that is stored opens them. */
+      const heldOpen = new Set<string>();
       // never more waiting commands than a quarter of the queue ceiling
       const batch = Math.max(1, Math.min(CATCHUP_APPLY_BATCH, Math.floor(this.limits.hardCap / 4)));
       let sinceDrain = 0;
@@ -2201,19 +2211,29 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         for (const c of out.commands) {
           if (c.kind === 'incident') {
             const row = c.alarmKey ? dupRow.get(c.alarmKey) : undefined;
+            // a member that is not written (its record stays as it is) must not open an incident with nobody in it
+            if (
+              c.alarmKey &&
+              ((watched.has(c.alarmKey) && !split.has(c.alarmKey)) || (dup.has(c.alarmKey) && !row))
+            ) {
+              if (c.op === 'open') heldOpen.add(c.incident.id);
+              continue;
+            }
             if (c.alarmKey && dup.has(c.alarmKey)) {
               if (row)
                 links.push({
                   inc: { ...c.incident, id: incId(c.incident) },
                   row,
-                  open: c.op === 'open',
+                  open: c.op === 'open' || heldOpen.delete(c.incident.id),
                 });
               // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
             if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
+            const first = c.alarmKey !== undefined && heldOpen.delete(c.incident.id);
             commands.push({
               ...c,
+              ...(first ? { op: 'open' as const } : {}),
               incident: { ...c.incident, id: incId(c.incident) },
               ...(c.alarmKey ? { alarmKey: applied(c.alarmKey) } : {}),
             });
