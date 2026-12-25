@@ -303,6 +303,9 @@ describe('BillPage', () => {
     await waitFor(() =>
       expect(screen.queryByText(/It still has meters assigned \(Main/)).toBeNull(),
     );
+    expect(
+      screen.getByText(/gauges, reports and demand alarms do not use the sanctioned loads/),
+    ).toBeInTheDocument();
     await press('Delete this connection: Second bill');
     expect(screen.getByRole('group')).toHaveTextContent(
       'All main meters will then be on Utility connection.',

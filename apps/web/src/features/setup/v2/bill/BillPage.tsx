@@ -203,8 +203,10 @@ export function BillPage() {
           together.
         </p>
         <p className="k2-note">
-          Bill dates, billing day and meters are not used for cost yet. The sanctioned load is used
-          by gauges, reports and demand alarms.
+          Bill dates, billing day and meters are not used for cost yet.{' '}
+          {(q.data?.connections.length ?? 0) > 1
+            ? 'With several connections, gauges, reports and demand alarms do not use the sanctioned loads.'
+            : 'The sanctioned load is used by gauges, reports and demand alarms.'}
         </p>
       </section>
       {q.isError ? (
