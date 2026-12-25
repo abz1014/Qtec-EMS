@@ -5,7 +5,7 @@ import { metersOnlineText } from '@/shared/live/metersOnline';
 import { fmtNumber } from '@/shared/lib/format';
 import type { MeterStateKind } from '@/shared/live/meterState';
 import { useMeterRows } from '@/shared/live/useMeterState';
-import { NO_SOURCES, lifecycle } from './data';
+import { NO_SOURCES, lifecycle, readAt } from './data';
 import { buildDeviceStatus } from './DeviceStatus';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -128,9 +128,10 @@ function useFleetHealth(ctx: GadgetContext<Options>): GadgetResult<FleetHealthDa
     return {
       state: 'ready',
       data: { ...d, meters, online: meters.filter((m) => m.kind === 'online').length },
+      updatedAt: readAt(overview),
     };
   }
-  return { state: 'ready', data: d };
+  return { state: 'ready', data: d, updatedAt: readAt(overview) };
 }
 
 function View({ data, ctx }: { data: FleetHealthData; ctx: GadgetContext<Options> }) {

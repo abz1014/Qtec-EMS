@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
@@ -6,11 +6,17 @@ import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
 import { CoverageNote } from '@/shared/ui';
 import { api } from '@/shared/api/client';
-import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import {
+  usePeriodCut,
+  useTodayLabel,
+  isLongRange,
+  openRefetchMs,
+  orRetry,
+} from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
-  withProductionDays,
+  productionDayParam,
 } from '@/shared/api/energyQueries';
 import { useNow } from './batch';
 import {
@@ -107,22 +113,14 @@ export function EnergyByMeter({
       cut,
     });
   const ids = useMemo(() => [...new Set(sources.flatMap((x) => x.deviceIds))], [sources]);
-  // stable: an inline select is a new function on every render and re-runs the day sums each time (X3Q-P3-01)
-  const selectEnergy = useCallback(
-    (d: Awaited<ReturnType<typeof api.nodeEnergy>>) => (prodDays ? withProductionDays(d, cut) : d),
-    [prodDays, cut],
-  );
   const q = useQuery({
-    queryKey: [
-      'trends-v2-energy',
-      ids.join(','),
-      range.from,
-      range.to,
-      prodDays ? 'hour' : grain,
-    ] as const,
-    select: selectEnergy,
+    queryKey: ['trends-v2-energy', ids.join(','), range.from, range.to, grain, prodDays] as const,
     enabled: ids.length > 0 && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval: range.live ? 60_000 : false,
+    refetchInterval: orRetry(
+      range.live
+        ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
+        : false,
+    ),
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {
@@ -130,7 +128,8 @@ export function EnergyByMeter({
           tagKey: 'e_act_del',
           from: new Date(range.from).toISOString(),
           to: new Date(range.to).toISOString(),
-          grain: prodDays ? 'hour' : grain,
+          grain,
+          ...productionDayParam(prodDays),
         },
         signal,
       ),
