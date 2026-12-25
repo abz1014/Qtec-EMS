@@ -6,7 +6,6 @@ import {
   type DeviceSettingsUpdate,
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
-import { setMockRetirement } from './billing';
 import { json, notFound, type MockHandler } from './types';
 
 const KEY = 'qtech.mock.deviceSettings';
@@ -121,7 +120,6 @@ export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
     }
     retirementMemory = { ...loadRetirement(), [id]: at };
     storage()?.setItem(RETIREMENT_KEY, JSON.stringify(retirementMemory));
-    setMockRetirement(id, at);
     return json({ deviceId: id, retiredAt: at });
   }
   const m = /^\/devices\/([^/]+)\/settings$/.exec(path);

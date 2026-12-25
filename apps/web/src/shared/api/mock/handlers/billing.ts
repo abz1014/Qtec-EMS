@@ -29,6 +29,7 @@ import {
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
 import { currentMockRole } from './auth';
+import { mockRetiredAt } from './devices-ext';
 import { mockHierarchy } from './hierarchy';
 import { keepMockContractMdi, mockContractMdiKw, mockOneFigure } from './settings';
 import { json, notFound, type MockHandler } from './types';
@@ -52,20 +53,12 @@ interface Row {
 }
 
 let rows: Row[] | null = null;
-let retirements = new Map<string, string>();
 let seq = 0;
 
 /** Test hook: back to the upgraded demo site. */
 export function resetMockBilling(): void {
   rows = null;
-  retirements = new Map();
   seq = 0;
-}
-
-/** The retirement date of a retired meter (`PUT /devices/:id/retirement`). */
-export function setMockRetirement(deviceId: string, retiredAt: string | null): void {
-  if (retiredAt) retirements.set(deviceId, retiredAt);
-  else retirements.delete(deviceId);
 }
 
 /** Test hook: somebody else saves the first connection, so the revision the page holds is stale. */
@@ -120,7 +113,7 @@ function meters() {
   return [...ids].map((id) => ({
     id,
     enabled: !retired.includes(id),
-    retiredAt: retired.includes(id) ? (retirements.get(id) ?? null) : null,
+    retiredAt: retired.includes(id) ? mockRetiredAt(id) : null,
   }));
 }
 
