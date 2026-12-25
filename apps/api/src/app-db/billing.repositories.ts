@@ -39,7 +39,7 @@ export interface BillingTx {
 }
 
 export abstract class BillingRepository {
-  /** The site's connections, by name. */
+  /** The site's connections, oldest first (by creation time). */
   abstract list(siteId: string): Promise<ConnectionRow[]>;
   /** Meters that belong to another site than this one. */
   abstract otherSiteDevices(siteId: string): Promise<Set<string>>;

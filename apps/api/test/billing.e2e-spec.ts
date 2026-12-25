@@ -11,6 +11,7 @@ import {
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { AppDbService } from '../src/app-db/app-db.service';
+import { BillingRepository } from '../src/app-db/billing.repositories';
 import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -252,7 +253,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
     const loads = `${URL}/connections/${id}/sanctioned-loads`;
     const add = async (startDate: string | null, kw: number) =>
       call('admin', 'POST', loads, { startDate, kw, revision: await rev(id) });
+    const first = await rev(id);
     expect((await add(null, 1100)).status).toBe(201);
+    expect(await rev(id)).toBe(first + 1);
     expect((await add('2027-01-01', 1400)).status).toBe(201);
     expect((await add('2027-01-01', 1)).status).toBe(409);
     expect((await add(null, 1)).status).toBe(409);
@@ -425,9 +428,15 @@ describe('utility connections e2e (PostgreSQL)', () => {
     let b = await second();
     expect(b.assignedDeviceIds).toEqual(['grid-b', 'grid-old']);
     expect(b.incomerDeviceIds).toEqual(['grid-b']);
-    expect((await state()).warnings.join(' ')).toContain(
-      'Old incomer is assigned to "Second feed"',
+    let s = await state();
+    expect(s.warnings).toContain(
+      'Old incomer is retired but has no retirement date, so no bill includes it, not even past ones. ' +
+        'Enter its retirement date on the Setup > Hierarchy page (Retired meters) and keep it on "Second feed".',
     );
+    expect(s.incomers.find((i) => i.deviceId === 'grid-old')).toMatchObject({
+      assignable: false,
+      connectionId: b.id,
+    });
     const url = `${URL}/connections/${b.id}/incomers`;
     expect(
       (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
@@ -438,10 +447,57 @@ describe('utility connections e2e (PostgreSQL)', () => {
       (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b'] })).status,
     ).toBe(200);
     b = await second();
+    const refused = await call('admin', 'PUT', url, {
+      revision: b.revision,
+      deviceIds: ['grid-b', 'grid-old'],
+    });
+    expect([refused.status, refused.body.message]).toEqual([
+      400,
+      'Old incomer is retired and has no retirement date. Enter the date on the Setup > Hierarchy page first.',
+    ]);
+    s = await state();
+    expect(s.warnings).toContain(
+      'Old incomer is retired but has no retirement date, so no bill includes it, not even past ones. ' +
+        'Enter its retirement date on the Setup > Hierarchy page (Retired meters).',
+    );
+  });
+
+  it('shows the connection of an assigned generator meter', async () => {
+    const b = await second();
+    await db.query(
+      `INSERT INTO app.utility_incomer (device_id, connection_id) VALUES ('genset', $1)`,
+      [b.id],
+    );
+    const s = await state();
+    await db.query(`DELETE FROM app.utility_incomer WHERE device_id = 'genset'`);
+    expect(s.incomers.find((i) => i.deviceId === 'genset')!.connectionId).toBe(b.id);
+  });
+
+  it('a saved change is audited even when it cannot be read back', async () => {
+    const id = (await main()).id;
+    const date = `${URL}/connections/${id}/bill-dates`;
+    const spy = jest
+      .spyOn(app.get(BillingRepository), 'list')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const res = await call('engineer', 'POST', date, { date: '2027-11-05' });
+    spy.mockRestore();
+    expect([res.status, res.body.message]).toEqual([
+      500,
+      'Your change was saved, but it could not be shown. Reload the page.',
+    ]);
+    expect((await main()).billDates).toContain('2027-11-05');
+    const stored = await db.query(
+      `SELECT created_by FROM app.billing_period WHERE connection_id = $1 AND reading_date = '2027-11-05'`,
+      [id],
+    );
+    expect(stored.rows[0].created_by).toBe('u-engineer');
+    const events = await app.get(AuditRepository).list({ limit: 500 });
     expect(
-      (await call('admin', 'PUT', url, { revision: b.revision, deviceIds: ['grid-b', 'grid-old'] }))
-        .status,
-    ).toBe(400);
+      events.filter((e) => e.action === 'bill_date_create' && e.targetId === id)[0]!.detail,
+    ).toMatchObject({ connection: 'Utility connection', after: { date: '2027-11-05' } });
+    await call('engineer', 'DELETE', `${date}/2027-11-05`);
+    const gone = await call('engineer', 'DELETE', `${date}/2027-11-05`);
+    expect(gone.body.message).toBe('The bill date 2027-11-05 is no longer there. Reload the page.');
   });
 
   it('of two people saving at once, one wins and one is told', async () => {
@@ -607,8 +663,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
       after: { billingDay: 9 },
     });
     expect(of('utility_incomers_update')[0]!.detail).toMatchObject({
-      before: { deviceIds: d.assignedDeviceIds },
-      after: { deviceIds: [] },
+      connection: 'Second feed',
+      before: { deviceIds: d.assignedDeviceIds, meters: ['Grid B'] },
+      after: { deviceIds: [], meters: [] },
     });
     // a refused change leaves no row: only the successful creates (the second feed and "B")
     expect(of('utility_connection_create')).toHaveLength(2);
@@ -630,6 +687,8 @@ describe('utility connections e2e (PostgreSQL)', () => {
         'Grid A now belongs to another site. Take it off this connection.',
       ]);
       let s = await state();
+      // the hierarchy warning is only for a meter that is on no connection
+      expect(s.warnings.join(' ')).not.toContain('still in this site');
       expect(s.warnings).toContain(
         '"Utility connection": Grid A now belongs to another site. Take it off this connection.',
       );
@@ -643,6 +702,25 @@ describe('utility connections e2e (PostgreSQL)', () => {
         "Grid A now belongs to another site but is still in this site's hierarchy. Remove it from the hierarchy.",
       );
       expect(s.warnings.join(' ')).not.toContain('Grid A is not assigned');
+
+      expect((await save([])).status).toBe(200);
+      // never a second warning that it is "not assigned", with two connections
+      expect((await call('admin', 'POST', `${URL}/connections`, { name: 'Two' })).status).toBe(201);
+      s = await state();
+      expect(s.unassignedDeviceIds).toContain('grid-b');
+      expect(s.unassignedDeviceIds).not.toContain('grid-a');
+      expect(s.warnings.join(' ')).not.toContain('Grid A is not assigned');
+      // not on the connection: another text
+      const two = await byName('Two');
+      const added = await call('admin', 'PUT', `${URL}/connections/${two.id}/incomers`, {
+        revision: two.revision,
+        deviceIds: ['grid-a'],
+      });
+      expect([added.status, added.body.message]).toEqual([
+        400,
+        "Grid A now belongs to another site and cannot be assigned here. Remove it from this site's hierarchy.",
+      ]);
+      await call('admin', 'DELETE', `${URL}/connections/${two.id}?revision=${await rev(two.id)}`);
 
       // out of the tree but still assigned: in this site's bills no longer
       await db.query(

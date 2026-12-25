@@ -40,10 +40,10 @@ import { HierarchyRepository } from '../app-db/app.repositories';
 import type { AuditInput } from '../auth/audit.service';
 import { HistoryRepository } from '../history/history.repository';
 
-/** What a write returns: the audit entry (old and new values) the controller records, and the new state. */
+/** What a write returns: the audit entry the controller records at once, and how to read the new state after it. */
 export interface Change {
   audit: AuditInput;
-  result: UtilityBillingResponse;
+  show: () => Promise<UtilityBillingResponse>;
 }
 
 const BAD_DATE = 'Enter a real date (year 2000 to 2100).';
@@ -101,6 +101,13 @@ const movedText = (names: string[]) =>
     ? `${names[0]} now belongs to another site. Take it off this connection.`
     : `${names.join(', ')} now belong to another site. Take them off this connection.`;
 
+/** Meters of this site's tree that moved away and are asked to be assigned here. */
+const movedAwayText = (names: string[]) =>
+  names.length === 1
+    ? `${names[0]} now belongs to another site and cannot be assigned here. Remove it from this site's hierarchy.`
+    : `${names.join(', ')} now belong to another site and cannot be assigned here. ` +
+      "Remove them from this site's hierarchy.";
+
 /** A refusal of the database that the checks here could not prevent, as a 4xx; anything else unchanged. */
 function refusal(err: unknown): unknown {
   const { constraint } = (err ?? {}) as { constraint?: string };
@@ -108,12 +115,15 @@ function refusal(err: unknown): unknown {
     return new ConflictException('Another utility connection of this site has this name.');
   }
   if (constraint === 'utility_incomer_same_site') {
-    return new BadRequestException(
-      'A meter now belongs to another site. Reload the page and take it off this connection.',
-    );
+    return new BadRequestException('A meter now belongs to another site. Reload the page.');
   }
   return err;
 }
+
+const undatedText = (meter: string, connection?: string) =>
+  `${meter} is retired but has no retirement date, so no bill includes it, not even past ones. ` +
+  'Enter its retirement date on the Setup > Hierarchy page (Retired meters)' +
+  (connection ? ` and keep it on "${connection}".` : '.');
 
 /** The stored values of a connection, as the audit log keeps them. */
 const snapshot = (c: ConnectionRow) => ({
@@ -160,7 +170,17 @@ export class BillingService {
       retiredAt: d.retired_at ? new Date(d.retired_at).toISOString() : null,
     }));
     const names = new Map(devices.map((d) => [d.id, d.name]));
+    // disabled with no retirement date: never counted. Which of them would be a utility incomer with a date?
+    const noDate = new Set(meters.filter((d) => !d.enabled && !d.retiredAt).map((d) => d.id));
+    const dated = meters.map((d) =>
+      noDate.has(d.id) ? { ...d, retiredAt: '2000-01-01T00:00:00.000Z' } : d,
+    );
     return {
+      undated: new Set(
+        siteIncomers(tree.nodes, dated)
+          .filter((i) => i.supplyType === 'utility' && noDate.has(i.deviceId))
+          .map((i) => i.deviceId),
+      ),
       /** Every meter that may be assigned: all of history, never to be summed. */
       found: siteIncomers(tree.nodes, meters),
       /** The incomers that count in [from, to), and the places with no Total meter. */
@@ -198,7 +218,7 @@ export class BillingService {
   async get(siteId: string, at: number = Date.now()): Promise<UtilityBillingResponse> {
     const timeZone = await this.zoneOf(siteId);
     const rows = await this.repo.list(siteId);
-    const { found, counted, retired, name } = await this.incomersOf(siteId);
+    const { found, counted, retired, name, undated } = await this.incomersOf(siteId);
     const shape = rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds }));
     // meters whose row names another site now (the collector's site file changed)
     const elsewhere = await this.repo.otherSiteDevices(siteId);
@@ -236,7 +256,7 @@ export class BillingService {
     const incomers: BillingIncomer[] = found.map((i) => ({
       ...i,
       assignable: i.supplyType === 'utility' && !elsewhere.has(i.deviceId),
-      connectionId: i.supplyType === 'utility' ? (assignedTo.get(i.deviceId) ?? only) : null,
+      connectionId: assignedTo.get(i.deviceId) ?? (i.supplyType === 'utility' ? only : null),
     }));
     for (const c of rows) {
       if (c.demandCombination === 'separatePeaks') {
@@ -249,25 +269,25 @@ export class BillingService {
       for (const d of c.deviceIds) {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType === 'utility') continue;
-        // the other site's bills may well include a moved meter
-        if (!i && elsewhere.has(d)) {
-          warnings.push(`${name(d)} is not in this site's bills.`);
-        } else {
-          warnings.push(
-            i
-              ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
+        warnings.push(
+          !i && elsewhere.has(d)
+            ? // the other site's bills may well include a moved meter
+              `${name(d)} is not in this site's bills.`
+            : !i && undated.has(d)
+              ? undatedText(name(d), c.name)
+              : i
+                ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
                   'so no bill includes it.'
-              : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
+                : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
                   'so no bill includes it.',
-          );
-        }
+        );
         if (!i) {
           incomers.push({
             deviceId: d,
             supplyType: 'utility',
             assignable: false,
             retiredAt: retired.get(d) ?? null,
-            connectionId: null,
+            connectionId: c.id,
           });
         }
       }
@@ -280,6 +300,9 @@ export class BillingService {
             'Remove it from the hierarchy.',
         );
       }
+    }
+    for (const d of undated) {
+      if (!elsewhere.has(d) && !assigned.has(d)) warnings.push(undatedText(name(d)));
     }
     const unassignedDeviceIds = unassignedIncomerDeviceIds([...running].sort(), shape).filter(
       (d) => !elsewhere.has(d),
@@ -327,7 +350,7 @@ export class BillingService {
     });
     return {
       audit: { ...audit, targetType: 'utility_connection', detail: { siteId, ...audit.detail } },
-      result: await this.get(siteId),
+      show: () => this.get(siteId),
     };
   }
 
@@ -342,7 +365,11 @@ export class BillingService {
       this.freeName(await tx.list(), after.name);
       const id = randomUUID();
       await tx.insertConnection(id, after, by);
-      return { action: 'utility_connection_create', targetId: id, detail: { after } };
+      return {
+        action: 'utility_connection_create',
+        targetId: id,
+        detail: { connection: after.name, after },
+      };
     });
   }
 
@@ -370,13 +397,17 @@ export class BillingService {
       return {
         action: 'utility_connection_update',
         targetId: id,
-        detail: { before: { name, billingDay, demandCombination }, after },
+        detail: { connection: name, before: { name, billingDay, demandCombination }, after },
       };
     });
-    return done.then((change) => {
-      if (moved) change.result.warnings.push(moved);
-      return change;
-    });
+    return done.then((change) => ({
+      audit: change.audit,
+      show: async () => {
+        const result = await change.show();
+        if (moved) result.warnings.push(moved);
+        return result;
+      },
+    }));
   }
 
   async deleteConnection(siteId: string, id: string, rawRevision: unknown): Promise<Change> {
@@ -397,14 +428,18 @@ export class BillingService {
         );
       }
       await tx.deleteConnection(id);
-      return { action: 'utility_connection_delete', targetId: id, detail: { before: snapshot(c) } };
+      return {
+        action: 'utility_connection_delete',
+        targetId: id,
+        detail: { connection: c.name, before: snapshot(c) },
+      };
     });
   }
 
   async setIncomers(siteId: string, id: string, body: unknown, by: string | null): Promise<Change> {
     const input = parse(ConnectionIncomersSchema, body);
     await this.zoneOf(siteId);
-    const { found, name } = await this.incomersOf(siteId);
+    const { found, name, undated } = await this.incomersOf(siteId);
     return this.change(siteId, async (tx) => {
       const rows = await tx.list();
       const c = this.connection(rows, id);
@@ -413,7 +448,16 @@ export class BillingService {
       const moved = input.deviceIds.filter(
         (d) => elsewhere.has(d) && (c.deviceIds.includes(d) || found.some((x) => x.deviceId === d)),
       );
-      if (moved.length > 0) throw new BadRequestException(movedText(moved.map(name)));
+      if (moved.length > 0) {
+        const held = moved.filter((d) => c.deviceIds.includes(d));
+        const asked = moved.filter((d) => !c.deviceIds.includes(d));
+        throw new BadRequestException(
+          [
+            ...(held.length > 0 ? [movedText(held.map(name))] : []),
+            ...(asked.length > 0 ? [movedAwayText(asked.map(name))] : []),
+          ].join(' '),
+        );
+      }
       for (const d of input.deviceIds) {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType !== 'utility') {
@@ -424,6 +468,12 @@ export class BillingService {
         }
         // a meter that stopped being counted stays where it is; it cannot be newly assigned
         if (!i && !c.deviceIds.includes(d)) {
+          if (undated.has(d)) {
+            throw new BadRequestException(
+              `${name(d)} is retired and has no retirement date. ` +
+                'Enter the date on the Setup > Hierarchy page first.',
+            );
+          }
           throw new BadRequestException(`${name(d)} is not an incoming meter of this site.`);
         }
       }
@@ -440,7 +490,11 @@ export class BillingService {
       return {
         action: 'utility_incomers_update',
         targetId: id,
-        detail: { before: { deviceIds: c.deviceIds }, after: { deviceIds: after } },
+        detail: {
+          connection: c.name,
+          before: { deviceIds: c.deviceIds, meters: c.deviceIds.map(name) },
+          after: { deviceIds: after, meters: after.map(name) },
+        },
       };
     });
   }
@@ -473,7 +527,11 @@ export class BillingService {
       return {
         action: 'sanctioned_load_create',
         targetId: id,
-        detail: { loadId: load.id, after: { startDate: load.startDate, kw: load.kw } },
+        detail: {
+          connection: c.name,
+          loadId: load.id,
+          after: { startDate: load.startDate, kw: load.kw },
+        },
       };
     });
   }
@@ -497,6 +555,7 @@ export class BillingService {
         action: 'sanctioned_load_update',
         targetId: id,
         detail: {
+          connection: c.name,
           loadId,
           before: { startDate: old.startDate, kw: old.kw },
           after: { startDate: input.startDate, kw: input.kw },
@@ -522,7 +581,7 @@ export class BillingService {
       return {
         action: 'sanctioned_load_delete',
         targetId: id,
-        detail: { loadId, before: { startDate: old.startDate, kw: old.kw } },
+        detail: { connection: c.name, loadId, before: { startDate: old.startDate, kw: old.kw } },
       };
     });
   }
@@ -535,17 +594,22 @@ export class BillingService {
 
   private hasDate(c: ConnectionRow, date: string) {
     if (!c.billDates.includes(date)) {
-      throw new NotFoundException(`bill date ${date} not found`);
+      throw new NotFoundException(`The bill date ${date} is no longer there. Reload the page.`);
     }
   }
 
   addDate(siteId: string, id: string, body: unknown, by: string | null): Promise<Change> {
     const { date } = parse(BillDateSchema, body);
     return this.change(siteId, async (tx) => {
-      this.freeDate(this.connection(await tx.list(), id), date);
+      const c = this.connection(await tx.list(), id);
+      this.freeDate(c, date);
       await tx.insertDate(id, date, by);
       await tx.touch(id, by);
-      return { action: 'bill_date_create', targetId: id, detail: { after: { date } } };
+      return {
+        action: 'bill_date_create',
+        targetId: id,
+        detail: { connection: c.name, after: { date } },
+      };
     });
   }
 
@@ -567,7 +631,7 @@ export class BillingService {
       return {
         action: 'bill_date_update',
         targetId: id,
-        detail: { before: { date: from }, after: { date } },
+        detail: { connection: c.name, before: { date: from }, after: { date } },
       };
     });
   }
@@ -575,10 +639,15 @@ export class BillingService {
   deleteDate(siteId: string, id: string, date: string, by: string | null): Promise<Change> {
     this.dateParam(date);
     return this.change(siteId, async (tx) => {
-      this.hasDate(this.connection(await tx.list(), id), date);
+      const c = this.connection(await tx.list(), id);
+      this.hasDate(c, date);
       await tx.deleteDate(id, date);
       await tx.touch(id, by);
-      return { action: 'bill_date_delete', targetId: id, detail: { before: { date } } };
+      return {
+        action: 'bill_date_delete',
+        targetId: id,
+        detail: { connection: c.name, before: { date } },
+      };
     });
   }
 }

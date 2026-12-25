@@ -73,7 +73,10 @@ export interface BillingIncomer {
   deviceId: string;
   /** From the supply it sits under; a meter under no supply is utility. */
   supplyType: SupplyType;
-  /** False for generator and solar incomers, and for meters that are no longer incomers. */
+  /**
+   * False: generator or solar, moved to another site, retired with no retirement date, or no longer an incomer. An
+   * assigned meter that is only retired with no date may stay in the saved list.
+   */
   assignable: boolean;
   /** Set for a retired meter with a retirement date (it still counts for time before it). */
   retiredAt: string | null;

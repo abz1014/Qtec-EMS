@@ -85,6 +85,7 @@ paths:
           }
       responses:
         '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -93,8 +94,8 @@ paths:
     put:
       summary: Set the incomers of a connection (admin)
       description: |
-        Body `{ revision, deviceIds }`, the whole set. 400 for a generator or solar incomer and for a meter that is
-        not an incomer of the site; 409 for a meter assigned to another connection or a stale `revision`. Audited as
+        Body `{ revision, deviceIds }`, the whole set. 400 for a generator or solar incomer, for a meter that is not
+        an incomer of the site, is retired with no retirement date, or now belongs to another site; 409 for a meter assigned to another connection or a stale `revision`. Audited as
         `utility_incomers_update`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
@@ -169,6 +170,7 @@ paths:
           }
       responses:
         '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }

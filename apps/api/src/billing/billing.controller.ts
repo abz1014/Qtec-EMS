@@ -1,11 +1,33 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  InternalServerErrorException,
+  Param,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
 import type { UtilityBillingResponse } from '@qtech-ems/contracts';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
-import { BillingService } from './billing.service';
+import { BillingService, type Change } from './billing.service';
 
 const by = (req: AuthedRequest) => req.user?.username ?? null;
+
+/** The new state, read only after the change is committed and audited: a failed read must not lose the entry. */
+async function shown(c: Change): Promise<UtilityBillingResponse> {
+  try {
+    return await c.show();
+  } catch {
+    throw new InternalServerErrorException(
+      'Your change was saved, but it could not be shown. Reload the page.',
+    );
+  }
+}
 
 /**
  * The utility connections of a site (F-4). Reads: any signed-in user. Bill dates: engineer. Everything else: admin.
@@ -28,7 +50,7 @@ export class BillingController {
   async create(@Param('siteId') siteId: string, @Body() body: unknown, @Req() req: AuthedRequest) {
     const c = await this.billing.createConnection(siteId, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Put('connections/:id')
@@ -41,7 +63,7 @@ export class BillingController {
   ) {
     const c = await this.billing.updateConnection(siteId, id, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Delete('connections/:id')
@@ -54,7 +76,7 @@ export class BillingController {
   ) {
     const c = await this.billing.deleteConnection(siteId, id, revision);
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Put('connections/:id/incomers')
@@ -67,7 +89,7 @@ export class BillingController {
   ) {
     const c = await this.billing.setIncomers(siteId, id, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Post('connections/:id/sanctioned-loads')
@@ -80,7 +102,7 @@ export class BillingController {
   ) {
     const c = await this.billing.addLoad(siteId, id, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Put('connections/:id/sanctioned-loads/:loadId')
@@ -94,7 +116,7 @@ export class BillingController {
   ) {
     const c = await this.billing.updateLoad(siteId, id, loadId, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Delete('connections/:id/sanctioned-loads/:loadId')
@@ -108,7 +130,7 @@ export class BillingController {
   ) {
     const c = await this.billing.deleteLoad(siteId, id, loadId, revision, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Post('connections/:id/bill-dates')
@@ -121,7 +143,7 @@ export class BillingController {
   ) {
     const c = await this.billing.addDate(siteId, id, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Put('connections/:id/bill-dates/:date')
@@ -135,7 +157,7 @@ export class BillingController {
   ) {
     const c = await this.billing.moveDate(siteId, id, date, body, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 
   @Delete('connections/:id/bill-dates/:date')
@@ -148,6 +170,6 @@ export class BillingController {
   ) {
     const c = await this.billing.deleteDate(siteId, id, date, by(req));
     await this.audit.record(req, c.audit);
-    return c.result;
+    return shown(c);
   }
 }
