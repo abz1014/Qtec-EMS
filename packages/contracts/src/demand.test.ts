@@ -239,3 +239,35 @@ describe("windows of time", () => {
     expect(demandBuckets("hour", from, from + 90 * MIN)).toHaveLength(2);
   });
 });
+
+describe("demandIntervals against a plain sum over the minutes", () => {
+  it("gives the same figures for random gaps, both methods and lengths", () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const start = Date.parse("2026-11-01T00:00:00Z");
+    const minutes = Array.from({ length: 2000 }, (_, i) => ({
+      ms: start + i * 60_000,
+      kwh: random(100_000) / 1000,
+      nOk: random(200) === 0 ? 0 : 1,
+    })).filter(() => random(150) !== 0);
+    const byMs = new Map(minutes.filter((m) => m.nOk === 1).map((m) => [m.ms, m.kwh]));
+    let measured = 0;
+    for (const intervalMin of [15, 30] as const) {
+      for (const method of ["fixed", "sliding"] as const) {
+        const from = start + 17 * 60_000 + 30_000;
+        const got = demandIntervals(minutes, 1, { intervalMin, method }, from, start + 1900 * 60_000, start + 10 ** 9);
+        for (const i of got) {
+          let sum: number | null = 0;
+          for (let t = i.startMs; t < i.endMs; t += 60_000) {
+            const v = byMs.get(t);
+            if (v === undefined) sum = null;
+            else if (sum !== null) sum += v;
+          }
+          expect(i.kw).toBe(sum === null ? null : (sum * 60) / intervalMin);
+          if (sum !== null) measured++;
+        }
+      }
+    }
+    expect(measured).toBeGreaterThan(500);
+  });
+});

@@ -529,6 +529,52 @@ describe('demand e2e (F-2)', () => {
     expect(await demand('jump', 'd-jump')).toEqual([60, 1060]);
   });
 
+  it('a retirement exactly at the last reading keeps the last half hour, 15 and 30, fixed and sliding', async () => {
+    await addMeter('d-end');
+    await saveTree([site, ...incomer('e', 'd-end')]);
+    // the last reading is at 01:00: the energy of the minute 00:59 is the step up to it
+    await readings('d-end', '2026-11-15T00:00:00Z', 60, '1000 * i');
+    await compute('2026-11-15T00:00:00Z', '2026-11-16T00:00:00Z');
+    await sql(`UPDATE device SET enabled = false WHERE id = 'd-end'`);
+    const retiredAt = async (at: string) => {
+      await sql(
+        `INSERT INTO app.device_retirement (device_id, retired_at, set_by) VALUES ('d-end', $1, 'test')
+         ON CONFLICT (device_id) DO UPDATE SET retired_at = excluded.retired_at`,
+        [at],
+      );
+    };
+    const measured = async () => {
+      const r = await get('/demand?from=2026-11-15T00:00:00Z&to=2026-11-15T02:00:00Z&series=true');
+      const last = r.body.series.filter((x: { kw: number | null }) => x.kw !== null).at(-1);
+      return [last.end.slice(11, 16), last.kw, r.body.intervals.pending];
+    };
+    // one minute before the last reading, at it, one minute after it
+    const cases = [
+      ['00:59', { '30 fixed': '00:30', '15 fixed': '00:45', sliding: '00:59' }],
+      ['01:00', { '30 fixed': '01:00', '15 fixed': '01:00', sliding: '01:00' }],
+      ['01:01', { '30 fixed': '01:00', '15 fixed': '01:00', sliding: '01:00' }],
+    ] as const;
+    for (const demandMethod of ['fixed', 'sliding']) {
+      for (const demandIntervalMin of [15, 30]) {
+        await setSetting({ demandIntervalMin, demandMethod });
+        const key =
+          demandMethod === 'sliding' ? 'sliding' : (`${demandIntervalMin} fixed` as '15 fixed');
+        for (const [at, ends] of cases) {
+          await retiredAt(`2026-11-15T${at}:00Z`);
+          expect([demandMethod, demandIntervalMin, at, ...(await measured())]).toEqual([
+            demandMethod,
+            demandIntervalMin,
+            at,
+            ends[key],
+            60,
+            0,
+          ]);
+        }
+      }
+    }
+    await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+  });
+
   it('sliding is stored, read back and named; another interval is refused', async () => {
     expect((await setSetting({ demandMethod: 'sliding' })).statusCode).toBe(200);
     expect((await get('/settings/site/s1')).body.demandMethod).toBe('sliding');

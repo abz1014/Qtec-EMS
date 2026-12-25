@@ -209,22 +209,28 @@ export function demandIntervals(
   const n = setup.intervalMin;
   const len = n * MIN;
   const end = Math.min(toMs, Math.floor(nowMs / MIN) * MIN);
-  const kwh = new Map<number, number>();
-  if (nSources > 0)
-    for (const m of minutes) if (m.nOk === nSources) kwh.set(m.ms, m.kwh);
   const step = setup.method === "fixed" ? len : MIN;
   // the first interval: the first block inside the range, or the first window that ends inside it
   const first =
     setup.method === "fixed"
       ? Math.ceil(fromMs / len) * len
       : Math.floor(fromMs / MIN) * MIN + MIN - len;
+  // one slot per minute from the first interval on, NaN = not measured (a Map of a year of minutes is slow)
+  const size = Math.max(0, Math.ceil((end - first) / MIN));
+  const kwh = new Float64Array(size).fill(NaN);
+  if (nSources > 0)
+    for (const m of minutes) {
+      const at = (m.ms - first) / MIN;
+      if (m.nOk === nSources && Number.isInteger(at) && at >= 0 && at < size) kwh[at] = m.kwh;
+    }
   const out: DemandInterval[] = [];
   for (let s = first; s + len <= end; s += step) {
     let sum = 0;
     let i = 0;
+    const at = (s - first) / MIN;
     for (; i < n; i++) {
-      const v = kwh.get(s + i * MIN);
-      if (v === undefined) break;
+      const v = kwh[at + i]!;
+      if (v !== v) break; // NaN
       sum += v;
     }
     const kw = i === n ? (sum * 60) / n : null;

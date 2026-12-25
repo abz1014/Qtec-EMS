@@ -36,8 +36,10 @@ const MAX_RANGE_MS = 400 * DAY_MS;
 /** The series is one point per interval (per minute when sliding), so it is kept to a month. */
 const MAX_SERIES_MS = 32 * DAY_MS;
 const MAX_BUCKETS = 1000;
-/** Long ranges are read in pieces of a month, one after the other (the API pool is small). */
+/** Long ranges are read in pieces of a month, so that no statement comes near the 10 s limit. */
 const CHUNK_MS = 31 * DAY_MS;
+/** Months read side by side. The API pool has 5 connections; two stay free for other requests. */
+const CHUNKS_AT_ONCE = 3;
 
 export interface DemandQuery {
   siteId?: string;
@@ -165,7 +167,8 @@ export class DemandService {
       ),
     );
     const counters = counterTags(tags);
-    const minutes: DemandMinute[] = [];
+    const reads: (() => Promise<void>)[] = [];
+    const found: DemandMinute[][] = [];
     /** Parts in which nothing can ever be measured: their intervals are never waited for. */
     const dead: { start: number; end: number }[] = [];
     for (const { start, end, src } of parts) {
@@ -179,17 +182,22 @@ export class DemandService {
         continue;
       }
       for (let s = start; s < end; s += CHUNK_MS) {
-        const rows = await this.history.demandMinutes(
-          src.utility.map((d) => counters.get(d)!.id),
-          src.utility.map((d) => counters.get(d)!.factor),
-          new Date(s),
-          new Date(Math.min(s + CHUNK_MS, end)),
-        );
-        for (const r of rows)
-          if (r.n_ok === src.utility.length)
-            minutes.push({ ms: r.ts.getTime(), kwh: r.kwh, nOk: 1 });
+        const at = found.push([]) - 1;
+        reads.push(async () => {
+          const rows = await this.history.demandMinutes(
+            src.utility.map((d) => counters.get(d)!.id),
+            src.utility.map((d) => counters.get(d)!.factor),
+            new Date(s),
+            new Date(Math.min(s + CHUNK_MS, end)),
+          );
+          found[at] = rows
+            .filter((r) => r.n_ok === src.utility.length)
+            .map((r) => ({ ms: r.ms, kwh: r.kwh, nOk: 1 }));
+        });
       }
     }
+    await inParallel(reads, CHUNKS_AT_ONCE);
+    const minutes = found.flat();
     const intervals = demandIntervals(minutes, 1, setup, from, to, now.getTime());
     for (const i of intervals)
       if (i.pending && dead.some((d) => i.startMs < d.end && i.endMs > d.start)) i.pending = false;
@@ -248,6 +256,15 @@ export class DemandService {
       warnings: warningsOf(scope, sources, noCounter, counters),
     };
   }
+}
+
+/** Runs the tasks, at most `limit` at a time. */
+async function inParallel(tasks: readonly (() => Promise<void>)[], limit: number): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) await tasks[next++]!();
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
 }
 
 /** The scope as asked, checked; the site node itself is the site. */

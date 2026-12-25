@@ -25,6 +25,48 @@ const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id,
        r.retired_at`;
 const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
+/**
+ * The summed minutes of [fromMs, toMs) from the packed rows of `demandMinutes`. A record: first minute (epoch minutes,
+ * int4), span (int4), delta (float8), big endian. The tags are added in the order of their ids, so a figure never
+ * depends on the order the database returns rows in.
+ */
+function minutesOfRecords(
+  data: ReadonlyMap<number, Buffer>,
+  tags: readonly { id: number; factor: number; upto: number }[],
+  fromMs: number,
+  toMs: number,
+): DemandMinuteRecord[] {
+  const first = Math.ceil(fromMs / 60_000);
+  const size = Math.max(0, Math.ceil(toMs / 60_000) - first);
+  const kwh = new Float64Array(size);
+  const nOk = new Int32Array(size);
+  /** The last tag that was counted in each minute. */
+  const seen = new Int32Array(size);
+  [...tags]
+    .sort((a, b) => a.id - b.id)
+    .forEach(({ id, factor, upto }, n) => {
+      const buf = data.get(id);
+      if (!buf) return;
+      const end = Math.min(size, Math.ceil(upto / 60_000) - first);
+      for (let at = 0; at < buf.length; at += 16) {
+        const start = buf.readInt32BE(at) - first;
+        const span = buf.readInt32BE(at + 4);
+        const perMinute = (buf.readDoubleBE(at + 8) * factor) / span;
+        for (let i = Math.max(0, start); i < Math.min(start + span, end); i++) {
+          kwh[i]! += perMinute;
+          if (seen[i] !== n + 1) {
+            seen[i] = n + 1;
+            nOk[i]! += 1;
+          }
+        }
+      }
+    });
+  const out: DemandMinuteRecord[] = [];
+  for (let i = 0; i < size; i++)
+    if (nOk[i]! > 0) out.push({ ms: (first + i) * 60_000, kwh: kwh[i]!, n_ok: nOk[i]! });
+  return out;
+}
+
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
 /** The energy rollups cut days at site midnight (Asia/Karachi, UTC+5 all year). */
 const SITE_OFFSET_MS = 5 * 3_600_000;
@@ -239,34 +281,33 @@ export class PgHistoryRepository extends HistoryRepository {
     const cuts = await this.retirementCuts(tagIds, to);
     const upto = tagIds.map((id) => cuts.get(id) ?? to.toISOString());
     // Status 0 only: an estimated (gap), reset or rollover minute is never used for demand. Rows are read from the
-    // window itself. A measured-zero stretch is one status 0 row of span_minutes, spread over its minutes; one that
-    // began before the window is found through energy_zero_stretch (0021), however long it is.
-    const rows = await this.db.query<{ ts: Date; kwh: number; n_ok: number }>(
-      `WITH f AS (
-         SELECT * FROM unnest($1::integer[], $2::float8[], $5::timestamptz[]) AS f(tag_id, factor, upto)
-       ), m AS (
-         SELECT g.minute, f.tag_id, e.delta::float8 * f.factor / e.span_minutes AS kwh
-           FROM f
-           JOIN energy_1m e ON e.tag_id = f.tag_id
-          CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
-          WHERE e.status = 0 AND e.bucket >= $3::timestamptz AND e.bucket < $4::timestamptz
-            AND g.minute < f.upto
-         UNION ALL
-         SELECT g.minute, f.tag_id, 0
-           FROM f
-           JOIN energy_zero_stretch z
-             ON z.tag_id = f.tag_id AND z.cur_time > $3::timestamptz AND z.bucket < $3::timestamptz
-          CROSS JOIN LATERAL generate_series(
-                  z.bucket, z.bucket + (z.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
-          WHERE g.minute >= $3::timestamptz AND g.minute < f.upto
-       )
-       SELECT minute AS ts, sum(kwh)::float8 AS kwh, count(DISTINCT tag_id)::int AS n_ok
-         FROM m
-        GROUP BY minute
-        ORDER BY minute`,
-      [tagIds, kwhFactors, from.toISOString(), to.toISOString(), upto],
+    // window itself. A measured-zero stretch is one status 0 row of span_minutes; one that began before the window is
+    // found through energy_zero_stretch (0021), however long it is.
+    // Each tag comes back as ONE value of 16-byte records (first minute, span, delta) and the minutes are built here:
+    // unpacking, joining and sorting a row per minute in the database took most of the time of a long range.
+    const rows = await this.db.query<{ tag_id: number; data: Buffer }>(
+      `SELECT tag_id, string_agg(rec, ''::bytea) AS data
+         FROM (
+           SELECT e.tag_id, int4send((date_part('epoch', e.bucket) / 60)::integer) || int4send(e.span_minutes)
+                              || float8send(e.delta::float8) AS rec
+             FROM energy_1m e
+            WHERE e.tag_id = ANY($1::integer[]) AND e.status = 0
+              AND e.bucket >= $2::timestamptz AND e.bucket < $3::timestamptz
+           UNION ALL
+           SELECT z.tag_id, int4send((date_part('epoch', z.bucket) / 60)::integer) || int4send(z.span_minutes)
+                              || float8send(0::float8)
+             FROM energy_zero_stretch z
+            WHERE z.tag_id = ANY($1::integer[]) AND z.cur_time > $2::timestamptz AND z.bucket < $2::timestamptz
+         ) r
+        GROUP BY tag_id`,
+      [tagIds, from.toISOString(), to.toISOString()],
     );
-    return rows.map((r) => ({ ts: r.ts, kwh: Number(r.kwh), n_ok: Number(r.n_ok) }));
+    return minutesOfRecords(
+      new Map(rows.map((r) => [Number(r.tag_id), r.data])),
+      tagIds.map((id, i) => ({ id, factor: kwhFactors[i]!, upto: Date.parse(upto[i]!) })),
+      from.getTime(),
+      to.getTime(),
+    );
   }
 
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end
