@@ -143,7 +143,14 @@ describe('what the warnings and today are read from', () => {
     ['2026-02-15', 1],
   ])('a bill from 5 January to %s: %i long-bill warnings', async (next, count) => {
     const s = await service(['2026-01-05', next]).get('s1', at);
-    expect(s.warnings.filter((w) => w.includes('days long'))).toHaveLength(count);
+    expect(s.warnings.filter((w) => w.includes('bill date is missing'))).toHaveLength(count);
+  });
+
+  it('warns of a saved short bill, not of a piece with a guessed end', async () => {
+    const s = await service(['2026-06-05', '2026-06-15']).get('s1', at);
+    expect(s.warnings.filter((w) => w.includes('days long'))).toEqual([
+      '"Grid": the bill from 5 June 2026 to 14 June 2026 is 10 days long. Check whether a bill date is wrong.',
+    ]);
   });
 
   it.each([
