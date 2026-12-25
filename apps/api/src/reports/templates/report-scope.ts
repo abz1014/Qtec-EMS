@@ -30,6 +30,8 @@ import {
   type ReportParams,
   retirementShare,
 } from '@qtech-ems/contracts';
+import { Logger } from '@nestjs/common';
+import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
@@ -549,23 +551,32 @@ export async function withPeriodNote(
 }
 
 /**
- * The grain the energy service is asked for: a production window's days and months are not site-midnight days and
- * months, so they are read as hours and added up (`shapeEnergy`). Every other window is read at its own grain.
+ * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
+ * cannot be read is said in the report; it never stops the report.
  */
-/** The held-reading lines of a report (C-1): the meters its figures are made from, over its period. */
-export function heldNotesFor(
+export async function heldNotesFor(
   ports: ReportPorts,
   deviceIds: readonly string[],
   tagKeys: readonly string[],
   win: { from: number; to: number },
   signal: AbortSignal,
 ): Promise<string[]> {
-  if (!ports.heldNotes || deviceIds.length === 0) return Promise.resolve([]);
-  return abortable(signal, () =>
-    ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
-  );
+  if (!ports.heldNotes || deviceIds.length === 0) return [];
+  try {
+    return await abortable(signal, () =>
+      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+    );
+  } catch (e) {
+    if (signal.aborted) throw e;
+    new Logger('Reports').error(`held energy readings could not be read: ${toError(e).message}`);
+    return [HELD_NOTE_FAILED];
+  }
 }
 
+/**
+ * The grain the energy service is asked for: a production window's days and months are not site-midnight days and
+ * months, so they are read as hours and added up (`shapeEnergy`). Every other window is read at its own grain.
+ */
 export const energyReadGrain = (w: Pick<ReportWindow, 'grain' | 'production'>): EnergyGrain =>
   w.production && w.grain !== 'hour' ? 'hour' : w.grain;
 

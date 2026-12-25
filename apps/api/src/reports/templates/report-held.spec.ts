@@ -1,4 +1,5 @@
 import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { renderPdf } from '../render/pdf';
 import { co2Template } from './co2';
 import { energyUsageTemplate } from './energy-usage';
@@ -46,6 +47,26 @@ describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) 
       },
     ]);
     expect(asked[0]!.deviceIds.length).toBeGreaterThan(0);
+  });
+
+  it('a held list that cannot be read is said in the report, never an error', async () => {
+    const m = await build({
+      ...fakePorts(),
+      heldNotes: () => Promise.reject(new Error('relation does not exist')),
+    });
+    expect(m.notes[0]).toBe(HELD_NOTE_FAILED);
+  });
+
+  it('a stopped report stays stopped', async () => {
+    const stop = new AbortController();
+    const x: ReportDataPorts = {
+      ...fakePorts(),
+      heldNotes: () => {
+        stop.abort();
+        return Promise.reject(new Error('cancelled'));
+      },
+    };
+    await expect(template.build(x, p, stop.signal)).rejects.toThrow();
   });
 
   it('with nothing held the model and the PDF are what they were', async () => {

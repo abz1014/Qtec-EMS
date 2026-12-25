@@ -19,6 +19,21 @@ describe('the note of a report on held readings', () => {
     ]);
   });
 
+  it('stays within the 500 characters of a note and keeps its end, however long the names are', () => {
+    const open = Array.from({ length: 200 }, (_, i) => ({
+      name: `${i} ${'long meter name '.repeat(9)}`.slice(0, 140),
+      readings: 1000,
+    }));
+    for (const some of [open.slice(0, 1), open.slice(0, 3), open]) {
+      const [line] = heldReportNotes({ open: some, waiting: 0 });
+      expect(line!.length).toBeLessThanOrEqual(500);
+      expect(line).toMatch(/…[^]*\). (It is|They are) not counted\.$/);
+    }
+    // two names that differ only past the cut are still two meters
+    const twins = ['A', 'B', 'C', 'D'].map((x) => ({ name: 'n'.repeat(80) + x, readings: 1 }));
+    expect(heldReportNotes({ open: twins, waiting: 0 })[0]).toContain('and 1 more');
+  });
+
   it('is empty on SQL Server and for a report without meters, with nothing read', async () => {
     const never = new PgEnergyReviewRepository({} as AppDbService);
     const service = (dbEngine: string) => new EnergyGuardService(never, { dbEngine } as AppConfig);

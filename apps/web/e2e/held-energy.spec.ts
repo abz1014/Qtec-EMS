@@ -237,5 +237,18 @@ for (const [width, height] of SIZES) {
       .first()
       .click();
     await expect(page.getByRole('article').getByText(REPORT_LINE)).toBeVisible();
+
+    // the hand check of the line on a decision: tick a meter that has one waiting
+    await page.goto('/reports/energy-usage');
+    await page.getByRole('checkbox', { name: 'Compressor Room' }).check();
+    await page.getByRole('button', { name: 'Generate report' }).click();
+    await expect(
+      report
+        .getByRole('listitem')
+        .filter({ hasText: '1 decision on a held reading was not in the totals yet' }),
+    ).toBeVisible();
+    await expect(
+      report.getByRole('listitem').filter({ hasText: /this report was made \(Compressor Room\)/ }),
+    ).toBeVisible();
   });
 }

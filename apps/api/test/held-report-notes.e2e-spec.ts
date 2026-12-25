@@ -114,7 +114,8 @@ describe('held readings in reports (C-1)', () => {
     );
     await db.query(`UPDATE energy_guard_setting SET effective_from = now() - interval '1 day'`);
     await meter('d-main', 'Main', ['e_act_del', 'e_react_del'], SPIKE);
-    await meter('d-feed', 'Feeder', ['e_act_del'], SPIKE);
+    // the report and its note call it what the plant tree calls it, not what the device list does
+    await meter('d-feed', 'PM5500 no 2', ['e_act_del'], SPIKE);
     await meter('d-quiet', 'Quiet', ['e_act_del'], [1000, 2000, 3000, 4000, 5000]);
     await meter('d-gone', 'Gone', ['e_act_del'], SPIKE);
 
@@ -179,6 +180,60 @@ describe('held readings in reports (C-1)', () => {
     // no energy in these
     for (const t of ['demand_mdi', 'data_health', 'alarm_summary'])
       expect(heldLines(await preview(t))).toEqual([]);
+  });
+
+  it('leaves a meter without a kvarh counter out of the power factor note, as of the figures', async () => {
+    expect(heldLines(await preview('power_factor', ['feed']))).toEqual([]);
+    expect(heldLines(await preview('energy_usage', ['feed']))).toEqual([one('Feeder')]);
+  });
+
+  it('cuts the period to the minute a reading belongs to', async () => {
+    // a jump whose later reading is 5 seconds into minute 10 belongs to the minute that ends there
+    await db.query(
+      `INSERT INTO energy_held (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes, status,
+                                jump_kwh, limit_kw, tolerance, limit_source)
+       VALUES ($1, $2::timestamptz - interval '55 seconds', $2::timestamptz + interval '5 seconds',
+               5000, 900000, 895000, 1, 0, 895, 5000, 1.5, 'default')`,
+      [tags['d-quiet.e_act_del'], at(10)],
+    );
+    expect(await reportNotes('d-quiet', at(0), at(10))).toEqual([one('Quiet')]);
+    expect(await reportNotes('d-quiet', at(10), at(20))).toEqual([]);
+    await db.query('DELETE FROM energy_held WHERE tag_id = $1', [tags['d-quiet.e_act_del']]);
+  });
+
+  it('counts a decision still queued for the recount, never a meter replacement', async () => {
+    const tag = tags['d-quiet.e_act_del'];
+    // decisions are a record that cannot be changed or deleted: one jump of its own for each
+    const decide = (decision: string, minute: number) =>
+      db.query(
+        `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                          jump_kwh, limit_kw, tolerance, reviewed_by, note)
+         VALUES ($1, 'd-quiet', $2, $3, 3000, $4, 900000, 897, 5000, 1.5, 'u', 'n')`,
+        [tag, decision, at(minute), at(minute + 1)],
+      );
+    const queue = (minute: number) =>
+      db.query(
+        `INSERT INTO ems_late_range (kind, tag_id, t_from, t_to) VALUES ('counter', $1, $2, $3)`,
+        [tag, at(minute), at(minute + 1)],
+      );
+    const waiting = [
+      '1 decision on a held reading was not in the totals yet when this report was made.',
+    ];
+    await decide('accept', 20);
+    // no held row: without the queue the recount has run
+    expect(await reportNotes('d-quiet', at(15), at(30))).toEqual([]);
+    await queue(20);
+    expect(await reportNotes('d-quiet', at(15), at(30))).toEqual(waiting);
+    await decide('meter_replaced', 40);
+    await queue(40);
+    expect(await reportNotes('d-quiet', at(35), at(50))).toEqual([]);
+    await db.query('DELETE FROM ems_late_range WHERE tag_id = $1', [tag]);
+  });
+
+  it('counts a retired meter without a date when a report reads it', async () => {
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'd-gone'`);
+    expect(await reportNotes('d-gone', at(-60), at(120))).toEqual([one('Gone')]);
+    await db.query(`UPDATE device SET enabled = true WHERE id = 'd-gone'`);
   });
 
   it('counts only a jump that touches the period', async () => {

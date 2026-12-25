@@ -21,12 +21,15 @@ export const HELD_NOTE_FAILED =
 
 const count = (n: number): string => n.toLocaleString('en-US');
 
+/** A note has at most 500 characters and a meter name up to 140: a long name is cut. */
+const NAME_MAX = 60;
+const shortName = (s: string): string => (s.length > NAME_MAX ? `${s.slice(0, NAME_MAX - 1)}…` : s);
+
 /** At most three meter names. */
 function namesText(meters: readonly HeldMeter[]): string {
   const names = [...new Set(meters.map((m) => m.name))];
-  return names.length > 3
-    ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
-    : names.join(', ');
+  const shown = names.slice(0, 3).map(shortName).join(', ');
+  return names.length > 3 ? `${shown} and ${names.length - 3} more` : shown;
 }
 
 /** The note lines of a report; none when nothing is held and no decision waits. */

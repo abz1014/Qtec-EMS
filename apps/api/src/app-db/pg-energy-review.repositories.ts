@@ -236,11 +236,17 @@ export class PgEnergyReviewRepository {
       AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz
       AND (${a}.prev_time < $4::timestamptz OR date_trunc('minute', ${a}.cur_time) <= $4::timestamptz)
       AND (d.enabled OR r.retired_at IS NULL
-           OR (r.retired_at > $3::timestamptz AND ${a}.prev_time < r.retired_at))`;
+           OR (r.retired_at > $3::timestamptz AND ${a}.prev_time < r.retired_at))
+      -- a figure made from several counters (power factor) leaves out a meter that lacks one of them
+      AND (SELECT count(DISTINCT k.key) FROM public.tag k
+            WHERE k.device_id = d.id AND k.key = ANY($2::text[])) = cardinality($2::text[])`;
+    // the name in the plant tree, which is what a report calls the meter
+    const NAMED = `LEFT JOIN app.hierarchy_node n ON n.site_id = d.site_id AND n.device_id = d.id`;
     const [open, waiting] = await Promise.all([
       this.db.query<{ name: string; readings: string }>(
-        `SELECT d.name, count(*) AS readings FROM public.energy_held_open h ${METER_JOIN('h')}
-          WHERE ${scope('h')} GROUP BY d.id, d.name ORDER BY d.name, d.id`,
+        `SELECT COALESCE(n.name, d.name) AS name, count(*) AS readings
+           FROM public.energy_held_open h ${METER_JOIN('h')} ${NAMED}
+          WHERE ${scope('h')} GROUP BY d.id, d.name, n.name ORDER BY 1, d.id`,
         args,
       ),
       // waiting as in REVIEWED: still queued for the recount, or the held row is still there
