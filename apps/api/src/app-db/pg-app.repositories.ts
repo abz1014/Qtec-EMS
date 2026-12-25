@@ -494,8 +494,26 @@ export class PgHierarchyRepository implements HierarchyRepository {
       [deviceId],
     );
     if (!dev) return 'not_found';
+    // Demand and energy are cut at the date, and a kWh counter can be read a minute after the last analog value:
+    // the suggestion is the later of the analog minute and the newest good counter minute.
+    const analog = await this.lastAnalogReading(deviceId, dev.stored);
+    const [counter] = await this.db.query<{ at: Date | null }>(
+      `SELECT date_trunc('minute', MAX(f.time)) AS at
+         FROM public.tag t
+        CROSS JOIN LATERAL (SELECT c.time FROM public.counter_reading c
+                             WHERE c.tag_id = t.id AND c.quality = 0 AND c.value IS NOT NULL AND c.time <= now()
+                             ORDER BY c.time DESC LIMIT 1) f
+        WHERE t.device_id = $1 AND t.is_counter`,
+      [deviceId],
+    );
+    const counted = counter?.at ?? null;
+    if (analog === null) return counted;
+    return counted !== null && counted > analog ? counted : analog;
+  }
+
+  private async lastAnalogReading(deviceId: string, stored: boolean): Promise<Date | null> {
     // the stored value of migration 0026 (F-17), when that table is there and has a row for the meter
-    if (dev.stored) {
+    if (stored) {
       const [row] = await this.db.query<{ at: Date }>(
         'SELECT last_good_at AS at FROM public.device_last_good WHERE device_id = $1',
         [deviceId],

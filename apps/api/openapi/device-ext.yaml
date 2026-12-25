@@ -160,9 +160,10 @@ paths:
     get:
       summary: The suggested retirement date of a meter (admin)
       description: |
-        Owner answer 8: the time of the meter's last good reading (the stored value of migration 0026 when there is
-        one, else the newest minute with a good analog reading). A suggestion only: nothing is written. PostgreSQL
-        only: the MSSQL engine answers 501.
+        Owner answer 8: the time of the meter's last good reading, to the minute: the later of the last analog value
+        (the stored value of migration 0026 when there is one, else the newest minute with a good analog reading) and
+        the newest good kWh counter reading. A suggestion only: nothing is written. PostgreSQL only: the MSSQL engine
+        answers 501.
       parameters:
         - $ref: '#/components/parameters/DeviceId'
       responses:
@@ -176,6 +177,7 @@ paths:
                 properties:
                   deviceId: { type: string }
                   lastGoodAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '501': { $ref: '#/components/responses/Error' }

@@ -124,8 +124,10 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const get = async (url: string): Promise<{ status: number; body: any }> => {
+  const get = async (url: string, status = 200): Promise<{ status: number; body: any }> => {
     const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+    // a wrong route or a refused query must not pass as an answer
+    expect({ url, status: res.statusCode }).toEqual({ url, status });
     return { status: res.statusCode, body: res.json() };
   };
   const nodeTotals = async (win: string): Promise<Record<string, number | null>> => {
@@ -433,37 +435,62 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
 
     it('suggests the last good reading, read from history, then from the stored value', async () => {
       const at = async (id: string) => (await get(`/devices/${id}/retirement`)).body.lastGoodAt;
-      expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z');
-      expect((await get('/devices/nope/retirement')).status).toBe(404);
+      // g-ret still sends its counter after its date: the newest good counter minute is later than the analog one
+      expect(await at('g-ret')).toBe('2025-03-20T00:00:00.000Z');
+      expect((await get('/devices/nope/retirement', 404)).status).toBe(404);
       const c = new Client({ connectionString: fixture.dsn });
       await c.connect();
       try {
-        const had = await c.query(`SELECT to_regclass('public.device_last_good') AS t`);
-        // migration 0026 (F-17) is not on this branch yet: stand its table in, as that migration makes it
-        if (had.rows[0].t === null) {
-          await c.query(
-            `CREATE TABLE device_last_good (device_id text PRIMARY KEY, last_good_at timestamptz NOT NULL)`,
-          );
-        }
-        await c.query(`DELETE FROM device_last_good WHERE device_id = 'g-ret'`);
-        expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z'); // no row: the history search
-        // none of these is a good reading of the meter: all readings bad, a time not yet come, a counter
+        // g-sug: its counter stops at noon on the 14th, its analog values run to 23:59
+        await c.query(
+          `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+           VALUES ('g-sug', 's1', 'Suggest', 'generic', 92, 'tcp1', false)`,
+        );
+        await c.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter)
+           VALUES ('g-sug', 'e_act_del', 'Wh', true), ('g-sug', 'p_total', 'W', false)`,
+        );
+        await c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T23:59:00Z', id, 100, 99, 101, 6, 6, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'p_total'`,
+        );
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T12:00:00Z', id, 1000, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'e_act_del'`,
+        );
+        expect(await at('g-sug')).toBe('2025-03-14T23:59:00.000Z'); // no stored row: the history search
+        // none of these is a good reading of the meter: all analog values bad, a time not yet come,
+        // an analog row on the counter tag, a counter reading of bad quality, without a value, or not yet come
         await c.query(
           `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
            SELECT b, t.id, v.x, v.x, v.x, g, 6, 0
              FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 'p_total', 0, NULL::float8),
                           (date_trunc('minute', now()) + INTERVAL '2 hours', 'p_total', 6, 1),
-                          (TIMESTAMPTZ '2025-03-17T00:00:00Z', 'e_act_del', 6, 1)) AS v(b, k, g, x)
-             JOIN tag t ON t.device_id = 'g-ret' AND t.key = v.k`,
+                          (TIMESTAMPTZ '2025-03-16T00:01:00Z', 'e_act_del', 6, 1)) AS r(b, k, g, av)
+             CROSS JOIN LATERAL (SELECT r.av AS x) v
+             JOIN tag t ON t.device_id = 'g-sug' AND t.key = r.k`,
         );
-        expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z');
         await c.query(
-          `DELETE FROM sample_1m WHERE bucket > '2025-03-15T00:00:00Z'
-             AND tag_id IN (SELECT id FROM tag WHERE device_id = 'g-ret')`,
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT r.t, t.id, r.v, r.q
+             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 2000::numeric, 3),
+                          (TIMESTAMPTZ '2025-03-16T00:01:00Z', NULL::numeric, 0),
+                          (date_trunc('minute', now()) + INTERVAL '2 hours', 3000::numeric, 0)) AS r(t, v, q)
+             JOIN tag t ON t.device_id = 'g-sug' AND t.key = 'e_act_del'`,
         );
-        await c.query(`INSERT INTO device_last_good VALUES ('g-ret', '2025-03-14T10:00:00Z')`);
-        expect(await at('g-ret')).toBe('2025-03-14T10:00:00.000Z');
-        if (had.rows[0].t === null) await c.query('DROP TABLE device_last_good');
+        expect(await at('g-sug')).toBe('2025-03-14T23:59:00.000Z');
+        // the stored value of migration 0026 (F-17) takes the place of the analog search
+        await c.query(`INSERT INTO device_last_good VALUES ('g-sug', '2025-03-14T13:00:00Z')`);
+        expect(await at('g-sug')).toBe('2025-03-14T13:00:00.000Z');
+        // and a later counter reading still wins over it, rounded down to the minute
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T13:01:42Z', id, 1100, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'e_act_del'`,
+        );
+        expect(await at('g-sug')).toBe('2025-03-14T13:01:00.000Z');
       } finally {
         await c.end();
       }
@@ -497,8 +524,7 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
   });
 
   it('off and on again keeps the record; totals are those of a live meter, as before (answer 93)', async () => {
-    const ALL =
-      '/energy/hierarchy?siteId=s1&grain=day&from=2025-03-10T00:00:00Z&to=2025-03-20T00:00:00Z';
+    const url = `/energy/nodes?tagKey=e_act_del&${ALL}`;
     const c = new Client({ connectionString: fixture.dsn });
     await c.connect();
     const sql = (q: string) => c.query(q);
@@ -509,14 +535,18 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         )
       ).rows.map((r) => (r.retired_at as Date).toISOString());
     try {
+      // while retired the meter has five of its ten days
+      expect((await nodeTotals(ALL))['n-ret']).toBe(5 * DAY_KWH);
       await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
-      const live = (await get(ALL)).body;
+      const live = (await get(url)).body;
+      expect((await nodeTotals(ALL))['n-ret']).toBe(10 * DAY_KWH);
+      expect((await nodeTotals(ALL))['n-live']).toBe(10 * DAY_KWH);
       // the kept record changes nothing: the same answer with the record taken away
       await sql(`CREATE TEMP TABLE keep AS SELECT * FROM app.device_retirement_history`);
       await sql(`DELETE FROM app.device_retirement_history`);
-      expect((await get(ALL)).body).toEqual(live);
+      expect((await get(url)).body).toEqual(live);
       await sql(`INSERT INTO app.device_retirement_history SELECT * FROM keep`);
-      expect((await get(ALL)).body).toEqual(live);
+      expect((await get(url)).body).toEqual(live);
       const first = await history();
       expect(first.length).toBeGreaterThan(0);
       // retired a second time, with another date, then back on: both records stay
@@ -524,7 +554,7 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       await sql(`SELECT * FROM app.device_retirement_set('g-ret', '2025-03-17T00:00:00Z', 'u1')`);
       await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
       expect(await history()).toEqual([...first, '2025-03-17T00:00:00.000Z']);
-      expect((await get(ALL)).body).toEqual(live);
+      expect((await get(url)).body).toEqual(live);
     } finally {
       await c.end();
     }

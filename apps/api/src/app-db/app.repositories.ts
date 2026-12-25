@@ -219,7 +219,8 @@ export abstract class HierarchyRepository {
     setBy: string | null,
   ): Promise<DeviceRetirementResult>;
   /**
-   * The newest good reading of a meter, suggested as its retirement date (owner answer 8). Null = none found,
+   * The newest good reading of a meter (analog or counter), suggested as its retirement date (owner answer 8).
+   * Null = none found,
    * 'not_found' = no such device. PostgreSQL only.
    */
   abstract lastGoodReading(deviceId: string): Promise<Date | null | 'not_found'>;
