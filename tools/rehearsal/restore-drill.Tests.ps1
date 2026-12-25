@@ -11,6 +11,12 @@ Set-Content -LiteralPath $dump -Value 'x'
 Set-Content -LiteralPath (Join-Path $fake 'psql.ps1') -Value @'
 $sql = "$args"
 $db = Join-Path $env:E2_STATE 'db'
+if ($env:E2_PASS) {   # the answers of a copy the EMS could run on
+    if ($sql -match 'restore-facts') { 'sum energy_1d = 1'; exit 0 }
+    if ($sql -match 'FROM pg_roles') { '1'; exit 0 }
+    if ($sql -match 'pg_get_userbyid\(o\)') { '0'; exit 0 }
+    if ($sql -match 'owner::text') { '1000 policy ems'; exit 0 }
+}
 if ($sql -match 'DROP DATABASE') { Add-Content -LiteralPath (Join-Path $env:E2_STATE 'dropped') -Value 'x'; Remove-Item -LiteralPath $db }
 elseif ($sql -match 'FROM pg_database' -and (Test-Path -LiteralPath $db)) { '1' }
 elseif ($sql -match 'pg_get_constraintdef') {
@@ -110,8 +116,11 @@ Describe 'the record file' {
         $cells[8].Trim() | Should Be 'match'
     }
     It 'keeps the result when the file cannot be written' {
-        $r = Invoke-Drill 'ok' @('-RecordFile', (Join-Path $base 'no\such\folder\record.md'))
+        $env:E2_PASS = '1'
+        try { $r = Invoke-Drill 'ok' @('-RecordFile', (Join-Path $base 'no\such\folder\record.md')) } finally { Remove-Item Env:\E2_PASS }
         $r.Text | Should Match 'Copy the row by hand; the result stands\.'
+        $r.Text | Should Match 'RESULT\s*: PASS'
+        $r.Code | Should Be 0
     }
     It 'starts a new line when the file does not end with one' {
         $record = Join-Path $base 'record.md'
