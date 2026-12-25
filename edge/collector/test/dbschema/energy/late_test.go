@@ -329,9 +329,14 @@ func TestLateAnalogBeyondRetentionLeavesRollup(t *testing.T) {
 	e := newEnv(t)
 	var tag int
 	e.one(&tag, `INSERT INTO tag(device_id,key,is_counter) VALUES ('d1','p',false) RETURNING id`)
-	// the late row is just inside the 730-day retention; its local day is partly older than the cut
-	late := time.Now().In(karachi).AddDate(0, 0, -730).Add(10 * time.Minute).Truncate(time.Minute)
-	day := time.Date(late.Year(), late.Month(), late.Day(), 0, 0, 0, 0, karachi)
+	// The late row is just inside the retention; its local day is partly older than the cut. The retention is set so
+	// that the cut is at local noon: with the cut near midnight, "10 minutes after it" lands on the next day.
+	old := time.Now().In(karachi).AddDate(0, 0, -730)
+	day := time.Date(old.Year(), old.Month(), old.Day(), 0, 0, 0, 0, karachi)
+	cut := day.Add(12 * time.Hour)
+	e.exec(`SELECT remove_retention_policy('sample_1m')`)
+	e.exec(`SELECT add_retention_policy('sample_1m', make_interval(secs => $1), initial_start => now() + interval '1 day')`, time.Since(cut).Seconds())
+	late := cut.Add(10 * time.Minute)
 	e.exec(`INSERT INTO sample_1m(bucket, tag_id, avg, min, max, n_good, n_total, quality)
 	        SELECT $1::timestamptz + m * interval '1 minute', $2, 10, 10, 10, 1, 1, 0 FROM generate_series(0, 59) m`, day, tag)
 	e.job()

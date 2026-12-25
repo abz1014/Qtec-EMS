@@ -86,7 +86,7 @@ function applyBatch(set: SetState, updates: readonly LiveUpdate[]) {
     const ownValues = new Set<string>();
     let changed = false;
     for (const u of updates) {
-      const value: LiveValue = { v: u.v, q: u.q, t: u.t };
+      const value: LiveValue = { v: u.v, q: u.q, t: u.t, ...(u.u ? { u: u.u } : {}) };
       const base = devices ?? s.devices;
       const cur = base[u.device_id] ?? { online: true, values: {} };
       const prev = cur.values[u.key];
@@ -155,7 +155,9 @@ export const createLiveStore = () =>
         for (const d of o.devices) {
           const values: Record<string, LiveValue> = {};
           for (const [k, v] of Object.entries(d.values)) {
-            values[k] = { v: v.value, q: v.quality, t: v.time };
+            // energy units (Wh, VARh, VAh) travel with the value, as on the live stream
+            const u = v.unit?.endsWith('h') ? { u: v.unit } : {};
+            values[k] = { v: v.value, q: v.quality, t: v.time, ...u };
           }
           devices[d.id] = { online: d.online, values };
         }
