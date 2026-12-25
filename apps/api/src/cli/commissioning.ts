@@ -5,12 +5,13 @@ import {
   existsSync,
   readFileSync,
   renameSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   commissioningModel,
   parseCommissioningReport,
@@ -23,13 +24,46 @@ export const COMMISSIONING_USAGE = `  commissioning render <report.json> [--pdf 
 
 commissioning render makes the client's PDF and the Excel data file from the JSON that
 "collector commission -json" wrote. It reads no database and talks to no meter. It refuses to
-overwrite an existing file unless --force is given.`;
+overwrite an existing file unless --force is given, and it never writes into the bin, config,
+secrets, data or logs folder of an installed site.`;
 
 /** The same file, also when only the letter case differs (Windows file names are not case sensitive). */
 function samePath(a: string, b: string): boolean {
   const x = resolve(a);
   const y = resolve(b);
   return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
+
+const PROTECTED = new Set(['bin', 'config', 'secrets', 'data', 'logs']);
+
+const isFolder = (path: string): boolean => existsSync(path) && statSync(path).isDirectory();
+
+/** The path with "..", links, junctions, short names and letter case resolved, also for a new file. */
+function realPath(path: string): string {
+  let head = resolve(path);
+  const tail: string[] = [];
+  while (!existsSync(head) && dirname(head) !== head) {
+    tail.unshift(basename(head));
+    head = dirname(head);
+  }
+  return join(existsSync(head) ? realpathSync.native(head) : head, ...tail);
+}
+
+/**
+ * True when the path is inside the program, config, secret, data or log folder of an install (a folder that
+ * holds both `bin` and `secrets`): the service's settings, password and unsent readings are there.
+ */
+function inInstalledProgram(path: string): boolean {
+  for (let p = realPath(path); dirname(p) !== p; p = dirname(p)) {
+    const root = dirname(p);
+    if (
+      PROTECTED.has(basename(p).toLowerCase()) &&
+      isFolder(join(root, 'bin')) &&
+      isFolder(join(root, 'secrets'))
+    )
+      return true;
+  }
+  return false;
 }
 
 /** `commissioning render <file> [--pdf f] [--xlsx f] [--force]`; returns the exit code. */
@@ -70,6 +104,18 @@ export async function commissioningCommand(args: string[], io: CliIo): Promise<n
     // Never allowed, not even with --force: the report would be destroyed.
     if (out && samePath(out, input)) {
       io.err(`${out} is the input file; give the output a different name`);
+      return 2;
+    }
+    if (out && inInstalledProgram(out)) {
+      io.err(
+        `${out} is inside the installed program's folders (bin, config, secrets, data, logs); save the report somewhere else`,
+      );
+      return 1;
+    }
+    // Never another kind of file: --force must not replace a template or a settings file.
+    const end = out === pdf ? '.pdf' : '.xlsx';
+    if (out && !out.toLowerCase().endsWith(end)) {
+      io.err(`${out} does not end in ${end}`);
       return 2;
     }
     if (out && existsSync(out) && !force) {
