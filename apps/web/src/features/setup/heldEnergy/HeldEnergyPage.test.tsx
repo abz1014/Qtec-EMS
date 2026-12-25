@@ -12,7 +12,7 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const WAITING = 'Readings waiting for review, oldest first';
-const REVIEWED = 'Reviewed readings, newest decision first';
+const REVIEWED = 'Decided readings, newest decision first';
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const nothing: Override = (_m, path) =>
@@ -36,7 +36,7 @@ async function open(meter = 'Compressor Room') {
 }
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save decision' }));
 const note = (text: string) =>
-  fireEvent.change(screen.getByLabelText(/Note \(required\)/), { target: { value: text } });
+  fireEvent.change(screen.getByLabelText(/Why\? \(required\)/), { target: { value: text } });
 const radio = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }));
 /** Save, then the confirmation. */
 function send(yes: 'Yes, accept' | 'Yes, reject' = 'Yes, accept') {
@@ -112,7 +112,7 @@ describe('held energy readings', () => {
     const { qc } = backend('engineer', nothing);
     wrap(qc, <HeldEnergyPage />);
     expect(await screen.findByText('No readings are waiting for review.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
     expect(await screen.findByText('No decisions yet.')).toBeInTheDocument();
   });
 
@@ -127,7 +127,7 @@ describe('held energy readings', () => {
     expect(screen.getByText(/Counter values are in Wh\. The jump/)).toBeInTheDocument();
     const readings = screen.getByRole('table', { name: 'Counter readings around the jump' });
     expect(within(readings).getByText('Before the jump')).toBeInTheDocument();
-    expect(within(readings).getByText('After the jump. Jumped to here')).toBeInTheDocument();
+    expect(within(readings).getByText('After the jump')).toBeInTheDocument();
     expect(within(readings).getByText('500,000 Wh')).toBeInTheDocument();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.queryByText(/meter replaced/i)).toBeNull();
@@ -171,7 +171,7 @@ describe('held energy readings', () => {
     expect(screen.queryByRole('button', { name: 'Save decision' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to the list' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
     await screen.findByRole('table', { name: REVIEWED });
     await waitFor(() => expect(rows(REVIEWED)[1]).toHaveTextContent('The press line ran.'));
     expect(rows(REVIEWED)[1]).toHaveTextContent('Mock engineer');
@@ -201,7 +201,7 @@ describe('held energy readings', () => {
   it('shows the reviewed states and links a reading held again', async () => {
     const { qc } = backend('engineer');
     wrap(qc, <HeldEnergyPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decided' }));
     const table = await screen.findByRole('table', { name: REVIEWED });
     expect(table).toHaveTextContent('Meter replaced');
     expect(table).toHaveTextContent('taking longer than expected');
@@ -221,7 +221,7 @@ describe('held energy readings', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The energy figures are being updated. Nothing was saved; try again in a minute.',
     );
-    expect(screen.getByLabelText(/Note \(required\)/)).toHaveValue('Furnace start');
+    expect(screen.getByLabelText(/Why\? \(required\)/)).toHaveValue('Furnace start');
     expect(screen.getByRole('button', { name: 'Save decision' })).toBeEnabled();
     send();
     expect(await screen.findByRole('status')).toHaveTextContent('Saved.');
@@ -241,12 +241,9 @@ describe('held energy readings', () => {
     expect(screen.getByRole('button', { name: 'Save decision' })).toBeEnabled();
   });
 
-  it.each([
-    [500, 'Your decision was saved, but it could not be shown. Reload the page.'],
-    [409, 'The counter readings have changed since you opened this. Nothing was saved.'],
-    [404, 'This reading is no longer waiting for review.'],
-  ])('after a %i it does not offer to send again until reloaded', async (status, message) => {
-    const { qc } = backend('engineer', failPost(status, message));
+  it('after a saved 500 it does not offer to send again until reloaded', async () => {
+    const message = 'Your decision was saved, but it could not be shown. Reload the page.';
+    const { qc } = backend('engineer', failPost(500, message));
     wrap(qc, <HeldEnergyPage />);
     await open();
     accept();
@@ -256,7 +253,22 @@ describe('held energy readings', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Save decision' })).toBeEnabled(),
     );
-    expect(screen.getByLabelText(/Note \(required\)/)).toHaveValue('ok');
+    expect(screen.getByLabelText(/Why\? \(required\)/)).toHaveValue('ok');
+  });
+
+  it.each([
+    [409, 'The counter readings have changed since you opened this. Nothing was saved.'],
+    [404, 'This reading is no longer waiting for review.'],
+  ])('after a %i it offers only the way back to the list', async (status, message) => {
+    const { qc } = backend('engineer', failPost(status, message));
+    wrap(qc, <HeldEnergyPage />);
+    await open();
+    accept();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(message);
+    expect(screen.getByRole('button', { name: 'Save decision' })).toBeDisabled();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Back to the list' }));
+    expect(await screen.findByRole('table', { name: WAITING })).toBeInTheDocument();
   });
 
   it('says who already decided it, and links the decision on the next jump', async () => {
@@ -326,7 +338,7 @@ describe('held energy readings', () => {
     const table = await screen.findByRole('table', { name: WAITING });
     expect(within(table).queryByRole('button', { name: /^Review / })).toBeNull();
     await open();
-    expect(screen.getByText('Engineers and administrators decide this reading.')).toBeVisible();
+    expect(screen.getByText('Only engineers and administrators can decide.')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save decision' })).toBeNull();
     expect(screen.queryByRole('radio')).toBeNull();
   });

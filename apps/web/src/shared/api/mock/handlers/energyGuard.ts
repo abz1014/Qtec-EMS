@@ -248,12 +248,11 @@ function detail(s: Stored): HeldEnergyDetail {
   return {
     ...item,
     readings: [
-      step(item.previous, -2),
-      step(item.previous, -1),
+      // up to 10 good readings on each side, as the API gives
+      ...Array.from({ length: 10 }, (_, k) => step(item.previous, k - 10)),
       { ...item.previous, unit: item.unit, role: 'previous', rejected: wrong === 'previous' },
       { ...item.current, unit: item.unit, role: 'current', rejected: wrong === 'current' },
-      step(item.current, 1),
-      step(item.current, 2),
+      ...Array.from({ length: 10 }, (_, k) => step(item.current, k + 1)),
     ],
   };
 }

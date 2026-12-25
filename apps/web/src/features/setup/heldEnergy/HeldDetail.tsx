@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import {
   ENERGY_REVIEW_NOTE_MAX,
   EnergyReviewSchema,
@@ -24,11 +24,13 @@ import {
   waitingSince,
   whenText,
 } from '@/shared/energyReview/text';
-import { wrongLooking } from './wrongLooking';
+import { stayedUp, wrongLooking } from './wrongLooking';
 
 const MARK = { previous: 'Before the jump', current: 'After the jump' } as const;
 function ReadingsTable({ h }: { h: HeldEnergyDetail }) {
-  const odd = wrongLooking(h.readings);
+  // a decided jump has nothing left to mark
+  const open = !h.review;
+  const odd = open ? wrongLooking(h.readings) : null;
   return (
     <>
       <div className="rep-tblwrap">
@@ -46,8 +48,7 @@ function ReadingsTable({ h }: { h: HeldEnergyDetail }) {
               const last = h.readings[i - 1];
               const notes = [
                 r.role && MARK[r.role],
-                i === odd &&
-                  (r.role === 'previous' ? 'The counter went down here' : 'Jumped to here'),
+                i === odd && r.role === 'previous' && 'The counter dropped here',
                 r.rejected && 'Marked wrong by a decision',
               ].filter(Boolean);
               return (
@@ -64,7 +65,18 @@ function ReadingsTable({ h }: { h: HeldEnergyDetail }) {
           </tbody>
         </table>
       </div>
-      {odd === null && <p>Compare both readings with the ones around them.</p>}
+      {open && odd === null && (
+        <p>
+          It is not clear which reading is wrong. The wrong one does not fit the readings before and
+          after it. If you are not sure, leave it waiting.
+        </p>
+      )}
+      {open && stayedUp(h.readings) && (
+        <p>
+          The counter stayed at the new level after the jump. This can be real energy or a changed
+          meter. Rejecting one reading will not remove it.
+        </p>
+      )}
       {h.unit && h.unit !== h.jumpUnit && (
         <p className="rep-hint">
           Counter values are in {h.unit}. The jump and the limit are in {h.jumpUnit}.
@@ -125,16 +137,18 @@ function Taken({
   error,
   id,
   onOpen,
+  message,
 }: {
   error: unknown;
   id: string;
   onOpen: (id: string) => void;
+  message?: RefObject<HTMLDivElement>;
 }) {
   const taken = takenDecision(error)!;
   return (
-    <div role="alert" className="hr-banner bad">
+    <div role="alert" className="hr-banner bad" ref={message} tabIndex={-1}>
       <p>
-        {taken.message} Decided on {whenText(taken.review.reviewedAt)}.
+        {listWords(taken.message)} Decided on {whenText(taken.review.reviewedAt)}.
       </p>
       {taken.reviewedId && taken.reviewedId !== id && (
         <button type="button" className="btn-ghost" onClick={() => onOpen(taken.reviewedId!)}>
@@ -158,13 +172,35 @@ function failureKind(error: unknown): 'unknown' | 'stale' | 'saved' | 'retry' {
   return error.status > 500 ? 'unknown' : 'retry';
 }
 
+/** The API's "reload the list" is our "Back to the list" button. */
+const listWords = (text: string) => text.replace(/reload the list/i, 'go back to the list');
+
+/** What to say about a failed save. */
+function failureText(error: unknown, kind: 'unknown' | 'stale' | 'saved' | 'retry'): string {
+  if (kind === 'unknown') {
+    const what =
+      error instanceof ApiError && /database unavailable/i.test(error.message)
+        ? 'The database did not answer.'
+        : 'The server did not answer.';
+    return `${what} Your decision may or may not have been saved. Check this reading before you send it again.`;
+  }
+  if (kind === 'saved' && !/was saved/i.test((error as Error).message))
+    return 'Something went wrong. Your decision may have been saved. Reload this reading to check.';
+  return listWords(errorText(error));
+}
+
 function DecisionForm({
   h,
   review,
   onReload,
+  onBack,
+  message,
 }: {
   h: HeldEnergyDetail;
   review: ReturnType<typeof useReviewHeld>;
+  onBack: () => void;
+  /** Takes the focus when a save fails. */
+  message: RefObject<HTMLDivElement>;
   /** Read the item again; resolves true when it was read. */
   onReload: () => Promise<boolean>;
 }) {
@@ -228,6 +264,7 @@ function DecisionForm({
           />
           <b>Accept, the energy is real</b>
         </label>
+        <p className="rep-hint hr-under">The energy is added to the totals.</p>
         <label className="hr-choice">
           <input
             type="radio"
@@ -237,6 +274,7 @@ function DecisionForm({
           />
           <b>Reject, the reading is wrong</b>
         </label>
+        <p className="rep-hint hr-under">The wrong reading is ignored. You choose which one.</p>
         {problem(missing.decision)}
       </fieldset>
       {decision === 'reject' && (
@@ -254,7 +292,7 @@ function DecisionForm({
         </fieldset>
       )}
       <label className="rep-lbl">
-        Note (required): why
+        Why? (required)
         <textarea
           name="note"
           className="rep-input"
@@ -267,18 +305,14 @@ function DecisionForm({
       </label>
       {problem(missing.note)}
       {kind && takenDecision(review.error) === null && (
-        <div role="alert" className="hr-banner bad">
-          {kind !== 'unknown' ? (
-            <p>{errorText(review.error)}</p>
-          ) : (
-            !checked && (
-              <p>
-                {errorText(review.error)} Your decision may or may not have been saved. Check this
-                reading before you send it again.
-              </p>
-            )
+        <div role="alert" className="hr-banner bad" ref={message} tabIndex={-1}>
+          {!(kind === 'unknown' && checked) && <p>{failureText(review.error, kind)}</p>}
+          {kind === 'stale' && (
+            <button type="button" className="btn-ghost" onClick={onBack}>
+              Back to the list
+            </button>
           )}
-          {kind !== 'retry' && !(kind === 'unknown' && checked) && (
+          {(kind === 'saved' || (kind === 'unknown' && !checked)) && (
             <button
               type="button"
               className="btn-ghost"
@@ -302,7 +336,7 @@ function DecisionForm({
         <button type="submit" className="rep-primary" disabled={review.isPending || blocked}>
           {review.isPending ? 'Saving...' : 'Save decision'}
         </button>
-        <span>Every decision is final for now: it cannot be changed or undone.</span>
+        <span>A decision is final. It cannot be changed or undone.</span>
       </div>
       <Dialog
         open={confirming}
@@ -346,7 +380,8 @@ export function HeldDetail({
   onOpen,
 }: {
   id: string;
-  onBack: () => void;
+  /** `decided`: a decision was taken here, so the row left behind is gone. */
+  onBack: (decided: boolean) => void;
   onOpen: (id: string) => void;
 }) {
   const { can } = useAuth();
@@ -361,14 +396,20 @@ export function HeldDetail({
   const takenOnSave = takenDecision(review.error);
   const reload = () => q.refetch().then((r) => !r.isError);
   const closed = saved?.alsoClosed.length ?? 0;
+  // after a save, or a failed one, focus goes to what the screen says about it
+  const message = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (saved || review.error) message.current?.focus();
+  }, [saved, review.error]);
+  const back = () => onBack(!!saved || !!takenOnSave);
   return (
     <div>
-      <button type="button" className="btn-ghost hr-back" onClick={onBack}>
+      <button type="button" className="btn-ghost hr-back" onClick={back}>
         Back to the list
       </button>
-      {takenOnSave && <Taken error={review.error} id={id} onOpen={onOpen} />}
+      {takenOnSave && <Taken error={review.error} id={id} onOpen={onOpen} message={message} />}
       {saved && (
-        <div role="status" className="hr-banner ok">
+        <div role="status" className="hr-banner ok" ref={message} tabIndex={-1}>
           <p>Saved. {totalsText(shown!)}</p>
           {closed > 0 && (
             <p>
@@ -384,7 +425,7 @@ export function HeldDetail({
       ) : !h ? (
         q.isError ? (
           <p role="alert" className="hr-err">
-            Could not open this reading. {errorText(q.error)}
+            Could not open this reading. {listWords(errorText(q.error))}
           </p>
         ) : (
           <p className="rep-empty" role="status">
@@ -414,9 +455,17 @@ export function HeldDetail({
                 </p>
               )}
               {can('energy.review') ? (
-                !takenOnSave && <DecisionForm h={h} review={review} onReload={reload} />
+                !takenOnSave && (
+                  <DecisionForm
+                    h={h}
+                    review={review}
+                    onReload={reload}
+                    onBack={back}
+                    message={message}
+                  />
+                )
               ) : (
-                <p className="rep-hint">Engineers and administrators decide this reading.</p>
+                <p className="rep-hint">Only engineers and administrators can decide.</p>
               )}
             </>
           )}

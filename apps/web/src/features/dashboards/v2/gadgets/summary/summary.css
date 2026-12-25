@@ -202,7 +202,7 @@
   .ems-grid:has(.sum-kpi, .sum-wx):has(.held-note) > .ems-cell {
     min-height: 290px;
   }
-  .ems-grid:has(.sum-kpi, .sum-wx) .held-note + .g-body {
+  .ems-grid:has(.sum-kpi, .sum-wx) .gadget > .held-note + .g-body {
     flex: none;
     height: 200px;
   }

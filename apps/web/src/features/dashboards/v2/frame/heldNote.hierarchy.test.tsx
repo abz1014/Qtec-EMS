@@ -24,6 +24,8 @@ describe('the note when the hierarchy cannot be loaded', () => {
       gadgets: [{ id: 'g1', type: 'ranking', title: 'T', sources: [], periods: ['last_7d'] }],
     } as unknown as DashboardDoc;
     wrap(backend('engineer').qc, <DashboardGrid doc={doc} />);
-    expect(await screen.findByTestId('held-note')).toHaveTextContent('need review');
+    expect(await screen.findByTestId('held-note')).toHaveTextContent(
+      'held readings are not counted',
+    );
   });
 });

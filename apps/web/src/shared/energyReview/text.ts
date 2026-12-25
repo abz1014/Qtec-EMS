@@ -86,7 +86,7 @@ export function limitSourceText(h: HeldEnergy): string {
 }
 
 export const toleranceText = (h: HeldEnergy): string =>
-  `${limitText(h)}: ${limitSourceText(h)}. The limit allows ${numText(h.tolerance)} times this.`;
+  `${limitText(h)}: ${limitSourceText(h)}. The check allows ${numText(h.tolerance)} times this.`;
 
 export const UPDATE_TIME = 'Totals are normally updated within about 15 minutes.';
 
@@ -120,6 +120,27 @@ export function decisionText(h: HeldEnergy): string {
     : 'Rejected (the reading after the jump was wrong)';
 }
 
+export const TOO_MANY =
+  'More than 1,000 held readings are waiting. This total may be too low. Check Max kW of the meters.';
+
+/** At most three meter names. */
+function namesText(items: readonly HeldEnergy[]): string {
+  const meters = [...new Set(items.map((h) => h.deviceName))];
+  return meters.length > 3
+    ? `${meters.slice(0, 3).join(', ')} and ${meters.length - 3} more`
+    : meters.join(', ');
+}
+
+/** The note on a small card: a count and nothing else. */
+export function cardNoteText(open: number, waiting: number, tooMany?: boolean): string | null {
+  if (tooMany) return TOO_MANY;
+  if (open > 0)
+    return `${fmtNumber(open, 0)} held ${open === 1 ? 'reading is' : 'readings are'} not counted.`;
+  if (waiting > 0)
+    return `${fmtNumber(waiting, 0)} ${waiting === 1 ? 'decision is' : 'decisions are'} not in the totals yet.`;
+  return null;
+}
+
 /**
  * The note on a total: the held jumps it leaves out. A held jump must never look like zero use. `waiting` are the
  * decided jumps the totals do not show yet. Null when there is nothing to say.
@@ -132,24 +153,29 @@ export function heldNoteText(
     amounts: boolean;
     /** There are more held readings than were read. */
     tooMany?: boolean;
+    /** Held meters under the main meter: the site total may be right without them. */
+    below?: (h: HeldEnergy) => boolean;
   } = { amounts: true },
 ): string | null {
   const parts: string[] = [];
-  if (opts.tooMany) {
+  if (opts.tooMany) return TOO_MANY;
+  const under = open.filter((h) => opts.below?.(h));
+  const counted = open.filter((h) => !opts.below?.(h));
+  if (counted.length > 0) {
+    const what = opts.amounts
+      ? `${namesText(counted)}, ${jumpTotalText(counted)}`
+      : namesText(counted);
     parts.push(
-      'more than 1,000 readings are waiting, too many to check one by one. This total may leave energy out.',
-    );
-  } else if (open.length > 0) {
-    const meters = [...new Set(open.map((h) => h.deviceName))];
-    const names =
-      meters.length > 3
-        ? `${meters.slice(0, 3).join(', ')} and ${meters.length - 3} more`
-        : meters.join(', ');
-    const what = opts.amounts ? `${names}, ${jumpTotalText(open)}` : names;
-    parts.push(
-      open.length === 1
+      counted.length === 1
         ? `1 reading needs review (${what}). It is not counted.`
-        : `${fmtNumber(open.length, 0)} readings need review (${what}). They are not counted.`,
+        : `${fmtNumber(counted.length, 0)} readings need review (${what}). They are not counted.`,
+    );
+  }
+  if (under.length > 0) {
+    parts.push(
+      under.length === 1
+        ? `1 reading needs review on a meter below the main meter (${namesText(under)}). It may be missing in area figures.`
+        : `${fmtNumber(under.length, 0)} readings need review on meters below the main meter (${namesText(under)}). They may be missing in area figures.`,
     );
   }
   if (waiting.length > 0) {

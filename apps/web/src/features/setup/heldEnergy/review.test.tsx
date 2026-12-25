@@ -126,7 +126,6 @@ function detail(values: number[], at: number, rejected: number[] = []): Override
     });
   };
 }
-const NOTES = /Jumped to here|The counter went down here/;
 async function marked(values: number[], at: number, rejected: number[] = []) {
   const { qc } = backend('engineer', detail(values, at, rejected));
   render(
@@ -141,10 +140,10 @@ async function marked(values: number[], at: number, rejected: number[] = []) {
   const table = await screen.findByRole('table', { name: 'Counter readings around the jump' });
   return within(table)
     .queryAllByRole('row')
-    .filter((r) => NOTES.test(r.textContent ?? ''))
+    .filter((r) => r.classList.contains('hr-odd'))
     .map((r) => within(r).getAllByRole('cell')[1]!.textContent);
 }
-const COMPARE = 'Compare both readings with the ones around them.';
+const COMPARE = /^It is not clear which reading is wrong/;
 const SPIKES = [1000, 900_000, 3000, 700_000, 5000];
 
 describe('the reading marked as wrong-looking', () => {
@@ -184,6 +183,7 @@ async function card(g: GadgetDoc, items: HeldEnergy[], period: 'today' | 'yester
       period={g.type === 'period_compare' ? 'week_over_week' : period}
       cut={cut}
       now={NOW}
+      maximized
       sources={{ deviceIds: null, groups: null }}
     />,
   );
@@ -279,7 +279,7 @@ describe('load with 30,249 held readings', () => {
     await settled(qc);
     expect(open(f.asked)).toHaveLength(1);
     expect(open(f.asked)[0]!.searchParams.get('from')).toBe(iso(NOW - DAY));
-    expect(note()).toHaveTextContent('more than 1,000 readings are waiting');
+    expect(note()).toHaveTextContent('More than 1,000 held readings are waiting');
   });
 
   it('the Waiting tab reads only the page on screen, oldest first', async () => {
@@ -336,8 +336,8 @@ describe('reviewed and checked', () => {
   const log = async (heldAgainOpen: boolean) => {
     const { qc } = backend('engineer', list([], [again(heldAgainOpen)]).override);
     wrap(qc, <HeldEnergyPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
-    return screen.findByRole('table', { name: 'Reviewed readings, newest decision first' });
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
+    return screen.findByRole('table', { name: 'Decided readings, newest decision first' });
   };
 
   it('says a rejected jump is held again between the good readings', async () => {
@@ -354,7 +354,7 @@ describe('reviewed and checked', () => {
         : list([], [closed]).override(m, path, b, h, url);
     const { qc } = backend('engineer', override);
     wrap(qc, <HeldEnergyPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
     fireEvent.click(await screen.findByRole('button', { name: /^View / }));
     expect(await screen.findByText('Decision')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Open the reading held again' })).toBeNull();
@@ -370,7 +370,7 @@ describe('reviewed and checked', () => {
     });
     fireEvent.click(within(table).getAllByRole('button', { name: /^Review / })[0]!);
     fireEvent.click(await screen.findByRole('radio', { name: /^Accept/ }));
-    fireEvent.change(screen.getByLabelText(/Note \(required\)/), { target: { value: 'ok' } });
+    fireEvent.change(screen.getByLabelText(/Why\? \(required\)/), { target: { value: 'ok' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save decision' }));
     fireEvent.click(screen.getByRole('button', { name: 'Yes, accept' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Check whether it was saved' }));

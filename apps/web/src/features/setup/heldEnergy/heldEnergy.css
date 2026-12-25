@@ -166,3 +166,9 @@
   font-size: 13px;
   cursor: pointer;
 }
+.hr-under {
+  margin: 0 0 4px 24px;
+}
+.hr-meter {
+  overflow-wrap: anywhere;
+}

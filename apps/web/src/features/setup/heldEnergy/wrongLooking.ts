@@ -2,32 +2,46 @@ import type { HeldEnergyDetail } from '@qtech-ems/contracts';
 
 type Readings = HeldEnergyDetail['readings'];
 
-/** The last reading before `at` that no review marked as wrong, in the same unit; -1 if there is none. */
-function lastGood(readings: Readings, at: number, unit: string | null): number {
-  for (let i = at - 1; i >= 0; i--)
-    if (!readings[i]!.rejected && readings[i]!.unit === unit) return i;
-  return -1;
-}
-
-/**
- * Which reading of the jump looks wrong: its index, or null when the figures cannot tell. It is only a mark; the
- * person decides, and a rejection is final, so it must not point at a good reading.
- *
- * The one the jump ends at, unless the counter went down to reach the earlier one and came back up to at least where
- * it was before (100, 0, 110 marks the 0). If the reading before that dip is itself above both its neighbours, it
- * may be the wrong one (a second, higher spike): then neither is marked.
- */
-export function wrongLooking(readings: Readings): number | null {
+/** The jump in its surroundings: only readings in the unit of the jump that no decision marked as wrong. */
+function around(readings: Readings) {
   const earlier = readings.findIndex((r) => r.role === 'previous');
   const later = readings.findIndex((r) => r.role === 'current');
   if (earlier < 0 || later < 0) return null;
-  const { value, unit } = readings[earlier]!;
-  const before = lastGood(readings, earlier, unit);
-  const dipped =
-    before >= 0 &&
-    value < readings[before]!.value &&
-    readings[later]!.value >= readings[before]!.value;
-  if (!dipped) return later;
-  const older = lastGood(readings, before, unit);
-  return older >= 0 && value >= readings[older]!.value ? null : earlier;
+  const good = (r: Readings[number]) => !r.rejected && r.unit === readings[earlier]!.unit;
+  const before = readings.slice(0, earlier).filter(good);
+  const after = readings.slice(later + 1).filter(good);
+  const low = readings[earlier]!.value;
+  // D: the last reading before the jump that is higher than the earlier one
+  let d = -1;
+  for (let i = before.length - 1; i >= 0 && d < 0; i--) if (before[i]!.value > low) d = i;
+  return { earlier, later, low, high: readings[later]!.value, before, after, d };
+}
+
+/**
+ * Which reading of the jump looks wrong: its index, or null when the figures cannot tell. A rejection is final, so
+ * it says nothing rather than point at a good reading.
+ *
+ * The counter came back to where it was before (the later reading reaches D or more): the earlier one, unless it is
+ * not a dip (a reading before D is at or below it) or the later one does not hold. Otherwise: the later one, only if
+ * the counter falls back below it.
+ */
+export function wrongLooking(readings: Readings): number | null {
+  const j = around(readings);
+  if (!j) return null;
+  const next = j.after[0];
+  const fallsBack = !!next && next.value < j.high;
+  if (j.d >= 0 && j.high >= j.before[j.d]!.value) {
+    const noDip = j.before.slice(0, j.d).some((r) => r.value <= j.low);
+    return noDip || fallsBack ? null : j.earlier;
+  }
+  return fallsBack ? j.later : null;
+}
+
+/** Nothing is marked and the counter stays at a new level: every reading after the jump is at or above the later one. */
+export function stayedUp(readings: Readings): boolean {
+  const j = around(readings);
+  if (!j || wrongLooking(readings) !== null || j.after.length === 0) return false;
+  // a later reading that reaches D is no new level
+  if (j.d >= 0 && j.high >= j.before[j.d]!.value) return false;
+  return j.after.every((r) => r.value >= j.high);
 }

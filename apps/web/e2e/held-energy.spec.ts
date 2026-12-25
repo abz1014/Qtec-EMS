@@ -36,7 +36,7 @@ for (const [width, height] of SIZES) {
     await expect(page.getByText(/The counter jumped by 9,000 kWh in 6 hours/)).toBeVisible();
     await page.getByRole('radio', { name: /^Reject/ }).press('Space');
     await page.getByRole('radio', { name: /^After the jump/ }).press('Space');
-    await page.getByLabel('Note (required): why').fill('Spike on the meter');
+    await page.getByLabel('Why? (required)').fill('Spike on the meter');
     await noOverflow(page);
     await noViolations(page);
     await page.screenshot({ path: info.outputPath(`detail-${width}.png`), fullPage: true });
@@ -52,8 +52,8 @@ for (const [width, height] of SIZES) {
 
     await page.getByRole('button', { name: 'Back to the list' }).click();
     await expect(table.getByRole('row')).toHaveCount(6);
-    await page.getByRole('button', { name: 'Reviewed', exact: true }).click();
-    const log = page.getByRole('table', { name: 'Reviewed readings, newest decision first' });
+    await page.getByRole('button', { name: 'Decided', exact: true }).click();
+    const log = page.getByRole('table', { name: 'Decided readings, newest decision first' });
     await expect(log).toContainText('Spike on the meter');
     await noOverflow(page);
     await noViolations(page);
@@ -63,10 +63,10 @@ for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     await page.goto('/dashboards/plant-energy/ranking');
     const note = page.getByTestId('held-note').first();
-    await expect(note).toContainText('Energy held for review');
+    await expect(note).toContainText('held readings are not counted');
     await noOverflow(page);
     await page.screenshot({ path: info.outputPath(`note-${width}.png`) });
-    await note.getByRole('link', { name: 'Review held readings' }).click();
+    await note.getByRole('link', { name: 'Review', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Held energy readings');
   });
 }
@@ -89,9 +89,70 @@ for (const role of ['operator', 'admin'] as const) {
 test('a viewer sees the note and the list but no way to decide', async ({ page }) => {
   await page.goto('/dashboards/plant-energy/ranking?mockRole=viewer');
   const note = page.getByTestId('held-note').first();
-  await expect(note).toContainText('Energy held for review');
+  await expect(note).toContainText('held readings are not counted');
   await expect(note.getByRole('link')).toHaveCount(0);
   await page.goto('/setup/held-energy');
   await expect(page.getByRole('button', { name: /^View / })).toHaveCount(6);
   await expect(page.getByRole('button', { name: /^Review / })).toHaveCount(0);
 });
+
+// a note takes room in its card: no chart may leave its card for it
+const NOTE_PAGES = [
+  ['Plant Summary', '/dashboards/plant-energy/summary'],
+  ['Cost Comparison', '/dashboards/plant-energy/cost'],
+  ['Heat Maps', '/dashboards/plant-energy/heatmaps'],
+] as const;
+
+/** Cards whose chart, figure or body reaches past the card, and cards that lie over each other. */
+function spills(page: Page) {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const cards = [...document.querySelectorAll<HTMLElement>('.ems-cell > .gadget')];
+    for (const card of cards) {
+      const name = card.querySelector('.g-title')?.textContent ?? '';
+      const edge = card.getBoundingClientRect();
+      const inner = card.querySelectorAll('.g-body, .g-body canvas, .g-body .chart, .sum-kpi');
+      for (const el of inner) {
+        const r = el.getBoundingClientRect();
+        if (r.height && (r.bottom > edge.bottom + 1 || r.right > edge.right + 1))
+          out.push(
+            `${name}: ${el.className || el.tagName} by ${Math.round(r.bottom - edge.bottom)}`,
+          );
+      }
+      const body = card.querySelector('.g-body')!.getBoundingClientRect();
+      for (const chart of card.querySelectorAll('.g-body canvas')) {
+        const r = chart.getBoundingClientRect();
+        if (r.bottom > body.bottom + 1) out.push(`${name}: canvas past its body`);
+      }
+      if (card.querySelector('.held-note') && body.height < 100)
+        out.push(`${name}: body only ${Math.round(body.height)} px`);
+    }
+    const boxes = cards.map((c) => c.getBoundingClientRect());
+    boxes.forEach((a, i) =>
+      boxes.slice(i + 1).forEach((b) => {
+        const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (x > 1 && y > 1) out.push(`cards overlap by ${Math.round(y)}`);
+      }),
+    );
+    return out;
+  });
+}
+
+for (const [name, path] of NOTE_PAGES) {
+  for (const [width, height] of [
+    [390, 844],
+    [768, 1024],
+    [1366, 768],
+    [1920, 1080],
+  ] as const) {
+    test(`no chart leaves its card with a note: ${name} at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await expect(page.getByTestId('held-note').first()).toBeVisible();
+      await expect(page.locator('.g-body [aria-busy="true"]')).toHaveCount(0);
+      // the charts resize after the note arrives
+      await expect.poll(() => spills(page), { timeout: 8000 }).toEqual([]);
+    });
+  }
+}

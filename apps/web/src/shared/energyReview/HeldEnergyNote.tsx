@@ -3,7 +3,7 @@ import type { HeldEnergy } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
 import { ApiError } from '@/shared/api/client';
 import { useOpenScan, usePendingScan } from './queries';
-import { heldNoteText } from './text';
+import { cardNoteText, heldNoteText } from './text';
 import './heldNote.css';
 
 export interface HeldEnergyNoteProps {
@@ -15,15 +15,25 @@ export interface HeldEnergyNoteProps {
   siteId?: string;
   /** The counters in the total (tag keys); absent: every counter. */
   counters?: readonly string[];
+  /** Whole site only: the meters the site total adds up. The others are under one of them. */
+  mainIds?: readonly string[] | null;
+  /** For a small card: the count only. */
+  short?: boolean;
 }
 
 /** The link is for the people who may decide; only rendered when there is a note. */
-function ReviewLink({ deviceIds }: { deviceIds?: readonly string[] | null }) {
+function ReviewLink({
+  deviceIds,
+  short,
+}: {
+  deviceIds?: readonly string[] | null;
+  short?: boolean;
+}) {
   const { can } = useAuth();
   // a note about one meter opens the list on that meter
   const only = deviceIds?.length === 1 ? `?device=${encodeURIComponent(deviceIds[0]!)}` : '';
   return can('energy.review') ? (
-    <Link to={`/setup/held-energy${only}`}>Review held readings</Link>
+    <Link to={`/setup/held-energy${only}`}>{short ? 'Review' : 'Review held readings'}</Link>
   ) : null;
 }
 
@@ -63,16 +73,23 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   const pending = usePendingScan(props.siteId);
   const failed = [open.error, pending.error].some((e) => e instanceof ApiError && e.status >= 500);
   const keep = inScope(props);
-  const text = heldNoteText(
-    (open.data?.items ?? []).filter(keep),
-    (pending.data ?? []).filter(keep),
-    { amounts: !!props.deviceIds, tooMany: open.data?.truncated },
-  );
+  const held = (open.data?.items ?? []).filter(keep);
+  const waiting = (pending.data ?? []).filter(keep);
+  const tooMany = open.data?.truncated;
+  const main = props.deviceIds ? null : props.mainIds;
+  const text = props.short
+    ? cardNoteText(held.length, waiting.length, tooMany)
+    : heldNoteText(held, waiting, {
+        amounts: !!props.deviceIds,
+        tooMany,
+        // a meter that is switched off or retired is in no list of meters: not known to be under one
+        below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
+      });
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">
       {text ?? 'Could not check for held energy readings, so this total may leave energy out.'}{' '}
-      {text && <ReviewLink deviceIds={props.deviceIds} />}
+      {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
     </p>
   );
 }

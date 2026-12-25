@@ -131,7 +131,7 @@ function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps
               <th>Meter</th>
               <th>Time (PKT)</th>
               <th className="num">Jump</th>
-              <th>Limit it broke</th>
+              <th>Most possible</th>
               <th>Waiting</th>
               <th>
                 <span className="sr-only">Action</span>
@@ -141,13 +141,15 @@ function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps
           <tbody>
             {q.data.items.map((h) => (
               <tr key={h.id}>
-                <td data-label="Meter">{meterName(h)}</td>
+                <td data-label="Meter" className="hr-meter">
+                  {meterName(h)}
+                </td>
                 <td data-label="Time (PKT)">{whenText(h.current.time)}</td>
                 <td data-label="Jump" className="num">
                   {jumpText(h)}
                 </td>
-                <td data-label="Limit it broke">
-                  At most {allowedText(h)}
+                <td data-label="Most possible">
+                  {allowedText(h)}
                   <span className="hr-sub">{limitSourceText(h)}</span>
                 </td>
                 <td data-label="Waiting">{durationText(now - Date.parse(waitingSince(h)))}</td>
@@ -178,7 +180,7 @@ function Reviewed({ filter, filtered, page, onPage, onOpen }: Omit<ListProps, 'o
   return (
     <>
       <div className="rep-tblwrap">
-        <table className="rep-tbl hr-tbl" aria-label="Reviewed readings, newest decision first">
+        <table className="rep-tbl hr-tbl" aria-label="Decided readings, newest decision first">
           <thead>
             <tr>
               <th>Decided (PKT)</th>
@@ -197,7 +199,7 @@ function Reviewed({ filter, filtered, page, onPage, onOpen }: Omit<ListProps, 'o
               <tr key={h.review!.id}>
                 <td data-label="Decided (PKT)">{whenText(h.review!.reviewedAt)}</td>
                 <td data-label="Who">{h.review!.reviewedBy}</td>
-                <td data-label="Meter and jump">
+                <td data-label="Meter and jump" className="hr-meter">
                   {meterName(h)}
                   <span className="hr-sub">
                     {jumpText(h)} at {whenText(h.current.time)}
@@ -286,7 +288,7 @@ export function HeldEnergyPage() {
     if (id) {
       opened.current = id;
       heading.current?.focus();
-    } else if (opened.current) {
+    } else if (opened.current !== null) {
       const button = document.getElementById(`held-open-${opened.current}`);
       (button ?? heading.current)?.focus();
       opened.current = null;
@@ -327,7 +329,11 @@ export function HeldEnergyPage() {
                 <HeldDetail
                   key={id}
                   id={id}
-                  onBack={() => set({ id: '' })}
+                  onBack={(decided) => {
+                    // the row's button is gone: the heading takes the focus
+                    if (decided) opened.current = '';
+                    set({ id: '' });
+                  }}
                   onOpen={(next) => set({ id: next })}
                 />
               ) : (
@@ -340,7 +346,7 @@ export function HeldEnergyPage() {
                         aria-pressed={tab === t}
                         onClick={() => set({ tab: t === 'waiting' ? '' : t, page: '' })}
                       >
-                        {t === 'waiting' ? 'Waiting' : 'Reviewed'}
+                        {t === 'waiting' ? 'Waiting' : 'Decided'}
                       </button>
                     ))}
                   </div>
@@ -402,7 +408,7 @@ export function HeldEnergyPage() {
                     </p>
                   )}
                   {!can('energy.review') && (
-                    <p className="rep-hint">Engineers and administrators decide these readings.</p>
+                    <p className="rep-hint">Only engineers and administrators can decide.</p>
                   )}
                   {tab === 'waiting' ? <Waiting {...list} /> : <Reviewed {...list} />}
                   <p className="rep-hint">

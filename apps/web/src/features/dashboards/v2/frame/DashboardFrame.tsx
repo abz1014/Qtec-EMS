@@ -138,8 +138,9 @@ function GadgetCell({
         periods={g.periods ?? []}
         {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending'
           ? {
-              notice: (p: PeriodPreset | null) => (
+              notice: (p: PeriodPreset | null, info: { maximized: boolean }) => (
                 <GadgetHeldNote
+                  maximized={info.maximized}
                   g={g}
                   period={p}
                   cut={cut}

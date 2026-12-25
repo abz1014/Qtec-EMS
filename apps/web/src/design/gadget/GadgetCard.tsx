@@ -38,7 +38,7 @@ export interface GadgetCardProps {
   onEdit?: () => void;
   editDisabledReason?: string;
   /** A warning about the figures, above the body and in the maximize overlay (the held-energy note). */
-  notice?: (period: PeriodPreset | null) => ReactNode;
+  notice?: (period: PeriodPreset | null, info: GadgetBodyInfo) => ReactNode;
   /** Epoch ms used for the range text (tests, fidelity clock). Default Date.now(). */
   now?: number;
   /** Body for the card and again for the maximized overlay. */
@@ -162,7 +162,7 @@ export function GadgetCard(props: GadgetCardProps) {
             />
           </div>
         </div>
-        {notice?.(period)}
+        {notice?.(period, { maximized: false })}
         <div className="g-body">{children(period, { maximized: false })}</div>
         {maxed && (
           <MaximizeOverlay
@@ -178,7 +178,7 @@ export function GadgetCard(props: GadgetCardProps) {
             onClose={() => setMaxed(false)}
             openerRef={maxBtn}
           >
-            {notice?.(period)}
+            {notice?.(period, { maximized: true })}
             {children(period, { maximized: true })}
           </MaximizeOverlay>
         )}

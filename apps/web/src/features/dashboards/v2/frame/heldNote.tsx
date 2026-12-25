@@ -8,6 +8,7 @@ import {
 import { HeldEnergyNote } from '@/shared/energyReview';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useActiveSite } from '@/shared/site';
+import { heatViewOf } from '../gadgets/plant/HeatmapBody';
 import { QUANTITY_TAG, quantityOf } from '../gadgets/summary/periodCompare/model';
 
 /**
@@ -47,16 +48,22 @@ export function GadgetHeldNote({
   cut,
   now,
   sources,
+  maximized,
 }: {
   g: GadgetDoc;
   period: PeriodPreset | null;
   cut: PeriodCut | null | undefined;
   now?: number;
   sources: ResolvedGadgetSources;
+  /** The maximised card has room for names; a card in the grid gives the count. */
+  maximized?: boolean;
 }) {
   const { siteId } = useActiveSite();
   const preset = period ?? g.period ?? ENERGY_GADGET_PERIOD[g.type]!;
-  const compares = g.type === 'period_compare';
+  // "Site Now" sets today against yesterday, so a held jump of yesterday changes what it shows
+  const compares = g.type === 'period_compare' || g.type === 'kpi';
+  // the peak heat map shows kW, which is not read from the counters
+  if (g.type === 'heatmap' && heatViewOf(g) === 'peak') return null;
   const r = resolvePeriod(
     preset,
     now ?? Date.now(),
@@ -66,6 +73,8 @@ export function GadgetHeldNote({
   return (
     <HeldEnergyNote
       siteId={siteId}
+      short={!maximized}
+      mainIds={g.sources.length === 0 ? sources.deviceIds : null}
       counters={cardCounters(g)}
       from={compares && r.previous ? r.previous.from : r.current.from}
       to={r.current.to}

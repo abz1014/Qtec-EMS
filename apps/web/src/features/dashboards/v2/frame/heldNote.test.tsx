@@ -21,7 +21,10 @@ describe('the note on a dashboard card', () => {
 
   it('notes a held jump on the total of the card', async () => {
     const { qc } = backend('engineer');
-    wrap(qc, <GadgetHeldNote g={gadget('ranking')} period="last_7d" cut={null} sources={all} />);
+    wrap(
+      qc,
+      <GadgetHeldNote g={gadget('ranking')} period="last_7d" cut={null} maximized sources={all} />,
+    );
     expect(await screen.findByTestId('held-note')).toHaveTextContent('readings need review');
   });
 
@@ -33,6 +36,7 @@ describe('the note on a dashboard card', () => {
         g={gadget('carbon', [{ kind: 'device', id: 'mtr-12' }])}
         period="last_7d"
         cut={null}
+        maximized
         sources={{ deviceIds: ['mtr-12'], groups: null }}
       />,
     );
