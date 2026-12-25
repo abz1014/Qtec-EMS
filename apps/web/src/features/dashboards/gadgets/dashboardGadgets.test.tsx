@@ -430,6 +430,27 @@ describe('Plant Summary gadgets render with node sources', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
+  it.each([
+    [1, /Set the sanctioned load in Setup › Utility connection \(bill\)/],
+    [2, /Set the contract maximum demand in Setup › Limits and targets/],
+  ])('demand: with %i utility connection(s) names where the figure is typed', async (n, words) => {
+    stubApi({
+      ...routes,
+      '/sites': () => [{ id: 's', name: 'Site', timezone: 'Asia/Karachi' }],
+      '/billing/sites/s': () => ({ connections: Array.from({ length: n }, () => ({})) }),
+    });
+    renderGadget(
+      gadgetDoc({
+        type: 'demand_mdi',
+        title: 'Peak',
+        sources: [{ kind: 'node', id: 's' }],
+        period: 'this_month',
+        options: { contractMdiKw: null },
+      }),
+    );
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
   it('demand: with an MDI it shows the gauge and the share', async () => {
     stubApi(routes);
     renderGadget(

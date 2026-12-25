@@ -12,7 +12,45 @@ const off = (el: HTMLElement) =>
 const putSite = (body: object) =>
   fetch('/api/v1/settings/site/site1', { method: 'PUT', body: JSON.stringify(body) });
 
+const demandRule = {
+  id: 'r-demand',
+  siteId: 'site1',
+  kind: 'demand_mdi',
+  scopeNodeId: null,
+  enabled: true,
+  priority: 'medium',
+  params: {},
+  updatedAt: '2026-12-01T00:00:00Z',
+  revision: 1,
+};
+
 describe('AlarmRulesPage', () => {
+  it.each([
+    [1, 'change it in Setup › Utility connection (bill).', /Set the sanctioned load in Setup/],
+    [2, 'change it under Limits and targets.', /Needs the contract maximum demand under Limits/],
+  ])(
+    'with %i utility connection(s) says where the contract figure is typed',
+    async (n, top, hint) => {
+      const json = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+      const { qc, calls } = backend('engineer', (method, path) => {
+        if (method !== 'GET') return undefined;
+        if (path === '/alarms/rules') return json({ rules: [demandRule] });
+        if (path === '/billing/sites/site1') {
+          return json({ connections: Array.from({ length: n }, () => ({})) });
+        }
+        return undefined;
+      });
+      wrap(qc, <AlarmRulesPage />);
+      // the words for one connection are also what two must not turn into once the billing answer is in
+      await waitFor(() => expect(calls.some((c) => c.path.startsWith('/billing/'))).toBe(true));
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      await waitFor(() => expect(document.body).toHaveTextContent(top));
+      const card = await screen.findByRole('region', { name: /Demand.*rule, Whole site/i });
+      const box = card.querySelector('input[inputmode="decimal"]')!;
+      await waitFor(() => expect(box).toHaveAccessibleDescription(hint));
+    },
+  );
+
   it('gives the warning first and the alarm second on a two-level rule', async () => {
     const { qc } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);

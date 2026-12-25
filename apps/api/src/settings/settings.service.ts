@@ -58,10 +58,14 @@ export class SettingsService {
   }
 
   /** Stores the given keys as {"v": n} (null clears: stored as {"v": null}) and returns the result. */
-  async updateSite(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
+  async updateSite(
+    siteId: string,
+    patch: SiteSettingsUpdate,
+    by: string | null = null,
+  ): Promise<SiteSettings> {
     const site = await this.sites.resolveSite(siteId);
     if (patch.contractMdiKw !== undefined)
-      await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw });
+      await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw }, by);
     if (patch.emissionFactorKgPerKwh !== undefined)
       await this.repo.put(site, SETTING_EMISSION_FACTOR, { v: patch.emissionFactorKgPerKwh });
     if (patch.demandIntervalMin !== undefined)

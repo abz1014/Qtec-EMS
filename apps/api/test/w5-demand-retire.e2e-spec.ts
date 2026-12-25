@@ -10,16 +10,11 @@
  */
 import { randomBytes } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import {
-  AlarmRuleDocSchema,
-  CSRF_HEADER,
-  CSRF_VALUE,
-  SESSION_COOKIE,
-  SETTING_CONTRACT_MDI_KW,
-} from '@qtech-ems/contracts';
+import { AlarmRuleDocSchema, CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import sql from 'mssql';
 import { createApp } from '../src/app.factory';
+import { BillingService } from '../src/billing/billing.service';
 import { AlarmEngineService } from '../src/alarms/alarm-engine.service';
 import { AppDbService } from '../src/app-db/app-db.service';
 import {
@@ -27,11 +22,7 @@ import {
   AlarmRuleRepository,
   type NewAlarmRuleInput,
 } from '../src/app-db/alarm.repositories';
-import {
-  SessionRepository,
-  SettingsRepository,
-  UserRepository,
-} from '../src/app-db/app.repositories';
+import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { MssqlAppDb, parseSqlServerUrl } from '../src/app-db/mssql-app-db';
 import { MssqlAlarmRepositories } from '../src/app-db/mssql-alarm.repositories';
 import { MssqlW5DemandRetireRepository } from '../src/app-db/mssql-w5-retire.repositories';
@@ -647,7 +638,15 @@ describe('W5 demand retirement, engine path (postgres)', () => {
         liveUrl: undefined,
         alarmEvalMs: 0,
       });
-      await app.get(SettingsRepository).put('s1', SETTING_CONTRACT_MDI_KW, { v: MDI });
+      // set on the bill page's service, never as the setting: the engine must read the sanctioned load
+      const billing = app.get(BillingService);
+      const [connection] = (await billing.get('s1')).connections;
+      await billing.addLoad(
+        's1',
+        connection!.id,
+        { revision: connection!.revision, startDate: null, kw: MDI },
+        null,
+      );
       await app.init();
       await app.getHttpAdapter().getInstance().ready();
       const u = await app.get(UserRepository).create({

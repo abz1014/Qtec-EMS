@@ -36,8 +36,27 @@ describe('mock cost handler', () => {
     expect(b).toMatchObject({ configured: false, totals: { total: null }, buckets: [] });
   });
 
-  it('PUT stores the tariff for the session and cost then computes', async () => {
-    expect((await call('/cost/tariff', 'PUT', TARIFF)!.json()).offPeakRatePerKwh).toBe(32);
+  /** Add the first rates as the page does: preview, then save with its confirmation. */
+  const addFirst = async () => {
+    const preview = await call('/cost/tariff/versions/preview', 'POST', {
+      action: 'create',
+      tariff: TARIFF,
+    })!.json();
+    return call('/cost/tariff/versions', 'POST', { tariff: TARIFF, confirm: preview.confirm })!;
+  };
+
+  it('the one-step save is closed, as on PostgreSQL', () => {
+    expect(call('/cost/tariff', 'PUT', TARIFF)!.status).toBe(410);
+  });
+
+  it('a change of past months is refused without its confirmation', async () => {
+    const r = call('/cost/tariff/versions', 'POST', { tariff: TARIFF })!;
+    expect(r.status).toBe(409);
+    expect((await r.json()).details.months.length).toBeGreaterThan(0);
+  });
+
+  it('the first version stores the tariff for the session and cost then computes', async () => {
+    expect((await (await addFirst()).json()).tariff.offPeakRatePerKwh).toBe(32);
     const b = await call(`${Q}&grain=day`)!.json();
     expect(b.configured).toBe(true);
     expect(b.peakKwh).toBe(200);
@@ -55,17 +74,19 @@ describe('mock cost handler', () => {
         { startHour: 20, endHour: 23 },
       ],
     };
-    expect(call('/cost/tariff', 'PUT', bad)!.status).toBe(400);
+    expect(call('/cost/tariff/versions', 'POST', { tariff: bad })!.status).toBe(400);
   });
 
-  it('rates with no energy rates are 400, on the single save and on a new version (answer 149)', () => {
+  it('rates with no energy rates are 400, on the preview and on a new version (answer 149)', () => {
     const none = { ...TARIFF, offPeakRatePerKwh: null, peakRatePerKwh: null };
-    expect(call('/cost/tariff', 'PUT', none)!.status).toBe(400);
+    expect(
+      call('/cost/tariff/versions/preview', 'POST', { action: 'create', tariff: none })!.status,
+    ).toBe(400);
     expect(call('/cost/tariff/versions', 'POST', { tariff: none })!.status).toBe(400);
   });
 
   it('a version edit with no energy rates is 400 and the version keeps its rates', async () => {
-    const added = await call('/cost/tariff/versions', 'POST', { tariff: TARIFF })!.json();
+    const added = await (await addFirst()).json();
     const r = call(`/cost/tariff/versions/${added.id}`, 'PUT', {
       tariff: { ...TARIFF, offPeakRatePerKwh: null },
     })!;
@@ -85,7 +106,11 @@ describe('mock cost handler: partial data', () => {
   beforeEach(resetMockTariff);
 
   it('sends the partial sentence and the flag when a selected meter is offline', async () => {
-    await call('/cost/tariff', 'PUT', TARIFF);
+    const preview = await call('/cost/tariff/versions/preview', 'POST', {
+      action: 'create',
+      tariff: TARIFF,
+    })!.json();
+    call('/cost/tariff/versions', 'POST', { tariff: TARIFF, confirm: preview.confirm });
     const meter = mockHierarchy().nodes.find((n) => n.deviceId)!;
     engine.setOnline(meter.deviceId!, false);
     const b = await call(`${Q}&nodeIds=${meter.id}`)!.json();
