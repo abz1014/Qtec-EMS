@@ -5,6 +5,7 @@ import {
   EMPTY_TARIFF,
   isPeakHour,
   isTariffConfigured,
+  NO_ENERGY_RATES_MESSAGE,
   siteMidnight,
   siteParts,
   productionBucketStarts,
@@ -262,6 +263,7 @@ export const costHandler: MockHandler = ({ path, method, body, url, headers }) =
         .join('; ');
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
+    if (!isTariffConfigured(parsed.data)) return bad(NO_ENERGY_RATES_MESSAGE);
     if (versions.length > 1) return bad('There is more than one tariff version', 409);
     tariff = parsed.data;
     // as the API: the single save is also version 1

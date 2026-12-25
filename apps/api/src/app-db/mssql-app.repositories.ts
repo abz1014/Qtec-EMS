@@ -475,6 +475,10 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
     );
   }
 
+  async lastGoodReading(): Promise<never> {
+    return this.setDeviceRetirement();
+  }
+
   async getCurrent(siteId: string): Promise<HierarchyState> {
     const rev = await this.db.query<{ id: string }>(
       `SELECT TOP (1) CAST(id AS varchar(20)) AS id FROM app.hierarchy_revision
