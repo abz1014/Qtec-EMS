@@ -227,7 +227,7 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
 describe('Energy usage report: partial totals (F-10)', () => {
   it('names the missing meters in the quality notes', async () => {
     const h = mockHierarchy();
-    const range = reportRange('7d', Date.now())!;
+    const range = presetRange('7d', Date.now())!;
     const data = await ask(
       `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
     );
