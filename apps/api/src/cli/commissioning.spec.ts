@@ -1,4 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { report } from '../reports/commissioning/commissioning.fixtures';
@@ -61,6 +70,202 @@ describe('commissioning render', () => {
       await runCli(['commissioning', 'render', json, '--pdf', same, '--xlsx', same], {}, io),
     ).toBe(2);
     expect(existsSync(same)).toBe(false);
+  });
+
+  it('takes the flag names in any letter case', async () => {
+    const json = join(dir, 'r.json');
+    writeFileSync(json, JSON.stringify(report()));
+    const pdf = join(dir, 'case.pdf');
+    const xlsx = join(dir, 'case.xlsx');
+    expect(
+      await runCli(['commissioning', 'render', json, '--PDF', pdf, '--Xlsx', xlsx], {}, io),
+    ).toBe(0);
+    expect(existsSync(pdf)).toBe(true);
+    expect(existsSync(xlsx)).toBe(true);
+    expect(await runCli(['commissioning', 'render', json, '--PDF', pdf, '--FORCE'], {}, io)).toBe(
+      0,
+    );
+    expect(err.join('\n')).toBe('');
+  });
+
+  it('never overwrites its input, not even with --force', async () => {
+    const json = join(dir, 'r.json');
+    const text = JSON.stringify(report());
+    writeFileSync(json, text);
+    expect(await runCli(['commissioning', 'render', json, '--pdf', json, '--force'], {}, io)).toBe(
+      2,
+    );
+    expect(
+      await runCli(
+        ['commissioning', 'render', json, '--xlsx', join(dir, '.', 'r.json'), '--force'],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(err.join('\n')).toContain('is the input file');
+    expect(readFileSync(json, 'utf8')).toBe(text);
+  });
+
+  it('treats file names that differ only in letter case as one file on Windows', async () => {
+    if (process.platform !== 'win32') return;
+    const json = join(dir, 'r.json');
+    const text = JSON.stringify(report());
+    writeFileSync(json, text);
+    expect(
+      await runCli(
+        ['commissioning', 'render', json, '--pdf', join(dir, 'R.JSON'), '--force'],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(
+      await runCli(
+        [
+          'commissioning',
+          'render',
+          json,
+          '--pdf',
+          join(dir, 'a.bin'),
+          '--xlsx',
+          join(dir, 'A.BIN'),
+        ],
+        {},
+        io,
+      ),
+    ).toBe(2);
+    expect(readFileSync(json, 'utf8')).toBe(text);
+  });
+
+  it('leaves no partial output when the second file cannot be written', async () => {
+    const json = join(dir, 'r.json');
+    writeFileSync(json, JSON.stringify(report()));
+    const pdf = join(dir, 'first.pdf');
+    const xlsx = join(dir, 'no-such-folder', 'second.xlsx');
+    expect(
+      await runCli(['commissioning', 'render', json, '--pdf', pdf, '--xlsx', xlsx], {}, io),
+    ).toBe(1);
+    expect(existsSync(pdf)).toBe(false);
+    expect(existsSync(xlsx)).toBe(false);
+    expect(out.join('\n')).not.toContain('written');
+  });
+
+  describe('--force never loses an old report', () => {
+    const setUp = (): { json: string; pdf: string; xlsx: string } => {
+      const json = join(dir, 'r.json');
+      writeFileSync(json, JSON.stringify(report()));
+      const pdf = join(dir, 'old.pdf');
+      writeFileSync(pdf, 'old pdf');
+      return { json, pdf, xlsx: join(dir, 'old.xlsx') };
+    };
+    const render = (a: { json: string; pdf: string; xlsx: string }): Promise<number> =>
+      runCli(
+        ['commissioning', 'render', a.json, '--pdf', a.pdf, '--xlsx', a.xlsx, '--force'],
+        {},
+        io,
+      );
+
+    it('keeps both when the Excel output is a folder', async () => {
+      const a = setUp();
+      mkdirSync(a.xlsx);
+      writeFileSync(join(a.xlsx, 'keep.txt'), 'x');
+      expect(await render(a)).toBe(1);
+      expect(readFileSync(a.pdf, 'utf8')).toBe('old pdf');
+      expect(readFileSync(join(a.xlsx, 'keep.txt'), 'utf8')).toBe('x');
+      expect(err.join('\n')).toContain('is a folder');
+      expect(out).toEqual([]);
+    });
+
+    it('keeps both when the Excel file is read-only', async () => {
+      const a = setUp();
+      writeFileSync(a.xlsx, 'old xlsx');
+      chmodSync(a.xlsx, 0o444);
+      try {
+        expect(await render(a)).toBe(1);
+        expect(readFileSync(a.pdf, 'utf8')).toBe('old pdf');
+        expect(readFileSync(a.xlsx, 'utf8')).toBe('old xlsx');
+        expect(err.join('\n')).toContain('is read-only');
+        expect(readdirSync(dir).sort()).toEqual(['old.pdf', 'old.xlsx', 'r.json']);
+      } finally {
+        chmodSync(a.xlsx, 0o644);
+      }
+    });
+
+    /** The Excel file cannot be replaced, as when it is open in Excel. */
+    const lockExcel = (path: string): jest.SpyInstance[] => {
+      const locked = (to: fs.PathLike): void => {
+        if (to === path) throw new Error('EBUSY: resource busy or locked');
+      };
+      const rename = fs.renameSync;
+      const write = fs.writeFileSync;
+      return [
+        jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+          locked(to);
+          rename(from, to);
+        }),
+        jest.spyOn(fs, 'writeFileSync').mockImplementation((to, data, o) => {
+          locked(to as fs.PathLike);
+          write(to, data, o);
+        }),
+      ];
+    };
+
+    it('puts the first file back when the second cannot be replaced', async () => {
+      const a = setUp();
+      writeFileSync(a.xlsx, 'old xlsx');
+      const spies = lockExcel(a.xlsx);
+      try {
+        expect(await render(a)).toBe(1);
+      } finally {
+        spies.forEach((s) => s.mockRestore());
+      }
+      expect(readFileSync(a.pdf, 'utf8')).toBe('old pdf');
+      expect(readFileSync(a.xlsx, 'utf8')).toBe('old xlsx');
+      expect(err.join('\n')).toContain('No file was changed');
+      expect(readdirSync(dir).sort()).toEqual(['old.pdf', 'old.xlsx', 'r.json']);
+    });
+
+    it('keeps the old copy when putting it back fails: it is the only one', async () => {
+      const a = setUp();
+      writeFileSync(a.xlsx, 'old xlsx');
+      const rename = fs.renameSync;
+      const spy = jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === a.xlsx || String(from).startsWith(`${a.pdf}.old-`)) throw new Error('EBUSY');
+        rename(from, to);
+      });
+      try {
+        expect(await render(a)).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+      const kept = readdirSync(dir).filter((f) => f.startsWith('old.pdf.old-'));
+      expect(kept).toHaveLength(1);
+      expect(readFileSync(join(dir, kept[0]!), 'utf8')).toBe('old pdf');
+      expect(err.join('\n')).toContain(`the old file is kept as ${join(dir, kept[0]!)}`);
+      expect(readFileSync(a.xlsx, 'utf8')).toBe('old xlsx');
+    });
+
+    it('removes a first file that was not there before', async () => {
+      const a = setUp();
+      rmSync(a.pdf);
+      writeFileSync(a.xlsx, 'old xlsx');
+      const spies = lockExcel(a.xlsx);
+      try {
+        expect(await render(a)).toBe(1);
+      } finally {
+        spies.forEach((s) => s.mockRestore());
+      }
+      expect(existsSync(a.pdf)).toBe(false);
+      expect(readFileSync(a.xlsx, 'utf8')).toBe('old xlsx');
+    });
+
+    it('replaces both and leaves no other file', async () => {
+      const a = setUp();
+      writeFileSync(a.xlsx, 'old xlsx');
+      expect(await render(a)).toBe(0);
+      expect(readFileSync(a.pdf).subarray(0, 5).toString()).toBe('%PDF-');
+      expect(readFileSync(a.xlsx).subarray(0, 2).toString()).toBe('PK');
+      expect(readdirSync(dir).sort()).toEqual(['old.pdf', 'old.xlsx', 'r.json']);
+    });
   });
 
   it('needs an input and an output', async () => {

@@ -44,14 +44,32 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     samples: 1,
     overall: 'fail',
     reasons: ['Frequency: 50.6 Hz'],
+    missingRegisters: [],
     readsOk: true,
     stoppedEarly: false,
     stopReason: '',
-    signoff: { engineer: 'E. Engineer', clientRep: 'C. Client' },
+    signoff: {
+      engineer: 'E. Engineer',
+      engineerRole: '',
+      clientRep: 'C. Client',
+      clientRepRole: '',
+    },
     limits: { nominalVoltageLN: 230, nominalVoltageLL: null, feeder: '' },
     checks: [
-      { name: 'Frequency', limit: '49.5..50.5 Hz', result: 'fail', detail: '50.6 Hz' },
-      { name: 'Per-phase kW sign', limit: 'x', result: 'not_checked', detail: 'feeder not given' },
+      {
+        name: 'Frequency',
+        limit: '49.5..50.5 Hz',
+        result: 'fail',
+        detail: '50.6 Hz',
+        optional: false,
+      },
+      {
+        name: 'Per-phase kW sign',
+        limit: 'x',
+        result: 'not_checked',
+        detail: 'feeder not given',
+        optional: false,
+      },
     ],
     identity: [
       point({
@@ -77,3 +95,22 @@ export function report(over: Partial<CommissioningReport> = {}): CommissioningRe
     ...over,
   };
 }
+
+/** Every required check of the collector, all passed: what a real PASS file holds. */
+export const passedChecks = (): CommissioningReport['checks'] =>
+  [
+    'Serial number',
+    'CT/PT ratio',
+    'Wiring mode',
+    'Voltage L-N against nominal',
+    'Voltage L-L against nominal',
+    'Voltage balance L-N',
+    'Voltage balance L-L',
+    'Frequency',
+    'Per-phase kW sign',
+    'Per-phase power factor',
+  ].map((name) => ({ name, limit: 'x', result: 'pass', detail: '', optional: false }));
+
+/** A file of a run where everything passed. */
+export const passed = (over: Partial<CommissioningReport> = {}): CommissioningReport =>
+  report({ overall: 'pass', reasons: [], checks: passedChecks(), points: [point()], ...over });
