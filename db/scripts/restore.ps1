@@ -45,9 +45,12 @@ $masked = $AdminDsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]pa
 if (-not (Test-Path -LiteralPath $Backup)) { throw "dump not found: $Backup" }
 if ($AdminDsn -notmatch '^postgres(ql)?://') { throw 'AdminDsn must be a postgres:// URI' }
 # something like ?dbname=... (also %-encoded) would restore into another database than -Target
-foreach ($kv in @((($AdminDsn -split '\?', 2) + '')[1] -split '&' | Where-Object { $_ })) {
+$query = (($AdminDsn -split '\?', 2) + '')[1]
+foreach ($kv in @($query -split '&' | Where-Object { $_ })) {
     $key = ($kv -split '=', 2)[0]
     if (@('sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connect_timeout', 'application_name') -cnotcontains $key) {
+        # a password with a ? in it lands here: never repeat what could be part of it
+        if ($key -notmatch '^[A-Za-z0-9_%]*$' -or $query.Contains('@')) { throw 'AdminDsn has an unknown setting after the ?. Nothing was restored.' }
         throw "AdminDsn may not carry '$key' after the ?. Nothing was restored."
     }
 }
@@ -165,12 +168,17 @@ DO $$ DECLARE q text; BEGIN SELECT format('ALTER DATABASE %I OWNER TO %I', curre
 $want = (Get-ChildItem (Join-Path $PSScriptRoot '..\migrations') -Filter '*.up.sql' |
     ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Measure-Object -Maximum).Maximum
 $got = Invoke-Psql $tdsn "SELECT version::text || '/' || dirty::text FROM schema_migrations"
+$version = [int64]($got -replace '/.*$', '')
+$half = "a database update (migration) stopped half way at version $version, call the developer"
 $misfit = ''
 if ($got -eq "$want/false") { Write-Host "[restore] schema_migrations version $want ok" }
-elseif (-not $SkipVersionCheck) { throw "schema_migrations is '$got', expected '$want/false'" }
-elseif ($got -like '*/true') { $misfit = "a migration stopped half way in this database (schema_migrations is '$got')" }
-elseif ([int64]($got -replace '/.*$', '') -gt $want) { $misfit = "this database is newer than the software (version $got, software $want)" }
-else { $misfit = "run the migrations first (version $got, software $want)" }
+elseif (-not $SkipVersionCheck) {
+    if ($got -like '*/true') { throw $half }
+    throw "schema_migrations: the database is at version $version, the software needs version $want"
+}
+elseif ($got -like '*/true') { $misfit = $half }
+elseif ($version -gt $want) { $misfit = "this database is newer than the software (version $version, software $want)" }
+else { $misfit = "run the migrations first (version $version, software $want)" }
 Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)
 
 $report = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $tdsn -f (Join-Path $PSScriptRoot 'check-ownership.sql'))

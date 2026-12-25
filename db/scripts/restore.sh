@@ -49,7 +49,11 @@ case "$admin" in
   *\?*) IFS='&' read -r -a extras <<< "${admin#*\?}"
     for kv in ${extras[@]+"${extras[@]}"}; do
       case "${kv%%=*}" in ''|sslmode|sslrootcert|sslcert|sslkey|connect_timeout|application_name) ;;
-        *) echo "admin dsn may not carry '${kv%%=*}' after the ?. Nothing was restored." >&2; exit 2;; esac
+        *) # a password with a ? in it lands here: never repeat what could be part of it
+          if [[ "${kv%%=*}" =~ [^A-Za-z0-9_%] || "${admin#*\?}" == *@* ]]; then
+            echo "AdminDsn has an unknown setting after the ?. Nothing was restored." >&2; exit 2
+          fi
+          echo "admin dsn may not carry '${kv%%=*}' after the ?. Nothing was restored." >&2; exit 2;; esac
     done;;
 esac
 tdsn="$(printf '%s' "$admin" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\1/$target#")"
@@ -124,12 +128,16 @@ SQL
 
 want="$(for f in "$here"/../migrations/*.up.sql; do b="$(basename "$f")"; echo $((10#${b%%_*})); done | sort -n | tail -n 1)"
 got="$(psqlt -c "SELECT version::text || '/' || dirty::text FROM schema_migrations" | tr -d '\r')"
+version="${got%/*}"
+half="a database update (migration) stopped half way at version $version, call the developer"
 misfit=""
 if [ "$got" = "$want/false" ]; then echo "[restore] schema_migrations version $want ok"
-elif [ "$skipver" = 0 ]; then echo "schema_migrations is '$got', expected '$want/false'" >&2; exit 1
-elif [ "${got#*/}" = true ]; then misfit="a migration stopped half way in this database (schema_migrations is '$got')"
-elif [ "${got%/*}" -gt "$want" ]; then misfit="this database is newer than the software (version $got, software $want)"
-else misfit="run the migrations first (version $got, software $want)"
+elif [ "$skipver" = 0 ]; then
+  if [ "${got#*/}" = true ]; then echo "$half" >&2; exit 1; fi
+  echo "schema_migrations: the database is at version $version, the software needs version $want" >&2; exit 1
+elif [ "${got#*/}" = true ]; then misfit="$half"
+elif [ "$version" -gt "$want" ]; then misfit="this database is newer than the software (version $version, software $want)"
+else misfit="run the migrations first (version $version, software $want)"
 fi
 echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
 

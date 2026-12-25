@@ -131,6 +131,13 @@ for extra in "dbname=$src" "db%6Eame=$src" "host=example.invalid"; do
   if restore "$dump" "$dst" "" "" "$ADMIN_DSN$sep$extra"; then fail "admin address with $extra was accepted"; fi
   said "may not carry" || fail "admin address with $extra: not refused for it"
 done
+# a password with a ? in it must not come back on the screen
+scheme="${ADMIN_DSN%%://*}"; rest="${ADMIN_DSN#*://}"; rest="${rest#*@}"
+for secret in 'ab?FAKEsecret' 'ab?x&FAKEsecret' 'ab?x=1&FAKEsecret'; do
+  if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@$rest"; then fail "a password with a ? was accepted"; fi
+  said "unknown setting after the ?" || fail "a password with a ?: no plain message"
+  if said FAKEsecret; then fail "part of a password was printed"; fi
+done
 [ "$(count "$dst")" = 0 ] || fail "a database was created by a refused restore"
 [ "$(q "$src" -c "SELECT count(*) FROM counter_reading")" = "$rows" ] || fail "a refused restore wrote into the source"
 
@@ -141,11 +148,20 @@ for v in "$((latest - 1))" 999; do
   backup
   if restore "$dump" "$dst" "" skipver; then fail "version $v: the restore succeeded"; fi
   said "ready to start the services" && fail "version $v is called ready"
+  if said "$v/false"; then fail "version $v: the message shows /false"; fi
   if [ "$v" = 999 ]; then said "newer than the software" || fail "version $v: no 'newer' message"
   else said "run the migrations first" || fail "version $v: no 'migrations first' message"; fi
   q postgres -c "DROP DATABASE $dst"
 done
-q "$src" -c "UPDATE schema_migrations SET version = $latest"
+q "$src" -c "UPDATE schema_migrations SET version = $latest, dirty = true"
+backup
+for skip in "" skipver; do
+  if restore "$dump" "$dst" "" "$skip"; then fail "half-done migration ($skip): the restore succeeded"; fi
+  said "stopped half way" || fail "half-done migration ($skip): no plain message"
+  if said "$latest/true"; then fail "half-done migration ($skip): the message shows /true"; fi
+  q postgres -c "DROP DATABASE $dst"
+done
+q "$src" -c "UPDATE schema_migrations SET dirty = false"
 backup
 restore "$dump" "$dst" "" skipver || fail "same version with -SkipVersionCheck failed"
 said "ready to start the services" || fail "same version with -SkipVersionCheck is not ready"

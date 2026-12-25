@@ -9,7 +9,7 @@ A restored database must belong to the application login (usually `ems`). If it 
 | Last line | What to do |
 |---|---|
 | `RESULT: ready to start the services` | Go on. |
-| `RESULT: do not start the services` | Do **not** start them. The line, or the lines above it, give the reason. For a wrong owner, follow the repair below. For `run the migrations first` or `this database is newer than the software`, call the developer. |
+| `RESULT: do not start the services` | Do **not** start them. The line, or the lines above it, give the reason. For a wrong owner, follow the repair below. For `run the migrations first`, `this database is newer than the software` or `stopped half way`, call the developer. |
 | Any red error, or no `RESULT` line at all | Do **not** start the services. The copy may be only half restored: send the whole screen to the developer. |
 
 If it stops with `these database logins do not exist on this server`, nothing was restored. This happens on a new PC. Run the installer first (it creates the logins), then run the restore again. If a name in the message is not one the installer creates, call the developer.
