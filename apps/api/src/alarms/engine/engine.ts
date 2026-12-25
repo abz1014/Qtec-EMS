@@ -117,6 +117,8 @@ interface Gap {
   devs: string[];
   from: number;
   to: number;
+  /** Each meter's gap once its end is known: a flapping meter's later changes push the old ones off its log. */
+  times: Map<string, { start: number; end: number }>;
   /** Meters that left the fold early: a full good hour, or lost again for longer than the message hold. */
   released: Set<string>;
 }
@@ -147,6 +149,7 @@ const newGap = (devs: readonly string[], from: number, to: number): Gap => ({
   devs: [...devs],
   from,
   to,
+  times: new Map(),
   released: new Set(),
 });
 
@@ -177,6 +180,8 @@ export class AlarmEngineCore {
   private readonly health = new Map<string, number | null>();
   private disabledDevices = new Set<string>();
   private upstreamUp = true;
+  /** When the live stream last came back (0: never lost). */
+  private upstreamSince = 0;
 
   private readonly totals = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
   private lastCountsKey = '';
@@ -387,6 +392,7 @@ export class AlarmEngineCore {
   /** The live data source (relay upstream) went down or came back. */
   setUpstream(up: boolean, now: number): EngineOutput {
     const out = emptyOutput();
+    if (up && !this.upstreamUp) this.upstreamSince = now;
     this.upstreamUp = up;
     this.setSystemState('upstream_down', '', !up, now, out);
     for (const u of this.commUnits) this.evalUnit(u, now, out);
@@ -1124,22 +1130,31 @@ export class AlarmEngineCore {
     let i = log.length;
     while (i > 0 && log[i - 1]!.t > t) i--;
     log.splice(i, 0, { t, online });
-    if (log.length > STATUS_LOG_MAX) log.shift();
+    if (log.length <= STATUS_LOG_MAX) return;
+    for (const g of this.gaps.values()) if (g.devs.includes(deviceId)) this.ownGap(g, deviceId);
+    log.shift();
   }
 
   /**
    * A meter's own gap. Start: when it went offline, if it was already offline as the outage began, else the start of
-   * the outage. End: its first answer at or after the start of the outage (null: not seen back).
+   * the outage. End: its first answer at or after the start of the outage (null: not seen back). The earliest end
+   * ever found stands.
    */
   private ownGap(g: Gap, deviceId: string): { start: number; end: number | null } {
+    const known = g.times.get(deviceId);
     let start: number | null = null;
     for (const x of this.statusLog.get(deviceId) ?? []) {
       if (x.t >= g.from) {
-        if (x.online) return { start: start ?? g.from, end: x.t };
-      } else if (x.online) start = null;
+        if (!x.online) continue;
+        if (known && known.end <= x.t) return known;
+        const found = { start: start ?? g.from, end: x.t };
+        g.times.set(deviceId, found);
+        return found;
+      }
+      if (x.online) start = null;
       else start ??= x.t;
     }
-    return { start: start ?? g.from, end: null };
+    return known ?? { start: start ?? g.from, end: null };
   }
 
   /** A status change of a meter: its gap times, and whether it leaves the fold. */
@@ -1154,6 +1169,8 @@ export class AlarmEngineCore {
    * message hold without being folded into a line alarm: a second outage of the whole line has its event by then.
    */
   private releaseLost(now: number, out: EngineOutput): void {
+    // without the stream nothing says a meter is still lost
+    if (!this.upstreamUp) return;
     let changed = false;
     for (const g of this.gaps.values())
       for (const d of g.devs) {
@@ -1166,7 +1183,8 @@ export class AlarmEngineCore {
         let long = false;
         for (const x of this.statusLog.get(d) ?? []) {
           if (x.t <= end) continue;
-          if (!x.online) lost ??= x.t;
+          // only the time the stream was there to see counts
+          if (!x.online) lost ??= Math.max(x.t, this.upstreamSince);
           else if (lost !== null) {
             long ||= x.t - lost >= need;
             lost = null;

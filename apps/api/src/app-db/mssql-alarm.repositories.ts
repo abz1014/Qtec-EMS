@@ -316,7 +316,9 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
                     acknowledged_at = CASE WHEN @p7 = 1 THEN NULL ELSE acknowledged_at END,
                     acknowledged_by = CASE WHEN @p7 = 1 THEN NULL ELSE acknowledged_by END,
                     ack_note = CASE WHEN @p7 = 1 THEN NULL ELSE ack_note END,
-                    revision = revision + @p8
+                    revision = revision + @p8,
+                    detail = CASE WHEN @p9 IS NULL THEN detail
+                                  ELSE JSON_MODIFY(COALESCE(detail, N'{}'), '$.ruleName', @p9) END
               WHERE id = @p1 AND state = 'active'`,
             [
               existing.id,
@@ -327,6 +329,7 @@ export class MssqlAlarmInstanceRepository implements AlarmInstanceRepository {
               i.ruleRevision,
               rearm,
               bump ? 1 : 0,
+              typeof i.detail?.['ruleName'] === 'string' ? i.detail['ruleName'] : null,
             ],
           );
           if (rearm) {
