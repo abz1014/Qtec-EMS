@@ -1,7 +1,8 @@
 -- 0034_counter_step_guard.up.sql : the Max kW guard (0029) never holds a jump of one register step (plan item C-1;
 -- owner, provisional, item 10 of 25 December 2026). Without it a meter that counts in whole kWh on a small feeder has
--- every step held. PostgreSQL only (SQL Server is frozen). Changes functions only: no row is written, and jumps that
--- are held already stay on the list.
+-- every step held. PostgreSQL only (SQL Server is frozen). Changes functions only: no row is written. A jump that is
+-- held already stays held as long as its two reading times stay the same; a late reading that changes one of them
+-- makes it a new jump, judged with the allowance.
 
 -- The unit check this file replaces is the one migration 0033 renamed; 0033's wrapper ems_check_counter_unit (it
 -- refuses a correction while late readings of a shift wait) is left as it is. Without 0033 nothing is changed.
@@ -15,6 +16,7 @@ END $$;
 -- One register step in the stored unit: tag.meta counter_factor (1 when absent; never less than 1 stored unit, rounded
 -- up because stored values are whole numbers). Only a whole-number register has such a step: the collector writes the
 -- register type in tag.meta 'type'. A float register, or a tag with no type, has no step (0).
+-- db/scripts/energy_guard_precheck.sql holds the same expression: change energy_guard_precheck.sql too.
 CREATE FUNCTION ems_counter_step(p_meta jsonb) RETURNS numeric
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT CASE
@@ -154,8 +156,9 @@ BEGIN
   -- comparison is exact. The limit is the one in force at the time of the end reading. The same number limits kvarh and
   -- kVAh counters (owner, 2026-12-24). Not judged: a jump of zero, a reset (no energy), a unit that is not an energy
   -- unit, an end reading before the guard started, a jump a reviewer accepted (same readings, same values), and a jump
-  -- of no more than one register step (0034, ems_counter_step) that is not on the held list already: a jump that was
-  -- listed (same two reading times) is judged without the step allowance, so that no recount releases it.
+  -- of no more than one register step (0034, ems_counter_step) that is not on the held list already. A listed jump is
+  -- judged without the step allowance: it stays held as long as its two reading times stay the same; a late reading
+  -- that changes one of them makes it a new jump, judged with the allowance.
   -- Only the few jumps above low_units are looked at, so that ordinary rows cost one comparison.
   SELECT b.bucket, b.tag_id, k.kilo AS jump_kwh, coalesce(l.max_kw, 5000) AS limit_kw,
          coalesce(l.tolerance, 1.5) AS tolerance, coalesce(l.source, 'default') AS limit_source

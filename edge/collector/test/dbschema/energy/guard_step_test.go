@@ -83,7 +83,9 @@ func TestStepSizeByRegister(t *testing.T) {
 		{"MWh register, one step", "Wh", mWhMeter, 1000000, 0},
 		{"MWh register, one step and 1 Wh", "Wh", mWhMeter, 1000001, 1},
 		{"10 kWh in int32", "VARh", `{"type": "int32", "counter_factor": "10000"}`, 10000, 0},
-		{"2.5 Wh a count rounds to 3 at most", "Wh", `{"type": "uint16", "counter_factor": "2.5"}`, 3, 0},
+		{"1000.5 Wh a count rounds up to 1001", "Wh", `{"type": "uint16", "counter_factor": "1000.5"}`, 1001, 0},
+		{"1000.5 Wh a count, one more", "Wh", `{"type": "uint16", "counter_factor": "1000.5"}`, 1002, 1},
+		{"kWh in uint32, one step", "Wh", `{"type": "uint32", "counter_factor": "1000"}`, 1000, 0},
 		{"Wh register, fine counter", "Wh", whMeter, 750, 0},
 		{"Wh register, fine counter above the limit", "Wh", whMeter, 751, 1},
 		{"saved in kWh before whole Wh", "kWh", whMeter, 1, 0},
@@ -171,6 +173,23 @@ func TestStepListedJumpsStayListed(t *testing.T) {
 	e.check("late job", tag, 1000, 1)
 	e.review(tag, base, "accept", nil)
 	e.check("accepted", tag, 2000, 0)
+}
+
+// The list matches a jump by both its reading times. A late reading that moves the end makes it a new jump, which gets
+// the allowance: 1,000 Wh in 70 s is above the 875 Wh that 30 kW allows.
+func TestStepLateReadingMakesANewJump(t *testing.T) {
+	e := guardEnv(t, 30)
+	e.exec(e.migrationSQL(stepDown))
+	tag := e.stepTag("kwh", "Wh", kWhMeter)
+	e.seq(tag, guardDay, []int{8, 9}, []int64{1000000, 1001000})
+	e.computeDay()
+	e.check("before 0034", tag, 0, 1)
+	e.exec(e.migrationSQL(stepUp))
+	e.computeDay()
+	e.check("same times", tag, 0, 1)
+	e.reading(tag, guardDay, 9*time.Minute+10*time.Second, 1001000)
+	e.computeDay()
+	e.check("new end time", tag, 1000, 0)
 }
 
 // Down writes nothing; a recount after it holds what the step rule had counted, and that stays listed after up.
