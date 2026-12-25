@@ -13,10 +13,14 @@
  * unknown penalty.
  */
 import type { BillingPeriod } from "./billingPeriods";
+import { unallocatedNote } from "./energy";
 
 /** A stretch of the bill under one set of rates and one sanctioned load. Usually a bill has one part. */
 export interface BillPart {
-  /** Length of the part; lines 3 and 4 are split by the share of the bill's days. */
+  /**
+   * Length of the part in calendar days (a fraction where rates change on a whole hour). Lines 3 and 4 are
+   * split by the share of the bill's days.
+   */
   days: number;
   /** Utility energy of the part, kWh. Null = not known. */
   offPeakKwh: number | null;
@@ -27,6 +31,8 @@ export interface BillPart {
    * bill, so give that one figure on every part that has readings.
    */
   mdiKw: number | null;
+  /** Days of the part with demand readings, 0 to `days`; 0 exactly when `mdiKw` is null. */
+  demandDaysRead: number;
   /** PKR. Null = not set; 0 is a real (free) rate. */
   offPeakRatePerKwh: number | null;
   peakRatePerKwh: number | null;
@@ -44,8 +50,8 @@ export interface BillInput {
   period: BillingPeriod;
   /** At least one. */
   parts: readonly BillPart[];
-  /** Energy in gaps longer than 7 days: noted, never priced. */
-  unpricedGapKwh?: number;
+  /** Energy in gaps longer than 7 days, 0 for none: never priced, and it leaves the total incomplete. */
+  unpricedGapKwh: number;
   /** Noted beside the bill, never in the total. */
   generatorKwh?: number;
   solarExportKwh?: number;
@@ -99,14 +105,30 @@ export interface BillPfLine extends LineBase {
 
 export type BillLine = BillEnergyLine | BillDemandLine | BillFixedLine | BillPfLine;
 
-export interface BillTotal {
+/** What an amount is still missing; each is 0 when nothing of that kind is. */
+export interface BillIncompleteReasons {
+  /** Days without demand readings, where there is a charge per kW: the real peak may be higher. */
+  demandDaysUnread: number;
+  /** Days without a charge per kW or a flat charge while other days of the bill have one. */
+  kwRateDaysMissing: number;
+  flatRateDaysMissing: number;
+  unpricedGapKwh: number;
+}
+
+/**
+ * Only `complete` has `amountPkr`, so that an incomplete bill cannot be shown as the bill by mistake. The power
+ * factor penalty has no rule yet and is left out of every amount (owner answer 10); it does not count here.
+ */
+export type BillTotal = {
   label: "Total before penalty, taxes and fuel adjustment";
-  /** Null when any line is not known, so that a partial sum never looks like the bill. */
-  amountPkr: number | null;
-  notKnown: BillLine["id"][];
   /** True while the power factor penalty has no rule. */
   pfPenaltyNotIncluded: boolean;
-}
+} & (
+  | { state: "complete"; amountPkr: number }
+  | { state: "incomplete"; amountSoFarPkr: number; reasons: BillIncompleteReasons }
+  /** A line is not known: no amount at all. */
+  | { state: "not_known"; notKnown: BillLine["id"][] }
+);
 
 export interface Bill {
   /** As given: its dates, `status` and `label` go with the figures. */
@@ -133,7 +155,8 @@ function check(name: string, v: number | null): void {
 /** Refuses negative, non-finite and missing (undefined) figures, as powerFactor.ts does. */
 function checkInput(input: BillInput): void {
   if (input.parts.length === 0) throw new RangeError("A bill needs at least one part");
-  for (const name of ["unpricedGapKwh", "generatorKwh", "solarExportKwh"] as const)
+  check("unpricedGapKwh", input.unpricedGapKwh);
+  for (const name of ["generatorKwh", "solarExportKwh"] as const)
     if (input[name] !== undefined) check(name, input[name]);
   for (const p of input.parts) {
     if (!(Number.isFinite(p.days) && p.days > 0))
@@ -150,6 +173,11 @@ function checkInput(input: BillInput): void {
       "minimumPercent",
     ] as const)
       check(name, p[name]);
+    const read = p.demandDaysRead;
+    if (!(Number.isFinite(read) && read >= 0 && read <= p.days))
+      throw new RangeError(`demandDaysRead must be 0 to ${p.days}, got ${read}`);
+    if ((read === 0) !== (p.mdiKw === null))
+      throw new RangeError(`demandDaysRead is ${read} but mdiKw is ${p.mdiKw}`);
   }
   const days = input.parts.reduce((a, p) => a + p.days, 0);
   // parts may be fractions of a day (rates change on a whole hour)
@@ -190,16 +218,28 @@ export function calculateBill(input: BillInput): Bill {
   const daysWhere = (test: (p: BillPart) => boolean) =>
     round3(parts.reduce((a, p) => a + (test(p) ? p.days : 0), 0));
   const days = round3(billDays);
+  const reasons: BillIncompleteReasons = {
+    demandDaysUnread: 0,
+    kwRateDaysMissing: 0,
+    flatRateDaysMissing: 0,
+    unpricedGapKwh: round3(input.unpricedGapKwh),
+  };
   /** A charge empty in every part is unused; empty in only some, the bill says so. */
-  const used = (charge: string, rateOf: (p: BillPart) => number | null) => {
+  const used = (
+    charge: string,
+    reason: "kwRateDaysMissing" | "flatRateDaysMissing",
+    rateOf: (p: BillPart) => number | null,
+  ) => {
     const set = daysWhere((p) => rateOf(p) !== null);
-    if (set > 0 && set < days)
+    if (set > 0 && set < days) {
+      reasons[reason] = round3(days - set);
       notes.push(`${charge} set for only ${set} of ${days} days; nothing charged for the others`);
+    }
     return set > 0;
   };
 
   const demandLine = (): BillDemandLine | null => {
-    if (!used("Charge per kW", (p) => p.mdiRatePerKw)) return null;
+    if (!used("Charge per kW", "kwRateDaysMissing", (p) => p.mdiRatePerKw)) return null;
     const measured = parts.map((p) => p.mdiKw).filter((v): v is number => v !== null);
     const measuredKw = measured.length ? Math.max(...measured) : null;
     const split = parts.map((p): BillDemandPart => {
@@ -212,9 +252,11 @@ export function calculateBill(input: BillInput): Bill {
       return { days: p.days, minimumKw, billableKw, applied, ratePerKw: p.mdiRatePerKw };
     });
 
-    const unread = daysWhere((p) => p.mdiKw === null);
-    if (measuredKw !== null && unread > 0)
-      notes.push(`No demand readings for ${unread} of ${days} days; the real peak may be higher`);
+    const read = round3(parts.reduce((a, p) => a + p.demandDaysRead, 0));
+    reasons.demandDaysUnread = round3(days - read);
+    // OD-02's wording; with no reading at all the line itself is not known
+    if (measuredKw !== null && read < days)
+      notes.push(`Demand data for ${read} of ${days} days; the real peak may be higher`);
     const noMinimum = daysWhere((p) => p.sanctionedLoadKw === null || p.minimumPercent === null);
     if (noMinimum === days) notes.push("Sanctioned load or minimum % is not set; no minimum demand applied");
     else if (noMinimum > 0)
@@ -226,21 +268,23 @@ export function calculateBill(input: BillInput): Bill {
       measuredKw === null
         ? null
         : split.reduce((a, s) => a + (s.billableKw! * (s.ratePerKw ?? 0) * s.days) / billDays, 0);
+    // a part with no charge per kW was charged neither figure
+    const charged = split.filter((s) => s.ratePerKw !== null);
     return {
       id: "demand",
       state: amount === null ? "not_known" : "ok",
       amountPkr: amount === null ? null : round2(amount),
       measuredKw,
-      minimumKw: common(split.map((s) => s.minimumKw)),
-      billableKw: common(split.map((s) => s.billableKw)),
-      applied: new Set(split.map((s) => s.applied)).size > 1 ? "mixed" : split[0]!.applied,
+      minimumKw: common(charged.map((s) => s.minimumKw)),
+      billableKw: common(charged.map((s) => s.billableKw)),
+      applied: new Set(charged.map((s) => s.applied)).size > 1 ? "mixed" : charged[0]!.applied,
       ratePerKw: common(split.map((s) => s.ratePerKw)),
       split,
     };
   };
 
   const fixedLine = (): BillFixedLine | null => {
-    if (!used("Flat monthly charge", (p) => p.fixedChargePerMonth)) return null;
+    if (!used("Flat monthly charge", "flatRateDaysMissing", (p) => p.fixedChargePerMonth)) return null;
     // once per bill; a part whose rates have no flat charge adds nothing for its days
     const amount = parts.reduce((a, p) => a + ((p.fixedChargePerMonth ?? 0) * p.days) / billDays, 0);
     return { id: "fixed", state: "ok", amountPkr: round2(amount) };
@@ -269,18 +313,22 @@ export function calculateBill(input: BillInput): Bill {
   ];
 
   const notKnown = lines.filter((l) => l.state === "not_known").map((l) => l.id);
-  const total: BillTotal = {
+  const sum = round2(lines.reduce((a, l) => a + (l.amountPkr ?? 0), 0));
+  const head = {
     label: "Total before penalty, taxes and fuel adjustment",
-    amountPkr: notKnown.length ? null : round2(lines.reduce((a, l) => a + (l.amountPkr ?? 0), 0)),
-    notKnown,
     pfPenaltyNotIncluded: true,
-  };
+  } as const;
+  const total: BillTotal = notKnown.length
+    ? { ...head, state: "not_known", notKnown }
+    : Object.values(reasons).some((v) => v > 0)
+      ? { ...head, state: "incomplete", amountSoFarPkr: sum, reasons }
+      : { ...head, state: "complete", amountPkr: sum };
 
   notes.push("Power factor penalty not included: rule not set");
   const beside = (kwh: number | undefined, label: string, remark: string) => {
     if (kwh) notes.push(`${label}: ${round3(kwh)} kWh ${remark}`);
   };
-  beside(input.unpricedGapKwh, "Unallocated energy", "(not priced)");
+  if (reasons.unpricedGapKwh > 0) notes.push(`${unallocatedNote(input.unpricedGapKwh, "kWh")} (not priced)`);
   beside(input.generatorKwh, "Generator energy", "(not in the total)");
   beside(input.solarExportKwh, "Solar export", "(not in the total)");
 

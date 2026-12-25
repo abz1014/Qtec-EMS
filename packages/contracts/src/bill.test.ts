@@ -14,7 +14,7 @@ import { billingPeriodForDate } from "./billingPeriods";
 
 // Made-up demo values only (the demo tariff and a flat 60 kWh per hour), not a real tariff or bill.
 const DAYS = 31;
-const month: BillPart = {
+const month: Omit<BillPart, "demandDaysRead"> = {
   days: DAYS,
   offPeakKwh: 60 * 20 * DAYS, // 37,200
   peakKwh: 60 * 4 * DAYS, // 7,440: peak 18-22
@@ -33,10 +33,18 @@ const calendarMonth = (date: string) =>
 const JANUARY = calendarMonth("2027-01-01"); // 31 days
 const NOVEMBER = calendarMonth("2026-11-01"); // 30 days
 
-const bill = (part: Partial<BillPart> = {}, rest: Partial<BillInput> = {}): Bill =>
-  calculateBill({ period: JANUARY, parts: [{ ...month, ...part }], ...rest });
+/** Demand is read on every day of a part unless a test says otherwise. */
+const part = (p: Partial<BillPart>): BillPart => {
+  const merged = { ...month, ...p };
+  return {
+    ...merged,
+    demandDaysRead: "demandDaysRead" in p ? p.demandDaysRead! : merged.mdiKw === null ? 0 : merged.days,
+  };
+};
+const bill = (p: Partial<BillPart> = {}, rest: Partial<BillInput> = {}): Bill =>
+  calculateBill({ period: JANUARY, parts: [part(p)], unpricedGapKwh: 0, ...rest });
 const billOf = (...parts: Partial<BillPart>[]): Bill =>
-  calculateBill({ period: NOVEMBER, parts: parts.map((p) => ({ ...month, ...p })) });
+  calculateBill({ period: NOVEMBER, parts: parts.map(part), unpricedGapKwh: 0 });
 type LineOf = {
   offpeak: BillEnergyLine;
   peak: BillEnergyLine;
@@ -45,6 +53,11 @@ type LineOf = {
   pfPenalty: BillPfLine;
 };
 const line = <T extends keyof LineOf>(b: Bill, id: T) => b.lines.find((l) => l.id === id) as LineOf[T];
+/** The figure of a total that has one, complete or not. */
+const amountOf = ({ total }: Bill): number => {
+  if (total.state === "not_known") throw new Error("no amount");
+  return total.state === "complete" ? total.amountPkr : total.amountSoFarPkr;
+};
 const amounts = (b: Bill) => b.lines.map((l) => [l.id, l.amountPkr]);
 
 describe("calculateBill", () => {
@@ -69,8 +82,8 @@ describe("calculateBill", () => {
     expect(line(b, "pfPenalty").state).toBe("rule_not_set");
     expect(b.total).toEqual({
       label: "Total before penalty, taxes and fuel adjustment",
+      state: "complete",
       amountPkr: 2_395_440,
-      notKnown: [],
       pfPenaltyNotIncluded: true,
     });
     expect(b.excluded).toEqual(["fuel adjustment", "taxes"]);
@@ -80,7 +93,7 @@ describe("calculateBill", () => {
   it("prices a month where the measured MDI applies", () => {
     const b = bill({ sanctionedLoadKw: 800 });
     expect(line(b, "demand")).toMatchObject({ applied: "measured", billableKw: 512, amountPkr: 640_000 });
-    expect(b.total.amountPkr).toBe(2_285_440);
+    expect(amountOf(b)).toBe(2_285_440);
   });
 
   it("splits demand and flat charge by days, on the single highest MDI of the bill", () => {
@@ -102,8 +115,8 @@ describe("calculateBill", () => {
       expect(line(b, "demand")).toMatchObject({ billableKw: 600, amountPkr: 850_000, ratePerKw: null });
       expect(line(b, "fixed").amountPkr).toBe(5000);
       const unread = first === null ? 10 : second === null ? 20 : 0;
-      expect(b.notes.filter((n) => n.startsWith("No demand readings"))).toEqual(
-        unread ? [`No demand readings for ${unread} of 30 days; the real peak may be higher`] : [],
+      expect(b.notes.filter((n) => n.startsWith("Demand data"))).toEqual(
+        unread ? [`Demand data for ${30 - unread} of 30 days; the real peak may be higher`] : [],
       );
     }
   });
@@ -142,13 +155,14 @@ describe("calculateBill", () => {
       ["pfPenalty", null],
     ]);
     expect(line(b, "offpeak")).toMatchObject({ kwh: 3000, ratePerKwh: null });
-    expect(b.total.amountPkr).toBe(706_350);
+    expect(amountOf(b)).toBe(706_350);
   });
 
   it("shows no total when energy is missing in one part only", () => {
     const b = billOf({ days: 10 }, { days: 20, offPeakKwh: null });
     expect(line(b, "offpeak")).toMatchObject({ kwh: null, amountPkr: null });
-    expect(b.total).toMatchObject({ amountPkr: null, notKnown: ["offpeak"] });
+    expect(b.total).not.toHaveProperty("amountPkr");
+    expect(b.total).toMatchObject({ state: "not_known", notKnown: ["offpeak"] });
   });
 
   it("counts an MDI exactly at the minimum as measured", () => {
@@ -178,7 +192,8 @@ describe("calculateBill", () => {
       billableKw: null,
       minimumKw: 600,
     });
-    expect(b.total).toMatchObject({ amountPkr: null, notKnown: ["demand"] });
+    expect(b.total).not.toHaveProperty("amountPkr");
+    expect(b.total).toMatchObject({ state: "not_known", notKnown: ["demand"] });
   });
 
   it("shows no total when an energy figure or a rate is missing", () => {
@@ -191,14 +206,15 @@ describe("calculateBill", () => {
     for (const [part, id] of cases) {
       const b = bill(part);
       expect(line(b, id)).toMatchObject({ state: "not_known", amountPkr: null });
-      expect(b.total).toMatchObject({ amountPkr: null, notKnown: [id] });
+      expect(b.total).not.toHaveProperty("amountPkr");
+      expect(b.total).toMatchObject({ state: "not_known", notKnown: [id] });
     }
   });
 
   it("needs no peak rate when there is no peak energy", () => {
     const b = bill({ peakKwh: 0, peakRatePerKwh: null });
     expect(line(b, "peak")).toMatchObject({ state: "ok", amountPkr: 0 });
-    expect(b.total.notKnown).toEqual([]);
+    expect(b.total.state).toBe("complete");
   });
 
   it("needs an off-peak rate even when there is no off-peak energy", () => {
@@ -209,13 +225,13 @@ describe("calculateBill", () => {
   it("prices zero energy as 0, not as unknown", () => {
     const b = bill({ offPeakKwh: 0, peakKwh: 0 });
     expect(line(b, "offpeak")).toMatchObject({ state: "ok", kwh: 0, amountPkr: 0 });
-    expect(b.total.amountPkr).toBe(900_000);
+    expect(amountOf(b)).toBe(900_000);
   });
 
   it("leaves out the flat charge line when the tariff has none", () => {
     const b = bill({ fixedChargePerMonth: null });
     expect(b.lines.map((l) => l.id)).toEqual(["offpeak", "peak", "demand", "pfPenalty"]);
-    expect(b.total.amountPkr).toBe(2_245_440);
+    expect(amountOf(b)).toBe(2_245_440);
   });
 
   it("rounds each line to paisa and totals the rounded lines", () => {
@@ -231,7 +247,7 @@ describe("calculateBill", () => {
       sanctionedLoadKw: null,
     });
     expect(b.lines.map((l) => l.amountPkr)).toEqual([0.04, 0.04, 0.04, 0.04, null]);
-    expect(b.total.amountPkr).toBe(0.16);
+    expect(amountOf(b)).toBe(0.16);
     // 0.1 + 0.2 is not 0.3 in floating point: the total is rounded too
     const two = bill({
       offPeakKwh: 1,
@@ -241,18 +257,72 @@ describe("calculateBill", () => {
       mdiRatePerKw: null,
       fixedChargePerMonth: null,
     });
-    expect(two.total.amountPkr).toBe(0.3);
+    expect(amountOf(two)).toBe(0.3);
   });
 
   it("notes gap, generator and solar energy without adding it to the total", () => {
-    const b = bill({}, { unpricedGapKwh: 1200, generatorKwh: 500, solarExportKwh: 300 });
-    expect(b.total.amountPkr).toBe(2_395_440);
+    const b = bill({}, { unpricedGapKwh: 1200, generatorKwh: 500.0004, solarExportKwh: 300 });
+    expect(b.total).toMatchObject({
+      state: "incomplete",
+      amountSoFarPkr: 2_395_440,
+      reasons: { demandDaysUnread: 0, kwRateDaysMissing: 0, flatRateDaysMissing: 0, unpricedGapKwh: 1200 },
+    });
+    expect(b.total).not.toHaveProperty("amountPkr");
     expect(b.notes).toEqual([
       "Power factor penalty not included: rule not set",
-      "Unallocated energy: 1200 kWh (not priced)",
+      "Unallocated energy: 1,200 kWh (not priced)",
       "Generator energy: 500 kWh (not in the total)",
       "Solar export: 300 kWh (not in the total)",
     ]);
+  });
+
+  it("rounds the kWh of a line to 3 decimals and of a gap note to 1", () => {
+    const b = bill({ offPeakKwh: 0.1 + 0.2 }, { unpricedGapKwh: 1234.5678 });
+    expect(line(b, "offpeak").kwh).toBe(0.3);
+    expect(b.total).toMatchObject({ reasons: { unpricedGapKwh: 1234.568 } });
+    expect(b.notes).toContain("Unallocated energy: 1,234.6 kWh (not priced)");
+  });
+
+  it("adds no note for 0 kWh", () => {
+    const b = bill({}, { unpricedGapKwh: 0, generatorKwh: 0, solarExportKwh: 0 });
+    expect(b.notes).toEqual(["Power factor penalty not included: rule not set"]);
+    expect(b.total.state).toBe("complete");
+  });
+
+  it("marks a bill with 20 of its 30 days unread as incomplete", () => {
+    const b = billOf({
+      days: 30,
+      mdiKw: 400,
+      demandDaysRead: 10,
+      mdiRatePerKw: 1200,
+      sanctionedLoadKw: null,
+    });
+    expect(line(b, "demand")).toMatchObject({ state: "ok", amountPkr: 480_000 });
+    // 1,190,400 + 305,040 + 480,000 + 150,000
+    expect(b.total).toMatchObject({
+      state: "incomplete",
+      amountSoFarPkr: 2_125_440,
+      reasons: { demandDaysUnread: 20 },
+    });
+    expect(b.total).not.toHaveProperty("amountPkr");
+    expect(b.notes).toContain("Demand data for 10 of 30 days; the real peak may be higher");
+  });
+
+  it("charges a 59-day bill and a short bill the full amounts once", () => {
+    // read on 1 January and 1 March: 480 kW x 1,250 + 150,000, not twice
+    for (const [from, to, days] of [
+      ["2027-01-01", "2027-03-01", 59],
+      ["2027-01-01", "2027-01-04", 3],
+    ] as const) {
+      const period = billingPeriodForDate({ enteredDates: [from, to], billingDay: null }, TZ, from);
+      expect(period.days).toBe(days);
+      const b = calculateBill({
+        period,
+        parts: [part({ days, offPeakKwh: 0, peakKwh: 0, mdiKw: 480, sanctionedLoadKw: null })],
+        unpricedGapKwh: 0,
+      });
+      expect(b.total).toMatchObject({ state: "complete", amountPkr: 750_000 });
+    }
   });
 
   it("splits the demand charge by days when the sanctioned load changes, on one MDI", () => {
@@ -286,20 +356,26 @@ describe("calculateBill", () => {
   it("treats an empty charge box as unused, without a note, and still totals", () => {
     const noKw = bill({ mdiRatePerKw: null, mdiKw: null });
     expect(noKw.lines.map((l) => l.id)).toEqual(["offpeak", "peak", "fixed", "pfPenalty"]);
-    expect(noKw.total).toMatchObject({ amountPkr: 1_645_440, notKnown: [] });
+    expect(noKw.total).toMatchObject({ state: "complete", amountPkr: 1_645_440 });
     expect(noKw.notes).toEqual(["Power factor penalty not included: rule not set"]);
     expect(bill({ fixedChargePerMonth: null }).notes).toEqual(noKw.notes);
   });
 
   it("says so when both charge boxes are empty", () => {
     const b = bill({ mdiRatePerKw: null, fixedChargePerMonth: null });
-    expect(b.total.amountPkr).toBe(1_495_440);
+    expect(amountOf(b)).toBe(1_495_440);
     expect(b.notes).toContain("No charge per kW and no flat monthly charge is set");
   });
 
   it("notes a charge that is set for only part of the days", () => {
     const empty = { mdiRatePerKw: null, fixedChargePerMonth: null };
     const b = billOf({ days: 10 }, { days: 20, ...empty });
+    // the minimum applies on the days with a charge; the others were charged neither figure
+    expect(line(b, "demand")).toMatchObject({ applied: "minimum", billableKw: 600 });
+    expect(b.total).toMatchObject({
+      state: "incomplete",
+      reasons: { kwRateDaysMissing: 20, flatRateDaysMissing: 20 },
+    });
     expect(line(b, "demand").amountPkr).toBe(250_000);
     expect(line(b, "fixed").amountPkr).toBe(50_000);
     expect(b.notes).toEqual(
@@ -308,6 +384,22 @@ describe("calculateBill", () => {
         "Flat monthly charge set for only 10 of 30 days; nothing charged for the others",
       ]),
     );
+  });
+
+  it("does not count a part without a charge per kW in what was applied", () => {
+    const b = billOf({ days: 10 }, { days: 20, mdiRatePerKw: null, sanctionedLoadKw: 800 });
+    expect(line(b, "demand")).toMatchObject({ applied: "minimum", minimumKw: 600, billableKw: 600 });
+  });
+
+  it("refuses demand days that do not fit the part or its reading", () => {
+    for (const read of [-1, 32, NaN, undefined])
+      expect(() => bill({ demandDaysRead: read })).toThrow(RangeError);
+    expect(() => bill({ demandDaysRead: 0 })).toThrow("demandDaysRead is 0 but mdiKw is 512");
+    expect(() => bill({ mdiKw: null, demandDaysRead: 5 })).toThrow("demandDaysRead is 5 but mdiKw is null");
+  });
+
+  it("refuses 29.5 days against a bill of 30", () => {
+    expect(() => billOf({ days: 29.5 })).toThrow("the parts cover 29.5 days, the bill has 30");
   });
 
   it("refuses negative, non-finite and missing figures", () => {
@@ -328,8 +420,11 @@ describe("calculateBill", () => {
         expect(() => bill({}, { [field]: bad }), `${field} ${bad}`).toThrow(RangeError);
     }
     for (const field of fields) expect(() => bill({ [field]: undefined }), field).toThrow(RangeError);
+    expect(() => bill({}, { unpricedGapKwh: undefined })).toThrow(RangeError);
     for (const days of [0, -1, NaN, Infinity]) expect(() => bill({ days }), `${days}`).toThrow(RangeError);
-    expect(() => calculateBill({ period: JANUARY, parts: [] })).toThrow("at least one part");
+    expect(() => calculateBill({ period: JANUARY, parts: [], unpricedGapKwh: 0 })).toThrow(
+      "at least one part",
+    );
   });
 
   it("takes the bill it is given and refuses parts that do not cover it", () => {
@@ -339,11 +434,11 @@ describe("calculateBill", () => {
       TZ,
       "2026-12-20",
     );
-    const b = calculateBill({ period, parts: [month] });
+    const b = calculateBill({ period, parts: [part({})], unpricedGapKwh: 0 });
     expect(b.period).toMatchObject({ startDate: "2026-12-05", lastDate: "2027-01-04", status: "entered" });
-    expect(b.total.amountPkr).toBe(2_395_440);
+    expect(amountOf(b)).toBe(2_395_440);
     expect(bill().period.label).toBe("calendar month (provisional, bill dates not set)");
-    expect(() => calculateBill({ period: NOVEMBER, parts: [month] })).toThrow(
+    expect(() => calculateBill({ period: NOVEMBER, parts: [part({})], unpricedGapKwh: 0 })).toThrow(
       "the parts cover 31 days, the bill has 30",
     );
     // a rate change at 12:00 leaves half days
@@ -380,23 +475,24 @@ describe("calculateBill", () => {
       ["fixed", 40_000],
       ["pfPenalty", null],
     ]);
-    expect(b.total.amountPkr).toBe(314_000);
+    expect(amountOf(b)).toBe(314_000);
   });
 
   it("agrees with golden example 20: November and December as two bills", () => {
     const november = billOf(
-      { ...none, ...oldRates, days: 20, offPeakKwh: 0, peakKwh: 0, mdiKw: null },
+      { ...none, ...oldRates, days: 20, offPeakKwh: 0, peakKwh: 0, mdiKw: 0 },
       { ...none, ...newRates, days: 10, offPeakKwh: 300, peakKwh: 0, mdiKw: 300 },
     );
     // 300 x 35 + 320,000 + 40,000
-    expect(november.total.amountPkr).toBe(370_500);
+    expect(amountOf(november)).toBe(370_500);
     const december = calculateBill({
       period: calendarMonth("2026-12-01"),
-      parts: [{ ...month, ...none, ...newRates, offPeakKwh: 180, peakKwh: 0, mdiKw: 180 }],
+      parts: [part({ ...none, ...newRates, offPeakKwh: 180, peakKwh: 0, mdiKw: 180 })],
+      unpricedGapKwh: 0,
     });
     // 180 x 35 + 180 x 1,200 + 60,000
-    expect(december.total.amountPkr).toBe(282_300);
+    expect(amountOf(december)).toBe(282_300);
     // together as in the example: 16,800 + 536,000 + 100,000
-    expect(november.total.amountPkr! + december.total.amountPkr!).toBe(652_800);
+    expect(amountOf(november) + amountOf(december)).toBe(652_800);
   });
 });
