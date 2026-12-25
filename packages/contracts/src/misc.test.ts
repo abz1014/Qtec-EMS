@@ -33,6 +33,7 @@ import {
   alarmRulesRoutes,
   alarmsRoutes,
   auditRoutes,
+  billingRoutes,
   incidentsRoutes,
   costRoutes,
   deviceExtRoutes,
@@ -43,6 +44,7 @@ import {
   trendsRoutes,
   weatherRoutes,
   productionCalendarRoutes,
+  energyGuardRoutes,
 } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
@@ -284,6 +286,9 @@ describe("reports", () => {
 describe("permissions and route registry", () => {
   it("adds the planned permissions at the planned roles", () => {
     expect(PERMISSIONS["alarms.shelve"]).toBe("operator");
+    expect(PERMISSIONS["energy.review"]).toBe("engineer");
+    expect(hasPermission("operator", "energy.review")).toBe(false);
+    expect(hasPermission("admin", "energy.review")).toBe(true);
     expect(PERMISSIONS["devices.settings.write"]).toBe("engineer");
     expect(PERMISSIONS["security.manage"]).toBe("admin");
     expect(PERMISSIONS["reports.run"]).toBe("viewer");
@@ -307,10 +312,12 @@ describe("permissions and route registry", () => {
         ...Object.keys(reportsRoutes),
         ...Object.keys(kpiRoutes),
         ...Object.keys(costRoutes),
+        ...Object.keys(billingRoutes),
         ...Object.keys(weatherRoutes),
         ...Object.keys(productionCalendarRoutes),
         ...Object.keys(topologyRoutes),
         ...Object.keys(securityRoutes),
+        ...Object.keys(energyGuardRoutes),
       ].sort(),
     );
     expect(ROUTE_ACCESS["GET /health"]).toBe("public");

@@ -187,6 +187,8 @@ type Template struct {
 
 	// Path is the file the template was loaded from.
 	Path string `yaml:"-"`
+	// Warnings are settings that are legal but probably wrong; Load adds them to Config.Warnings.
+	Warnings []string `yaml:"-"`
 }
 
 // Block is a contiguous register range read in one request.

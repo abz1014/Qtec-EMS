@@ -168,6 +168,9 @@ describe('AlarmHistoryPage', () => {
     expect(
       await screen.findByText('Utility dip, no action needed.', { exact: false }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText('Warning ended: the value passed the alarm limit, see the (alarm) entry'),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Medium' }));
     await waitFor(() => expect(screen.queryByText('Undervoltage')).not.toBeInTheDocument());
     expect(await screen.findByText('Low frequency')).toBeInTheDocument();

@@ -1,3 +1,5 @@
+import { NotFoundException } from '@nestjs/common';
+import { DEFAULT_CALENDAR_RULE } from '@qtech-ems/contracts';
 import { UnsupportedTariffVersionRepository } from '../app-db/tariff-version.repositories';
 import { TariffVersionsService } from './tariff-versions.service';
 import {
@@ -149,7 +151,18 @@ describe('CostService: B-2 partial total', () => {
     deviceId,
     isTotal: false,
   });
-  const make = () => {
+  /** `over`: what the energy service says about a meter (its reason, its minutes), by device id. */
+  const calls: { reasons: string[][] } = { reasons: [] };
+  let starts: Record<string, number> = {};
+  const make = (
+    over: Record<
+      string,
+      { reason?: string; minutes?: number; throws?: string; warns?: string; hours?: number[] }
+    > = {},
+    withData: string[] = ['d-a'],
+  ) => {
+    calls.reasons = [];
+    starts = {};
     const nodes = [
       node('s', null, 'site', 'Site', null),
       node('a', 's', 'meter', 'Feeder A', 'd-a'),
@@ -171,15 +184,46 @@ describe('CostService: B-2 partial total', () => {
       get: async () => ({ nodes, retired: [] }),
     };
     const energy = {
-      nodeEnergy: async (q: { deviceIds: string[] }) => ({
-        warnings: [],
-        devices: [
-          {
-            deviceId: q.deviceIds[0],
-            series: [bucket(q.deviceIds[0] === 'd-a' ? '1000' : null)],
-          },
-        ],
-      }),
+      nodeEnergy: async (q: { deviceIds: string[] }) => {
+        const o = over[q.deviceIds[0]!];
+        // what the real service says for a meter left out by its setup (device-only call)
+        if (o?.throws) throw new NotFoundException(o.throws);
+        if (o?.warns) return { warnings: [o.warns], devices: [] };
+        return {
+          warnings: [],
+          devices: [
+            {
+              deviceId: q.deviceIds[0],
+              // `hours`: whole hours (from T0) that have energy, for the longer windows
+              series: o?.hours
+                ? o.hours.map((h) => ({
+                    ...bucket('1000'),
+                    ts: new Date(T0 + h * 3_600_000).toISOString(),
+                  }))
+                : [
+                    {
+                      ...bucket(withData.includes(q.deviceIds[0]!) ? '1000' : null),
+                      ...(over[q.deviceIds[0]!]?.minutes !== undefined
+                        ? { minutes: over[q.deviceIds[0]!]!.minutes }
+                        : {}),
+                    },
+                  ],
+            },
+          ],
+        };
+      },
+      // one look-up for the whole period, however many 62-day chunks it took
+      startsFor: async () => new Map<string, number>(Object.entries(starts)),
+      reasonsFor: async (ids: string[], opts: { setup?: Map<string, string> } = {}) => {
+        calls.reasons.push([...ids]);
+        // as `missingReasons`: a setup reason wins; otherwise only what the test says
+        return new Map(
+          ids.flatMap((id) => {
+            const r = opts.setup?.get(id) ?? over[id]?.reason;
+            return r ? [[id, r] as const] : [];
+          }),
+        );
+      },
     };
     // SQL Server engine: the single stored tariff is the one version, as before versions existed
     const versions = new TariffVersionsService(
@@ -194,6 +238,13 @@ describe('CostService: B-2 partial total', () => {
       {} as never,
       versions,
       {} as never,
+      {
+        calendarOf: async () => ({
+          siteId: 's1',
+          timeZone: 'Asia/Karachi',
+          rules: [DEFAULT_CALENDAR_RULE],
+        }),
+      } as never,
     );
   };
   const q = {
@@ -208,6 +259,210 @@ describe('CostService: B-2 partial total', () => {
     expect(r.warnings).toContain('The total is partial: data from 1 of 2 meters (Feeder C).');
     expect(r.warnings.join(' ')).toContain('incomplete');
   });
+  it('cuts day buckets on the production day only when the window starts on one (C5)', async () => {
+    const at06 = Date.parse('2026-12-01T06:00:00+05:00');
+    const day = await make().cost({
+      ...q,
+      from: new Date(at06),
+      to: new Date(at06 + 86_400_000),
+    } as never);
+    expect(day.buckets.map((b) => b.ts)).toEqual(['2026-12-01T06:00:00+05:00']);
+    // a bill-date window (midnight) keeps midnight days
+    const bill = await make().cost({ ...q, to: new Date(T0 + 86_400_000) } as never);
+    expect(bill.buckets.map((b) => b.ts)).toEqual(['2026-12-01T00:00:00+05:00']);
+  });
+
+  it('F-10: the note gives the short reason (owner answers 11, 28)', async () => {
+    const r = await make({ 'd-c': { reason: 'communication_lost' } }).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: comm lost).',
+    );
+    const setup = await make({ 'd-c': { reason: 'setup_no_tag' } }).cost(q as never);
+    expect(setup.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: no energy tag).',
+    );
+  });
+  it('F-10: a meter left out by its setup is labelled from the failure, never "comm lost" (answer 22)', async () => {
+    const tag = await make({ 'd-c': { throws: 'tag "e_act_del" not found on device "d-c"' } }).cost(
+      q as never,
+    );
+    expect(tag.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: no energy tag).',
+    );
+    const ctr = await make({
+      'd-c': { throws: 'energy is only available for counter tags; not a counter: d-c/e_act_del' },
+    }).cost(q as never);
+    expect(ctr.warnings.join(' ')).toContain(
+      'Feeder C: setup incomplete: energy tag is not a counter',
+    );
+    const unit = await make({
+      'd-c': { warns: 'tag "e_act_del" of device "d-c" has unsupported unit "kJ"' },
+    }).cost(q as never);
+    expect(unit.warnings.join(' ')).toContain('Feeder C: setup incomplete: unit not supported');
+  });
+  it('F-10: a meter whose data starts half way through the hour is measured from its start, so it is not flagged (data health start)', async () => {
+    const svc = make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']);
+    starts = { 'd-c': T0 + 1_800_000 };
+    const r = await svc.cost(q as never);
+    expect(r.warnings.join(' ')).not.toContain('The total is partial');
+  });
+  const H = 3_600_000;
+  const long = (fromH = 0) => ({ ...q, from: new Date(T0 + fromH * H), to: new Date(T0 + 4 * H) });
+  const partial = (r: { warnings: string[] }) =>
+    r.warnings.find((w) => w.startsWith('The total is partial'));
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    // four-hour window, retired two hours in: full data for those two hours is complete, a gap before is real
+    const run = async (hours: number[]) => {
+      const svc = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours } }, ['d-a', 'd-c']);
+      const h = (svc as unknown as { hierarchy: { get: () => Promise<unknown> } }).hierarchy;
+      h.get = async () => ({
+        nodes: [
+          node('s', null, 'site', 'Site', null),
+          node('a', 's', 'meter', 'Feeder A', 'd-a'),
+          node('c', 's', 'meter', 'Feeder C', 'd-c'),
+        ],
+        retired: [{ id: 'd-c', retiredAt: new Date(T0 + 2 * H).toISOString() }],
+      });
+      return partial(await svc.cost(long() as never));
+    };
+    expect(await run([0, 1])).toBeUndefined();
+    expect(await run([0])).toContain('Feeder C: 50% of period');
+  });
+  it('F-10: a meter is measured from its start; buckets from before it do not hide a gap after it (answer D3)', async () => {
+    // data in hours 0-1 (before it was re-enabled), re-enabled at hour 2, data in hour 3 only: the share is 1 of 2
+    const svc = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours: [0, 1, 3] } }, [
+      'd-a',
+      'd-c',
+    ]);
+    starts = { 'd-c': T0 + 2 * H };
+    expect(partial(await svc.cost(long() as never))).toContain('Feeder C: 50% of period');
+    const ok = make({ 'd-a': { hours: [0, 1, 2, 3] }, 'd-c': { hours: [0, 1, 2, 3] } }, [
+      'd-a',
+      'd-c',
+    ]);
+    starts = { 'd-c': T0 + 2 * H };
+    expect(partial(await ok.cost(long() as never))).toBeUndefined();
+  });
+  it('F-10: only whole hours are judged, as the cost counts them (a start half way into an hour)', async () => {
+    // from 00:30: the cost counts hours 1-3, so three full hours are complete; judging from 00:30 would say 86%
+    const svc = make({ 'd-a': { hours: [1, 2, 3] }, 'd-c': { hours: [1, 2, 3] } }, ['d-a', 'd-c']);
+    const r = await svc.cost({ ...long(), from: new Date(T0 + H / 2) } as never);
+    expect(partial(r)).toBeUndefined();
+  });
+  it('F-10: a feeder with data for under 90% of the period flags the cost as partial (owner answer 200)', async () => {
+    const r = await make({ 'd-c': { minutes: 30 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: 50% of period).',
+    );
+    const near = await make({ 'd-c': { minutes: 56 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(near.warnings).toContain(
+      'The total is partial: incomplete data (Feeder C: 93% of period).',
+    );
+    expect(near.incomplete).toBe(true);
+    const full = await make({}, ['d-a', 'd-c']).cost(q as never);
+    expect(full.warnings.join(' ')).not.toContain('The total is partial');
+    expect(full.incomplete).toBeUndefined();
+  });
+  it('F-10: at 95% to 99% the cost says it is partial, but does not hide a loss (answers 18, 19, 200)', async () => {
+    const r = await make({ 'd-c': { minutes: 58 } }, ['d-a', 'd-c']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: incomplete data (Feeder C: 96% of period).',
+    );
+    expect(r.incomplete).toBeUndefined();
+  });
+  it("F-10: over several 62-day chunks a meter gets one share and one reason, not the last chunk's", async () => {
+    // 75 days = two chunks; d-c has energy only in the first, d-a in both
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0 + 3_600_000) };
+    const svc = make({ 'd-c': { reason: 'no_data' } }, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: (x: never) => Promise<unknown> } })
+      .energy;
+    const base = energy.nodeEnergy.bind(energy);
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date }) => {
+      const r = (await base(x as never)) as { devices: { series: { energy: string | null }[] }[] };
+      // d-c is empty in the second chunk
+      if (x.deviceIds[0] === 'd-c' && x.from.getTime() > from)
+        r.devices[0]!.series[0]!.energy = null;
+      return r;
+    };
+    const r = await svc.cost(long as never);
+    const note = r.warnings.find((w) => w.startsWith('The total is partial'))!;
+    expect(note).toContain('Feeder C');
+    expect(note).toContain('% of period');
+    expect(note).not.toContain('no data in period');
+    // asked once for the whole period, not once per meter per chunk
+    expect(calls.reasons).toHaveLength(1);
+  });
+  it('F-10: the last 62-day chunk counts too', async () => {
+    // d-c has energy only in the second chunk: it must not read as "no data in period"
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0 + 3_600_000) };
+    const svc = make({}, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: (x: never) => Promise<unknown> } })
+      .energy;
+    const base = energy.nodeEnergy.bind(energy);
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date }) => {
+      const r = (await base(x as never)) as { devices: { series: { energy: string | null }[] }[] };
+      if (x.deviceIds[0] === 'd-c' && x.from.getTime() === from)
+        r.devices[0]!.series[0]!.energy = null;
+      return r;
+    };
+    const r = await svc.cost(long as never);
+    const note = r.warnings.find((w) => w.startsWith('The total is partial'))!;
+    expect(note).toContain('% of period');
+    expect(note).not.toContain('data from 1 of 2 meters (Feeder C)');
+    expect(note).not.toContain('no data');
+  });
+  it('F-10: over 75 days the share is worked out from all the chunks', async () => {
+    // d-c has every hour of the first 900 of 1800: exactly half
+    const from = T0 - 75 * 86_400_000;
+    const long = { ...q, from: new Date(from), to: new Date(T0) };
+    const svc = make({}, ['d-a', 'd-c']);
+    const energy = (svc as unknown as { energy: { nodeEnergy: unknown } }).energy;
+    energy.nodeEnergy = async (x: { deviceIds: string[]; from: Date; to: Date }) => {
+      const id = x.deviceIds[0]!;
+      const series = [];
+      for (let t = x.from.getTime(); t < x.to.getTime(); t += 3_600_000)
+        if (id === 'd-a' || t < from + 900 * 3_600_000)
+          series.push({ ...bucket('1000'), ts: new Date(t).toISOString() });
+      return { warnings: [], devices: [{ deviceId: id, series }] };
+    };
+    const r = await svc.cost(long as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: 50% of period).',
+    );
+  });
+  it('F-10: an unsupported unit is named as a setup problem', async () => {
+    const warns = 'tag "e_act_del" of device "d-c" has unsupported unit "kJ"';
+    const r = await make({ 'd-c': { warns } }, ['d-a']).cost(q as never);
+    expect(r.warnings).toContain(
+      'The total is partial: data from 1 of 2 meters (Feeder C: setup incomplete: unit not supported).',
+    );
+  });
+  it('a site whose day starts at 06:30 keeps midnight buckets: hourly data cannot be cut there', async () => {
+    const svc = make();
+    (svc as unknown as { calendar: unknown }).calendar = {
+      calendarOf: async () => ({
+        siteId: 's1',
+        timeZone: 'Asia/Karachi',
+        rules: [
+          {
+            effectiveFrom: null,
+            dayStart: '06:30',
+            shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+          },
+        ],
+      }),
+    };
+    const from = Date.parse('2026-12-01T06:30:00+05:00');
+    const r = await svc.cost({
+      ...q,
+      from: new Date(from),
+      to: new Date(from + 86_400_000),
+    } as never);
+    expect(r.buckets[0]!.ts).toBe('2026-12-01T00:00:00+05:00');
+  });
+
   it('has no such note when every meter has data', async () => {
     const r = await make().cost({ ...q, nodeIds: ['a'] } as never);
     expect(r.warnings.join(' ')).not.toContain('data from');

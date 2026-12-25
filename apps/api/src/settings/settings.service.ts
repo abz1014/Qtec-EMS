@@ -8,12 +8,15 @@ import {
   SETTING_DEMAND_INTERVAL_MIN,
   SETTING_DEMAND_METHOD,
   SETTING_EMISSION_FACTOR,
+  LIMIT_NAMES,
+  LIMIT_SETTING_KEYS,
   settingNumber,
   SiteSettings,
   SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
 import { SettingsRepository } from '../app-db/app.repositories';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+import { readSiteLimits } from './site-limits';
 
 @Injectable()
 export class SettingsService {
@@ -25,15 +28,17 @@ export class SettingsService {
   /** The site's settings; a value that was never set (or is not a positive number) is null. */
   async getSite(siteId: string): Promise<SiteSettings> {
     const site = await this.sites.resolveSite(siteId);
-    const [mdi, ef, dInt, dMeth] = await Promise.all([
+    const [mdi, ef, dInt, dMeth, limits] = await Promise.all([
       this.repo.get(site, SETTING_CONTRACT_MDI_KW),
       this.repo.get(site, SETTING_EMISSION_FACTOR),
       this.repo.get(site, SETTING_DEMAND_INTERVAL_MIN),
       this.repo.get(site, SETTING_DEMAND_METHOD),
+      readSiteLimits(this.repo, site),
     ]);
     const interval = settingNumber(dInt?.value);
     const method = (dMeth?.value as { v?: unknown } | undefined)?.v;
     return {
+      ...limits,
       siteId: site,
       contractMdiKw: settingNumber(mdi?.value),
       emissionFactorKgPerKwh: settingNumber(ef?.value),
@@ -63,6 +68,10 @@ export class SettingsService {
       await this.repo.put(site, SETTING_DEMAND_INTERVAL_MIN, { v: patch.demandIntervalMin });
     if (patch.demandMethod !== undefined)
       await this.repo.put(site, SETTING_DEMAND_METHOD, { v: patch.demandMethod });
+    for (const n of LIMIT_NAMES) {
+      const v = patch[n];
+      if (v !== undefined) await this.repo.put(site, LIMIT_SETTING_KEYS[n], { v });
+    }
     return this.getSite(site);
   }
 }

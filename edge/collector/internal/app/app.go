@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"path/filepath"
 	"sync"
 	"time"
@@ -125,6 +126,28 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		}
 	}()
 
+	factors := counterFactors(reg)
+	converted, dropped, cerr := buf.ConvertCounters(context.Background(), factors)
+	switch {
+	case cerr != nil:
+		log.Error("buffered counter rows could not be converted; they stay in the buffer until a later start", "err", cerr)
+	case converted+dropped > 0:
+		log.Info("converted buffered counter rows to whole Wh", "rows", converted)
+		if dropped > 0 {
+			log.Warn("dropped buffered counter rows that could not be rescaled after a scale change", "rows", dropped)
+		}
+	}
+	// Until the database says which saved units match, no converted counter is
+	// published: its number could be read under the old unit.
+	unconfirmed := map[quality.Key]bool{}
+	one := big.NewRat(1, 1)
+	for k, m := range factors {
+		if m.Cmp(one) != 0 {
+			unconfirmed[k] = true
+		}
+	}
+	a.cache.SetWithheld(unconfirmed)
+
 	var sinkStore sink.Store
 	password, perr := cfg.Database.Password()
 	if perr != nil {
@@ -134,6 +157,9 @@ func New(cfg *config.Config, opts Options) (*App, error) {
 		st, err := storage.Open(context.Background(), cfg.Database, password)
 		if err != nil {
 			return nil, fmt.Errorf("app: %w", err)
+		}
+		if l, ok := st.(interface{ SetLogger(*slog.Logger) }); ok {
+			l.SetLogger(log)
 		}
 		a.st = st
 		sinkStore = st
@@ -188,6 +214,22 @@ func counterKeys(reg *registry.Registry) map[quality.Key]bool {
 			for _, t := range b.Tags {
 				if t.Counter {
 					out[quality.Key{Device: d.ID, Tag: t.Key}] = true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// counterFactors returns, for every counter tag, the factor from the raw
+// register value to the stored one.
+func counterFactors(reg *registry.Registry) map[quality.Key]*big.Rat {
+	out := map[quality.Key]*big.Rat{}
+	for _, d := range reg.AllDevices() {
+		for _, b := range d.Blocks {
+			for _, t := range b.Tags {
+				if t.Spec.Counter != nil {
+					out[quality.Key{Device: d.ID, Tag: t.Key}] = t.Spec.Counter
 				}
 			}
 		}
@@ -263,6 +305,9 @@ func (a *App) Run(ctx context.Context) error {
 	wg.Go(func() { a.sampler.Run(runCtx) })
 	wg.Go(func() { a.agg.Run(runCtx) })
 	wg.Go(func() { a.clock.Run(runCtx) })
+	if c, ok := a.st.(changedCounters); ok {
+		wg.Go(func() { a.runWithheld(runCtx, c, a.cfg.Polling.Fast) })
+	}
 	if b, ok := a.st.(beater); ok {
 		wg.Go(func() { a.runHeartbeat(runCtx, b, heartbeatEvery) })
 	}
@@ -316,6 +361,34 @@ func (a *App) Run(ctx context.Context) error {
 	return runErr
 }
 
+// changedCounters is implemented by backends that can tell which counters are
+// saved in another unit or factor than the configuration reads them in.
+type changedCounters interface {
+	ChangedCounters(ctx context.Context, spec storage.SyncSpec) (map[quality.Key]bool, error)
+}
+
+// runWithheld keeps the live cache's withheld set in step with the database, so
+// that a counter comes back by itself when the unit correction releases it. A
+// failed query keeps the last answer.
+func (a *App) runWithheld(ctx context.Context, c changedCounters, every time.Duration) {
+	spec := storage.SpecFromRegistry(a.cfg, a.reg)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		qctx, cancel := context.WithTimeout(ctx, seedTimeout)
+		changed, err := c.ChangedCounters(qctx, spec)
+		cancel()
+		if err == nil {
+			a.cache.SetWithheld(changed)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
 // seedCounters loads the last good counter values from the database so the
 // first reading after a restart is compared against them.
 func (a *App) seedCounters(ctx context.Context) {
@@ -325,6 +398,19 @@ func (a *App) seedCounters(ctx context.Context) {
 	if err != nil {
 		a.log.Warn("counter baselines unavailable; first reading becomes the baseline", "err", err)
 		return
+	}
+	// A value saved in another unit or factor must not be compared with a new
+	// reading: it would look like a counter reset at every start while held.
+	if c, ok := a.st.(changedCounters); ok {
+		changed, err := c.ChangedCounters(sctx, storage.SpecFromRegistry(a.cfg, a.reg))
+		if err != nil {
+			a.log.Warn("counter baselines unavailable; first reading becomes the baseline", "err", err)
+			return
+		}
+		a.cache.SetWithheld(changed)
+		for k := range changed {
+			delete(m, k)
+		}
 	}
 	a.counters.Seed(m)
 	a.log.Info("counter baselines seeded", "counters", len(m))

@@ -133,11 +133,11 @@ describe('detail frame', () => {
         calls.some(
           (u) =>
             u.pathname.endsWith('/trend') &&
-            u.searchParams.get('from') === '2026-11-26T00:00:00+05:00',
+            u.searchParams.get('from') === '2026-11-26T06:00:00+05:00',
         ),
       ).toBe(true),
     );
-    expect(dialog()).toHaveTextContent('Last 7 d · 2026-11-26 00:00');
+    expect(dialog()).toHaveTextContent('Last 7 d · 2026-11-26 06:00');
   });
 
   it('a custom range asks for dates and explains an invalid one', async () => {
@@ -410,11 +410,13 @@ describe('Carbon detail', () => {
     expect(csv()[1].split('\r\n')[0]).toBe('Day,Energy (kWh),Carbon (kgCO₂e)');
   });
 
-  it('without a factor it asks for one in Site settings instead of showing 0', async () => {
+  it('without a factor it asks for one in Limits and targets instead of showing 0', async () => {
     stubApi(carbon(null));
     renderDetail(doc());
-    expect(await screen.findByText('Set emission factor in Site settings')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Site settings' })).toHaveAttribute(
+    expect(
+      await screen.findByText('Set emission factor in Limits and targets'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Limits and targets' })).toHaveAttribute(
       'href',
       '/setup/settings',
     );
@@ -655,6 +657,48 @@ describe('Energy balance detail', () => {
     expect(lines[3]).toBe('2026-12-02 15:00,,,,,missing');
   });
 
+  it('incomplete: no difference per interval either, in the chart or the CSV; the note says what the totals add up', async () => {
+    stubApi(
+      routes(
+        balance({
+          coverage: {
+            expected: 3,
+            withData: 2,
+            missing: [{ name: 'Two', reason: 'communication_lost' }],
+          },
+        }),
+      ),
+    );
+    renderDetail(gadget());
+    await summaryList();
+    expect(lastOption().series[2].data).toEqual([null, null, null]);
+    expect(csv()[1].split('\r\n')[1]).toBe('2026-12-02 13:00,100,90,,,good');
+    expect(
+      screen.getByText('Totals add up every interval each meter has a reading for.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Difference left blank: data from 2 of 3 meters/)).toBeInTheDocument();
+  });
+
+  it('estimated energy above 5% is noted next to the difference share; the estimated kWh is named', async () => {
+    const b = balance();
+    stubApi(
+      routes(
+        balance({
+          summary: {
+            ...b.summary,
+            incomerEstimatedKwh: 20,
+            childrenEstimatedKwh: 0,
+            estimatedPct: 10,
+          },
+        }),
+      ),
+    );
+    renderDetail(gadget());
+    await summaryList();
+    expect(item('Incomer').getByText(/incl\. 20 kWh estimated/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Loss % includes estimated energy \(10%/).length).toBeGreaterThan(0);
+  });
+
   it('no-data path: a node without a total meter explains itself', async () => {
     stubApi(routes(balance({ incomer: null, warnings: ['Node "Plant" has no total meter'] })));
     renderDetail(gadget());
@@ -773,6 +817,13 @@ describe('Ranking detail', () => {
     expect(item('Data quality').getByText('50.0%')).toBeInTheDocument();
   });
 
+  it('a source without data is named in the totals note (F-10)', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => 1000, ['b']) });
+    renderDetail(gadget({ period: 'last_7d' }));
+    await summaryList();
+    expect(screen.getByText(/The totals are partial: data from 1 of 2 meters/)).toBeInTheDocument();
+  });
+
   it('no-data path', async () => {
     stubApi({ ...base, '/energy/nodes': (u) => energyResponse(u, () => null) });
     renderDetail(gadget({ period: 'last_7d' }));
@@ -844,9 +895,54 @@ describe('Recent events detail', () => {
     expect(lines[1]).toContain('Back online,Feeder B,Recovered,Was offline for');
   });
 
+  it('Last 24 h: the events of the part hour before the first whole one have a bar of their own', async () => {
+    // now 16:25; the window starts 16:25 the day before, the whole-hour bars at 17:00
+    stubApi({
+      ...base,
+      '/events': () => ({
+        items: [ev('1', 'comm_fail', 'a', 23 * 60), ev('2', 'comm_fail', 'a', 23 * 60 + 50)],
+        nextCursor: null,
+      }),
+    });
+    renderDetail(gadgetDoc({ type: 'recent_events', title: 'Recent events', period: 'last_24h' }));
+    await summaryList();
+    const o = lastOption();
+    expect(o.xAxis.data).toHaveLength(25);
+    expect(o.xAxis.data.slice(0, 2)).toEqual(['16:00', '17:00']);
+    expect(o.series[0].data.slice(0, 3)).toEqual([1, 1, 0]);
+  });
+
   it('no-data path: no events in the period', async () => {
     stubApi({ ...base, '/events': () => ({ items: [], nextCursor: null }) });
     renderDetail(gadget());
     expect(await screen.findByText('No events were recorded in today.')).toBeInTheDocument();
   });
+});
+
+describe('Balance detail', () => {
+  it.each(['last_7d', 'last_30d'] as const)(
+    'asks for midnight days, as the card does (%s)',
+    async (period) => {
+      const calls: URL[] = [];
+      stubApi({
+        ...base,
+        '/hierarchy': () => testHierarchy(),
+        '/nodes/s/energy-balance': (u) => {
+          calls.push(u);
+          return { incomer: null, children: [], series: [], warnings: ['nothing'] };
+        },
+      });
+      renderDetail(
+        gadgetDoc({
+          type: 'energy_balance',
+          title: 'Balance',
+          period,
+          sources: [{ kind: 'node', id: 's' }],
+          measurement: 'e_act_del',
+        }),
+      );
+      await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+      expect(calls[0]!.searchParams.get('from')).toMatch(/T00:00:00\+05:00$/);
+    },
+  );
 });

@@ -125,15 +125,28 @@ describe('quantity trends', () => {
     const m = buildQuantity('v_unbalance', res([a]), ['x'], 1.5);
     expect(m.lines[1]!.name).toBe('Limit 1.5 %');
   });
+  it('uses the site limits where the card sets none', () => {
+    const site = { vUnbalanceAlarmPct: 3, freqNominalHz: 60, freqWarnHz: 1 };
+    const name = (limit?: number) =>
+      buildQuantity('v_unbalance', res([a]), ['x'], limit, site).lines[1]!.name;
+    expect(name()).toBe('Limit 3 %');
+    expect(name(1.5)).toBe('Limit 1.5 %');
+    const f = dev('freq', [pt(DAY0, 50.02)]);
+    expect(
+      buildQuantity('freq', res([f]), ['Frequency'], undefined, site).lines.map((l) => l.name),
+    ).toEqual(['Frequency', 'Upper warning limit 61', 'Lower warning limit 59']);
+  });
   it('centres the frequency limits on the nominal 50 or 60 Hz', () => {
     const f = dev('freq', [pt(DAY0, 50.02), pt(DAY0 + HOUR, 49.98)]);
     expect(buildQuantity('freq', res([f]), ['Frequency']).lines.map((l) => l.name)).toEqual([
       'Frequency',
-      'Upper limit 50.5',
-      'Lower limit 49.5',
+      'Upper warning limit 50.5',
+      'Lower warning limit 49.5',
     ]);
     const g = dev('freq', [pt(DAY0, 60.01)]);
-    expect(buildQuantity('freq', res([g]), ['Frequency']).lines[1]!.name).toBe('Upper limit 60.5');
+    expect(buildQuantity('freq', res([g]), ['Frequency']).lines[1]!.name).toBe(
+      'Upper warning limit 60.5',
+    );
   });
   it('plots the power factor against the minimum and never above 1', () => {
     const p = dev('pf_total', [pt(DAY0, 0.91), pt(DAY0 + HOUR, 0.87)]);
@@ -322,6 +335,30 @@ describe('energy balance', () => {
     expect(m.lossKwh).toBeNull();
     expect(m.coverage).toEqual(coverage);
     // an area row never shows the inflated difference (area 100 - sum 60 = 40 would be wrong)
+    const area = bal({
+      coverage,
+      children: [{ nodeId: 'x', name: 'x', kind: 'meter', deviceIds: ['m2'] }],
+      summary: {
+        incomerKwh: 100,
+        childrenKwh: 60,
+        residualKwh: null,
+        residualPct: null,
+        coveredBuckets: 1,
+        totalBuckets: 1,
+        quality: 'partial',
+      },
+    });
+    const r = areaRow({ nodeId: 'a', name: 'Area A', deviceIds: ['m2', 'm3'] }, area, 1000);
+    expect(r.diffKwh).toBeNull();
+    expect(r.coverage).toEqual(coverage);
+  });
+  it('F-10: a meter at 93% (only low) makes the area difference a dash too (answers 18, 134)', () => {
+    const coverage = {
+      expected: 4,
+      withData: 4,
+      missing: [],
+      low: [{ name: 'Meter B', reason: null, pct: 0.93 }],
+    };
     const area = bal({
       coverage,
       children: [{ nodeId: 'x', name: 'x', kind: 'meter', deviceIds: ['m2'] }],

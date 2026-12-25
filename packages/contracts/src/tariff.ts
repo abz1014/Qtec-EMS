@@ -124,6 +124,8 @@ export interface CostResponse {
   buckets: CostBucket[];
   /** Human readable data problems (missing rates, incomplete energy). */
   warnings: string[];
+  /** A meter of this cost is missing or under 95% of the period: no loss may be worked out from it (answer 18). */
+  incomplete?: boolean;
 }
 
 /**

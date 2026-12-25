@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"strconv"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/decode"
@@ -55,6 +56,31 @@ type Device struct {
 type Connection struct {
 	Config  config.Connection
 	Devices []*Device
+}
+
+// CounterFactorMeta is the tag meta key that says how a converted counter's
+// stored number relates to the raw register: stored = raw x factor. It is
+// absent when the factor is 1, which is also what every row written before
+// the conversion existed means.
+const CounterFactorMeta = "counter_factor"
+
+// counterFactor returns scale x unit factor of a counter tag as an exact
+// decimal fraction, and the unit its readings are stored in.
+func counterFactor(t config.Tag) (*big.Rat, string, error) {
+	stored, factor, ok := config.CounterUnit(t.Unit)
+	if !ok {
+		return nil, "", fmt.Errorf("tag %q: unknown counter unit %q", t.Key, t.Unit)
+	}
+	scale := t.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	// The shortest decimal text of the float is what the template author wrote (0.1, not 0.1000000000000000055).
+	m, ok := new(big.Rat).SetString(strconv.FormatFloat(scale, 'g', -1, 64))
+	if !ok {
+		return nil, "", fmt.Errorf("tag %q: invalid scale %v", t.Key, t.Scale)
+	}
+	return m.Mul(m, new(big.Rat).SetInt64(factor)), stored, nil
 }
 
 // TagInfo describes a tag for DB sync.
@@ -163,10 +189,18 @@ func buildBlocks(tpl *config.Template) ([]*Block, error) {
 		if off < 0 || off+words > int(blk.Count) {
 			return nil, fmt.Errorf("tag %q: addr %d (+%d words) outside block %q", t.Key, t.Addr, words, t.Block)
 		}
+		spec := decode.TagSpec{Type: t.Type, Scale: t.Scale, Min: t.Min, Max: t.Max}
+		unit := t.Unit
+		if t.Counter {
+			var err error
+			if spec.Counter, unit, err = counterFactor(t); err != nil {
+				return nil, err
+			}
+		}
 		blk.Tags = append(blk.Tags, TagRef{
 			Key: t.Key, Offset: uint16(off), Words: uint16(words),
-			Spec: decode.TagSpec{Type: t.Type, Scale: t.Scale, Min: t.Min, Max: t.Max},
-			Unit: t.Unit, Counter: t.Counter, Verify: t.Verify, LeadTag: t.LeadTag,
+			Spec: spec,
+			Unit: unit, Counter: t.Counter, Verify: t.Verify, LeadTag: t.LeadTag,
 		})
 	}
 	return blocks, nil
@@ -192,12 +226,26 @@ func (r *Registry) AllTags(deviceID string) []TagInfo {
 			"register": t.Addr, "type": string(t.Type),
 			"block": t.Block, "verify": t.Verify,
 		}
-		if t.RolloverBits != nil && t.Counter {
-			// 2^bits as decimal digits; the DB energy function parses digits only.
-			meta["rollover_modulus"] = new(big.Int).Lsh(big.NewInt(1), uint(*t.RolloverBits)).String()
+		unit := t.Unit
+		if t.Counter {
+			// Build has already rejected an unknown unit, so the fallback is never stored.
+			m, stored, err := counterFactor(t)
+			if err != nil {
+				m, stored = big.NewRat(1, 1), t.Unit
+			}
+			unit = stored
+			if m.Cmp(big.NewRat(1, 1)) != 0 {
+				prec, _ := m.FloatPrec()
+				meta[CounterFactorMeta] = m.FloatString(prec)
+			}
+			if t.RolloverBits != nil {
+				// 2^bits in the stored unit, as decimal digits: the DB energy function parses digits only.
+				mod := new(big.Rat).SetInt(new(big.Int).Lsh(big.NewInt(1), uint(*t.RolloverBits)))
+				meta["rollover_modulus"] = mod.Mul(mod, m).FloatString(0)
+			}
 		}
 		out = append(out, TagInfo{
-			Key: t.Key, Unit: t.Unit, IsCounter: t.Counter, Meta: meta,
+			Key: t.Key, Unit: unit, IsCounter: t.Counter, Meta: meta,
 		})
 		if t.LeadTag != "" {
 			out = append(out, TagInfo{

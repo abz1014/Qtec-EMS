@@ -2,6 +2,7 @@ package poller
 
 import (
 	"slices"
+	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
@@ -13,6 +14,10 @@ import (
 // partial read (owner answer G2: more than 10).
 const PartialReadAfterCycles = 10
 
+// PartialRepeatAfter is the least time between two partial_read events of an
+// open warning (its list of failing blocks can change far more often).
+const PartialRepeatAfter = 10 * time.Minute
+
 // partialRead follows the register blocks of one meter. It belongs to the
 // worker goroutine.
 type partialRead struct {
@@ -21,6 +26,7 @@ type partialRead struct {
 	answered map[string]bool // block -> has answered since the collector started
 	reported bool            // partial_read sent, not yet restored
 	said     []any           // the blocks that partial_read named
+	saidAt   time.Time       // when partial_read was last sent
 	allSeen  bool            // the "every block answers" report has been sent
 }
 
@@ -67,10 +73,11 @@ func (w *Worker) partialEvents(dev *registry.Device, blk *registry.Block, failed
 	}
 	bad := p.bad(dev)
 	switch {
-	case len(bad) > 0 && (!p.reported || (blk == dev.Blocks[0] && !slices.Equal(bad, p.said))):
+	case len(bad) > 0 && (!p.reported || (blk == dev.Blocks[0] && !slices.Equal(bad, p.said) &&
+		time.Since(p.saidAt) >= PartialRepeatAfter)):
 		// said again when the failing blocks change, so that the text stays true
 		// (at the start of a cycle: one event for all blocks that changed in it)
-		p.reported, p.said = true, bad
+		p.reported, p.said, p.saidAt = true, bad, time.Now()
 		w.log.Warn("partial read: some register blocks keep failing; check the register map or template",
 			"device", dev.ID, "blocks", bad)
 		return []model.Event{partialEvent(model.EventPartialRead, dev.ID, map[string]any{"blocks": bad})}

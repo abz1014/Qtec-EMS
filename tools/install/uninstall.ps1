@@ -80,6 +80,10 @@ if ($RemoveData) {
 Write-Head 'Summary'
 if ($script:RefusedFolders.Count -gt 0) { Write-Host "  NOT deleted (a link is in the way, or a folder could not be checked): $($script:RefusedFolders -join ', ')" -ForegroundColor Yellow }
 if ($script:UncheckedFolders.Count -gt 0) { Write-Host "  Not checked for links in this preview (needs an elevated PowerShell): $($script:UncheckedFolders -join ', ')" }
+if ($RemoveProgramFiles -and ($WhatIfPreference -or -not (Test-Path -LiteralPath (Join-Path $Root 'db\scripts\backup.ps1')))) {
+    $when = if ($WhatIfPreference) { 'would no longer run' } else { 'no longer runs' }
+    Write-Host "  The nightly backup $when`: its script (db\scripts\backup.ps1) is deleted with the program files. Its task stays: see docs\backup-restore.md, 'Removing the backup setup'." -ForegroundColor Yellow
+}
 if ($WhatIfPreference) { Write-Host '  WhatIf: nothing was changed.' }
 else {
     Write-Host '  Services removed. Kept: ' -NoNewline

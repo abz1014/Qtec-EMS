@@ -50,6 +50,13 @@ describe('library doc validators', () => {
     expect(validateLibraryDoc('report', W6_REPORT)).toMatchObject({ template: 'energy_usage' });
   });
 
+  it('keeps the mark that the sources of a report run do not overlap (the Saved Reports total depends on it)', () => {
+    expect(validateLibraryDoc('report', { ...W6_REPORT, sourcesDisjoint: true })).toMatchObject({
+      sourcesDisjoint: true,
+    });
+    expect(validateLibraryDoc('report', W6_REPORT)).not.toHaveProperty('sourcesDisjoint');
+  });
+
   it('rejects an invalid doc of each kind with 400 and formatIssues text', () => {
     const secret = 'hunter2-secret';
     const bad: Record<string, unknown> = {
