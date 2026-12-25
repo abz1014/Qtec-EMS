@@ -119,12 +119,12 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       parsed
         .filter((p) => {
           const e = onBillPage(p.f.name) ? undefined : typed[p.f.name];
-          return e && !p.error && p.value !== e.from;
+          return e && !p.error && p.value !== stored(p.f.name);
         })
         .map((p) => [p.f.name, p.value]),
     ),
-    ...(intervalEdit && interval !== intervalEdit.from ? { demandIntervalMin: interval } : {}),
-    ...(methodEdit && method !== methodEdit.from ? { demandMethod: method } : {}),
+    ...(interval !== intervalNow ? { demandIntervalMin: interval } : {}),
+    ...(method !== methodNow ? { demandMethod: method } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
   const tolerance = typed.energyGuardTolerance;

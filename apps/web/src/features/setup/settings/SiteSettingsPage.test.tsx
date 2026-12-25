@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useActiveSite } from '@/shared/site';
 import { backend, wrap } from '../testBackend';
 import { SiteSettingsPage } from './SiteSettingsPage';
 
@@ -401,6 +402,99 @@ describe('SiteSettingsPage', () => {
     save();
     await waitFor(() => expect(puts(calls)).toHaveLength(1));
     expect(puts(calls)[0]).toEqual({ emissionFactorKgPerKwh: 0.451 });
+  });
+
+  it('sends a number typed after a reload, when it differs from what is stored now', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    // 0.45 was stored when the typing began; 0.55 is stored by the time it is typed again
+    fireEvent.change(emission, { target: { value: '0.4' } });
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    fireEvent.change(emission, { target: { value: '0.45' } });
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(false);
+    save();
+    await waitFor(() => expect(puts(calls)).toEqual([{ emissionFactorKgPerKwh: 0.45 }]));
+  });
+
+  it('sends a choice made after a reload, when it differs from what is stored now', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const interval = await screen.findByLabelText('Demand interval');
+    fireEvent.change(interval, { target: { value: '15' } });
+    fireEvent.change(screen.getByLabelText('Demand method'), { target: { value: 'sliding' } });
+    await reload(qc, { demandIntervalMin: 15, demandMethod: 'sliding' });
+    fireEvent.change(interval, { target: { value: '30' } });
+    fireEvent.change(screen.getByLabelText('Demand method'), { target: { value: 'fixed' } });
+    save();
+    await waitFor(() =>
+      expect(puts(calls)).toEqual([{ demandIntervalMin: 30, demandMethod: 'fixed' }]),
+    );
+  });
+
+  it('the value the tolerance was changed from does not move with a reload', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    await reload(qc, { energyGuardTolerance: 3 });
+    fireEvent.change(tol, { target: { value: '2.5' } });
+    save();
+    await waitFor(() =>
+      expect(puts(calls)).toEqual([{ energyGuardTolerance: 2.5, energyGuardToleranceWas: null }]),
+    );
+  });
+
+  it('keeps a choice made while a save runs', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const method = await screen.findByLabelText('Demand method');
+    fireEvent.change(method, { target: { value: 'sliding' } });
+    save();
+    // back to the old choice before the answer is in
+    fireEvent.change(method, { target: { value: 'fixed' } });
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(method).toHaveValue('fixed');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(2));
+    expect(puts(calls)[1]).toEqual({ demandMethod: 'fixed' });
+  });
+
+  it('forgets what was typed when the site is switched', async () => {
+    const answer = (body: unknown) => new Response(JSON.stringify(body));
+    const { qc, calls } = backend('admin', (method, path) => {
+      if (path === '/sites')
+        return answer([
+          { id: 'site1', name: 'Plant one' },
+          { id: 'site2', name: 'Plant two' },
+        ]);
+      if (method === 'GET' && path === '/settings/site/site2')
+        return answer({ siteId: 'site2', emissionFactorKgPerKwh: 0.7 });
+      return undefined;
+    });
+    function Switch() {
+      const { setSiteId } = useActiveSite();
+      return ['site1', 'site2'].map((id) => (
+        <button key={id} type="button" onClick={() => setSiteId(id)}>
+          go {id}
+        </button>
+      ));
+    }
+    wrap(
+      qc,
+      <>
+        <Switch />
+        <SiteSettingsPage />
+      </>,
+    );
+    fireEvent.change(await screen.findByLabelText(EMISSION), { target: { value: '0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    await waitFor(() => expect(screen.getByLabelText(EMISSION)).toHaveValue('0.7'));
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'go site1' }));
+    await waitFor(() => expect(screen.getByLabelText(EMISSION)).toHaveValue('0.45'));
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+    expect(puts(calls)).toEqual([]);
   });
 
   it('offers no tolerance where there is no guard (SQL Server)', async () => {
