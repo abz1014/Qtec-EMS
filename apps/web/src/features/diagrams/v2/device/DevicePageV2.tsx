@@ -7,6 +7,7 @@ import { mergeReadings } from '@/features/diagrams/device/readings';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { fmtSiteDateTime } from '@/shared/lib/time';
 import { useLiveDevice } from '@/shared/live/useLive';
+import { HeldEnergyNote } from '@/shared/energyReview';
 import { useMeterState } from '@/shared/live/useMeterState';
 import { DeviceAlarmCount } from './DeviceAlarmCount';
 import { useDeviceSettings } from './hooks';
@@ -191,6 +192,7 @@ export function DevicePageV2() {
         id="dv-panel"
         aria-labelledby={`dv-tab-${tab}`}
       >
+        {tab === 'ed' && <HeldEnergyNote deviceIds={[meterId]} />}
         {!online && tab !== 'logs' && tab !== 'setup' && (
           <div className="dv-banner" role="status">
             {lastSeen

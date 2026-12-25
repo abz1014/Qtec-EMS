@@ -240,6 +240,26 @@
 .ems-v2 .tb-btn.active {
   background: rgb(255 255 255 / 0.2);
 }
+.ems-v2 .tb-counted {
+  position: relative;
+  display: flex;
+}
+/* dark letters on amber, as the priority badges */
+.ems-v2 .tb-count {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
 .ems-v2 .tb-user {
   width: 30px;
   height: 30px;
