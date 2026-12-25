@@ -256,8 +256,11 @@ export class PgEnergyReviewRepository {
             AND (EXISTS (SELECT 1 FROM public.energy_held h WHERE h.tag_id = v.tag_id
                    AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
                    AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value)
-              OR EXISTS (SELECT 1 FROM public.ems_late_range l WHERE l.kind = 'counter'
-                   AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time))`,
+              -- the queue is read once for all decisions, not once for each
+              OR v.id IN (SELECT w.id FROM public.ems_late_range l
+                   JOIN public.energy_guard_review w
+                     ON w.tag_id = l.tag_id AND l.t_from <= w.cur_time AND l.t_to >= w.prev_time
+                  WHERE l.kind = 'counter'))`,
         args,
       ),
     ]);

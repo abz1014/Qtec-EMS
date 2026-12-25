@@ -58,6 +58,9 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
   };
 }
 
+const CHECK_FAILED =
+  'Could not check for held energy readings, so this total may leave energy out.';
+
 /**
  * The one note for every total, chart and report: what is held for review in the period. Renders nothing when
  * nothing is held (and on SQL Server, which has no guard). The link is for the people who may decide.
@@ -89,11 +92,14 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
         // a meter that is switched off or retired is in no list of meters: not known to be under one
         below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
       });
+  // the decisions may have been read while the waiting readings were not: the note says both
+  const unread = failed && !open.data;
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">
-      {text ?? 'Could not check for held energy readings, so this total may leave energy out.'}{' '}
-      {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
+      {unread || !text ? CHECK_FAILED : null}
+      {unread && text ? ' ' : null}
+      {text} {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
     </p>
   );
 }
