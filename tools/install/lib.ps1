@@ -1516,6 +1516,12 @@ function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'docs\runbooks') -Filter *.md -File) {
         Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $Out "docs\runbooks\$($f.Name)")
     }
+    # the upgrade runbook points here for correcting a meter's counter unit
+    $readme = Join-Path $Repo 'db\README.md'
+    if (Test-Path -LiteralPath $readme) {
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $Out 'db')
+        Copy-Item -LiteralPath $readme -Destination (Join-Path $Out 'db\README.md')
+    }
     foreach ($f in $script:OptionalReleaseFiles) {
         $src = Join-Path $Repo $f
         if (-not (Test-Path -LiteralPath $src)) { Write-Warn "NOT in this release (not in this source): $f"; continue }
