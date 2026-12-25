@@ -609,7 +609,8 @@ Core hybrid (H0-H8) is about 6 developer-days, about 3 calendar days with the wa
    - Sequences: `ALTER SEQUENCE ... RESTART WITH max(id)+1`.
    - API `DB_ENGINE=mssql`.
    - The collector primary becomes MSSQL and the secondary PG (rollback path).
-   - The SQLite buffers cover the restart, so no stop window is lost.
+   - A stopped collector reads no meters, so readings of the restart are not recorded; meter counters
+     keep counting, so energy totals catch up.
 6. **Probation, then decommission.**
    - After N weeks: take a final `pg_dump` (archived with checksum), stop writing to PG, and turn off
      the TimescaleDB jobs.

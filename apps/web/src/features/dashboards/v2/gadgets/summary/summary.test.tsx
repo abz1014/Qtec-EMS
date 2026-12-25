@@ -496,7 +496,7 @@ describe('CarbonBody', () => {
       />,
     );
     expect(screen.getByText('Emission factor not set')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open Site settings' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Open Limits and targets' }).getAttribute('href')).toBe(
       '/setup/settings',
     );
   });

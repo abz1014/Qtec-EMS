@@ -9,6 +9,7 @@ import {
   type AuditFilters,
   type AuditPresetId,
 } from './auditQuery';
+import { settingsChanges } from './settingsChanges';
 import { downloadAuditCsv, useAudit } from './useAudit';
 import '../v2/setupV2.css';
 import './audit.css';
@@ -32,6 +33,9 @@ export const auditActionLabel = (a: string): string =>
 
 const detailText = (d: unknown): string =>
   d === null || d === undefined ? '' : typeof d === 'string' ? d : JSON.stringify(d, null, 2);
+
+/** What the opened row shows: a settings change in words, everything else as stored. */
+const shownText = (d: unknown): string => settingsChanges(d) ?? detailText(d);
 
 /** Setup > Audit: filters, table, Load more and CSV export of the audit log (administrators). */
 export function AuditPage() {
@@ -77,6 +81,7 @@ export function AuditPage() {
         e.targetId,
         e.ip,
         detailText(e.detail),
+        settingsChanges(e.detail),
       ]
         .join(' ')
         .toLowerCase()
@@ -318,7 +323,7 @@ export function AuditPage() {
                             {isOpen && (
                               <tr className="aud-detail">
                                 <td colSpan={6}>
-                                  <pre>{detailText(e.detail)}</pre>
+                                  <pre>{shownText(e.detail)}</pre>
                                 </td>
                               </tr>
                             )}

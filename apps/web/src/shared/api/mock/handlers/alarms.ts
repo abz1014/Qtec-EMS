@@ -334,7 +334,7 @@ function transitionsOf(a: AlarmV2Dto): AlarmTransitionDto[] {
       value: a.lastValue,
       actorId: null,
       actorName: null,
-      note: null,
+      note: a.detail['clearReason'] === 'raised_to_alarm' ? 'raised to alarm level' : null,
     });
   return out.sort((x, y) => y.time.localeCompare(x.time));
 }

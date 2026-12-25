@@ -1,4 +1,6 @@
-import { periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { LIMIT_DEFAULTS, periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { useSiteSettings } from '@/shared/api/queries';
+import { useHierarchy } from '@/shared/hierarchy';
 import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
 import { alignEnergy, sumBuckets } from '../../gadgets/model';
@@ -15,13 +17,15 @@ export function pfOf(kwh: number | null, kvarh: number | null): number | null {
   return d === 0 ? null : kwh / d;
 }
 
-export const PF_TARGET = 0.9;
+export const PF_TARGET = LIMIT_DEFAULTS.pfAlarmMin;
 
-/** Power factor per interval from the active and reactive energy counters, with the 0.90 target. */
+/** Power factor per interval from the active and reactive energy counters, with the site's target (else 0.90). */
 export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   const { ctx, period } = d;
   const palette = useChartPalette();
   const reduced = useReducedMotion();
+  const siteId = useHierarchy().data?.siteId;
+  const target = useSiteSettings(siteId).data?.pfAlarmMin ?? PF_TARGET;
   const reactiveTag = String(
     (ctx.options as { reactiveTag?: string }).reactiveTag ?? 'e_react_del',
   );
@@ -66,7 +70,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
     compare = pb.map((t, i): Point => [t + period.shiftMs, pfOf(pa[i] ?? null, pr[i] ?? null)]);
   }
   const stats = seriesStats(points);
-  const below = points.filter((p) => p[1] !== null && (p[1] as number) < PF_TARGET).length;
+  const below = points.filter((p) => p[1] !== null && (p[1] as number) < target).length;
   const option = buildDetailLine({
     series: [
       { name: 'Power factor', points, area: !compare },
@@ -79,13 +83,13 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
     unit: '',
     digits: 3,
     limit: {
-      value: PF_TARGET,
+      value: target,
       label: 'Target',
-      text: `Target ${PF_TARGET.toFixed(2)}`,
+      text: `Target ${target.toFixed(2)}`,
       color: palette.warn,
     },
     peak: null,
-    yMin: (v) => Math.min(0.85, Math.floor((v.min - 0.01) * 20) / 20),
+    yMin: (v) => Math.min(0.85, target - 0.05, Math.floor((v.min - 0.01) * 20) / 20),
     yMax: 1,
     yInterval: 0.05,
     yDigits: 2,
@@ -108,9 +112,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           label: 'Period power factor',
           value: fmtDigits(head.pf, 3),
           note:
-            head.pf < PF_TARGET
-              ? `Below ${PF_TARGET.toFixed(2)}`
-              : `At or above ${PF_TARGET.toFixed(2)}`,
+            head.pf < target ? `Below ${target.toFixed(2)}` : `At or above ${target.toFixed(2)}`,
         },
         {
           label: 'Lowest interval',
@@ -120,7 +122,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         { label: 'Highest interval', value: fmtDigits(stats.max?.value, 3) },
         { label: 'Average interval', value: fmtDigits(stats.avg, 3) },
         {
-          label: `Below ${PF_TARGET.toFixed(2)}`,
+          label: `Below ${target.toFixed(2)}`,
           value: stats.present ? `${fmtDigits((below / stats.present) * 100, 0)}%` : '—',
           note: `${below} of ${stats.present} intervals`,
         },

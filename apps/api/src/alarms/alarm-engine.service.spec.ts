@@ -107,6 +107,8 @@ async function make(
     retired?: string[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
+    /** "Limits and targets" values by setting key; read at every rule rebuild, so a test may change them. */
+    limits?: Record<string, number>;
     /** Catch-up (D-3): the stored sign of life of the previous run, and the 1-minute history of the gap. */
     heartbeat?: number;
     /** A catch-up window an earlier run left unfinished (`alarm_catchup_pending`). */
@@ -233,6 +235,7 @@ async function make(
       get: jest.fn(async (_site: string, key: string) => {
         if (opts.failSettingsGet && (key === HEARTBEAT_KEY || key === PENDING_KEY))
           throw new Error('database blip');
+        if (opts.limits && key in opts.limits) return { value: { v: opts.limits[key] } };
         if (key === HELD_KEY) return opts.held ? { value: opts.held } : null;
         return key === 'contract_mdi_kw' && opts.contractMdiKw !== undefined
           ? { value: { v: opts.contractMdiKw } }
@@ -3724,6 +3727,219 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(f.published.filter((p) => p.event === 'alarm').map((p) => p.data.alarm.detail)).toEqual(
       expect.arrayContaining([expect.objectContaining({ foundOnCatchUp: true })]),
     );
+  });
+});
+
+describe('N-12 two alarm levels in the engine host', () => {
+  const ROW = '22222222-2222-4222-8222-222222222222';
+  /** The seeded W5 rule with every value empty: it follows "Limits and targets". */
+  const seeded = (kind: string, params: Record<string, null>) =>
+    ruleRec({
+      name: kind === 'voltage_ln' ? 'Phase voltage' : 'Power factor',
+      kind,
+      legacy: true,
+      params,
+      doc: {},
+    });
+  const volts = seeded('voltage_ln', { nominalV: null, tolPct: null });
+  const openRow = (over: Record<string, unknown> = {}) => ({
+    id: ROW,
+    siteId: 's1',
+    ruleId: RULE_ID,
+    ruleRevision: 3,
+    kind: 'voltage_ln',
+    level: 'hihi',
+    category: 'power_quality',
+    deviceId: 'm1',
+    tagKey: 'v_an',
+    priority: 'high',
+    state: 'active',
+    ackState: 'active_unacked',
+    startedAt: new Date(T0 - 60_000),
+    lastPickupAt: new Date(T0 - 60_000),
+    lastPickupKey: new Date(T0 - 60_000).toISOString(),
+    clearedAt: null,
+    lastValue: 260,
+    setpoint: 253,
+    unit: 'V',
+    direction: 'high',
+    detail: {},
+    extremeValue: 260,
+    extremeAt: new Date(T0 - 30_000),
+    extremePhase: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+    shelvedUntil: null,
+    shelvedBy: null,
+    shelveNote: null,
+    suppressed: false,
+    incidentId: null,
+    chattering: false,
+    revision: 5,
+    ...over,
+  });
+  const on = (f: Fixture) =>
+    f.host.engine
+      .snapshots()
+      .filter((s) => s.ruleId === RULE_ID)
+      .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+      .map((s) => s.level);
+
+  /** Stored pick-ups of the rule under test (built-in system alarms are not counted). */
+  const pickups = (f: Fixture) =>
+    f.instances['pickup']!.mock.calls.filter((c) => c[0].kind !== 'system');
+
+  it('an open alarm survives a restart and no warning is added next to it', async () => {
+    const f = await make({ rules: [volts], activeRows: [openRow()] });
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    await f.host.flush(1000);
+    expect(pickups(f)).toEqual([]);
+    expect(f.instances['dropout']).not.toHaveBeenCalled();
+  });
+
+  it('the warning row that the database keeps under another id is the one closed', async () => {
+    const OTHER = '77777777-7777-4777-8777-777777777777';
+    const f = await make({ rules: [volts] });
+    f.instances['pickup']!.mockImplementation(async (i: { id: string; level: string }) => ({
+      kind: 'updated',
+      alarm: { id: i.level === 'hi' ? OTHER : i.id },
+    }));
+    // both transitions are queued before the warning's write has answered
+    await step(f, 'm1', 'v_an', 245);
+    await step(f, 'm1', 'v_an', 260);
+    await f.host.flush(1000);
+    expect(f.instances['dropout']!.mock.calls).toEqual([
+      [OTHER, expect.any(Date), 245, 'raised_to_alarm'],
+    ]);
+    await f.host.onModuleDestroy();
+  });
+
+  describe('beside other rules', () => {
+    const node = (id: string, parentId: string | null, kind: string, over: object) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      sortOrder: 0,
+      deviceId: null,
+      isTotal: false,
+      tariffTag: null,
+      ...over,
+    });
+    const incomer = [
+      node('site', null, 'site', { path: '/site/' }),
+      node('i1', 'site', 'meter', { deviceId: 'm1', isTotal: true, path: '/site/i1/' }),
+    ];
+    const demandId = '33333333-3333-4333-8333-333333333333';
+    const demand = (over: Record<string, unknown> = {}) =>
+      ruleRec({
+        id: demandId,
+        kind: 'demand_mdi',
+        name: 'Demand',
+        doc: {
+          schemaVersion: 1,
+          id: demandId,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'medium',
+          scope: { kind: 'all' },
+          delayOnS: 0,
+          delayOffS: 0,
+          ...over,
+        },
+      });
+    const levels = (f: Fixture, ruleId: string) =>
+      f.host.engine
+        .snapshots()
+        .filter((s) => s.ruleId === ruleId)
+        .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+        .map((s) => s.level);
+
+    it("a demand rule without percentages follows the site's two levels", async () => {
+      const f = await make({
+        rules: [demand()],
+        nodes: incomer,
+        contractMdiKw: 1000,
+        limits: { mdi_warning_pct: 70, mdi_alarm_pct: 80 },
+      });
+      await step(f, 'm1', 'p_dmd_present', 750);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a warning typed into the demand rule ends the alarm level it no longer has', async () => {
+      const f = await make({ rules: [demand()], nodes: incomer, contractMdiKw: 1000 });
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['high']);
+      f.setRules([demand({ warnPct: 80 })]);
+      await f.host.requestRebuild();
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it("a user's rule at the built-in limit reports it alone", async () => {
+      const mine = ruleRec(
+        { id: demandId },
+        {
+          id: demandId,
+          tagKey: 'v_ln_avg',
+          phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+          levels: { hi: { setpoint: 253, priority: 'high' } },
+        },
+      );
+      const f = await make({ rules: [volts, mine] });
+      await step(f, 'm1', 'v_an', 260);
+      await step(f, 'm1', 'v_an', 260);
+      expect(levels(f, demandId)).toEqual(['hi']);
+      expect(on(f)).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  it('a warning that becomes an alarm is stored as such', async () => {
+    const f = await make({ rules: [volts] });
+    await step(f, 'm1', 'v_an', 245);
+    expect(on(f)).toEqual(['hi']);
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    await f.host.flush(1000);
+    expect(pickups(f)).toHaveLength(2);
+    expect(f.instances['dropout']!.mock.calls.map((c) => c[3])).toEqual(['raised_to_alarm']);
+  });
+
+  it('a changed limit takes effect on the open alarm without a restart', async () => {
+    const limits: Record<string, number> = {};
+    const f = await make({ rules: [volts], limits });
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual(['hihi']);
+    Object.assign(limits, {
+      voltage_warning_deviation_pct: 20,
+      voltage_alarm_deviation_pct: 30,
+    });
+    await f.host.requestRebuild();
+    await step(f, 'm1', 'v_an', 260);
+    expect(on(f)).toEqual([]);
+  });
+
+  it('an open row of the old single power factor level is closed and raised again as the alarm level', async () => {
+    const f = await make({
+      rules: [seeded('power_factor', { min: null })],
+      activeRows: [
+        openRow({ kind: 'pf_min', level: '', tagKey: 'pf_total', direction: 'low', unit: '' }),
+      ],
+    });
+    expect(f.instances['dropout']).toHaveBeenCalledWith(
+      ROW,
+      expect.any(Date),
+      260,
+      'startup_close',
+    );
+    await step(f, 'm1', 'pf_total', 0.5);
+    expect(on(f)).toEqual(['lolo']);
   });
 });
 
