@@ -31,6 +31,7 @@ import {
   retirementShare,
 } from '@qtech-ems/contracts';
 import { Logger } from '@nestjs/common';
+import { withHeldCheckLimit } from '../../energy-guard/held-check-limit';
 import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
@@ -551,12 +552,6 @@ export async function withPeriodNote(
 }
 
 /**
- * Must stay below `APP_POOL_WAIT_MS`: the hanging check holds one of the few app database connections, and other
- * requests give up waiting for one after that time.
- */
-export const HELD_CHECK_LIMIT_MS = 2000;
-
-/**
  * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
  * cannot be read is said in the report; it never stops the report.
  */
@@ -568,11 +563,9 @@ export async function heldNotesFor(
   signal: AbortSignal,
 ): Promise<string[]> {
   if (!ports.heldNotes || deviceIds.length === 0) return [];
-  // Its own limit, shorter than the statement and the preview limit (both 10 s): a check that hangs is stopped
-  // and said in the report, instead of stopping the whole report.
-  const limit = AbortSignal.any([signal, AbortSignal.timeout(HELD_CHECK_LIMIT_MS)]);
+  // under its own limit: a check that hangs is said in the report instead of stopping the whole report
   try {
-    return await abortable(limit, () =>
+    return await withHeldCheckLimit(signal, (limit) =>
       ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, limit),
     );
   } catch (e) {

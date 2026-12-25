@@ -1,11 +1,12 @@
 import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
 import { APP_POOL_WAIT_MS } from '../../app-db/app-db.service';
+import { HELD_CHECK_LIMIT_MS } from '../../energy-guard/held-check-limit';
 import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { renderPdf } from '../render/pdf';
 import { co2Template } from './co2';
 import { energyUsageTemplate } from './energy-usage';
 import { powerFactorTemplate } from './power-factor';
-import { HELD_CHECK_LIMIT_MS, type ReportDataPorts } from './report-scope';
+import type { ReportDataPorts } from './report-scope';
 import { fakePorts, params } from './template.fixtures';
 
 const LINE = '1 reading was held for review when this report was made (A). It is not counted.';

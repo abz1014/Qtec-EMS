@@ -324,6 +324,28 @@ describe('held readings in reports (C-1)', () => {
     expect(heldLines(await preview('co2'))).toEqual([one('Main')]);
   }, 60_000);
 
+  it('the lines for the report on screen answer "Could not check" and leave other requests working', async () => {
+    const lock = new Client({ connectionString: fixture.dsn });
+    await lock.connect();
+    const url = `/energy-guard/report-notes?deviceIds=d-main&from=${at(-60)}&to=${at(60)}`;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+      const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+      await new Promise((r) => setTimeout(r, 200));
+      // the sign-in check and the list each need one of the same few connections
+      expect((await call('GET', '/devices')).statusCode).toBe(200);
+      for (const r of await Promise.all(two)) {
+        expect(r.statusCode).toBe(200);
+        expect(r.json()).toEqual({ notes: [HELD_NOTE_FAILED] });
+      }
+    } finally {
+      await lock.query('ROLLBACK');
+      await lock.end();
+    }
+    expect(await reportNotes('d-main', at(-60), at(60))).toEqual([one('Main')]);
+  }, 60_000);
+
   it('says a decision is not in the totals yet, until the recount has run', async () => {
     const items = (await call('GET', '/energy-guard/held?deviceId=d-feed')).json().items;
     expect(items).toHaveLength(1);
