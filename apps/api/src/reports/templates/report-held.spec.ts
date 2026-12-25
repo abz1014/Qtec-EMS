@@ -1,10 +1,11 @@
 import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { APP_POOL_WAIT_MS } from '../../app-db/app-db.service';
 import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { renderPdf } from '../render/pdf';
 import { co2Template } from './co2';
 import { energyUsageTemplate } from './energy-usage';
 import { powerFactorTemplate } from './power-factor';
-import type { ReportDataPorts } from './report-scope';
+import { HELD_CHECK_LIMIT_MS, type ReportDataPorts } from './report-scope';
 import { fakePorts, params } from './template.fixtures';
 
 const LINE = '1 reading was held for review when this report was made (A). It is not counted.';
@@ -27,6 +28,11 @@ const ports = (lines: string[] | null, asked: Query[] = []): ReportDataPorts => 
         },
       }
     : {}),
+});
+
+// a check that keeps a connection longer than others wait for one makes them fail
+it('the held check gives up before a wait for an app database connection does', () => {
+  expect(HELD_CHECK_LIMIT_MS).toBeLessThan(APP_POOL_WAIT_MS);
 });
 
 describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) => {
@@ -69,7 +75,7 @@ describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) 
     await expect(template.build(x, p, stop.signal)).rejects.toThrow();
   });
 
-  it('a check that never answers is stopped after 3 s and said in the report', async () => {
+  it('a check that never answers is stopped after 2 s and said in the report', async () => {
     let asked: AbortSignal | undefined;
     const m = await build({
       ...fakePorts(),

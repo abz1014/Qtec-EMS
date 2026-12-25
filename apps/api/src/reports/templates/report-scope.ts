@@ -550,7 +550,11 @@ export async function withPeriodNote(
   return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
 }
 
-const HELD_CHECK_LIMIT_MS = 3000;
+/**
+ * Must stay below `APP_POOL_WAIT_MS`: the hanging check holds one of the few app database connections, and other
+ * requests give up waiting for one after that time.
+ */
+export const HELD_CHECK_LIMIT_MS = 2000;
 
 /**
  * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
