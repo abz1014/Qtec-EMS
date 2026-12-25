@@ -34,6 +34,7 @@ import {
   scopeSourcesText,
   trimTrailingEmpty,
   type ReportDataPorts,
+  heldNotesFor,
 } from './report-scope';
 import { ENERGY_TAG, bucketValue } from './energy-usage';
 
@@ -188,6 +189,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
 
       const notes = [
         ...(win.notice ? [win.notice] : []),
+        ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG, REACTIVE_TAG], win, signal)),
         ...win.longPeriodNotes,
         ...scopeNotes(scope),
         ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
