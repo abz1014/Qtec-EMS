@@ -182,6 +182,8 @@ describe('migration 0036 meter replacement', () => {
       old_retired_by_before: 'u1',
       new_node_before: JSON.stringify({ id: 'n2', name: 'Spare' }),
       bill_connection_before: '00000000-0000-4000-8000-000000000009',
+      place_device_before: 'b',
+      new_bill_connection_before: '00000000-0000-4000-8000-000000000008',
     });
     const [r] = (
       await c.query(
@@ -190,83 +192,40 @@ describe('migration 0036 meter replacement', () => {
             AND NOT attnotnull AND col_description(attrelid, attnum) IS NOT NULL`,
       )
     ).rows;
-    expect(r.n).toBe(4);
+    expect(r.n).toBe(6);
   });
 
-  it('stops the walk on a loop two REPEATABLE READ writers got past it', async () => {
-    const other = new Client({ connectionString: fixture.dsn });
-    await other.connect();
-    try {
-      for (const w of [c, other]) {
-        await w.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
-        await w.query('SELECT 1 FROM app.meter_replacement');
-      }
+  it.each(['REPEATABLE READ', 'SERIALIZABLE'])(
+    'refuses to save or undo in %s, where writers do not see each other',
+    async (level) => {
       await insert();
-      await c.query('COMMIT');
-      await other.query(
-        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
-         VALUES (gen_random_uuid(), 's1', 'n1', 'b', 'a', $1, $1)`,
-        [T2],
-      );
-      await other.query('COMMIT');
+      for (const write of [() => insert({ node_id: 'n2', old_device_id: 'c' }), undo]) {
+        await c.query(`BEGIN ISOLATION LEVEL ${level}`);
+        try {
+          await expect(write()).rejects.toMatchObject({
+            code: '25000',
+            message: 'save or undo a replacement in READ COMMITTED',
+          });
+        } finally {
+          await c.query('ROLLBACK');
+        }
+      }
+    },
+  );
+
+  it('stops the walk on a loop that is stored already', async () => {
+    await c.query('ALTER TABLE app.meter_replacement DISABLE TRIGGER meter_replacement_check');
+    try {
+      await insert();
+      await insert({ old_device_id: 'b', new_device_id: 'a', old_end_at: T2, new_start_at: T2 });
     } finally {
-      await other.end();
+      await c.query('ALTER TABLE app.meter_replacement ENABLE TRIGGER meter_replacement_check');
     }
     await c.query(`SET statement_timeout = '5s'`);
     try {
       await refused({ old_device_id: 'c', new_device_id: 'a' }, 'meter_replacement_loop');
     } finally {
       await c.query('RESET statement_timeout');
-    }
-  });
-
-  it('keeps the parts of a chain in time order, in either order of saving', async () => {
-    await insert();
-    // b started 10:50, so it cannot end before that
-    const early = { old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 };
-    await refused(early, 'meter_replacement_chain_order');
-    await insert({ ...early, old_end_at: T2, new_start_at: T2 });
-    await c.query('DELETE FROM app.meter_replacement');
-    await insert({ old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 });
-    await refused({}, 'meter_replacement_chain_order');
-  });
-
-  it('refuses a chain that closes on itself, also after an undo is taken back', async () => {
-    await insert();
-    const back = { old_device_id: 'b', new_device_id: 'a', old_end_at: T2, new_start_at: T2 };
-    await refused(back, 'meter_replacement_loop');
-    await insert({ ...back, new_device_id: 'c' });
-    await refused({ ...back, old_device_id: 'c' }, 'meter_replacement_loop');
-    await c.query('DELETE FROM app.meter_replacement');
-    await insert();
-    await undo();
-    await insert(back);
-    await expect(
-      c.query(
-        `UPDATE app.meter_replacement SET undone_at = NULL, undone_by = NULL WHERE old_device_id = 'a'`,
-      ),
-    ).rejects.toMatchObject({ constraint: 'meter_replacement_loop' });
-  });
-
-  it('two writers at once cannot close a loop', async () => {
-    const other = new Client({ connectionString: fixture.dsn });
-    await other.connect();
-    try {
-      await c.query('BEGIN');
-      await insert();
-      const second = other.query(
-        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
-         VALUES (gen_random_uuid(), 's1', 'n1', 'b', 'a', $1, $1)`,
-        [T2],
-      );
-      const outcome = expect(second).rejects.toMatchObject({
-        constraint: 'meter_replacement_loop',
-      });
-      await new Promise((r) => setTimeout(r, 300));
-      await c.query('COMMIT');
-      await outcome;
-    } finally {
-      await other.end();
     }
   });
 

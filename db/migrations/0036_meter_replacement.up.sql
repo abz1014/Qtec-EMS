@@ -32,6 +32,8 @@ CREATE TABLE app.meter_replacement (
   old_retired_by_before  text,
   new_node_before        jsonb,
   bill_connection_before uuid,
+  place_device_before        text,
+  new_bill_connection_before uuid,
   created_at    timestamptz      NOT NULL DEFAULT now(),
   created_by    text,
   undone_at     timestamptz,
@@ -59,6 +61,10 @@ COMMENT ON COLUMN app.meter_replacement.new_node_before IS
   'The new meter''s own tree node, removed by the save; empty = the meter was unassigned';
 COMMENT ON COLUMN app.meter_replacement.bill_connection_before IS
   'Utility connection of the old meter before the save moved it; empty = none. No key: the connection may be gone';
+COMMENT ON COLUMN app.meter_replacement.place_device_before IS
+  'Meter at the node before the save (the new meter may be there already); empty = none';
+COMMENT ON COLUMN app.meter_replacement.new_bill_connection_before IS
+  'Utility connection of the new meter before the save; empty = none. No key: the connection may be gone';
 CREATE UNIQUE INDEX meter_replacement_old_uq ON app.meter_replacement (old_device_id) WHERE undone_at IS NULL;
 CREATE UNIQUE INDEX meter_replacement_new_uq ON app.meter_replacement (new_device_id) WHERE undone_at IS NULL;
 CREATE INDEX meter_replacement_site_idx ON app.meter_replacement (site_id);
@@ -68,6 +74,10 @@ CREATE FUNCTION app.meter_replacement_check() RETURNS trigger
 DECLARE
   v_device text;
 BEGIN
+  -- the checks below must see what other writers committed while this one waited for the lock
+  IF current_setting('transaction_isolation') IN ('repeatable read', 'serializable') THEN
+    RAISE EXCEPTION 'save or undo a replacement in READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
+  END IF;
   -- writers of one site take turns, so two of them cannot each add one half of a loop, and a link cannot be added
   -- to a chain while its newest link is being undone
   PERFORM pg_advisory_xact_lock(hashtextextended('meter_replacement:' || NEW.site_id, 0));
@@ -96,8 +106,8 @@ BEGIN
     SELECT r.new_device_id INTO v_device FROM app.meter_replacement r
      WHERE r.old_device_id = v_device AND r.undone_at IS NULL AND r.id <> NEW.id;
     EXIT WHEN NOT FOUND;
-    -- reaching the new meter again: a loop is stored already (two REPEATABLE READ writers do not see each other),
-    -- and the walk would never end
+    -- reaching the new meter again: a loop is stored already (only possible past this trigger), and the walk would
+    -- never end
     IF v_device = NEW.old_device_id OR v_device = NEW.new_device_id THEN
       RAISE EXCEPTION 'meter % is already later in this chain', NEW.old_device_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_loop';
