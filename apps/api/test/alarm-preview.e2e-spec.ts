@@ -10,6 +10,7 @@ import {
 } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { BillingService } from '../src/billing/billing.service';
 import {
   SessionRepository,
   SettingsRepository,
@@ -107,7 +108,7 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
          ('p-a', 'v_an', 'V', false), ('p-a', 'v_bn', 'V', false), ('p-a', 'v_cn', 'V', false),
          ('p-a', 'pf_total', '', false), ('p-a', 'pf_total_lead', '', false), ('p-a', 'p_total', 'W', false),
          ('p-b', 'v_an', 'V', false), ('p-b', 'p_total', 'kW', false), ('p-b', 'p_dmd_present', 'kW', false),
-         ('p-c', 'v_flap', 'V', false), ('mtr-11', 'v_an', 'V', false)`,
+         ('p-c', 'v_flap', 'V', false), ('p-c', 'p_dmd_present', 'kW', false), ('mtr-11', 'v_an', 'V', false)`,
     );
     const high: Cell = [258, 262, 260];
     // p-a voltage: runs of 5, 1, 5 (across the border of two parts of a split preview) and (a missing minute splits it) 4 + 4
@@ -152,6 +153,8 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     for (let i = 0; i < 20; i++)
       flap[String(9000 + i)] = i % 2 === 0 ? [258, 262, 260] : [246, 248, 247];
     await series('p-c', 'v_flap', [229, 231, 230], flap);
+    // p-c: an hour at 87 % of the contract demand, between the warning (85 %) and the alarm (90 %)
+    await series('p-c', 'p_dmd_present', [500, 500, 500], range(6000, 6059, [870, 870, 870]));
     // the retired meter swings as well: it must never count
     await series('mtr-11', 'v_an', [229, 231, 230], range(600, 604, high));
     await pg.query('ANALYZE sample_1m');
@@ -287,19 +290,47 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     it('needs the contract MDI of the site', async () => {
       const res = await eng(demand());
       expect(res.status).toBe(422);
-      expect(JSON.stringify(res.body)).toContain('contract MDI');
+      expect(JSON.stringify(res.body)).toContain('Set the sanctioned load in Setup');
+    });
+
+    it('with two connections names the site setting, which has no bill page field', async () => {
+      const billing = app.get(BillingService);
+      await (
+        await billing.createConnection('s1', { name: 'Second bill', billingDay: null }, null)
+      ).show();
+      const second = (await billing.get('s1')).connections.find((c) => c.name === 'Second bill')!;
+      const res = await eng(demand());
+      await (await billing.deleteConnection('s1', second.id, String(second.revision))).show();
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain(
+        'Set the contract maximum demand in Setup › Limits and targets',
+      );
     });
 
     it('counts warn and high pick-ups of the pinned meter as a share of the MDI', async () => {
-      await app.get(SettingsRepository).put('s1', SETTING_CONTRACT_MDI_KW, { v: 1000 });
+      // the value exists only as the sanctioned load: the preview must read it
+      const billing = app.get(BillingService);
+      const [connection] = (await billing.get('s1')).connections;
+      await billing.addLoad(
+        's1',
+        connection!.id,
+        { revision: connection!.revision, startDate: null, kw: 1000 },
+        null,
+      );
       const res = await eng(demand({ highPct: 100 }));
       expect(res.body).toMatchObject({
         count: 3,
         perDevice: [{ deviceId: 'p-b', deviceName: 'Feeder B', count: 3 }],
         devicesEvaluated: 1,
       });
-      expect((await eng(demand())).body.count).toBe(2); // warn only (default 90 %)
+      expect((await eng(demand())).body.count).toBe(2); // no own value: warning 85 %, alarm 90 %
       expect((await eng(demand({ highPct: 100, delayOnS: 240 }))).body.count).toBe(1);
+    });
+
+    it('counts the warning of a rule without its own percentages, as the engine raises it', async () => {
+      await app.get(SettingsRepository).put('s1', SETTING_CONTRACT_MDI_KW, { v: 1000 });
+      const res = await eng(demand({ source: { mode: 'meter', deviceId: 'p-c' } }));
+      expect(res.body.perDevice).toEqual([{ deviceId: 'p-c', deviceName: 'Feeder C', count: 1 }]);
     });
 
     it('refuses a demand rule with no meter to read, and a pin that is retired', async () => {

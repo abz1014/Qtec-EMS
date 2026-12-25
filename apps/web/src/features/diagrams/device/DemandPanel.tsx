@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, EmptyState, Panel, Pill, Segmented, Skeleton } from '@/design';
 import { EChart, buildLineOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { RotateCw } from 'lucide-react';
+import { useSingleConnection } from '@/features/setup/v2/bill/useBilling';
 import { api } from '@/shared/api/client';
 import { queryKeys, usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
@@ -39,6 +40,8 @@ export function DemandPanel({
   const hierarchy = useHierarchy();
   const settings = useSiteSettings(hierarchy.data?.siteId);
   const mdiKw = settings.data?.contractMdiKw ?? null;
+  // with one utility connection the figure is typed on the bill page
+  const single = useSingleConnection();
   const cut = usePeriodCut();
   const todayText = useTodayLabel();
   const range = useMemo(() => presetRange(period, Date.now(), cut), [period, cut]);
@@ -173,7 +176,10 @@ export function DemandPanel({
                   </Pill>
                 </div>
                 <p className="mt-2 text-xs text-[var(--muted)]">
-                  Set it in Setup › Site settings to see the peak as a share of the contract.
+                  {single
+                    ? 'Set the sanctioned load in Setup › Utility connection (bill)'
+                    : 'Set it in Setup › Limits and targets'}{' '}
+                  to see the peak as a share of the contract.
                 </p>
               </div>
             ) : (

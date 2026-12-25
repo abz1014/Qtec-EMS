@@ -39,6 +39,13 @@ describe('uiFlags', () => {
     expect(uiOverride('?ui=reset')).toBeNull();
   });
 
+  it('Reports has no legacy screen: ?ui=v1 does not switch it, Saved Reports still switches', () => {
+    expect(uiOverride('?ui=v1')).toBe('v1');
+    expect(isV2Path('/reports', '')).toBe(true);
+    expect(isV2Path('/reports/energy-usage', '?ui=v1')).toBe(true);
+    expect(isV2Path('/saved-reports', '')).toBe(false);
+  });
+
   it('login and unknown pages never use the redesign shell', () => {
     uiOverride('?ui=v2');
     expect(isV2Path('/login', '')).toBe(false);
@@ -75,5 +82,11 @@ describe('tab memory', () => {
     expect(rememberedTabPath('trends', '')).toBe('/trends/energy');
     rememberTabPath('trends', '/trends/site-load');
     expect(rememberedTabPath('trends', '')).toBeNull();
+  });
+
+  it('keeps the remembered report page under ?ui=v1', () => {
+    uiOverride('?ui=v1');
+    rememberTabPath('reports', '/reports/energy-usage');
+    expect(rememberedTabPath('reports', '')).toBe('/reports/energy-usage');
   });
 });

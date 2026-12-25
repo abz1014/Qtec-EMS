@@ -1,6 +1,7 @@
 import type { HierarchyNode } from "./hierarchy";
 import type { NodeEnergyBasis } from "./energy";
 import type { BalanceSource } from "./balance";
+import { COVERAGE_LOSS_MIN, COVERAGE_MISSING_BELOW } from "./coverage";
 
 /** The part of a hierarchy node the plan needs. */
 export type NodeLike = Pick<
@@ -13,6 +14,11 @@ export interface DeviceAmount {
   /** Sum of the buckets in kWh-family units; null when there was no value at all. */
   total: number | null;
   complete: boolean;
+  /**
+   * Share of the period the device has data for, 0..1 (estimated gap minutes count as covered). Absent = not measured:
+   * only "has a value" counts. Under COVERAGE_MISSING_BELOW the meter is missing, under COVERAGE_LOSS_MIN it is "low".
+   */
+  coverage?: number | null;
 }
 
 export interface NodeAmount {
@@ -28,10 +34,14 @@ export interface NodeAmount {
   unmeteredCoverage: NodeCoverageIds | null;
 }
 
-/** Meter NODE ids: `expected` are the live ones a total is made of, `missing` those among them without data. */
+/**
+ * Meter NODE ids: `expected` are the live ones a total is made of, `missing` those among them without data (or under
+ * 90% of the period, owner answer 19), `low` those with 90% up to 95% (they block the unmetered figure, answer 18).
+ */
 export interface NodeCoverageIds {
   expected: string[];
   missing: string[];
+  low?: string[];
 }
 
 /**
@@ -260,17 +270,23 @@ export function planNodeEnergy(
       coverage: union(measured.map((m) => m.coverage)),
     };
   };
-  const union = (list: readonly NodeCoverageIds[]): NodeCoverageIds => ({
-    expected: [...new Set(list.flatMap((c) => c.expected))],
-    missing: [...new Set(list.flatMap((c) => c.missing))],
-  });
+  const union = (list: readonly NodeCoverageIds[]): NodeCoverageIds => {
+    const missing = [...new Set(list.flatMap((c) => c.missing))];
+    const low = [...new Set(list.flatMap((c) => c.low ?? []))].filter((id) => !missing.includes(id));
+    return {
+      expected: [...new Set(list.flatMap((c) => c.expected))],
+      missing,
+      ...(low.length > 0 ? { low } : {}),
+    };
+  };
   const NONE: NodeCoverageIds = { expected: [], missing: [] };
   /** The remainder is only valid when nothing behind it is missing. */
   const remainder = (
     t: number | null,
     c: number | null,
     cov: NodeCoverageIds,
-  ): number | null => (cov.missing.length > 0 || t === null || c === null ? null : t - c);
+  ): number | null =>
+    cov.missing.length > 0 || (cov.low?.length ?? 0) > 0 || t === null || c === null ? null : t - c;
 
   function visit(n: NodeLike): NodeAmount {
     const done = out.get(n.id);
@@ -280,6 +296,9 @@ export function planNodeEnergy(
       const a = n.deviceId ? amountOf(n.deviceId) : undefined;
       const retiredHere = n.deviceId !== null && !!opts.retired?.has(n.deviceId);
       const has = (a?.total ?? null) !== null;
+      const share = has ? (a?.coverage ?? null) : 0;
+      const gone = !has || (share !== null && share < COVERAGE_MISSING_BELOW);
+      const low = !gone && share !== null && share < COVERAGE_LOSS_MIN;
       res = {
         basis: "meter",
         total: a?.total ?? null,
@@ -288,7 +307,7 @@ export function planNodeEnergy(
         unmeteredTotal: null,
         coverage: retiredHere
           ? NONE
-          : { expected: [n.id], missing: has ? [] : [n.id] },
+          : { expected: [n.id], missing: gone ? [n.id] : [], ...(low ? { low: [n.id] } : {}) },
         unmeteredCoverage: null,
       };
     } else if (isDiagram(n)) {

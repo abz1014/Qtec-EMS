@@ -1,3 +1,4 @@
+import { emptyDeviceSettings } from '@qtech-ems/contracts';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,8 +13,12 @@ const h = vi.hoisted(() => ({
   },
   stats: undefined as unknown,
   mdi: 1000 as number | null,
+  single: false,
 }));
 
+vi.mock('@/features/setup/v2/bill/useBilling', () => ({
+  useSingleConnection: () => h.single,
+}));
 vi.mock('@/design/charts/presets', () => ({ PresetChart: () => <div data-testid="chart" /> }));
 vi.mock('@/shared/hierarchy', () => ({ useHierarchy: () => ({ data: { siteId: 's' } }) }));
 vi.mock('@/shared/api/queries', () => ({
@@ -62,13 +67,8 @@ const base = (over: Partial<TabProps> = {}): TabProps => ({
 });
 
 const settings = (ratedCurrentA: number | null) => ({
-  deviceId: 'm02',
+  ...emptyDeviceSettings('m02'),
   ratedCurrentA,
-  nominalVoltageV: null,
-  ratedKva: null,
-  wiring: null,
-  updatedAt: null,
-  updatedBy: null,
 });
 
 const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
@@ -138,11 +138,18 @@ describe('Energy & Demand', () => {
       screen.getByText('Today peak, share of contract MDI').parentElement!.textContent,
     ).toContain('50.0 %');
   });
-  it('says Contract MDI not set and shows no share without one', () => {
-    h.mdi = null;
-    wrap(<EnergyDemandTab {...base()} />);
-    expect(screen.getByText('Contract MDI not set')).toBeTruthy();
-  });
+  it.each([
+    [true, 'Not set: Setup › Utility connection (bill)'],
+    [false, 'Not set: Setup › Limits and targets'],
+  ])(
+    'without a contract figure (one bill: %s) shows no share and names the place',
+    (one, words) => {
+      h.mdi = null;
+      h.single = one;
+      wrap(<EnergyDemandTab {...base()} />);
+      expect(screen.getByText(words)).toBeTruthy();
+    },
+  );
   it('net energy notes follow the counters', () => {
     wrap(
       <EnergyDemandTab {...base({ readings: rd({ e_act_del: [5_000_000, 'Wh'] }), tags: [] })} />,
@@ -186,6 +193,11 @@ describe('Setup tab: wiring', () => {
     setup(settings(null));
     expect(screen.getByText('Wiring')).toBeTruthy();
     expect(screen.getByText('4-wire')).toBeTruthy();
+  });
+  it('names which level each tolerance is (N-12)', () => {
+    setup(settings(null));
+    expect(screen.getByText('Voltage alarm tolerance')).toBeTruthy();
+    expect(screen.getByText('Frequency warning tolerance')).toBeTruthy();
   });
   it('shows no Wiring row on SQL Server', () => {
     setup({ ...settings(null), wiringSupported: false });

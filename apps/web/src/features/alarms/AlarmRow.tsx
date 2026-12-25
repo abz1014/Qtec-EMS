@@ -8,6 +8,7 @@ import { useAckAlarm } from '@/shared/api/queries';
 import { fmtSiteDateTime } from '@/shared/lib/time';
 import { PRIORITY_META, describeAlarm, fmtDuration, fmtValue, trendTag } from './model';
 import './alarms.css';
+import { RAISED_TEXT, raisedToAlarm } from './v2/model';
 
 /** One alarm: priority bar, plain-language cause and action, readings, acknowledge and links. */
 export function AlarmRow({
@@ -66,6 +67,7 @@ export function AlarmRow({
           <Pill tone={active ? 'bad' : 'ok'}>{active ? 'Active' : 'Cleared'}</Pill>
         </div>
         <p className="mt-1 text-sm text-ink">{text.cause}</p>
+        {raisedToAlarm(alarm) && <p className="mt-0.5 text-sm text-ink">{RAISED_TEXT}</p>}
         <p className="mt-0.5 text-sm text-muted">What to do: {text.action}</p>
         <dl className="q-alarm-facts">
           {alarm.peakValue !== null && (

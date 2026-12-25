@@ -1,12 +1,16 @@
 import {
-  bucketStarts,
   isNonMeteredKind,
+  periodNeedsSubHourData,
+  SUB_HOUR_DAY_START_MESSAGE,
+  rebucketManyToProductionPeriods,
+  reportBucketStarts,
+  reportPeriodWindow,
+  reportMidnightNote,
+  reportRangeText,
+  reportRawRange,
   reportRollup,
-  resolvePeriod,
+  reportUsesProductionDay,
   siteParts,
-  startOfSiteDay,
-  startOfSiteHour,
-  startOfSiteMonth,
   toSiteIso,
   SITE_OFFSET_MS,
   type AverageBasis,
@@ -17,13 +21,17 @@ import {
   type HierarchyNode,
   type HierarchyResponse,
   type HierarchyRetiredDevice,
+  type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
+  type PeriodCut,
   type PeriodGrain,
   type ReportModel,
   type ReportParams,
   retirementShare,
 } from '@qtech-ems/contracts';
+import { Logger } from '@nestjs/common';
+import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
 import {
@@ -146,7 +154,7 @@ export type ReportDataPorts = ScopePorts & {
   deviceEnergy(
     q: { siteId: string; deviceId: string; from: Date; to: Date; grain: EnergyGrain },
     signal: AbortSignal,
-  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[] }>;
+  ): Promise<{ device: NodeEnergyDevice | null; warnings: string[]; reason?: MissingReason }>;
   /**
    * The time with data the Energy Usage average divides by (`EnergyAverageService.average`, B-1): the selected meters'
    * hours counted in production days, months or hours up to `now`. Epoch milliseconds in, the basis out.
@@ -181,11 +189,16 @@ export type ReportDataPorts = ScopePorts & {
   ): Promise<PortStatEntry[][][]>;
   /** `GET /cost` with grain total; empty `nodeIds` is the site total. */
   cost(q: { nodeIds: string[]; from: Date; to: Date }, signal: AbortSignal): Promise<CostResponse>;
-  /** Site settings: contract MDI and emission factor (null = not set). */
+  /** Site settings: contract MDI, emission factor, PF minimum and MDI warning level (null = not set). */
   siteSettings(
     siteId: string,
     signal: AbortSignal,
-  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }>;
+  ): Promise<{
+    contractMdiKw: number | null;
+    emissionFactorKgPerKwh: number | null;
+    pfAlarmMin?: number | null;
+    mdiAlarmPct?: number | null;
+  }>;
   /** `DataHealthService.summary` for the site: every device that has analog tags. `to` is never in the future. */
   availability(
     q: { siteId: string; from: Date; to: Date },
@@ -384,11 +397,11 @@ export function dateTimeLabel(ms: number): string {
   return `${p2(p.d)} ${MON[p.m]} ${p2(p.h)}:${p2(siteMinute(ms))}`;
 }
 
-/** "03 Dec 2026" or "04 Nov 2026 to 03 Dec 2026" for a range whose end is exclusive (web `rangeText`). */
-export function rangeText(from: number, to: number): string {
-  const last = to - DAY;
-  return from >= last ? siteDateText(from) : `${siteDateText(from)} to ${siteDateText(last)}`;
-}
+/**
+ * "03 Dec 2026", "04 Nov 2026 to 03 Dec 2026" for a range between midnights (end exclusive), and with times
+ * ("01 Dec 2026 06:00 to 08 Dec 2026 06:00") for a range cut on the production day (web `rangeText`).
+ */
+export const rangeText = reportRangeText;
 
 export const rollupLabel = (g: PeriodGrain): string =>
   g === 'hour' ? 'Hourly' : g === 'day' ? 'Daily' : 'Monthly';
@@ -423,49 +436,67 @@ export interface ReportWindow {
   grain: PeriodGrain;
   /** Set when the requested rollup was replaced (hourly over more than 7 days). */
   notice: string | null;
+  /**
+   * The notes of a production window too long to be cut on the production day; empty otherwise. Templates that do
+   * not print all of `notes` print these.
+   */
+  longPeriodNotes: string[];
   /** Bucket starts. The first bucket is the one that contains `from` (a partial first month is kept). */
   buckets: number[];
   labels: string[];
-  /** "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)" (the end is the last millisecond of the period). */
+  /** "01 Dec 2026 to 03 Dec 2026 (Pakistan Time)", with times on the production day ("01 Dec 2026 06:00 to 08 Dec 2026 06:00"). */
   periodText: string;
   rollupText: string;
   notes: string[];
+  /**
+   * The site calendar when the window is cut on the production day (F-1c): its day and month buckets are production
+   * days and months, so the energy of a bucket is added up from hours (`energyReadGrain`, `shapeEnergy`).
+   */
+  production: PeriodCut | null;
 }
 
 /**
  * The period of a report, in site time (PKT), the same for all six templates. A running period stops at the end
- * of today (the web `clampToToday`, which the energy parity test pins). Always uses the request's `rollup`. The
- * bucket list is built here and never from `estimateReportRows`, which drops a partial first month.
+ * of the running day (the web `clampToToday`, which the energy parity test pins). Always uses the request's `rollup`.
+ * The bucket list is built here and never from `estimateReportRows`, which drops a partial first month.
+ *
+ * `cut` is the site's production calendar (F-1c). A window that starts on a production-day start (a day, week or month
+ * preset, or the range the web app sends for one) is cut on the production day; every other window, and the Demand
+ * (MDI) report, is cut at site midnight as before.
  */
-export function reportWindow(params: ReportParams, now: number): ReportWindow {
-  let from: number;
-  let to: number;
-  if (params.period === 'custom') {
-    from = Date.parse(params.from ?? '');
-    to = Date.parse(params.to ?? '');
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from)
-      throw new ReportError('Choose a valid start and end for the custom range.');
-  } else {
-    const c = resolvePeriod(params.period, now).current;
-    from = c.from;
-    to = c.to;
-  }
-  to = Math.max(from + DAY, Math.min(to, startOfSiteDay(now) + DAY));
+export function reportWindow(
+  params: ReportParams,
+  now: number,
+  cut?: PeriodCut | null,
+): ReportWindow {
+  const raw = reportRawRange(params, now, cut);
+  if (
+    params.period === 'custom' &&
+    (!Number.isFinite(raw.from) || !Number.isFinite(raw.to) || raw.to <= raw.from)
+  )
+    throw new ReportError('Choose a valid start and end for the custom range.');
+  const { from, to, production, tooLongForProduction } = reportPeriodWindow(params, now, cut);
+  if (production && periodNeedsSubHourData(production, from, to))
+    throw new ReportError(SUB_HOUR_DAY_START_MESSAGE);
   const r = reportRollup(from, to, params.rollup);
   const grain = r.rollup;
-  const first =
-    grain === 'hour'
-      ? startOfSiteHour(from)
-      : grain === 'day'
-        ? startOfSiteDay(from)
-        : startOfSiteMonth(from);
-  const buckets = bucketStarts(first, to, grain);
+  const { first, starts: buckets } = reportBucketStarts(from, to, grain, production);
   const multiDay = grain === 'hour' && to - from > DAY;
   const multiYear = grain === 'month' && siteParts(from).y !== siteParts(to - 1).y;
   const labels = buckets.map((t) => bucketLabel(t, grain, { multiDay, multiYear }));
   const notes: string[] = [];
   if (r.notice) notes.push(r.notice);
-  if (first !== from) notes.push('The first period is partial: it starts inside the period.');
+  const longPeriodNotes: string[] = [];
+  if (tooLongForProduction)
+    longPeriodNotes.push(
+      'This period is longer than 62 days, so its days and months are cut at midnight, not on the production day.',
+    );
+  if (first !== from) {
+    const partial = 'The first period is partial: it starts inside the period.';
+    if (tooLongForProduction) longPeriodNotes.push(partial);
+    else notes.push(partial);
+  }
+  notes.push(...longPeriodNotes);
   const a = siteDateText(from);
   const b = siteDateText(to - 1);
   return {
@@ -475,10 +506,101 @@ export function reportWindow(params: ReportParams, now: number): ReportWindow {
     notice: r.notice,
     buckets,
     labels,
-    periodText: `${a === b ? a : `${a} to ${b}`} (Pakistan Time)`,
+    longPeriodNotes,
+    // a window that starts at a day start shows its times, also when it is too long to be cut on it
+    periodText:
+      production || tooLongForProduction
+        ? `${reportRangeText(from, to)} (Pakistan Time)`
+        : `${a === b ? a : `${a} to ${b}`} (Pakistan Time)`,
     rollupText: rollupLabel(grain),
     notes,
+    production,
   };
+}
+
+/**
+ * `reportWindow` with the site's production calendar read through the ports (F-1c). A port set without
+ * `productionCut`, or a template that keeps midnight (Demand), gives the midnight window of old.
+ */
+export async function reportWindowFor(
+  ports: ReportPorts,
+  params: ReportParams,
+  now: number,
+  signal: AbortSignal,
+): Promise<ReportWindow> {
+  const cut =
+    reportUsesProductionDay(params.template) && ports.productionCut
+      ? await abortable(signal, () => ports.productionCut!(params.siteId, signal))
+      : null;
+  return reportWindow(params, now, cut);
+}
+
+/** Adds the line under the period when this report's days run from midnight and the dashboards' days do not. */
+export async function withPeriodNote(
+  model: ReportModel,
+  ports: ReportPorts,
+  params: ReportParams,
+  signal: AbortSignal,
+  now: number = Date.now(),
+): Promise<ReportModel> {
+  if (!reportUsesProductionDay(params.template) || !ports.productionCut) return model;
+  const cut = await abortable(signal, () => ports.productionCut!(params.siteId, signal));
+  const w = reportPeriodWindow(params, now, cut);
+  const note = reportMidnightNote(params.period, w.from, w.to, cut, now);
+  return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
+}
+
+/**
+ * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
+ * cannot be read is said in the report; it never stops the report.
+ */
+export async function heldNotesFor(
+  ports: ReportPorts,
+  deviceIds: readonly string[],
+  tagKeys: readonly string[],
+  win: { from: number; to: number },
+  signal: AbortSignal,
+): Promise<string[]> {
+  if (!ports.heldNotes || deviceIds.length === 0) return [];
+  try {
+    return await abortable(signal, () =>
+      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+    );
+  } catch (e) {
+    if (signal.aborted) throw e;
+    new Logger('Reports').error(`held energy readings could not be read: ${toError(e).message}`);
+    return [HELD_NOTE_FAILED];
+  }
+}
+
+/**
+ * The grain the energy service is asked for: a production window's days and months are not site-midnight days and
+ * months, so they are read as hours and added up (`shapeEnergy`). Every other window is read at its own grain.
+ */
+export const energyReadGrain = (w: Pick<ReportWindow, 'grain' | 'production'>): EnergyGrain =>
+  w.production && w.grain !== 'hour' ? 'hour' : w.grain;
+
+/** Adds hour series up into the window's production days or months; other windows pass through. */
+export function shapeEnergy(
+  w: Pick<ReportWindow, 'grain' | 'production'>,
+  d: NodeEnergy,
+): NodeEnergy {
+  if (!w.production || w.grain === 'hour') return d;
+  const series = rebucketManyToProductionPeriods(
+    d.devices.map((x) => x.series),
+    w.production,
+    w.grain,
+  );
+  return { ...d, grain: w.grain, devices: d.devices.map((x, i) => ({ ...x, series: series[i]! })) };
+}
+
+/** `shapeEnergy` for one meter's answer. */
+export function shapeDevice(
+  w: Pick<ReportWindow, 'grain' | 'production'>,
+  d: NodeEnergyDevice | null,
+): NodeEnergyDevice | null {
+  if (!d || !w.production || w.grain === 'hour') return d;
+  return { ...d, series: rebucketManyToProductionPeriods([d.series], w.production, w.grain)[0]! };
 }
 
 /** Index of the bucket that holds `t`, or -1 when it is before the first bucket. */

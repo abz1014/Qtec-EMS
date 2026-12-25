@@ -1,6 +1,14 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import {
+  SUB_HOUR_DAY_START_MESSAGE,
+  averageBasis,
+  periodNeedsSubHourData,
+  type CostResponse,
+  type EnergyUsageReportDoc,
+  type HeldReportNotes,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import {
@@ -34,6 +42,8 @@ export interface RunParams {
   from: number;
   /** Exclusive. */
   to: number;
+  /** The site calendar when the period is cut on the production day (F-1c), else null: days and months are cut on it. */
+  cut?: PeriodCut | null;
   rollup: EnergyGrain;
   generatedBy: string;
 }
@@ -42,6 +52,41 @@ export interface RunParams {
 type CostAnswer = CostResponse & { sample?: Pick<CostResponse, 'totals'> };
 
 type CostQuery = { nodeIds: string[]; from: number; to: number };
+
+/** As the report files word it (API `held-report-note.ts`), when the held readings cannot be read. */
+const HELD_NOTE_FAILED =
+  'Could not check for held energy readings, so this total may leave energy out.';
+
+/**
+ * The note lines on held energy readings of a run (C-1), counted and worded on the server. Asked once per run, so
+ * the report on screen, its CSV and the saved run keep what was true when it was made. Null while it is loading.
+ */
+function useHeldReportNotes(
+  run: RunParams | null,
+  deviceIds: string[] | null,
+  made: boolean,
+): string[] | null {
+  const q = useQuery({
+    queryKey: ['report-held', run?.id, run?.from, run?.to, deviceIds] as const,
+    queryFn: ({ signal }) =>
+      request<HeldReportNotes>(
+        '/energy-guard/report-notes',
+        { deviceIds: deviceIds!.join(','), from: toSiteIso(run!.from), to: toSiteIso(run!.to) },
+        { signal },
+      ),
+    enabled: !made && !!run && !!deviceIds?.length,
+    staleTime: Infinity,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  return useMemo(() => {
+    if (!run || !deviceIds) return null;
+    if (deviceIds.length === 0) return [];
+    if (q.isError) return [HELD_NOTE_FAILED];
+    return q.data ? (q.data.notes ?? []) : null;
+  }, [run, deviceIds, q.data, q.isError]);
+}
 
 /** The cost tile of a period for the given nodes: real cost once a tariff is set, the example amount only where the API sends one. */
 export function useReportCost(
@@ -72,11 +117,15 @@ export function useReportCost(
     if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
     if (isError || !data) return { state: 'error' };
+    const partial = data.warnings
+      ?.find((w) => w.startsWith('The total is partial:'))
+      ?.replace('The total is', 'The energy cost is');
+    const flag = partial ? { partial } : {};
     if (data.configured && data.totals.total !== null)
-      return { state: 'value', total: data.totals.total, note: '' };
+      return { state: 'value', total: data.totals.total, note: '', ...flag };
     const sample = data.sample?.totals.total;
     if (!data.configured && sample != null)
-      return { state: 'value', total: sample, note: 'example tariff' };
+      return { state: 'value', total: sample, note: 'example tariff', ...flag };
     return { state: 'unset' };
   }, [na, pending, data, isError]);
 }
@@ -102,6 +151,8 @@ export function costQuery(
 
 export type EnergyReportState =
   | { state: 'loading' }
+  /** The period cannot be built from the hourly readings, so nothing is asked for; `message` says why. */
+  | { state: 'blocked'; message: string }
   | { state: 'error'; retry: () => void; tooBig: string | null }
   | {
       state: 'ready';
@@ -112,25 +163,43 @@ export type EnergyReportState =
       overlap: boolean;
     };
 
+/** A report as it was made: what is shown, downloaded as CSV and saved from then on. */
+interface Made {
+  runId: number;
+  siteId: string | undefined;
+  doc: EnergyUsageReportDoc;
+  factor: number | null;
+  /** Null until the cost call has answered. */
+  cost: CostTile | null;
+}
+
 /**
  * Generates the Energy Usage report of a run: node energy from `GET /energy/nodes` (the one source of every
  * energy figure), the sources resolved by the shared resolver (empty = the site total meter, an ancestor wins,
  * retired meters are never counted) and the cost tile.
+ *
+ * A run is made once. From then on nothing is asked for again and nothing on it changes, even for a period that is
+ * still running: the figures stay those of its "Generated" time and of its notes.
  */
 export function useEnergyReport(run: RunParams | null): EnergyReportState {
   const { siteId, site, isLoading: sitesLoading } = useActiveSite();
   const hier = useHierarchy(siteId);
   const settings = useSiteSettings(siteId);
+  const [kept, setKept] = useState<Made | null>(null);
+  const made = kept && run && kept.runId === run.id && kept.siteId === siteId ? kept : null;
   const q = useNodeEnergy(
-    run
+    run && !made
       ? {
           siteId,
           tagKey: REPORT_TAG,
           from: toSiteIso(run.from),
           to: toSiteIso(run.to),
           grain: run.rollup,
+          cut: run.cut ?? null,
+          productionMonths: true,
         }
       : null,
+    { refetchMs: false },
   );
   const selection = useMemo(() => {
     if (!run || !hier.index) return null;
@@ -159,9 +228,19 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     to: run?.to ?? 0,
     unit: run?.rollup ?? 'day',
     now: run?.now ?? 0,
-    enabled: !!run && !sitesLoading,
+    enabled: !made && !!run && !sitesLoading,
     refetchMs: false,
   });
+
+  // every meter the figures are made from, one with no reading included
+  const heldIds = useMemo(() => {
+    if (!run || !hier.index || !selection) return null;
+    const ids = resolveSources(selection, hier.index, {
+      unassigned: hier.data?.unassigned,
+    }).flatMap((s) => s.deviceIds);
+    return [...new Set(ids)].sort();
+  }, [run, hier.index, hier.data, selection]);
+  const heldNotes = useHeldReportNotes(run, heldIds, !!made);
 
   const ready =
     !!run &&
@@ -172,10 +251,13 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     !settings.isPending &&
     cut.settled &&
     !avg.pending &&
+    heldNotes !== null &&
     !avg.isError;
 
   const cost = useReportCost(
-    ready && run && selection ? costQuery(run.selection, selection, run.from, run.to) : null,
+    !made?.cost && (ready || made) && run && selection
+      ? costQuery(run.selection, selection, run.from, run.to)
+      : null,
   );
 
   const doc = useMemo(() => {
@@ -199,12 +281,17 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       generatedBy: run.generatedBy,
       now: run.now,
       preset: run.preset as ReportPreset,
-      range: { from: run.from, to: run.to },
+      range: { from: run.from, to: run.to, ...(run.cut ? { cut: run.cut, cutMonths: true } : {}) },
       rollup: run.rollup,
       includeQuality: true,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
+    built.notes = [...heldNotes, ...built.notes];
+    // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
+    // the run: a saved run is judged on this, never on today's plant tree.
+    const read = sources.flatMap((s) => s.deviceIds);
+    if (new Set(read).size === read.length) built.sourcesDisjoint = true;
     if (run.selection.length === 0 && built.sources[0]) {
       const s = sources[0]!;
       const meter = s.mode === 'total' ? hier.index.deviceNames.get(s.deviceIds[0]!) : undefined;
@@ -216,6 +303,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     return built;
   }, [
     ready,
+    heldNotes,
     run,
     q.data,
     avg.basis,
@@ -235,7 +323,13 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     () => !!run && !!hier.index && selectionOverlaps(run.selection, hier.index),
     [run, hier.index],
   );
-  const failed = !!run && (q.isError || avg.isError) && !doc;
+  // kept during the render, so no frame shows the report changing
+  if (run && !made && doc) setKept({ runId: run.id, siteId, doc, factor, cost: null });
+  if (made && !made.cost && cost.state !== 'loading') setKept({ ...made, cost });
+  const shownDoc = made?.doc ?? doc;
+  const shownFactor = made ? made.factor : factor;
+  const shownCost = made?.cost ?? cost;
+  const failed = !!run && (q.isError || avg.isError) && !shownDoc;
   const refetch = q.refetch;
   const retryAverage = avg.retry;
   const nodesFailed = q.isError;
@@ -246,11 +340,13 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [nodesFailed, refetch, retryAverage]);
   const tooBig = avg.tooBig;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
+  const blocked = !!run?.cut && periodNeedsSubHourData(run.cut, run.from, run.to);
   return useMemo((): EnergyReportState => {
+    if (blocked) return { state: 'blocked', message: SUB_HOUR_DAY_START_MESSAGE };
     if (failed) return { state: 'error', retry, tooBig };
-    if (!run || !doc) return { state: 'loading' };
-    return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, retry, tooBig]);
+    if (!run || !shownDoc) return { state: 'loading' };
+    return { state: 'ready', doc: shownDoc, factor: shownFactor, cost: shownCost, overlap };
+  }, [run, shownDoc, shownFactor, shownCost, overlap, failed, retry, tooBig, blocked]);
 }
 
 /**
@@ -260,7 +356,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
 export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
   if (tile.state === 'value' && tile.note === 'example tariff') return undefined;
   if (tile.state === 'value')
-    return { totalPkr: tile.total, partial: false, computedAt: toSiteIso(now) };
+    return { totalPkr: tile.total, partial: !!tile.partial, computedAt: toSiteIso(now) };
   if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };
   return undefined;
 }

@@ -5,7 +5,8 @@
  * abandoned. Outside such a scope nothing changes: a query goes through the pool as before.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Client, type Pool, type QueryResult, type QueryResultRow } from 'pg';
+import type { Pool, QueryResult, QueryResultRow } from 'pg';
+import { checkOut, ownClient } from './pg-client';
 
 const scope = new AsyncLocalStorage<AbortSignal>();
 
@@ -27,8 +28,12 @@ export class QueryCancelled extends Error {
 }
 
 /** Cancels the running statement of a backend from a one-off connection (the pool may be fully busy). */
-async function cancelBackend(dsn: string, pid: number): Promise<void> {
-  const c = new Client({ connectionString: dsn, connectionTimeoutMillis: 3000 });
+export async function cancelBackend(dsn: string, pid: number): Promise<void> {
+  const c = ownClient({
+    connectionString: dsn,
+    connectionTimeoutMillis: 3000,
+    query_timeout: 3000,
+  });
   try {
     await c.connect();
     await c.query('SELECT pg_cancel_backend($1)', [pid]);
@@ -52,10 +57,10 @@ export async function poolQuery<T extends QueryResultRow>(
   const signal = scope.getStore();
   if (!signal) return pool.query<T>(text, params);
   if (signal.aborted) throw new QueryCancelled();
-  const client = await pool.connect();
+  const { client, release } = await checkOut(pool);
   if (signal.aborted) {
     // aborted while waiting for a connection: send nothing
-    client.release();
+    release();
     throw new QueryCancelled();
   }
   let cancel: Promise<void> | undefined;
@@ -63,12 +68,17 @@ export async function poolQuery<T extends QueryResultRow>(
     cancel = cancelBackend(dsn, (client as unknown as { processID: number }).processID);
   };
   signal.addEventListener('abort', onAbort, { once: true });
+  let failed: Error | undefined;
   try {
     return await client.query<T>(text, params);
+  } catch (e) {
+    failed = e as Error;
+    throw e;
   } finally {
     signal.removeEventListener('abort', onAbort);
     // The cancel finishes before the connection is ended, so it can never hit another backend that reused the pid.
     if (cancel) await cancel;
-    client.release(cancel !== undefined);
+    // after a failed statement the connection is dropped, as `pool.query` does: it may be a dead one
+    release(failed ?? cancel !== undefined);
   }
 }

@@ -13,6 +13,8 @@ import {
   REPORT_FLAG_PARTIAL,
   REPORT_FLAG_RESET,
   REPORT_SCHEMA_VERSION,
+  combineCoverage,
+  coverageNote,
   savedAverageFigure,
   siteParts,
   toSiteIso,
@@ -44,8 +46,10 @@ import {
   clip,
   numText,
   rangeText,
-  reportWindow,
+  energyReadGrain,
+  reportWindowFor,
   resolveScope,
+  shapeEnergy,
   snapshotForWindow,
   rollupLabel,
   round,
@@ -54,6 +58,7 @@ import {
   type ReportDataPorts,
   type Scope,
   type ScopeSource,
+  heldNotesFor,
 } from './report-scope';
 
 const DAY = 86_400_000;
@@ -81,7 +86,7 @@ export const ENERGY_TAG = 'e_act_del';
 
 /** What the Energy cost tile shows (web `CostTile`, without the loading state). */
 export type CostTile =
-  | { state: 'value'; total: number; note: string }
+  | { state: 'value'; total: number; note: string; partial?: string }
   | { state: 'unset' }
   /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
   | { state: 'notCounted' }
@@ -336,6 +341,13 @@ function qualityNotes(
     out.push(
       'Some sources overlap (for example an incomer and its feeders). Each total is correct on its own; do not add the totals together.',
     );
+  // the totals add up several meters: say which have no data or too little of the period (OD-11)
+  const note = coverageNote(
+    combineCoverage(
+      sources.map((s) => data.nodes.find((n) => n.nodeId === s.selectionId)?.coverage),
+    ),
+  );
+  if (note) out.push(`The totals are partial: ${note}.`);
   for (const w of data.warnings) out.push(w);
   return out;
 }
@@ -346,6 +358,9 @@ export function energyModelOf(
   i: Pick<EnergyUsageInput, 'cost' | 'factor' | 'now'> & {
     scope: Scope;
     notice: string | null;
+    longPeriodNotes?: readonly string[];
+    /** Held readings (C-1), shown whether or not the quality notes are on. */
+    heldNotes?: readonly string[];
   },
 ): ReportModel {
   const grain = doc.rollup;
@@ -387,7 +402,12 @@ export function energyModelOf(
       note: peak?.label ?? '',
     },
     cost.state === 'value'
-      ? { label: 'Energy cost', value: numText(cost.total), unit: 'PKR', note: cost.note }
+      ? {
+          label: 'Energy cost',
+          value: numText(cost.total),
+          unit: 'PKR',
+          note: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+        }
       : {
           label: 'Energy cost',
           value: '—',
@@ -416,9 +436,13 @@ export function energyModelOf(
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...(i.heldNotes ?? []),
+    ...(i.longPeriodNotes ?? []),
     ...retiredNotes,
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
+    // a cost built on partial data says so (answer 200), as on screen
+    ...(cost.state === 'value' && cost.partial ? [cost.partial] : []),
   ];
   const table: ReportModel['table'] = {
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
@@ -489,8 +513,12 @@ async function costTile(
     const c = await abortable(signal, () =>
       ports.cost({ nodeIds, from: new Date(from), to: new Date(to) }, signal),
     );
-    if (c.configured && c.totals.total !== null)
-      return { state: 'value', total: c.totals.total, note: '' };
+    if (c.configured && c.totals.total !== null) {
+      const partial = c.warnings
+        ?.find((w) => w.startsWith('The total is partial:'))
+        ?.replace('The total is', 'The energy cost is');
+      return { state: 'value', total: c.totals.total, note: '', ...(partial ? { partial } : {}) };
+    }
     // a tariff is set but the only meters were retired before the period: not "Set tariff"
     if (
       c.configured &&
@@ -532,7 +560,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       requester?: ReportRequester,
     ): Promise<ReportModel> {
       const now = ports.now();
-      const win = reportWindow(params, now);
+      const win = await reportWindowFor(ports, params, now, signal);
       const site = snapshotForWindow(
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win.from,
@@ -541,16 +569,20 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const [data, cost] = await Promise.all([
-        abortable(signal, () =>
-          ports.nodeEnergy(
-            {
-              siteId: site.siteId,
-              tagKey: ENERGY_TAG,
-              from: new Date(win.from),
-              to: new Date(win.to),
-              grain: win.grain,
-            },
-            signal,
+        abortable(signal, async () =>
+          // a production window's days and months are added up from hours (F-1c)
+          shapeEnergy(
+            win,
+            await ports.nodeEnergy(
+              {
+                siteId: site.siteId,
+                tagKey: ENERGY_TAG,
+                from: new Date(win.from),
+                to: new Date(win.to),
+                grain: energyReadGrain(win),
+              },
+              signal,
+            ),
           ),
         ),
         costTile(ports, scope, win.from, win.to, signal),
@@ -585,7 +617,12 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         cost,
         generatedBy: requester?.name ?? 'Unknown',
       };
-      return energyModelOf(buildEnergyDoc(input), { ...input, notice: win.notice });
+      return energyModelOf(buildEnergyDoc(input), {
+        ...input,
+        notice: win.notice,
+        longPeriodNotes: win.longPeriodNotes,
+        heldNotes: await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal),
+      });
     },
   };
 }

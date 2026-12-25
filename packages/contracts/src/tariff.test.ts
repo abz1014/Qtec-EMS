@@ -114,3 +114,24 @@ describe("tariff versions", () => {
     expect(TariffVersionInputSchema.safeParse({ tariff }).success).toBe(true);
   });
 });
+
+describe("a rate set with no energy rates cannot be saved (owner answer 149)", () => {
+  const save = (change: Record<string, unknown>) =>
+    TariffVersionInputSchema.safeParse({
+      tariff: { ...EMPTY_TARIFF, mdiRatePerKw: 1250, ...change },
+    }).success;
+
+  it("needs the off-peak rate, and the peak rate when there are peak hours", () => {
+    const peakWindows = [{ startHour: 18, endHour: 22 }];
+    expect(save({})).toBe(false);
+    expect(save({ peakRatePerKwh: 41 })).toBe(false);
+    expect(save({ peakWindows, offPeakRatePerKwh: 32 })).toBe(false);
+    expect(save({ peakWindows, offPeakRatePerKwh: 32, peakRatePerKwh: 41 })).toBe(true);
+    expect(save({ offPeakRatePerKwh: 32 })).toBe(true);
+  });
+
+  it("takes 0 as a rate (a stopped charge), and still reads a stored set without rates", () => {
+    expect(save({ offPeakRatePerKwh: 0 })).toBe(true);
+    expect(TariffDocSchema.safeParse(EMPTY_TARIFF).success).toBe(true);
+  });
+});

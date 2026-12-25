@@ -34,7 +34,13 @@ const ProductionDayEntry = lazyPage(
   () => import('@/features/setup/v2/ProductionDayEntry'),
   'ProductionDayEntry',
 );
+const BillEntry = lazyPage(() => import('@/features/setup/v2/BillEntry'), 'BillEntry');
 const WeatherEntry = lazyPage(() => import('@/features/setup/v2/WeatherEntry'), 'WeatherEntry');
+
+const HeldEnergyEntry = lazyPage(
+  () => import('@/features/setup/v2/HeldEnergyEntry'),
+  'HeldEnergyEntry',
+);
 
 const HierarchyEntry = lazyPage(
   () => import('@/features/setup/v2/HierarchyEntry'),
@@ -67,12 +73,14 @@ export function entryForPath(pathname: string): Entry | null {
   if (/^\/setup\/hierarchy\/?$/.test(pathname)) return HierarchyEntry;
   if (/^\/setup\/settings\/?$/.test(pathname)) return SettingsEntry;
   if (/^\/setup\/users\/?$/.test(pathname)) return UsersEntry;
+  if (/^\/setup\/held-energy\/?$/.test(pathname)) return HeldEnergyEntry;
   if (/^\/setup\/alarms\/?$/.test(pathname)) return AlarmRulesEntry;
   if (/^\/setup\/security\/?$/.test(pathname)) return SecurityEntry;
   if (/^\/setup\/kpi-inputs\/?$/.test(pathname)) return KpiInputsEntry;
   if (/^\/account\/?$/.test(pathname)) return AccountEntry;
   if (/^\/setup\/audit\/?$/.test(pathname)) return AuditEntry;
   if (/^\/setup\/tariff\/?$/.test(pathname)) return TariffEntry;
+  if (/^\/setup\/utility-connection\/?$/.test(pathname)) return BillEntry;
   if (/^\/setup\/weather\/?$/.test(pathname)) return WeatherEntry;
   if (/^\/setup\/production-day\/?$/.test(pathname)) return ProductionDayEntry;
   const r = parseV2Route(pathname);

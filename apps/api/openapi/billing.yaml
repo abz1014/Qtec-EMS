@@ -1,0 +1,233 @@
+# Paths of the utility connection (F-4), merged with ../openapi.yaml by src/openapi.spec.ts.
+# Every write answers with the site's new state (UtilityBillingResponse) and is audited with old and new values.
+# Every route answers 409 on SQL Server and 404 for an unknown site, connection, sanctioned load or bill date.
+paths:
+  /billing/sites/{siteId}:
+    get:
+      summary: Utility connections (bills) of a site (F-4)
+      description: |
+        `UtilityBillingResponse` (`@qtech-ems/contracts`): `connections` (name, `billingDay`, `revision`, assigned
+        incomers, `demandCombination`, `billDates` as typed, dated `sanctionedLoads`, the value in force today, the
+        running bill and `incomerDeviceIds`, the meters that feed that running bill), `incomers` (supply type,
+        assignable, retirement date, connection), `unassignedDeviceIds` and `warnings`. `incomers` is every meter that
+        may be assigned, over all of history: never add their readings up. With one connection every utility incomer
+        feeds it; with two or more only the assigned ones, and the others are listed as unassigned. Bills are computed with `billingPeriods.ts`; no cost or demand here.
+        The utility incomers are the Total meters under a utility supply (the demand rule of F-2). `warnings` also
+        names a place with meters but no Total meter, and a bill longer than 40 days. `currentBill.label` is set only
+        while no date is typed and the billing day is empty or 1; otherwise read `currentBill.status`. A change of
+        `billingDay` also moves past bills that have no typed date, and the answer of that PUT says so in `warnings`.
+        `revision` is raised by every change of the connection, its incomers, sanctioned loads and bill dates. It is sent
+        with a change or delete of the connection, its incomers and loads; bill dates are written without it.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections:
+    post:
+      summary: Add a utility connection (admin)
+      description: |
+        Body `{ name, billingDay?, demandCombination? }`. `demandCombination` is `coincident` (default: the incomers'
+        demand is to be added minute by minute) or `separatePeaks` (each incomer's own maximum added). The choice is
+        saved but changes no figure yet. 409 when the name is taken.
+        Audited as `utility_connection_create`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}:
+    put:
+      summary: Rename a connection or set its billing day (admin)
+      description: |
+        Body `{ revision, name, billingDay, demandCombination? }` (`billingDay` 1 to 31 or null; `demandCombination`
+        left out = unchanged; the choice is saved but changes no figure yet). 409 when `revision` is stale.
+        Audited as `utility_connection_update`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a connection with its incomers, sanctioned loads and bill dates (admin)
+      description: |
+        409 for the site's only connection, for one that still has meters assigned and for a stale `revision`. Audited as `utility_connection_delete` with all old values.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - {
+            name: revision,
+            in: query,
+            required: true,
+            schema: { type: integer },
+            description: the connection revision,
+          }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}/incomers:
+    put:
+      summary: Set the incomers of a connection (admin)
+      description: |
+        Body `{ revision, deviceIds }`, the whole set. 400 for a generator or solar incomer, for a meter that is not
+        an incomer of the site, is retired with no retirement date, or now belongs to another site; 409 for a meter assigned to another connection or a stale `revision`. Audited as
+        `utility_incomers_update`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}/sanctioned-loads:
+    post:
+      summary: Add a sanctioned load from a date (admin)
+      description: |
+        Body `{ revision, startDate, kw }` (`startDate` `YYYY-MM-DD`, or null = from the beginning). 409 when a value
+        already starts there or `revision` is stale. Audited as `sanctioned_load_create`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}/sanctioned-loads/{loadId}:
+    put:
+      summary: Correct a sanctioned load (admin)
+      description: |
+        Body `{ revision, startDate, kw }`, the revision of the connection. Audited as `sanctioned_load_update`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: loadId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete a sanctioned load (admin)
+      description: 409 when `revision` is stale. Audited as `sanctioned_load_delete`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: loadId, in: path, required: true, schema: { type: string } }
+        - {
+            name: revision,
+            in: query,
+            required: true,
+            schema: { type: integer },
+            description: the connection revision,
+          }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}/bill-dates:
+    post:
+      summary: Enter a bill (meter-reading) date (engineer)
+      description: |
+        Body `{ date }` (`YYYY-MM-DD`), stored as typed. 409 when already entered. Audited as `bill_date_create`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '201': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /billing/sites/{siteId}/connections/{id}/bill-dates/{date}:
+    put:
+      summary: Move an entered bill date (engineer)
+      description: |
+        Body `{ date }`, the new date. 404 when the old date is no longer there, 409 when the new one is already
+        entered. Audited as `bill_date_update`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: date, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    delete:
+      summary: Delete an entered bill date (engineer)
+      description: Audited as `bill_date_delete`.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: date, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: UtilityBillingResponse }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }

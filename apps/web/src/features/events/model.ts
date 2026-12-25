@@ -5,6 +5,7 @@ import {
   RotateCcw,
   Settings2,
   Split,
+  TriangleAlert,
   Wifi,
   WifiOff,
   CircleHelp,
@@ -38,6 +39,18 @@ export const KIND_META: Record<string, KindMeta> = {
     icon: Wifi,
     hint: 'The meter is answering again.',
   },
+  partial_read: {
+    label: 'Partial read',
+    severity: 'warn',
+    icon: CircleHelp,
+    hint: 'Some registers are not answering while others are. Check the register map or meter template.',
+  },
+  partial_read_restored: {
+    label: 'All registers reading',
+    severity: 'good',
+    icon: Wifi,
+    hint: 'Every register group of the meter answers again.',
+  },
   counter_reset: {
     label: 'Counter reset',
     severity: 'warn',
@@ -68,6 +81,12 @@ export const KIND_META: Record<string, KindMeta> = {
     icon: Split,
     hint: 'A register read was split into smaller requests after the device rejected it.',
   },
+  config_error: {
+    label: 'Configuration error',
+    severity: 'warn',
+    icon: TriangleAlert,
+    hint: 'A meter setting does not fit, so something is not read or saved. Expand to see its detail.',
+  },
   config_changed: {
     label: 'Configuration changed',
     severity: 'info',
@@ -84,7 +103,20 @@ export function humanizeKind(kind: string): string {
   return s ? s[0]!.toUpperCase() + s.slice(1) : 'Event';
 }
 
-export function kindMeta(kind: string): KindMeta {
+/** A meter that goes offline ends its partial-read warning; that is not an all-clear. */
+const PARTIAL_OFFLINE: KindMeta = {
+  label: 'Partial read ended: the meter went offline',
+  severity: 'info',
+  icon: WifiOff,
+  hint: 'The warning closed because the meter stopped answering. It does not say the registers read again.',
+};
+
+export const isPartialOffline = (e: { kind: string; detail?: Record<string, unknown> | null }) =>
+  e.kind === 'partial_read_restored' && e.detail?.['reason'] === 'offline';
+
+/** With `detail`, the text of one event; without, the text of the kind (filters). */
+export function kindMeta(kind: string, detail?: Record<string, unknown> | null): KindMeta {
+  if (isPartialOffline({ kind, detail })) return PARTIAL_OFFLINE;
   return (
     KIND_META[kind] ?? {
       label: humanizeKind(kind),
@@ -217,6 +249,13 @@ export interface EventText {
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /**
+ * The collector's per-meter all-clear after its own start: it only ends a warning the last run left open, so no
+ * event list shows it.
+ */
+export const isHousekeeping = (e: { kind: string; detail?: Record<string, unknown> | null }) =>
+  e.kind === 'partial_read_restored' && e.detail?.['start'] === true;
+
+/**
  * Plain-language cause and action for an event. Only whitelisted facts are shown: raw detail
  * (file paths, setting names, internal ids) is never passed through to the screen.
  */
@@ -298,6 +337,7 @@ export function groupRuns(items: EventItem[], windowMs = GROUP_WINDOW_MS): Event
       prev &&
       last.kind === e.kind &&
       last.deviceId === e.deviceId &&
+      isPartialOffline(prev) === isPartialOffline(e) &&
       new Date(prev.time).getTime() - new Date(e.time).getTime() <= windowMs
     ) {
       last.items.push(e);

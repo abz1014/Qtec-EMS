@@ -9,6 +9,9 @@ const h = vi.hoisted(() => ({
   cut: null as unknown,
   energy: vi.fn((..._a: unknown[]) => ({ data: undefined })),
 }));
+vi.mock('@/features/setup/v2/bill/useBilling', () => ({
+  useSingleConnection: () => false,
+}));
 vi.mock('@/design/charts/presets', () => ({ PresetChart: () => <div data-testid="chart" /> }));
 vi.mock('@/shared/hierarchy', () => ({ useHierarchy: () => ({ data: { siteId: 's' } }) }));
 vi.mock('@/shared/api/queries', () => ({

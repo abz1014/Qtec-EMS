@@ -303,6 +303,7 @@ export class MssqlSessionRepository implements SessionRepository {
 }
 
 export class MssqlSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = false;
   constructor(private readonly db: MssqlAppDb) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
@@ -345,6 +346,15 @@ export class MssqlSettingsRepository implements SettingsRepository {
       }
     }
     return (await this.get(siteId, key)) as SettingRecord;
+  }
+
+  /**
+   * One value after the other, as before: SQL Server is frozen. `expect` is used only by the energy guard tolerance,
+   * which the service refuses here before it gets this far.
+   */
+  async save(siteId: string, values: { key: string; value: { v: unknown } }[]): Promise<boolean> {
+    for (const { key, value } of values) await this.put(siteId, key, value);
+    return true;
   }
 }
 
@@ -473,6 +483,10 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
     throw new NotImplementedException(
       'retirement dates are not available on SQL Server (frozen at version 15); use PostgreSQL',
     );
+  }
+
+  async lastGoodReading(): Promise<never> {
+    return this.setDeviceRetirement();
   }
 
   async getCurrent(siteId: string): Promise<HierarchyState> {

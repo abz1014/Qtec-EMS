@@ -1,7 +1,7 @@
 /**
  * Alarms-lite (Phase A+ W5). Limit rules are stored per site (optionally scoped to a hierarchy
  * node) and evaluated by the API on live data. No meter or load names are built in: a rule applies
- * to every device of its scope, and `null` rule parameters fall back to the device template values.
+ * to every device of its scope, and `null` rule parameters fall back to the device template values, then the site's "Limits and targets", then `LIMIT_DEFAULTS`.
  */
 import { z } from "zod";
 
@@ -45,16 +45,6 @@ export const ALARM_KIND_INFO: Record<AlarmKind, AlarmKindInfo> = {
   comm_loss: { label: "Communication loss", unit: "" },
 };
 
-/** Defaults used when a rule leaves a parameter empty and the template does not declare one. */
-export const ALARM_FALLBACKS = {
-  nominalV: 230,
-  tolPct: 10,
-  nominalHz: 50,
-  tolHz: 0.5,
-  pfMin: 0.9,
-  mdiPct: 90,
-} as const;
-
 /** Hysteresis: a cleared value must be this far inside the limit (stops flapping at the edge). */
 export const ALARM_HYSTERESIS = {
   /** Share of nominal volts. */
@@ -66,6 +56,9 @@ export const ALARM_HYSTERESIS = {
 } as const;
 
 export const RULE_DELAY_MAX_S = 3600;
+
+/** The text of the held-reading alarm (N-42); the web finds its link to the review screen by it. */
+export const ENERGY_HELD_TEXT = "Energy reading held for review";
 
 export interface AlarmRule {
   id: string;

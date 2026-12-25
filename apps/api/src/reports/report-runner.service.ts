@@ -8,6 +8,7 @@ import {
   type ReportParams,
 } from '@qtech-ems/contracts';
 import { reportFileName, reportPeriodStart } from './report-files';
+import { withPeriodNote } from './templates/report-scope';
 import {
   FORMAT_UNAVAILABLE_TEXT,
   RESTART_TEXT,
@@ -301,7 +302,12 @@ export class ReportRunner {
     const renderer = this.renderers[format];
     if (!renderer) throw new ReportError(FORMAT_UNAVAILABLE_TEXT);
     const template = this.deps.registry[params.template];
-    const model = await template.build(this.deps.ports, params, signal, requester);
+    const model = await withPeriodNote(
+      await template.build(this.deps.ports, params, signal, requester),
+      this.deps.ports,
+      params,
+      signal,
+    );
     throwIfAborted(signal);
     if (modelRowCount(model) > REPORT_MAX_RUN_ROWS) throw new ReportError(ROW_CAP_TEXT);
     if (format === 'pdf' && modelRowCount(model) > REPORT_PDF_MAX_ROWS)
@@ -316,8 +322,10 @@ export class ReportRunner {
     const bytes = await renderer.render(model, { signal, yieldToLoop: this.yieldToLoop });
     throwIfAborted(signal);
     if (bytes.length > REPORT_MAX_FILE_BYTES) throw new ReportError(SIZE_CAP_TEXT);
+    // a preset period is named by the production day it starts on (F-1c); a custom range by its own start
+    const cut = await this.deps.ports.productionCut?.(params.siteId, signal);
     return {
-      fileName: reportFileName(params.template, reportPeriodStart(params, this.now()), format),
+      fileName: reportFileName(params.template, reportPeriodStart(params, this.now(), cut), format),
       fileSize: bytes.length,
       bytes,
     };

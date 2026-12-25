@@ -88,7 +88,7 @@ export function energy(q: URLSearchParams): Energy | { error: string } {
  * from "now minus N minutes", so the global Events page, every device's Logs tab and the status shown on
  * the other pages tell the same story on every request and every reload.
  */
-const HISTORY_START = Date.UTC(2026, 6, 1) - OFFSET; // 1 Jul 2026 00:00 PKT
+export const HISTORY_START = Date.UTC(2026, 6, 1) - OFFSET; // 1 Jul 2026 00:00 PKT
 
 /** Stable id from the event itself, so the same event has the same id on every request. */
 function eventId(time: number, kind: string, deviceId: string | null): string {

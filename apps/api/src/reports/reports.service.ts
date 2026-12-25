@@ -50,7 +50,7 @@ import { REPORT_GENERIC_FAILURE_TEXT, ReportRunner } from './report-runner.servi
 import { csvRenderer } from './render/csv';
 import { pdfRenderer } from './render/pdf';
 import { xlsxRenderer } from './render/xlsx';
-import type { ReportDataPorts } from './templates/report-scope';
+import { withPeriodNote, type ReportDataPorts } from './templates/report-scope';
 import { alarmSummaryTemplate } from './templates/alarm-summary';
 import { co2Template } from './templates/co2';
 import { dataHealthTemplate } from './templates/data-health';
@@ -261,11 +261,16 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
       this.previewTimeoutMs,
     );
     try {
-      const model = await this.registry[parsed.data.template].build(
+      const model = await withPeriodNote(
+        await this.registry[parsed.data.template].build(
+          this.ports,
+          parsed.data,
+          ac.signal,
+          requesterOf(user),
+        ),
         this.ports,
         parsed.data,
         ac.signal,
-        requesterOf(user),
       );
       if (ac.signal.aborted || modelRowCount(model) > REPORT_PREVIEW_MAX_ROWS)
         throw new ReportError(PREVIEW_TOO_LARGE_TEXT);
@@ -303,7 +308,8 @@ export class ReportsService implements OnModuleInit, OnModuleDestroy {
     if (!RENDERERS[format]) throw new UnprocessableEntityException(FORMAT_UNAVAILABLE_TEXT);
     if (!UUID.test(user.id)) throw new ForbiddenException(NEEDS_USER_TEXT);
     const now = Date.now();
-    if (estimateReportRows(params, { now }) > REPORT_MAX_RUN_ROWS)
+    const cut = await this.ports.productionCut?.(params.siteId, new AbortController().signal);
+    if (estimateReportRows(params, { now, cut }) > REPORT_MAX_RUN_ROWS)
       throw new UnprocessableEntityException(RUN_TOO_MANY_ROWS_TEXT);
     // The 2 000-row PDF cap (answer 17) is checked on the built model only: the estimate counts buckets x sources,
     // but most templates build one row per bucket, so an estimate would refuse reports that fit.

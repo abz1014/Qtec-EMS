@@ -3,6 +3,7 @@ import {
   counterToKwh,
   coverageNote,
   unallocatedExcludedNote,
+  type MissingReason,
   type ReportModel,
   type ReportParams,
 } from '@qtech-ems/contracts';
@@ -13,11 +14,14 @@ import {
   bucketIndex,
   modelShell,
   numText,
-  reportWindow,
+  energyReadGrain,
+  reportWindowFor,
+  shapeDevice,
   round,
   sumScope,
   snapshotForWindow,
   type ReportDataPorts,
+  heldNotesFor,
 } from './report-scope';
 
 /** Brand green of the CO2 chart. */
@@ -37,14 +41,15 @@ async function build(
   requester?: ReportRequester,
 ): Promise<ReportModel> {
   const now = ports.now();
-  const w = reportWindow(params, now);
+  const w = await reportWindowFor(ports, params, now, signal);
   const snap = snapshotForWindow(
     await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
     w.from,
     w.to,
   );
   const scope = sumScope(snap, params.sources);
-  const notes = [...w.notes, ...scope.notes];
+  const held = await heldNotesFor(ports, scope.deviceIds, ['e_act_del'], w, signal);
+  const notes = [...held, ...w.notes, ...scope.notes];
 
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
     .emissionFactorKgPerKwh;
@@ -57,31 +62,39 @@ async function build(
   if (scope.deviceIds.length > 0 && end > w.from) {
     const ids = scope.deviceIds;
     const results = await mapLimit(ids, ENERGY_CONCURRENCY, signal, (deviceId) =>
-      abortable(signal, () =>
-        ports.deviceEnergy(
+      abortable(signal, async () => {
+        // a production window's days and months are added up from hours (F-1c)
+        const r = await ports.deviceEnergy(
           {
             siteId: snap.siteId,
             deviceId,
             from: new Date(w.from),
             to: new Date(end),
-            grain: w.grain,
+            grain: energyReadGrain(w),
           },
           signal,
-        ),
-      ),
+        );
+        return { ...r, device: shapeDevice(w, r.device) };
+      }),
     );
     // B-2: a meter with no energy at all in the period is named next to the total (the report has no live link state)
     // a meter retired before the period (a dated retirement) is out of scope, never listed as missing (OD-11)
     const coverage = buildCoverage(
       ids
         // map first, filter after: `k` must stay the index of the id in `ids`, which is the order of `results`
-        .map((id, k) => ({
-          id,
-          name: snap.devices.find((d) => d.id === id)?.name ?? id,
-          hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
-        }))
-        .filter((m) => !snap.retiredBefore?.includes(m.id))
-        .map(({ name, hasData }) => ({ name, hasData })),
+        .map((id, k) => {
+          const dev = results[k]?.device;
+          const hasData = (dev?.series ?? []).some((b) => b.energy !== null);
+          return {
+            id,
+            name: snap.devices.find((d) => d.id === id)?.name ?? id,
+            hasData,
+            // the short reason (owner answers 11, 28): why the meter has no or too little data
+            reason: (dev?.reason ?? results[k]?.reason ?? null) as MissingReason | null,
+            ...(hasData && dev?.coverage !== undefined ? { pct: dev.coverage } : {}),
+          };
+        })
+        .filter((m) => !snap.retiredBefore?.includes(m.id)),
     );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);

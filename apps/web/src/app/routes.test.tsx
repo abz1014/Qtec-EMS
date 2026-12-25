@@ -150,7 +150,9 @@ describe('legacy redirects per UI mode', () => {
       '/trends/energy?meters=a,b&preset=7d',
       '/trends/energy-meter?meters=a,b&preset=7d',
     ],
-    ['/reports', '/reports', '/reports/energy-usage'],
+    // Reports has no legacy screen: both modes open the new report.
+    ['/reports', '/reports/energy-usage', '/reports/energy-usage'],
+    ['/reports/energy-usage', '/reports/energy-usage', '/reports/energy-usage'],
   ];
   afterEach(() => sessionStorage.clear());
   for (const mode of ['v1', 'v2'] as const) {
@@ -173,20 +175,21 @@ describe('new routes', () => {
     ['/trends/energy', 'Energy page'],
     ['/alarms/events', 'Events page'],
     ['/alarms/active', 'Active alarms page'],
-    ['/reports', 'Reports'],
     ['/saved-reports', 'Saved Reports'],
   ])('%s renders', async (path, heading) => {
     renderAt(path);
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
   });
 
-  it('Reports lists the Energy usage template; Saved Reports starts empty', async () => {
-    renderAt('/reports');
-    expect(await screen.findByRole('link', { name: /Energy usage/ })).toHaveAttribute(
-      'href',
-      '/reports/energy-usage',
-    );
-  });
+  it.each(['/reports', '/reports/energy-usage', '/reports?ui=v1', '/reports/energy-usage?ui=v1'])(
+    '%s opens the new report under the legacy override',
+    async (path) => {
+      const router = renderAt(path);
+      expect(await screen.findByTestId('shell-v2')).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Generate report' })).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/reports/energy-usage');
+    },
+  );
 });
 
 describe('shell', () => {
@@ -230,8 +233,8 @@ describe('shell', () => {
       'true',
     );
     const menu = document.getElementById('mobile-nav')!;
-    fireEvent.click(within(menu).getByRole('link', { name: 'Reports' }));
-    expect(await screen.findByRole('heading', { name: 'Reports' })).toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole('link', { name: 'Saved Reports' }));
+    expect(await screen.findByRole('heading', { name: 'Saved Reports' })).toBeInTheDocument();
     expect(document.getElementById('mobile-nav')).toBeNull();
   });
 });

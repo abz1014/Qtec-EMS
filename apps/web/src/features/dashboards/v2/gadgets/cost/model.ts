@@ -1,5 +1,5 @@
 import type { CostBucket, CostComponents, MeterCoverage, PeriodGrain } from '@qtech-ems/contracts';
-import { buildCoverage, hasMissing } from '@qtech-ems/contracts';
+import { buildCoverage, isIncomplete } from '@qtech-ems/contracts';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy/model';
 import { isNonMeteredKind, type HierarchyResponse } from '@qtech-ems/contracts';
 
@@ -76,9 +76,25 @@ export const energyCost = (c: Pick<CostComponents, 'offpeak' | 'peak'>): number 
  * negative and `overBy` says by how much (no row is drawn for it).
  */
 export function areaRows(
-  areas: ReadonlyArray<{ name: string; energy: number | null; metered?: boolean }>,
+  areas: ReadonlyArray<{
+    name: string;
+    energy: number | null;
+    metered?: boolean;
+    /** The area's cost is built on a missing or under 95% covered meter. */
+    incomplete?: boolean;
+  }>,
   site: Pick<CostComponents, 'offpeak' | 'peak' | 'mdi' | 'fixed'>,
-): { rows: AreaRow[]; overBy: number | null; coverage: MeterCoverage | null } {
+  /** The same for the site's cost. */
+  siteIncomplete = false,
+): {
+  rows: AreaRow[];
+  overBy: number | null;
+  coverage: MeterCoverage | null;
+  lossHidden: boolean;
+  incompleteNames: string[];
+  /** Areas with a live meter and no cost at all. */
+  emptyNames: string[];
+} {
   const rows = areas.flatMap((a) => (a.energy === null ? [] : [{ name: a.name, value: a.energy }]));
   const siteEnergy = energyCost(site);
   const charges =
@@ -86,18 +102,30 @@ export function areaRows(
   if (charges !== null && charges > 0) rows.push({ name: 'Site charges', value: charges });
   let overBy: number | null = null;
   // an area without a cost counts as 0 and would inflate the remainder: no remainder then, a note names it (OD-11)
-  const cov = buildCoverage(
-    areas
-      .filter((a) => a.metered !== false) // an area with no live meter below it is not a missing meter
-      .map((a) => ({ name: a.name, hasData: a.energy !== null })),
-  );
-  const coverage = hasMissing(cov) ? cov : null;
-  if (siteEnergy !== null && coverage === null) {
+  const live = areas.filter((a) => a.metered !== false); // an area with no live meter below it is not missing
+  const built = buildCoverage(live.map((a) => ({ name: a.name, hasData: a.energy !== null })));
+  // an area with a cost can still be built on too little data: it is named too
+  const low = live
+    .filter((a) => a.energy !== null && a.incomplete)
+    .map((a) => ({ name: a.name, reason: null }));
+  const cov = low.length > 0 ? { ...built, low } : built;
+  const coverage = isIncomplete(cov) ? cov : null;
+  if (siteEnergy !== null && coverage === null && !siteIncomplete) {
     const rest = siteEnergy - areas.reduce((s, a) => s + (a.energy ?? 0), 0);
     if (rest > 0.5) rows.push({ name: 'Unmetered / losses', value: rest });
     else if (rest < -0.5) overBy = -rest;
   }
-  return { rows, overBy, coverage: siteEnergy !== null ? coverage : null };
+  return {
+    rows,
+    overBy,
+    coverage,
+    /** No unmetered row could be worked out: data is incomplete, or the site itself has none. */
+    lossHidden: siteEnergy === null || coverage !== null || siteIncomplete,
+    incompleteNames: coverage
+      ? [...coverage.missing, ...(coverage.low ?? [])].map((m) => m.name)
+      : [],
+    emptyNames: live.filter((a) => a.energy === null).map((a) => a.name),
+  };
 }
 
 /**

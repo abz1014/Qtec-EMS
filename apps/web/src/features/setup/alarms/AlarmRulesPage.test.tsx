@@ -9,7 +9,78 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
+const putSite = (body: object) =>
+  fetch('/api/v1/settings/site/site1', { method: 'PUT', body: JSON.stringify(body) });
+
+const demandRule = {
+  id: 'r-demand',
+  siteId: 'site1',
+  kind: 'demand_mdi',
+  scopeNodeId: null,
+  enabled: true,
+  priority: 'medium',
+  params: {},
+  updatedAt: '2026-12-01T00:00:00Z',
+  revision: 1,
+};
+
 describe('AlarmRulesPage', () => {
+  it.each([
+    [1, 'change it in Setup › Utility connection (bill).', /Set the sanctioned load in Setup/],
+    [2, 'change it under Limits and targets.', /Needs the contract maximum demand under Limits/],
+  ])(
+    'with %i utility connection(s) says where the contract figure is typed',
+    async (n, top, hint) => {
+      const json = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+      const { qc, calls } = backend('engineer', (method, path) => {
+        if (method !== 'GET') return undefined;
+        if (path === '/alarms/rules') return json({ rules: [demandRule] });
+        if (path === '/billing/sites/site1') {
+          return json({ connections: Array.from({ length: n }, () => ({})) });
+        }
+        return undefined;
+      });
+      wrap(qc, <AlarmRulesPage />);
+      // the words for one connection are also what two must not turn into once the billing answer is in
+      await waitFor(() => expect(calls.some((c) => c.path.startsWith('/billing/'))).toBe(true));
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      await waitFor(() => expect(document.body).toHaveTextContent(top));
+      const card = await screen.findByRole('region', { name: /Demand.*rule, Whole site/i });
+      const box = card.querySelector('input[inputmode="decimal"]')!;
+      await waitFor(() => expect(box).toHaveAccessibleDescription(hint));
+    },
+  );
+
+  it('gives the warning first and the alarm second on a two-level rule', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const volts = await screen.findByRole('region', { name: 'Phase voltage rule, Whole site' });
+    expect(volts).toHaveTextContent('warns at 6 and alarms at 10 % from nominal');
+    const pf = screen.getByRole('region', { name: 'Power factor rule, Whole site' });
+    expect(pf).toHaveTextContent('warns at 0.92 and alarms at 0.9 (lagging)');
+  });
+
+  it('says there is no warning when the alarm is the stricter value', async () => {
+    const { qc } = backend('engineer');
+    await putSite({ voltageAlarmPct: 5, pfAlarmMin: 0.95 });
+    wrap(qc, <AlarmRulesPage />);
+    const volts = await screen.findByRole('region', { name: 'Phase voltage rule, Whole site' });
+    await waitFor(() => expect(volts).toHaveTextContent('alarms at 5 % from nominal, no warning'));
+    expect(volts).not.toHaveTextContent('warns at');
+    const pf = screen.getByRole('region', { name: 'Power factor rule, Whole site' });
+    expect(pf).toHaveTextContent('alarms at 0.95 (lagging), no warning');
+  });
+
+  it('gives both frequency numbers at the boxes and says a typed nominal drops one', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const card = await screen.findByRole('region', { name: 'Frequency rule, Whole site' });
+    const [nominal, tol] = [...card.querySelectorAll('input[inputmode="decimal"]')];
+    for (const box of [nominal!, tol!])
+      expect(box).toHaveAccessibleDescription(/warns at 0.5 Hz and alarms at 1 Hz/);
+    expect(nominal).toHaveAccessibleDescription(/the 1 Hz alarm is dropped/);
+  });
+
   it('an engineer changes the voltage band and priority and saves the rule', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);

@@ -1,22 +1,27 @@
 import {
   CostQuerySchema,
   EMPTY_TARIFF,
+  productionDaysBetween,
+  windowOnProductionDay,
   type CostBucket,
   type CostComponents,
   type CostResponse,
   type TariffDoc,
 } from '@qtech-ems/contracts';
 import type { CostParts } from '../types';
+import { mockCalendarCut } from '../../../handlers/productionCalendar';
 import { json, type MockHandler } from '../../../handlers/types';
 import {
   bad,
   data,
   fixtureFlag,
+  fromF1,
   listParam,
   missing,
   parseRange,
   selectionOf,
   siteIsoOf,
+  toF1,
 } from './fxCommon';
 
 /** The mockup tariff as the stored `tariff_doc` (what `?fixtureTariff=1` answers). */
@@ -84,14 +89,24 @@ export const costHandler: MockHandler = ({ path, method, url }) => {
   });
   const parts = scaleParts(d.cost(src, range.from, range.to, 'total'));
   const peakKw = scale(d.peakDemand(src, range.from, range.to, 'total').v ?? 0);
-  const buckets: CostBucket[] =
-    grain === 'total'
-      ? []
-      : d
-          .cost(src, range.from, range.to, grain)
-          // Future buckets (after the frozen clock) carry no data yet.
-          .filter((b) => b.t0 < d.NOW)
-          .map((b) => ({ ts: siteIsoOf(b.t), ...components(scaleParts(b)) }));
+  // As the API: a window that starts on a production day start has production-day buckets (owner answer C5). The
+  // calendar works on real instants, the demo data on F1 (site wall clock) times.
+  const cut = mockCalendarCut();
+  const real = { from: fromF1(range.from), to: fromF1(range.to) };
+  const bins =
+    grain === 'day' && windowOnProductionDay(cut, real.from, real.to)
+      ? productionDaysBetween(cut.rules, cut.timeZone, real.from, real.to).map((day) => {
+          const t = toF1(day.start);
+          const t0 = Math.max(t, range.from);
+          return { t, t0, ...d.cost(src, t0, Math.min(toF1(day.end), range.to), 'total') };
+        })
+      : grain === 'total'
+        ? []
+        : d.cost(src, range.from, range.to, grain);
+  const buckets: CostBucket[] = bins
+    // Future buckets (after the frozen clock) carry no data yet.
+    .filter((b) => b.t0 < d.NOW)
+    .map((b) => ({ ts: siteIsoOf(b.t), ...components(scaleParts(b)) }));
   const sample = {
     offpeakKwh: parts.offpeak / d.tariff.offpeakRate,
     peakKwh: parts.peak / d.tariff.peakRate,

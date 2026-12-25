@@ -32,3 +32,17 @@ export function useCalendarMutations(siteId: string) {
   });
   return { add, edit, remove };
 }
+
+/** Save the week-start day of a site (1 = Monday to 7 = Sunday); every screen that reads the calendar refreshes. */
+export function useWeekStartMutation(siteId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (weekStartDay: number) =>
+      request<{ weekStartDay: number }>(
+        `/settings/site/${encodeURIComponent(siteId)}/week-start`,
+        undefined,
+        jsonInit('PUT', { weekStartDay }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['production-calendar'] }),
+  });
+}

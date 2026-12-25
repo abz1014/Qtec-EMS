@@ -8,13 +8,17 @@ import {
   describeEvent,
   fmtEventTime,
   flattenPages,
+  isHousekeeping,
   kindMeta,
 } from '@/features/events/model';
 
 /** Events for this device only: communication failures and recoveries, quality and counter events. */
 export function LogsTab({ id }: { id: string }) {
   const q = useEvents({ deviceId: id }, { pageSize: 25, refetchMs: 30_000 });
-  const items = useMemo(() => flattenPages(q.data?.pages), [q.data]);
+  const items = useMemo(
+    () => flattenPages(q.data?.pages).filter((e) => !isHousekeeping(e)),
+    [q.data],
+  );
 
   if (q.isPending) {
     return (
@@ -47,7 +51,7 @@ export function LogsTab({ id }: { id: string }) {
     <Panel className="mt-3" title="Device events">
       <ul aria-label="Device events">
         {items.map((e) => {
-          const meta = kindMeta(e.kind);
+          const meta = kindMeta(e.kind, e.detail);
           const sev = SEVERITY_STYLE[meta.severity];
           const { cause, action } = describeEvent(e.kind, e.detail);
           return (

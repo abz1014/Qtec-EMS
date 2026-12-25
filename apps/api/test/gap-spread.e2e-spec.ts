@@ -6,6 +6,7 @@ import { createApp } from '../src/app.factory';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -163,13 +164,16 @@ describe('gap energy is spread evenly per minute (C-2, OD-03)', () => {
       }),
     });
     expect(put.statusCode).toBe(200);
-    const tariff = await app.inject({
-      method: 'PUT',
-      url: '/api/v1/cost/tariff',
-      headers,
-      payload: JSON.stringify({ ...TARIFF, mdiRatePerKw: 0, fixedChargePerMonth: 0 }),
-    });
-    expect(tariff.statusCode).toBe(200);
+    const send: Send = async (method, url, body) => {
+      const res = await app.inject({
+        method,
+        url: `/api/v1${url}`,
+        headers: body === undefined ? { cookie: headers.cookie } : headers,
+        ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+      });
+      return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+    };
+    await setRates(send, { ...TARIFF, mdiRatePerKw: 0, fixedChargePerMonth: 0 });
   });
 
   afterAll(async () => {

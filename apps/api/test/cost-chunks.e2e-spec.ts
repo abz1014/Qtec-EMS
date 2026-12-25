@@ -6,6 +6,7 @@ import { createApp } from '../src/app.factory';
 import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -132,7 +133,12 @@ describe('cost chunk edges e2e (C-7)', () => {
     await fixture?.drop();
   });
 
-  const call = async (method: 'GET' | 'PUT', url: string, body?: unknown, ifMatch?: string) => {
+  const call = async (
+    method: 'GET' | 'PUT' | 'POST',
+    url: string,
+    body?: unknown,
+    ifMatch?: string,
+  ) => {
     const res = await app.inject({
       method,
       url: `/api/v1${url}`,
@@ -149,7 +155,7 @@ describe('cost chunk edges e2e (C-7)', () => {
   };
 
   it('a 100 day window starting at 10:30 counts every hour once (kWh and cost)', async () => {
-    expect((await call('PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+    await setRates(call, TARIFF);
     const h = await call(
       'PUT',
       '/hierarchy',

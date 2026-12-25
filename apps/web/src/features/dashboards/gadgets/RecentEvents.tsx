@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { Shape, type ShapeKind } from '@/design';
-import { kindMeta, flattenPages, type Severity } from '@/features/events/model';
+import { kindMeta, flattenPages, isHousekeeping, type Severity } from '@/features/events/model';
 import { useDevices, useEvents } from '@/shared/api/queries';
 import type { EventItem } from '@/shared/api/types';
 import { fmtAgo, fmtSince } from '@/shared/lib/time';
-import { NO_SOURCES, lifecycle } from './data';
+import { NO_SOURCES, lifecycle, readAt } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({ limit: z.number().int().min(1).max(50).default(8) });
@@ -39,10 +39,11 @@ export function buildRecentEvents(
   limit: number,
 ): RecentEventsData {
   const rows = items
+    .filter((e) => !isHousekeeping(e))
     .filter((e) => deviceIds === null || e.deviceId === null || deviceIds.includes(e.deviceId))
     .slice(0, limit)
     .map((e) => {
-      const m = kindMeta(e.kind);
+      const m = kindMeta(e.kind, e.detail);
       return {
         id: e.id,
         time: e.time,
@@ -60,9 +61,10 @@ function useRecentEvents(ctx: GadgetContext<Options>): GadgetResult<RecentEvents
   const single = ctx.deviceIds?.length === 1 ? ctx.deviceIds[0] : undefined;
   const q = useEvents(
     { deviceId: single },
-    // a multi-device gadget filters client-side, so ask for a few more than it shows
+    // some events are filtered out client-side, so ask for a few more than it shows
     {
-      pageSize: ctx.deviceIds && ctx.deviceIds.length > 1 ? 50 : ctx.options.limit,
+      // the hidden housekeeping events must not crowd the real ones out of the page
+      pageSize: Math.max(50, ctx.options.limit),
       refetchMs: 30_000,
     },
   );
@@ -78,7 +80,7 @@ function useRecentEvents(ctx: GadgetContext<Options>): GadgetResult<RecentEvents
     ctx.options.limit,
   );
   if (data.rows.length === 0) return { state: 'empty', reason: 'No events recorded yet.' };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(q) };
 }
 
 function View({ data }: { data: RecentEventsData; ctx: GadgetContext<Options> }) {

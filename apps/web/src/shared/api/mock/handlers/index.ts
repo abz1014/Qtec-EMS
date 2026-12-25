@@ -3,6 +3,7 @@ import { auditHandler } from './audit';
 import { deviceExtHandler } from './devices-ext';
 import { authHandler } from './auth';
 import { devicesHandler } from './devices';
+import { energyGuardHandler } from './energyGuard';
 import { energyHandler } from './energy';
 import { eventsHandler } from './events';
 import { incidentsHandler } from './incidents';
@@ -13,6 +14,8 @@ import { libraryHandler } from './library';
 import { sitesHandler } from './sites';
 import { overviewHandler } from './overview';
 import { balanceHandler } from './balance';
+import { billingHandler } from './billing';
+import { demandHandler } from './demand';
 import { securityHandler } from './security';
 import { settingsHandler } from './settings';
 import { productionCalendarHandler } from './productionCalendar';
@@ -43,6 +46,7 @@ import type { MockHandler } from './types';
  * Stub owners, wave 5:
  *   handlers/reports.ts: B5.6a (the report engine's preview, built from the web sample bodies)
  *   handlers/kpi.ts: B5.7a (KPI inputs, kept in localStorage)
+ *   handlers/billing.ts: F-4 (utility connections and bill dates)
  * In fixture mode (?fixture=mockup, mock builds only) the fixture handlers answer first, after auth.
  */
 export const mockHandlers: readonly MockHandler[] = [
@@ -53,6 +57,7 @@ export const mockHandlers: readonly MockHandler[] = [
   overviewHandler,
   devicesHandler,
   healthHandler,
+  energyGuardHandler,
   energyHandler,
   eventsHandler,
   alarmsHandler,
@@ -61,7 +66,9 @@ export const mockHandlers: readonly MockHandler[] = [
   hierarchyHandler,
   libraryHandler,
   balanceHandler,
+  demandHandler,
   settingsHandler,
+  billingHandler,
   productionCalendarHandler,
   securityHandler,
   sitesHandler,

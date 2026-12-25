@@ -5,6 +5,7 @@ import { Ico } from './icons';
 import { MY_FOLDER, type LibFolder, type LibItem, type V2Route } from './librarySpec';
 import { PopMenu, type PopItem } from './PopMenu';
 import { ConfirmDialog } from './library/ConfirmDialog';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import {
   NO_ID_REASON,
   SHARED_CHANGE_REASON,
@@ -100,7 +101,7 @@ export function LibraryV2({
   if (!spec || folders.length === 0) return null;
   const nameLower = q.trim().toLowerCase();
 
-  const commitRename = async (item: LibItem, value: string) => {
+  const commitRename = async (item: LibItem, value: string, key: string) => {
     const name = value.trim();
     setRenaming(null);
     if (!name || name === item.name) return;
@@ -109,6 +110,8 @@ export function LibraryV2({
       setMsg(null);
     } catch (err) {
       setMsg({ kind: 'error', text: writeError(err, 'rename') });
+      // what was typed stays; only Enter sends it, leaving the box does not
+      if (lostAnswerText(err)) setRenaming((now) => now ?? { key, value });
     }
   };
   const run = async (verb: string, done: string, fn: () => Promise<unknown>) => {
@@ -259,7 +262,7 @@ export function LibraryV2({
               onKeyDown={(e) => {
                 e.stopPropagation();
                 if (e.key === 'Escape') setRenaming(null);
-                if (e.key === 'Enter') void commitRename(item, renaming.value);
+                if (e.key === 'Enter') void commitRename(item, renaming.value, key);
               }}
             />
           </>

@@ -30,8 +30,12 @@ import {
   settingNumber,
   type AlarmRuleDoc,
   type AlarmRulePreviewDto,
+  resolveLimit,
+  type SiteLimits,
 } from '@qtech-ems/contracts';
+import { readSiteLimits } from '../settings/site-limits';
 import { SettingsRepository } from '../app-db/app.repositories';
+import { BillingRepository } from '../app-db/billing.repositories';
 import { PreviewDb, type PreviewJob } from '../db/preview-db';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { AlarmRulesService } from './alarm-rules.service';
@@ -311,12 +315,23 @@ export function demandStatement(
   mdiKw: number,
   from: Date,
   to: Date,
+  limits?: SiteLimits,
 ): Statement {
   const p = new Params();
-  const levels: { level: string; pct: number }[] = [
-    { level: 'warn', pct: doc.warnPct ?? MDI_DEFAULTS.warnPct },
-  ];
-  if (doc.highPct !== undefined) levels.push({ level: 'high', pct: doc.highPct });
+  // `below`: the level above, which alone reports a value past it (one value is one alarm, as the engine does)
+  let levels: { level: string; pct: number; below?: number }[];
+  if (doc.warnPct === undefined && doc.highPct === undefined) {
+    const site = limits ?? ({} as SiteLimits);
+    const warn = resolveLimit('mdiWarnPct', site).value;
+    const high = resolveLimit('mdiAlarmPct', site).value;
+    levels = [
+      ...(warn < high ? [{ level: 'warn', pct: warn, below: high }] : []),
+      { level: 'high', pct: high },
+    ];
+  } else {
+    levels = [{ level: 'warn', pct: doc.warnPct ?? limits?.mdiAlarmPct ?? MDI_DEFAULTS.warnPct }];
+    if (doc.highPct !== undefined) levels.push({ level: 'high', pct: doc.highPct });
+  }
   const src = `unnest(${p.add(
     sources.map((s) => s.id),
     'text[]',
@@ -344,7 +359,8 @@ export function demandStatement(
       FROM pv CROSS JOIN LATERAL (VALUES ${levels
         .map((l) => {
           const sp = p.add(l.pct, 'float8');
-          return `('${l.level}', pv.pct > ${sp}, pv.pct > ${sp} - ${MDI_DEADBAND_POINTS})`;
+          const under = l.below === undefined ? '' : ` AND pv.pct <= ${p.add(l.below, 'float8')}`;
+          return `('${l.level}', pv.pct > ${sp}${under}, pv.pct > ${sp} - ${MDI_DEADBAND_POINTS}${under})`;
         })
         .join(', ')}) AS l(level, viol, act)
      WHERE l.act),${tail(delayOn, delayOff)}`;
@@ -379,7 +395,20 @@ export class AlarmRulePreviewService {
     private readonly resolver: ScopeResolver,
     private readonly settings: SettingsRepository,
     private readonly rules: AlarmRulesService,
+    private readonly billing: BillingRepository,
   ) {}
+
+  /** Where the contract figure is typed: with one utility connection it is the sanctioned load. */
+  private async noContractFigure(site: string): Promise<string> {
+    // SQL Server has no connections: its repository refuses
+    const connections = await this.billing.list(site).catch(() => []);
+    if (connections.length === 1) {
+      return 'Set the sanctioned load in Setup › Utility connection (bill) to preview a demand rule.';
+    }
+    return connections.length > 1
+      ? 'Set the contract maximum demand in Setup › Limits and targets to preview a demand rule.'
+      : 'Preview needs the contract MDI (kW) of the site: set it in the site settings';
+  }
 
   /** kW per reading unit of each meter: `p_total` in W is 0.001, in MW 1000 (same rule as the engine). */
   private async factors(deviceIds: string[]): Promise<Map<string, number>> {
@@ -434,9 +463,7 @@ export class AlarmRulePreviewService {
       if (src.unresolved) throw new UnprocessableEntityException(src.unresolved);
       const mdi = settingNumber((await this.settings.get(site, SETTING_CONTRACT_MDI_KW))?.value);
       if (mdi === null || !(mdi > 0)) {
-        throw new UnprocessableEntityException(
-          'Preview needs the contract MDI (kW) of the site: set it in the site settings',
-        );
+        throw new UnprocessableEntityException(await this.noContractFigure(site));
       }
       const factors = await this.factors(src.ids);
       evaluated = src.ids;
@@ -448,6 +475,7 @@ export class AlarmRulePreviewService {
             mdi,
             from,
             to,
+            await readSiteLimits(this.settings, site),
           ),
         ];
       }

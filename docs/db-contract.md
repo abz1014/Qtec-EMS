@@ -292,6 +292,44 @@ different rows for an `actor` that differs only by case. `action`, `target_type`
 Index idea for later, if audit filters get slow on large logs: `(action, id DESC)` and `(actor_name, id DESC)`, which match
 the keyset order better than the current `(action, time DESC)` and `(actor_name, time DESC)`.
 
+### 3.9 Max kW guard and job limit (migration PG 0029; PostgreSQL only)
+
+SQL Server is frozen at version 15, so there is no twin.
+
+| Object | Rule |
+|---|---|
+| `app.device_setting` keys `max_kw`, `ct_primary_a`, `line_voltage_v` | per meter, `{"v": n}` with n > 0. Limit = `max_kw` if entered; else `sqrt(3) x line_voltage_v x ct_primary_a / 1000` when both are entered (line-to-line volts); else 5000 kW. `nominal_voltage_v` is never used |
+| `app.site_setting` key `energy_guard_tolerance` | `{"v": n}`; default 1.5. A value in a wrong form (not a number, or not above 0) is taken as 1.5, without an error. Written by `PUT /settings/site/:id` (administrators, 1 to 10, audited, refused with 409 when made from a value that is no longer stored); a change applies to readings from the moment it is saved, through `energy_guard_limit` |
+| `energy_guard_limit` | limit per meter over time (`entered`, `derived`, `default`), written by triggers on the two settings tables (deferred to the commit, so it starts when the save commits) and on `device`; writers are serialised by advisory lock 297650028546; a meter's first row holds from the beginning. It records when a limit started, not who set it: the name is in the API's audit log, and a change made directly in SQL leaves no name |
+| `energy_guard_setting` | one row: the guard start; an interval ending before it is never judged |
+| `ems_compute_energy_tag` | held when `ems_counter_to_kilo(unit, delta) * 3600 > max_kw * tolerance * max(seconds between the readings, 60)`, with the limit in force at the end reading; before gap spreading and the 7-day rule; rollovers included; a jump of no more than one register step (0034, `ems_counter_step`) that is not already in `energy_held` is not held; a zero jump, a reset and units other than Wh, VARh, VAh (any k or M prefix) are not judged; the same limit number applies to kWh, kvarh and kVAh. A reading rejected by a review is ignored |
+| `ems_counter_step(meta)` (0034) | one register step in the stored unit: `meta.counter_factor` (absent = 1, at least 1 stored unit, rounded up) when `meta.type` is a whole-number register type (`int16`, `uint16`, `int32`, `uint32`, `int64`); 0 otherwise. The collector accepts only whole-number registers as counters; anything else would have no step. |
+| `ems_guard_holds(unit, delta, seconds, max_kw, tolerance, step)` (0034) | the hold rule itself, used by `ems_compute_energy_tag` and `ems_check_counter_unit_0030`; a jump already in `energy_held` (same tag and reading times) is given step 0; a late reading that changes one of its two times makes it a new jump, which gets the allowance |
+| `energy_held` | one row per held interval (tag, previous and current reading, values, jump, limit used); nothing for it in `energy_1m`, `energy_unallocated` or `energy_zero_stretch` |
+| `energy_held_open` (view) | the review list: held rows with no review; `jump_unit` (kWh, kvarh or kVAh) is the unit of `jump_kwh`, and `limit_kw` is in kW, kvar or kVA to match |
+| `energy_guard_review` | one row per review (`accept`, `reject`, `meter_replaced`), with who, when, note, `held_at` (when the jump was first held), `unit` (the counter's unit then, which the stored values are in; it can be corrected later) and `limit_source`; `unit` and `limit_source` are nullable; updates and deletes refused; kept by `down` |
+| `ems_energy_review(tag, prev_time, decision, rejected_time, by, note)` | records a review and queues the recount in `ems_late_range`; returns `(review_id, recount_from, recount_to)`; errors `P0002` not held, `23505` already reviewed, `22023` bad argument, `23514` empty name or note. Rights are checked by the API. It takes the energy lock, so it can wait behind the daily job (about 70 to 102 s with 200 to 300 meters). The API cancels a statement after 10 s; nothing is saved then, and the API has to say "busy, try again" |
+| `ems_late_range`, `ems_recount_log` | `ems_app_rw` may read them: a row in `ems_late_range` for the tag means its recount is still waiting |
+| `energy_zero_stretch`, `energy_unallocated` (0021) | `ems_app_rw` may read them (`ems_energy` and `ems_energy_unallocated` run with the caller's rights) |
+| `ems_late_data_job` | replaces 0020's: the good readings on either side of the late rows are looked for without rejected ones, and the window ends with a whole minute |
+| `ems_energy_recent_job`, `ems_energy_backfill_job` | set `timescaledb.max_tuples_decompressed_per_dml_transaction = 0` for their own transaction |
+
+### 3.10 One-off counter unit correction (PostgreSQL migration 0030, F-5)
+
+PostgreSQL only; SQL Server has no counterpart (frozen at 0015) and the admin command refuses it.
+
+| Object | Contract |
+|---|---|
+| `ems_unit_correction` | one row per correction: tag, old and new unit, factor, reason, who, row counts, refresh range, `completed_at` (null = rollups not yet refreshed; at most one such row per tag). Kept by the down migration |
+| `ems_unit_switch_time(tag, factor)` | first good reading that is about `factor` times the one before it, or where the one before it is about `factor` times it (factors >= 100 or <= 0.01, the smaller reading of the test at least 100); null when none |
+| `ems_check_counter_unit(tag, factor)` | read only (STABLE, no row or advisory lock): raises every refusal known without writing (not held, unfinished correction, wrong factor when one is given, a counter row waiting in `ems_late_range` or (0033) in `ems_shift_late`, history in two units, a reading too large after multiplying, a "meter replaced" jump that would now be counted or become a counter reset). Called by the dry run and by `ems_correct_counter_unit` |
+| `ems_correct_counter_unit(tag, factor, reason, by)` | only for a held tag (`meta.pending_unit`, `meta.pending_factor`; `meta.counter_factor` absent = 1). One transaction, under the energy advisory lock, decompression limit lifted for this transaction only: `factor` must equal pending / saved factor; multiplies all `counter_reading.value`, `energy_1m` and `energy_unallocated` of the tag (rounded half away from zero; a spread gap is spread again from the corrected difference), sets `unit` and `meta.counter_factor` (the `pending_factor` text, absent when "1"), sets `meta.rollover_modulus` to `meta.pending_rollover_modulus` or removes it, removes the pending keys (a factor of 1, for a counter that had no unit, is allowed), judges held jumps (0029) again and copies their reviews to the new values (with `unit` = the new unit and the old `limit_source`), writes the log row. Refuses: not held, unfinished correction, wrong factor, a history that already jumps by the factor (up or down), a reading too large to store after multiplying, a "meter replaced" jump that would now be counted. `energy_guard_limit` is in kW and is not touched |
+| `ems_finish_unit_correction(id)` | sets `completed_at` and writes the one `app.audit_event` row (`counter_unit_correction`); false when already done |
+
+Way back (developer only): a wrong correction with a factor of 1 or more on a history that was all in one unit can be undone exactly, by holding the counter with the old unit and factor and correcting again. With a factor below 1 values were rounded, and a mixed history cannot be told apart: restore the backup.
+
+Reading rule: after a correction all rows of the counter are in one unit; `energy_1h` and `energy_1d` show the old values until the command has refreshed them. `ems_recount_log` keeps the values as they were recorded.
+
 ## 4. Retention defaults
 
 | Table | Default | Express profile | Notes |

@@ -1,15 +1,22 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
 )
 
+// exitInsecure is validate's exit code when the collector can run (it reads
+// meters and buffers) but cannot connect to the database securely. Scripts
+// must be able to tell this from a config that stops the collector (exit 1).
+const exitInsecure = 3
+
 // cmdValidate loads the config, builds the registry and prints the poll plan.
-// It returns the process exit code (0 valid, 1 invalid).
+// It returns the process exit code (0 valid, 1 invalid, exitInsecure).
 func cmdValidate(path string, stdout, stderr io.Writer) int {
 	cfg, err := config.Load(path)
 	if err != nil {
@@ -25,7 +32,48 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 	for _, w := range cfg.Warnings {
 		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
 	}
-	return 0
+	shared, notes := cfg.CheckSharedAddresses(context.Background(), nil, config.AddressLookupTimeout)
+	for _, w := range shared {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintf(stdout, "NOTE: %s\n", n)
+	}
+	for _, w := range cfg.CheckInstall() {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	return checkDatabaseSecurity(cfg.Database, stdout, stderr)
+}
+
+// checkDatabaseSecurity fails validate when the collector could not connect to
+// this database: the installer runs validate before it changes anything.
+func checkDatabaseSecurity(db config.Database, stdout, stderr io.Writer) int {
+	code := 0
+	fail := func(err error) {
+		_, _ = fmt.Fprintf(stderr, "CANNOT CONNECT SECURELY: %v\n", err)
+		code = exitInsecure
+	}
+	if err := db.TransportProblem(); err != nil {
+		fail(err)
+	}
+	if db.SSLMode == "verify-full" && db.SSLRootCert == "" {
+		_, _ = fmt.Fprintln(stdout, "WARNING: database.sslrootcert is not set, so the server certificate is checked against "+
+			"the certificate store of this PC; for a company or site CA name its file there")
+	}
+	if db.SSLRootCert != "" {
+		warnings, err := config.CheckCAFile(db.SSLRootCert, time.Now())
+		for _, w := range warnings {
+			_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+		}
+		if err != nil {
+			fail(err)
+		}
+	}
+	if code == exitInsecure {
+		_, _ = fmt.Fprintf(stderr, "This is a database security or certificate problem: the collector can run. It reads the "+
+			"meters and keeps the readings in its buffer until the problem is fixed (exit code %d).\n", exitInsecure)
+	}
+	return code
 }
 
 func printPlan(w io.Writer, cfg *config.Config, reg *registry.Registry) {
@@ -56,6 +104,12 @@ func printPlan(w io.Writer, cfg *config.Config, reg *registry.Registry) {
 			for _, b := range d.Blocks {
 				p("    block %-8s fc%d wire start %d count %d rate %s, %d tags\n",
 					b.Name, b.FC, b.WireStart, b.Count, b.Rate, len(b.Tags))
+				for _, tr := range b.Tags {
+					if tr.Spec.Counter != nil {
+						prec, _ := tr.Spec.Counter.FloatPrec()
+						p("      %s: stored in %s, register x %s\n", tr.Key, tr.Unit, tr.Spec.Counter.FloatString(prec))
+					}
+				}
 				if b.Rate == config.RateFast {
 					fastReq++
 				} else {

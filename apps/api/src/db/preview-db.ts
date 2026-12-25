@@ -4,9 +4,10 @@
  * be stopped (the client left, or a sibling statement failed). Only db services import `pg`.
  */
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Client, Pool, type PoolClient } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from './db.service';
+import { checkOut, isUnanswered, ownClient, QUERY_TIMEOUT_MS } from './pg-client';
 
 export interface PreviewStatement {
   sql: string;
@@ -49,9 +50,10 @@ export class PreviewJob {
 
   /** Ends a backend from a one-off connection: the pool may be fully busy. */
   private async terminate(pid: number): Promise<void> {
-    const c = new Client({
+    const c = ownClient({
       connectionString: this.config.databaseUrl,
       connectionTimeoutMillis: 3000,
+      query_timeout: 3000,
     });
     try {
       await c.connect();
@@ -66,15 +68,13 @@ export class PreviewJob {
   /** One statement in a read-only transaction with the limit. */
   async run<T extends object>(st: PreviewStatement): Promise<T[]> {
     if (this.stopped) throw new PreviewAborted();
-    const client = await this.pool.connect();
+    const { client, release } = await checkOut(this.pool);
     if (this.stopped) {
       // aborted while waiting for a connection: do not start
-      client.release();
+      release();
       throw new PreviewAborted();
     }
     this.running.add(client);
-    const onError = () => undefined; // the backend may be terminated on purpose
-    client.on('error', onError);
     let broken = false;
     try {
       await client.query('BEGIN READ ONLY');
@@ -86,7 +86,8 @@ export class PreviewJob {
       return res.rows;
     } catch (e) {
       try {
-        await client.query('ROLLBACK');
+        if (isUnanswered(e)) broken = true;
+        else await client.query('ROLLBACK');
       } catch {
         broken = true;
       }
@@ -94,8 +95,7 @@ export class PreviewJob {
       throw e;
     } finally {
       this.running.delete(client);
-      client.off('error', onError);
-      client.release(broken || this.doomed.has(client));
+      release(broken || this.doomed.has(client));
       this.doomed.delete(client);
     }
   }
@@ -121,6 +121,7 @@ export class PreviewDb implements OnModuleDestroy {
         max: 2,
         connectionTimeoutMillis: 3000,
         idleTimeoutMillis: 30000,
+        query_timeout: QUERY_TIMEOUT_MS,
         application_name: 'qtech-ems-preview',
         options: '-c default_transaction_read_only=on',
       });

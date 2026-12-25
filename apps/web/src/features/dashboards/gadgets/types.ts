@@ -43,7 +43,8 @@ export type GadgetResult<D> =
   | { state: 'loading' }
   | { state: 'error'; message: string; retry?: () => void }
   | { state: 'empty'; reason: string; title?: string; action?: EmptyAction }
-  | { state: 'ready'; data: D };
+  /** `updatedAt`: when the card's figures were read from the server (the queries' own `dataUpdatedAt`). */
+  | { state: 'ready'; data: D; updatedAt: number | null };
 
 /** Edit-form field stub; the form itself arrives with A19. */
 export interface EditField {

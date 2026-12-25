@@ -4,14 +4,16 @@ import {
   AlarmRule,
   HierarchyNode,
   HierarchyIcon,
+  SupplyType,
   HierarchyKind,
   LibraryKind,
   LibraryScope,
   SiteSummary,
   layoutHierarchy,
+  SETTING_CONTRACT_MDI_KW,
 } from '@qtech-ems/contracts';
 import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
-import { AppDbService } from './app-db.service';
+import { AppDbService, type AppTx } from './app-db.service';
 import {
   AlarmAckResult,
   AlarmFilter,
@@ -45,6 +47,7 @@ import {
   UserRecord,
   UserRepository,
 } from './app.repositories';
+import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
 
 interface UserRow {
   id: string;
@@ -289,10 +292,46 @@ export class PgSessionRepository implements SessionRepository {
   }
 }
 
+/**
+ * Stores `value` only while the stored number is still `expected`, in one statement: a second save that waited for
+ * the first one's row sees the new number and changes nothing.
+ */
+async function replaceNumber(
+  tx: AppTx,
+  siteId: string,
+  key: string,
+  expected: number | null,
+  value: unknown,
+): Promise<boolean> {
+  const json = JSON.stringify(value);
+  const updated = await tx.execute(
+    `UPDATE site_setting SET value = $3, updated_at = now()
+      WHERE site_id = $1 AND key = $2
+        AND (CASE WHEN jsonb_typeof(value -> 'v') = 'number' THEN
+               CASE WHEN (value ->> 'v')::numeric > 0 THEN (value ->> 'v')::float8 END
+             END) IS NOT DISTINCT FROM $4::float8`,
+    [siteId, key, json, expected],
+  );
+  if (updated > 0) return true;
+  if (expected !== null) return false;
+  const inserted = await tx.execute(
+    'INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+    [siteId, key, json],
+  );
+  return inserted > 0;
+}
+
 export class PgSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = true;
   constructor(private readonly db: AppDbService) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      const c = await onlyConnection(this.db, siteId);
+      if (c) {
+        return c.kw === null ? null : { siteId, key, value: { v: c.kw }, updatedAt: c.updatedAt };
+      }
+    }
     const rows = await this.db.query<SettingRow>(
       `SELECT ${SETTING_COLS} FROM site_setting WHERE site_id = $1 AND key = $2`,
       [siteId, key],
@@ -309,9 +348,18 @@ export class PgSettingsRepository implements SettingsRepository {
   }
 
   /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
-  async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+  async put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by: string | null = null,
+  ): Promise<SettingRecord> {
     if (value === null || typeof value !== 'object') {
       throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
+    }
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      await this.db.transaction((tx) => writeContractMdi(tx, siteId, value, by));
+      return { siteId, key, value, updatedAt: new Date() };
     }
     const json = JSON.stringify(value);
     const update = () =>
@@ -331,6 +379,33 @@ export class PgSettingsRepository implements SettingsRepository {
       }
     }
     return (await this.get(siteId, key)) as SettingRecord;
+  }
+
+  async save(
+    siteId: string,
+    values: { key: string; value: { v: unknown } }[],
+    by: string | null,
+    expect?: { key: string; value: number | null },
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const rest = [...values];
+      if (expect) {
+        const i = rest.findIndex((w) => w.key === expect.key);
+        const [write] = rest.splice(i, 1);
+        if (!(await replaceNumber(tx, siteId, expect.key, expect.value, write!.value)))
+          return false;
+      }
+      for (const { key, value } of rest) {
+        if (key === SETTING_CONTRACT_MDI_KW) await writeContractMdi(tx, siteId, value, by);
+        else
+          await tx.execute(
+            `INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3)
+             ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+            [siteId, key, JSON.stringify(value)],
+          );
+      }
+      return true;
+    });
   }
 }
 
@@ -417,6 +492,7 @@ interface NodeRow {
   icon: HierarchyIcon | null;
   rating_kv: number | null;
   rating_kva: number | null;
+  supply_type: SupplyType | null;
   path: string;
   depth: number;
 }
@@ -485,13 +561,59 @@ export class PgHierarchyRepository implements HierarchyRepository {
     return { status: 'ok', previous: r.previous ?? null };
   }
 
+  async lastGoodReading(deviceId: string): Promise<Date | null | 'not_found'> {
+    const [dev] = await this.db.query<{ stored: boolean }>(
+      `SELECT to_regclass('public.device_last_good') IS NOT NULL AS stored
+         FROM public.device WHERE id = $1`,
+      [deviceId],
+    );
+    if (!dev) return 'not_found';
+    // Demand and energy are cut at the date, and a kWh counter can be read a minute after the last analog value:
+    // the suggestion is the later of the analog minute and the newest good counter minute.
+    const analog = await this.lastAnalogReading(deviceId, dev.stored);
+    const [counter] = await this.db.query<{ at: Date | null }>(
+      `SELECT date_trunc('minute', MAX(f.time)) AS at
+         FROM public.tag t
+        CROSS JOIN LATERAL (SELECT c.time FROM public.counter_reading c
+                             WHERE c.tag_id = t.id AND c.quality = 0 AND c.value IS NOT NULL AND c.time <= now()
+                             ORDER BY c.time DESC LIMIT 1) f
+        WHERE t.device_id = $1 AND t.is_counter`,
+      [deviceId],
+    );
+    const counted = counter?.at ?? null;
+    if (analog === null) return counted;
+    return counted !== null && counted > analog ? counted : analog;
+  }
+
+  private async lastAnalogReading(deviceId: string, stored: boolean): Promise<Date | null> {
+    // the stored value of migration 0026 (F-17), when that table is there and has a row for the meter
+    if (stored) {
+      const [row] = await this.db.query<{ at: Date }>(
+        'SELECT last_good_at AS at FROM public.device_last_good WHERE device_id = $1',
+        [deviceId],
+      );
+      if (row) return row.at;
+    }
+    // no stored value: the newest minute with a good analog reading, one index probe per tag
+    const [found] = await this.db.query<{ at: Date | null }>(
+      `SELECT MAX(f.bucket) AS at
+         FROM public.tag t
+        CROSS JOIN LATERAL (SELECT s.bucket FROM public.sample_1m s
+                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket <= now()
+                             ORDER BY s.bucket DESC LIMIT 1) f
+        WHERE t.device_id = $1 AND NOT t.is_counter`,
+      [deviceId],
+    );
+    return found?.at ?? null;
+  }
+
   async getCurrent(siteId: string): Promise<HierarchyState> {
     const rev = await this.db.query<{ id: string }>(
       'SELECT id FROM hierarchy_revision WHERE site_id = $1 ORDER BY id DESC LIMIT 1',
       [siteId],
     );
     const rows = await this.db.query<NodeRow>(
-      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth
          FROM hierarchy_node WHERE site_id = $1 ORDER BY depth, sort_order, id`,
       [siteId],
     );
@@ -507,6 +629,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
         ...(r.icon !== null ? { icon: r.icon } : {}),
         ...(r.rating_kv !== null ? { ratingKv: Number(r.rating_kv) } : {}),
         ...(r.rating_kva !== null ? { ratingKva: Number(r.rating_kva) } : {}),
+        ...(r.supply_type !== null ? { supplyType: r.supply_type } : {}),
       })),
     );
     return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
@@ -537,8 +660,8 @@ export class PgHierarchyRepository implements HierarchyRepository {
         // `nodes` is parents-first, so the self-FK is satisfied row by row.
         await tx.execute(
           `INSERT INTO hierarchy_node
-             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, path, depth)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
           [
             siteId,
             n.id,
@@ -551,6 +674,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
             n.icon ?? null,
             n.ratingKv ?? null,
             n.ratingKva ?? null,
+            n.supplyType ?? null,
             n.path,
             n.depth,
           ],

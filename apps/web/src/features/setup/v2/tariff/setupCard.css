@@ -152,3 +152,11 @@
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+
+/* the fields are switched off as one while the months are worked out */
+.ems-v2 .k2-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
