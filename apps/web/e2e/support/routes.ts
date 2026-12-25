@@ -30,8 +30,6 @@ export const ROUTES: AppRoute[] = [
   { name: 'alarms-active', path: '/alarms/active', heading: 'Active alarms' },
   { name: 'alarms-history', path: '/alarms/history', heading: 'Alarm history' },
   { name: 'alarms-events', path: '/alarms/events', heading: 'Events' },
-  { name: 'reports', path: '/reports', heading: 'Reports' },
-  { name: 'reports-energy-usage', path: '/reports/energy-usage', heading: 'Energy usage' },
   { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
   { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
