@@ -207,3 +207,30 @@ type logged struct {
 func (l *logged) SetLogger(log *slog.Logger) { l.log = log }
 
 func (l *logged) Close() {}
+
+// A failed buffer conversion does not stop the start: it is logged, and the
+// waiting rows stay as they were for a later start.
+func TestStartSurvivesFailedBufferConversion(t *testing.T) {
+	cfg := kwhConfig(t)
+	dev := cfg.Devices[0].ID
+	buf, err := buffer.Open(cfg.Buffer.Path, 1<<30)
+	require.NoError(t, err)
+	require.NoError(t, buf.Close())
+	db, err := sql.Open("sqlite", cfg.Buffer.Path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.Exec(`INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality) VALUES(1,1000,?,'e_act_del',5,0)`, dev)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TRIGGER stop BEFORE UPDATE ON rows BEGIN SELECT RAISE(ABORT,'power cut'); END`)
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	a, err := New(cfg, Options{SkipHealth: true, Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	require.NoError(t, err)
+	a.closeResources()
+	assert.Contains(t, out.String(), "level=ERROR")
+	assert.Contains(t, out.String(), "buffered counter rows could not be converted")
+	var v int64
+	require.NoError(t, db.QueryRow(`SELECT ival FROM rows WHERE kind=1`).Scan(&v))
+	assert.Equal(t, int64(5), v)
+}

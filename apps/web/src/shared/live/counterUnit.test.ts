@@ -48,6 +48,30 @@ describe('unit of a live counter', () => {
     expect(merged.devices[0]!.values['e_act_del']).toMatchObject({ value: 1_020_000, unit: 'Wh' });
   });
 
+  it('page load and reconnect: the snapshot keeps the unit', () => {
+    const store = createLiveStore();
+    const values = { e_act_del: { v: 1_020_000, q: 0 as const, t: t1, u: 'Wh' } };
+    store.getState().applySnapshot({ devices: [{ id: 'a', online: true, values }] });
+    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(1020);
+  });
+
+  it('polling fallback: the /overview unit travels with the value', () => {
+    const store = createLiveStore();
+    const device = { id: 'a', name: 'A', online: true, last_seen: t1 };
+    store.getState().applyOverview({
+      generated_at: t1,
+      devices: [
+        {
+          ...device,
+          today_kwh: null,
+          today_complete: false,
+          values: { e_act_del: { value: 1_020_000, quality: 0, time: t1, unit: 'Wh' } },
+        },
+      ],
+    });
+    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(1020);
+  });
+
   it('a value without a unit keeps the fetched one', () => {
     const live = { online: true, values: { e_act_del: { v: 1020, q: 0 as const, t: t1 } } };
     expect(counterToK(mergeReadings(latest, live)['e_act_del'])).toBe(1020);
