@@ -13,6 +13,25 @@ Before you start:
 3. Pick a quiet time. Tell the users.
 4. Do not stop the services yourself: `upgrade.ps1` stops the old API completely before it starts the new one, and starts them again if it fails early. Never start a second API by hand.
 
+## Check the new release before anything is stopped
+
+Do this on every upgrade, while the old version is still running. `upgrade.ps1` does not do it yet. In an Administrator PowerShell, with the folder of the new release:
+
+```powershell
+<release>\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml
+$LASTEXITCODE
+```
+
+The poll plan is printed for results 0 and 3, so read the last lines and the number.
+
+| Result | Meaning | What to do |
+|---|---|---|
+| 0 | Good | Read any `WARNING` lines, then upgrade. |
+| 1, `INVALID` | The new collector would not start | Do not upgrade. Fix `site.yaml` or the template, or send the output to the developer. |
+| 3, `CANNOT CONNECT SECURELY` | It would read the meters but send nothing to the database | Fix it first: [collector-db-tls.md](../ops/collector-db-tls.md). **Put the certificate file in place before you edit `site.yaml`**: the old collector does not start if the file named there is missing. If it restarts before the upgrade, it uses the new settings. Run the check again. |
+
+A database on another PC needs `sslmode: verify-full`. Any other value (`disable`, `allow`, `prefer`, `require`, `verify-ca`) stops the sending after the upgrade, and the upgrade still reports success: `/healthz` answers 200 with `"db": false`. After the upgrade, check for `"db": true`. If it stays `false` for a minute, see [database-down.md](database-down.md), step 5. Leave the collector running: it buffers. `validate` does not connect, so only that check shows that the certificate and the server name are right.
+
 ## Meters that do not count in Wh
 
 **Meters that do not count in Wh (counter units, F-5).** PM5500 sites: nothing to do.
@@ -66,6 +85,6 @@ A stopped collector reads no meters: readings of the time it is stopped are not 
 
 ## When to escalate
 
-- `validate` fails, or a migration stops with an error. Do not retry; send the output.
+- `validate` says `INVALID`, or a migration stops with an error. Do not retry; send the output.
 - After the upgrade `healthz` stays `unhealthy` or meters stay offline for more than 10 minutes.
 - You need a rollback that involves the database.
