@@ -1427,10 +1427,11 @@ Describe 'F-14 H1: the local account of the workgroup copy step (fake account co
 Describe 'F-14 H1: the scheduled tasks (fake Task Scheduler commands, nothing is registered)' {
     function New-ScheduledTaskAction { param($Execute, $Argument) @{ Argument = $Argument } }
     function New-ScheduledTaskTrigger { param([switch]$Daily, $At) @{ At = $At } }
-    function New-ScheduledTaskSettingsSet { param([switch]$StartWhenAvailable, $ExecutionTimeLimit, $MultipleInstances) @{} }
+    function New-ScheduledTaskSettingsSet { param([switch]$StartWhenAvailable, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $ExecutionTimeLimit, $MultipleInstances)
+        @{ CatchUp = [bool]$StartWhenAvailable; OnBattery = [bool]$AllowStartIfOnBatteries; StaysOnBattery = [bool]$DontStopIfGoingOnBatteries } }
     function New-ScheduledTaskPrincipal { param($UserId, $LogonType, $RunLevel) @{ UserId = $UserId } }
     function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Settings, $Principal, $User, $Password, $RunLevel, [switch]$Force)
-        $global:f14bTasks += [pscustomobject]@{ Name = $TaskName; Args = $Action.Argument; At = $Trigger.At; System = $(if ($Principal) { $Principal.UserId }); User = $User; RunLevel = $RunLevel } }
+        $global:f14bTasks += [pscustomobject]@{ Settings = $Settings; Name = $TaskName; Args = $Action.Argument; At = $Trigger.At; System = $(if ($Principal) { $Principal.UserId }); User = $User; RunLevel = $RunLevel } }
     $script = Join-Path $PSScriptRoot '..\..\db\scripts\install-nightly-backup.ps1'
     $pwf = Join-Path $env:TEMP ("f14b-task-{0}.txt" -f [guid]::NewGuid())
     Set-Content -LiteralPath $pwf -Value x
@@ -1458,6 +1459,16 @@ Describe 'F-14 H1: the scheduled tasks (fake Task Scheduler commands, nothing is
         $c.Args | Should Match '-CopyOnly -Database "ems_site" -Dir "D:\\bk"'
         $c.Args | Should Not Match 'PasswordFile|Task-Account-Pw|postgres:'
         $out | Should Not Match 'Task-Account-Pw'
+    }
+    It 'both tasks run as soon as the PC is on again after a missed night' {
+        $global:f14bTasks = @()
+        $null = & $script @base -CopyCredential $cred 6>&1
+        @($global:f14bTasks | Where-Object { $_.Settings.CatchUp }).Count | Should Be 2
+    }
+    It 'both tasks start and keep running on battery (a UPS that Windows sees as one)' {
+        $global:f14bTasks = @()
+        $null = & $script @base -CopyCredential $cred 6>&1
+        @($global:f14bTasks | Where-Object { $_.Settings.OnBattery -and $_.Settings.StaysOnBattery }).Count | Should Be 2
     }
     It 'the copy time wraps past midnight' {
         $global:f14bTasks = @()
@@ -2764,6 +2775,61 @@ Describe 'review A3: database scripts never wait for a password (the real script
     It 'upgrade.ps1 and its repair say that the password file is empty' {
         $f = Join-Path $base 'pw.txt'; [IO.File]::WriteAllText($f, '')
         { Read-DbPasswordFile $f } | Should Throw 'the password file is empty'
+    }
+    Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+Describe 'review B: damaged and changed dumps, the backup role, the guide texts' {
+    $base = Join-Path $env:TEMP ("f14c-rb-{0}" -f [guid]::NewGuid())
+    $tools = Join-Path $base 'tools'; $d = Join-Path $base 'local'; $c = Join-Path $base 'copy'
+    $null = New-Item -ItemType Directory -Force -Path $tools, $d, $c
+    $argsLog = Join-Path $base 'args.txt'
+    foreach ($n in 'psql', 'pg_restore') { Set-Content -LiteralPath (Join-Path $tools "$n.cmd") -Encoding Ascii -Value "@echo off`r`necho $n %* >> `"$argsLog`"`r`nexit /b 1" }
+    $scripts = Join-Path $PSScriptRoot '..\..\db\scripts'
+    $dump = Join-Path $d ('ems_site-{0}.dump' -f (Get-Date).AddHours(-1).ToString('yyyyMMdd-HHmmss'))
+    [IO.File]::WriteAllText($dump, 'good')
+    [IO.File]::WriteAllText("$dump.sha256", ((Get-FileHash -LiteralPath $dump -Algorithm SHA256).Hash.ToLower() + "  $(Split-Path -Leaf $dump)`n"))
+    [IO.File]::WriteAllText($dump, 'changed')
+    function run([string]$name, [string[]]$more) {
+        $was = $env:PATH; $env:PATH = "$tools;$env:PATH"
+        try { return Invoke-Native 'powershell.exe' (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $scripts $name)) + $more) }
+        finally { $env:PATH = $was }
+    }
+    It 'a damaged copy of the backup gives exit 3 and leaves nothing in the second place' {
+        (run 'backup.ps1' @('-CopyOnly', '-Database', 'ems_site', '-Dir', $d, '-CopyTo', $c, '-WaitMinutes', '0')).Code | Should Be 3
+        @(Get-ChildItem -LiteralPath $c -File).Count | Should Be 0
+    }
+    It 'restore.ps1 refuses a changed dump before it touches the server' {
+        $r = run 'restore.ps1' @('-Backup', $dump, '-AdminDsn', 'postgres://u@127.0.0.1:1/postgres', '-Target', 'ems_t')
+        $r.Code | Should Not Be 0
+        ($r.Out -replace '\s+', ' ') | Should Match 'CHECKSUM MISMATCH'
+        Test-Path -LiteralPath $argsLog | Should Be $false
+    }
+    It 'a superuser is refused as the backup login: the query asks for it' {
+        $script:asked = ''
+        Mock Invoke-PsqlSql { $script:asked = $Sql; if ($Sql -match "CASE WHEN r\.rolsuper THEN 'is a superuser' END") { 'is a superuser' } }
+        Get-BackupRoleProblem -Query @{} -AdminUser 'postgres' -DbUser 'ems' -Role 'other_admin' | Should Match 'already is a superuser'
+        $script:asked | Should Match "rolname = 'other_admin'"
+    }
+    It 'SERVICES LEFT STOPPED names -DbName and where to find the name' {
+        function Get-ServiceStartMode { '' }
+        $t = Restore-ServicesAfterFailure -WasRunning @('x') -FilesIntact $false -DatabaseIntact $true -Stop { }
+        $t | Should Match 'install\.ps1 -DbName <name> of the NEW release'
+        $t | Should Match 'last part of DATABASE_URL in config\\api\.env'
+    }
+    It 'uninstall.ps1 -RemoveProgramFiles says that the nightly backup no longer runs' {
+        $script:h = Join-Path $base 'h'
+        $harness = New-Harness
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall.ps1') -Destination (Join-Path $harness 'uninstall.ps1')
+        # no service is installed in this stand-in, so nothing is stopped or removed
+        Add-Content -LiteralPath (Join-Path $harness 'lib.ps1') -Value 'function Get-Service { }; function Invoke-Native { throw ''real call'' }'
+        $s = New-Site 'gone'
+        Set-Content -LiteralPath "$($s.Base)\scenario.json" -Value '{"status":"Stopped","startType":"Manual","apiStartType":""}'
+        $env:F14C_SCENARIO = "$($s.Base)\scenario.json"; $env:F14C_LOG = "$($s.Base)\log.txt"; $env:F14C_DB = "$($s.Base)\db.txt"; $env:F14C_ROOT = $s.Root
+        try { $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $harness 'uninstall.ps1') -InstallRoot $s.Root -RemoveProgramFiles 2>&1 | Out-String) -replace '\s+', ' ' }
+        finally { Remove-Item Env:\F14C_SCENARIO, Env:\F14C_LOG, Env:\F14C_DB, Env:\F14C_ROOT }
+        Test-Path -LiteralPath (Join-Path $s.Root 'db') | Should Be $false
+        $out | Should Match 'nightly backup no longer runs'
     }
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
 }

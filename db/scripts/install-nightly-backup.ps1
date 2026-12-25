@@ -76,7 +76,8 @@ if ($CopyCredential) {
 if ($RunAs -ne 'SYSTEM') { Write-Host "Note      : Windows will ask for the password of $RunAs; it is stored by Task Scheduler, not by this script." }
 
 if ($PSCmdlet.ShouldProcess($TaskName, "register nightly backup at $Time as $RunAs")) {
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+    # a UPS that Windows sees as a battery must not silently stop the backup
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
     if (-not $CopyTaskOnly) {
         $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argText
         $trigger = New-ScheduledTaskTrigger -Daily -At $Time

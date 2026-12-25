@@ -180,6 +180,39 @@ Second copy on a NAS (create the folder first; one folder per site and server):
 
 Both cases, step by step, and how to test them: [../backup-restore.md](../backup-restore.md). On a site that is already installed, run `install.ps1` of the **same** version again with these options.
 
+## Before a failure
+
+The nightly dump holds the database only. It does **not** hold:
+
+- `config\site.yaml` and `config\api.env`,
+- meter templates you added yourself (in `templates`),
+- TLS certificate and key files,
+- passwords (database administrator, application login, backup login, NAS),
+- readings still waiting in the collector buffer (`data\buffer.db`).
+
+Copy the files and templates to the safe place after every change, and keep the passwords in the password safe. The readings in the buffer cannot be copied ahead: they are lost with the disk.
+
+Write down the versions; a restore needs the same ones (in `psql`, connected to the EMS database):
+
+```sql
+SELECT version();
+SELECT extversion FROM pg_extension WHERE extname='timescaledb';
+```
+
+**Every week:** Last Result 0, and the newest dump is from last night (Administrator PowerShell):
+
+```powershell
+schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST
+Get-ChildItem D:\Backups\ems | Sort-Object LastWriteTime -Descending | Select-Object -First 4 Name, LastWriteTime
+```
+
+Keep the release folder of the running version, in a place only administrators can write. Do the same for `C:\secure` (your `site.yaml` and password files):
+
+```powershell
+icacls C:\ems-releases /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+icacls C:\secure /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+```
+
 ## Upgrade
 
 Meters that count in kWh, MWh or with a scale: read [Meters that do not count in Wh](../runbooks/upgrading-the-software.md#meters-that-do-not-count-in-wh) first.
@@ -188,6 +221,7 @@ Meters that count in kWh, MWh or with a scale: read [Meters that do not count in
 2. Preview, then run, as Administrator (needs a folder for the pre-upgrade backup; the preview reads `config\api.env`, which only Administrators can read, so run it elevated for a full preview):
 
    ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems -WhatIf
    .\install\upgrade.ps1 -BackupDir D:\Backups\ems
    ```
@@ -200,6 +234,11 @@ Meters that count in kWh, MWh or with a scale: read [Meters that do not count in
 ### Interrupted upgrade (power cut)
 
 From the replacing of the program files until the new release is healthy, both services are set to start by hand, so EMS does **not** start by itself after a power cut in that time. Run `upgrade.ps1` again **with the same release**. `previous\upgrade-in-progress.json` says how far the run got: with the database unchanged it first puts the old files back and then upgrades; with the database already changed it keeps the new files, finishes the upgrade and never puts the old ones back. If PostgreSQL is not running at that moment, it puts nothing back and says so. `install.ps1` refuses while files are half copied; after the database step has started, `install.ps1` of the same release can also finish it (not with `-SkipDatabase`). A release that knows fewer migrations than the database has is refused before anything is stopped. When an upgrade stopped on an error it reported itself (not a power cut), a newer, corrected release may be used. Every run ends by naming any service that is still set to start by hand.
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\install\upgrade.ps1 -BackupDir D:\Backups\ems
+```
 
 **When the old files go back and the new collector had already run**, `upgrade.ps1` still starts the old collector, and says so. Only a site with a kWh, MWh or scaled counter: stop the collector at once and follow "Before an old collector starts" in [../runbooks/upgrading-the-software.md](../runbooks/upgrading-the-software.md).
 

@@ -40,7 +40,7 @@ To restore within 4 hours, have one of these before anything breaks, and check i
 - a spare PC with Windows, PostgreSQL 17 and TimescaleDB (same versions as the live PC) already installed, or
 - an installer image or kit that sets one up: the PostgreSQL and TimescaleDB installers, the release folder of the running version, `site.yaml`, and the place where the passwords are kept.
 
-The release folder has these instructions (`docs\`), the installer and the restore scripts (`db\scripts`).
+The release folder has these instructions (`docs\`), the installer and the restore scripts (`db\scripts`). What the dump does not hold, and what to write down: [ops/install.md](ops/install.md#before-a-failure).
 
 ## Second copy (off the database machine)
 
@@ -129,6 +129,7 @@ Use this when the installer says the services are left stopped and you want to g
 2. Find the newest `.dump` taken before the failed run, in the backup folder given to the installer.
 3. Restore it into a new database (never over the old one), as the PostgreSQL administrator:
    ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
    cd C:\ProgramData\QtecEMS\previous\<time>\db\scripts     # after upgrade.ps1: these match the old version
    .\restore.ps1 -Backup <folder>\<database>-<yyyyMMdd-HHmmss>.dump -AdminDsn postgres://postgres@127.0.0.1:5432/postgres `
        -Target <database>_restored -PasswordFile <file with the administrator password>
@@ -159,6 +160,7 @@ Use this when the installer says the services are left stopped and you want to g
 ## Restore
 
 ```powershell
+Set-ExecutionPolicy -Scope Process Bypass
 .\db\scripts\restore.ps1 -Backup D:\Backups\ems\ems_dev-20261201-020000.dump `
     -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -Target ems_restored -PasswordFile ...
 ```

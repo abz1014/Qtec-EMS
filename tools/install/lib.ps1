@@ -1275,7 +1275,7 @@ function Restore-ServicesAfterFailure {
     } else { "the database was changed by a migration (schema before: $SchemaBefore, now: $SchemaAfter)" }
     $bk = if ($BackupDir) { " The backup taken before is in $BackupDir." } else { ' This run took no database backup: use your own, or the newest nightly dump.' }
     $text = "SERVICES LEFT STOPPED on purpose: $why. An older program on a newer database is worse than being down.`n" +
-        "    What to do: 1) fix the error shown above; 2) run install\install.ps1 of the NEW release again (with -BackupDir <folder>): it finishes the work and starts the services.`n" +
+        "    What to do: 1) fix the error shown above; 2) run install\install.ps1 -DbName <name> of the NEW release again (with -BackupDir <folder>): it finishes the work and starts the services. <name> is the last part of DATABASE_URL in config\api.env.`n" +
         "    Or go back: restore a database backup (docs\backup-restore.md, 'Restoring after a failed install'), put the old program files back, then start the services.$bk`n" +
         "    $(Set-ServicesStartByHand)"
     if ($notStopped.Count) { $text += "`n    COULD NOT stop: $($notStopped -join ', '). Stop them by hand with Stop-Service." }

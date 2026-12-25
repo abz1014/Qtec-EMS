@@ -105,10 +105,10 @@
 .PARAMETER RepairAcl
   Lock the root and the data folders (config, secrets, data, logs, templates) again even when nothing looks wrong.
 .EXAMPLE
-  .\install.ps1 -DbName ems_site -WhatIf
+  .\install.ps1 -DbName ems_site -BackupDir D:\Backups\ems -WhatIf
 .EXAMPLE
   .\install.ps1 -DbName ems_site -AdminPasswordFile C:\secure\pgadmin.txt `
-      -CollectorConfig C:\secure\site.yaml
+      -CollectorConfig C:\secure\site.yaml -BackupDir D:\Backups\ems
 #>
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
