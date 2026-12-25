@@ -1,6 +1,13 @@
 import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { averageBasis, type CostResponse, type EnergyUsageReportDoc } from '@qtech-ems/contracts';
+import {
+  SUB_HOUR_DAY_START_MESSAGE,
+  averageBasis,
+  periodNeedsSubHourData,
+  type CostResponse,
+  type EnergyUsageReportDoc,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
 import {
@@ -34,6 +41,8 @@ export interface RunParams {
   from: number;
   /** Exclusive. */
   to: number;
+  /** The site calendar when the period is cut on the production day (F-1c), else null: days and months are cut on it. */
+  cut?: PeriodCut | null;
   rollup: EnergyGrain;
   generatedBy: string;
 }
@@ -102,6 +111,8 @@ export function costQuery(
 
 export type EnergyReportState =
   | { state: 'loading' }
+  /** The period cannot be built from the hourly readings, so nothing is asked for; `message` says why. */
+  | { state: 'blocked'; message: string }
   | { state: 'error'; retry: () => void; tooBig: string | null }
   | {
       state: 'ready';
@@ -129,6 +140,8 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
           from: toSiteIso(run.from),
           to: toSiteIso(run.to),
           grain: run.rollup,
+          cut: run.cut ?? null,
+          productionMonths: true,
         }
       : null,
   );
@@ -199,7 +212,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       generatedBy: run.generatedBy,
       now: run.now,
       preset: run.preset as ReportPreset,
-      range: { from: run.from, to: run.to },
+      range: { from: run.from, to: run.to, ...(run.cut ? { cut: run.cut, cutMonths: true } : {}) },
       rollup: run.rollup,
       includeQuality: true,
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
@@ -246,11 +259,13 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [nodesFailed, refetch, retryAverage]);
   const tooBig = avg.tooBig;
   // One stable object per result, so the report view and its charts are not rebuilt on every render.
+  const blocked = !!run?.cut && periodNeedsSubHourData(run.cut, run.from, run.to);
   return useMemo((): EnergyReportState => {
+    if (blocked) return { state: 'blocked', message: SUB_HOUR_DAY_START_MESSAGE };
     if (failed) return { state: 'error', retry, tooBig };
     if (!run || !doc) return { state: 'loading' };
     return { state: 'ready', doc, factor, cost, overlap };
-  }, [run, doc, factor, cost, overlap, failed, retry, tooBig]);
+  }, [run, doc, factor, cost, overlap, failed, retry, tooBig, blocked]);
 }
 
 /**

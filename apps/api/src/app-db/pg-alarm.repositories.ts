@@ -545,6 +545,13 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     await this.db.execute(`UPDATE alarm SET chattering = $2 WHERE id = $1`, [id, chattering]);
   }
 
+  async setDetail(id: string, patch: Record<string, unknown>): Promise<void> {
+    await this.db.execute(`UPDATE alarm SET detail = detail || $2::jsonb WHERE id = $1`, [
+      id,
+      JSON.stringify(patch),
+    ]);
+  }
+
   async occurrences(id: string): Promise<number> {
     const rows = await this.db.query<{ n: string }>(
       `SELECT COUNT(*) AS n FROM alarm b JOIN alarm a ON a.id = $1

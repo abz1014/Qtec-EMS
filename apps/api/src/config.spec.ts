@@ -127,6 +127,18 @@ describe('config', () => {
     );
   });
 
+  it('MAX_REPORT_METER_DAYS defaults to 109,800 and can be overridden (owner answer B4)', () => {
+    expect(loadConfig(base).maxReportMeterDays).toBe(109_800);
+    expect(loadConfig({ ...base, MAX_REPORT_METER_DAYS: '200000' }).maxReportMeterDays).toBe(
+      200_000,
+    );
+    for (const bad of ['0', '-1', '1.5', 'many']) {
+      expect(() => loadConfig({ ...base, MAX_REPORT_METER_DAYS: bad })).toThrow(
+        /MAX_REPORT_METER_DAYS/,
+      );
+    }
+  });
+
   it('TRUST_PROXY needs TLS_OFFLOAD and valid addresses; default is not to trust the header', () => {
     expect(loadConfig(base).trustProxy).toBeUndefined();
     expect(() => loadConfig({ ...base, TRUST_PROXY: '127.0.0.1' })).toThrow(/TLS_OFFLOAD/);

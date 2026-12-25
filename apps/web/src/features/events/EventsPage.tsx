@@ -17,6 +17,7 @@ import {
   flattenPages,
   groupByDay,
   groupRuns,
+  isHousekeeping,
   kindMeta,
   kindOptions,
   periodCutoff,
@@ -187,10 +188,10 @@ export function EventsPage() {
   );
   const loaded = useMemo(() => flattenPages(q.data?.pages), [q.data]);
   const cutoff = periodCutoff(period, now);
-  const items = useMemo(
-    () => (cutoff === null ? loaded : loaded.filter((e) => new Date(e.time).getTime() >= cutoff)),
-    [loaded, cutoff],
-  );
+  const items = useMemo(() => {
+    const real = loaded.filter((e) => !isHousekeeping(e));
+    return cutoff === null ? real : real.filter((e) => new Date(e.time).getTime() >= cutoff);
+  }, [loaded, cutoff]);
   // Once the oldest loaded event is outside the period there is nothing older to fetch for it.
   const oldest = loaded[loaded.length - 1];
   const reachedCutoff = cutoff !== null && !!oldest && new Date(oldest.time).getTime() < cutoff;

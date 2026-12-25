@@ -257,6 +257,9 @@ export function alarmMessage(a: AlarmV2Dto): string {
         : 'Power factor low';
     case 'demand_mdi':
       return 'Demand above limit';
+    case 'system':
+      // a built-in check has no high or low: its rule text says it all
+      return a.ruleName || kindLabel(a);
     default:
       return `${a.ruleName || kindLabel(a)} ${low ? 'low' : 'high'}`;
   }

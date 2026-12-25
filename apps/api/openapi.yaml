@@ -75,8 +75,10 @@ paths:
     get:
       summary: All devices with latest values, online state and today's energy
       description: |
-        `online` is true when the device's newest GOOD stored row is at most ONLINE_THRESHOLD_S
-        seconds old (default 15); `last_seen` is that row's time (null if none in the last 3 days).
+        `online` is true when the newest row of one of the device's tags is GOOD and at most
+        ONLINE_THRESHOLD_S seconds old (default 15). `last_seen` is the newer of that good row's time
+        and the stored time of the last good reading; null only when neither exists. The same value is
+        `lastSeen` in /topology.
         `values` holds the newest row of every tag, any quality. `today_kwh` is the energy of the
         counter tag `e_act_del` (converted to kWh from the tag unit: Wh / 1000, kWh as is, MWh x 1000) for the running production day of the device's site (the day start of its production calendar, default 06:00, in the site time zone; F-1), computed
         from the hourly rollups of ems_energy; null also when the production day does not start on a whole hour; null when the device has no such tag or no energy interval yet.
@@ -904,7 +906,7 @@ paths:
         `now` (default: the time of the call) and says so in `running`. Meters without a kWh counter are left out.
         Whole site days on which a meter has every minute measured are read as day rows, never as hour rows. Every
         meter must belong to `siteId` (required when the server has more than one site), and meters times days of the
-        period must not exceed 109,800 (300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
+        period must not exceed MAX_REPORT_METER_DAYS (default 109,800: 300 meters for a year): a bigger request is a 400. Type: `AverageBasis` in
         `@qtech-ems/contracts` (the one calculation the report and the Energy page share).
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -929,6 +931,28 @@ paths:
       responses:
         '200': { description: AverageBasis }
         '400': { $ref: '#/components/responses/Error' }
+  /demand:
+    get:
+      summary: The one demand figure of a range, calculated from the kWh counters (F-2)
+      description: |
+        Interval demand = the energy of a finished interval of the utility incomers (summed minute by minute) divided by the
+        interval length. The interval (15 or 30 minutes) and the method (fixed blocks aligned to the clock, or sliding)
+        are site settings; the default is 30-minute fixed blocks. Only incomers under a supply marked utility count (a
+        generator or solar supply never does) and only Total meters: a branch with meters but no Total meter is named in
+        `sources.unmetered` and no figure is given; a retired meter counts only
+        before its retirement date; import only (`e_act_del`). Only complete intervals count: a minute with an
+        estimated, reset or missing reading makes its interval not measured, and `intervals.skipped` and `text` say so
+        ("Max demand 512.0 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
+        `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand interval, method and
+        clock. [from, to) is at most 32 days. Type: `DemandResult` in `@qtech-ems/contracts`.
+      parameters:
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+      responses:
+        '200': { description: DemandResult }
+        '400': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
   /nodes/{id}/energy-balance:
     get:
       summary: Energy balance of a hierarchy node (its total meter vs the sum of its children)
@@ -964,9 +988,10 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
   /settings/site/{id}:
     get:
-      summary: Site settings (contract MDI, emission factor)
+      summary: Site settings (contract MDI, emission factor, demand interval and method)
       description: |
-        `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0). Any
+        `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0); `demandIntervalMin` (15 or 30,
+        default 30) and `demandMethod` (`fixed` or `sliding`, default `fixed`) always have a value (F-2). Any
         authenticated user may read. Type: `SiteSettings` in `@qtech-ems/contracts`.
       parameters:
         - name: id
@@ -979,7 +1004,7 @@ paths:
     put:
       summary: Change site settings (engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?}`: each a positive number, or null to clear;
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}`: the first two a positive number, or null to clear;
         omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
       parameters:
@@ -1190,6 +1215,9 @@ components:
         message:
           type: string
           description: '"Collector not connected (PC/network)" or "Collector running, no meter replies (RS-485/gateway/setup)"'
+        overLookback:
+          type: boolean
+          description: 'present and true when since is more than 30 days old: show "No data received in the last 30 days" instead of the time (owner answer B1)'
     Trend:
       type: object
       required: [deviceId, tagKey, unit, from, to, resolution, points]

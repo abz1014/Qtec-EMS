@@ -44,6 +44,7 @@ function toDoc(siteId: string, nodes: readonly HierarchyNode[]) {
         ...(n.icon !== undefined ? { icon: n.icon } : {}),
         ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
         ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
+        ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
       })),
   };
 }
