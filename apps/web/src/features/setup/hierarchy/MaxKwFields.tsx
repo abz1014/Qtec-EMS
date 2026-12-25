@@ -88,6 +88,12 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
   // What the button shows, saves and leaves in the box. None when the API would refuse it.
   const rounded = derived === null ? null : roundUp(derived);
   const suggestion = rounded !== null && rounded <= DEVICE_SETTING_MAX.maxKw ? rounded : null;
+  // Warned, never refused: an entered Max kW below half of what CT and voltage allow (typed or saved).
+  const shownMaxKw = parse(
+    drafts.maxKw ?? (s.maxKw === null ? '' : String(s.maxKw)),
+    DEVICE_SETTING_MAX.maxKw,
+  );
+  const tooLow = rounded !== null && typeof shownMaxKw === 'number' && shownMaxKw < derived! / 2;
   const limit = s.maxKwSource === 'derived' ? roundUp(s.effectiveMaxKw) : s.effectiveMaxKw;
   const readOnly = reason !== null;
 
@@ -166,7 +172,8 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
         reading is held only when its jump is above this times the site tolerance.
       </p>
       <p className="q-hed-sub m-0">
-        A change to Max kW, CT primary or line voltage counts only from the moment it is saved.
+        A change to Max kW, CT primary or line voltage counts only from the moment it is saved. It
+        does not release readings already held.
       </p>
       {FIELDS.map(({ key, label, hint }) => (
         <Field key={key} label={label} hint={hint} error={errors[key]}>
@@ -179,6 +186,12 @@ export function MaxKwFields({ deviceId, name }: { deviceId: string; name: string
           />
         </Field>
       ))}
+      {tooLow && (
+        <p className="m-0 text-sm text-warn-text">
+          Max kW is less than half of what CT primary and line voltage allow ({kw(rounded)} kW).
+          Real readings may be held.
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" type="submit" disabled={busy} disabledReason={reason ?? undefined}>
           Save Max kW settings

@@ -249,6 +249,11 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
     const d = await call('PUT', url, 'engineer', { maxKw: null });
     expect(d.json()).toMatchObject({ maxKw: null, maxKwSource: 'derived' });
     expect((await dbLimit('mtr-12')).kw).toBeCloseTo(d.json().effectiveMaxKw, 9);
+    // the audit log says who cleared it, too
+    const log = await call('GET', '/audit?action=device_settings_update&targetId=mtr-12', 'admin');
+    expect(log.statusCode).toBe(200);
+    expect(log.body).toContain('u-engineer');
+    expect(log.body).toContain('"max_kw":null');
   });
 
   it('PUT writes a device_settings_update audit row naming the changed keys', async () => {

@@ -65,7 +65,7 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        'A change to Max kW, CT primary or line voltage counts only from the moment it is saved.',
+        'A change to Max kW, CT primary or line voltage counts only from the moment it is saved. It does not release readings already held.',
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
@@ -196,6 +196,36 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
       expect(put).not.toHaveBeenCalled();
     },
   );
+
+  const lowText = /less than half of what CT primary and line voltage allow \(554\.3 kW\)/;
+
+  it.each([
+    [277, true],
+    [278, false],
+  ])('a saved Max kW of %i kW against 554 kW from CT and voltage: warned %s', async (v, warned) => {
+    get.mockResolvedValue(settings({ maxKw: v, ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    expect(screen.queryByText(lowText) !== null).toBe(warned);
+  });
+
+  it('warns while a low value is typed, and still saves it', async () => {
+    get.mockResolvedValue(settings({ ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    expect(screen.queryByText(lowText)).toBeNull();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    expect(screen.getByText(lowText)).toBeTruthy();
+    save();
+    await waitFor(() => expect(put).toHaveBeenCalledWith('d1', { maxKw: 90 }));
+  });
+
+  it('no low-value warning without both CT and voltage', async () => {
+    get.mockResolvedValue(settings({ maxKw: 1, ctPrimaryA: 800 }));
+    show();
+    await loaded();
+    expect(screen.queryByText(/less than half/)).toBeNull();
+  });
 
   it('sends only the values that changed', async () => {
     get.mockResolvedValue(settings({ maxKw: 90, ctPrimaryA: 800, lineVoltageV: 400 }));
