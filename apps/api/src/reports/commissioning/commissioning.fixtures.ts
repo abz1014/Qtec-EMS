@@ -109,6 +109,7 @@ export const passedChecks = (): CommissioningReport['checks'] =>
     'Frequency',
     'Per-phase kW sign',
     'Per-phase power factor',
+    'kWh and total kW values',
   ].map((name) => ({ name, limit: 'x', result: 'pass', detail: '', optional: false }));
 
 /** A file of a run where everything passed. */

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -1055,4 +1056,53 @@ func TestOutputMayNotBeInsideTheInstall(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dev, "config"), 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(dev, "data"), 0o700))
 	assert.NotContains(t, installRoots(filepath.Join(dev, "bin"), filepath.Join(dev, "config", "site.yaml")), dev)
+}
+
+// The kWh counter rules on the simulator (answers 11 and 12 of 25 December): a
+// standing counter under load is NOT VERIFIED, one that moves slowly is not
+// flagged, also for a counter in kWh, and the report asks for Max kW.
+func TestKWhCounterOnTheSimulator(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "templates", "schneider_pm5500.yaml"))
+	require.NoError(t, err)
+	for _, unit := range []string{"Wh", "kWh"} {
+		for _, moves := range []bool{false, true} {
+			b := newBench(t)
+			b.sim.SetFloat32(10, 3060, 0.4) // a low load
+			tpl := filepath.Join(b.dir, "counter.yaml")
+			re := regexp.MustCompile(`(key: e_act_del,.*unit: )Wh`)
+			require.True(t, re.Match(src))
+			require.NoError(t, os.WriteFile(tpl, re.ReplaceAll(src, []byte("${1}"+unit)), 0o600))
+			stop, done := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(done)
+				for n := int64(0); ; n++ {
+					if moves {
+						b.sim.SetInt64(10, 3204, 1000+n) // one step at a time
+					}
+					select {
+					case <-stop:
+						return
+					case <-time.After(200 * time.Millisecond):
+					}
+				}
+			}()
+			host, port, _ := strings.Cut(b.sim.Addr(), ":")
+			md := filepath.Join(b.dir, "r.md")
+			code, _, errs := b.run("commission", "-type", "modbus_tcp", "-host", host, "-port", port, "-unit", "10",
+				"-template-file", tpl, "-samples", "2", "-interval", "700ms", "-out", md)
+			close(stop)
+			<-done
+			require.Equal(t, 3, code, errs) // this template is never a PASS
+			raw, err := os.ReadFile(md)
+			require.NoError(t, err)
+			want := "| kWh and total kW values | required | both give a value | NOT VERIFIED | e_act_del did not move"
+			if moves {
+				want = "| kWh and total kW values | required | both give a value | PASS |"
+			} else {
+				assert.Contains(t, string(raw), "one step of the counter is 1 "+unit)
+			}
+			assert.Contains(t, string(raw), want, "%s, moves %v", unit, moves)
+			assert.Contains(t, string(raw), "Max kW set in the EMS: ____________ kW (required before signing)")
+		}
+	}
 }

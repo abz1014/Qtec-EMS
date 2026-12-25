@@ -180,7 +180,7 @@ $collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
 C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
-Save reports outside the install folder: the collector refuses any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
+Save reports outside the install folder: the collector and `commissioning render` refuse any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
 
 If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
 
@@ -214,17 +214,21 @@ The limits (owner answer 126) are fixed in the program:
 | Voltage THD level (optional) | no limit: shown only. A value above 100 % is a reading error and fails under Impossible values | nothing |
 | Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD of voltage above 100 %, PF beyond +/-1 | nothing |
 
-With `-samples N` every reading is judged: one bad reading fails that check, and the detail says which reading. A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at low load as NOT VERIFIED; neither is ever a PASS. **Required** checks decide the result: communication (every read works), serial number, CT/PT ratio, wiring mode, voltage level and balance, frequency, CT polarity and per-phase PF. **Optional** power quality checks (current THD, voltage THD level) are shown and never change it. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any required check is NOT CHECKED or NOT VERIFIED, and PASS only when every required check ran and passed. FAIL always wins over INCOMPLETE. When register numbers are missing, the top of the report says "INCOMPLETE: register numbers not configured for: ...", so it is not mistaken for a site fault.
+With `-samples N` every reading is judged: one bad reading fails that check, and the detail says which reading. A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at low load as NOT VERIFIED; neither is ever a PASS. **Required** checks decide the result: communication (every read works), serial number, CT/PT ratio, wiring mode, voltage level and balance, frequency, CT polarity, per-phase PF, and a value for the kWh counter and the total kW. **Optional** power quality checks (current THD, voltage THD level) are shown and never change it. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any required check is NOT CHECKED or NOT VERIFIED, and PASS only when every required check ran and passed. FAIL always wins over INCOMPLETE. When register numbers are missing, the top of the report says "INCOMPLETE: register numbers not configured for: ...", so it is not mistaken for a site fault.
 
 The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) (read from the meter for templates that list them in an `identity:` section, otherwise empty rows to write in, with rows for the exact meter model and firmware), and a **Sign-off** section (engineer, client representative, signature, date). Sign-off text is free, but a name needs its role and a role needs its name: `-engineer NAME -engineer-role TEXT`, `-client-rep NAME -client-rep-role TEXT`; one without the other is refused before the meter is read (owner F6). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen in the empty rows. The report section "Not decided by this report" lists what stays with the engineer.
 
 If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
+
+**Before signing**, write the meter's Max kW from EMS Setup on the report line "Max kW set in the EMS: ____ kW".
 
 **What to do next.** No answer: check power, unit id, IP or baud and parity, then A/B wiring. "Illegal data address" on many blocks: wrong meter type or template; compare the model on the label. One phase at 0 V: check that phase's fuse and voltage lead. Negative kW: see section 4.6 below. Then run the check again.
 
 The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
 
 A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
+
+**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. With `-samples 2` or more under load, an `e_act_del` that reads the same in every reading is NOT VERIFIED; use `-interval 60s` so a working counter has time to move.
 
 **A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -294,6 +295,7 @@ func all(mod ...func(*[]PointResult)) []PointResult {
 		pt("freq", "Hz", 50), pt("p_a", "kW", 5), pt("p_b", "kW", 5), pt("p_c", "kW", 5),
 		pt("pf_a", "", 0.95), pt("pf_b", "", 0.95), pt("pf_c", "", 0.95),
 		pt("i_a", "A", 100), pt("i_b", "A", 100), pt("i_c", "A", 100),
+		pt("e_act_del", "Wh", 1000), pt("p_total", "kW", 15),
 	}
 	for _, m := range mod {
 		m(&pts)
@@ -523,7 +525,7 @@ func TestMissingRegistersLineAndIdentityChecks(t *testing.T) {
 	}
 
 	r = &Report{Facts: fullFacts, Points: all(func(p *[]PointResult) { *p = (*p)[:10] }), Template: loadTemplate(t)}
-	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor, phase current"
+	line := "INCOMPLETE: register numbers not configured for: serial number, CT ratio, VT/PT ratio, wiring mode, per-phase power factor, phase current, kWh counter, total kW"
 	assert.Equal(t, line, Judge(r).MissingLine())
 	md.Reset()
 	require.NoError(t, r.WriteMarkdown(&md))
@@ -803,6 +805,25 @@ func TestPointWithNoValueInALaterReadingIsNamed(t *testing.T) {
 	assert.Equal(t, []string{"freq"}, pointsWithNoValue(r))
 }
 
+// No value for the kWh counter or the total kW, or no such point: INCOMPLETE.
+func TestNoKWhOrTotalKWValueIsIncomplete(t *testing.T) {
+	const name = "kWh and total kW values"
+	assert.Equal(t, StatusPass, check(Judge(full(fullFacts, all())), name).Result)
+	for key, label := range map[string]string{"e_act_del": "kWh counter", "p_total": "total kW"} {
+		at := func(p []PointResult) int {
+			return slices.IndexFunc(p, func(x PointResult) bool { return x.Tag.Key == key })
+		}
+		v := Judge(full(fullFacts, all(func(p *[]PointResult) { noValue(at(*p))(p) })))
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+		assert.Equal(t, "not read: "+key+" (no value read)", check(v, name).Detail)
+
+		v = Judge(full(fullFacts, all(func(p *[]PointResult) { without(at(*p))(p) })))
+		assert.Equal(t, StatusIncomplete, v.Overall, key)
+		assert.Equal(t, StatusNotChecked, check(v, name).Result)
+		assert.Contains(t, v.Missing, label)
+	}
+}
+
 func TestMeterWithNoValueAtAll(t *testing.T) {
 	v := Judge(full(fullFacts, all(func(p *[]PointResult) {
 		for i := range *p {
@@ -826,6 +847,7 @@ func TestMarkdownForTheEngineer(t *testing.T) {
 		"| Meter model (exact, from the label) |",
 		"| Firmware version |",
 		"| Site | ____________ |",
+		"Max kW set in the EMS: ____________ kW (required before signing)",
 		"a kWh counter that stands still",
 		"a kW scale 1000 times too high",
 		"A 3-wire meter that gives no phase-to-neutral values can never reach PASS.",
@@ -838,4 +860,37 @@ func TestMarkdownForTheEngineer(t *testing.T) {
 	md.Reset()
 	require.NoError(t, r.WriteMarkdown(&md))
 	assert.Contains(t, md.String(), "It is not a pass.")
+}
+
+// With two or more readings under load, a kWh counter that does not move is not
+// verified; without load, with one reading, or when it moves, nothing changes.
+func TestKWhCounterThatStandsStill(t *testing.T) {
+	read := func(kw float64, kwh ...float64) *Verdict {
+		return Judge(full(fullFacts, all(func(p *[]PointResult) {
+			for i := range *p {
+				pnt := &(*p)[i]
+				for len(pnt.Samples) < len(kwh) {
+					pnt.Samples = append(pnt.Samples, pnt.Samples[0])
+				}
+				for n := range pnt.Samples {
+					val := kwh[n]
+					switch pnt.Tag.Key {
+					case "e_act_del":
+					case "p_total":
+						val = kw
+					default:
+						continue
+					}
+					pnt.Samples[n] = pt(pnt.Tag.Key, pnt.Tag.Unit, val).Samples[0]
+				}
+			}
+		})))
+	}
+	v := read(15, 1000, 1000)
+	assert.Equal(t, StatusNotVerified, check(v, kwhCheck).Result)
+	assert.Equal(t, StatusIncomplete, v.Overall)
+	for _, ok := range []*Verdict{read(0, 1000, 1000), read(15, 1000, 1001), read(15, 1000)} {
+		assert.Equal(t, StatusPass, check(ok, kwhCheck).Result)
+		assert.Equal(t, StatusPass, ok.Overall, ok.Reasons)
+	}
 }

@@ -229,8 +229,54 @@ func Judge(r *Report) *Verdict {
 		}
 		v.Points[k] = pv
 	}
+	// (c) Under load, a kWh counter that reads the same in the first and the
+	// last reading proves nothing: the billed figure may be stuck. Never FAIL,
+	// and a meter without load is left alone.
+	if stood := counterStoodUnderLoad(r); stood != "" {
+		for j := range v.Checks {
+			if c := &v.Checks[j]; c.Name == kwhCheck && c.Result == StatusPass {
+				c.Result, c.Detail = StatusNotVerified, stood
+			}
+		}
+	}
 	conclude(r, v)
 	return v
+}
+
+const kwhCheck = "kWh and total kW values"
+
+// counterStoodUnderLoad says so, or "": there are two or more readings of
+// e_act_del, all the same, while p_total was above zero in every reading. The
+// text gives the counter's own step, so a run that was too short is seen.
+func counterStoodUnderLoad(r *Report) string {
+	values := func(key string) []float64 {
+		var out []float64
+		for _, p := range r.Points {
+			if p.Tag.Key != key {
+				continue
+			}
+			for _, sm := range p.Samples {
+				if val, ok := valueOf(PointResult{Samples: []Sample{sm}}); ok && sm.Outcome.OK() {
+					out = append(out, val)
+				}
+			}
+		}
+		return out
+	}
+	kwh, kw := values("e_act_del"), values("p_total")
+	if len(kwh) < 2 || len(kw) == 0 || slices.Min(kw) <= 0 {
+		return ""
+	}
+	if slices.Min(kwh) != slices.Max(kwh) {
+		return ""
+	}
+	why := "e_act_del did not move between the readings under load"
+	for _, p := range r.Points {
+		if p.Tag.Key == "e_act_del" && p.Tag.Unit != "" {
+			why += fmt.Sprintf(" (one step of the counter is %s %s)", fnum(ScaleOf(p.Tag)), p.Tag.Unit)
+		}
+	}
+	return why + "; read again further apart (-interval)"
 }
 
 // severity orders results from harmless to worst, to keep the worst reading.
@@ -595,6 +641,16 @@ func judgeReading(r *Report) *Verdict {
 		}
 	}
 
+	// The kWh counter and the total kW are what the client is billed from: a
+	// run without a value for one of them cannot pass.
+	{
+		c := Check{Name: kwhCheck, Limit: "both give a value", Result: StatusPass}
+		if _, missing := readings("e_act_del", "p_total"); len(missing) > 0 {
+			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")
+		}
+		add(c)
+	}
+
 	// THD of current (owner F3): above 100 percent is a warning, not a fail. At
 	// light load (a phase current below 10% of the CT primary) THD-I is high and
 	// meaningless, so that point is skipped.
@@ -806,6 +862,8 @@ func missingRegisters(r *Report, points map[string]PointResult) []string {
 	need("per-phase kW (CT polarity)", pt, "p_a", "p_b", "p_c")
 	need("per-phase power factor", pt, "pf_a", "pf_b", "pf_c")
 	need("phase current", pt, "i_a", "i_b", "i_c")
+	need("kWh counter", pt, "e_act_del")
+	need("total kW", pt, "p_total")
 	return out
 }
 

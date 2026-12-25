@@ -113,7 +113,7 @@ describe('commissioning report', () => {
       }),
     );
     expect(m.kpis[0]).toMatchObject({ value: 'PASS' });
-    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '0', unit: 'of 11' });
     expect(m.notes).toContain('Not applicable: Current THD. not applicable (light load)');
     expect(m.subTables[0]?.rows.slice(0, 3).map((r) => [r[1], r[3]])).toEqual([
       ['optional', 'NOT APPLICABLE'],
@@ -192,7 +192,7 @@ describe('a file that says PASS is checked before PASS is printed', () => {
     const m = commissioningModel(old);
     expect(m.kpis[0]?.value).toBe('INCOMPLETE');
     expect(m.subtitle).toContain('Result: INCOMPLETE');
-    expect(m.kpis[2]).toMatchObject({ value: '3', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '3', unit: 'of 11' });
     expect(m.notes.join(' ')).toContain('The file says PASS');
     expect(m.notes.some((n) => n.startsWith('Not checked: Wiring mode'))).toBe(true);
     expect(await pdfOf(m)).not.toMatch(/Result: PASS/);
@@ -258,7 +258,7 @@ describe('only a full pass is printed as PASS', () => {
         checks: freq({ result: 'not_verified', detail: 'no load' }),
       }),
     );
-    expect(m.kpis[2]).toMatchObject({ value: '1', unit: 'of 10' });
+    expect(m.kpis[2]).toMatchObject({ value: '1', unit: 'of 11' });
     expect(m.notes).toContain('Not verified: Frequency. no load');
   });
 
@@ -303,6 +303,7 @@ describe('only a full pass is printed as PASS', () => {
       'is for the engineer to confirm',
       'a kWh counter that stands still',
       'all three CTs moved by one phase',
+      'Max kW set in the EMS: ____________ kW (required before signing)',
     ];
     const pdf = (await pdfOf(m)).replace(/\s+/g, ' '); // long notes wrap
     const wb = new ExcelJS.Workbook();
