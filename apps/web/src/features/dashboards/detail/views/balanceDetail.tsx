@@ -7,7 +7,7 @@ import {
   toSiteIso,
 } from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { useEnergyBalance } from '@/shared/api/queries';
+import { isLongRange, openPeriodEnd, useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { lifecycle } from '../../gadgets/data';
 import { fmtDigits, fmtQuality, fmtSiteDate, fmtSiteDateTime } from '../model';
@@ -29,10 +29,11 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
           siteId: ctx.siteId ?? undefined,
           tagKey: ctx.measurement,
           from: toSiteIso(period.current.from),
-          to: toSiteIso(Math.min(period.current.to, period.now)),
+          to: toSiteIso(openPeriodEnd(period.current.from, period.current.to, period.now)),
           grain: period.grain,
         }
       : null,
+    { long: isLongRange(period.current.from, period.current.to) },
   );
   if (!node) return { state: 'empty', reason: 'Choose a site or area node to balance.' };
   const state = lifecycle([q]);

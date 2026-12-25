@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue, Tooltip } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
 import { alignEnergy, sumBuckets } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -88,6 +88,7 @@ function usePowerFactor(ctx: GadgetContext<Options>): GadgetResult<PowerFactorDa
   return {
     state: 'ready',
     data: buildPowerFactor(ids, act.data, rea.data, period.buckets.slice(0, upTo)),
+    updatedAt: readAt(act, rea),
   };
 }
 
