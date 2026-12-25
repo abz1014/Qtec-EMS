@@ -312,6 +312,22 @@ SQL Server is frozen at version 15, so there is no twin.
 | `ems_late_data_job` | replaces 0020's: the good readings on either side of the late rows are looked for without rejected ones, and the window ends with a whole minute |
 | `ems_energy_recent_job`, `ems_energy_backfill_job` | set `timescaledb.max_tuples_decompressed_per_dml_transaction = 0` for their own transaction |
 
+### 3.10 One-off counter unit correction (PostgreSQL migration 0030, F-5)
+
+PostgreSQL only; SQL Server has no counterpart (frozen at 0015) and the admin command refuses it.
+
+| Object | Contract |
+|---|---|
+| `ems_unit_correction` | one row per correction: tag, old and new unit, factor, reason, who, row counts, refresh range, `completed_at` (null = rollups not yet refreshed; at most one such row per tag). Kept by the down migration |
+| `ems_unit_switch_time(tag, factor)` | first good reading that is about `factor` times the one before it, or where the one before it is about `factor` times it (factors >= 100 or <= 0.01, the smaller reading of the test at least 100); null when none |
+| `ems_check_counter_unit(tag, factor)` | read only (STABLE, no row or advisory lock): raises every refusal known without writing (not held, unfinished correction, wrong factor when one is given, a counter row waiting in `ems_late_range`, history in two units, a reading too large after multiplying, a "meter replaced" jump that would now be counted or become a counter reset). Called by the dry run and by `ems_correct_counter_unit` |
+| `ems_correct_counter_unit(tag, factor, reason, by)` | only for a held tag (`meta.pending_unit`, `meta.pending_factor`; `meta.counter_factor` absent = 1). One transaction, under the energy advisory lock, decompression limit lifted for this transaction only: `factor` must equal pending / saved factor; multiplies all `counter_reading.value`, `energy_1m` and `energy_unallocated` of the tag (rounded half away from zero; a spread gap is spread again from the corrected difference), sets `unit` and `meta.counter_factor` (the `pending_factor` text, absent when "1"), sets `meta.rollover_modulus` to `meta.pending_rollover_modulus` or removes it, removes the pending keys (a factor of 1, for a counter that had no unit, is allowed), judges held jumps (0029) again and copies their reviews to the new values (with `unit` = the new unit and the old `limit_source`), writes the log row. Refuses: not held, unfinished correction, wrong factor, a history that already jumps by the factor (up or down), a reading too large to store after multiplying, a "meter replaced" jump that would now be counted. `energy_guard_limit` is in kW and is not touched |
+| `ems_finish_unit_correction(id)` | sets `completed_at` and writes the one `app.audit_event` row (`counter_unit_correction`); false when already done |
+
+Way back (developer only): a wrong correction with a factor of 1 or more on a history that was all in one unit can be undone exactly, by holding the counter with the old unit and factor and correcting again. With a factor below 1 values were rounded, and a mixed history cannot be told apart: restore the backup.
+
+Reading rule: after a correction all rows of the counter are in one unit; `energy_1h` and `energy_1d` show the old values until the command has refreshed them. `ems_recount_log` keeps the values as they were recorded.
+
 ## 4. Retention defaults
 
 | Table | Default | Express profile | Notes |

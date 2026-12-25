@@ -1021,10 +1021,11 @@ paths:
         '200': { description: SiteSettings }
         '404': { $ref: '#/components/responses/Error' }
     put:
-      summary: Change site settings (engineer)
+      summary: Change site settings (limits admin, demand setup engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}`: the first two a positive number, or null to clear;
-        omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}` and the "Limits and targets"
+        numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
+        administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
       parameters:
         - name: id

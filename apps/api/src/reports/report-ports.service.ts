@@ -213,13 +213,15 @@ export class ReportPortsService implements ReportDataPorts {
     );
   }
 
-  siteSettings(
-    siteId: string,
-    signal: AbortSignal,
-  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }> {
+  siteSettings(siteId: string, signal: AbortSignal): ReturnType<ReportDataPorts['siteSettings']> {
     return withQuerySignal(signal, async () => {
       const s = await this.settings.getSite(siteId);
-      return { contractMdiKw: s.contractMdiKw, emissionFactorKgPerKwh: s.emissionFactorKgPerKwh };
+      return {
+        contractMdiKw: s.contractMdiKw,
+        emissionFactorKgPerKwh: s.emissionFactorKgPerKwh,
+        pfAlarmMin: s.pfAlarmMin,
+        mdiAlarmPct: s.mdiAlarmPct,
+      };
     });
   }
 

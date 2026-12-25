@@ -307,7 +307,7 @@ export function useDataHealth() {
   });
 }
 
-/** Site settings (contract MDI). Disabled until the site id is known (from the hierarchy). */
+/** "Limits and targets" (contract MDI, emission factor, limits). Disabled until the site id is known (from the hierarchy). */
 export function useSiteSettings(siteId: string | undefined) {
   return useQuery({
     queryKey: ['site-settings', siteId ?? null] as const,
