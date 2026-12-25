@@ -190,3 +190,25 @@ describe('the report page on the production day (F-1c)', () => {
     });
   });
 });
+
+describe('where the line about midnight days stands (F-1d)', () => {
+  const NOTE =
+    'Days in this report run from midnight to midnight. Dashboards count days from 06:00, so totals can differ a little.';
+
+  it('on screen a footnote under the last block; under the range only for print', async () => {
+    open('energy-usage');
+    await generate('last_30d');
+    const doc = await screen.findByRole('article', { name: 'Energy Usage Report' });
+    const [ranged, foot] = within(doc).getAllByText(NOTE);
+    expect(ranged).toHaveClass('rep-pnote');
+    expect(foot).toHaveClass('rep-footnote', 'rep-noprint');
+    expect(foot!.parentElement!.lastElementChild).toBe(foot);
+  });
+
+  it('a production-day range has neither', async () => {
+    open('energy-usage');
+    await generate('this_week');
+    await rows();
+    expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
