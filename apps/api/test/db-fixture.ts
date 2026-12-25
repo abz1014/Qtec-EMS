@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { Client } from 'pg';
+import { splitPassword } from './dsn-secret';
 
 const repoRoot = resolve(__dirname, '..', '..', '..');
 
@@ -23,8 +24,13 @@ export interface FixtureOptions {
   migrateTo?: number;
 }
 
-/** Runs the versioned applier (`up` or `down`, at most `steps` files when steps > 0). */
-function applyMigrations(dsn: string, direction: 'up' | 'down', steps: number) {
+/**
+ * Runs the versioned applier (`up` or `down`, at most `steps` files when steps > 0). The password goes in
+ * the child's environment (PGPASSWORD), never in its arguments.
+ */
+function applyMigrations(fullDsn: string, direction: 'up' | 'down', steps: number) {
+  const { dsn, password } = splitPassword(fullDsn);
+  const env = password === undefined ? process.env : { ...process.env, PGPASSWORD: password };
   const win = process.platform === 'win32';
   const script = resolve(
     repoRoot,
@@ -46,10 +52,11 @@ function applyMigrations(dsn: string, direction: 'up' | 'down', steps: number) {
           direction,
           ...(steps > 0 ? ['-Steps', String(steps)] : []),
         ],
-        { encoding: 'utf8' },
+        { encoding: 'utf8', env },
       )
     : spawnSync('bash', [script, dsn, direction, ...(steps > 0 ? [String(steps)] : [])], {
         encoding: 'utf8',
+        env,
       });
 }
 

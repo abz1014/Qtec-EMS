@@ -78,7 +78,7 @@ func TestLive(t *testing.T) {
 	old := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
 	fresh := time.Now()
 	c.Set("m1", "v_an", live.Entry{Value: &f, Quality: model.QualityGood, Time: old, Interval: 2 * time.Second})
-	c.Set("m1", "e_act_del", live.Entry{Int: &n, Quality: model.QualityGood, Time: fresh, Interval: time.Hour})
+	c.Set("m1", "e_act_del", live.Entry{Int: &n, Quality: model.QualityGood, Time: fresh, Interval: time.Hour, Unit: "Wh"})
 	c.Set("m1", "pf_total_lead", live.Entry{Lead: &lead, Quality: model.QualityGood, Time: fresh, Interval: time.Hour})
 	c.Set("m2", "v_an", live.Entry{Value: &f, Quality: model.QualityGood, Time: fresh, Interval: time.Hour})
 	c.SetDeviceComm("m2", model.QualityCommFail, time.Now())
@@ -121,6 +121,8 @@ func TestLive(t *testing.T) {
 	e := m1.Tags["e_act_del"]
 	require.Equal(t, "good", e.Quality)
 	require.Equal(t, "9007199254740993", *e.IntStr)
+	require.Contains(t, string(body), `"unit":"Wh"`) // counters only
+	require.Equal(t, 1, strings.Count(string(body), `"unit"`))
 	require.Nil(t, e.Value)
 	require.True(t, *m1.Tags["pf_total_lead"].Lead)
 

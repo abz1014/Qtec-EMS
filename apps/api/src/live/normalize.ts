@@ -2,13 +2,15 @@
  * Mapping of the collector's /live/stream payload (edge/collector/internal/health) to the
  * browser-facing shapes. Collector tag:
  *   {value, int, int_str, lead, quality: "good"|"stale"|"comm_fail"|"bad_value"|"config_error",
- *    time, age_ms}
- * Browser tag: {v, q, t}.
+ *    time, age_ms, unit (counters only)}
+ * Browser tag: {v, q, t, u?}.
  */
 export interface LiveValue {
   v: number | null;
   q: number;
   t: string;
+  /** Unit of `v`; the collector sends it for energy counters only. */
+  u?: string;
 }
 
 export interface UpstreamTag {
@@ -17,6 +19,7 @@ export interface UpstreamTag {
   int_str?: string | null;
   quality?: string;
   time?: string;
+  unit?: string;
 }
 
 export interface UpstreamDevice {
@@ -52,5 +55,11 @@ export function mapTag(t: UpstreamTag): LiveValue {
     v = num(Number(t.int_str));
   }
   if (v === null) v = num(t.int);
-  return { v, q: mapQuality(t.quality), t: typeof t.time === 'string' ? t.time : '' };
+  const out: LiveValue = {
+    v,
+    q: mapQuality(t.quality),
+    t: typeof t.time === 'string' ? t.time : '',
+  };
+  if (typeof t.unit === 'string' && t.unit !== '') out.u = t.unit;
+  return out;
 }

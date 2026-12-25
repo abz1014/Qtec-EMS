@@ -25,7 +25,8 @@ const CASES: [from: string, v1: string, v2: string][] = [
   ['/dashboards/nope/nothing', '/dashboards/nope/nothing', '/dashboards/plant-energy/summary'],
   // A stored (My Dashboards) page keeps its URL in v2; under v1 it has no screen of its own and shows the legacy page.
   ['/dashboards/my/abc123', '/dashboards/my/abc123', '/dashboards/my/abc123'],
-  ['/reports', '/reports', '/reports/energy-usage'],
+  // Reports has no legacy screen: both modes open the new report.
+  ['/reports', '/reports/energy-usage', '/reports/energy-usage'],
   [
     '/diagrams/devices/mtr-10?tab=energy',
     '/diagrams/devices/mtr-10?tab=energy',

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import sql from 'mssql';
 import { parseSqlServerUrl } from '../src/app-db/mssql-app-db';
+import { splitPassword } from './dsn-secret';
 
 const repoRoot = resolve(__dirname, '..', '..', '..');
 
@@ -68,6 +69,12 @@ export async function createMssqlFixture(
     decodeURIComponent(new URL(adminDsn).password),
     name,
   );
+  // The password goes in the child's environment (the applier hands it to sqlcmd there), never in its arguments.
+  const applierDsn = splitPassword(adminDbDsn);
+  const applierEnv =
+    applierDsn.password === undefined
+      ? process.env
+      : { ...process.env, SQLCMDPASSWORD: applierDsn.password };
   const applier = (direction: 'up' | 'down', steps: number) =>
     spawnSync(
       win ? 'powershell.exe' : 'pwsh',
@@ -77,12 +84,12 @@ export async function createMssqlFixture(
         '-File',
         script,
         '-Dsn',
-        adminDbDsn,
+        applierDsn.dsn,
         '-Direction',
         direction,
         ...(steps > 0 ? ['-Steps', String(steps)] : []),
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: applierEnv },
     );
   const run = applier('up', opts.migrateTo ?? 0);
   if (run.status !== 0) {

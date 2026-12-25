@@ -3,16 +3,14 @@ import { EnergyUsageReportDocSchema, type NodeEnergy } from '@qtech-ems/contract
 import { mockHandlers } from '@/shared/api/mock/handlers';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { resolveSources } from '@/shared/hierarchy';
-import { toSiteIso } from '@/features/energy/model';
+import { presetRange, toSiteIso } from '@/features/energy/model';
 import {
   REPORT_PRESETS,
   buildEnergyUsageReport,
   carbonFactor,
   carbonOf,
-  defaultRollup,
+  periodText,
   reportCsv,
-  reportRange,
-  type ReportPreset,
 } from './model';
 
 const AVG = { unit: 'day' as const, dataUnits: 7, periodUnits: 7, estimatedMinutes: 0 };
@@ -26,20 +24,8 @@ const ask = async (search: string): Promise<NodeEnergy> => {
   throw new Error('no handler');
 };
 
-// 15 Dec 2026, 12:00 PKT
-const NOW = Date.UTC(2026, 11, 15, 7, 0, 0);
-
-describe('report ranges', () => {
-  it('Last month is the previous calendar month in site time, end exclusive', () => {
-    const r = reportRange('last_month', NOW)!;
-    expect(toSiteIso(r.from)).toBe('2026-11-01T00:00:00+05:00');
-    expect(toSiteIso(r.to)).toBe('2026-12-01T00:00:00+05:00');
-    const jan = reportRange('last_month', Date.UTC(2027, 0, 3))!;
-    expect(toSiteIso(jan.from)).toBe('2026-12-01T00:00:00+05:00');
-    expect(toSiteIso(jan.to)).toBe('2027-01-01T00:00:00+05:00');
-  });
-
-  it('offers Today to Last month plus Custom; custom needs a valid range', () => {
+describe('report presets', () => {
+  it('names Today to Last month plus Custom (the label stored in a report document)', () => {
     expect(REPORT_PRESETS.map((p) => p.key)).toEqual([
       'today',
       'yesterday',
@@ -49,17 +35,40 @@ describe('report ranges', () => {
       'last_month',
       'custom',
     ]);
-    expect(reportRange('custom', NOW, { from: '2026-12-05', to: '2026-12-01' })).toBeNull();
-    const c = reportRange('custom', NOW, { from: '2026-12-01', to: '2026-12-03' })!;
-    expect(toSiteIso(c.to)).toBe('2026-12-04T00:00:00+05:00');
-    expect(defaultRollup('today' as ReportPreset)).toBe('hour');
-    expect(defaultRollup('last_month')).toBe('day');
+  });
+});
+
+describe('periodText', () => {
+  const text = (from: string, to: string) =>
+    periodText({ period: { from, to } } as Parameters<typeof periodText>[0]);
+
+  it('shows the hours of a run cut on the production day', () => {
+    expect(text('2026-12-23T06:00:00+05:00', '2026-12-24T06:00:00+05:00')).toBe(
+      'Wed 23 Dec 2026, 06:00 to Thu 24 Dec 2026, 06:00',
+    );
+    expect(text('2026-11-01T06:00:00+05:00', '2026-12-01T06:00:00+05:00')).toBe(
+      'Sun 1 Nov 2026, 06:00 to Tue 1 Dec 2026, 06:00',
+    );
+    // today so far: starts at the day start, ends now
+    expect(text('2026-12-24T06:00:00+05:00', '2026-12-24T14:30:00+05:00')).toBe(
+      'Thu 24 Dec 2026, 06:00 to Thu 24 Dec 2026, 14:30',
+    );
+  });
+
+  it('keeps dates only for a run that starts at midnight', () => {
+    expect(text('2026-11-01T00:00:00+05:00', '2026-12-01T00:00:00+05:00')).toBe(
+      'Sun 1 Nov 2026 to Mon 30 Nov 2026',
+    );
+    expect(text('2026-12-23T00:00:00+05:00', '2026-12-24T00:00:00+05:00')).toBe('Wed 23 Dec 2026');
+    expect(text('2026-12-18T00:00:00+05:00', '2026-12-24T14:30:00+05:00')).toBe(
+      'Fri 18 Dec 2026 to Thu 24 Dec 2026',
+    );
   });
 });
 
 describe('Energy usage report', () => {
   const h = mockHierarchy();
-  const range = reportRange('7d', Date.now())!;
+  const range = presetRange('7d', Date.now())!;
   const run = async () => {
     const data = await ask(
       `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
@@ -172,7 +181,7 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
     ...base,
     retired: [{ id: 'mtr-12', name: 'HVAC Plant', enabled: false, nodeId: 'util-m1' }],
   };
-  const range = reportRange('7d', Date.now())!;
+  const range = presetRange('7d', Date.now())!;
   const build = async (ids: string[]) => {
     const data = await ask(
       `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
@@ -218,7 +227,7 @@ describe('Energy usage report: retired meters (owner decision 2026-12-04)', () =
 describe('Energy usage report: partial totals (F-10)', () => {
   it('names the missing meters in the quality notes', async () => {
     const h = mockHierarchy();
-    const range = reportRange('7d', Date.now())!;
+    const range = presetRange('7d', Date.now())!;
     const data = await ask(
       `?tagKey=e_act_del&grain=day&from=${encodeURIComponent(toSiteIso(range.from))}&to=${encodeURIComponent(toSiteIso(range.to))}`,
     );
