@@ -13,6 +13,7 @@
  * by the evaluators (`extremeFor`, owner answer 30); rule delays are whole minutes here (`wholeMinutes`).
  */
 import type { AlarmEngineCore } from './engine';
+import { tagFamily } from './derived';
 import {
   tagsOf,
   type EngineOutput,
@@ -48,7 +49,11 @@ export const SKIPPED_REASON: Partial<Record<RuleType, string>> = {
   system: 'built-in checks of the live service',
 };
 
-/** Minute data cannot show less than a minute: a delay is rounded up to whole minutes (owner answers 31 and 32). */
+/**
+ * Minute data cannot show less than a minute: a delay is rounded up to whole minutes. Owner answer 31 covers only
+ * delays under 60 s (up to 1 minute); longer ones are rounded the same way here. Answer 32 covers the time stamp of
+ * a found alarm (the start of the minute), not the delays.
+ */
 export function wholeMinutes(delayS: number): number {
   return Math.ceil(delayS / (BUCKET_MS / 1000)) * (BUCKET_MS / 1000);
 }
@@ -60,18 +65,28 @@ export interface RulePartition {
   skipped: Map<RuleType, number>;
 }
 
+/** A threshold rule on a power-factor reading (`pf_total`, a phase PF). */
+function isPfLimit(r: EngineRule): boolean {
+  return (
+    r.type === 'threshold' &&
+    [r.tagKey, ...(r.phaseTagKeys ?? [])].some((t) => tagFamily(t) === 'pf')
+  );
+}
+
 export function partitionRules(rules: Iterable<EngineRule>): RulePartition {
   const replayable: EngineRule[] = [];
   const skipped = new Map<RuleType, number>();
   for (const r of rules) {
     if (!r.enabled) continue;
-    if (CATCHUP_TYPES.has(r.type))
+    // owner answer 33 leaves power-factor rules out, also a limit a user put on a PF reading
+    const type: RuleType = isPfLimit(r) ? 'pf_min' : r.type;
+    if (CATCHUP_TYPES.has(type))
       replayable.push({
         ...r,
         delayOnS: wholeMinutes(r.delayOnS),
         delayOffS: wholeMinutes(r.delayOffS),
       });
-    else skipped.set(r.type, (skipped.get(r.type) ?? 0) + 1);
+    else skipped.set(type, (skipped.get(type) ?? 0) + 1);
   }
   return { replayable, skipped };
 }

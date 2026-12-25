@@ -10,7 +10,7 @@ import {
 } from './catchup';
 import { AlarmEngineCore } from './engine';
 import type { DeviceInfo, EngineOutput, EngineRule, InstanceSnapshot } from './state';
-import { T0, engineWith, hiRule, rule, upserts } from './testkit';
+import { S, T0, d, engineWith, hiRule, rule, transitions, upserts } from './testkit';
 
 const M = BUCKET_MS;
 /** A whole minute well inside the test day. */
@@ -517,6 +517,130 @@ describe('replay of stored minutes with their min and max', () => {
       bucket([0, 230, 230, 230], 'v_cn'),
     ];
     expect((await replay([derived('v_unbalance', 2)], volts, 1)).events).toEqual([]);
+  });
+
+  it.each(['active_unacked', 'active_acked'] as const)(
+    'with a clear delay one short dip does not close an alarm that is still on (%s: high, low, two levels, demand)',
+    async (state) => {
+      const std = { delayOnS: 5, delayOffS: 10 };
+      // five minutes on the same side of the limit, one short excursion back in minute 2
+      const rows = (usual: Minute, odd: Minute, tag = 'v_an') =>
+        [0, 1, 2, 3, 4].map((n) => bucket(n === 2 ? odd : ([n, ...usual.slice(1)] as Minute), tag));
+      const above = rows([0, 260, 270, 280], [2, 200, 270, 280]);
+      const cases: [EngineRule, BucketRow[], Partial<InstanceSnapshot>][] = [
+        [
+          hi({ ...std, levels: { hi: { setpoint: 250, priority: 'high' } } }),
+          above,
+          open({ state, setpoint: 250 }),
+        ],
+        [
+          lo({ ...std, levels: { lo: { setpoint: 250, priority: 'high' } } }),
+          rows([0, 220, 230, 240], [2, 220, 230, 300]),
+          open({ state, level: 'lo', setpoint: 250, direction: 'low' }),
+        ],
+        [
+          hi({
+            ...std,
+            twoLevel: true,
+            levels: {
+              hi: { setpoint: 220, priority: 'medium' },
+              hihi: { setpoint: 250, priority: 'high' },
+            },
+          }),
+          above,
+          open({ state, level: 'hihi', setpoint: 250 }),
+        ],
+        [
+          rule('demand_mdi', { id: 'd', warnPct: 25, ...std, deviceIds: ['m1'] }),
+          rows([0, 260, 270, 280], [2, 200, 270, 280], 'p_dmd_present'),
+          open({ state, ruleId: 'd', level: 'warn', setpoint: 25, tagKey: 'p_dmd_present' }),
+        ],
+      ];
+      for (const [r, history, snap] of cases) {
+        const info = { m1: { contractMdiKw: 1000 } };
+        const { events, core } = await replay([r], history, 5, { open: snap, info });
+        expect(events).toEqual([]);
+        expect(core.snapshot(`${snap.ruleId}|m1|${snap.level}`)).toMatchObject({
+          state,
+          episode: 1,
+          occurrences: 1,
+          startedAt: min(-5),
+        });
+      }
+    },
+  );
+
+  it('with a clear delay an alarm clears once whole minutes are back; without one it clears as before', async () => {
+    const rows = [flat(130, 0), [1, 80, 90, 130] as Minute, flat(90, 2), flat(90, 3)].map((m) =>
+      bucket(m),
+    );
+    const held = await replay([hi({ delayOnS: 5, delayOffS: 10 })], rows, 4, { open: open() });
+    expect(times(held.events)).toEqual([['dropout', 3]]);
+    // no clear delay (60/0): the minute's min clears it, as for the raise
+    const plain = await replay([hi({ delayOnS: 60 })], rows, 4, { open: open() });
+    expect(times(plain.events)).toEqual([['dropout', 1]]);
+  });
+
+  it('demand summed over two incomers reads each max without a delay and each min with one', async () => {
+    const mdi = (delayOnS: number, warnPct: number) =>
+      rule('demand_mdi', {
+        id: 'd',
+        warnPct,
+        delayOnS,
+        deviceIds: ['m1'],
+        sumDeviceIds: ['m2', 'm3'],
+      });
+    // sum of the minimums 80, of the averages 100, of the maximums 120 kW
+    const rows = ['m2', 'm3'].map((dev) => bucket([0, 40, 50, 60], 'p_dmd_present', dev));
+    const info = { m1: { contractMdiKw: 100 } };
+    expect((await replay([mdi(0, 110)], rows, 1, { info })).events).toEqual([['pickup', 0, 120]]);
+    expect((await replay([mdi(60, 90)], rows, 1, { info })).events).toEqual([]);
+    expect((await replay([mdi(60, 70)], rows, 1, { info })).events).toEqual([['pickup', 1, 80]]);
+  });
+
+  it('load current with a delay is held by the minimum, not the average', async () => {
+    const load = rule('derived_threshold', {
+      id: 'dv',
+      metric: 'i_load_pct_max',
+      delayOnS: 60,
+      levels: { hi: { setpoint: 90, priority: 'high' } },
+    });
+    const amps = (lowest: number) =>
+      (['i_a', 'i_b', 'i_c'] as const).map((t) => bucket([0, lowest, 95, 96], t));
+    const info = { m1: { ratedCurrentA: 100 } };
+    expect((await replay([load], amps(40), 1, { info })).events).toEqual([]);
+    expect((await replay([load], amps(92), 1, { info })).events).toEqual([['pickup', 1, 92]]);
+  });
+
+  it('a limit a user put on a power-factor reading is not rechecked either (answer 33)', () => {
+    const p = partitionRules([
+      hiRule({ id: 'a', tagKey: 'pf_total' }),
+      hiRule({ id: 'b', tagKey: 'pf_total', phaseTagKeys: ['pf_a', 'pf_b', 'pf_c'] }),
+      hiRule({ id: 'c' }),
+    ]);
+    expect(p.replayable.map((r) => r.id)).toEqual(['c']);
+    expect(Object.fromEntries(p.skipped)).toEqual({ pf_min: 2 });
+  });
+
+  it('a bad reading does not restart a running delay of the live alarms', () => {
+    const run = (e: AlarmEngineCore, v: number) => {
+      const out: string[] = [];
+      const at = (s: number, value: number | null) => {
+        out.push(...transitions(e.ingest([d('m1', 'v_an', value, value === null ? 3 : 0)], s * S)));
+        out.push(...transitions(e.tick(s * S)));
+      };
+      at(0, v);
+      at(5, null);
+      at(8, v);
+      out.push(...transitions(e.tick(10 * S)));
+      return out.filter((k) => k !== 'extreme');
+    };
+    // on delay 10 s: counted from second 0, not from second 8
+    expect(run(engineWith([hi({ delayOnS: 10 })], 0), 130)).toEqual(['pickup']);
+    // off delay 10 s of an open alarm, the same
+    const e = engineWith([hi({ delayOffS: 10 })], 0);
+    e.restore([open({ startedAt: 0 })], 0);
+    expect(run(e, 90)).toEqual(['dropout']);
   });
 
   it('power factor is not replayed; delays are copied in whole minutes, the live rules unchanged', () => {

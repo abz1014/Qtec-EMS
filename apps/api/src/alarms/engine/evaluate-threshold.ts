@@ -72,6 +72,8 @@ export function evaluateLevels(
   family?: string,
   /** The rule has an on-delay (decides which figure of a replayed minute is checked). */
   delayed = false,
+  /** The rule has a clear delay: an alarm clears only when the whole replayed minute was back. */
+  clearDelayed = false,
 ): Condition[] {
   const out: Condition[] = [];
   for (const key of LEVEL_ORDER) {
@@ -95,7 +97,10 @@ export function evaluateLevels(
     let status: ConditionStatus = 'ok';
     let score = -Infinity;
     for (const r of readings) {
-      const s = levelStatus(dir, r[figure], cfg.setpoint, width);
+      const raise = levelStatus(dir, r[figure], cfg.setpoint, width);
+      const backFigure = !clearDelayed ? figure : dir === 'high' ? 'max' : 'min';
+      const back = levelStatus(dir, r[backFigure], cfg.setpoint, width);
+      const s = raise === 'violating' ? raise : back === 'ok' ? 'ok' : 'hold';
       const dist = dir === 'high' ? r[figure] - cfg.setpoint : cfg.setpoint - r[figure];
       const sc = s === 'violating' ? 2 + dist : s === 'hold' ? 1 + dist / 1e9 : dist / 1e9 - 1e-12;
       if (sc > score) {
@@ -137,6 +142,7 @@ export function evaluateThreshold(rule: ThresholdRule, ctx: EvalCtx): Condition[
     rule.tagKey,
     undefined,
     rule.delayOnS > 0,
+    rule.delayOffS > 0,
   );
 }
 
@@ -156,5 +162,6 @@ export function evaluateDerived(rule: DerivedRule, ctx: EvalCtx): Condition[] {
     null,
     rule.metric,
     rule.delayOnS > 0,
+    rule.delayOffS > 0,
   );
 }
