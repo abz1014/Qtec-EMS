@@ -8,6 +8,7 @@ import { AppConfig } from './config';
 import { UsersModule } from './users/users.module';
 import { DbModule } from './db/db.module';
 import { APP_CONFIG } from './db/db.service';
+import { BillingModule } from './billing/billing.module';
 import { CostModule } from './cost/cost.module';
 import { DemandModule } from './demand/demand.module';
 import { DevicesModule } from './devices/devices.module';
@@ -42,6 +43,7 @@ export class AppModule {
         SettingsModule,
         OverviewModule,
         ProductionCalendarModule,
+        BillingModule,
         LibraryModule,
         LiveModule,
         AlarmsModule,

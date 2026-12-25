@@ -176,6 +176,8 @@ const Cell = /* @__PURE__ */ z.union([z.string().max(1000), z.number().finite(),
 const Table = /* @__PURE__ */ z.object({
   headers: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(60),
   rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS),
+  /** Filled in by hand: the files keep the table on one page, with tall rows and wide empty columns. */
+  writeIn: /* @__PURE__ */ z.boolean().optional(),
 });
 
 /** Chart of a report document (mirrors the web `ReportChart`). */

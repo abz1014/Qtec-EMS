@@ -58,6 +58,7 @@ paths:
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /cost/tariff/versions:
     get:
       summary: Tariff versions (C-3, OD-06)
@@ -93,8 +94,10 @@ paths:
     put:
       summary: Change the rates and/or start of a version (admin)
       description: |
-        Same body as POST. The first version keeps "from the beginning". Audited as `tariff_version_update` with
-        the old and new start and rates.
+        Same body as POST. The first version keeps "from the beginning". 400 when the rates have no energy rates
+        (no off-peak rate, or no peak rate while peak windows exist), also for a stored version that has none and is
+        changed only in its start or other charges. Audited as `tariff_version_update` with the old and new start
+        and rates.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
