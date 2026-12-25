@@ -90,13 +90,13 @@ function stub(
   return calls;
 }
 
-function render(client: QueryClient) {
+function render(client: QueryClient, params: RunParams = run) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>{children}</MemoryRouter>
     </QueryClientProvider>
   );
-  return renderHook(() => useEnergyReport(run), { wrapper });
+  return renderHook(() => useEnergyReport(params), { wrapper });
 }
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
@@ -121,6 +121,28 @@ describe('Energy Usage report: the average call (B-1)', () => {
     expect(avg.searchParams.get('siteId')).toBe('s1');
     const nodes = calls.filter((u) => u.pathname.endsWith('/energy/nodes')).at(-1)!;
     expect(avg.searchParams.get('siteId')).toBe(nodes.searchParams.get('siteId'));
+  });
+
+  it('drops a meter ticked with the site above it and records that the sources do not overlap', async () => {
+    stub(() => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }));
+    const { result } = render(client(), { ...run, selection: ['site', 'm1'] });
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const r = result.current;
+    if (r.state !== 'ready') throw new Error('expected ready');
+    expect(r.doc.sources.map((s) => s.id)).toEqual(['site']);
+    expect(r.doc.sourcesDisjoint).toBe(true);
+  });
+
+  it('leaves the mark off when two sources read the same meter', async () => {
+    stub(() => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }), {
+      meters: ['d1', 'd1'],
+    });
+    const { result } = render(client(), { ...run, selection: ['m1', 'm2'] });
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const r = result.current;
+    if (r.state !== 'ready') throw new Error('expected ready');
+    expect(r.doc.sources).toHaveLength(2);
+    expect(r.doc.sourcesDisjoint).toBeUndefined();
   });
 
   it('asks only for meters that have the energy series (the same list the PDF and Excel report use)', async () => {
