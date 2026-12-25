@@ -86,7 +86,7 @@ func TestCheckInstall(t *testing.T) {
 
 // Windows paths ignore letter case, and are shown with single backslashes.
 func TestCheckInstallPaths(t *testing.T) {
-	cfg, root := installed(t, apiEnv)
+	cfg, _ := installed(t, apiEnv)
 	cfg.TemplatesDir = strings.ToUpper(cfg.TemplatesDir)
 	cfg.Buffer.Path = strings.ToUpper(cfg.Buffer.Path)
 	cfg.Logging.File = strings.ToUpper(cfg.Logging.File)
@@ -95,7 +95,7 @@ func TestCheckInstallPaths(t *testing.T) {
 	} else {
 		assert.Len(t, cfg.CheckInstall(), 3)
 	}
-	cfg, root = installed(t, apiEnv)
+	cfg, root := installed(t, apiEnv)
 	cfg.TemplatesDir = filepath.Join(root, "x")
 	w := cfg.CheckInstall()
 	require.Len(t, w, 1)
