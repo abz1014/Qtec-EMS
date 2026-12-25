@@ -30,13 +30,14 @@ $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the 
 try {
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
-    $env:PGPASSWORD = ((Get-Content -LiteralPath $PasswordFile -TotalCount 1) -as [string]).Trim()
+    $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
+    if (-not $env:PGPASSWORD) { throw "password file is empty: $PasswordFile. Put the password of the login on its first line." }
 }
 
 function Get-Facts([string]$dsn) {
     # psql stderr (NOTICE) must not abort under Windows PowerShell 5.1: judge by exit code only
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $all = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -v "scope=$Scope" -d $dsn -f $sql 2>&1); $rc = $LASTEXITCODE }
+    try { $all = @(& $psql -w -X -q -At -v ON_ERROR_STOP=1 -v "scope=$Scope" -d $dsn -f $sql 2>&1); $rc = $LASTEXITCODE }
     finally { $ErrorActionPreference = $prev }
     if ($rc -ne 0) {
         $err = ($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' | '

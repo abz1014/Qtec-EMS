@@ -10,15 +10,17 @@
 
   Node.js is bundled (F-14, answer 156): node.exe of this PC (or -NodeExe) is copied to node\node.exe, so the site PC needs no
   Node.js of its own. Its major version must be the one in .nvmrc, and the exact version is written to VERSION.json
-  ("bundledNode"). The version of the release is taken from the git tag (git describe --tags) and is also written into the
-  deployed api\package.json, so the API health check reports it (answer 193). Tag the release before building it.
+  ("bundledNode"). The exact Node.js version is pinned in
+  tools\install\node-version.txt (answer H3). The version of the release is the git tag of HEAD (git describe --tags
+  --exact-match) and is also written into the deployed api\package.json, so the API health check reports it (answer 193).
+  A commit without a tag, or with local changes, is refused (answer H5).
 .PARAMETER OutDir
   Where to write the release folder. Must not exist or must be empty.
 .PARAMETER NodeExe
   The node.exe to bundle. Default: the node.exe on PATH. It must be a stand-alone Node.js (the nodejs.org zip or an install
-  of it), and of the major version in .nvmrc.
+  of it), and exactly the version in tools\install\node-version.txt.
 .PARAMETER SkipBuild
-  Use the build output that already exists (apps\api\dist, apps\web\dist) instead of building it again.
+  Refused: build output that is already there could be older than the tag.
 .EXAMPLE
   .\build-release.ps1 -OutDir D:\Releases\ems-2026-12-16
 #>
@@ -57,20 +59,25 @@ if (Test-Path -LiteralPath $nvmrc) {
     $want = ((Get-Content -LiteralPath $nvmrc -TotalCount 1) -replace '^v', '').Trim().Split('.')[0]
     if ($nodeVersion -notmatch ('^v' + [regex]::Escape($want) + '\.')) { throw "bundled Node.js must be version $want.x (.nvmrc), but $NodeExe is $nodeVersion" }
 }
+$pinProblem = Get-NodePinProblem $nodeVersion (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'node-version.txt') -TotalCount 1)
+if ($pinProblem) { throw $pinProblem }
 
 Push-Location $repo
 try {
     $commit = (& git rev-parse --short HEAD).Trim()
     $dirty = if ((& git status --porcelain -- . ':!demo-run' ':!.claude') ) { '-dirty' } else { '' }
-    $version = ((& git describe --tags --always --dirty 2>$null) -join '').Trim()
-    if (-not $version) { $version = "$commit$dirty" }
+    # answer H5: untagged (or changed) source is not released; "no tag" makes git print an error and nothing else
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $version = ((& git describe --tags --exact-match HEAD 2>$null) -join '').Trim() } finally { $ErrorActionPreference = $prevEap }
+    $tagProblem = Get-ReleaseTagProblem $version ([bool]$dirty)
+    if ($tagProblem) { throw $tagProblem }
+    # build output of another commit would be released under this tag
+    if ($SkipBuild) { throw '-SkipBuild is refused: a release is always built from the tagged source, never from output that is already there' }
 
-    if (-not $SkipBuild) {
-        Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }
-        Invoke-Checked 'contracts' { pnpm --filter '@qtech-ems/contracts' build }
-        Invoke-Checked 'api' { pnpm --filter '@qtech-ems/api' build }
-        Invoke-Checked 'web' { pnpm --filter '@qtech-ems/web' build }
-    }
+    Invoke-Checked 'pnpm install' { pnpm install --frozen-lockfile }
+    Invoke-Checked 'contracts' { pnpm --filter '@qtech-ems/contracts' build }
+    Invoke-Checked 'api' { pnpm --filter '@qtech-ems/api' build }
+    Invoke-Checked 'web' { pnpm --filter '@qtech-ems/web' build }
     foreach ($f in 'apps\api\dist\main.js', 'apps\web\dist\index.html') { if (-not (Test-Path (Join-Path $repo $f))) { throw "missing build output: $f" } }
 
     # Go programs (windows/amd64, same flags as edge/collector/scripts/build.ps1)
@@ -118,7 +125,9 @@ try {
     foreach ($f in 'install.ps1', 'upgrade.ps1', 'uninstall.ps1', 'lib.ps1', 'ems-cli.ps1') {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $out "install\$f")
     }
-    Copy-Item -LiteralPath (Join-Path $repo 'docs\ops\install.md') -Destination (Join-Path $out 'INSTALL.md')
+    Copy-ReleaseDocs $repo $out
+    $broken = @(Get-BrokenDocLinks $out)
+    if ($broken.Count -gt 0) { throw ("documents of the release point to files that are not in it:`n    " + ($broken -join "`n    ")) }
 
     $info = [ordered]@{ version = $version; commit = "$commit$dirty"; built = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); node = '>=22'; bundledNode = $nodeVersion }
     [IO.File]::WriteAllText((Join-Path $out 'VERSION.json'), (($info | ConvertTo-Json) + "`n"), (New-Object Text.UTF8Encoding($false)))
