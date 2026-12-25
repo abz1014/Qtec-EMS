@@ -24,6 +24,7 @@ import {
 } from './DemandSource';
 import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DeleteRuleButton } from './DeleteRuleButton';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
   high: 'High',
@@ -353,6 +354,7 @@ function AddDemandRule({
   const [source, setSource] = useState<DemandSourceValue>(SUM_SOURCE);
   const [msg, setMsg] = useState<string | null>(null);
   const [srcErr, setSrcErr] = useState<string | null>(null);
+  const once = useOneAtATime();
   const create = useMutation({
     mutationFn: () =>
       api.createAlarmRuleDoc({
@@ -449,7 +451,7 @@ function AddDemandRule({
             onClick={() => {
               setMsg(null);
               setSrcErr(null);
-              create.mutate();
+              void once(() => create.mutateAsync().catch(() => undefined));
             }}
             disabled={create.isPending}
             disabledReason={reason ?? undefined}

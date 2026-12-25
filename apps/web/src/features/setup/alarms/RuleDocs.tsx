@@ -19,6 +19,7 @@ import {
   isEditableType,
   type EditableType,
 } from './ruleDocForm';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 type Node = { id: string; name: string };
 
@@ -175,6 +176,7 @@ function AddRuleDoc({
   const [note, setNote] = useState<RuleNote>(null);
   /** Bumped after an add, so the form starts empty again. */
   const [round, setRound] = useState(0);
+  const once = useOneAtATime();
   const create = useMutation({
     mutationFn: (doc: AlarmRuleDoc) => api.createAlarmRuleDoc(doc),
     onSuccess: (r) => {
@@ -220,7 +222,7 @@ function AddRuleDoc({
           onTouch={() => note && setNote(null)}
           onSave={(doc) => {
             setNote(null);
-            create.mutate(doc);
+            void once(() => create.mutateAsync(doc).catch(() => undefined));
           }}
           label={TYPE_INFO[type].label}
         />

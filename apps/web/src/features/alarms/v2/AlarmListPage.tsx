@@ -56,6 +56,7 @@ import {
 import { canSaveView } from './views/api';
 import { SaveViewButton } from './views/SaveViewButton';
 import './alarmsV2.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const MAX_BULK = 500;
 
@@ -174,6 +175,7 @@ export function AlarmListPage({
     setAckError(null);
   };
 
+  const once = useOneAtATime();
   const submitAck = async (note: string) => {
     if (ackTarget === null) return;
     setAckError(null);
@@ -389,7 +391,7 @@ export function AlarmListPage({
             canShelve={canShelve}
             onAck={(a) => setAckTarget(a)}
             onShelve={(a) => setShelveTarget(a)}
-            onUnshelve={(a) => void unshelve(a)}
+            onUnshelve={(a) => void once(() => unshelve(a))}
             onOpen={setOpen}
             onTrend={(href) => navigate(href)}
           />
@@ -444,7 +446,7 @@ export function AlarmListPage({
           onAck={(a) => setAckTarget(a)}
           canShelve={canShelve}
           onShelve={(a) => setShelveTarget(a)}
-          onUnshelve={(a) => void unshelve(a)}
+          onUnshelve={(a) => void once(() => unshelve(a))}
           error={unshelveError?.id === open.id ? unshelveError.message : null}
           onClose={() => {
             setOpen(null);
@@ -462,7 +464,7 @@ export function AlarmListPage({
           }
           busy={ackOne.isPending || bulk.isPending}
           error={ackError}
-          onSubmit={(n) => void submitAck(n)}
+          onSubmit={(n) => void once(() => submitAck(n))}
           onClose={closeAck}
         />
       )}
@@ -471,7 +473,7 @@ export function AlarmListPage({
           label={`${alarmMessage(shelveTarget)} (${shelveTarget.deviceName ?? 'System'})`}
           busy={shelveOne.isPending}
           error={shelveError}
-          onSubmit={(m, n) => void submitShelve(m, n)}
+          onSubmit={(m, n) => void once(() => submitShelve(m, n))}
           onClose={closeShelve}
         />
       )}

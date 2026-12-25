@@ -322,3 +322,45 @@ describe('user menu', () => {
     expect(screen.queryByRole('button', { name: /User menu/ })).toBeNull();
   });
 });
+
+describe('Sign out whose answer is lost', () => {
+  const WORDS = 'You may still be signed in. Try again.';
+
+  async function signOut(answer: () => Response) {
+    let next = answer;
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
+      new URL(String(input), 'http://x').pathname.endsWith('/auth/logout') ? next() : json({}),
+    );
+    const app = renderApp({ path: '/dashboards', me: meFor('engineer') });
+    fireEvent.click(screen.getByRole('button', { name: /User menu/ }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Sign out/ }));
+    return { ...app, answers: (n: () => Response) => (next = n) };
+  }
+
+  it.each([
+    [
+      'no answer',
+      () => {
+        throw new TypeError('Failed to fetch');
+      },
+    ],
+    ['a gateway error', () => json({ message: 'Bad gateway' }, 502)],
+    ['a refusal that is not 401', () => json({ message: 'Forbidden' }, 403)],
+  ])('%s: says so, shows no plant data, and can be tried again', async (_name, answer) => {
+    const app = await signOut(answer as () => Response);
+    expect(await screen.findByRole('alert')).toHaveTextContent(WORDS);
+    expect(screen.queryByRole('heading', { name: 'Private page' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Sign in' })).toBeNull();
+    app.answers(() => new Response(null, { status: 204 }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(app.router.state.location.search).toBe('');
+    expect(screen.queryByText(WORDS)).toBeNull();
+  });
+
+  it('a 401 means the session is already gone: the login page, no words', async () => {
+    await signOut(() => json({ message: 'Unauthorized' }, 401));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByText(WORDS)).toBeNull();
+  });
+});

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth';
@@ -1170,5 +1170,55 @@ describe('the data-gap record and its line alarm (F-12b)', () => {
         '/alarms/line1/ack',
       ]),
     );
+  });
+});
+
+describe('a write is not sent twice by a double click or a double Enter', () => {
+  const sent = (method: string, path: RegExp) =>
+    calls.filter((c) => c.method === method && path.test(c.path));
+  /** Two presses in one go: the second lands before the screen can show that the first is running. */
+  const twice = (el: HTMLElement) =>
+    act(async () => {
+      fireEvent.click(el);
+      fireEvent.click(el);
+    });
+
+  it('shelve, then unshelve', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await twice(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(sent('POST', /\/shelve$/)).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    fireEvent.click(
+      within(rowOf('a2')).getByRole('button', {
+        name: /^Demand above|^Voltage|^Current|^Power|^Communication/,
+      }),
+    );
+    const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+    await twice(within(drawer).getByRole('button', { name: 'Unshelve' }));
+    expect(sent('DELETE', /\/shelve$/)).toHaveLength(1);
+  });
+
+  it('acknowledge', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
+    const dlg = screen.getByRole('dialog', { name: 'Acknowledge alarm' });
+    await twice(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+    expect(sent('POST', /\/ack$/)).toHaveLength(1);
+  });
+
+  it('"Save view"', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    const dlg = screen.getByRole('dialog', { name: 'Save view' });
+    fireEvent.change(within(dlg).getByLabelText('View name'), { target: { value: 'Highs' } });
+    await twice(within(dlg).getByRole('button', { name: 'Save' }));
+    expect(sent('POST', /^\/library\/items$/)).toHaveLength(1);
   });
 });

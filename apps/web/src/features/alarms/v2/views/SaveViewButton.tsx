@@ -6,6 +6,7 @@ import { writeError } from '@/app/shell/library/actions';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
 import type { AlarmsPageDef, ToolbarState } from '../model';
 import { toolbarToDoc } from './api';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const NO_WRITE = 'Your role cannot save views';
 
@@ -41,6 +42,7 @@ export function SaveViewButton({
     setError(null);
     opener.current?.focus();
   };
+  const once = useOneAtATime();
   const submit = async () => {
     const trimmed = name.trim();
     if (!doc || !trimmed) return;
@@ -87,7 +89,7 @@ export function SaveViewButton({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void submit();
+            void once(submit);
           }}
         >
           <label style={{ display: 'block', marginBottom: 10 }}>

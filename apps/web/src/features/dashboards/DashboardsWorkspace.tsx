@@ -37,6 +37,7 @@ import {
 import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
 import './dashboards.css';
 import './edit/edit.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** A read-only dashboard that ships in code (e.g. Plant Summary). Users copy it with Save as. */
 export interface SystemDashboard {
@@ -127,6 +128,7 @@ export function DashboardsWorkspace({
   const item: LibraryItem | null = stored && itemQ.data?.id === stored ? itemQ.data : null;
 
   const create = useCreateLibraryItem();
+  const once = useOneAtATime();
   const update = useUpdateLibraryItem();
   const rename = useRenameLibraryItem();
   const del = useDeleteLibraryItem();
@@ -272,17 +274,25 @@ export function DashboardsWorkspace({
       name: v.name,
       id: shown.id === 'new' ? crypto.randomUUID() : shown.id,
     };
-    create.mutate(
-      { kind: 'dashboard', scope: v.scope, siteId, name: v.name, folder: v.folder, doc },
-      {
-        onSuccess: (created) => {
-          setSelectedId(created.id);
-          setDraft(null);
-          setDialog(null);
-          setConflict(null);
-        },
-        onError: (e) => setError(messageOf(e)),
-      },
+    void once(() =>
+      create
+        .mutateAsync({
+          kind: 'dashboard',
+          scope: v.scope,
+          siteId,
+          name: v.name,
+          folder: v.folder,
+          doc,
+        })
+        .then(
+          (created) => {
+            setSelectedId(created.id);
+            setDraft(null);
+            setDialog(null);
+            setConflict(null);
+          },
+          (e) => setError(messageOf(e)),
+        ),
     );
   };
 

@@ -30,6 +30,7 @@ import {
   relStart,
   timelineHeight,
 } from './model';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Timeline of one incident: one row per device, one bar per alarm; the table below carries the same data. */
 export function IncidentDetail({ id }: { id: string }) {
@@ -49,6 +50,7 @@ export function IncidentDetail({ id }: { id: string }) {
     setAckError(null);
   };
   // Same single-alarm acknowledge as the list pages: a conflict re-reads the alarm and retries on its revision.
+  const once = useOneAtATime();
   const submitAck = async (note: string) => {
     if (ackTarget === null) return;
     setAckError(null);
@@ -254,7 +256,7 @@ export function IncidentDetail({ id }: { id: string }) {
           label={`${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`}
           busy={ackOne.isPending}
           error={ackError}
-          onSubmit={(n) => void submitAck(n)}
+          onSubmit={(n) => void once(() => submitAck(n))}
           onClose={closeAck}
         />
       )}

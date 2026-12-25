@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
@@ -22,9 +22,11 @@ vi.mock('@/shared/hierarchy/useHierarchy', async (orig) => ({
   ...(await orig<typeof import('@/shared/hierarchy/useHierarchy')>()),
   useHierarchy: () => ({ data: hier, isLoading: false }),
 }));
+const { create } = vi.hoisted(() => ({ create: vi.fn(() => new Promise(() => {})) }));
 vi.mock('@/shared/api/client', () => ({
   api: {
     nodeEnergy: async () => ({ devices: [] }),
+    createLibraryItem: () => create(),
   },
 }));
 
@@ -136,5 +138,21 @@ describe('EnergyByMeter with a legacy link', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show all meters' }));
     expect(screen.queryByRole('button', { name: 'Show all meters' })).toBeNull();
     expect(screen.queryByText(/left out/)).toBeNull();
+  });
+});
+
+describe('TrendBuilder "Save as"', () => {
+  it('stores one trend for a double click or a double Enter', async () => {
+    render(wrap(<TrendBuilder />, '?meters=m1,m2&qty=v'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Trend name' }), {
+      target: { value: 'Night load' },
+    });
+    const form = screen.getByRole('textbox', { name: 'Trend name' }).closest('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

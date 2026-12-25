@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlarmRuleDocSchema, type AlarmRuleV2Dto } from '@qtech-ems/contracts';
 import { mockRuleDocs, setMockRuleDocs } from '@/shared/api/mock/alarmRuleDocs';
@@ -483,5 +483,23 @@ describe.each(['operator', 'viewer'] as const)('%s', (role) => {
     expect(calls.filter((x) => ['POST', 'PUT', 'DELETE', 'PATCH'].includes(x.method))).toHaveLength(
       0,
     );
+  });
+});
+
+describe('adding a rule', () => {
+  it('sends one rule for a double Enter', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = await add();
+    fireEvent.change(within(panel).getByRole('combobox', { name: 'Rule type' }), {
+      target: { value: 'comm_loss' },
+    });
+    type(panel, 'Name', 'Twice');
+    const form = within(panel).getByRole('textbox', { name: 'Name' }).closest('form')!;
+    await act(async () => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(posted(calls)).toHaveLength(1);
   });
 });
