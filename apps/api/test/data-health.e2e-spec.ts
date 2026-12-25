@@ -334,6 +334,8 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   let fixture: Fixture;
   let app: NestFastifyApplication;
   let c: Client;
+  /** The minute after g3's newest stored reading: no row exists from here on. */
+  let g3End: number;
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -384,6 +386,10 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
          FROM generate_series(1, 3000) AS i
          CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'dev-g3') t`,
     );
+    const newest = await c.query(
+      `SELECT max(s.bucket) AS at FROM sample_1m s JOIN tag t ON t.id = s.tag_id WHERE t.device_id = 'dev-g3'`,
+    );
+    g3End = (newest.rows[0].at as Date).getTime() + 60_000;
     app = await createApp(
       { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
@@ -409,8 +415,7 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
   };
   // each call uses a new window end, so the 60 s cache never serves an old answer
   let n = 0;
-  const live = async (site = 'g1') => {
-    const to = Date.now() - 61_000 - 1000 * ++n;
+  const live = async (site = 'g1', to = Date.now() - 61_000 - 1000 * ++n) => {
     const url = `/data-health?siteId=${site}&from=${new Date(to - 3_600_000).toISOString()}&to=${new Date(to).toISOString()}`;
     const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
     return res.json();
@@ -474,7 +479,8 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
 
   it('a re-enabled meter with older history: good minutes are counted from the same start as expected ones, never over 100 %', async () => {
     await heartbeat(5000, 3);
-    const b = await live('g3');
+    // the fixture stops writing rows at g3End, so the window must end there, not at the moving clock
+    const b = await live('g3', g3End);
     expect(b.expectedSlots).toBeGreaterThanOrEqual(25);
     expect(b.expectedSlots).toBeLessThanOrEqual(30);
     // the data from before enabled_at is not counted: good equals expected exactly (not 60 of 30)
@@ -482,8 +488,16 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     expect(b.pct).toBe(100);
     expect(b.devices[0]).toMatchObject({ id: 'dev-g3', pct: 100 });
     const checks = app.get(SystemHealthChecks, { strict: false });
-    expect(await checks.dataHealth('g3', ['dev-g3'], Date.now())).toEqual([
+    expect(await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000)).toEqual([
       { deviceId: 'dev-g3', pct: 100 },
     ]);
+    // one minute missing since the re-enable must show: the older data must not fill the gap (the 100 % cap hides it)
+    await c.query(
+      `DELETE FROM sample_1m WHERE bucket = $1 AND tag_id IN (SELECT id FROM tag WHERE device_id = 'dev-g3')`,
+      [new Date(g3End - 5 * 60_000)],
+    );
+    const [gap] = await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000);
+    expect(gap!.pct).toBeGreaterThan(95);
+    expect(gap!.pct).toBeLessThan(100);
   });
 });
