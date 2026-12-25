@@ -63,7 +63,20 @@ paths:
               schema: &DeviceSettings
                 type: object
                 required:
-                  [deviceId, ratedCurrentA, nominalVoltageV, ratedKva, wiring, updatedAt, updatedBy]
+                  [
+                    deviceId,
+                    ratedCurrentA,
+                    nominalVoltageV,
+                    ratedKva,
+                    wiring,
+                    maxKw,
+                    ctPrimaryA,
+                    lineVoltageV,
+                    effectiveMaxKw,
+                    maxKwSource,
+                    updatedAt,
+                    updatedBy,
+                  ]
                 properties:
                   deviceId: { type: string }
                   ratedCurrentA:
@@ -83,6 +96,26 @@ paths:
                       type: boolean,
                       description: Present and false when the database cannot store the wiring (SQL Server),
                     }
+                  maxKw:
+                    {
+                      type: number,
+                      nullable: true,
+                      description: Entered Max kW of the bad-reading guard,
+                    }
+                  ctPrimaryA: { type: number, nullable: true, description: 'CT primary, A' }
+                  lineVoltageV:
+                    { type: number, nullable: true, description: 'Line-to-line voltage, V' }
+                  effectiveMaxKw:
+                    {
+                      type: number,
+                      description: 'Limit in use, kW: maxKw, else sqrt(3) x lineVoltageV x ctPrimaryA, else 5000',
+                    }
+                  maxKwSource: { type: string, enum: [entered, derived, default] }
+                  guardSettingsSupported:
+                    {
+                      type: boolean,
+                      description: Present and false when the database cannot store the three guard settings (SQL Server),
+                    }
                   updatedAt: { type: string, format: date-time, nullable: true }
                   updatedBy: { type: string, nullable: true }
         '400': { $ref: '#/components/responses/Error' }
@@ -91,7 +124,7 @@ paths:
       summary: Change device settings (engineer)
       description: |
         Omitted keys stay as they are, `null` clears one, a positive number sets it (max 1 000 000 A,
-        1 000 000 V, 100 000 kVA); `wiring` is 3 or 4 (on SQL Server a number for `wiring` is refused with 400; `null` is ignored). At least one key is required and unknown keys are rejected with 400.
+        1 000 000 V, 100 000 kVA, 100 000 kW for `maxKw`); on SQL Server a number for `maxKw`, `ctPrimaryA` or `lineVoltageV` is refused with 400; `wiring` is 3 or 4 (on SQL Server a number for `wiring` is refused with 400; `null` is ignored). At least one key is required and unknown keys are rejected with 400.
         Audited as `device_settings_update` (the audit detail lists only the changed keys and their new values).
       parameters:
         - $ref: '#/components/parameters/DeviceId'
@@ -110,6 +143,10 @@ paths:
                   { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
                 ratedKva: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
                 wiring: { type: integer, enum: [3, 4], nullable: true }
+                maxKw: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 100000 }
+                ctPrimaryA: { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
+                lineVoltageV:
+                  { type: number, nullable: true, exclusiveMinimum: 0, maximum: 1000000 }
       responses:
         '200':
           description: the settings after the change
@@ -120,13 +157,38 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
   /devices/{id}/retirement:
+    get:
+      summary: The suggested retirement date of a meter (admin)
+      description: |
+        Owner answer 8: the time of the meter's last good reading, to the minute: the later of the last analog value
+        (the stored value of migration 0026 when there is one, else the newest minute with a good analog reading) and
+        the newest good kWh counter reading. A suggestion only: nothing is written. PostgreSQL only: the MSSQL engine
+        answers 501.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: the last good reading, null when there is none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, lastGoodAt]
+                properties:
+                  deviceId: { type: string }
+                  lastGoodAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
     put:
       summary: Set or clear the retirement date of a retired meter (admin)
       description: |
         Plan item C-4, owner decision OD-05. A retired meter (disabled by the collector sync) counts in totals only for
         time before its retirement date; a retired meter with no known date is never counted. `retiredAt` is an ISO
         instant (the instant itself is not counted), or `null` to clear it. 409 when the meter is not retired (a live
-        meter has no date; a meter that is turned back on loses its date). Audited as `device_retirement_update` (the new and the previous date). PostgreSQL only: the MSSQL engine
+        meter has no date; a meter that is turned back on has no current date, and the earlier one is kept as a record).
+        A date in the future is refused with 400. Audited as `device_retirement_update` (the new and the previous date). PostgreSQL only: the MSSQL engine
         answers 501.
         The date is also returned as `retired_at` by GET /devices and as `retiredAt` by GET /hierarchy (retired list).
       parameters:

@@ -78,18 +78,44 @@ export function useTrend(
 /** Energy that includes "now" is still accumulating: every page re-reads it each minute. */
 export const OPEN_ENERGY_REFETCH_MS = 60_000;
 
+/** "This month" and longer are re-read every 5 minutes (owner answer C8, 2026-12-18). */
+export const LONG_ENERGY_REFETCH_MS = 5 * 60_000;
+
+/** A window of a month or more: 28 days, less a day so a February with a moved day start still counts. */
+export function isLongRange(from: string | number, to: string | number): boolean {
+  const ms = (v: string | number) => (typeof v === 'number' ? v : Date.parse(v));
+  return ms(to) - ms(from) >= 27 * 86_400_000;
+}
+
+/**
+ * The end asked for in a period that is still open: now, or for "This month" and longer the last 5-minute step, so
+ * that the request (and with it the cache key) does not change every minute. Cards with the same period get the
+ * same step. `from` and `to` are the whole period.
+ */
+export function openPeriodEnd(from: number, to: number, now: number): number {
+  if (now >= to || !isLongRange(from, to)) return Math.min(to, now);
+  const step = now - (now % LONG_ENERGY_REFETCH_MS);
+  return step > from ? step : now;
+}
+
+/** The interval of an open window: a minute, or 5 minutes for "This month" and longer. */
+export const openRefetchMs = (long: boolean) =>
+  long ? LONG_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
+
 /**
  * Refetch interval for an energy window. A window that ends in the future keeps growing, so it is
- * re-read every minute; a closed window never changes. An explicit `refetchMs` always wins.
+ * re-read (`openRefetchMs`); a closed window never changes. An explicit `refetchMs` always wins. `long` says the
+ * window is "This month" or longer.
  */
 export function energyRefetchMs(
   to: string,
   explicit?: number | false,
   now: number = Date.now(),
+  long = false,
 ): number | false {
   if (explicit !== undefined) return explicit;
   const end = Date.parse(to);
-  return Number.isFinite(end) && end > now ? OPEN_ENERGY_REFETCH_MS : false;
+  return Number.isFinite(end) && end > now ? openRefetchMs(long) : false;
 }
 
 /** The node-energy response as the bucket-series shape the energy models read. */
@@ -103,6 +129,9 @@ export function toEnergy(d: NodeEnergy): Energy {
       tagKey: x.tagKey,
       unit: x.unit,
       series: x.series,
+      // the API's share of the period and reason (F-10): screens read these, they never work out their own
+      ...(x.coverage !== undefined ? { coverage: x.coverage } : {}),
+      ...(x.reason !== undefined ? { reason: x.reason } : {}),
       // kWh only: an unallocated amount of a kvarh or kVAh counter is not a kWh figure
       ...((x.unallocated ?? 0) > 0 &&
       x.unit !== null &&
@@ -151,6 +180,7 @@ const DEFAULT_RULES: CalendarRule[] = [DEFAULT_CALENDAR_RULE];
 export function useCalendarCut(enabled = true): {
   rules: CalendarRule[];
   timeZone: string;
+  weekStartDay: number;
   settled: boolean;
 } {
   const q = useProductionCalendar(enabled);
@@ -158,6 +188,7 @@ export function useCalendarCut(enabled = true): {
   return {
     rules: q.data?.rules ?? DEFAULT_RULES,
     timeZone: q.data?.timeZone ?? SITE_TIMEZONE,
+    weekStartDay: q.data?.weekStartDay ?? 1,
     // not settled while the sites list or the calendar is still loading
     settled: !q.isLoading && !site.isLoading,
   };
@@ -165,8 +196,8 @@ export function useCalendarCut(enabled = true): {
 
 /** The site's production calendar as the period presets cut with it (one object while the calendar is unchanged). */
 export function usePeriodCut(enabled = true): PeriodCut {
-  const { rules, timeZone } = useCalendarCut(enabled);
-  return useMemo(() => ({ rules, timeZone }), [rules, timeZone]);
+  const { rules, timeZone, weekStartDay } = useCalendarCut(enabled);
+  return useMemo(() => ({ rules, timeZone, weekStartDay }), [rules, timeZone, weekStartDay]);
 }
 
 /** The day start ("06:00") of the running production day of the site. */
@@ -186,6 +217,11 @@ export function useTodayLabel(): string {
  * for a day that does not start on a whole hour (that needs 15-minute data, a later step).
  */
 export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
+  return useTodayEnergyQuery().data;
+}
+
+/** `useTodayEnergy` as a query, for a card that says when its figure was read. */
+export function useTodayEnergyQuery() {
   const devices = useDevices();
   const cut = useCalendarCut();
   const ids = (devices.data ?? []).filter((d) => d.enabled).map((d) => d.id);
@@ -196,7 +232,7 @@ export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
     day.end,
     cut.settled && !needsSubHourData(cut.rules, cut.timeZone, day.label),
   );
-  return q.data;
+  return q;
 }
 
 /**
@@ -287,7 +323,7 @@ export function useDataHealth() {
   });
 }
 
-/** Site settings (contract MDI). Disabled until the site id is known (from the hierarchy). */
+/** "Limits and targets" (contract MDI, emission factor, limits). Disabled until the site id is known (from the hierarchy). */
 export function useSiteSettings(siteId: string | undefined) {
   return useQuery({
     queryKey: ['site-settings', siteId ?? null] as const,
@@ -306,16 +342,46 @@ export interface BalanceParams {
   grain: EnergyGrain;
 }
 
+/**
+ * An energy read starts on a whole hour. "Last 24 h" starts inside an hour (now minus 24 h), but the hourly
+ * roll-ups cannot split that hour: without this the whole of it would be added, more than 24 hours.
+ */
+export function hourReadFrom(from: string): string {
+  const t = Date.parse(from);
+  if (!(t % 3_600_000)) return from;
+  return new Date(Math.ceil(t / 3_600_000) * 3_600_000).toISOString();
+}
+
+/**
+ * The balance's poll interval. A long open period is read again when its request reaches the next 5-minute step
+ * (`openPeriodEnd`); the timer is then only the backstop for a clock that stands still, so it is a minute longer and
+ * does not read each step twice.
+ */
+export const balanceRefetchMs = (long: boolean) =>
+  long ? LONG_ENERGY_REFETCH_MS + OPEN_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
+
+/**
+ * `refetchInterval` of an energy read: its usual interval, but a failed read is tried again after a minute, so a
+ * short network failure does not leave a long card on the error until its next 5-minute read.
+ */
+export const orRetry =
+  (usual: number | false) =>
+  (query: { state: { status: string } }): number | false =>
+    query.state.status === 'error' ? OPEN_ENERGY_REFETCH_MS : usual;
+
 /** GET /nodes/:id/energy-balance. */
-export function useEnergyBalance(p: BalanceParams | null) {
+export function useEnergyBalance(p: BalanceParams | null, opts: { long?: boolean } = {}) {
   return useQuery({
     queryKey: ['energy-balance', p] as const,
     queryFn: ({ signal }) => {
       const { nodeId, ...q } = p as BalanceParams;
-      return api.energyBalance(nodeId, q, signal);
+      return api.energyBalance(nodeId, { ...q, from: hourReadFrom(q.from) }, signal);
     },
     enabled: p !== null,
-    refetchInterval: 60_000,
+    // `long` is judged on the whole period: the request stops near now, which is short early in the month
+    refetchInterval: orRetry(
+      balanceRefetchMs(opts.long ?? (p !== null && isLongRange(p.from, p.to))),
+    ),
   });
 }
 

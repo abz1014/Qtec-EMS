@@ -2,6 +2,7 @@ import {
   bucketStarts,
   isPeakHour,
   isTariffConfigured,
+  productionDaysBetween,
   siteMidnight,
   siteParts,
   tariffAt,
@@ -13,6 +14,7 @@ import {
   type CostBucket,
   type CostComponents,
   type CostResponse,
+  type PeriodCut,
   type TariffDoc,
   type TariffSlice,
 } from '@qtech-ems/contracts';
@@ -42,6 +44,11 @@ export interface CostCalcInput {
   from: number;
   to: number;
   grain: 'day' | 'month' | 'total';
+  /**
+   * Set when the period starts on a production day start (owner answer C5): day buckets are then production days.
+   * The hours, their rates and the month shares of MDI and the fixed charge are the same either way.
+   */
+  cut?: PeriodCut;
   hours: readonly CostHour[];
   /** False when no meter delivered any energy value. */
   hasEnergy: boolean;
@@ -229,16 +236,25 @@ export function computeCost(i: CostCalcInput): CostResponse {
   const all = energyIn(i.from, i.to);
   const buckets: CostBucket[] = [];
   if (i.grain !== 'total') {
-    const start = i.grain === 'day' ? startOfSiteDay(i.from) : startOfSiteMonth(i.from);
-    const starts = bucketStarts(start, i.to, i.grain);
-    for (let k = 0; k < starts.length; k++) {
-      const b0 = starts[k]!;
-      const b1 =
-        k + 1 < starts.length
-          ? starts[k + 1]!
-          : i.grain === 'day'
-            ? b0 + 86_400_000
-            : siteMidnight(siteParts(b0).y, siteParts(b0).m + 1, 1);
+    const axis: { b0: number; b1: number }[] = [];
+    if (i.grain === 'day' && i.cut) {
+      for (const d of productionDaysBetween(i.cut.rules, i.cut.timeZone, i.from, i.to))
+        axis.push({ b0: d.start, b1: d.end });
+    } else {
+      const start = i.grain === 'day' ? startOfSiteDay(i.from) : startOfSiteMonth(i.from);
+      const starts = bucketStarts(start, i.to, i.grain);
+      starts.forEach((b0, k) =>
+        axis.push({
+          b0,
+          b1:
+            starts[k + 1] ??
+            (i.grain === 'day'
+              ? b0 + 86_400_000
+              : siteMidnight(siteParts(b0).y, siteParts(b0).m + 1, 1)),
+        }),
+      );
+    }
+    for (const { b0, b1 } of axis) {
       const s = Math.max(b0, i.from);
       const e = Math.min(b1, i.to);
       const { expected, reported, any } = hoursIn(s, e);

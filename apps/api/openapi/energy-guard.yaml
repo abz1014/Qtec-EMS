@@ -1,0 +1,110 @@
+# Paths of the energy-guard feature (merged with ../openapi.yaml by src/openapi.spec.ts).
+# PostgreSQL only: with SQL Server every path answers 400.
+paths:
+  /energy-guard/held:
+    get:
+      summary: Held energy readings, open or reviewed
+      description: |
+        Counter jumps the Max kW guard holds out of every total. `status=open` (default) lists the ones waiting
+        for a decision, `status=reviewed` the decided ones. `from`/`to` filter the time of the later reading
+        (`from` included, `to` excluded). Newest first.
+      parameters:
+        - {
+            name: status,
+            in: query,
+            schema: { type: string, enum: [open, reviewed], default: open },
+          }
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: pageSize,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        '200':
+          description: '{items: HeldEnergy[], total, page, pageSize} (HeldEnergyPage in contracts)'
+        '400': { description: bad query, or SQL Server }
+        '401': { description: not signed in }
+  /energy-guard/held/{id}:
+    get:
+      summary: One held reading with the readings around it
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 'HeldEnergy plus readings[{time, value, unit, role, rejected}] (HeldEnergyDetail in contracts)'
+        '400': { description: bad id, or SQL Server }
+        '401': { description: not signed in }
+        '404': { description: not waiting for review (the reading may have changed) }
+        '409':
+          {
+            description: 'closed by the rejection of one of its readings; details {review, reviewedId}',
+          }
+  /energy-guard/held/{id}/review:
+    post:
+      summary: Accept or reject a held reading (engineer and admin)
+      description: |
+        `accept`: the jump is real and is counted. `reject`: `wrongReading` is ignored and energy is counted
+        between the good readings on either side; if that stretch is still too large it is held again
+        (`review.heldAgainId`, filled once the recount has run). A decision is final. `meter_replaced` is refused
+        (400) until the replacement record is designed. The reviewer is the signed-in user.
+        The totals follow with the queued recount, normally within about 15 minutes: `review.totals.status` is
+        `pending` until it has finished and `late` when 15 minutes have passed since the decision. An accepted jump
+        that is held again reads `held_again`. `review.heldAgainOpen` says whether that item still waits.
+        `previousValue` and `currentValue` are the counter values the user was shown; if they differ now,
+        nothing is saved (409). `alsoClosed` in the answer lists the other held items a reject closed.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision, note, previousValue, currentValue]
+              properties:
+                decision: { type: string, enum: [accept, reject] }
+                wrongReading: { type: string, enum: [previous, current], description: reject only }
+                note: { type: string, minLength: 1, maxLength: 500 }
+                previousValue: { type: number }
+                currentValue: { type: number }
+      responses:
+        '200':
+          { description: the reviewed HeldEnergy plus alsoClosed (EnergyReviewResult in contracts) }
+        '400': { description: bad input, or SQL Server }
+        '401': { description: not signed in }
+        '403': { description: viewer or operator }
+        '404': { description: not waiting for review (the reading may have changed) }
+        '409':
+          {
+            description: 'already decided (details {review, reviewedId}), or the counter values changed (no details); nothing was saved',
+          }
+        '500': { description: the decision was saved but could not be shown; reload }
+        '503':
+          {
+            description: 'The energy figures are being updated, nothing was saved; or "Database unavailable": reload to see whether it was saved.',
+          }
+  /energy-guard/reviews:
+    get:
+      summary: Log of the decisions on held readings, newest first
+      description: '`from`/`to` filter the time of the decision.'
+      parameters:
+        - { name: siteId, in: query, schema: { type: string } }
+        - { name: deviceId, in: query, schema: { type: string } }
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - {
+            name: pageSize,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        '200': { description: HeldEnergyPage in contracts }
+        '400': { description: bad query, or SQL Server }
+        '401': { description: not signed in }

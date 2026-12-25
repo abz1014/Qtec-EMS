@@ -44,6 +44,7 @@ function toDoc(siteId: string, nodes: readonly HierarchyNode[]) {
         ...(n.icon !== undefined ? { icon: n.icon } : {}),
         ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
         ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
+        ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
       })),
   };
 }
@@ -124,6 +125,10 @@ export class HierarchyService {
     ]);
     const placed = new Map<string, string>();
     for (const n of state.nodes) if (n.deviceId) placed.set(n.deviceId, n.id);
+    // OD-05: the date a retired meter stops counting; null = no known date (never counted)
+    // absent (undefined) when the database engine keeps no dates (SQL Server): the web hides the date form
+    const isoOrNull = (at: string | Date | null | undefined) =>
+      at === undefined ? undefined : at ? new Date(at).toISOString() : null;
     return {
       siteId,
       revision: state.revision,
@@ -135,15 +140,16 @@ export class HierarchyService {
         .filter((d) => !d.enabled && placed.has(d.id))
         .map(({ retiredAt, ...d }) => ({
           ...d,
-          // OD-05: the date a retired meter stops counting; null = no known date (never counted)
-          // absent (undefined) when the database engine keeps no dates (SQL Server): the web hides the date form
-          retiredAt:
-            retiredAt === undefined
-              ? undefined
-              : retiredAt
-                ? new Date(retiredAt).toISOString()
-                : null,
+          retiredAt: isoOrNull(retiredAt),
           nodeId: placed.get(d.id)!,
+        })),
+      retiredUnplaced: devices
+        .filter((d) => !d.enabled && !placed.has(d.id))
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          enabled: d.enabled,
+          retiredAt: isoOrNull(d.retiredAt),
         })),
     };
   }

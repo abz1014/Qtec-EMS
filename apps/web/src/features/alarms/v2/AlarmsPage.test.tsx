@@ -20,6 +20,20 @@ vi.mock('@/design/charts/presets', async (orig) => ({
   ...(await orig<typeof import('@/design/charts/presets')>()),
   PresetChart: () => <div data-testid="preset-chart" />,
 }));
+// The truncation tests are about paging, not rows: 1000 real rows cost over 10 s of jsdom rendering and failed on a
+// busy PC. They swap the table for a row count; every other test gets the real table.
+const table = vi.hoisted(() => ({ countOnly: false }));
+vi.mock('./AlarmTable', async (orig) => {
+  const real = await orig<typeof import('./AlarmTable')>();
+  return {
+    AlarmTable: (props: Parameters<typeof real.AlarmTable>[0]) =>
+      table.countOnly ? (
+        <div data-testid="row-count">{props.items.length}</div>
+      ) : (
+        <real.AlarmTable {...props} />
+      ),
+  };
+});
 interface ChartOption {
   series: {
     markLine?: { data: unknown; label: { formatter: string } };
@@ -780,6 +794,27 @@ describe('drawer mini trend', () => {
       'After a restart, from the stored history',
     );
   });
+  it('a warning that passed the alarm limit does not read "returned to normal"', async () => {
+    store.push(
+      alarm({
+        id: 'w1',
+        state: 'cleared',
+        clearedAt: '2026-12-03T07:20:00Z',
+        startedAt: '2026-12-03T07:00:00Z',
+        ackState: 'rtn_unacked',
+        detail: { message: 'Voltage high (warning)', clearReason: 'raised_to_alarm' },
+      }),
+    );
+    boot('operator', '/alarms/history');
+    await waitFor(() => expect(rowOf('w1')).not.toBeNull());
+    expect(rowOf('w1')).toHaveTextContent('Ended: see the (alarm) entry');
+    expect(rowOf('c1')).not.toHaveTextContent('see the (alarm) entry');
+    fireEvent.click(screen.getByRole('button', { name: 'Voltage high (warning)' }));
+    const dlg = screen.getByRole('dialog');
+    const text = 'Warning ended: the value passed the alarm limit, see the (alarm) entry';
+    await waitFor(() => expect(within(dlg).getAllByText(text)).toHaveLength(2));
+    expect(dlg).not.toHaveTextContent('Returned to normal');
+  });
   it('an ordinary alarm has no catch-up line', async () => {
     store.push(
       alarm({
@@ -917,6 +952,14 @@ describe('live dot', () => {
 });
 
 describe('By Priority truncation', () => {
+  beforeEach(() => {
+    table.countOnly = true;
+  });
+  afterEach(() => {
+    table.countOnly = false;
+  });
+  const pagesRead = () => calls.filter((c) => c.path === '/alarms').length;
+
   it('says the list is cut off when the API holds more than 1000 alarms', async () => {
     store = Array.from({ length: 1001 }, (_, i) =>
       alarm({
@@ -930,20 +973,22 @@ describe('By Priority truncation', () => {
     );
     boot('operator', '/alarms/priority');
     expect(
-      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/, undefined, {
-        timeout: 20_000,
-      }),
+      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/),
     ).toBeInTheDocument();
-  }, 30_000);
+    expect(screen.getByTestId('row-count')).toHaveTextContent('1000');
+    expect(pagesRead()).toBe(10);
+  });
 
   it('shows no note at exactly 1000', async () => {
     store = Array.from({ length: 1000 }, (_, i) =>
       alarm({ id: `bulk${i}`, priority: 'low', startedAt: '2026-12-03T10:00:00Z' }),
     );
     boot('operator', '/alarms/priority');
-    await screen.findByText(/last 30 days, 1000 active now/, undefined, { timeout: 20_000 });
+    await screen.findByText(/last 30 days, 1000 active now/);
+    expect(screen.getByTestId('row-count')).toHaveTextContent('1000');
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
-  }, 30_000);
+    expect(pagesRead()).toBe(10);
+  });
 });
 
 describe('system events', () => {
@@ -1013,5 +1058,96 @@ describe('system events', () => {
     expect(screen.getByText('6 events')).toBeInTheDocument(); // the device comm_fail event is left to the alarm
     fireEvent.change(screen.getByLabelText('Event category'), { target: { value: 'Service' } });
     expect(screen.getByText('1 events')).toBeInTheDocument();
+  });
+});
+
+describe('the data-gap record and its line alarm (F-12b)', () => {
+  it('a closed record says a meter was not back when it closed', async () => {
+    store.push(
+      alarm({
+        id: 'gap2',
+        kind: 'system',
+        ruleType: 'system',
+        category: 'system_health',
+        priority: 'low',
+        state: 'cleared',
+        clearedAt: '2026-12-03T07:20:00Z',
+        ackState: 'normal',
+        acknowledgedAt: '2026-12-03T07:20:00Z',
+        ruleName: 'Data gap after line outage: 1 meter, 12 min',
+        detail: {
+          ruleName: 'Data gap after line outage: 1 meter, 12 min',
+          meters: [{ deviceId: 'm2', name: 'Chiller 2', minutes: null }],
+        },
+      }),
+    );
+    boot('operator', '/alarms/history');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Data gap after line outage: 1 meter, 12 min' }),
+    );
+    const dlg = await screen.findByRole('dialog');
+    expect(within(dlg).getByRole('list', { name: 'Data gap per meter' })).toHaveTextContent(
+      'Chiller 2: not back when this record closed',
+    );
+  });
+
+  it('the drawer lists each meter with its own gap and moves between the two alarms', async () => {
+    const system = { kind: 'system', ruleType: 'system', category: 'system_health' } as const;
+    store.push(
+      alarm({
+        ...system,
+        id: 'gap1',
+        priority: 'low',
+        ruleName: 'Data gap after line outage: 2 meters, 12 min',
+        detail: {
+          ruleName: 'Data gap after line outage: 2 meters, 12 min',
+          linkedAlarmId: 'line1',
+          meters: [
+            { deviceId: 'm1', name: 'Chiller 1', minutes: 12 },
+            { deviceId: 'm2', name: 'Chiller 2', minutes: null },
+          ],
+        },
+      }),
+      alarm({
+        ...system,
+        id: 'line1',
+        priority: 'high',
+        ruleName: 'Line or gateway down',
+        detail: { ruleName: 'Line or gateway down', linkedAlarmId: 'gap1' },
+      }),
+    );
+    boot('operator', '/alarms/active');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Data gap after line outage: 2 meters, 12 min' }),
+    );
+    const dlg = await screen.findByRole('dialog');
+    const list = within(dlg).getByRole('list', { name: 'Data gap per meter' });
+    expect(list).toHaveTextContent('Chiller 1: 12 min');
+    expect(list).toHaveTextContent('Chiller 2: not back yet');
+    expect(
+      within(dlg).getByText(
+        "The title gives the length of the line outage; the list gives each meter's own time. The list shows every meter of the line.",
+      ),
+    ).toBeVisible();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
+    expect(await within(dlg).findByRole('heading', { name: 'Line or gateway down' })).toBeVisible();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the data gap record' }));
+    expect(
+      await within(dlg).findByRole('heading', { name: /^Data gap after line outage/ }),
+    ).toBeVisible();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
+    await within(dlg).findByRole('heading', { name: 'Line or gateway down' });
+    // back on the line alarm: Acknowledge acts on the alarm the drawer shows, not on the row it was opened from
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Acknowledge alarm' })).getByRole('button', {
+        name: 'Acknowledge',
+      }),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+        '/alarms/line1/ack',
+      ]),
+    );
   });
 });

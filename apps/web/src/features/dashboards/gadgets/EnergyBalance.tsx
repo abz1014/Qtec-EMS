@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
-  hasMissing,
+  balanceEstimatedNote,
+  estimatedPart,
+  isIncomplete,
   isNonMeteredKind,
   toSiteIso,
   type BalanceQuality,
@@ -8,11 +10,11 @@ import {
   type MeterCoverage,
 } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
-import { useEnergyBalance } from '@/shared/api/queries';
+import { isLongRange, openPeriodEnd, useEnergyBalance } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
-import { lifecycle } from './data';
+import { lifecycle, readAt } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({});
@@ -24,6 +26,10 @@ export interface BalanceData {
   residualKwh: number | null;
   incomerKwh: number | null;
   childrenKwh: number | null;
+  /** The estimated (gap) part of the two sums, and its share of the larger one (owner answer, 2026-12-18). */
+  incomerEstimatedKwh: number | null;
+  childrenEstimatedKwh: number | null;
+  estimatedPct: number | null;
   quality: BalanceQuality;
   coveredBuckets: number;
   totalBuckets: number;
@@ -49,6 +55,9 @@ export function toBalanceData(b: EnergyBalance): BalanceData {
     residualKwh: b.summary.residualKwh,
     incomerKwh: b.summary.incomerKwh,
     childrenKwh: b.summary.childrenKwh,
+    incomerEstimatedKwh: b.summary.incomerEstimatedKwh ?? null,
+    childrenEstimatedKwh: b.summary.childrenEstimatedKwh ?? null,
+    estimatedPct: b.summary.estimatedPct ?? null,
     quality: b.summary.quality,
     coveredBuckets: b.summary.coveredBuckets,
     totalBuckets: b.summary.totalBuckets,
@@ -73,10 +82,11 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
           siteId: ctx.siteId ?? undefined,
           tagKey: ctx.measurement,
           from: toSiteIso(period.current.from),
-          to: toSiteIso(Math.min(period.current.to, period.now)),
+          to: toSiteIso(openPeriodEnd(period.current.from, period.current.to, period.now)),
           grain: period.grain,
         }
       : null,
+    { long: isLongRange(period.current.from, period.current.to) },
   );
   if (!node) return { state: 'empty', reason: 'Choose a site or area node to balance.' };
   if (hierarchyPending) return { state: 'loading' };
@@ -95,7 +105,7 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
     };
   if (b.children.length === 0)
     return { state: 'empty', reason: 'This node has nothing below it to compare with.' };
-  return { state: 'ready', data: toBalanceData(b) };
+  return { state: 'ready', data: toBalanceData(b), updatedAt: readAt(q) };
 }
 
 /** The incomer against what is metered below it: one full bar, one bar split per child plus the gap. */
@@ -148,15 +158,26 @@ function View({ data, ctx }: { data: BalanceData; ctx: GadgetContext<Options> })
       </div>
       <p className="gx-note">Unmetered consumption or loss</p>
       <CoverageNote coverage={data.coverage} className="gx-note" />
-      {(data.residualPct !== null || hasMissing(data.coverage)) && data.incomerKwh !== null && (
+      {balanceEstimatedNote(data) && (
+        <p className="gx-note" data-testid="balance-estimated-note">
+          {balanceEstimatedNote(data)}
+        </p>
+      )}
+      {(data.residualPct !== null || isIncomplete(data.coverage)) && data.incomerKwh !== null && (
         <dl className="gx-sum">
           <div>
             <dt>Incomer</dt>
-            <dd>{fmtNumber(data.incomerKwh, 0)} kWh</dd>
+            <dd>
+              {fmtNumber(data.incomerKwh, 0)} kWh
+              <EstimatedMark kwh={data.incomerEstimatedKwh} />
+            </dd>
           </div>
           <div>
             <dt>Sum of {data.childCount} below</dt>
-            <dd>{fmtNumber(data.childrenKwh, 0)} kWh</dd>
+            <dd>
+              {fmtNumber(data.childrenKwh, 0)} kWh
+              <EstimatedMark kwh={data.childrenEstimatedKwh} />
+            </dd>
           </div>
           <div>
             <dt>Difference</dt>
@@ -209,3 +230,9 @@ export const energyBalanceGadget = defineGadget<BalanceData, Options>({
     rows: [[d.incomerKwh, d.childrenKwh, d.residualKwh, d.residualPct, d.quality]],
   }),
 });
+
+/** "(12 kWh estimated)" next to a kWh figure; nothing when none of it is estimated. */
+function EstimatedMark({ kwh }: { kwh: number | null }) {
+  const t = estimatedPart(kwh, (v) => fmtNumber(v, 0));
+  return t ? <small className="gx-est"> ({t})</small> : null;
+}

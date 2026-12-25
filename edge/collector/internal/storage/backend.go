@@ -10,6 +10,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -18,6 +19,11 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 )
+
+// ErrSecureConnection marks an error caused by the database connection not
+// being secure: a certificate that is missing or wrong, or a remote database
+// without verify-full. The rows stay buffered; the sink logs it loudly.
+var ErrSecureConnection = errors.New("secure database connection not possible")
 
 // Backend is the database side of the collector.
 type Backend interface {

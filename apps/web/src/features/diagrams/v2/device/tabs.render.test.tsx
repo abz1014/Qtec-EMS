@@ -1,3 +1,4 @@
+import { emptyDeviceSettings } from '@qtech-ems/contracts';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -62,13 +63,8 @@ const base = (over: Partial<TabProps> = {}): TabProps => ({
 });
 
 const settings = (ratedCurrentA: number | null) => ({
-  deviceId: 'm02',
+  ...emptyDeviceSettings('m02'),
   ratedCurrentA,
-  nominalVoltageV: null,
-  ratedKva: null,
-  wiring: null,
-  updatedAt: null,
-  updatedBy: null,
 });
 
 const wrap = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
@@ -186,6 +182,11 @@ describe('Setup tab: wiring', () => {
     setup(settings(null));
     expect(screen.getByText('Wiring')).toBeTruthy();
     expect(screen.getByText('4-wire')).toBeTruthy();
+  });
+  it('names which level each tolerance is (N-12)', () => {
+    setup(settings(null));
+    expect(screen.getByText('Voltage alarm tolerance')).toBeTruthy();
+    expect(screen.getByText('Frequency warning tolerance')).toBeTruthy();
   });
   it('shows no Wiring row on SQL Server', () => {
     setup({ ...settings(null), wiringSupported: false });

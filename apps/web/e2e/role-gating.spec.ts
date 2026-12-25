@@ -283,14 +283,12 @@ test.describe('setup: hierarchy, site settings, tariff, weather', () => {
       if (!eng) await expect(save).toHaveAttribute('aria-disabled', 'true');
     });
 
-    test(`${role}: site settings ${can(role, 'settings.write') ? 'are editable' : 'are read-only'}`, async ({
+    test(`${role}: limits and targets ${can(role, 'limits.write') ? 'are editable' : 'are read-only'}`, async ({
       page,
     }) => {
       await page.goto(`/setup/settings?${at(role)}`);
       await settle(page);
-      await expect(page.locator('.q-hed-readonly')).toHaveCount(
-        can(role, 'settings.write') ? 0 : 1,
-      );
+      await expect(page.locator('.q-hed-readonly')).toHaveCount(can(role, 'limits.write') ? 0 : 1);
     });
 
     test(`${role}: tariff is read by all, edited from engineer`, async ({ page }) => {

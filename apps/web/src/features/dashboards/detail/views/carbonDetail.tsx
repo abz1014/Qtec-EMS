@@ -60,7 +60,7 @@ export function useCarbonDetail(d: DetailCtx): DetailResult {
       value: fmtDigits(data.currentTotal, 0, 'kWh'),
       note: 'From the energy service',
     },
-    { label: 'Emission factor', value: `${factor} kgCO₂e/kWh`, note: 'Set in Site settings' },
+    { label: 'Emission factor', value: `${factor} kgCO₂e/kWh`, note: 'Set in Limits and targets' },
     ...(hasPrev
       ? [
           {

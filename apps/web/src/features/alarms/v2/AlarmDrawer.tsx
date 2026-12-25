@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { AlarmMiniTrend } from './AlarmMiniTrend';
 import { LiveDuration } from './LiveDuration';
@@ -22,6 +22,9 @@ import {
   isShelved,
   kindLabel,
   trendWindowHref,
+  RAISED_NOTE,
+  RAISED_TEXT,
+  raisedToAlarm,
 } from './model';
 import type { AlarmV2Dto } from './contract';
 
@@ -35,6 +38,10 @@ const TRANSITION_LABEL: Record<string, string> = {
   suppress: 'Suppressed',
   unsuppress: 'Unsuppressed',
 };
+
+/** `detail.meters` of the data-gap record. */
+const gapMeters = (v: unknown): { deviceId: string; name: string; minutes: number | null }[] =>
+  Array.isArray(v) ? (v as { deviceId: string; name: string; minutes: number | null }[]) : [];
 
 const incidentHref = (id: string) => `/alarms/incidents/${encodeURIComponent(id)}`;
 
@@ -66,9 +73,13 @@ export function AlarmDrawer({
   error,
   onClose,
 }: AlarmDrawerProps) {
-  const detail = useAlarmDetail(alarm.id);
+  // the data-gap record and its line alarm link to each other: the drawer can move between the two
+  const [linked, setLinked] = useState<{ from: string; to: string } | null>(null);
+  const detail = useAlarmDetail(linked?.from === alarm.id ? linked.to : alarm.id);
   const { pathname } = useLocation();
   const a = detail.data?.alarm ?? alarm;
+  const linkedId = typeof a.detail['linkedAlarmId'] === 'string' ? a.detail['linkedAlarmId'] : null;
+  const meters = gapMeters(a.detail['meters']);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -138,6 +149,12 @@ export function AlarmDrawer({
           </dd>
           <dt>Cleared</dt>
           <dd>{fmtIsoDateTime(a.clearedAt)}</dd>
+          {raisedToAlarm(a) && (
+            <>
+              <dt>Why</dt>
+              <dd>{RAISED_TEXT}</dd>
+            </>
+          )}
           {a.detail['foundOnCatchUp'] === true && (
             <>
               <dt>Found</dt>
@@ -163,6 +180,45 @@ export function AlarmDrawer({
                 until {fmtIsoDateTime(a.shelvedUntil)} ({fmtShelfLeft(a.shelvedUntil, now)})
                 {a.shelvedBy ? `, by ${a.shelvedBy}` : ''}
                 {a.shelveNote ? `: ${a.shelveNote}` : ''}
+              </dd>
+            </>
+          )}
+          {meters.length > 0 && (
+            <>
+              <dt>Meters</dt>
+              <dd>
+                <p className="alarms-count">
+                  The title gives the length of the line outage; the list gives each meter&apos;s
+                  own time. The list shows every meter of the line.
+                </p>
+                <ul aria-label="Data gap per meter">
+                  {meters.map((m) => (
+                    <li key={m.deviceId}>
+                      {m.name}:{' '}
+                      {m.minutes !== null
+                        ? `${m.minutes} min`
+                        : a.state === 'active'
+                          ? 'not back yet'
+                          : 'not back when this record closed'}
+                    </li>
+                  ))}
+                </ul>
+              </dd>
+            </>
+          )}
+          {linkedId && (
+            <>
+              <dt>Linked</dt>
+              <dd>
+                <button
+                  type="button"
+                  className="alarms-btn"
+                  onClick={() => setLinked({ from: alarm.id, to: linkedId })}
+                >
+                  {meters.length > 0
+                    ? 'Show the line or gateway alarm'
+                    : 'Show the data gap record'}
+                </button>
               </dd>
             </>
           )}
@@ -194,9 +250,15 @@ export function AlarmDrawer({
               <li key={t.id}>
                 <span className="alarms-tt">{fmtIsoDateTime(t.time)}</span>
                 <span>
-                  {TRANSITION_LABEL[t.kind] ?? t.kind}
-                  {t.actorName ? ` by ${t.actorName}` : ''}
-                  {t.note ? `: ${t.note}` : ''}
+                  {t.kind === 'dropout' && t.note === RAISED_NOTE ? (
+                    RAISED_TEXT
+                  ) : (
+                    <>
+                      {TRANSITION_LABEL[t.kind] ?? t.kind}
+                      {t.actorName ? ` by ${t.actorName}` : ''}
+                      {t.note ? `: ${t.note}` : ''}
+                    </>
+                  )}
                 </span>
               </li>
             ))}

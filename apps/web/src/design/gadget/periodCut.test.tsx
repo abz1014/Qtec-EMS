@@ -72,9 +72,9 @@ describe('range text labels a production day by the date it starts (F-1b)', () =
       '01 Dec 2026 – 17 Dec 2026',
     );
   });
-  it('a rolling window keeps its midnight dates even with a calendar', () => {
-    expect(periodSubtitle('last_7d', at('2026-12-18T03:00:00+05:00'), false, cut)).toBe(
-      periodSubtitle('last_7d', at('2026-12-18T03:00:00+05:00'), false),
-    );
+  it('the last 7 days are production days too: at 03:00 they end on the day still running (C3)', () => {
+    const at3 = at('2026-12-18T03:00:00+05:00');
+    expect(periodSubtitle('last_7d', at3, false, cut)).toBe('11 Dec 2026 – 17 Dec 2026');
+    expect(periodSubtitle('last_7d', at3, false)).toBe('12 Dec 2026 – 18 Dec 2026');
   });
 });

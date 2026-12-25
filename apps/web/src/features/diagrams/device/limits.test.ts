@@ -21,6 +21,16 @@ describe('deviceLimits', () => {
     expect(l.pfMin.value).toBe(0.9);
     expect([l.freqNominal.value, l.freqTol.value]).toEqual([50, 0.5]);
   });
+  it("takes the meter's own value, then the site's, then the built-in one", () => {
+    const meta = { nominal: 120 };
+    const site = { vlnNominalV: 240, pfAlarmMin: 0.95, vUnbalanceAlarmPct: null };
+    const l = deviceLimits([{ key: 'v_an', unit: 'V', is_counter: false, meta }], site);
+    expect(l.vln).toEqual({ value: 120, source: 'device' });
+    expect(l.pfMin).toEqual({ value: 0.95, source: 'site' });
+    expect(l.vUnbalanceMax).toEqual({ value: 2, source: 'default' });
+    expect(deviceLimits([], site).vln).toEqual({ value: 240, source: 'site' });
+    expect(deviceLimits([], site).vll).toEqual({ value: 400, source: 'default' });
+  });
   it('prefers device metadata', () => {
     const l = deviceLimits([
       { key: 'v_an', unit: 'V', is_counter: false, meta: { nominal: 240, tolerance_pct: 5 } },

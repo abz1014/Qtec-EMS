@@ -79,7 +79,7 @@ export function mergeLiveOverview(
     const values = { ...d.values };
     for (const [key, lv] of Object.entries(l.values)) {
       const prev = values[key];
-      values[key] = { value: lv.v, quality: lv.q, time: lv.t, unit: prev?.unit ?? null };
+      values[key] = { value: lv.v, quality: lv.q, time: lv.t, unit: lv.u ?? prev?.unit ?? null };
     }
     changed = true;
     return { ...d, online: l.online, values };

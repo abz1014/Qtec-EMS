@@ -11,7 +11,7 @@ import (
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
-// Tests for db/migrations/0034 (plan item F-7, owner answer 49): late data is counted after each shift ends.
+// Tests for db/migrations/0033 (plan item F-7, owner answer 49): late data is counted after each shift ends.
 
 func kt(y int, m time.Month, d, h, min int) time.Time {
 	return time.Date(y, m, d, h, min, 0, 0, karachi)
@@ -152,25 +152,26 @@ func TestShiftRecountCountsLateData(t *testing.T) {
 	}
 }
 
-// A note made after the run time, or for readings of the running shift, waits for the next shift end.
-func TestShiftRecountWaitsForTheNextShiftEnd(t *testing.T) {
+// Late readings of a finished shift are taken by the next run, whenever they arrive (answer 6 of 25 December);
+// readings of the running shift wait for its end + 5 minutes. A run takes only what it may: a meter's note of the
+// running shift stays.
+func TestShiftRecountAsSoonAsTheShiftIsOver(t *testing.T) {
 	e := newEnv(t)
 	a := e.tag("a", `{}`)
 	end := e.recentShift()
 	e.block(a, end.Add(-time.Hour), 0, 10)
-	e.notedAt(end.Add(20 * time.Minute))
-	e.shiftRun(end.Add(30 * time.Minute))
+	e.notedAt(end.Add(50 * time.Minute)) // arrived long after the run at end + 5 minutes
+	e.exec(`INSERT INTO ems_shift_late(tag_id, t_from, t_to, noted_at) VALUES ($1, $2, $2, $3)`, a, end.Add(time.Minute), end)
+	e.shiftRun(end.Add(51 * time.Minute))
+	if n := e.count(`SELECT count(*) FROM ems_shift_late WHERE t_from < $1`, end); n != 0 {
+		t.Fatal("late readings of a finished shift wait")
+	}
 	if e.count(`SELECT count(*) FROM ems_shift_late`) != 1 {
-		t.Fatal("a note made after the run time was taken at once")
+		t.Fatal("readings of the running shift were taken")
 	}
 	e.shiftRun(end.Add(8*time.Hour + 5*time.Minute))
 	if e.count(`SELECT count(*) FROM ems_shift_late`) != 0 {
-		t.Fatal("not taken at the next shift end")
-	}
-	e.exec(`INSERT INTO ems_shift_late(tag_id, t_from, t_to, noted_at) VALUES ($1, $2, $2, $3)`, a, end.Add(time.Minute), end)
-	e.shiftRun(end.Add(5 * time.Minute))
-	if e.count(`SELECT count(*) FROM ems_shift_late`) != 1 {
-		t.Fatal("readings of the running shift were taken")
+		t.Fatal("not taken at its own shift end")
 	}
 }
 
@@ -194,12 +195,12 @@ func TestShiftRecountNoDoubleRun(t *testing.T) {
 	tag := a.tag("a", `{}`)
 	end := a.recentShift()
 	a.exec(`INSERT INTO ems_shift_late(tag_id, t_from, t_to, noted_at) VALUES ($1, $2, $2, $3)`, tag, end.Add(-time.Minute), end)
-	a.exec(`SELECT pg_advisory_lock(297650028546)`)
+	a.exec(`SELECT pg_advisory_lock(297650028547)`)
 	b.shiftRun(end.Add(5 * time.Minute))
 	if n := b.count(`SELECT count(*) FROM ems_shift_late`) + b.count(`SELECT count(*) FROM ems_recount_log`); n != 1 {
 		t.Fatalf("second run worked while the first held the lock (%d)", n)
 	}
-	a.exec(`SELECT pg_advisory_unlock(297650028546)`)
+	a.exec(`SELECT pg_advisory_unlock(297650028547)`)
 	b.shiftRun(end.Add(5 * time.Minute))
 	if n := b.count(`SELECT count(*) FROM ems_shift_late`); n != 0 {
 		t.Fatalf("%d notes left", n)
@@ -393,12 +394,12 @@ func TestShiftMigrationDownUp(t *testing.T) {
 	if with < 7 {
 		t.Fatalf("after up: %d objects", with)
 	}
-	pgtest.DownFrom(e.ctx, t, e.conn, 34)
+	pgtest.DownFrom(e.ctx, t, e.conn, 33)
 	if n := count(); n != 0 {
 		t.Fatalf("after down: %d objects left", n)
 	}
 	e.reading(a, time.Now(), -4*time.Hour, 2) // an insert still works
-	pgtest.UpFrom(e.ctx, t, e.conn, 34)
+	pgtest.UpFrom(e.ctx, t, e.conn, 33)
 	if count() != with || e.count(`SELECT count(*) FROM ems_shift_late`) != 1 {
 		t.Fatal("up again: objects or the waiting note lost")
 	}

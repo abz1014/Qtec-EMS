@@ -1,21 +1,23 @@
--- 0034_shift_end_recount.up.sql : late data of a shift is counted about 5 minutes after the shift ends
+-- 0033_shift_end_recount.up.sql : late data of a shift is counted about 5 minutes after the shift ends
 -- (plan item F-7, owner answer 49 of 2026-12-17). PostgreSQL only; SQL Server stays frozen at version 15.
 --
 -- Why the 15-minute late-data job is not enough: it only notes readings older than the compression window minus a day
 -- (about 6 days), and ems_energy_recent_job only looks 2 hours back. A reading that arrives 2 hours to 6 days late was
 -- counted only by the daily 8-day job, up to a day after the shift. That job and the 15-minute job stay as they are.
 --
--- No new calculation: a trigger notes those readings in ems_shift_late, and at each shift end ems_shift_recount_job
--- recounts the noted meters with ems_recompute_energy_range (0020): same ems_compute_energy_tag, same calculation
--- lock, same rollup refresh, same log ems_recount_log. Only the meter with late data is recounted (answer 54).
+-- No new calculation: a trigger notes those readings in ems_shift_late and ems_shift_recount_job recounts the noted
+-- meters the way ems_late_data_job does: ems_compute_energy_tag (0029, with its calculation lock), a rejected reading
+-- is skipped, the window ends on a whole minute, then the rollups are refreshed and the recount is logged in
+-- ems_recount_log. Only the meter with late data is recounted (answer 54).
 --
 -- Noted here: good, non-empty counter readings that are more than 90 minutes old when they arrive (the 5-minute job
 -- reaches 2 hours back, so anything younger is already counted) and not old enough for ems_late_range.
 --
 -- Shift ends come from the dated calendar app.production_calendar_rule (0023) in the site's time zone, with the same
--- rules as packages/contracts/src/productionCalendar.ts. A note is taken at the first shift end of its site that is
--- after its reading, 5 minutes after that end; a note made later than that waits for the next shift end. There is no
--- run state: a handled note is deleted, so nothing is counted twice and a missed run is caught up.
+-- rules as packages/contracts/src/productionCalendar.ts. A shift counts as ended 5 minutes after its end (answer 49).
+-- Notes with a reading before the last ended shift end are taken on the next run of the job (every minute), so a
+-- finished shift is corrected as soon as its late readings arrive (owner answer 6 of 2026-12-25). Readings of the
+-- running shift wait for its end. There is no run state: a handled note is deleted, so nothing is counted twice.
 -- One run recounts at most 100 meter-days (answers 46 and 47, job config {"max_days": n}); the oldest notes go first
 -- and the rest continues in the next run, a long window from resume_from.
 --
@@ -31,7 +33,7 @@ CREATE TABLE IF NOT EXISTS ems_shift_late (
   CHECK (t_from <= t_to)
 );
 COMMENT ON TABLE ems_shift_late IS
-'Counter readings that arrived 90 minutes to about 6 days late, waiting for the recount at the next shift end (F-7, answer 49). One row per meter tag and insert statement; deleted after the recount. Kept by the down migration.';
+'Counter readings that arrived 90 minutes to about 6 days late, waiting to be recounted once their shift has ended (F-7, answers 49 and 2026-12-25 no. 6). One row per meter tag and insert statement; deleted after the recount. Kept by the down migration.';
 
 -- SECURITY DEFINER so the collector login needs no right on ems_shift_late.
 CREATE FUNCTION ems_note_shift_late() RETURNS trigger
@@ -112,25 +114,47 @@ BEGIN
   RETURN v_best;
 END $$;
 
--- Recounts the noted meters of every site whose last shift end (p_delay or more before p_at) is after their late
--- readings. One meter at a time through ems_recompute_energy_range, which commits after each day, so the other energy
--- jobs are never held for long. Must be CALLed outside an explicit transaction block.
+-- A unit correction is refused while a recount of the counter is waiting (0030 looks at ems_late_range only): the
+-- held list must be up to date. The check of 0030 stays as it is, under a new name; this one adds the queue above.
+ALTER FUNCTION ems_check_counter_unit(integer, numeric) RENAME TO ems_check_counter_unit_0030;
+CREATE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM ems_shift_late q WHERE q.tag_id = p_tag) THEN
+    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; it is counted once the shift of the late readings has ended. Try again after that.'
+      USING ERRCODE = 'object_not_in_prerequisite_state';
+  END IF;
+  PERFORM ems_check_counter_unit_0030(p_tag, p_factor);
+END $$;
+REVOKE ALL ON FUNCTION ems_check_counter_unit(integer, numeric) FROM PUBLIC;
+
+-- Recounts the noted meters whose late readings lie before the last shift end of their site (p_delay or more before
+-- p_at). Per meter the same steps as ems_late_data_job; each day commits, so the other energy jobs are never held for
+-- long. The rollups are refreshed once at the end and the notes are deleted only after that (answer 58): a run that
+-- fails half way is repeated by the next one. Must be CALLed outside an explicit transaction block.
 CREATE PROCEDURE ems_shift_recount(p_at timestamptz, p_delay interval DEFAULT INTERVAL '5 minutes',
                                    p_max_days integer DEFAULT 100)
 LANGUAGE plpgsql AS $$
 DECLARE
-  w      record;
-  v_from timestamptz;
-  v_to   timestamptz;
-  v_stop timestamptz;
-  v_days integer;
-  v_left integer := p_max_days;
+  w        record;
+  v_from   timestamptz;
+  v_to     timestamptz;
+  v_stop   timestamptz;
+  d        timestamptz;
+  v_days   integer;
+  v_left   integer := p_max_days;
+  v_before numeric;
+  v_after  numeric;
+  v_done   bigint[] := '{}';
+  v_min    timestamptz;
+  v_max    timestamptz;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM ems_shift_late) THEN
     RETURN;                                        -- the usual case
   END IF;
   -- one run at a time (a manual CALL beside the job); released below, or when the session ends after an error
-  IF NOT pg_try_advisory_lock(297650028546) THEN
+  IF NOT pg_try_advisory_lock(297650028547) THEN
     RETURN;
   END IF;
   -- a note of a removed meter tag can never be counted and would keep the queue from ever being empty
@@ -146,33 +170,63 @@ BEGIN
       JOIN tag t ON t.id = l.tag_id
       JOIN device d ON d.id = t.device_id
       JOIN ends e ON e.site_id = d.site_id
-     WHERE l.t_from < e.shift_end AND l.noted_at <= e.shift_end + p_delay
+     WHERE l.t_from < e.shift_end
      GROUP BY l.tag_id
-     ORDER BY min(l.noted_at), l.tag_id        -- oldest first: a meter cut off by the cap is first next time
+     ORDER BY min(l.noted_at), l.tag_id            -- oldest first: a meter cut off by the cap is first next time
   LOOP
     EXIT WHEN v_left <= 0;
-    -- the same window as ems_late_data_job: from the good reading before the late rows to the one after them
-    -- a window cut by the cap goes on at resume_from, unless a later note reaches further back
+    -- the window of ems_late_data_job: from the good reading before the late rows (a rejected one is skipped) to the
+    -- whole minute after the good reading that follows them
     v_from := coalesce((SELECT max(c.time) FROM counter_reading c
                          WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
-                           AND c.time < time_bucket('1 minute', w.fresh_from)),
+                           AND c.time < time_bucket('1 minute', w.fresh_from)
+                           AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                            WHERE v.decision = 'reject' AND v.tag_id = c.tag_id
+                                              AND v.rejected_time = c.time AND v.rejected_value = c.value)),
                        time_bucket('1 minute', w.fresh_from));
-    v_from := least(v_from, w.resume_from);        -- least ignores a NULL
-    v_to := coalesce((SELECT min(c.time) FROM counter_reading c
-                       WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
-                         AND c.time > w.t_to), w.t_to) + INTERVAL '1 minute';
+    v_from := time_bucket('1 minute', least(v_from, w.resume_from));   -- a cut window goes on; least ignores a NULL
+    v_to := time_bucket('1 minute',
+              coalesce((SELECT min(c.time) FROM counter_reading c
+                         WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
+                           AND c.time > w.t_to
+                           AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                            WHERE v.decision = 'reject' AND v.tag_id = c.tag_id
+                                              AND v.rejected_time = c.time AND v.rejected_value = c.value)),
+                       w.t_to)) + INTERVAL '1 minute';
     v_days := least(v_left, greatest(1, ceil(extract(epoch FROM (v_to - v_from)) / 86400)::integer));
-    v_stop := least(v_to, time_bucket('1 minute', v_from) + v_days * INTERVAL '1 day');
-    CALL ems_recompute_energy_range(v_from, v_stop, w.tag_id);
-    DELETE FROM ems_shift_late WHERE id = ANY (w.ids);
+    v_stop := least(v_to, v_from + v_days * INTERVAL '1 day');
+    v_before := ems_energy_sum(w.tag_id, v_from, v_stop);
+    d := v_from;
+    WHILE d < v_stop LOOP
+      PERFORM ems_compute_energy_tag(w.tag_id, d, least(d + INTERVAL '1 day', v_stop));
+      d := d + INTERVAL '1 day';
+      IF d < v_stop THEN
+        COMMIT;
+      END IF;
+    END LOOP;
+    v_after := ems_energy_sum(w.tag_id, v_from, v_stop);
+    INSERT INTO ems_recount_log (tag_id, device_id, unit, t_from, t_to, energy_before, energy_after, energy_change, kwh_change)
+    SELECT t.id, t.device_id, t.unit, v_from, v_stop, v_before, v_after, v_after - v_before,
+           ems_counter_to_kwh(t.unit, v_after - v_before)
+      FROM tag t WHERE t.id = w.tag_id;
     IF v_stop < v_to THEN
       INSERT INTO ems_shift_late (tag_id, t_from, t_to, noted_at, resume_from)
       VALUES (w.tag_id, w.t_from, w.t_to, w.noted_at, v_stop);
     END IF;
-    v_left := v_left - v_days;
     COMMIT;
+    v_done := v_done || w.ids;
+    v_min := least(v_min, v_from);
+    v_max := greatest(v_max, v_stop);
+    v_left := v_left - v_days;
   END LOOP;
-  PERFORM pg_advisory_unlock(297650028546);
+  IF v_min IS NOT NULL THEN
+    COMMIT;
+    CALL ems_refresh_late_cagg('energy_1h', v_min, v_max);
+    CALL ems_refresh_late_cagg('energy_1d', v_min, v_max);
+    DELETE FROM ems_shift_late WHERE id = ANY (v_done);
+    COMMIT;
+  END IF;
+  PERFORM pg_advisory_unlock(297650028547);
 END $$;
 
 CREATE PROCEDURE ems_shift_recount_job(job_id integer, config jsonb)

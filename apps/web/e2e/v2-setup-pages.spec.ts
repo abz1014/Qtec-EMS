@@ -4,9 +4,9 @@ import { freezeMockupClock } from './support/clock';
 import { settle } from './support/watch';
 
 /**
- * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Site settings, Alarm rules, Users and My account. Each has
+ * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Limits and targets, Alarm rules, Users and My account. Each has
  * no legacy sub-navigation, shows the v2 setup breadcrumb, keeps its h1, passes axe at the two reference sizes
- * and never scrolls the page sideways. Hierarchy, Site settings, Alarm rules and My account also run as an engineer and a
+ * and never scrolls the page sideways. Hierarchy, Limits and targets, Alarm rules and My account also run as an engineer and a
  * viewer, so the read-only states are axe-checked; Users and Security need an administrator (the Security page is covered in depth by v2-setup-security.spec.ts).
  */
 test.use({ ui: 'v2' });
@@ -14,7 +14,7 @@ test.use({ ui: 'v2' });
 type Role = 'admin' | 'engineer' | 'viewer';
 const PAGES: [path: string, heading: string, crumb: string, roles: Role[]][] = [
   ['/setup/hierarchy', 'Hierarchy', 'Hierarchy', ['admin', 'engineer', 'viewer']],
-  ['/setup/settings', 'Site settings', 'Site settings', ['admin', 'engineer', 'viewer']],
+  ['/setup/settings', 'Limits and targets', 'Limits and targets', ['admin', 'engineer', 'viewer']],
   ['/setup/alarms', 'Alarm rules', 'Alarm rules', ['admin', 'engineer', 'viewer']],
   ['/setup/users', 'Users', 'Users', ['admin']],
   ['/setup/security', 'Security', 'Security', ['admin']],
@@ -100,4 +100,27 @@ test('/setup/security is open to administrators and closed to others', async ({ 
   await expect(
     page.getByRole('heading', { name: 'You do not have access to this page' }),
   ).toBeVisible();
+});
+
+test('hierarchy meter: the Max kW settings fit at 390x844, suggest the derived limit and save it on click', async ({
+  page,
+}) => {
+  await open(page, '/setup/hierarchy', SIZES[1], 'engineer');
+  await page
+    .getByRole('tree', { name: 'Hierarchy' })
+    .getByRole('treeitem', { name: /^Meter / })
+    .first()
+    .click();
+  await expect(page.getByText('Max kW not set')).toBeVisible();
+  await page.getByLabel('CT primary (A)').fill('800');
+  await page.getByLabel('Line voltage, line to line (V)').fill('400');
+  await page.getByRole('button', { name: 'Save Max kW settings' }).click();
+  const use = page.getByRole('button', { name: 'Use 554.3 kW as Max kW' });
+  await expect(use).toBeVisible();
+  await expect(page.getByText('Max kW not set')).toBeVisible();
+  await expectClean(page, 'hierarchy meter, not set');
+  await use.click();
+  await expect(page.getByText('Max kW not set')).toHaveCount(0);
+  await expect(page.getByLabel('Max kW', { exact: true })).toBeFocused();
+  await expect(page.getByLabel('Max kW', { exact: true })).toHaveValue('554.3');
 });

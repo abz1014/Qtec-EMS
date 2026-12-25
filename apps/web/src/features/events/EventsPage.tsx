@@ -17,6 +17,7 @@ import {
   flattenPages,
   groupByDay,
   groupRuns,
+  isHousekeeping,
   kindMeta,
   kindOptions,
   periodCutoff,
@@ -69,8 +70,8 @@ function ChipGroup({ label, children }: { label: string; children: React.ReactNo
   );
 }
 
-function SeverityPill({ kind }: { kind: string }) {
-  const sev = SEVERITY_STYLE[kindMeta(kind).severity];
+function SeverityPill({ e }: { e: EventItem }) {
+  const sev = SEVERITY_STYLE[kindMeta(e.kind, e.detail).severity];
   return (
     <Pill tone={sev.tone} shape>
       {sev.word}
@@ -79,7 +80,7 @@ function SeverityPill({ kind }: { kind: string }) {
 }
 
 function Why({ e }: { e: EventItem }) {
-  const meta = kindMeta(e.kind);
+  const meta = kindMeta(e.kind, e.detail);
   const { cause, action } = describeEvent(e.kind, e.detail);
   return (
     <>
@@ -102,7 +103,7 @@ function Row({ run, meterName, now }: { run: EventRun; meterName: string; now: n
   const first = run.items[run.items.length - 1]!; // oldest
   const last = run.items[0]!; // newest
   const n = run.items.length;
-  const meta = kindMeta(run.kind);
+  const meta = kindMeta(run.kind, last.detail);
   const summary = oneLine(last);
   const panelId = `ev-${run.key}`;
   return (
@@ -120,7 +121,7 @@ function Row({ run, meterName, now }: { run: EventRun; meterName: string; now: n
               {meta.label}
               {n > 1 && <span className="q-val"> ×{n}</span>}
             </span>
-            <SeverityPill kind={run.kind} />
+            <SeverityPill e={last} />
             <span className="text-sm text-muted">{meterName}</span>
           </span>
           {summary && <span className="mt-0.5 block text-xs text-muted">{summary}</span>}
@@ -187,10 +188,10 @@ export function EventsPage() {
   );
   const loaded = useMemo(() => flattenPages(q.data?.pages), [q.data]);
   const cutoff = periodCutoff(period, now);
-  const items = useMemo(
-    () => (cutoff === null ? loaded : loaded.filter((e) => new Date(e.time).getTime() >= cutoff)),
-    [loaded, cutoff],
-  );
+  const items = useMemo(() => {
+    const real = loaded.filter((e) => !isHousekeeping(e));
+    return cutoff === null ? real : real.filter((e) => new Date(e.time).getTime() >= cutoff);
+  }, [loaded, cutoff]);
   // Once the oldest loaded event is outside the period there is nothing older to fetch for it.
   const oldest = loaded[loaded.length - 1];
   const reachedCutoff = cutoff !== null && !!oldest && new Date(oldest.time).getTime() < cutoff;

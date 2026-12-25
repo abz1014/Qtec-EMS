@@ -152,6 +152,28 @@ describe('area ranking', () => {
     expect(r.incomer!.lossKwh).toBe(100);
     expect(r.incomer!.lossPct).toBe(10);
   });
+  it('F-10: a feeder at 93% (or an incomer at 60%) makes the loss a dash with a note, never 100 kWh (answers 18, 134)', () => {
+    const low = rankAreas(nodeEnergy(TREE, TOTALS, [], {}, new Set(), { a1: 0.93 }), null);
+    expect(low.incomer).toMatchObject({ kwh: 1000, lossKwh: null, lossPct: null });
+    expect(coverageNote(low.coverage)).toMatch(/^incomplete data \(.*93% of period/);
+    const inc = rankAreas(nodeEnergy(TREE, TOTALS, [], {}, new Set(), { inc: 0.6 }), null);
+    expect(inc.incomer).toMatchObject({ lossKwh: null, lossPct: null });
+    expect(inc.coverage).not.toBeNull();
+    // 96% is fine: the loss is stated
+    const fine = rankAreas(nodeEnergy(TREE, TOTALS, [], {}, new Set(), { a1: 0.96 }), null);
+    expect(fine.incomer!.lossKwh).toBe(100);
+    expect(fine.coverage).toBeNull();
+  });
+  it('F-10: the Sankey draws no unmetered leg and says why when a feeder is at 93% or the incomer at 60%', () => {
+    for (const shares of [{ a1: 0.93 }, { inc: 0.6 }] as Record<string, number>[]) {
+      const f = buildFlow(nodeEnergy(TREE, TOTALS, [], {}, new Set(), shares), null);
+      expect(f.loss).toBeNull();
+      expect(f.links.some((l) => l.target === 'Unmetered / losses')).toBe(false);
+      expect(f.coverage).not.toBeNull();
+    }
+    const ok = buildFlow(nodeEnergy(TREE, TOTALS), null);
+    expect(ok.loss).toBe(100);
+  });
   it('has no incomer line without a total meter', () => {
     const nodes = TREE.filter((n) => n.id !== 'inc');
     const r = rankAreas(nodeEnergy(nodes, { a1: 300, a2: 200, b1: 400 }), null);

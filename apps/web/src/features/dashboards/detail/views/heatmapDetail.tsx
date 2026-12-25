@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { isLongRange, openPeriodEnd } from '@/shared/api/queries';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { useChartPalette, withAlpha } from '@/design/charts';
 import { fmtNumber } from '@/shared/lib/format';
@@ -176,12 +177,13 @@ export function useHeatmapDetail(d: DetailCtx): DetailResult {
   const { query, devices } = useSourceDevices(ctx);
   const ids = devices.map((x) => x.id);
   const from = period.current.from;
-  const to = Math.min(period.current.to, period.now);
+  const to = openPeriodEnd(from, period.current.to, period.now);
   const energy = useGadgetEnergy(
     ids,
     ctx.measurement,
     { from: toSiteIso(from), to: toSiteIso(to) },
     'hour',
+    { long: isLongRange(from, period.current.to) },
   );
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, energy]);

@@ -84,6 +84,8 @@ interface Unit {
   sys: { active: boolean; value: number | null } | null;
   /** Alarm text instead of the rule name (the reason of a rule_unresolved notice). */
   label?: string;
+  /** Carried on the snapshot, see `InstanceSnapshot.extra`. */
+  extra?: Record<string, unknown>;
 }
 
 const EXTREME_EMIT_MS = 5000;
@@ -97,6 +99,29 @@ const SYS_LINE_DOWN = 'sys.line_down';
  */
 const SYS_LINE_GAP = 'sys.line_gap';
 export const LINE_GAP_KEEP_MS = 65 * 60_000;
+const SYS_PARTIAL_READ = 'sys.partial_read';
+const PARTIAL_READ_TEXT = 'Partial read: check the register map or meter template';
+/** No acknowledgement is asked for the data-gap record: the line alarm is the one to answer. */
+export const LINE_GAP_ACK_NOTE = 'no separate acknowledgement: see the line or gateway alarm';
+
+/** A meter-offline message waits this long (owner answer G4); a meter leaves a data gap fold on the same time. */
+export const COMM_HOLD_MS = 60_000;
+/** Status changes kept per meter to work out its own data gap. */
+const STATUS_LOG_MAX = 200;
+
+/**
+ * One ended outage whose data-health alarms are folded into one record. Each meter's own gap is worked out from its
+ * status changes (live status and the collector's events) by one rule, see `ownGap`.
+ */
+interface Gap {
+  devs: string[];
+  from: number;
+  to: number;
+  /** Each meter's gap once its end is known: a flapping meter's later changes push the old ones off its log. */
+  times: Map<string, { start: number; end: number }>;
+  /** Meters that left the fold early: a full good hour, or lost again for longer than the message hold. */
+  released: Set<string>;
+}
 /**
  * A collector start reports every multi-meter connection it has, within seconds. A down line a later start leaves out
  * (no start report of its own within this window of it) no longer exists: renamed or removed. Assumes ONE collector per
@@ -117,13 +142,32 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'rule_unresolved',
   'line_down',
   'line_gap',
+  'partial_read',
 ]);
+
+const newGap = (devs: readonly string[], from: number, to: number): Gap => ({
+  devs: [...devs],
+  from,
+  to,
+  times: new Map(),
+  released: new Set(),
+});
+
+/** Warning level -> the alarm level of the same limit. */
+const ALARM_LEVEL_OF: Readonly<Record<string, string>> = { lo: 'lolo', hi: 'hihi', warn: 'high' };
+const isWarning = (c: Condition): boolean => c.level in ALARM_LEVEL_OF;
+/** Note of the dropout of a warning that became an alarm: the condition did not end. */
+export const LEVEL_RAISED_NOTE = 'raised to alarm level';
 
 const levelDir = (level: string): 'lo' | 'hi' | '' =>
   level === 'lo' || level === 'lolo' ? 'lo' : level === 'hi' || level === 'hihi' ? 'hi' : '';
 
 /** Note of the dropout transition of an alarm whose rule (or whose meter's rule) went away: the condition did not end. */
 export const RULE_REMOVED_NOTE = 'rule removed';
+
+/** A two-level rule looks at the user rules' alarms, so those are decided first (no 0 s warning beside them). */
+const userRulesFirst = (units: Iterable<Unit>): Unit[] =>
+  [...units].sort((a, b) => Number(!!a.rule.twoLevel) - Number(!!b.rule.twoLevel));
 
 export class AlarmEngineCore {
   private settings: EngineSettings;
@@ -146,6 +190,8 @@ export class AlarmEngineCore {
   private readonly health = new Map<string, number | null>();
   private disabledDevices = new Set<string>();
   private upstreamUp = true;
+  /** When the live stream last came back (0: never lost). */
+  private upstreamSince = 0;
 
   private readonly totals = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
   private lastCountsKey = '';
@@ -199,8 +245,10 @@ export class AlarmEngineCore {
   /** Meters of the lines that are down: their communication-lost alarms are folded into the line alarm (suppressed). */
   private lineDevs = new Set<string>();
   /** Outages that ended less than LINE_GAP_KEEP_MS ago: their meters' data-health alarms are folded (G3). */
-  private gaps = new Map<string, { devs: string[]; from: number; to: number }>();
+  private gaps = new Map<string, Gap>();
   private gapDevs = new Set<string>();
+  /** When each meter's status changed, oldest first. A lost live stream is not a change of the meter. */
+  private statusLog = new Map<string, { t: number; online: boolean }[]>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
   setDisabledDevices(ids: Iterable<string>, now: number): EngineOutput {
     this.disabledDevices = new Set(ids);
@@ -270,7 +318,8 @@ export class AlarmEngineCore {
       inst.extremeValue = s.extremeValue ?? null;
       inst.extremePhase = s.extremePhase ?? null;
       inst.extremeAt = s.extremeAt ?? null;
-      if (s.ruleName && u.rule.id === SYS_LINE_GAP) u.label = s.ruleName;
+      if (s.ruleName && (u.rule.id === SYS_LINE_GAP || u.rule.id === SYS_PARTIAL_READ))
+        u.label = s.ruleName;
       inst.shelvedUntil = s.shelvedUntil ?? null;
       if (inst.shelvedUntil !== null) this.shelved.add(inst);
       // the stored flag is kept: the reconcile after the start (`reindexSuppression`) unsuppresses what no longer holds
@@ -322,14 +371,18 @@ export class AlarmEngineCore {
       const any = tags.get('@any');
       if (any) for (const u of any) touched.add(u);
     }
-    for (const u of touched) this.evalUnit(u, now, out);
+    for (const u of userRulesFirst(touched)) this.evalUnit(u, now, out);
     return this.finish(out);
   }
 
-  /** Device online/offline from the relay. */
-  deviceStatus(deviceId: string, online: boolean, now: number): EngineOutput {
+  /**
+   * Device online/offline from the relay. `streamLost`: the relay reports the meter offline only because it lost
+   * the collector's stream, so nothing is known about the meter.
+   */
+  deviceStatus(deviceId: string, online: boolean, now: number, streamLost = false): EngineOutput {
     const out = emptyOutput();
     let dev = this.live.get(deviceId);
+    const changed = dev?.online !== online;
     if (!dev) {
       dev = { online, values: new Map(), newestT: 0 };
       this.live.set(deviceId, dev);
@@ -338,6 +391,10 @@ export class AlarmEngineCore {
     if (online)
       for (const [conn, ds] of [...this.lines])
         if (ds.includes(deviceId)) this.setLine(conn, null, now, out, true);
+    if (changed && (online || !streamLost)) {
+      this.noteStatus(deviceId, online, now);
+      this.followGaps(deviceId, now, out);
+    }
     for (const u of this.idx.get(deviceId)?.get('@online') ?? []) this.evalUnit(u, now, out);
     return this.finish(out);
   }
@@ -345,6 +402,7 @@ export class AlarmEngineCore {
   /** The live data source (relay upstream) went down or came back. */
   setUpstream(up: boolean, now: number): EngineOutput {
     const out = emptyOutput();
+    if (up && !this.upstreamUp) this.upstreamSince = now;
     this.upstreamUp = up;
     this.setSystemState('upstream_down', '', !up, now, out);
     for (const u of this.commUnits) this.evalUnit(u, now, out);
@@ -409,6 +467,7 @@ export class AlarmEngineCore {
       if (now - since >= LINE_START_GRACE_MS) this.setLine(conn, null, now, out);
     for (const [conn, g] of [...this.gaps])
       if (now - g.to >= LINE_GAP_KEEP_MS) this.dropGap(conn, now, out);
+    this.releaseLost(now, out);
     this.lineStarts = this.lineStarts.filter((o) => now - o.t < 24 * 3600_000);
     for (const [conn, downAt] of [...this.lineDownAt]) {
       const left = this.lineStarts.some(
@@ -422,7 +481,7 @@ export class AlarmEngineCore {
     }
     const todo = new Set<Unit>(this.timeUnits);
     for (const u of this.attention) todo.add(u);
-    for (const u of todo) this.evalUnit(u, now, out);
+    for (const u of userRulesFirst(todo)) this.evalUnit(u, now, out);
     for (const inst of [...this.shelved]) {
       if (inst.shelvedUntil !== null && inst.shelvedUntil <= now) {
         inst.shelvedUntil = null;
@@ -451,6 +510,7 @@ export class AlarmEngineCore {
     const out = emptyOutput();
     for (const r of results) {
       this.health.set(r.deviceId, r.pct);
+      this.releaseGoodHour(r.deviceId, r.pct, now, out);
       for (const u of this.idx.get(r.deviceId)?.get('@health') ?? []) this.evalUnit(u, now, out);
     }
     this.refreshGaps(now, out);
@@ -460,6 +520,7 @@ export class AlarmEngineCore {
   /** 30 s event poll: collector events (`counter_reset`, `watchdog_restart`, `service_stop`, `line_down`, `line_restored`). */
   events(records: readonly EngineEvent[], now: number): EngineOutput {
     const out = emptyOutput();
+    let statusChanged = false;
     for (const e of records) {
       const dk = `${e.kind}:${e.id}`;
       if (this.seenEvents.has(dk)) continue;
@@ -469,6 +530,11 @@ export class AlarmEngineCore {
       if (e.kind === 'counter_reset' && e.deviceId) {
         for (const u of this.idx.get(e.deviceId)?.get('@counter_reset') ?? [])
           this.raiseEvent(u, e.time, null, out);
+      } else if ((e.kind === 'comm_restored' || e.kind === 'comm_fail') && e.deviceId) {
+        this.noteStatus(e.deviceId, e.kind === 'comm_restored', e.time);
+        statusChanged = true;
+      } else if ((e.kind === 'partial_read' || e.kind === 'partial_read_restored') && e.deviceId) {
+        this.partialRead(e.deviceId, e.kind === 'partial_read', e.detail, now, out);
       } else if (e.kind === 'watchdog_restart') {
         this.eventSystem('collector_restart', e.time, out);
       } else if (e.kind === 'service_stop') {
@@ -496,8 +562,37 @@ export class AlarmEngineCore {
         }
       }
     }
-    void now;
+    // after all of them: a loss and its return in one batch are judged together
+    if (statusChanged) {
+      this.releaseLost(now, out);
+      this.refreshGaps(now, out);
+    }
     return this.finish(out);
+  }
+
+  /** G2: one state alarm per meter; the collector says when it starts and when every group reads again. */
+  private partialRead(
+    deviceId: string,
+    active: boolean,
+    detail: unknown,
+    now: number,
+    out: EngineOutput,
+  ): void {
+    const rule = this.sysRule('partial_read');
+    if (!rule) return;
+    let renamed: Inst[] = [];
+    if (active) {
+      const blocks = (detail as { blocks?: unknown } | null | undefined)?.blocks;
+      const names = Array.isArray(blocks) ? blocks.filter((x) => typeof x === 'string') : [];
+      const label =
+        names.length > 0 ? `${PARTIAL_READ_TEXT} (${names.join(', ')})` : PARTIAL_READ_TEXT;
+      const u = this.lazyUnit(rule, deviceId);
+      if (u.label !== label) renamed = [...u.insts.values()].filter((i) => isActiveState(i.state));
+      u.label = label;
+    }
+    this.setSystemState('partial_read', deviceId, active, now, out);
+    // other blocks fail now than the open warning names
+    for (const inst of renamed) this.emitUpdate(out, inst);
   }
 
   // ---------------------------------------------------------------- operator actions
@@ -729,8 +824,81 @@ export class AlarmEngineCore {
       default:
         conds = [];
     }
-    for (const c of conds) this.step(u, c, now, out);
+    const was = this.activeLevels(u);
+    this.stepLevels(u, conds, now, out);
     this.touchAttention(u);
+    // a built-in level may wait for this rule's alarm: look at it again when that starts or ends
+    if (!r.twoLevel && this.activeLevels(u) !== was) this.evalWaiting(u, now, out);
+  }
+
+  /**
+   * Steps every level of a unit. For a `twoLevel` rule the alarm level goes first and the warning is not
+   * evaluated while the alarm is on, so one value is one alarm; the warning comes back (after its delay) when
+   * the alarm has ended and the value is still over the warning limit.
+   */
+  private stepLevels(u: Unit, conds: Condition[], now: number, out: EngineOutput): void {
+    const r = u.rule;
+    if (r.sweepLevels && conds.length > 0) {
+      for (const inst of [...u.insts.values()]) {
+        if (inst.suppressed || conds.some((c) => c.level === inst.level)) continue;
+        inst.onSince = null;
+        if (isActiveState(inst.state)) this.dropout(inst, now, out, RULE_REMOVED_NOTE);
+        else this.gc(inst);
+      }
+    }
+    if (!r.twoLevel) {
+      for (const c of conds) this.step(u, c, now, out);
+      return;
+    }
+    // no phase was good, so the value is that of `tagKey`: only rules that read it report the same thing
+    const mutedFor = (c: Condition) =>
+      (r.type === 'threshold' && r.phaseTagKeys?.length && c.tagKey === r.tagKey
+        ? r.mutedFallback
+        : r.muted
+      )?.get(u.deviceId);
+    const active = (inst: Inst | undefined): boolean => !!inst && isActiveState(inst.state);
+    for (const c of [...conds].sort((a, b) => Number(isWarning(a)) - Number(isWarning(b)))) {
+      const muted = mutedFor(c);
+      /** A user rule that reports this level has its own alarm on. */
+      const reported = (level: string): boolean =>
+        muted?.get(level)?.some((key) => active(this.insts.get(key))) ?? false;
+      const upper = ALARM_LEVEL_OF[c.level];
+      if (upper && (active(u.insts.get(upper)) || reported(upper))) {
+        const inst = u.insts.get(c.level);
+        if (!inst || inst.suppressed) continue;
+        inst.onSince = null;
+        if (isActiveState(inst.state)) this.dropout(inst, now, out, LEVEL_RAISED_NOTE);
+        else this.gc(inst);
+        continue;
+      }
+      // a level a user rule reports starts nothing here; one already open ends when the user's alarm is on
+      const quiet =
+        muted?.has(c.level) &&
+        c.status !== 'unknown' &&
+        (reported(c.level) || !active(u.insts.get(c.level)));
+      this.step(u, quiet ? { ...c, status: 'ok' } : c, now, out);
+    }
+  }
+
+  private activeLevels(u: Unit): string {
+    return [...u.insts.values()]
+      .filter((i) => isActiveState(i.state))
+      .map((i) => i.level)
+      .join();
+  }
+
+  /** Evaluates again the two-level units that leave a level of theirs to this unit. */
+  private evalWaiting(u: Unit, now: number, out: EngineOutput): void {
+    for (const rule of this.rules.values()) {
+      const waits = [rule.muted, rule.mutedFallback].some((m) =>
+        [...(m?.get(u.deviceId)?.values() ?? [])].some((ks) =>
+          ks.some((k) => k.startsWith(`${u.id}|`)),
+        ),
+      );
+      if (!waits) continue;
+      const waiting = this.units.get(`${rule.id}|${u.deviceId}`);
+      if (waiting) this.evalUnit(waiting, now, out);
+    }
   }
 
   private sysCond(u: Unit, active: boolean, value: number | null): Condition {
@@ -891,6 +1059,7 @@ export class AlarmEngineCore {
     this.recount(inst);
     const inc = this.correlate(inst, now);
     this.emit(out, inst, 'pickup', now, c.value);
+    if (u.rule.id === SYS_LINE_GAP) this.selfAck(inst, now, out);
     if (inc) {
       out.commands.push({
         kind: 'incident',
@@ -902,14 +1071,23 @@ export class AlarmEngineCore {
     this.noteChatter(u, now, out);
   }
 
-  private dropout(inst: Inst, now: number, out: EngineOutput): void {
+  /** The data-gap record needs no acknowledgement of its own. */
+  private selfAck(inst: Inst, now: number, out: EngineOutput): void {
+    if (inst.state === 'active_unacked') inst.state = 'active_acked';
+    else if (inst.state === 'rtn_unacked') inst.state = 'normal';
+    else return;
+    this.recount(inst);
+    this.emit(out, inst, 'ack', now, inst.lastValue, null, LINE_GAP_ACK_NOTE);
+  }
+
+  private dropout(inst: Inst, now: number, out: EngineOutput, note: string | null = null): void {
     inst.state = inst.state === 'active_unacked' ? 'rtn_unacked' : 'normal';
     inst.clearedAt = now;
     inst.offSince = null;
     inst.onSince = null;
     this.correlator.inactive(`${inst.key}#${inst.episode}`, now);
     this.recount(inst);
-    this.emit(out, inst, 'dropout', now, inst.lastValue);
+    this.emit(out, inst, 'dropout', now, inst.lastValue, null, note);
     this.gc(inst);
   }
 
@@ -973,10 +1151,10 @@ export class AlarmEngineCore {
     const oldGapDevs = this.gapDevs;
     let gapDropped = false;
     if (gap && gap.devs.length > 0 && this.rules.get(SYS_LINE_GAP)?.enabled !== false)
-      this.gaps.set(conn, gap);
+      this.gaps.set(conn, newGap(gap.devs, gap.from, gap.to));
     // a new outage replaces the gap of the last one; dropped here, after the meters are in the new line (no flicker)
     else if (devices && this.gaps.delete(conn)) gapDropped = true;
-    if (gap || gapDropped) this.gapDevs = new Set([...this.gaps.values()].flatMap((g) => g.devs));
+    if (gap || gapDropped) this.gapDevs = this.foldedGapDevs();
     this.setSystemState('line_down', conn, devices !== null, now, out);
     if (gapDropped) this.setSystemState('line_gap', conn, false, now, out);
     const next = new Set([...this.lines.values()].flat());
@@ -1024,8 +1202,117 @@ export class AlarmEngineCore {
       this.rules.get(SYS_LINE_GAP)?.enabled === false
     )
       return;
-    this.gaps.set(conn, { devs: [...devs], from, to });
+    this.gaps.set(conn, newGap(devs, from, to));
     this.syncGaps(now, out);
+  }
+
+  private noteStatus(deviceId: string, online: boolean, t: number): void {
+    let log = this.statusLog.get(deviceId);
+    if (!log) this.statusLog.set(deviceId, (log = []));
+    // a replayed event can be older than a live status that arrived first
+    let i = log.length;
+    while (i > 0 && log[i - 1]!.t > t) i--;
+    log.splice(i, 0, { t, online });
+    if (log.length <= STATUS_LOG_MAX) return;
+    for (const g of this.gaps.values()) if (g.devs.includes(deviceId)) this.ownGap(g, deviceId);
+    log.shift();
+  }
+
+  /**
+   * A meter's own gap. Start: when it went offline, if it was already offline as the outage began, else the start of
+   * the outage. End: its first answer at or after the start of the outage (null: not seen back). The earliest end
+   * ever found stands.
+   */
+  private ownGap(g: Gap, deviceId: string): { start: number; end: number | null } {
+    const known = g.times.get(deviceId);
+    let start: number | null = null;
+    for (const x of this.statusLog.get(deviceId) ?? []) {
+      if (x.t >= g.from) {
+        if (!x.online) continue;
+        if (known && known.end <= x.t) return known;
+        const found = { start: start ?? g.from, end: x.t };
+        g.times.set(deviceId, found);
+        return found;
+      }
+      if (x.online) start = null;
+      else start ??= x.t;
+    }
+    return known ?? { start: start ?? g.from, end: null };
+  }
+
+  /** A status change of a meter: its gap times, and whether it leaves the fold. */
+  private followGaps(deviceId: string, now: number, out: EngineOutput): void {
+    if (![...this.gaps.values()].some((g) => g.devs.includes(deviceId))) return;
+    this.releaseLost(now, out);
+    this.refreshGaps(now, out);
+  }
+
+  /**
+   * A meter that is lost again after it was back leaves the fold once its communication-lost alarm has outlasted the
+   * message hold without being folded into a line alarm: a second outage of the whole line has its event by then.
+   */
+  private releaseLost(now: number, out: EngineOutput): void {
+    // without the stream nothing says a meter is still lost
+    if (!this.upstreamUp) return;
+    let changed = false;
+    for (const g of this.gaps.values())
+      for (const d of g.devs) {
+        if (g.released.has(d) || this.lineDevs.has(d)) continue;
+        const { end } = this.ownGap(g, d);
+        if (end === null) continue;
+        const rule = this.idx.get(d)?.get('@online')?.[0]?.rule;
+        const need = (rule?.delayOnS ?? 0) * 1000 + COMM_HOLD_MS;
+        let lost: number | null = null;
+        let long = false;
+        for (const x of this.statusLog.get(d) ?? []) {
+          if (x.t <= end) continue;
+          // only the time the stream was there to see counts
+          if (!x.online) lost ??= Math.max(x.t, this.upstreamSince);
+          else if (lost !== null) {
+            long ||= x.t - lost >= need;
+            lost = null;
+          }
+        }
+        if (long || (lost !== null && now - lost >= need)) {
+          g.released.add(d);
+          changed = true;
+        }
+      }
+    if (changed) this.syncGaps(now, out);
+  }
+
+  /** A meter leaves the fold early once a whole hour since it answered again has good data. */
+  private releaseGoodHour(
+    deviceId: string,
+    pct: number | null,
+    now: number,
+    out: EngineOutput,
+  ): void {
+    if (pct === null || this.live.get(deviceId)?.online === false) return;
+    let changed = false;
+    for (const g of this.gaps.values()) {
+      if (!g.devs.includes(deviceId) || g.released.has(deviceId)) continue;
+      const back = this.ownGap(g, deviceId).end;
+      if (back === null) continue;
+      for (const u of this.units.values()) {
+        const r = u.rule;
+        if (u.deviceId !== deviceId || r.type !== 'data_health' || !u.live) continue;
+        // the health window ends at the last whole minute
+        const start = Math.floor(now / 60_000) * 60_000 - r.windowMin * 60_000;
+        if (start >= back && pct >= r.minPct) {
+          g.released.add(deviceId);
+          changed = true;
+        }
+        break;
+      }
+    }
+    if (changed) this.syncGaps(now, out);
+  }
+
+  private foldedGapDevs(): Set<string> {
+    return new Set(
+      [...this.gaps.values()].flatMap((g) => g.devs.filter((d) => !g.released.has(d))),
+    );
   }
 
   private dropGap(conn: string, now: number, out: EngineOutput): void {
@@ -1035,7 +1322,7 @@ export class AlarmEngineCore {
   }
 
   private syncGaps(now: number, out: EngineOutput): void {
-    const next = new Set([...this.gaps.values()].flatMap((g) => g.devs));
+    const next = this.foldedGapDevs();
     const before = this.gapDevs;
     if (next.size !== before.size || [...next].some((x) => !before.has(x))) {
       this.gapDevs = next;
@@ -1059,6 +1346,7 @@ export class AlarmEngineCore {
       let known = 0;
       let n = 0;
       for (const d of g.devs) {
+        if (g.released.has(d)) continue;
         const pct = this.health.get(d);
         if (pct === undefined || pct === null) continue;
         known++;
@@ -1074,23 +1362,48 @@ export class AlarmEngineCore {
             break;
           }
       }
-      if (known === 0) continue;
+      const extra = {
+        meters: g.devs.map((d) => {
+          const { start, end } = this.ownGap(g, d);
+          return {
+            deviceId: d,
+            minutes: end === null ? null : Math.max(1, Math.round((end - start) / 60_000)),
+          };
+        }),
+      };
+      const have = this.units.get(`${rule.id}|${conn}`);
+      // no health result yet: the record itself is left as it is, only its meter list follows
+      if (known === 0 && g.released.size < g.devs.length) {
+        if (have) this.setGapExtra(have, extra, out);
+        continue;
+      }
       const u = this.lazyUnit(rule, conn);
       const min = Math.max(1, Math.round((g.to - g.from) / 60_000));
       const label = `Data gap after line outage: ${n} ${n === 1 ? 'meter' : 'meters'}, ${min} min`;
-      const renamed =
-        n > 0 && u.label !== label
-          ? [...u.insts.values()].filter((i) => isActiveState(i.state))
-          : [];
+      const changed =
+        (n > 0 && u.label !== label) || JSON.stringify(u.extra) !== JSON.stringify(extra);
+      const before = changed ? [...u.insts.values()].filter((i) => isActiveState(i.state)) : [];
       if (n > 0) u.label = label;
+      u.extra = extra;
       u.sys = { active: n > 0, value: n };
       this.evalUnit(u, now, out);
-      for (const inst of renamed) {
+      for (const inst of before) {
         if (!isActiveState(inst.state)) continue;
-        out.commands.push({ kind: 'upsert', instance: this.snap(inst), transition: null });
-        out.frames.push({ type: 'alarm', transition: 'update', alarm: this.snap(inst) });
+        this.emitUpdate(out, inst);
       }
     }
+  }
+
+  private setGapExtra(u: Unit, extra: Record<string, unknown>, out: EngineOutput): void {
+    if (JSON.stringify(u.extra) === JSON.stringify(extra)) return;
+    u.extra = extra;
+    for (const inst of u.insts.values()) if (isActiveState(inst.state)) this.emitUpdate(out, inst);
+  }
+
+  private emitUpdate(out: EngineOutput, inst: Inst): void {
+    const alarm = this.snap(inst);
+    out.commands.push({ kind: 'upsert', instance: alarm, transition: null });
+    out.frames.push({ type: 'alarm', transition: 'update', alarm });
   }
 
   /** Start-up: an outage that ended shortly before the API started (rebuilt from the stored line events). */
@@ -1157,6 +1470,16 @@ export class AlarmEngineCore {
     for (const s of this.snapshots())
       if (s.ruleId === SYS_LINE_GAP && isActiveState(s.state) && !this.gaps.has(s.deviceId))
         this.setSystemState('line_gap', s.deviceId, false, now, out);
+    // a stored record that still asks for an acknowledgement (written before this rule)
+    for (const inst of [...this.insts.values()])
+      if (inst.unit.rule.id === SYS_LINE_GAP && !inst.suppressed) {
+        this.selfAck(inst, now, out);
+        this.gc(inst);
+      }
+    // a partial-read warning of a meter that no longer exists
+    for (const s of this.snapshots())
+      if (s.ruleId === SYS_PARTIAL_READ && isActiveState(s.state) && !existing.has(s.deviceId))
+        this.setSystemState('partial_read', s.deviceId, false, now, out);
     return this.finish(out);
   }
 
@@ -1237,7 +1560,9 @@ export class AlarmEngineCore {
   }
 
   private contrib(inst: Inst): { prio: EnginePriority | null; unacked: boolean; shelved: boolean } {
-    const counted = !inst.suppressed && inst.state !== 'normal';
+    // the data-gap record is informational: it is in no badge count
+    const counted =
+      !inst.suppressed && inst.state !== 'normal' && inst.unit.rule.id !== SYS_LINE_GAP;
     const shelved = counted && inst.shelvedUntil !== null;
     return {
       prio: counted && !shelved ? inst.priority : null,
@@ -1325,7 +1650,7 @@ export class AlarmEngineCore {
       episode: inst.episode,
       ruleId: r.id,
       ruleType: r.type,
-      ruleName: u.label ?? r.name,
+      ruleName: u.label ?? r.levelNames?.[inst.level] ?? r.name,
       siteId: r.siteId,
       deviceId: u.deviceId,
       level: inst.level,
@@ -1348,6 +1673,7 @@ export class AlarmEngineCore {
       chattering: this.chattering.has(r.id),
       highlighted,
       incidentId: inst.incidentId,
+      ...(u.extra ? { extra: u.extra } : {}),
     };
   }
 

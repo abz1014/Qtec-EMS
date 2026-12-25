@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'yaml';
-import { ROUTE_ACCESS } from '@qtech-ems/contracts';
+import { DEVICE_SETTING_FIELDS, DEVICE_SETTING_MAX, ROUTE_ACCESS } from '@qtech-ems/contracts';
 
 /** Base file plus one fragment per feature (`openapi/<feature>.yaml`, each with a `paths` map). */
 function loadMerged(): { paths: Record<string, Record<string, unknown>>; dup: string[] } {
@@ -42,6 +42,19 @@ describe('openapi.yaml', () => {
     expect(documented).toEqual(registered);
   });
 
+  it('documents exactly the keys PUT /devices/{id}/settings takes, with their bounds', () => {
+    const put = loadMerged().paths['/devices/{id}/settings'].put as {
+      requestBody: {
+        content: { 'application/json': { schema: { properties: Record<string, unknown> } } };
+      };
+    };
+    const props = put.requestBody.content['application/json'].schema.properties;
+    expect(Object.keys(props).sort()).toEqual(Object.values(DEVICE_SETTING_FIELDS).sort());
+    for (const [key, max] of Object.entries(DEVICE_SETTING_MAX)) {
+      expect({ key, max: (props[key] as { maximum?: number }).maximum }).toEqual({ key, max });
+    }
+  });
+
   it('resolves every $ref', () => {
     const text = readFileSync(join(__dirname, '..', 'openapi.yaml'), 'utf8');
     for (const [, ref] of text.matchAll(/\$ref: '#\/([^']+)'/g)) {
@@ -49,5 +62,21 @@ describe('openapi.yaml', () => {
       for (const part of ref.split('/')) node = node?.[part];
       expect({ ref, found: node !== undefined }).toEqual({ ref, found: true });
     }
+  });
+
+  it('GET /energy/nodes lists its seven parameters (a long description must not swallow them)', () => {
+    const params = doc.paths['/energy/nodes'].get.parameters as Array<{
+      name?: string;
+      $ref?: string;
+    }>;
+    expect(params.map((p) => p.name ?? p.$ref)).toEqual([
+      '#/components/parameters/SiteId',
+      'tagKey',
+      'deviceId',
+      '#/components/parameters/From',
+      '#/components/parameters/To',
+      'grain',
+      'dayCut',
+    ]);
   });
 });
