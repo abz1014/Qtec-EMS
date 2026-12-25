@@ -3,6 +3,9 @@ import { useQueries } from '@tanstack/react-query';
 import {
   offMidnightDayStart,
   startOfSiteDay,
+  balanceEstimatedNote,
+  estimatedPart,
+  isIncomplete,
   toSiteIso,
   type EnergyBalance,
 } from '@qtech-ems/contracts';
@@ -28,6 +31,11 @@ const MidnightNote = ({ start, barsOnly }: { start: string; barsOnly?: boolean }
       : `Days on this card run from midnight to midnight. Other cards count days from ${start}, so totals can differ a little.`}
   </div>
 );
+/** "(12 kWh estimated)" next to a kWh figure; nothing when none of it is estimated. */
+function EstimatedMark({ kwh }: { kwh: number | null }) {
+  const t = estimatedPart(kwh, (v) => fmtNumber(v, 0));
+  return t ? <small className="op-est"> ({t})</small> : null;
+}
 
 /** The node a balance gadget reads: its first node source, else the site root (empty selection = site). */
 function useBalanceNode(doc: V2GadgetProps['doc']) {
@@ -82,7 +90,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
               l,
               inc === null ? null : Math.round(inc),
               ch === null ? null : Math.round(ch),
-              inc === null || ch === null ? null : Math.round(inc - ch),
+              inc === null || ch === null || isIncomplete(model.coverage)
+                ? null
+                : Math.round(inc - ch),
               model.lossPct[i] ?? null,
             ];
           }),
@@ -124,8 +134,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   return (
     <div className="op-bal">
       <div className="op-total">
-        {model.incomerName} {kwhCell(model.incomerKwh)} kWh − areas {kwhCell(model.childrenKwh)} kWh
-        ={' '}
+        {model.incomerName} {kwhCell(model.incomerKwh)} kWh
+        <EstimatedMark kwh={model.incomerEstimatedKwh} /> − areas {kwhCell(model.childrenKwh)} kWh
+        <EstimatedMark kwh={model.childrenEstimatedKwh} /> ={' '}
         <b>
           {loss === null ? (
             <>
@@ -138,6 +149,17 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
         <CoverageNote coverage={model.coverage} className="op-cov" />
         {midnightNote && <MidnightNote start={start!} />}
         {partDayBars && <MidnightNote start={start ?? '00:00'} barsOnly />}
+        {balanceEstimatedNote({
+          estimatedPct: model.estimatedPct,
+          residualPct: model.lossPctTotal,
+        }) && (
+          <p className="op-cov" data-testid="balance-estimated-note">
+            {balanceEstimatedNote({
+              estimatedPct: model.estimatedPct,
+              residualPct: model.lossPctTotal,
+            })}
+          </p>
+        )}
       </div>
       <div className="op-bal-chart">
         <Fill
@@ -199,6 +221,8 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       rows,
       incomer: inc,
       children: top.data.summary.childrenKwh,
+      childrenEstimated: top.data.summary.childrenEstimatedKwh ?? null,
+      incomerEstimated: top.data.summary.incomerEstimatedKwh ?? null,
       loss: top.data.summary.residualKwh,
       name: top.data.incomer?.name ?? 'Incomer',
       coverage: top.data.coverage ?? null,
@@ -290,8 +314,14 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
                 <CoverageNote coverage={r.coverage} className="op-cov" />
               </td>
               <td className="op-n">{r.meters}</td>
-              <td className="op-n">{kwhCell(r.sumKwh)}</td>
-              <td className="op-n">{kwhCell(r.areaKwh)}</td>
+              <td className="op-n">
+                {kwhCell(r.sumKwh)}
+                <EstimatedMark kwh={r.sumEstimatedKwh ?? null} />
+              </td>
+              <td className="op-n">
+                {kwhCell(r.areaKwh)}
+                <EstimatedMark kwh={r.areaEstimatedKwh ?? null} />
+              </td>
               <td className="op-n">{fmtNumber(r.diffKwh, 1)}</td>
               <td className="op-n">{fmtNumber(r.share, 1)}</td>
             </tr>
@@ -300,7 +330,10 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>Sum of areas</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.children)}</td>
+            <td className="op-n">
+              {kwhCell(table.children)}
+              <EstimatedMark kwh={table.childrenEstimated} />
+            </td>
             <td />
             <td className="op-n">{fmtNumber(pct(table.children), 1)}</td>
           </tr>
@@ -319,12 +352,21 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>{table.name}</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.incomer)}</td>
+            <td className="op-n">
+              {kwhCell(table.incomer)}
+              <EstimatedMark kwh={table.incomerEstimated} />
+            </td>
             <td />
             <td className="op-n">{table.incomer === null ? '—' : fmtNumber(100, 1)}</td>
           </tr>
         </tbody>
       </table>
+      {(table.childrenEstimated ?? 0) > 0 && (
+        <p className="op-cov">
+          Estimated energy of a single meter is not marked on its own row; it is included in the
+          sum.
+        </p>
+      )}
     </div>
   );
 }

@@ -7,7 +7,7 @@ import {
   estimatedEnergyNote,
   formatGapDuration,
   unallocatedNote,
-  hasMissing,
+  isIncomplete,
   makeNodeLayout,
   startOfSiteDay,
   type HierarchyKind,
@@ -294,6 +294,8 @@ export function EnergyPage() {
           name: m.name,
           hasData: m.total !== null,
           reason: reasonByDevice.get(m.id) ?? null,
+          // the API's share of the period for this meter (answers 18, 19)
+          pct: node.data?.devices.find((d) => d.deviceId === m.id)?.coverage ?? null,
         })),
       )
     : null;
@@ -302,7 +304,7 @@ export function EnergyPage() {
   const meteredCoverage = selectionCoverage;
   // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
   const showUnmetered =
-    unmetered !== null || (allSelected && !!rootNode && hasMissing(rootNode.unmeteredCoverage));
+    unmetered !== null || (allSelected && !!rootNode && isIncomplete(rootNode.unmeteredCoverage));
   const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
   const total = fmtEnergy(grandTotal, info.unit);
   const metered = fmtEnergy(model?.total ?? null, info.unit);

@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { EChart } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
+import { CoverageNote } from '@/shared/ui';
 import { api } from '@/shared/api/client';
 import { usePeriodCut, useTodayLabel } from '@/shared/api/queries';
 import {
@@ -27,7 +28,7 @@ import {
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, type CsvData } from './parts';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { builderMeters, energyGrid, stackSources, subtreeMeters } from './stack';
+import { builderMeters, deviceCoverage, energyGrid, stackSources, subtreeMeters } from './stack';
 import { trendStackedOption } from './trendOption';
 
 type Grain = 'hour' | 'day';
@@ -146,6 +147,11 @@ export function EnergyByMeter({
     return { times: g.times, rows };
   }, [q.data, sources]);
 
+  const coverage = useMemo(
+    () => deviceCoverage(q.data?.devices ?? [], sources, h.data),
+    [q.data, sources, h.data],
+  );
+
   const cats = view.times.map((t) =>
     grain === 'hour'
       ? range.to - range.from > 48 * 3_600_000
@@ -229,11 +235,15 @@ export function EnergyByMeter({
         </div>
       ) : (
         <>
+          <CoverageNote coverage={coverage} className="trends-warn" />
           <Legend
             items={view.rows.map((r) => ({
               name: r.name,
               color: r.color,
-              val: r.data.reduce<number>((a, v) => a + (v ?? 0), 0),
+              // a meter with no reading at all has no total: a dash, never 0 kWh
+              val: r.data.every((v) => v === null)
+                ? null
+                : r.data.reduce<number>((a, v) => a + (v ?? 0), 0),
               unit: 'kWh',
               dp: 0,
             }))}
