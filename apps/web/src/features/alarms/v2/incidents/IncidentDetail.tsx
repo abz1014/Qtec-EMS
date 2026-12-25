@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { useAuth } from '@/app/auth';
@@ -49,34 +49,53 @@ export function IncidentDetail({ id }: { id: string }) {
     setAckTarget(null);
     setAckError(null);
   };
+  /** A failure whose window is gone: stays until it is closed. */
+  const [failure, setFailure] = useState<string | null>(null);
+  /** As on the list pages: an answer that comes late was sent for one alarm only. */
+  const showing = useRef<{ ack: string | null; open: string | null }>({ ack: null, open: null });
+  useLayoutEffect(() => {
+    showing.current = { ack: ackTarget?.id ?? null, open: open?.id ?? null };
+  });
   // Same single-alarm acknowledge as the list pages: a conflict re-reads the alarm and retries on its revision.
   const once = useOneAtATime();
   const submitAck = async (note: string) => {
     if (ackTarget === null) return;
     setAckError(null);
+    const target = ackTarget;
+    const here = () => showing.current.ack === target.id;
+    const close = () => {
+      if (here()) closeAck();
+    };
+    const fail = (message: string) => {
+      if (here()) setAckError(message);
+      else
+        setFailure(
+          `Could not acknowledge ${alarmMessage(target)} on ${target.deviceName ?? 'System'}. ${message}`,
+        );
+    };
     const r = await ackOne.mutateAsync({
-      id: ackTarget.id,
-      revision: ackTarget.revision,
+      id: target.id,
+      revision: target.revision,
       ...(note ? { note } : {}),
     });
     // The incident's alarm read is not under ['alarms']: refresh them so the drawer shows the new state.
     void qc.invalidateQueries({ queryKey: ['incidents', 'alarms'] });
     if (r.kind === 'ok') {
-      setOpen(null);
-      closeAck();
+      if (showing.current.open === target.id) setOpen(null);
+      close();
     } else if (r.kind === 'conflict') {
       try {
-        const fresh = (await alarmsV2Api.detail(ackTarget.id)).alarm;
+        const fresh = (await alarmsV2Api.detail(target.id)).alarm;
         if (isAcked(fresh)) {
-          closeAck();
+          close();
         } else {
-          setAckTarget(fresh);
-          setAckError(ackProblem([{ id: fresh.id, outcome: 'conflict' }])!);
+          if (here()) setAckTarget(fresh);
+          fail(ackProblem([{ id: fresh.id, outcome: 'conflict' }])!);
         }
       } catch {
-        setAckError(ackProblem([{ id: ackTarget.id, outcome: 'conflict' }])!);
+        fail(ackProblem([{ id: target.id, outcome: 'conflict' }])!);
       }
-    } else setAckError(r.message);
+    } else fail(r.message);
   };
   const fromChart = useRef(false);
   const chartBox = useRef<HTMLDivElement>(null);
@@ -259,6 +278,14 @@ export function IncidentDetail({ id }: { id: string }) {
           onSubmit={(n) => void once(() => submitAck(n), `ack:${ackTarget.id}`)}
           onClose={closeAck}
         />
+      )}
+      {failure && (
+        <div className="alarms-toast alarms-toast-stays" role="alert">
+          {failure}
+          <button type="button" onClick={() => setFailure(null)}>
+            Close
+          </button>
+        </div>
       )}
       {!canAck && (
         <div id={NO_ACK_REASON_ID} className="sr-only">

@@ -67,6 +67,8 @@ let trendsAnswer: { status: number; body: unknown } | null = null;
 let shelveAnswer: { status: number; body: unknown } | null = null;
 /** A write that never answers. */
 let slow: { method: string; path: RegExp } | null = null;
+/** A write that answers only when the test says so. */
+let held: { method: string; path: RegExp; answer?: (status: number) => void } | null = null;
 let unshelveAnswer: { status: number; body: unknown } | null = null;
 /** Answer of POST /library/items ("Save view"). */
 let viewAnswer: { status: number; body: unknown } | null = null;
@@ -120,6 +122,15 @@ function boot(role: 'operator' | 'viewer', path: string, opt: { hierarchyFails?:
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
       return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
+    const hold = held;
+    if (hold && !hold.answer && method === hold.method && hold.path.test(p))
+      return new Promise<Response>((resolve) => {
+        hold.answer = (status) => {
+          // a success goes through the mock server, so that the alarm really changes
+          if (status < 300) resolve(server({ path: p, url, method, body, headers })!);
+          else resolve(new Response(JSON.stringify({ message: 'refused' }), { status }));
+        };
+      });
     if (slow && method === slow.method && slow.path.test(p)) return new Promise<Response>(() => {});
     if (unshelveAnswer && method === 'DELETE' && /^\/alarms\/[^/]+\/shelve$/.test(p))
       return new Response(JSON.stringify(unshelveAnswer.body), { status: unshelveAnswer.status });
@@ -150,6 +161,7 @@ beforeEach(() => {
   trendsAnswer = null;
   shelveAnswer = null;
   slow = null;
+  held = null;
   unshelveAnswer = null;
   viewAnswer = null;
   chart.option = null;
@@ -1330,5 +1342,77 @@ describe('a slow write holds back only itself', () => {
     }
     expect(sent('DELETE', /\/alarms\/a2\/shelve$/)).toHaveLength(1);
     expect(sent('DELETE', /\/alarms\/a1\/shelve$/)).toHaveLength(1);
+  });
+});
+
+describe('an answer that comes late changes only the window of its own alarm', () => {
+  const OTHER = 'Demand above 90 % of contract MDI (Main Incomer)';
+  const kinds = {
+    Shelve: {
+      dialog: 'Shelve alarm',
+      path: /\/alarms\/a2\/shelve$/,
+      done: /^Shelved .* on Extruder B2 for /,
+    },
+    Acknowledge: {
+      dialog: 'Acknowledge alarm',
+      path: /\/alarms\/a2\/ack$/,
+      done: /^Acknowledged .* on Extruder B2$/,
+    },
+  } as const;
+
+  /** Press `kind` on a2, Cancel before the answer, then open the same window for a1. */
+  const openOtherMeanwhile = async (kind: keyof typeof kinds) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    held = { method: 'POST', path: kinds[kind].path };
+    const open = (id: string) =>
+      fireEvent.click(
+        kind === 'Shelve'
+          ? rowMenu(id, 'Shelve')
+          : within(rowOf(id)).getByRole('button', { name: /^Acknowledge/ }),
+      );
+    open('a2');
+    let dlg = screen.getByRole('dialog', { name: kinds[kind].dialog });
+    if (kind === 'Shelve')
+      fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await act(async () => {
+      fireEvent.click(within(dlg).getByRole('button', { name: kind }));
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    open('a1');
+    dlg = screen.getByRole('dialog', { name: kinds[kind].dialog });
+    expect(dlg).toHaveTextContent(OTHER);
+    return dlg;
+  };
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a refusal (409) of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(409));
+    const said = await screen.findByRole('alert');
+    expect(said).toHaveTextContent('on Extruder B2');
+    expect(dlg).toBeInTheDocument();
+    expect(dlg).toHaveTextContent(OTHER);
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: an error of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(500));
+    const said = await screen.findByRole('alert');
+    expect(said).toHaveTextContent('on Extruder B2');
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+    expect(dlg).toHaveTextContent(OTHER);
+  });
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a success of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(200));
+    await waitFor(() =>
+      expect(screen.getAllByRole('status').map((s) => s.textContent)).toContainEqual(
+        expect.stringMatching(kinds[kind].done),
+      ),
+    );
+    expect(dlg).toBeInTheDocument();
+    expect(dlg).toHaveTextContent(OTHER);
   });
 });

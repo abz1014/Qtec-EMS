@@ -1,3 +1,4 @@
+import { ApiError } from '@/shared/api/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -204,5 +205,64 @@ describe('acknowledge on an incident', () => {
       fireEvent.click(yes);
     });
     expect(ack).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a late answer on an incident changes only the window of its own alarm', () => {
+  it.each([
+    ['success', 200],
+    ['refusal', 409],
+    ['error', 500],
+  ])('%s', async (_name, status) => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({
+      ...inc(1, { alarmCount: 2 }),
+      alarmIds: ['a1', 'a2'],
+    });
+    vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: [alarm({ id: 'a1', deviceName: 'Unit 1' }), alarm({ id: 'a2', deviceName: 'Unit 2' })],
+      nextCursor: null,
+    });
+    vi.spyOn(alarmsV2Api, 'detail').mockImplementation(
+      async (id) =>
+        ({
+          alarm: alarm({ id, deviceName: id === 'a1' ? 'Unit 1' : 'Unit 2' }),
+          transitions: [],
+        }) as never,
+    );
+    let settle = () => {};
+    vi.spyOn(alarmsV2Api, 'ack').mockReturnValue(
+      new Promise((resolve, reject) => {
+        settle = () =>
+          status === 200
+            ? resolve(undefined as never)
+            : reject(new ApiError(status, null, 'refused'));
+      }),
+    );
+    wrap(<IncidentDetail id="inc-1" />);
+    await screen.findByRole('table');
+    const open = async (n: number) => {
+      fireEvent.click(document.querySelectorAll('.alarms-msgbtn')[n]!);
+      const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+      fireEvent.click(within(drawer).getByRole('button', { name: 'Acknowledge' }));
+      return screen.getByRole('dialog', { name: 'Acknowledge alarm' });
+    };
+    let dlg = await open(0);
+    await act(async () => {
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog', { name: /^Alarm / })).getByRole('button', {
+        name: /Close/,
+      }),
+    );
+    dlg = await open(1);
+    await act(async () => settle());
+    if (status !== 200) expect(await screen.findByText(/on Unit 1\./)).toBeInTheDocument();
+    expect(dlg).toBeInTheDocument();
+    expect(dlg).toHaveTextContent('Unit 2');
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+    // the drawer of the second alarm stays too
+    expect(screen.getByRole('dialog', { name: /^Alarm / })).toHaveTextContent('Unit 2');
   });
 });

@@ -50,18 +50,19 @@ function dropData(qc: ReturnType<typeof useQueryClient>) {
  * had happened. With storage blocked (some private windows) it works as without the reminder.
  */
 const SIGN_OUT_KEY = 'ems.signOutFailed';
+/** It holds the id of the user who pressed Sign out. */
 const reminder = {
-  get: (): boolean => {
+  get: (): string | null => {
     try {
-      return sessionStorage.getItem(SIGN_OUT_KEY) !== null;
+      return sessionStorage.getItem(SIGN_OUT_KEY);
     } catch {
-      return false;
+      return null;
     }
   },
-  set: (on: boolean): void => {
+  set: (userId: string | null): void => {
     try {
-      if (on) sessionStorage.setItem(SIGN_OUT_KEY, '1');
-      else sessionStorage.removeItem(SIGN_OUT_KEY);
+      if (userId === null) sessionStorage.removeItem(SIGN_OUT_KEY);
+      else sessionStorage.setItem(SIGN_OUT_KEY, userId);
     } catch {
       /* blocked storage */
     }
@@ -70,10 +71,17 @@ const reminder = {
 
 /** How long Sign out waits for the server before it counts as failed. */
 const SIGN_OUT_WAIT_MS = 15_000;
-const answered = (call: Promise<void>) =>
-  new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('no answer')), SIGN_OUT_WAIT_MS);
-    call.then(resolve, reject).finally(() => clearTimeout(timer));
+/** Runs the calls of one Sign out. At the limit they are aborted: a late answer must not touch the cookie. */
+const withinLimit = <T,>(run: (signal: AbortSignal) => Promise<T>) =>
+  new Promise<T>((resolve, reject) => {
+    const limit = new AbortController();
+    const timer = setTimeout(() => {
+      limit.abort();
+      reject(new Error('no answer'));
+    }, SIGN_OUT_WAIT_MS);
+    run(limit.signal)
+      .then(resolve, reject)
+      .finally(() => clearTimeout(timer));
   });
 
 /** `running`: just pressed. `failed`: no clear answer. `retrying`: tried again by itself after a reload. */
@@ -139,29 +147,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const me = q.data ?? null;
   const [signedOut, setSignedOut] = useState(false);
-  const [signOut, setSignOut] = useState<SignOut>(() => (reminder.get() ? 'retrying' : 'no'));
+  const [signOut, setSignOut] = useState<SignOut>(() =>
+    reminder.get() === null ? 'no' : 'retrying',
+  );
   const login = useCallback(
     async (body: LoginRequest) => {
       const res = await api.login(body);
       setSignedOut(false);
       // the next person must not meet the message of the last one
       setSignOut('no');
-      reminder.set(false);
+      reminder.set(null);
       dropData(qc);
       qc.setQueryData(ME_KEY, res);
       return res;
     },
     [qc],
   );
+  // who pressed Sign out: a retry ends the session of this person only
+  const leaving = useRef(reminder.get());
   const once = useOneAtATime();
   const endSession = useCallback(
-    (shown: 'running' | 'retrying') =>
+    (shown: 'running' | 'retrying', retry: boolean) =>
       once(async () => {
+        if (!retry) leaving.current = qc.getQueryData<MeResponse | null>(ME_KEY)?.user.id ?? '';
         setSignedOut(true);
         setSignOut(shown);
-        reminder.set(true);
+        reminder.set(leaving.current);
         try {
-          await answered(api.logout());
+          const other = await withinLimit(async (signal) => {
+            if (retry) {
+              // the cookie is shared by the tabs: somebody else may have signed in meanwhile
+              const now = await api.me(signal);
+              if (now.user.id !== leaving.current) return now;
+            }
+            await api.logout(signal);
+            return null;
+          });
+          if (other) {
+            setSignedOut(false);
+            setSignOut('no');
+            reminder.set(null);
+            await qc.cancelQueries({ queryKey: ME_KEY });
+            dropData(qc);
+            qc.setQueryData(ME_KEY, other);
+            return;
+          }
         } catch (e) {
           // 401: there is no session to end any more
           if (!(e instanceof ApiError && e.status === 401)) return setSignOut('failed');
@@ -173,15 +203,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }),
     [qc, once],
   );
-  const logout = useCallback(() => endSession('running'), [endSession]);
+  const logout = useCallback(() => endSession('running', false), [endSession]);
   // after a reload: the message is on screen already, and the sign-out is tried once more
   useEffect(() => {
-    if (reminder.get()) void endSession('retrying');
+    if (reminder.get() !== null) void endSession('retrying', true);
   }, [endSession]);
   // no session, however that was learnt: nothing is left to warn about
   useEffect(() => {
     if (q.data !== null || signOut === 'no') return;
-    reminder.set(false);
+    reminder.set(null);
     setSignOut('no');
   }, [q.data, signOut]);
 
@@ -203,7 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={value}>
       {/* in place of the pages, so that no plant data stays behind it */}
       {signOut !== 'no' && q.data !== null ? (
-        <SignOutScreen state={signOut} retry={() => void logout()} />
+        <SignOutScreen state={signOut} retry={() => void endSession('running', true)} />
       ) : (
         children
       )}

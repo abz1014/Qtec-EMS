@@ -227,7 +227,8 @@ export const api = {
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
-  logout: () => request<void>('/auth/logout', undefined, send('POST')),
+  logout: (signal?: AbortSignal) =>
+    request<void>('/auth/logout', undefined, { ...send('POST'), signal }),
   sessions: () => request<SessionInfo[]>('/auth/sessions'),
   revokeSession: (id: string) =>
     request<void>(`/auth/sessions/${enc(id)}`, undefined, send('DELETE')),

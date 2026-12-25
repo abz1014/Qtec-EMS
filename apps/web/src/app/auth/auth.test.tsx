@@ -395,6 +395,100 @@ describe('Sign out whose answer is lost', () => {
     hidden();
   });
 
+  describe('a retry never signs out the next person', () => {
+    /** As `api`, with /auth/me answering what `me` says at that moment. */
+    const who = (me: () => Response | Promise<Response>) => {
+      const signals: AbortSignal[] = [];
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const p = new URL(String(input), 'http://x').pathname;
+        if (p.endsWith('/auth/logout')) {
+          signals.push(init!.signal!);
+          return new Response(null, { status: 204 });
+        }
+        if (p.endsWith('/auth/me')) return me();
+        return json({});
+      });
+      return signals;
+    };
+    const nobody = () => json({ message: 'Unauthorized' }, 401);
+
+    it('the reminder holds the id of the person who pressed Sign out', async () => {
+      api(lost);
+      plant(meFor('engineer'));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await screen.findByRole('alert');
+      expect(sessionStorage.getItem(KEY)).toBe('u-engineer');
+    });
+
+    it('after a reload: somebody else is signed in', async () => {
+      sessionStorage.setItem(KEY, 'u-admin');
+      who(() => json(meFor('engineer')));
+      plant();
+      expect(await screen.findByRole('heading', { name: 'Plant data' })).toBeInTheDocument();
+      expect(logouts()).toBe(0);
+      expect(sessionStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('Try again: somebody else is signed in', async () => {
+      api(lost);
+      plant(meFor('engineer'));
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+      await screen.findByRole('alert');
+      who(() => json(meFor('admin')));
+      fetchMock.mockClear();
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(await screen.findByRole('heading', { name: 'Plant data' })).toBeInTheDocument();
+      expect(logouts()).toBe(0);
+      expect(sessionStorage.getItem(KEY)).toBeNull();
+    });
+
+    it('after a reload: nobody is signed in', async () => {
+      sessionStorage.setItem(KEY, 'u-engineer');
+      who(nobody);
+      plant();
+      await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(logouts()).toBe(0);
+    });
+
+    it('the same person is signed out', async () => {
+      sessionStorage.setItem(KEY, 'u-engineer');
+      who(() => json(meFor('engineer')));
+      plant();
+      await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
+      expect(logouts()).toBe(1);
+    });
+
+    it('the read of who is signed in counts in the same 15 s, and nothing is sent', async () => {
+      vi.useFakeTimers();
+      sessionStorage.setItem(KEY, 'u-engineer');
+      who(() => new Promise<Response>(() => {}));
+      plant();
+      await act(() => vi.advanceTimersByTimeAsync(14_900));
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+      expect(logouts()).toBe(0);
+    });
+  });
+
+  it('the Sign out request is aborted at 15 s, so a late answer changes no cookie', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | null | undefined;
+    fetchMock.mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>(() => {});
+    });
+    plant(meFor('engineer'));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(14_900));
+    expect(signal?.aborted).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('after a reload shows the message first and tries once more by itself', async () => {
     api(lost);
     plant(meFor('engineer'));
@@ -419,7 +513,7 @@ describe('Sign out whose answer is lost', () => {
     ['the server says the session is gone', () => json({ message: 'Unauthorized' }, 401)],
     ['it succeeds', () => new Response(null, { status: 204 })],
   ])('the reminder is cleared when %s', async (_name, answer) => {
-    sessionStorage.setItem(KEY, '1');
+    sessionStorage.setItem(KEY, 'u-engineer');
     api(answer);
     plant(meFor('engineer'));
     await waitFor(() => expect(sessionStorage.getItem(KEY)).toBeNull());
@@ -484,9 +578,12 @@ describe('Sign out whose answer is lost', () => {
 
   async function signOut(answer: () => Response) {
     let next = answer;
-    fetchMock.mockImplementation(async (input: RequestInfo | URL) =>
-      new URL(String(input), 'http://x').pathname.endsWith('/auth/logout') ? next() : json({}),
-    );
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const p = new URL(String(input), 'http://x').pathname;
+      if (p.endsWith('/auth/logout')) return next();
+      // a retry first reads who is signed in
+      return json(p.endsWith('/auth/me') ? meFor('engineer') : {});
+    });
     const app = renderApp({ path: '/dashboards', me: meFor('engineer') });
     fireEvent.click(screen.getByRole('button', { name: /User menu/ }));
     fireEvent.click(screen.getByRole('menuitem', { name: /Sign out/ }));
