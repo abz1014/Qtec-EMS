@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { EChart, buildHeatmapOption, useChartPalette, useReducedMotion } from '@/design/charts';
-import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
 import { alignEnergy, dayLabel, energyUnit, heatCells, sumBuckets } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -55,7 +55,7 @@ function useHeatmap(ctx: GadgetContext<Options>): GadgetResult<HeatmapData> {
   const data = buildHeatmap(ids, energy.data, from, to, ctx.measurement);
   if (data.cells.every((c) => c[2] === null))
     return { state: 'empty', reason: 'No hourly energy readings in this period.' };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(energy) };
 }
 
 function View({ data, ctx }: { data: HeatmapData; ctx: GadgetContext<Options> }) {

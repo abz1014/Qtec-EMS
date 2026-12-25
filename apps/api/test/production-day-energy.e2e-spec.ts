@@ -340,12 +340,14 @@ describe('Energy per production day on PostgreSQL', () => {
     );
   });
 
-  it('refuses a cut without day grain and a span over 92 days', async () => {
+  it('takes 62 days and refuses an hour more, a cut without day grain and an empty cut', async () => {
     const q = { deviceId: 'd-full', from: FROM, to: TO, dayCut: 'production' };
     expect((await get({ ...q, grain: 'hour' })).statusCode).toBe(400);
-    expect((await get({ ...q, grain: 'day', from: '2024-01-01T06:00:00+05:00' })).statusCode).toBe(
-      400,
-    );
+    // 1 Sep 06:00 to 2 Nov 06:00 is 62 days
+    const long = { ...q, grain: 'day', from: '2025-09-01T06:00:00+05:00' };
+    expect((await get({ ...long, to: T('02', '06:00') })).statusCode).toBe(200);
+    expect((await get({ ...long, to: T('02', '07:00') })).statusCode).toBe(400);
+    expect((await get({ ...q, grain: 'day', dayCut: '' })).statusCode).toBe(400);
   });
 
   it('refuses a day that starts on a half hour', async () => {

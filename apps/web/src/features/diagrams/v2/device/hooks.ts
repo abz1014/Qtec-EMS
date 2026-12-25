@@ -73,6 +73,8 @@ export function useDeviceEnergy(
   from: string,
   to: string,
   enabled = true,
+  /** "This month" and longer: `to` stops at today, which is short early in the month. */
+  long = isLongRange(from, to),
 ) {
   return useQuery({
     queryKey: ['device-energy', id, tagKey, from, to] as const,
@@ -85,7 +87,7 @@ export function useDeviceEnergy(
     },
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: openRefetchMs(isLongRange(from, to)),
+    refetchInterval: openRefetchMs(long),
   });
 }
 

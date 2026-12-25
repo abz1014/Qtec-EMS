@@ -32,10 +32,10 @@ export interface EnergyParams {
   cut?: PeriodCut | null;
 }
 
-/** The longest span summed per production day (the API refuses more: 92 days). */
-const MAX_PRODUCTION_DAY_MS = 92 * 86_400_000;
-
-/** The longest span read as hours, for production months (the API refuses more: 62 days). */
+/**
+ * The longest span summed per production day, and read as hours for production months (the API refuses more for
+ * both: 62 days).
+ */
 const MAX_HOUR_READ_MS = 62 * 86_400_000;
 
 /** True when a day-grain request asks the server for production days. */
@@ -46,7 +46,7 @@ export function readsProductionDays(p: {
   cut?: PeriodCut | null;
 }) {
   const span = Date.parse(p.to) - Date.parse(p.from);
-  return !!p.cut && p.grain === 'day' && span > 0 && span <= MAX_PRODUCTION_DAY_MS;
+  return !!p.cut && p.grain === 'day' && span > 0 && span <= MAX_HOUR_READ_MS;
 }
 
 /** The query parameter that asks for production days. */

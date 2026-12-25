@@ -1,14 +1,18 @@
 import { useMemo } from 'react';
 import { toSiteIso, type EnergyGrain, type ResolvedPeriod } from '@qtech-ems/contracts';
-import { toEnergy, isLongRange } from '@/shared/api/queries';
+import { toEnergy, isLongRange, openPeriodEnd } from '@/shared/api/queries';
 import { productionRangeBlocked, useNodeEnergy } from '@/shared/api/energyQueries';
 
 /**
  * Active energy of the whole site (every node and device) over the period, from the one energy service
- * (`GET /energy/nodes`). Hour grain stops at now (the current hour's bucket starts before it), so the request never reaches into the future.
+ * (`GET /energy/nodes`). Hour grain stops at now (for "This month" and longer at the last 5-minute step), so the request
+ * never reaches into the future.
  */
 export function usePlantEnergy(period: ResolvedPeriod, grain: EnergyGrain) {
-  const to = grain === 'hour' ? Math.min(period.current.to, period.now) : period.current.to;
+  const to =
+    grain === 'hour'
+      ? openPeriodEnd(period.current.from, period.current.to, period.now)
+      : period.current.to;
   const q = useNodeEnergy(
     {
       tagKey: 'e_act_del',

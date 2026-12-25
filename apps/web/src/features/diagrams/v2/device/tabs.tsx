@@ -406,9 +406,9 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   const hasTag = (k: string) => tags.some((t) => t.key === k);
 
   const kwhT = useDeviceEnergy(id, 'e_act_del', tFrom, tTo, energyOk);
-  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo, energyOk);
+  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo, energyOk, true);
   const kvT = useDeviceEnergy(id, 'e_react_del', tFrom, tTo, energyOk);
-  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo, energyOk);
+  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo, energyOk, true);
   const totalKwh = counterToK(r['e_act_del']);
   const totalKvarh = counterToK(r['e_react_del']);
   const recKwh = counterToK(r['e_act_rec']);

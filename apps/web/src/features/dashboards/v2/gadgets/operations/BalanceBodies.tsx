@@ -16,7 +16,8 @@ import {
   useEnergyBalance,
   usePeriodCut,
   isLongRange,
-  openRefetchMs,
+  openPeriodEnd,
+  balanceRefetchMs,
 } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
@@ -68,7 +69,8 @@ function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
       period.grain !== 'hour' &&
       startOfSiteDay(period.current.from) !== period.current.from,
     from: toSiteIso(period.current.from),
-    to: toSiteIso(Math.min(period.current.to, period.now)),
+    to: toSiteIso(openPeriodEnd(period.current.from, period.current.to, period.now)),
+    long: isLongRange(period.current.from, period.current.to),
   };
 }
 
@@ -78,11 +80,12 @@ const kwhCell = (v: number | null) => fmtNumber(v, 0);
 export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to, start, midnightNote, partDayBars } = useRange(doc, preset);
+  const { period, from, to, long, start, midnightNote, partDayBars } = useRange(doc, preset);
   const q = useEnergyBalance(
     node
       ? { nodeId: node, ...(siteId ? { siteId } : {}), tagKey: TAG, from, to, grain: period.grain }
       : null,
+    { long },
   );
   const model = useMemo(() => (q.data?.incomer ? buildBalance(q.data) : null), [q.data]);
   useBodyCsv(
@@ -192,7 +195,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to, start, midnightNote } = useRange(doc, preset);
+  const { period, from, to, long, start, midnightNote } = useRange(doc, preset);
   const base = {
     ...(siteId ? { siteId } : {}),
     tagKey: TAG,
@@ -200,7 +203,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     to,
     grain: period.grain,
   } as const;
-  const top = useEnergyBalance(node ? { nodeId: node, ...base } : null);
+  const top = useEnergyBalance(node ? { nodeId: node, ...base } : null, { long });
   const kids = useMemo(() => (top.data?.children ?? []).map((c, i) => ({ c, i })), [top.data]);
   const subs = useQueries({
     queries: kids.map(({ c }) => ({
@@ -209,7 +212,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api.energyBalance(c.nodeId, { ...base, from: hourReadFrom(base.from) }, signal),
       enabled: c.kind !== 'meter',
-      refetchInterval: openRefetchMs(isLongRange(from, to)),
+      refetchInterval: balanceRefetchMs(long),
     })),
   });
   const table = useMemo(() => {

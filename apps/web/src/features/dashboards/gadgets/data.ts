@@ -34,6 +34,12 @@ export function lifecycle(
   return null;
 }
 
+/** When the figures of these queries were read: the oldest of them; null before any has data. */
+export function readAt(...queries: Array<{ dataUpdatedAt: number }>): number | null {
+  const at = queries.map((q) => q.dataUpdatedAt).filter((t) => t > 0);
+  return at.length > 0 ? Math.min(...at) : null;
+}
+
 /** The live overview only refines a gadget (merges the current value): while it loads the gadget waits, if it fails the gadget still renders. */
 export function liveOptional<T extends { isPending: boolean; refetch: () => unknown }>(q: T) {
   return { isPending: q.isPending, isError: false, error: null, refetch: q.refetch };

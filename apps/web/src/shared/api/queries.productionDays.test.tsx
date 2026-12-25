@@ -152,15 +152,14 @@ describe('day buckets on the production day (F-1b, server summed)', () => {
   });
 });
 
-describe('readsProductionDays: the 92-day limit and the guards (F-1b)', () => {
+describe('readsProductionDays: the 62-day limit and the guards (F-1b)', () => {
   const at = (days: number) => new Date(T0 + days * 86_400_000).toISOString();
   const base = { grain: 'day' as const, from: new Date(T0).toISOString(), cut };
 
-  it('asks for production days past 62 days (no hour-read limit), up to 92', () => {
-    expect(readsProductionDays({ ...base, to: at(63) })).toBe(true);
-    expect(readsProductionDays({ ...base, to: at(92) })).toBe(true);
+  it('asks for production days up to 62 days, not a moment more', () => {
+    expect(readsProductionDays({ ...base, to: at(62) })).toBe(true);
     expect(
-      readsProductionDays({ ...base, to: new Date(T0 + 92 * 86_400_000 + 1).toISOString() }),
+      readsProductionDays({ ...base, to: new Date(T0 + 62 * 86_400_000 + 1).toISOString() }),
     ).toBe(false);
     expect(readsProductionDays({ ...base, to: at(1) })).toBe(true);
   });

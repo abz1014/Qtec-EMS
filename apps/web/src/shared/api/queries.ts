@@ -87,6 +87,17 @@ export function isLongRange(from: string | number, to: string | number): boolean
   return ms(to) - ms(from) >= 27 * 86_400_000;
 }
 
+/**
+ * The end asked for in a period that is still open: now, or for "This month" and longer the last 5-minute step, so
+ * that the request (and with it the cache key) does not change every minute. Cards with the same period get the
+ * same step. `from` and `to` are the whole period.
+ */
+export function openPeriodEnd(from: number, to: number, now: number): number {
+  if (now >= to || !isLongRange(from, to)) return Math.min(to, now);
+  const step = now - (now % LONG_ENERGY_REFETCH_MS);
+  return step > from ? step : now;
+}
+
 /** The interval of an open window: a minute, or 5 minutes for "This month" and longer. */
 export const openRefetchMs = (long: boolean) =>
   long ? LONG_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
@@ -206,6 +217,11 @@ export function useTodayLabel(): string {
  * for a day that does not start on a whole hour (that needs 15-minute data, a later step).
  */
 export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
+  return useTodayEnergyQuery().data;
+}
+
+/** `useTodayEnergy` as a query, for a card that says when its figure was read. */
+export function useTodayEnergyQuery() {
   const devices = useDevices();
   const cut = useCalendarCut();
   const ids = (devices.data ?? []).filter((d) => d.enabled).map((d) => d.id);
@@ -216,7 +232,7 @@ export function useTodayEnergy(): Map<string, TodayEnergy> | undefined {
     day.end,
     cut.settled && !needsSubHourData(cut.rules, cut.timeZone, day.label),
   );
-  return q.data;
+  return q;
 }
 
 /**
@@ -336,8 +352,16 @@ export function hourReadFrom(from: string): string {
   return new Date(Math.ceil(t / 3_600_000) * 3_600_000).toISOString();
 }
 
+/**
+ * The balance's poll interval. A long open period is read again when its request reaches the next 5-minute step
+ * (`openPeriodEnd`); the timer is then only the backstop for a clock that stands still, so it is a minute longer and
+ * does not read each step twice.
+ */
+export const balanceRefetchMs = (long: boolean) =>
+  long ? LONG_ENERGY_REFETCH_MS + OPEN_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
+
 /** GET /nodes/:id/energy-balance. */
-export function useEnergyBalance(p: BalanceParams | null) {
+export function useEnergyBalance(p: BalanceParams | null, opts: { long?: boolean } = {}) {
   return useQuery({
     queryKey: ['energy-balance', p] as const,
     queryFn: ({ signal }) => {
@@ -345,7 +369,8 @@ export function useEnergyBalance(p: BalanceParams | null) {
       return api.energyBalance(nodeId, { ...q, from: hourReadFrom(q.from) }, signal);
     },
     enabled: p !== null,
-    refetchInterval: openRefetchMs(p !== null && isLongRange(p.from, p.to)),
+    // `long` is judged on the whole period: the request stops near now, which is short early in the month
+    refetchInterval: balanceRefetchMs(opts.long ?? (p !== null && isLongRange(p.from, p.to))),
   });
 }
 

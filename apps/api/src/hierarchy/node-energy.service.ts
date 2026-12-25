@@ -45,7 +45,7 @@ import {
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
 /** The longest window summed per production day (it is read from the database as hours). */
-export const MAX_PRODUCTION_DAY_SPAN_MS = 92 * 86_400_000;
+export const MAX_PRODUCTION_DAY_SPAN_MS = MAX_HOUR_SPAN_MS;
 const HOUR_MS = 3_600_000;
 
 export interface NodeEnergyQuery {
@@ -78,9 +78,11 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
     r.fail('time span must not exceed 62 days for grain=hour');
   }
   const dayCut = r.oneOf('dayCut', ['production'] as const, false);
+  // an empty value is a wrong value here: it must not quietly give midnight days
+  if (q.dayCut === '') r.fail('dayCut must be one of production');
   if (r.ok && dayCut && grain !== 'day') r.fail('dayCut needs grain=day');
   if (r.ok && dayCut && to!.getTime() - from!.getTime() > MAX_PRODUCTION_DAY_SPAN_MS) {
-    r.fail('time span must not exceed 92 days with dayCut=production');
+    r.fail('time span must not exceed 62 days with dayCut=production');
   }
   r.done();
   return {
