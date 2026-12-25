@@ -19,6 +19,15 @@ describe('the note of a report on held readings', () => {
     ]);
   });
 
+  it('says "and N more" only past three names, and lists a name two meters share once', () => {
+    const line = (names: string[]) =>
+      heldReportNotes({ open: names.map((name) => ({ name, readings: 1 })), waiting: 0 })[0];
+    expect(line(['A', 'B', 'C'])).toContain('(A, B, C).');
+    expect(line(['A', 'B', 'C', 'D'])).toContain('(A, B, C and 1 more).');
+    expect(line(['Meter', 'Meter', 'Meter', 'Meter'])).toContain('4 readings');
+    expect(line(['Meter', 'Meter', 'Meter', 'Meter'])).toContain('(Meter).');
+  });
+
   it('stays within the 500 characters of a note and keeps its end, however long the names are', () => {
     const open = Array.from({ length: 200 }, (_, i) => ({
       name: `${i} ${'long meter name '.repeat(9)}`.slice(0, 140),

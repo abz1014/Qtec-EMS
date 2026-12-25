@@ -222,6 +222,14 @@ describe('held readings in reports (C-1)', () => {
     await decide('accept', 20);
     // no held row: without the queue the recount has run
     expect(await reportNotes('d-quiet', at(15), at(30))).toEqual([]);
+    // a recount queued for another meter, over the same time, says nothing about this decision
+    const other = tags['d-feed.e_act_del'];
+    await db.query(
+      `INSERT INTO ems_late_range (kind, tag_id, t_from, t_to) VALUES ('counter', $1, $2, $3)`,
+      [other, at(20), at(21)],
+    );
+    expect(await reportNotes('d-quiet', at(15), at(30))).toEqual([]);
+    await db.query('DELETE FROM ems_late_range WHERE tag_id = $1', [other]);
     await queue(20);
     expect(await reportNotes('d-quiet', at(15), at(30))).toEqual(waiting);
     await decide('meter_replaced', 40);
