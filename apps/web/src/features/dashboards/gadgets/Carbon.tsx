@@ -70,6 +70,7 @@ export function useCarbon(ctx: GadgetContext<Options>): GadgetResult<CarbonData>
   const todayKwh = todayIdx >= 0 ? (d.current[todayIdx] ?? null) : null;
   return {
     state: 'ready',
+    updatedAt: energy.updatedAt,
     data: {
       factor,
       todayKwh,

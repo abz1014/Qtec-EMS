@@ -10,11 +10,11 @@ import {
   type MeterCoverage,
 } from '@qtech-ems/contracts';
 import { Pill, QualityValue } from '@/design';
-import { useEnergyBalance } from '@/shared/api/queries';
+import { isLongRange, openPeriodEnd, useEnergyBalance } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
-import { lifecycle } from './data';
+import { lifecycle, readAt } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({});
@@ -82,10 +82,11 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
           siteId: ctx.siteId ?? undefined,
           tagKey: ctx.measurement,
           from: toSiteIso(period.current.from),
-          to: toSiteIso(Math.min(period.current.to, period.now)),
+          to: toSiteIso(openPeriodEnd(period.current.from, period.current.to, period.now)),
           grain: period.grain,
         }
       : null,
+    { long: isLongRange(period.current.from, period.current.to) },
   );
   if (!node) return { state: 'empty', reason: 'Choose a site or area node to balance.' };
   if (hierarchyPending) return { state: 'loading' };
@@ -104,7 +105,7 @@ function useBalance(ctx: GadgetContext<Options>): GadgetResult<BalanceData> {
     };
   if (b.children.length === 0)
     return { state: 'empty', reason: 'This node has nothing below it to compare with.' };
-  return { state: 'ready', data: toBalanceData(b) };
+  return { state: 'ready', data: toBalanceData(b), updatedAt: readAt(q) };
 }
 
 /** The incomer against what is metered below it: one full bar, one bar split per child plus the gap. */

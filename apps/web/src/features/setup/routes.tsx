@@ -71,6 +71,14 @@ export const setupRoutes: RouteObject[] = [
         ),
       },
       {
+        path: '/setup/held-energy',
+        element: (
+          <RequireRole permission="data.read">
+            <V2Entry />
+          </RequireRole>
+        ),
+      },
+      {
         path: '/setup/weather',
         element: (
           <RequireRole permission="data.read">

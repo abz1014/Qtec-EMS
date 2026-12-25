@@ -11,7 +11,7 @@ import {
 import { QualityValue } from '@/design';
 import type { Point } from '@/design/charts';
 import { api } from '@/shared/api/client';
-import { useTodayDayStart, useTodayEnergy, withTodayEnergy } from '@/shared/api/queries';
+import { useTodayDayStart, useTodayEnergyQuery, withTodayEnergy } from '@/shared/api/queries';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import type { OverviewDevice, Trend } from '@/shared/api/types';
 import { describeSource } from '@/shared/hierarchy/resolveSources';
@@ -19,7 +19,7 @@ import { fmtNumber } from '@/shared/lib/format';
 import { CoverageNote } from '@/shared/ui';
 import { meterStateOf } from '@/shared/live/meterState';
 import { combinePoints, type CombineMode } from '../detail/model';
-import { NO_SOURCES, lifecycle } from './data';
+import { NO_SOURCES, lifecycle, readAt } from './data';
 import { MiniSpark } from './MiniSpark';
 import { hhmm } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
@@ -200,7 +200,8 @@ export function lastHour(trends: Trend[], mode: CombineMode, from: number, to: n
 
 function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const q = useLiveOverview(30_000);
-  const today = useTodayEnergy();
+  const todayQ = useTodayEnergyQuery();
+  const today = todayQ.data;
   const dayStart = useTodayDayStart();
   const devices = withTodayEnergy(q.data?.devices ?? [], today).filter(
     (d) => ctx.deviceIds === null || ctx.deviceIds.includes(d.id),
@@ -258,6 +259,8 @@ function useKpi(ctx: GadgetContext<Options>): GadgetResult<KpiData> {
   const ex = todayExtremes(dayTrends, mode, data.value, ctx.period.now);
   return {
     state: 'ready',
+    // today's kWh comes from the energy read, every other measurement from the live overview
+    updatedAt: ctx.measurement === 'today_kwh' && today ? readAt(todayQ) : readAt(q),
     data: {
       ...data,
       spark: lastHour(all(hour), mode, hourFrom, ctx.period.now),

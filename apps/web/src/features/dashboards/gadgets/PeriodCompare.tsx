@@ -8,7 +8,7 @@ import {
 import { QualityValue } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { fmtNumber, fmtSignedPct } from '@/shared/lib/format';
-import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from './data';
+import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
 import {
   alignEnergy,
   bucketAxisLabel,
@@ -121,7 +121,7 @@ export function usePeriodCompare(ctx: GadgetContext<Options>): GadgetResult<Peri
   const data = buildPeriodCompare(ctx, ids, cur.data, prev.data);
   if (data.current.every((v) => v === null))
     return { state: 'empty', reason: 'No energy readings in this period.' };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(cur) };
 }
 
 function View({ data, ctx }: { data: PeriodCompareData; ctx: GadgetContext<Options> }) {
