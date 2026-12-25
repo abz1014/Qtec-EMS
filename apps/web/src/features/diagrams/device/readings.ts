@@ -14,8 +14,8 @@ export interface Reading {
 export type Readings = Record<string, Reading>;
 
 /**
- * Merge /latest (baseline) with the live store (newer wins). The live store carries no units,
- * so units come from /latest or the tag list.
+ * Merge /latest (baseline) with the live store (newer wins). A live counter carries its own unit, which wins: /latest
+ * and the tag list may have been fetched before the collector changed it (F-5). Other units come from those two.
  */
 export function mergeReadings(
   latest: DeviceLatest | undefined,
@@ -31,7 +31,7 @@ export function mergeReadings(
     const cur = out[key];
     const curT = cur?.time ? Date.parse(cur.time) : -Infinity;
     if (cur && Date.parse(lv.t) < curT) continue;
-    out[key] = { value: lv.v, quality: lv.q, time: lv.t, unit: cur?.unit ?? null };
+    out[key] = { value: lv.v, quality: lv.q, time: lv.t, unit: lv.u ?? cur?.unit ?? null };
   }
   return out;
 }
