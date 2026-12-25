@@ -36,6 +36,11 @@ const ProductionDayEntry = lazyPage(
 );
 const WeatherEntry = lazyPage(() => import('@/features/setup/v2/WeatherEntry'), 'WeatherEntry');
 
+const HeldEnergyEntry = lazyPage(
+  () => import('@/features/setup/v2/HeldEnergyEntry'),
+  'HeldEnergyEntry',
+);
+
 const HierarchyEntry = lazyPage(
   () => import('@/features/setup/v2/HierarchyEntry'),
   'HierarchyEntry',
@@ -67,6 +72,7 @@ export function entryForPath(pathname: string): Entry | null {
   if (/^\/setup\/hierarchy\/?$/.test(pathname)) return HierarchyEntry;
   if (/^\/setup\/settings\/?$/.test(pathname)) return SettingsEntry;
   if (/^\/setup\/users\/?$/.test(pathname)) return UsersEntry;
+  if (/^\/setup\/held-energy\/?$/.test(pathname)) return HeldEnergyEntry;
   if (/^\/setup\/alarms\/?$/.test(pathname)) return AlarmRulesEntry;
   if (/^\/setup\/security\/?$/.test(pathname)) return SecurityEntry;
   if (/^\/setup\/kpi-inputs\/?$/.test(pathname)) return KpiInputsEntry;
