@@ -196,6 +196,10 @@
   border-radius: var(--r-sm);
   background: #fff;
 }
+/* on Balance by area the note sits above the table: the same left padding as its cells */
+.op-st-wrap > .op-midnight {
+  padding-left: 10px;
+}
 .op-tbl {
   border-collapse: collapse;
   width: 100%;

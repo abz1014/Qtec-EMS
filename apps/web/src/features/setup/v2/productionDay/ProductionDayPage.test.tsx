@@ -146,4 +146,80 @@ describe('ProductionDayPage', () => {
       expect(screen.getByRole('button', { name: 'Delete rule 2' })).toHaveFocus(),
     );
   });
+
+  it('saves the week-start day, Monday until one is chosen (C1)', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    const select = await screen.findByLabelText('The week starts on');
+    expect(select).toHaveValue('1');
+    const save = screen.getByRole('button', { name: 'Save week start' });
+    expect(off(save)).toBe(true);
+    fireEvent.change(select, { target: { value: '7' } });
+    fireEvent.click(save);
+    expect(await screen.findByText('Week start saved.')).toBeInTheDocument();
+    expect(calls.some((x) => JSON.stringify(x).includes('week-start'))).toBe(true);
+    await waitFor(() => expect(off(save)).toBe(true));
+    expect(select).toHaveValue('7');
+  });
+
+  it('refuses a half-hour day start in the form (C6)', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Change day start or shifts from a date' }),
+    );
+    fireEvent.change(screen.getByLabelText(/Day starts at/), { target: { value: '06:30' } });
+    const from = addLabelDays(new Date().toISOString().slice(0, 10), 5);
+    fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: from } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    expect(await screen.findByText(/day start must be a whole hour/)).toBeInTheDocument();
+    expect(calls.some((x) => JSON.stringify(x).includes('POST'))).toBe(false);
+  });
+
+  it('names the week days Monday (1) to Sunday (7)', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    const select = await screen.findByLabelText('The week starts on');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((o) => [o.getAttribute('value'), o.textContent]),
+    ).toEqual([
+      ['1', 'Monday'],
+      ['2', 'Tuesday'],
+      ['3', 'Wednesday'],
+      ['4', 'Thursday'],
+      ['5', 'Friday'],
+      ['6', 'Saturday'],
+      ['7', 'Sunday'],
+    ]);
+    expect(screen.getByText(/Reports still start the week on Monday\./)).toBeInTheDocument();
+  });
+
+  it.each(['engineer', 'operator', 'viewer'] as const)(
+    'the week start cannot be changed by the %s role',
+    async (role) => {
+      const { qc } = backend(role);
+      wrap(qc, <ProductionDayPage />);
+      const select = await screen.findByLabelText('The week starts on');
+      expect(off(select)).toBe(true);
+      expect(off(screen.getByRole('button', { name: 'Save week start' }))).toBe(true);
+    },
+  );
+
+  it('a half-hour day start is one message, not one per shift', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Change day start or shifts from a date' }),
+    );
+    fireEvent.change(screen.getByLabelText(/Day starts at/), { target: { value: '06:30' } });
+    fireEvent.change(screen.getByLabelText(/Applies from/), {
+      target: { value: addLabelDays(new Date().toISOString().slice(0, 10), 5) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    expect(await screen.findByText(/day start must be a whole hour/)).toBeInTheDocument();
+    expect(screen.queryByText(/must start on a whole hour/)).toBeNull();
+    expect(screen.queryByTestId('form-problem')).toBeNull();
+  });
 });

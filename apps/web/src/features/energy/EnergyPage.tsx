@@ -9,6 +9,7 @@ import {
   unallocatedNote,
   isIncomplete,
   makeNodeLayout,
+  startOfSiteDay,
   type HierarchyKind,
   type MeterCoverage,
   SUB_HOUR_DAY_START_MESSAGE,
@@ -30,7 +31,11 @@ import {
 } from '@/design';
 import { EChart, buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { toEnergy, useDevices, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
-import { productionRangeBlocked, useNodeEnergy } from '@/shared/api/energyQueries';
+import {
+  productionRangeBlocked,
+  readsMonthByMonth,
+  useNodeEnergy,
+} from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -154,15 +159,14 @@ export function EnergyPage() {
   const [customTo, setCustomTo] = useState(() => dateParam('to', Date.now()));
 
   const info = metricInfo(metric);
-  // Today, yesterday and this month are cut on the production day of the site (F-1b); a custom range and the
-  // rolling 7 and 30 days keep their midnight cuts.
+  // Every range is cut on the production day of the site (F-1b, owner answer C3).
   const cut = usePeriodCut();
   const todayText = useTodayLabel();
   // The range only moves at the day start, so a fresh `now` per preset change is enough.
   const range: Range | null = useMemo(
     () =>
       preset === 'custom'
-        ? customRange(customFrom, customTo)
+        ? customRange(customFrom, customTo, cut)
         : presetRange(preset, Date.now(), cut),
     [preset, customFrom, customTo, cut],
   );
@@ -222,10 +226,25 @@ export function EnergyPage() {
     return (node.data?.unassigned ?? []).map((id) => names.get(id) ?? id);
   }, [node.data, devices.data]);
 
+  // month bars read one production month at a time start at the day start: the axis must start there too
+  const cutMonths =
+    !!range &&
+    readsMonthByMonth({
+      grain: effGrain,
+      from: toSiteIso(range.from),
+      to: toSiteIso(range.to),
+      cut: range.cut ?? null,
+    });
   const model = useMemo(
     () =>
-      range ? buildEnergyModel(energyData, selected, { range, grain: effGrain, metric }) : null,
-    [energyData, selected, range, effGrain, metric],
+      range
+        ? buildEnergyModel(energyData, selected, {
+            range: cutMonths ? { ...range, cutMonths } : range,
+            grain: effGrain,
+            metric,
+          })
+        : null,
+    [energyData, selected, range, cutMonths, effGrain, metric],
   );
 
   const pickPreset = (k: PresetKey) => {
@@ -510,6 +529,14 @@ export function EnergyPage() {
           )}
         </div>
       </Panel>
+
+      {/* a long custom range starts at the day start but its bars are whole calendar days (no cut) */}
+      {range && !range.cut && startOfSiteDay(range.from) !== range.from && (
+        <p className="text-xs text-muted">
+          This range is longer than 62 days, so its days and months are cut at midnight, not on the
+          production day. The first and last bars are part days.
+        </p>
+      )}
 
       {devices.isError ? (
         <EmptyState title="Can't load the meter list" description={`${devices.error.message}.`} />
