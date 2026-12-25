@@ -23,7 +23,7 @@ function Get-DefaultLimits {
         MemoryGrowthPct         = 10    # owner answer 67 (and soak test 2a F8a)
         EnergyToleranceWh       = 0     # owner answer 67: equal. The counters are whole Wh, so 0 is possible
         CommFailLimitSeconds    = 20    # soak test 2a F8b: one meter off is noticed within this
-        LineDownLimitSeconds    = 240   # NEW: all meters silent raise "line down" within this (3 failed cycles of up to 20 meters)
+        LineDownLimitSeconds    = 240   # NEW: all meters silent raise "line down" within this. See docs/ops/rehearsal.md: it can take longer
         BufferDrainSeconds      = 600   # soak test 2a 6.3: buffer empty within 10 min of the database returning
         RecoverySeconds         = 180   # soak test 2a 6.5: healthy within 3 min
         MemoryWarmupMinutes     = 60    # soak test 2a F8a: compare with the value after 1 h of uptime
@@ -472,6 +472,13 @@ function Test-DrillResult {
         $from = ConvertTo-Utc $Drill.startedUtc
         $to = (ConvertTo-Utc $Drill.recoveredUtc).AddSeconds($Limits.SampleSeconds)
         $down = @(@($Events) | Where-Object { $_ -and $_.kind -eq 'line_down' -and $_.utc -ge $from -and $_.utc -le $to } | Sort-Object utc)
+        if (-not $down.Count -and $Drill.PSObject.Properties['restoredUtc'] -and $Drill.restoredUtc) {
+            # a short test can end the silence before the limit is over: then nothing is proved either way
+            $silent = [int]((ConvertTo-Utc $Drill.restoredUtc) - $from).TotalSeconds
+            if ($silent -lt $Limits.LineDownLimitSeconds) {
+                return New-Check $id $name 'NOT CHECKED' "no line_down, but the meters were silent for only $silent s, less than the limit of $($Limits.LineDownLimitSeconds) s"
+            }
+        }
         if (-not $down.Count -or ($down[0].utc - $from).TotalSeconds -gt $Limits.LineDownLimitSeconds) {
             return New-Check $id $name 'FAIL' "no line_down within $($Limits.LineDownLimitSeconds) s"
         }

@@ -288,6 +288,13 @@ Describe 'verdict: memory, health, counts, drills, overall' {
             (Test-DrillResult -Drill $n -Events $ev -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
         }
     }
+    It 'does not judge line_down when the silence was shorter than the limit, and fails when it was not' {
+        $d = [pscustomobject]@{ id = 4; day = 1; kind = 'network'; unit = $null; status = 'done'; recovered = $true; note = ''
+            startedUtc = (Format-Utc (At 0)); restoredUtc = (Format-Utc (At 2.5)); recoveredUtc = (Format-Utc (At 3)) }
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED'
+        $d.restoredUtc = Format-Utc (At 5); $d.recoveredUtc = Format-Utc (At 6)
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+    }
     It 'never passes a drill that did not happen or did not recover' {
         $d = $meterDrill.PSObject.Copy(); $d.kind = 'database'
         foreach ($s in 'pending', 'waiting', 'skipped') { $d.status = $s; (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED' }
