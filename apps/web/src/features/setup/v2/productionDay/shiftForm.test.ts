@@ -54,9 +54,10 @@ describe('shift form', () => {
     ).toMatch(/length/);
   });
 
-  it('accepts a half-hour day start and quarter-hour lengths, and prints the shifts', () => {
-    const f = { from: '2026-12-20', dayStart: '06:30', shifts: [{ name: 'All', hours: '24' }] };
+  it('accepts only whole-hour day starts and lengths (C6), and prints the shifts', () => {
+    const f = { from: '2026-12-20', dayStart: '07:00', shifts: [{ name: 'All', hours: '24' }] };
     expect(checkRuleForm(f, '2026-12-18').ok).toBe(true);
+    expect(checkRuleForm({ ...f, dayStart: '06:30' }, '2026-12-18').ok).toBe(false);
     expect(shiftsText(DEFAULT.shifts)).toBe('A 06:00-14:00, B 14:00-22:00, C 22:00-06:00');
   });
 
