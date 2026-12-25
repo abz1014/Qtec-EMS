@@ -29,6 +29,12 @@ interface RunRow {
 }
 
 /** Every column except file_bytes, plus the requester's display name. */
+/**
+ * Report runs deleted by one statement of the clean-up. A file is up to 20 MiB and one statement must end within the
+ * server's limit of 10 s: 50 files in one took 20 s on the test machine, 5 are about a fifth of that limit.
+ */
+const PURGE_STEP = 5;
+
 const RUN_COLS = `r.id, r.site_id, r.template, r.format, r.status, r.params, r.error, r.requested_by,
   u.display_name AS requested_by_name, r.requested_at, r.started_at, r.finished_at, r.file_name, r.file_size`;
 const RUN_FROM = 'FROM report_run r LEFT JOIN app_user u ON u.id = r.requested_by';
@@ -166,11 +172,30 @@ export class PgReportRunRepository extends ReportRunRepository {
 
   async purge(cutoff: Date, batch: number): Promise<number> {
     assertPurgeBatch(batch);
-    return this.db.execute(
-      `DELETE FROM report_run WHERE id IN
-         (SELECT id FROM report_run WHERE requested_at < $1
-            AND status NOT IN ('queued', 'running') ORDER BY requested_at, id LIMIT $2)`,
-      [cutoff, batch],
-    );
+    let gone = 0;
+    let step = PURGE_STEP;
+    while (gone < batch) {
+      const want = Math.min(step, batch - gone);
+      let n: number;
+      try {
+        n = await this.db.execute(
+          `DELETE FROM report_run WHERE id IN
+             (SELECT id FROM report_run WHERE requested_at < $1
+                AND status NOT IN ('queued', 'running') ORDER BY requested_at, id LIMIT $2)`,
+          [cutoff, want],
+        );
+      } catch (err) {
+        if (want > 1) {
+          step = 1; // a slow disk may still manage one file at a time
+          continue;
+        }
+        // what is gone stays gone and is reported; the next night goes on, and fails here if it still cannot
+        if (gone > 0) return gone;
+        throw err;
+      }
+      gone += n;
+      if (n < want) break;
+    }
+    return gone;
   }
 }
