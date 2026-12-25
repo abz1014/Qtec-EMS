@@ -243,10 +243,13 @@ export function zonedToInstant(
   tz: string,
 ): number {
   const wall = Date.UTC(y, month - 1, day, 0, minutes, 0);
-  const o1 = zoneOffsetMs(wall - zoneOffsetMs(wall, tz), tz);
-  const guess = wall - o1;
-  const o2 = zoneOffsetMs(guess, tz);
-  return o2 === o1 ? guess : wall - o2;
+  // the offsets in force a day either side; a clock change near this wall time lies between them
+  const before = zoneOffsetMs(wall - 86_400_000, tz);
+  const after = zoneOffsetMs(wall + 86_400_000, tz);
+  const shown = [before, after]
+    .filter((offset) => zoneOffsetMs(wall - offset, tz) === offset)
+    .map((offset) => wall - offset);
+  return shown.length > 0 ? Math.min(...shown) : wall - before;
 }
 
 const dateKey = (y: number, m: number, d: number) =>

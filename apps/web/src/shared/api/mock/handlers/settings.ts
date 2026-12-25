@@ -46,6 +46,8 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
     emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
+    demandIntervalMin: 30,
+    demandMethod: 'fixed',
     ...edits,
   };
   return json(settings);

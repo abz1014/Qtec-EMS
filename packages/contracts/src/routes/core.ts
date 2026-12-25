@@ -23,6 +23,7 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "GET /energy": "data.read",
   "GET /energy/nodes": "data.read",
   "GET /energy/average": "data.read",
+  "GET /demand": "data.read",
   "GET /events": "data.read",
   "GET /data-health": "data.read",
   "GET /sites": "data.read",
@@ -32,7 +33,8 @@ export const CORE_ROUTES: Record<string, RouteAccess> = {
   "GET /hierarchy/revisions/:revision": "data.read",
   "GET /nodes/:id/energy-balance": "data.read",
   "GET /settings/site/:id": "data.read",
-  "PUT /settings/site/:id": "limits.write",
+  // Any limit additionally needs limits.write (checked against the body); the demand setup alone does not.
+  "PUT /settings/site/:id": "settings.write",
   "GET /library": "data.read",
   "GET /library/items/:id": "data.read",
   // Scope 'shared' additionally needs library.write.shared (checked against the body / stored item).

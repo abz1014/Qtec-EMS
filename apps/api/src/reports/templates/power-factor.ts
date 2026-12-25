@@ -23,7 +23,9 @@ import {
   clip,
   numText,
   rangeText,
-  reportWindow,
+  energyReadGrain,
+  reportWindowFor,
+  shapeEnergy,
   resolveScope,
   snapshotForWindow,
   rollupLabel,
@@ -107,7 +109,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       pfThreshold(params.options); // a bad option is refused before any data is read
       const now = ports.now();
-      const win = reportWindow(params, now);
+      const win = await reportWindowFor(ports, params, now, signal);
       const site = snapshotForWindow(
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win.from,
@@ -120,16 +122,20 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         resolveLimit('pfAlarmMin', { pfAlarmMin: settings.pfAlarmMin ?? null }).value,
       );
       const query = (tagKey: string) =>
-        abortable(signal, () =>
-          ports.nodeEnergy(
-            {
-              siteId: site.siteId,
-              tagKey,
-              from: new Date(win.from),
-              to: new Date(win.to),
-              grain: win.grain,
-            },
-            signal,
+        abortable(signal, async () =>
+          // a production window's days and months are added up from hours (F-1c)
+          shapeEnergy(
+            win,
+            await ports.nodeEnergy(
+              {
+                siteId: site.siteId,
+                tagKey,
+                from: new Date(win.from),
+                to: new Date(win.to),
+                grain: energyReadGrain(win),
+              },
+              signal,
+            ),
           ),
         );
       const [active, reactive] = await Promise.all([query(ENERGY_TAG), query(REACTIVE_TAG)]);
@@ -182,6 +188,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
 
       const notes = [
         ...(win.notice ? [win.notice] : []),
+        ...win.longPeriodNotes,
         ...scopeNotes(scope),
         ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
         ...(leftOut

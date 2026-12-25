@@ -1,6 +1,7 @@
 import type { EventItem } from '@qtech-ems/contracts';
 import type { AlarmV2Dto } from './contract';
 import { fmtDateTime } from './model';
+import { isHousekeeping, isPartialOffline, kindMeta } from '@/features/events/model';
 
 export interface SystemEvent {
   /** Epoch ms. */
@@ -28,23 +29,18 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
 
 /** Events of the device-event feed. Communication events are left out: the communication alarms carry them. */
 export function eventsFromFeed(items: readonly EventItem[]): SystemEvent[] {
-  return (
-    items
-      .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
-      // the collector's all-clear after its own start is housekeeping, not something that happened
-      .filter((e) => !(e.kind === 'partial_read_restored' && e.detail?.['start'] === true))
-      .map((e) => {
-        const [cat, dot, base] = KIND_CAT[e.kind] ?? [
-          'System',
-          '' as const,
-          e.kind.replace(/_/g, ' '),
-        ];
-        const msg = e.detail?.['message'];
-        const text =
-          typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;
-        return { t: Date.parse(e.time), cat, dot, text };
-      })
-  );
+  return items
+    .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
+    .filter((e) => !isHousekeeping(e))
+    .map((e) => {
+      const [cat, dot, base]: [string, SystemEvent['dot'], string] = isPartialOffline(e)
+        ? ['Data', '', kindMeta(e.kind, e.detail).label]
+        : (KIND_CAT[e.kind] ?? ['System', '', e.kind.replace(/_/g, ' ')]);
+      const msg = e.detail?.['message'];
+      const text =
+        typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;
+      return { t: Date.parse(e.time), cat, dot, text };
+    });
 }
 
 /** The alarm waits its delay before it is raised, so the device event it belongs to is older; never by more than this. */

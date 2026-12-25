@@ -12,6 +12,7 @@ import {
   ratingProblems,
   setIcon,
   setRating,
+  setSupplyType,
   takesIcon,
   takesRating,
   toEditNodes,
@@ -195,5 +196,26 @@ describe('supply, transformer, icon and ratings', () => {
       'at most 10,000,000',
     );
     expect(ratingProblems(setRating(base, 'tx', 'ratingKva', 1600))).toEqual([]);
+  });
+});
+
+describe('supply type (F-2)', () => {
+  it('is kept through the editing model, the signature and the validator', () => {
+    const doc = [n('site', null, 'site'), n('grid', 'site', 'supply', { supplyType: 'generator' })];
+    const nodes = fromDocNodes(doc);
+    expect(nodes.find((x) => x.id === 'grid')?.supplyType).toBe('generator');
+    const solar = setSupplyType(nodes, 'grid', 'solar');
+    expect(solar.find((x) => x.id === 'grid')?.supplyType).toBe('solar');
+    expect(signature(solar)).not.toBe(signature(nodes));
+    expect(validateHierarchy({ siteId: 's', nodes: solar })).toEqual([]);
+    expect(
+      'supplyType' in setSupplyType(solar, 'grid', undefined).find((x) => x.id === 'grid')!,
+    ).toBe(false);
+  });
+  it('is refused on a node that is not a supply', () => {
+    const bad = [n('site', null, 'site', { supplyType: 'solar' })];
+    expect(validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code)).toContain(
+      'supply_type_not_allowed',
+    );
   });
 });

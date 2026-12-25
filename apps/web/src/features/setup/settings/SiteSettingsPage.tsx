@@ -1,6 +1,11 @@
 import { PageHead } from '@/features/setup/v2/PageHead';
 import {
+  DEFAULT_DEMAND_SETUP,
   DEFAULT_NOT_SET_TEXT,
+  DEMAND_INTERVALS,
+  DEMAND_METHODS,
+  type DemandIntervalMin,
+  type DemandMethod,
   type SiteSettings,
   type SiteSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -50,15 +55,25 @@ function SettingsForm({ data }: { data: SiteSettings }) {
         string
       >,
   );
+  // the demand calculation is not a limit: it stays with the roles that could change it before
+  const demandReason = useDisabledReason('settings.write');
+  const intervalNow = data.demandIntervalMin ?? DEFAULT_DEMAND_SETUP.intervalMin;
+  const methodNow = data.demandMethod ?? DEFAULT_DEMAND_SETUP.method;
+  const [interval, setInterval] = useState<DemandIntervalMin>(intervalNow);
+  const [method, setMethod] = useState<DemandMethod>(methodNow);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const parsed = FIELDS.map((f) => ({ f, ...parse(text[f.name], f) }));
   // only the changed fields are sent, so the audit log names exactly what changed
-  const changes: SiteSettingsUpdate = Object.fromEntries(
-    parsed
-      .filter((p) => !p.error && p.value !== (data[p.f.name] ?? null))
-      .map((p) => [p.f.name, p.value]),
-  );
+  const changes: SiteSettingsUpdate = {
+    ...Object.fromEntries(
+      parsed
+        .filter((p) => !p.error && p.value !== (data[p.f.name] ?? null))
+        .map((p) => [p.f.name, p.value]),
+    ),
+    ...(interval !== intervalNow ? { demandIntervalMin: interval } : {}),
+    ...(method !== methodNow ? { demandMethod: method } : {}),
+  };
   const dirty = Object.keys(changes).length > 0;
   const invalid = parsed.some((p) => !!p.error);
 
@@ -73,17 +88,22 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
-    if (reason || invalid || !dirty) return;
+    if (demandReason || invalid || !dirty) return;
     m.mutate(changes);
   };
+  // without the limits permission only the demand calculation can have changed
   const saveReason =
-    reason ?? (invalid ? 'Fix the highlighted fields first' : !dirty ? 'No changes to save' : null);
+    (demandReason ? reason : null) ??
+    (invalid ? 'Fix the highlighted fields first' : !dirty ? 'No changes to save' : null);
 
   return (
     <form onSubmit={submit} className="grid gap-4" noValidate>
       {reason && (
         <p role="status" className="q-hed-readonly m-0">
-          <b>{reason}.</b> You can read the values but not edit them.
+          <b>{reason}.</b>{' '}
+          {demandReason
+            ? 'You can read the values but not edit them.'
+            : 'You can read the limits but not edit them. You can change the demand calculation.'}
         </p>
       )}
       <p className="m-0 text-sm text-muted">
@@ -112,6 +132,43 @@ function SettingsForm({ data }: { data: SiteSettings }) {
           ))}
         </fieldset>
       ))}
+      <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
+        <legend className="mb-1 p-0 text-sm font-semibold">Demand calculation</legend>
+        <Field
+          label="Demand interval"
+          hint="Set it to match the utility meter's programming or the bill. The default is 30 minutes. Not used by the screens, reports, cost or alarms yet; they switch in the next update."
+        >
+          <select
+            className="q-input"
+            value={interval}
+            disabled={!!demandReason}
+            onChange={(e) => setInterval(Number(e.target.value) as DemandIntervalMin)}
+          >
+            {DEMAND_INTERVALS.map((i) => (
+              <option key={i} value={i}>
+                {i} minutes
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field
+          label="Demand method"
+          hint="Fixed blocks start on the clock (00:00, 00:30, ...); sliding looks at the last interval every minute. Not used by the screens, reports, cost or alarms yet; they switch in the next update."
+        >
+          <select
+            className="q-input"
+            value={method}
+            disabled={!!demandReason}
+            onChange={(e) => setMethod(e.target.value as DemandMethod)}
+          >
+            {DEMAND_METHODS.map((x) => (
+              <option key={x} value={x}>
+                {x === 'fixed' ? 'Fixed blocks' : 'Sliding'}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </fieldset>
       {msg && (
         <p
           role={msg.ok ? 'status' : 'alert'}

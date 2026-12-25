@@ -60,7 +60,8 @@ describe("limits and targets", () => {
   });
 
   it("only an admin may change them", () => {
-    expect(ROUTE_ACCESS["PUT /settings/site/:id"]).toBe("limits.write");
+    // engineers reach the route for the demand setup; the handler refuses them any limit (settings e2e)
+    expect(ROUTE_ACCESS["PUT /settings/site/:id"]).toBe("settings.write");
     expect(hasPermission("admin", "limits.write")).toBe(true);
     expect(hasPermission("engineer", "limits.write")).toBe(false);
   });

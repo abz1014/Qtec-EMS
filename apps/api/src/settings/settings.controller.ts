@@ -1,16 +1,31 @@
-import { BadRequestException, Body, Controller, Get, Param, Put, Req } from '@nestjs/common';
-import { SiteSettings, SiteSettingsUpdateSchema } from '@qtech-ems/contracts';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Inject,
+  Param,
+  Put,
+  Req,
+} from '@nestjs/common';
+import { SiteSettings, SiteSettingsUpdateSchema, hasPermission } from '@qtech-ems/contracts';
+import type { AppConfig } from '../config';
+import { APP_CONFIG } from '../db/db.service';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { formatIssues } from '../common/zod';
 import { SettingsService } from './settings.service';
 
+const DEMAND_KEYS: ReadonlySet<string> = new Set(['demandIntervalMin', 'demandMethod']);
+
 @Controller('settings')
 export class SettingsController {
   constructor(
     private readonly settings: SettingsService,
     private readonly audit: AuditService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /** Any authenticated user (data.read): the dashboards need the contract MDI. */
@@ -19,9 +34,12 @@ export class SettingsController {
     return this.settings.getSite(id);
   }
 
-  /** Admin only. Omitted keys stay as they are; null clears one. */
+  /**
+   * The limits are admin only (`limits.write`); the demand interval and method alone stay open to engineers
+   * (`settings.write`), as before. Omitted keys stay as they are; null clears one.
+   */
   @Put('site/:id')
-  @Requires('limits.write')
+  @Requires('settings.write')
   async put(
     @Param('id') id: string,
     @Body() body: unknown,
@@ -29,6 +47,11 @@ export class SettingsController {
   ): Promise<SiteSettings> {
     const parsed = SiteSettingsUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
+    const limits = Object.keys(parsed.data).filter((k) => !DEMAND_KEYS.has(k));
+    // AUTH=off checks no role anywhere (loopback dev and demo)
+    const checked = (this.config.auth ?? 'on') !== 'off';
+    if (checked && limits.length > 0 && !hasPermission(req.user!.role, 'limits.write'))
+      throw new ForbiddenException('Only administrators can change limits and targets');
     const res = await this.settings.updateSite(id, parsed.data);
     await this.audit.record(req, {
       action: 'settings_update',

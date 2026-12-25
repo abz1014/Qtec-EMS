@@ -106,14 +106,22 @@ const PARTIAL_READ_TEXT = 'Partial read: check the register map or meter templat
 /** No acknowledgement is asked for the data-gap record: the line alarm is the one to answer. */
 export const LINE_GAP_ACK_NOTE = 'no separate acknowledgement: see the line or gateway alarm';
 
-/** One ended outage whose data-health alarms are folded into one record. */
+/** A meter-offline message waits this long (owner answer G4); a meter leaves a data gap fold on the same time. */
+export const COMM_HOLD_MS = 60_000;
+/** Status changes kept per meter to work out its own data gap. */
+const STATUS_LOG_MAX = 200;
+
+/**
+ * One ended outage whose data-health alarms are folded into one record. Each meter's own gap is worked out from its
+ * status changes (live status and the collector's events) by one rule, see `ownGap`.
+ */
 interface Gap {
   devs: string[];
   from: number;
   to: number;
-  /** When each meter answered again (absent: not seen back yet). */
-  back: Map<string, number>;
-  /** Meters that left the fold early: a full good hour, or offline again after the line came back. */
+  /** Each meter's gap once its end is known: a flapping meter's later changes push the old ones off its log. */
+  times: Map<string, { start: number; end: number }>;
+  /** Meters that left the fold early: a full good hour, or lost again for longer than the message hold. */
   released: Set<string>;
 }
 /**
@@ -138,6 +146,14 @@ const STATE_CHECKS: ReadonlySet<SystemCheck> = new Set([
   'line_gap',
   'partial_read',
 ]);
+
+const newGap = (devs: readonly string[], from: number, to: number): Gap => ({
+  devs: [...devs],
+  from,
+  to,
+  times: new Map(),
+  released: new Set(),
+});
 
 /** Warning level -> the alarm level of the same limit. */
 const ALARM_LEVEL_OF: Readonly<Record<string, string>> = { lo: 'lolo', hi: 'hihi', warn: 'high' };
@@ -172,6 +188,8 @@ export class AlarmEngineCore {
   private readonly health = new Map<string, number | null>();
   private disabledDevices = new Set<string>();
   private upstreamUp = true;
+  /** When the live stream last came back (0: never lost). */
+  private upstreamSince = 0;
 
   private readonly totals = { high: 0, medium: 0, low: 0, info: 0, unacked: 0, shelved: 0 };
   private lastCountsKey = '';
@@ -227,8 +245,8 @@ export class AlarmEngineCore {
   /** Outages that ended less than LINE_GAP_KEEP_MS ago: their meters' data-health alarms are folded (G3). */
   private gaps = new Map<string, Gap>();
   private gapDevs = new Set<string>();
-  /** Latest `comm_restored` (or online report) of each meter, for a gap that is registered later. */
-  private returnedAt = new Map<string, number>();
+  /** When each meter's status changed, oldest first. A lost live stream is not a change of the meter. */
+  private statusLog = new Map<string, { t: number; online: boolean }[]>();
   /** Disabled or retired devices: their alarms are suppressed (excluded from counts, not closed). */
   setDisabledDevices(ids: Iterable<string>, now: number): EngineOutput {
     this.disabledDevices = new Set(ids);
@@ -355,10 +373,14 @@ export class AlarmEngineCore {
     return this.finish(out);
   }
 
-  /** Device online/offline from the relay. */
-  deviceStatus(deviceId: string, online: boolean, now: number): EngineOutput {
+  /**
+   * Device online/offline from the relay. `streamLost`: the relay reports the meter offline only because it lost
+   * the collector's stream, so nothing is known about the meter.
+   */
+  deviceStatus(deviceId: string, online: boolean, now: number, streamLost = false): EngineOutput {
     const out = emptyOutput();
     let dev = this.live.get(deviceId);
+    const changed = dev?.online !== online;
     if (!dev) {
       dev = { online, values: new Map(), newestT: 0 };
       this.live.set(deviceId, dev);
@@ -367,8 +389,10 @@ export class AlarmEngineCore {
     if (online)
       for (const [conn, ds] of [...this.lines])
         if (ds.includes(deviceId)) this.setLine(conn, null, now, out, true);
-    if (online) this.meterBack(deviceId, now, now, out);
-    else this.meterLost(deviceId, now, now, out);
+    if (changed && (online || !streamLost)) {
+      this.noteStatus(deviceId, online, now);
+      this.followGaps(deviceId, now, out);
+    }
     for (const u of this.idx.get(deviceId)?.get('@online') ?? []) this.evalUnit(u, now, out);
     return this.finish(out);
   }
@@ -376,6 +400,7 @@ export class AlarmEngineCore {
   /** The live data source (relay upstream) went down or came back. */
   setUpstream(up: boolean, now: number): EngineOutput {
     const out = emptyOutput();
+    if (up && !this.upstreamUp) this.upstreamSince = now;
     this.upstreamUp = up;
     this.setSystemState('upstream_down', '', !up, now, out);
     for (const u of this.commUnits) this.evalUnit(u, now, out);
@@ -440,6 +465,7 @@ export class AlarmEngineCore {
       if (now - since >= LINE_START_GRACE_MS) this.setLine(conn, null, now, out);
     for (const [conn, g] of [...this.gaps])
       if (now - g.to >= LINE_GAP_KEEP_MS) this.dropGap(conn, now, out);
+    this.releaseLost(now, out);
     this.lineStarts = this.lineStarts.filter((o) => now - o.t < 24 * 3600_000);
     for (const [conn, downAt] of [...this.lineDownAt]) {
       const left = this.lineStarts.some(
@@ -492,6 +518,7 @@ export class AlarmEngineCore {
   /** 30 s event poll: collector events (`counter_reset`, `watchdog_restart`, `service_stop`, `line_down`, `line_restored`). */
   events(records: readonly EngineEvent[], now: number): EngineOutput {
     const out = emptyOutput();
+    let statusChanged = false;
     for (const e of records) {
       const dk = `${e.kind}:${e.id}`;
       if (this.seenEvents.has(dk)) continue;
@@ -501,10 +528,9 @@ export class AlarmEngineCore {
       if (e.kind === 'counter_reset' && e.deviceId) {
         for (const u of this.idx.get(e.deviceId)?.get('@counter_reset') ?? [])
           this.raiseEvent(u, e.time, null, out);
-      } else if (e.kind === 'comm_restored' && e.deviceId) {
-        this.meterBack(e.deviceId, e.time, now, out);
-      } else if (e.kind === 'comm_fail' && e.deviceId) {
-        this.meterLost(e.deviceId, e.time, now, out);
+      } else if ((e.kind === 'comm_restored' || e.kind === 'comm_fail') && e.deviceId) {
+        this.noteStatus(e.deviceId, e.kind === 'comm_restored', e.time);
+        statusChanged = true;
       } else if ((e.kind === 'partial_read' || e.kind === 'partial_read_restored') && e.deviceId) {
         this.partialRead(e.deviceId, e.kind === 'partial_read', e.detail, now, out);
       } else if (e.kind === 'watchdog_restart') {
@@ -534,6 +560,11 @@ export class AlarmEngineCore {
         }
       }
     }
+    // after all of them: a loss and its return in one batch are judged together
+    if (statusChanged) {
+      this.releaseLost(now, out);
+      this.refreshGaps(now, out);
+    }
     return this.finish(out);
   }
 
@@ -547,13 +578,19 @@ export class AlarmEngineCore {
   ): void {
     const rule = this.sysRule('partial_read');
     if (!rule) return;
+    let renamed: Inst[] = [];
     if (active) {
       const blocks = (detail as { blocks?: unknown } | null | undefined)?.blocks;
       const names = Array.isArray(blocks) ? blocks.filter((x) => typeof x === 'string') : [];
-      this.lazyUnit(rule, deviceId).label =
+      const label =
         names.length > 0 ? `${PARTIAL_READ_TEXT} (${names.join(', ')})` : PARTIAL_READ_TEXT;
+      const u = this.lazyUnit(rule, deviceId);
+      if (u.label !== label) renamed = [...u.insts.values()].filter((i) => isActiveState(i.state));
+      u.label = label;
     }
     this.setSystemState('partial_read', deviceId, active, now, out);
+    // other blocks fail now than the open warning names
+    for (const inst of renamed) this.emitUpdate(out, inst);
   }
 
   // ---------------------------------------------------------------- operator actions
@@ -1066,7 +1103,6 @@ export class AlarmEngineCore {
       for (const [c, ds] of [...this.lines])
         if (c !== conn && ds.length > 0 && ds.every((x) => devices.includes(x)))
           this.setLine(c, null, now, out);
-      for (const d of devices) this.returnedAt.delete(d);
       this.lines.set(conn, devices);
       this.lineDownAt.set(conn, now);
       if (!this.outageFrom.has(conn)) this.outageFrom.set(conn, now);
@@ -1082,7 +1118,7 @@ export class AlarmEngineCore {
     const oldGapDevs = this.gapDevs;
     let gapDropped = false;
     if (gap && gap.devs.length > 0 && this.rules.get(SYS_LINE_GAP)?.enabled !== false)
-      this.gaps.set(conn, this.newGap(gap.devs, gap.from, gap.to));
+      this.gaps.set(conn, newGap(gap.devs, gap.from, gap.to));
     // a new outage replaces the gap of the last one; dropped here, after the meters are in the new line (no flicker)
     else if (devices && this.gaps.delete(conn)) gapDropped = true;
     if (gap || gapDropped) this.gapDevs = this.foldedGapDevs();
@@ -1133,41 +1169,82 @@ export class AlarmEngineCore {
       this.rules.get(SYS_LINE_GAP)?.enabled === false
     )
       return;
-    this.gaps.set(conn, this.newGap(devs, from, to));
+    this.gaps.set(conn, newGap(devs, from, to));
     this.syncGaps(now, out);
   }
 
-  private newGap(devs: readonly string[], from: number, to: number): Gap {
-    const back = new Map<string, number>();
-    for (const d of devs) {
-      const at = this.returnedAt.get(d) ?? (this.live.get(d)?.online === true ? to : undefined);
-      if (at !== undefined && at >= from) back.set(d, at);
-    }
-    return { devs: [...devs], from, to, back, released: new Set() };
+  private noteStatus(deviceId: string, online: boolean, t: number): void {
+    let log = this.statusLog.get(deviceId);
+    if (!log) this.statusLog.set(deviceId, (log = []));
+    // a replayed event can be older than a live status that arrived first
+    let i = log.length;
+    while (i > 0 && log[i - 1]!.t > t) i--;
+    log.splice(i, 0, { t, online });
+    if (log.length <= STATUS_LOG_MAX) return;
+    for (const g of this.gaps.values()) if (g.devs.includes(deviceId)) this.ownGap(g, deviceId);
+    log.shift();
   }
 
-  /** A meter answers again: the end of its own gap. */
-  private meterBack(deviceId: string, at: number, now: number, out: EngineOutput): void {
-    this.returnedAt.set(deviceId, at);
+  /**
+   * A meter's own gap. Start: when it went offline, if it was already offline as the outage began, else the start of
+   * the outage. End: its first answer at or after the start of the outage (null: not seen back). The earliest end
+   * ever found stands.
+   */
+  private ownGap(g: Gap, deviceId: string): { start: number; end: number | null } {
+    const known = g.times.get(deviceId);
+    let start: number | null = null;
+    for (const x of this.statusLog.get(deviceId) ?? []) {
+      if (x.t >= g.from) {
+        if (!x.online) continue;
+        if (known && known.end <= x.t) return known;
+        const found = { start: start ?? g.from, end: x.t };
+        g.times.set(deviceId, found);
+        return found;
+      }
+      if (x.online) start = null;
+      else start ??= x.t;
+    }
+    return known ?? { start: start ?? g.from, end: null };
+  }
+
+  /** A status change of a meter: its gap times, and whether it leaves the fold. */
+  private followGaps(deviceId: string, now: number, out: EngineOutput): void {
+    if (![...this.gaps.values()].some((g) => g.devs.includes(deviceId))) return;
+    this.releaseLost(now, out);
+    this.refreshGaps(now, out);
+  }
+
+  /**
+   * A meter that is lost again after it was back leaves the fold once its communication-lost alarm has outlasted the
+   * message hold without being folded into a line alarm: a second outage of the whole line has its event by then.
+   */
+  private releaseLost(now: number, out: EngineOutput): void {
+    // without the stream nothing says a meter is still lost
+    if (!this.upstreamUp) return;
     let changed = false;
     for (const g of this.gaps.values())
-      if (g.devs.includes(deviceId) && !g.back.has(deviceId) && at >= g.from) {
-        g.back.set(deviceId, at);
-        changed = true;
+      for (const d of g.devs) {
+        if (g.released.has(d) || this.lineDevs.has(d)) continue;
+        const { end } = this.ownGap(g, d);
+        if (end === null) continue;
+        const rule = this.idx.get(d)?.get('@online')?.[0]?.rule;
+        const need = (rule?.delayOnS ?? 0) * 1000 + COMM_HOLD_MS;
+        let lost: number | null = null;
+        let long = false;
+        for (const x of this.statusLog.get(d) ?? []) {
+          if (x.t <= end) continue;
+          // only the time the stream was there to see counts
+          if (!x.online) lost ??= Math.max(x.t, this.upstreamSince);
+          else if (lost !== null) {
+            long ||= x.t - lost >= need;
+            lost = null;
+          }
+        }
+        if (long || (lost !== null && now - lost >= need)) {
+          g.released.add(d);
+          changed = true;
+        }
       }
-    if (changed) this.refreshGaps(now, out);
-  }
-
-  /** Offline again after it was back: its alarms are its own, not the old outage's. */
-  private meterLost(deviceId: string, at: number, now: number, out: EngineOutput): void {
-    let changed = false;
-    for (const g of this.gaps.values()) {
-      const back = g.back.get(deviceId);
-      if (back !== undefined && at > back && !g.released.has(deviceId)) {
-        g.released.add(deviceId);
-        changed = true;
-      }
-    }
     if (changed) this.syncGaps(now, out);
   }
 
@@ -1181,8 +1258,9 @@ export class AlarmEngineCore {
     if (pct === null || this.live.get(deviceId)?.online === false) return;
     let changed = false;
     for (const g of this.gaps.values()) {
-      const back = g.back.get(deviceId);
-      if (back === undefined || g.released.has(deviceId)) continue;
+      if (!g.devs.includes(deviceId) || g.released.has(deviceId)) continue;
+      const back = this.ownGap(g, deviceId).end;
+      if (back === null) continue;
       for (const u of this.units.values()) {
         const r = u.rule;
         if (u.deviceId !== deviceId || r.type !== 'data_health' || !u.live) continue;
@@ -1253,10 +1331,10 @@ export class AlarmEngineCore {
       }
       const extra = {
         meters: g.devs.map((d) => {
-          const back = g.back.get(d);
+          const { start, end } = this.ownGap(g, d);
           return {
             deviceId: d,
-            minutes: back === undefined ? null : Math.max(1, Math.round((back - g.from) / 60_000)),
+            minutes: end === null ? null : Math.max(1, Math.round((end - start) / 60_000)),
           };
         }),
       };

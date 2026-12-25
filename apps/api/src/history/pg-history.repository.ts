@@ -9,6 +9,7 @@ import {
   LastGoodRecord,
   DeviceRecord,
   DataHourRecord,
+  DemandMinuteRecord,
   EnergyRecord,
   UnallocatedRecord,
   EventRecord,
@@ -25,14 +26,6 @@ const DEVICE_COLUMNS = `device.id, device.name, device.template, device.unit_id,
 const DEVICE_FROM = 'device LEFT JOIN app.device_retirement r ON r.device_id = device.id';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
-/**
- * How far back (days) the search for a meter's last good reading looks. null = no limit, which scans a tag's whole
- * history when the meter never had a good reading (266 ms compressed, 3.6 s uncompressed on the reviewer's probe).
- * TODO: owner answer pending. The horizon, and the wording when nothing is found inside it, are the owner's choice;
- * do not pick a value here until it is given.
- */
-export const LAST_GOOD_LOOKBACK_DAYS: number | null = null;
-
 /** The energy rollups cut days at site midnight (Asia/Karachi, UTC+5 all year). */
 const SITE_OFFSET_MS = 5 * 3_600_000;
 
@@ -235,6 +228,47 @@ export class PgHistoryRepository extends HistoryRepository {
     }
   }
 
+  async demandMinutes(
+    tagIds: number[],
+    kwhFactors: number[],
+    from: Date,
+    to: Date,
+  ): Promise<DemandMinuteRecord[]> {
+    if (tagIds.length === 0) return [];
+    // A retired meter is read only up to its retirement date (OD-05), like `energy`.
+    const cuts = await this.retirementCuts(tagIds, to);
+    const upto = tagIds.map((id) => cuts.get(id) ?? to.toISOString());
+    // Status 0 only: an estimated (gap), reset or rollover minute is never used for demand. Rows are read from the
+    // window itself. A measured-zero stretch is one status 0 row of span_minutes, spread over its minutes; one that
+    // began before the window is found through energy_zero_stretch (0021), however long it is.
+    const rows = await this.db.query<{ ts: Date; kwh: number; n_ok: number }>(
+      `WITH f AS (
+         SELECT * FROM unnest($1::integer[], $2::float8[], $5::timestamptz[]) AS f(tag_id, factor, upto)
+       ), m AS (
+         SELECT g.minute, e.delta::float8 * f.factor / e.span_minutes AS kwh
+           FROM f
+           JOIN energy_1m e ON e.tag_id = f.tag_id
+          CROSS JOIN LATERAL generate_series(e.bucket, e.bucket + (e.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE e.status = 0 AND e.bucket >= $3::timestamptz AND e.bucket < $4::timestamptz
+            AND g.minute < f.upto
+         UNION ALL
+         SELECT g.minute, 0
+           FROM f
+           JOIN energy_zero_stretch z
+             ON z.tag_id = f.tag_id AND z.cur_time > $3::timestamptz AND z.bucket < $3::timestamptz
+          CROSS JOIN LATERAL generate_series(
+                  z.bucket, z.bucket + (z.span_minutes - 1) * INTERVAL '1 minute', INTERVAL '1 minute') AS g(minute)
+          WHERE g.minute >= $3::timestamptz AND g.minute < f.upto
+       )
+       SELECT minute AS ts, sum(kwh)::float8 AS kwh, count(*)::int AS n_ok
+         FROM m
+        GROUP BY minute
+        ORDER BY minute`,
+      [tagIds, kwhFactors, from.toISOString(), to.toISOString(), upto],
+    );
+    return rows.map((r) => ({ ts: r.ts, kwh: Number(r.kwh), n_ok: Number(r.n_ok) }));
+  }
+
   /** tag id -> ISO end for the tags of retired devices whose date is before the window end
    * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
   private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {
@@ -390,26 +424,17 @@ export class PgHistoryRepository extends HistoryRepository {
     return rows.map((r) => ({ device_id: r.device_id, first_bucket: r.first_bucket }));
   }
 
-  async lastGoodAnalogSamples(deviceIds: string[], before: Date): Promise<LastGoodRecord[]> {
+  /**
+   * Read from device_last_good (migration 0026), which the collector keeps: no history search. A value later than the
+   * database clock (left by a clock that has since been corrected) is ignored, so it cannot hide an outage.
+   */
+  async lastGoodReadings(deviceIds: string[]): Promise<LastGoodRecord[]> {
     if (deviceIds.length === 0) return [];
-    const params: unknown[] = [deviceIds, before.toISOString()];
-    let lower = '';
-    if (LAST_GOOD_LOOKBACK_DAYS !== null) {
-      params.push(new Date(before.getTime() - LAST_GOOD_LOOKBACK_DAYS * 86_400_000).toISOString());
-      lower = 'AND s.bucket >= $3::timestamptz';
-    }
-    const rows = await this.db.query<{ device_id: string; last_bucket: Date }>(
-      `SELECT t.device_id, MAX(f.last_bucket) AS last_bucket
-         FROM tag t
-        CROSS JOIN LATERAL (SELECT s.bucket AS last_bucket
-                              FROM sample_1m s
-                             WHERE s.tag_id = t.id AND s.n_good > 0 AND s.bucket < $2::timestamptz ${lower}
-                             ORDER BY s.bucket DESC LIMIT 1) f
-        WHERE NOT t.is_counter AND t.device_id = ANY($1::text[])
-        GROUP BY t.device_id`,
-      params,
+    return this.db.query<LastGoodRecord>(
+      `SELECT device_id, last_good_at AS last_bucket FROM device_last_good
+        WHERE device_id = ANY($1::text[]) AND last_good_at <= now()`,
+      [deviceIds],
     );
-    return rows.map((r) => ({ device_id: r.device_id, last_bucket: r.last_bucket }));
   }
 
   async collectorStatus(): Promise<CollectorStatusRecord> {

@@ -7,7 +7,10 @@ import {
   type SiteSettings,
 } from '@qtech-ems/contracts';
 
-export type FieldName = Exclude<keyof SiteSettings, 'siteId'>;
+export type FieldName = Exclude<
+  keyof SiteSettings,
+  'siteId' | 'demandIntervalMin' | 'demandMethod'
+>;
 
 export interface LimitField {
   name: FieldName;

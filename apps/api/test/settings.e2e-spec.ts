@@ -7,6 +7,7 @@ import { Fixture, createFixture } from './db-fixture';
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
+const DEMAND_DEFAULT = { demandIntervalMin: 30, demandMethod: 'fixed' };
 /** A site where none of the "Limits and targets" numbers was entered. */
 const NO_LIMITS = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null]));
 
@@ -46,6 +47,7 @@ describe('site settings e2e', () => {
     expect(r.status).toBe(200);
     expect(r.body).toEqual({
       ...NO_LIMITS,
+      ...DEMAND_DEFAULT,
       siteId: 's1',
       contractMdiKw: null,
       emissionFactorKgPerKwh: null,
@@ -66,6 +68,7 @@ describe('site settings e2e', () => {
     const r = await get('/settings/site/s1');
     expect(r.body).toEqual({
       ...NO_LIMITS,
+      ...DEMAND_DEFAULT,
       siteId: 's1',
       contractMdiKw: 1500,
       emissionFactorKgPerKwh: null,
@@ -85,6 +88,7 @@ describe('site settings e2e', () => {
       expect(a.status).toBe(200);
       expect(a.body).toEqual({
         ...NO_LIMITS,
+        ...DEMAND_DEFAULT,
         siteId: 's1',
         contractMdiKw: 1800,
         emissionFactorKgPerKwh: null,
@@ -92,6 +96,7 @@ describe('site settings e2e', () => {
       const b = await call('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.45 });
       expect(b.body).toEqual({
         ...NO_LIMITS,
+        ...DEMAND_DEFAULT,
         siteId: 's1',
         contractMdiKw: 1800,
         emissionFactorKgPerKwh: 0.45,
@@ -109,6 +114,7 @@ describe('site settings e2e', () => {
         siteId: 's1',
         contractMdiKw: null,
         emissionFactorKgPerKwh: 0.45,
+        ...DEMAND_DEFAULT,
       });
       expect((await get('/settings/site/s1')).body.contractMdiKw).toBeNull();
       const audit = await c.query(
