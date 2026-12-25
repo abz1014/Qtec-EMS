@@ -21,7 +21,7 @@ Paths use the layout made by `tools/dev-admin-setup.ps1`. Use the real folder of
    C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml
    ```
 
-   Common reasons: a wrong path (`templates_dir`), a meter template name that does not exist, a `password:` key in the file (not allowed), `health.listen` not on loopback, a typing mistake in the YAML.
+   Common reasons: a wrong path (`templates_dir`), a meter template name that does not exist, an energy counter with no unit or an unknown unit (for example `KWH` or `GWh`), a `password:` key in the file (not allowed), `health.listen` not on loopback, a typing mistake in the YAML.
 3. Read the log and the Windows Event Log (start errors are written there too):
 
    ```powershell

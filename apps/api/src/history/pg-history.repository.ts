@@ -66,7 +66,7 @@ export class PgHistoryRepository extends HistoryRepository {
 
   findTags(pairs: ReadonlyArray<readonly [string, string]>): Promise<TagInfo[]> {
     return this.db.query<TagInfo>(
-      `SELECT t.id, t.device_id, t.key, t.unit, t.is_counter
+      `SELECT t.id, t.device_id, t.key, t.unit, t.is_counter, t.meta->>'counter_factor' AS counter_factor
          FROM unnest($1::text[], $2::text[]) AS p(device_id, key)
          JOIN tag t ON t.device_id = p.device_id AND t.key = p.key`,
       [pairs.map((p) => p[0]), pairs.map((p) => p[1])],

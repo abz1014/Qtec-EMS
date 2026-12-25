@@ -88,10 +88,16 @@ export class DemandService {
         (d) => [d, DEMAND_COUNTER_KEY] as const,
       ),
     );
-    const counters = new Map<string, { id: number; factor: number }>();
+    const counters = new Map<string, { id: number; factor: number; stepKwh: number }>();
     for (const t of tags) {
       const factor = t.is_counter ? counterKwhFactor(t.unit) : null;
-      if (factor !== null) counters.set(t.device_id, { id: t.id, factor });
+      // readings are saved in `unit`; the meter's own step is that unit times counter_factor (a MWh meter: Wh, 1000000)
+      if (factor !== null)
+        counters.set(t.device_id, {
+          id: t.id,
+          factor,
+          stepKwh: factor * Number(t.counter_factor ?? 1),
+        });
     }
 
     const sources = new Set<string>();
@@ -140,7 +146,7 @@ export class DemandService {
         `Incomer "${d}" has no usable "${DEMAND_COUNTER_KEY}" kWh counter: its intervals are not measured`,
       );
     for (const d of sources)
-      if ((counters.get(d)?.factor ?? 0) >= 1000)
+      if ((counters.get(d)?.stepKwh ?? 0) >= 1000)
         warnings.push(`Incomer "${d}" counts in MWh: the steps are too coarse for a demand figure`);
 
     const calc = calcDemand(minutes, 1, setup, q.from.getTime(), q.to.getTime(), now.getTime());

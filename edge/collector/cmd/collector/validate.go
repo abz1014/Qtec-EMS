@@ -64,6 +64,12 @@ func printPlan(w io.Writer, cfg *config.Config, reg *registry.Registry) {
 			for _, b := range d.Blocks {
 				p("    block %-8s fc%d wire start %d count %d rate %s, %d tags\n",
 					b.Name, b.FC, b.WireStart, b.Count, b.Rate, len(b.Tags))
+				for _, tr := range b.Tags {
+					if tr.Spec.Counter != nil {
+						prec, _ := tr.Spec.Counter.FloatPrec()
+						p("      %s: stored in %s, register x %s\n", tr.Key, tr.Unit, tr.Spec.Counter.FloatString(prec))
+					}
+				}
 				if b.Rate == config.RateFast {
 					fastReq++
 				} else {
