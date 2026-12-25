@@ -30,6 +30,7 @@ CREATE TABLE app.meter_replacement (
   -- what an undo needs to put back (filled by the save, R5-6); all optional
   old_retired_at_before  timestamptz,
   old_retired_by_before  text,
+  old_retired_set_at_before timestamptz,
   new_node_before        jsonb,
   bill_connection_before uuid,
   place_device_before        text,
@@ -51,7 +52,8 @@ CREATE TABLE app.meter_replacement (
     AND char_length(old_ct_ratio) <= 40 AND char_length(old_pt_ratio) <= 40
     AND char_length(new_ct_ratio) <= 40 AND char_length(new_pt_ratio) <= 40
     AND char_length(new_serial) <= 80 AND char_length(note) <= 500),
-  CONSTRAINT meter_replacement_undone_chk CHECK (undone_by IS NULL OR undone_at IS NOT NULL)
+  CONSTRAINT meter_replacement_undone_chk CHECK (
+    (undone_by IS NULL OR undone_at IS NOT NULL) AND (undone_at IS NULL OR isfinite(undone_at)))
 );
 COMMENT ON COLUMN app.meter_replacement.old_retired_at_before IS
   'Retirement date of the old meter before this link was saved; empty = it had none';
@@ -65,6 +67,8 @@ COMMENT ON COLUMN app.meter_replacement.place_device_before IS
   'Meter at the node before the save (the new meter may be there already); empty = none';
 COMMENT ON COLUMN app.meter_replacement.new_bill_connection_before IS
   'Utility connection of the new meter before the save; empty = none. No key: the connection may be gone';
+COMMENT ON COLUMN app.meter_replacement.old_retired_set_at_before IS
+  'When that retirement date was entered';
 CREATE UNIQUE INDEX meter_replacement_old_uq ON app.meter_replacement (old_device_id) WHERE undone_at IS NULL;
 CREATE UNIQUE INDEX meter_replacement_new_uq ON app.meter_replacement (new_device_id) WHERE undone_at IS NULL;
 CREATE INDEX meter_replacement_site_idx ON app.meter_replacement (site_id);
@@ -81,6 +85,13 @@ BEGIN
   -- writers of one site take turns, so two of them cannot each add one half of a loop, and a link cannot be added
   -- to a chain while its newest link is being undone
   PERFORM pg_advisory_xact_lock(hashtextextended('meter_replacement:' || NEW.site_id, 0));
+  -- undone is final, for the stamp too: what was undone stays as the record
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.undone_at IS NOT NULL THEN
+      RAISE EXCEPTION 'an undone replacement stays undone; save a new one'
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_undone_final';
+    END IF;
+  END IF;
   IF NEW.undone_at IS NOT NULL THEN
     -- only the newest link of a chain can be undone
     IF TG_OP = 'UPDATE' THEN

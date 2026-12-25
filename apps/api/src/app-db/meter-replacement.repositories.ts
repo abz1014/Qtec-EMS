@@ -18,6 +18,7 @@ export interface MeterReplacementRow extends PlaceLink {
   /** The `...Before` values are what an undo puts back. */
   oldRetiredAtBefore: Date | null;
   oldRetiredByBefore: string | null;
+  oldRetiredSetAtBefore: Date | null;
   newNodeBefore: unknown;
   billConnectionBefore: string | null;
   placeDeviceBefore: string | null;

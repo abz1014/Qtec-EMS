@@ -25,7 +25,8 @@ describe('migration 0036 meter replacement', () => {
     await c.query(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
     await c.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
       SELECT x.id, x.site, x.id, 'generic', x.unit, 'tcp1', true
-        FROM (VALUES ('a', 's1', 1), ('b', 's1', 2), ('c', 's1', 3), ('d', 's1', 4), ('far', 's2', 5)) x(id, site, unit)`);
+        FROM (VALUES ('a', 's1', 1), ('b', 's1', 2), ('c', 's1', 3), ('d', 's1', 4), ('far', 's2', 5), ('far2', 's2', 6))
+             x(id, site, unit)`);
   });
   afterAll(async () => {
     await c?.end();
@@ -184,6 +185,7 @@ describe('migration 0036 meter replacement', () => {
       bill_connection_before: '00000000-0000-4000-8000-000000000009',
       place_device_before: 'b',
       new_bill_connection_before: '00000000-0000-4000-8000-000000000008',
+      old_retired_set_at_before: T2,
     });
     const [r] = (
       await c.query(
@@ -192,7 +194,7 @@ describe('migration 0036 meter replacement', () => {
             AND NOT attnotnull AND col_description(attrelid, attnum) IS NOT NULL`,
       )
     ).rows;
-    expect(r.n).toBe(6);
+    expect(r.n).toBe(7);
   });
 
   it.each(['REPEATABLE READ', 'SERIALIZABLE'])(
@@ -240,7 +242,7 @@ describe('migration 0036 meter replacement', () => {
     await refused({}, 'meter_replacement_chain_order');
   });
 
-  it('refuses a chain that closes on itself, also after an undo is taken back', async () => {
+  it('refuses a chain that closes on itself, and an undo cannot be taken back', async () => {
     await insert();
     const back = { old_device_id: 'b', new_device_id: 'a', old_end_at: T2, new_start_at: T2 };
     await refused(back, 'meter_replacement_loop');
@@ -254,7 +256,7 @@ describe('migration 0036 meter replacement', () => {
       c.query(
         `UPDATE app.meter_replacement SET undone_at = NULL, undone_by = NULL WHERE old_device_id = 'a'`,
       ),
-    ).rejects.toMatchObject({ constraint: 'meter_replacement_loop' });
+    ).rejects.toMatchObject({ constraint: 'meter_replacement_undone_final' });
   });
 
   it('two writers at once cannot close a loop', async () => {
@@ -317,6 +319,97 @@ describe('migration 0036 meter replacement', () => {
     } finally {
       await c.query('ROLLBACK');
     }
+  });
+
+  it('keeps an undone link as it is: its stamp cannot be changed or taken away', async () => {
+    await insert();
+    await c.query('BEGIN');
+    try {
+      await c.query('SET LOCAL ROLE ems_app_rw');
+      await undo();
+      for (const change of [
+        `undone_at = '1999-01-01'`,
+        `undone_at = 'infinity'`,
+        `undone_by = 'other'`,
+        'undone_at = NULL, undone_by = NULL',
+      ]) {
+        await c.query('SAVEPOINT s');
+        await expect(c.query(`UPDATE app.meter_replacement SET ${change}`)).rejects.toMatchObject({
+          code: '23514',
+          constraint: 'meter_replacement_undone_final',
+        });
+        await c.query('ROLLBACK TO SAVEPOINT s');
+      }
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
+
+  it.each(['infinity', '-infinity'])('refuses an undo stamped %s', async (stamp) => {
+    await insert();
+    await expect(
+      c.query(`UPDATE app.meter_replacement SET undone_at = $1`, [stamp]),
+    ).rejects.toMatchObject({ constraint: 'meter_replacement_undone_chk' });
+  });
+
+  it('still lets a meter change site and be deleted with its links, undone ones too', async () => {
+    await insert();
+    await undo();
+    await insert(later('c', 'd', 'n2'));
+    await c.query('BEGIN');
+    try {
+      await c.query(`UPDATE device SET site_id = 's2' WHERE id IN ('b', 'd')`);
+      await c.query(`DELETE FROM device WHERE id IN ('b', 'd')`);
+      const left = await c.query('SELECT 1 FROM app.meter_replacement');
+      expect(left.rowCount).toBe(0);
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
+
+  it('lets the application role update no column but the undo stamp', async () => {
+    await insert();
+    const columns = (
+      await c.query(
+        `SELECT attname FROM pg_attribute
+          WHERE attrelid = 'app.meter_replacement'::regclass AND attnum > 0 AND NOT attisdropped
+            AND attname NOT IN ('undone_at', 'undone_by')`,
+      )
+    ).rows.map((r) => r.attname as string);
+    expect(columns.length).toBeGreaterThan(20);
+    await c.query('BEGIN');
+    try {
+      await c.query('SET LOCAL ROLE ems_app_rw');
+      for (const column of columns) {
+        await c.query('SAVEPOINT s');
+        await expect(
+          c.query(`UPDATE app.meter_replacement SET ${column} = ${column}`),
+        ).rejects.toMatchObject({ code: '42501' });
+        await c.query('ROLLBACK TO SAVEPOINT s');
+      }
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
+
+  it('keeps places of two sites apart even with the same node id', async () => {
+    await insert();
+    await insert({ site_id: 's2', old_device_id: 'far', new_device_id: 'far2' });
+  });
+
+  it.each([
+    ['old_ct_ratio', 40],
+    ['old_pt_ratio', 40],
+    ['new_ct_ratio', 40],
+    ['new_pt_ratio', 40],
+    ['new_serial', 80],
+  ])('limits %s to %i characters', async (column, length) => {
+    await refused({ [column]: 'x'.repeat(length + 1) }, 'meter_replacement_text_chk');
+    await insert({ [column]: 'x'.repeat(length) });
+  });
+
+  it('refuses a new start alone that is infinite', async () => {
+    await refused({ new_start_at: 'infinity' }, 'meter_replacement_minute_chk');
   });
 
   it('down drops the table and the check function, up works again', async () => {
