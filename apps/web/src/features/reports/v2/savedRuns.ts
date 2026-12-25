@@ -43,6 +43,18 @@ export function parseRunDoc(doc: unknown): RunDoc | null {
   return p.success ? { kind: 'preview', doc: p.data } : null;
 }
 
+/**
+ * Why a stored run gets no grand total, or null when its source totals may be added: one source, or sources recorded
+ * as not overlapping when the run was made. A meter is never added together with the meters below it, and today's
+ * plant tree is not asked, because it may have changed since.
+ */
+export function savedTotalBlock(doc: EnergyUsageReportDoc): string | null {
+  if (doc.sources.length < 2 || doc.sourcesDisjoint) return null;
+  return doc.notes.some((n) => n.startsWith('Some sources overlap'))
+    ? 'No grand total: some sources include the same meters.'
+    : 'No total: this older report may count the same energy twice. Generate it again to see a total.';
+}
+
 /** The Period column of a stored run; "—" when its document is not (or cannot be) read. */
 export function periodCell(doc: unknown): string {
   const run = doc === undefined ? null : parseRunDoc(doc);
