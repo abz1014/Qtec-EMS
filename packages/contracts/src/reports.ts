@@ -214,6 +214,8 @@ export type ReportChart = z.infer<typeof ReportChartSchema>;
  */
 export const ReportModelSchema = /* @__PURE__ */ z.object({
   title: /* @__PURE__ */ z.string().max(200),
+  /** One line shown above the subtitle, such as why a commissioning report is incomplete. */
+  banner: /* @__PURE__ */ z.string().max(500).optional(),
   subtitle: /* @__PURE__ */ z.string().max(500),
   generatedAt: /* @__PURE__ */ z.string().min(10).max(40),
   generatedBy: /* @__PURE__ */ z.string().max(200),
@@ -228,7 +230,7 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
   /** Labels of the meta lines when "Site", "Sources", "Period" and "Rollup" do not fit the report (commissioning). */
   metaLabels: /* @__PURE__ */ z
     .object({
-      site: /* @__PURE__ */ z.string().max(40).optional(),
+      site: /* @__PURE__ */ z.string().max(40),
       sources: /* @__PURE__ */ z.string().max(40),
       period: /* @__PURE__ */ z.string().max(40),
       rollup: /* @__PURE__ */ z.string().max(40),
