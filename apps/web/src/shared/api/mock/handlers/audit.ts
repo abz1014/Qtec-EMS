@@ -31,7 +31,11 @@ const SEED: ReadonlyArray<{
     actor: 'engineer',
     targetType: 'site',
     targetId: 'site1',
-    detail: { contractMdiKw: 1100 },
+    detail: {
+      contractMdiKw: 1100,
+      voltageWarnPct: 5,
+      previous: { contractMdiKw: 1000, voltageWarnPct: null },
+    },
   },
   {
     action: 'hierarchy.save',

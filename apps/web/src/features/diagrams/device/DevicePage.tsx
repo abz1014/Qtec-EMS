@@ -3,7 +3,13 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { RotateCw } from 'lucide-react';
 import { Button, Panel, Tabs } from '@/design';
 import { ApiError } from '@/shared/api/client';
-import { useDevice, useDeviceLatest, useDeviceTags, useDevices } from '@/shared/api/queries';
+import {
+  useDevice,
+  useDeviceLatest,
+  useDeviceTags,
+  useDevices,
+  useSiteSettings,
+} from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useLiveDevice, useLiveStatus } from '@/shared/live/useLive';
 import { useMeterState } from '@/shared/live/useMeterState';
@@ -42,7 +48,8 @@ export function DevicePage() {
     () => mergeReadings(latest.data, live, tags.data),
     [latest.data, live, tags.data],
   );
-  const limits = useMemo(() => deviceLimits(tags.data), [tags.data]);
+  const site = useSiteSettings(hierarchy.data?.siteId).data;
+  const limits = useMemo(() => deviceLimits(tags.data, site), [tags.data, site]);
 
   const notFound = device.error instanceof ApiError && device.error.status === 404;
   if (notFound) {

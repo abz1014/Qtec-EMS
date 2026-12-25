@@ -1,3 +1,5 @@
+import type { SiteLimits } from '@qtech-ems/contracts';
+
 /** Per-meter reference values from the template tag metadata (same keys the device page uses). */
 export interface DeviceRefs {
   nominalV: number | null;
@@ -36,6 +38,18 @@ export function refsFromTags(
     tolHz: metaNum(['freq'], 'tolerance'),
     pfMin: metaNum(['pf_total'], 'min'),
     kwFactor: unit === 'w' ? 0.001 : unit === 'mw' ? 1000 : 1,
+  };
+}
+
+/** The meter's own value wins; where it has none, the site's "Limits and targets" value (null = built-in). */
+export function withSiteLimits(r: DeviceRefs, site: SiteLimits): DeviceRefs {
+  return {
+    ...r,
+    nominalV: r.nominalV ?? site.vlnNominalV,
+    tolPct: r.tolPct ?? site.voltageAlarmPct,
+    nominalHz: r.nominalHz ?? site.freqNominalHz,
+    tolHz: r.tolHz ?? site.freqWarnHz,
+    pfMin: r.pfMin ?? site.pfAlarmMin,
   };
 }
 
