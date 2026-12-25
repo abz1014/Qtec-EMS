@@ -274,5 +274,4 @@ export class AlarmRulesController {
       throw new ConflictException({ ...body, details: { ...body.details, savedByYou: true } });
     }
   }
-
 }

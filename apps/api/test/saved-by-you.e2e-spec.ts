@@ -96,10 +96,15 @@ describe('a repeated save (PostgreSQL)', () => {
 
   it('hierarchy: the newest revision carries the name of who saved it', async () => {
     const cur = await call('first', 'GET', '/hierarchy?siteId=s1');
-    const doc = { siteId: 's1', nodes: [{ id: 'plant', parentId: null, kind: 'site', name: 'Plant' }] };
+    const doc = {
+      siteId: 's1',
+      nodes: [{ id: 'plant', parentId: null, kind: 'site', name: 'Plant' }],
+    };
     const put = await call('first', 'PUT', '/hierarchy?siteId=s1', doc, cur.body.revision);
     expect(put.status).toBe(200);
-    expect((await call('first', 'PUT', '/hierarchy?siteId=s1', doc, cur.body.revision)).status).toBe(409);
+    expect(
+      (await call('first', 'PUT', '/hierarchy?siteId=s1', doc, cur.body.revision)).status,
+    ).toBe(409);
     const revisions = await call('first', 'GET', '/hierarchy/revisions?siteId=s1&limit=1');
     expect(revisions.body[0]).toMatchObject({ revision: put.body.revision, createdBy: 'first' });
   });
