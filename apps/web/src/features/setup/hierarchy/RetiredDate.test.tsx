@@ -126,6 +126,31 @@ describe('RetiredDate (C-4, OD-05)', () => {
     await waitFor(() => expect(screen.queryByTestId('retired-suggestion-mtr-10')).toBeNull());
   });
 
+  it('each meter is offered its own last reading', async () => {
+    const last: Record<string, string> = {
+      '/devices/mtr-10/retirement': '2026-12-01T03:15:00.000Z',
+      '/devices/mtr-11/retirement': '2026-11-20T10:00:00.000Z',
+    };
+    const { qc } = backend('admin', (method, path) =>
+      method === 'GET' && last[path]
+        ? Response.json({ deviceId: path.split('/')[2], lastGoodAt: last[path] })
+        : undefined,
+    );
+    wrap(
+      qc,
+      <>
+        {ui(null)}
+        <RetiredDate deviceId="mtr-11" name="Meter 11" siteId="s1" retiredAt={null} />
+      </>,
+    );
+    expect(await screen.findByTestId('retired-suggestion-mtr-10')).toHaveTextContent(
+      'Last good reading: 1 Dec 2026, 08:15',
+    );
+    expect(await screen.findByTestId('retired-suggestion-mtr-11')).toHaveTextContent(
+      'Last good reading: 20 Nov 2026, 15:00',
+    );
+  });
+
   it('says a meter with no date is not counted, and an admin can set it', async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, ui(null));
