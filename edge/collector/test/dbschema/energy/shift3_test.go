@@ -127,6 +127,10 @@ func TestShiftUnitCheckKeepsItsRulesAndRights(t *testing.T) {
 	if may {
 		t.Fatal("the check may be called by any login")
 	}
+	e.one(&may, `SELECT has_function_privilege('ems_app_rw', 'ems_note_shift_late()', 'execute')`)
+	if may {
+		t.Fatal("the trigger function may be called by any login") // the trigger itself needs no right: TestShiftNoteEdges
+	}
 }
 
 // A rejected reading just after the late rows is skipped when the window's end is chosen.
@@ -153,5 +157,64 @@ func TestShiftRecountSkipsARejectedReadingAtTheEnd(t *testing.T) {
 	e.shiftRun(end.Add(5 * time.Minute))
 	if got, want := e.md5Rows(q1m, a), e.md5Rows(q1m, ref); got != want || got == "" {
 		t.Fatalf("energy_1m %s != reference %s", got, want)
+	}
+}
+
+// Three meters with a three-day window each and a limit of 5 meter-days: a meter that no longer fits waits whole, so
+// after every run each meter's total is the counter's difference.
+func TestShiftRecountEveryRunLeavesRightTotals(t *testing.T) {
+	e := newEnv(t)
+	tags := []int{e.tag("a", `{}`), e.tag("b", `{}`), e.tag("c", `{}`)}
+	end := e.recentShift()
+	from := end.Add(-60 * time.Hour)
+	for _, tag := range tags {
+		e.block(tag, from, 0, 0)
+		e.block(tag, from, 3600, 3600)
+	}
+	e.exec(`DELETE FROM ems_shift_late`)
+	e.compute(from, end.Add(time.Hour))
+	for i, tag := range tags {
+		e.block(tag, from, 1, 3599)
+		e.exec(`UPDATE ems_shift_late SET noted_at = $2 WHERE tag_id = $1`, tag, end.Add(time.Duration(i)*time.Minute))
+	}
+	for run := 1; run <= len(tags); run++ {
+		e.exec(`CALL ems_shift_recount($1, p_max_days => 5)`, end.Add(10*time.Minute))
+		for i, tag := range tags {
+			if got := e.sum(tag, from, end.Add(time.Hour)); got != 18000 {
+				t.Fatalf("after run %d meter %d shows %d, want 18000", run, i, got)
+			}
+		}
+		if n := e.count(`SELECT count(*) FROM ems_shift_late`); n != len(tags)-run {
+			t.Fatalf("after run %d: %d notes waiting, want %d", run, n, len(tags)-run)
+		}
+	}
+}
+
+// The job uses its setting max_days; kwh_change in the log is the energy after minus the energy before, in kWh.
+func TestShiftRecountJobLimitAndKwhChange(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.tag("a", `{}`), e.tag("b", `{}`)
+	e.exec(`UPDATE tag SET unit = 'Wh'`)
+	end := e.recentShift()
+	from := end.Add(-time.Hour)
+	for _, tag := range []int{a, b} {
+		e.block(tag, from, 0, 0)
+		e.block(tag, from, 5, 10)
+	}
+	e.exec(`DELETE FROM ems_shift_late`)
+	e.compute(from, end)
+	e.exec(`DELETE FROM ems_recount_log`)
+	for _, tag := range []int{a, b} {
+		e.block(tag, from, 1, 1)
+		e.block(tag, from, 11, 30)
+	}
+	e.exec(`CALL ems_shift_recount_job(0, '{"max_days": 1}')`)
+	if n := e.count(`SELECT count(DISTINCT tag_id) FROM ems_shift_late`); n != 1 {
+		t.Fatalf("%d meters waiting, want 1: the job ignores max_days", n)
+	}
+	// 50 units were counted before (minutes 0 to 10), 150 after (0 to 30)
+	if n := e.count(`SELECT count(*) FROM ems_recount_log
+	                  WHERE energy_before = 50 AND energy_after = 150 AND energy_change = 100 AND kwh_change = 0.1`); n != 1 {
+		t.Fatal("the logged change is not after minus before")
 	}
 }
