@@ -233,7 +233,7 @@ describe('utility connections e2e (PostgreSQL)', () => {
       await call('engineer', 'POST', date, { date: d });
     }
     expect((await state()).warnings.join(' ')).toContain(
-      'the bill from 2027-01-05 to 2027-03-04 is 59 days long',
+      'the bill from 5 January 2027 to 4 March 2027 is 59 days long',
     );
     for (const d of ['2027-01-05', '2027-03-05']) await call('engineer', 'DELETE', `${date}/${d}`);
     expect((await state()).warnings).toEqual([]);
@@ -500,7 +500,9 @@ describe('utility connections e2e (PostgreSQL)', () => {
     ).toMatchObject({ connection: 'Utility connection', after: { date: '2027-11-05' } });
     await call('engineer', 'DELETE', `${date}/2027-11-05`);
     const gone = await call('engineer', 'DELETE', `${date}/2027-11-05`);
-    expect(gone.body.message).toBe('The bill date 2027-11-05 is no longer there. Reload the page.');
+    expect(gone.body.message).toBe(
+      'The bill date 5 November 2027 is no longer there. Reload the page.',
+    );
   });
 
   it('of two people saving at once, one wins and one is told', async () => {

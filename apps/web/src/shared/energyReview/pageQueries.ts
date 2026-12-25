@@ -1,4 +1,5 @@
 /** The queries of the held readings screen and its note, apart from the count that the shell shows. */
+// use imports from ./queries only inside functions
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {

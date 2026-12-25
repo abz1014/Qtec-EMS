@@ -78,7 +78,7 @@ test('MDI not configured is an explicit state, not a zero or a missing gauge', a
   await open(page, '?mdi=off');
   const g = gadget(page, 'Peak demand vs MDI');
   await expect(g).toContainText('MDI not configured');
-  await expect(g).toContainText('Setup › Limits and targets');
+  await expect(g).toContainText('Setup › Utility connection (bill)');
   await expect(g.getByRole('progressbar')).toHaveCount(0);
 });
 
