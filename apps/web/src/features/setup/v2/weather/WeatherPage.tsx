@@ -1,5 +1,6 @@
 import type { WeatherDto, WeatherLocation } from '@qtech-ems/contracts';
-import { useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
@@ -10,7 +11,19 @@ import {
   validateLocation,
   type LocationForm,
 } from './locationForm';
-import { useSaveWeatherLocation, useWeatherLocation, useWeatherNow } from './useWeather';
+import {
+  locationKey,
+  readLocation,
+  useSaveWeatherLocation,
+  useWeatherLocation,
+  useWeatherNow,
+} from './useWeather';
+
+const CHANGED_ELSEWHERE =
+  'Someone changed the location after you opened this page. Nothing was saved. Check it and save again.';
+
+const sameLocation = (a: WeatherLocation | null, b: WeatherLocation | null) =>
+  JSON.stringify(toLocationForm(a)) === JSON.stringify(toLocationForm(b));
 
 const dayRange = (d: { highC: number; lowC: number } | null) =>
   d ? `${Math.round(d.lowC)} to ${Math.round(d.highC)} °C` : '—';
@@ -88,14 +101,8 @@ const differing = (typed: Partial<LocationForm>, stored: LocationForm): Partial<
     KEYS.filter((k) => typed[k] !== undefined && typed[k] !== stored[k]).map((k) => [k, typed[k]]),
   );
 
-/** `latest` reads the stored location again; undefined when it cannot be read. */
-function LocationForm_({
-  saved,
-  latest,
-}: {
-  saved: WeatherLocation | null;
-  latest: () => Promise<{ location: WeatherLocation | null } | undefined>;
-}) {
+function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
+  const qc = useQueryClient();
   const reason = useDisabledReason('settings.write');
   const save = useSaveWeatherLocation();
   // Only what was typed is kept here; every other box shows the stored value, also after a reload.
@@ -122,18 +129,32 @@ function LocationForm_({
           ? 'No changes to save'
           : null);
   const bad = !v.blank && !v.location;
+  // The location as it was when the person began to change it: what they type is a change to that one.
+  const base = useRef(saved);
+  const change = (next: (t: Partial<LocationForm>) => Partial<LocationForm>) => {
+    if (!Object.keys(typed).length) base.current = saved;
+    setTyped(next);
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
     if (saveReason || busy) return;
     const sent = typed;
-    // The location is one record: the boxes not typed in are taken from what is stored at this moment.
+    // The location is one record: if someone else changed it, mixing theirs with what was typed here could make
+    // a place nobody chose.
     setReading(true);
-    const now = await latest();
+    const now = await readLocation().catch(() => undefined);
     setReading(false);
     if (!now) {
       setMsg({ ok: false, text: 'Could not load the location. Nothing was saved.' });
+      return;
+    }
+    if (!sameLocation(now.location, base.current)) {
+      base.current = now.location;
+      qc.setQueryData(locationKey, now);
+      setTyped((t) => differing(t, toLocationForm(now.location)));
+      setMsg({ ok: false, text: CHANGED_ELSEWHERE });
       return;
     }
     const next = validateLocation({ ...toLocationForm(now.location), ...sent });
@@ -141,6 +162,7 @@ function LocationForm_({
     if (!next.blank && !next.location) return;
     save.mutate(next.location, {
       onSuccess: () => {
+        base.current = next.location;
         // what was typed while the save ran stays
         setTyped((t) =>
           Object.fromEntries(KEYS.filter((k) => t[k] !== sent[k]).map((k) => [k, t[k]])),
@@ -156,7 +178,7 @@ function LocationForm_({
   // A box typed back to the stored value is untouched again, but not while a save is changing what is stored.
   const set = (k: keyof LocationForm) => (e: { target: { value: string } }) => {
     const value = e.target.value;
-    setTyped((t) => (busy ? { ...t, [k]: value } : differing({ ...t, [k]: value }, stored)));
+    change((t) => (busy ? { ...t, [k]: value } : differing({ ...t, [k]: value }, stored)));
   };
 
   return (
@@ -219,7 +241,7 @@ function LocationForm_({
         {!ro && (
           <Button
             onClick={() => {
-              setTyped(differing(EXAMPLE_LAHORE, stored));
+              change(() => differing(EXAMPLE_LAHORE, stored));
               setMsg(null);
             }}
           >
@@ -229,7 +251,7 @@ function LocationForm_({
         {!ro && saved && (
           <Button
             onClick={() => {
-              setTyped(differing(toLocationForm(null), stored));
+              change(() => differing(toLocationForm(null), stored));
               setMsg(null);
             }}
           >
@@ -266,15 +288,7 @@ export function WeatherPage() {
             Could not load the location.
           </p>
         )}
-        {q.data && (
-          <LocationForm_
-            saved={saved}
-            latest={async () => {
-              const r = await q.refetch();
-              return r.isError ? undefined : r.data;
-            }}
-          />
-        )}
+        {q.data && <LocationForm_ saved={saved} />}
       </section>
       {q.data && (
         <section className="k2-card" aria-labelledby="k2-test-h">

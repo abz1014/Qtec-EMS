@@ -372,6 +372,13 @@ describe('KPI inputs: a change made from an out-of-date window', () => {
     expect(await values()).toEqual([['production', 1300]]);
   });
 
+  it('refuses an edit when only the unit differs', async () => {
+    const other = { ...was(1300), unit: 'tonnes' };
+    expect((await put({ entries: [entry({ value: 1400, was: other })] })).status).toBe(409);
+    expect((await put({ remove: [{ ...gone, was: other }] })).status).toBe(409);
+    expect(await values()).toEqual([['production', 1300]]);
+  });
+
   it('refuses an edit of an entry that was removed meanwhile: it does not come back', async () => {
     expect((await put({ remove: [{ ...gone, was: was(1300) }] })).status).toBe(200);
     expect((await put({ entries: [entry({ value: 1400, was: was(1300) })] })).status).toBe(409);

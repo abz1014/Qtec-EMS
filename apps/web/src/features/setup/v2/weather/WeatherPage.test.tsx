@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../../testBackend';
@@ -95,15 +96,79 @@ describe('WeatherPage', () => {
     expect(puts()).toEqual([]);
   });
 
-  it('saves only what was changed on top of what is stored when Save is pressed', async () => {
-    const { changeElsewhere, puts } = shared();
-    fireEvent.change(await screen.findByLabelText('Place name'), { target: { value: 'Plant' } });
-    // saved by someone else; this page has not reloaded
-    await changeElsewhere({ latitude: 24.86 }, false);
+  const CHANGED =
+    'Someone changed the location after you opened this page. Nothing was saved. Check it and save again.';
+
+  it.each([
+    ['not reloaded', false],
+    ['reloaded in the background', true],
+  ])(
+    'saves nothing when someone else changed the location meanwhile (page %s)',
+    async (_n, reloaded) => {
+      const { changeElsewhere, puts } = shared();
+      const lat = await screen.findByLabelText('Latitude');
+      fireEvent.change(lat, { target: { value: '31.6' } });
+      await changeElsewhere({ name: 'Karachi', latitude: 24.86, longitude: 67 }, reloaded);
+      fireEvent.click(saveButton());
+      expect(await screen.findByRole('alert')).toHaveTextContent(CHANGED);
+      expect(puts()).toEqual([]);
+      // what is stored now is shown, with what was typed still on top
+      expect(screen.getByLabelText('Place name')).toHaveValue('Karachi');
+      expect(lat).toHaveValue('31.6');
+      // checked and saved again: this is now a choice
+      fireEvent.click(saveButton());
+      expect(await screen.findByText('Location saved.')).toBeInTheDocument();
+      expect(puts()).toEqual([{ name: 'Karachi', latitude: 31.6, longitude: 67 }]);
+    },
+  );
+
+  it('saves nothing when someone else cleared the location meanwhile', async () => {
+    let location: typeof OLD | null = { ...OLD };
+    const { qc, calls } = backend('engineer', (_m, p) =>
+      p === '/weather/location' ? new Response(JSON.stringify({ location })) : undefined,
+    );
+    wrap(qc, <WeatherPage />);
+    fireEvent.change(await screen.findByLabelText('Latitude'), { target: { value: '31.6' } });
+    location = null;
     fireEvent.click(saveButton());
-    expect(await screen.findByText('Location saved.')).toBeInTheDocument();
-    expect(puts()).toEqual([{ name: 'Plant', latitude: 24.86, longitude: 74.3 }]);
-    expect(screen.getByLabelText('Latitude')).toHaveValue('24.86');
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    expect(screen.getByLabelText('Place name')).toHaveValue('');
+  });
+
+  it('with no network and no answer it says so at once, and nothing is sent later', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <WeatherPage />);
+    fireEvent.change(await screen.findByLabelText('Place name'), { target: { value: 'Plant' } });
+    const online = globalThis.fetch;
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(saveButton());
+      expect(
+        await screen.findByText('Could not load the location. Nothing was saved.'),
+      ).toBeInTheDocument();
+    } finally {
+      vi.stubGlobal('fetch', online);
+      await act(async () => {
+        onlineManager.setOnline(true);
+        await new Promise((done) => setTimeout(done, 20));
+      });
+    }
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('with no network but an API that answers (one PC), the save goes out at once', async () => {
+    const { puts } = shared();
+    fireEvent.change(await screen.findByLabelText('Place name'), { target: { value: 'Plant' } });
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(saveButton());
+      expect(await screen.findByText('Location saved.')).toBeInTheDocument();
+      expect(puts()).toEqual([{ name: 'Plant', latitude: 31.5, longitude: 74.3 }]);
+    } finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('a value typed back to the stored one is no change and follows a reload', async () => {
