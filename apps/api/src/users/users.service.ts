@@ -72,7 +72,9 @@ export class UsersService {
 
   async update(actorId: string, id: string, patch: UpdateUserRequest): Promise<UserChange> {
     const user = await this.find(id);
-    const newRole = patch.role !== undefined && patch.role !== user.role;
+    // `roleWas` too: a role that differs from the one read here would let a request put back a role being taken away
+    const newRole =
+      patch.role !== undefined && (patch.role !== user.role || patch.roleWas !== user.role);
     if ((newRole || patch.disabled !== undefined) && id === actorId) {
       throw new ConflictException('You cannot change your own role or disabled flag');
     }

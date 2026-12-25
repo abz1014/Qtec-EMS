@@ -169,6 +169,34 @@ describe('user changes made from an out-of-date window e2e', () => {
     }
   });
 
+  const OWN = 'You cannot change your own role or disabled flag';
+  const takeBack = { role: 'admin', roleWas: 'viewer' };
+
+  it('a request on the own account cannot name another role it was changed from', async () => {
+    await add('own', 'admin');
+    await login('own');
+    const res = await patch('own', takeBack, 'own');
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe(OWN);
+  });
+
+  it('nor take the role back while it is being taken away', async () => {
+    await login('root');
+    await add('low', 'admin');
+    for (let round = 0; round < 40; round += 1) {
+      await users.setRole(ids['low']!, 'admin');
+      await login('low');
+      await Promise.all([
+        patch('low', { role: 'viewer', roleWas: 'admin' }),
+        // sent at slightly different moments, to land on both sides of the other write
+        new Promise((done) => setTimeout(done, round % 8)).then(() =>
+          patch('low', takeBack, 'low'),
+        ),
+      ]);
+      expect((await users.findById(ids['low']!))!.role).toBe('viewer');
+    }
+  }, 120_000);
+
   it('disabling still ends the sessions of that user', async () => {
     await login('root');
     await add('sid', 'viewer');
