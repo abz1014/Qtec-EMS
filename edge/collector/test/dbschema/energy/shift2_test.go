@@ -196,6 +196,9 @@ func TestShiftRecountAndUnitCorrectionOverAShiftEnd(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "A recount of this counter is waiting") {
 		t.Fatalf("correction not refused while a recount waits: %v", err)
 	}
+	if !strings.Contains(err.Error(), "about 10 minutes after that shift ends") {
+		t.Fatalf("the refusal gives no time: %v", err)
+	}
 	e.shiftRun(end.Add(2 * time.Hour))
 	e.exec(`SELECT ems_finish_unit_correction(ems_correct_counter_unit($1, 1000, 'test', 'tester'))`, a)
 	if before, after := e.sum(a, from, end), e.sum(a, end, end.Add(time.Hour)); before != 300000 || after != 300000 {

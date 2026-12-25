@@ -19,7 +19,8 @@
 -- finished shift is corrected as soon as its late readings arrive (owner answer 6 of 2026-12-25). Readings of the
 -- running shift wait for its end. There is no run state: a handled note is deleted, so nothing is counted twice.
 -- One run recounts at most 100 meter-days (answers 46 and 47, job config {"max_days": n}); the oldest notes go first
--- and the rest continues in the next run, a long window from resume_from.
+-- and the rest continues in the next run. Only a window longer than the whole limit is cut and goes on from
+-- resume_from.
 --
 -- The queue ems_shift_late is kept by the down file, like ems_late_range (answer 66).
 
@@ -54,6 +55,7 @@ BEGIN
    GROUP BY n.tag_id;
   RETURN NULL;
 END $$;
+REVOKE ALL ON FUNCTION ems_note_shift_late() FROM PUBLIC;   -- a trigger needs no right to fire
 
 CREATE TRIGGER ems_note_shift_late AFTER INSERT ON counter_reading
   REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION ems_note_shift_late();
@@ -138,7 +140,7 @@ RETURNS void
 LANGUAGE plpgsql STABLE AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM ems_shift_late q WHERE q.tag_id = p_tag) THEN
-    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; it is counted once the shift of the late readings has ended. Try again after that.'
+    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; it is counted once the shift of the late readings has ended. Try again about 10 minutes after that shift ends.'
       USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
   PERFORM ems_check_counter_unit_0030(p_tag, p_factor);
@@ -188,7 +190,7 @@ BEGIN
       JOIN ends e ON e.site_id = d.site_id
      WHERE l.t_from < e.shift_end
      GROUP BY l.tag_id
-     ORDER BY min(l.noted_at), l.tag_id            -- oldest first: a meter cut off by the cap is first next time
+     ORDER BY min(l.noted_at), l.tag_id            -- oldest first: a meter left out by the limit is first next time
   LOOP
     EXIT WHEN v_left <= 0;
     -- the window of ems_late_data_job: from the good reading before the late rows (a rejected one is skipped) to the
@@ -209,6 +211,9 @@ BEGIN
                                             WHERE v.decision = 'reject' AND v.tag_id = c.tag_id
                                               AND v.rejected_time = c.time AND v.rejected_value = c.value)),
                        w.t_to)) + INTERVAL '1 minute';
+    -- a meter that no longer fits waits whole, so its total is never left half counted between runs; it is the oldest
+    -- and goes first next time. Only a window longer than the whole limit is cut.
+    EXIT WHEN v_left < p_max_days AND ceil(extract(epoch FROM (v_to - v_from)) / 86400) > v_left;
     v_days := least(v_left, greatest(1, ceil(extract(epoch FROM (v_to - v_from)) / 86400)::integer));
     v_stop := least(v_to, v_from + v_days * INTERVAL '1 day');
     v_before := ems_energy_sum(w.tag_id, v_from, v_stop);
