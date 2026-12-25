@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException, NotImplementedException } from 
 import { HistoryRepository } from './history.repository';
 import { StatsRecord, StatsRepository, UnsupportedStatsRepository } from './stats.repository';
 import { StatsService, bucketMaxBatchSize, parseStatsQuery } from './stats.service';
+import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 
 const at = (s: string) => new Date(s);
 
@@ -17,7 +18,10 @@ function build(rows: StatsRecord[], refined: Date | null = null) {
     stats: jest.fn(async () => rows),
     refineMinute: jest.fn(async () => refined),
   } as unknown as StatsRepository;
-  return { svc: new StatsService(history, repo), repo };
+  return {
+    svc: new StatsService(history, repo, new UnsupportedMeterReplacementRepository()),
+    repo,
+  };
 }
 
 const row: StatsRecord = {
@@ -153,7 +157,11 @@ describe('StatsService.bucketMax batching', () => {
       }),
       refineMinutes: jest.fn(),
     } as unknown as StatsRepository;
-    return { svc: new StatsService(history, repo), sizes, tags };
+    return {
+      svc: new StatsService(history, repo, new UnsupportedMeterReplacementRepository()),
+      sizes,
+      tags,
+    };
   }
   const windows = (n: number) =>
     Array.from({ length: n }, (_, i) => ({

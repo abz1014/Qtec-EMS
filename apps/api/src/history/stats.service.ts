@@ -1,7 +1,10 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { retirementCutAt } from '@qtech-ems/contracts';
+import { retirementCutAt, type PlaceLink } from '@qtech-ems/contracts';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { QueryReader } from '../common/query-reader';
-import { HistoryRepository } from './history.repository';
+import { currentQuerySignal } from '../db/query-cancel';
+import { HistoryRepository, type DeviceRecord, type TagInfo } from './history.repository';
+import { placePieces, unitFactor, type PlacePiece } from './place-stats';
 import { StatsRepository, StatsSource } from './stats.repository';
 
 export const STATS_MAX_KEYS = 20;
@@ -19,6 +22,8 @@ export function bucketMaxBatchSize(tagCount: number): number {
     Math.min(BUCKET_MAX_BATCH, Math.floor(BUCKET_MAX_CELLS / Math.max(1, tagCount))),
   );
 }
+/** How long the replaced-meter links are kept, so that a request with many reads asks for them once. */
+export const LINKS_KEPT_MS = 2000;
 const STATS_MAX_SPAN_MS = 5 * 365 * 86_400_000;
 
 export interface StatsQuery {
@@ -79,12 +84,34 @@ function cutAtRetirement(
   return cut === null ? to : cut.getTime() > from.getTime() ? cut : from;
 }
 
+const inPlace = (deviceId: string, links: readonly PlaceLink[]): boolean =>
+  links.some((l) => l.oldDeviceId === deviceId || l.newDeviceId === deviceId);
+
 @Injectable()
 export class StatsService {
   constructor(
     private readonly history: HistoryRepository,
     private readonly repo: StatsRepository,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
+
+  private kept?: { at: number; links: PlaceLink[] };
+  private reading?: Promise<PlaceLink[]>;
+
+  /** The links that are not undone, of every site; none where the database cannot hold them. */
+  private async links(): Promise<PlaceLink[]> {
+    if (this.kept && Date.now() - this.kept.at < LINKS_KEPT_MS) return this.kept.links;
+    const read = async () => {
+      const stored = await this.replacements.list();
+      const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+      this.kept = { at: Date.now(), links };
+      return links;
+    };
+    // a job that can be cancelled never shares its read: its cancel must not fail another request
+    if (currentQuerySignal()) return read();
+    this.reading ??= read().finally(() => (this.reading = undefined));
+    return this.reading;
+  }
 
   /** Demand readings per tag and site month (see the repository); the tariff preview keys its kept months on it. */
   demandByMonth(keys: readonly string[], from: Date, to: Date) {
@@ -100,6 +127,8 @@ export class StatsService {
     if (!device) {
       throw new NotFoundException(`device "${deviceId}" not found`);
     }
+    const links = await this.links();
+    if (inPlace(deviceId, links)) return this.placeStats(device, keys, from, to, links);
     // OD-05 (C-4): a retired meter is read only up to its retirement date when that falls inside the window.
     const reported = to;
     to = cutAtRetirement(device, from, to);
@@ -158,6 +187,174 @@ export class StatsService {
     return { deviceId, from: from.toISOString(), to: reported.toISOString(), resolution, stats };
   }
 
+  /** `stats` of a place with replaced meters: each meter over its own part, never added (F-11). */
+  private async placeStats(
+    device: DeviceRecord,
+    keys: string[],
+    from: Date,
+    to: Date,
+    links: readonly PlaceLink[],
+  ): Promise<DeviceStats> {
+    const meter = { enabled: device.enabled, retiredAt: device.retired_at };
+    const { source: resolution, pieces } = placePieces(
+      device.id,
+      meter,
+      links,
+      from,
+      to,
+      STATS_MINUTE_SPAN_MS,
+    );
+    const { tags, unit } = await this.placeTags(device.id, pieces, keys);
+    const found = new Map<
+      string,
+      {
+        min: number | null;
+        minAt: Date | null;
+        max: number | null;
+        maxAt: Date | null;
+        sum: number;
+        n: number;
+      }
+    >();
+    for (const piece of pieces) {
+      const own = tags.filter((t) => t.device_id === piece.deviceId && !t.is_counter);
+      if (own.length === 0) continue;
+      const rows = await this.repo.stats(
+        own.map((t) => t.id),
+        piece.from,
+        piece.to,
+        piece.source,
+      );
+      for (const r of rows) {
+        const t = own.find((x) => x.id === r.tag_id)!;
+        const f = unitFactor(t.unit, unit.get(t.key)!);
+        if (f === null) continue;
+        let { min_at: minAt, max_at: maxAt } = r;
+        if (piece.source === '1h') {
+          if (minAt && r.min !== null)
+            minAt = (await this.repo.refineMinute(t.id, minAt, 'min', r.min)) ?? minAt;
+          if (maxAt && r.max !== null)
+            maxAt = (await this.repo.refineMinute(t.id, maxAt, 'max', r.max)) ?? maxAt;
+        }
+        const s = found.get(t.key) ?? {
+          min: null,
+          minAt: null,
+          max: null,
+          maxAt: null,
+          sum: 0,
+          n: 0,
+        };
+        // of two equal values the earlier one keeps the time, as inside one meter
+        if (r.min !== null && (s.min === null || r.min * f < s.min)) {
+          s.min = r.min * f;
+          s.minAt = minAt;
+        }
+        if (r.max !== null && (s.max === null || r.max * f > s.max)) {
+          s.max = r.max * f;
+          s.maxAt = maxAt;
+        }
+        if (r.avg !== null) {
+          s.sum += r.avg * f * (r.n ?? 0);
+          s.n += r.n ?? 0;
+        }
+        found.set(t.key, s);
+      }
+    }
+    const stats = keys.map((key): StatEntry => {
+      const empty = { min: null, minAt: null, max: null, maxAt: null, avg: null, resolution };
+      const t = tags.find((x) => x.key === key);
+      if (!t) return { key, unit: null, ...empty, error: 'not_found' };
+      if (tags.every((x) => x.key !== key || x.is_counter))
+        return { key, unit: t.unit, ...empty, error: 'not_analog' };
+      const s = found.get(key);
+      if (!s) return { key, unit: unit.get(key)!, ...empty };
+      return {
+        key,
+        unit: unit.get(key)!,
+        min: s.min,
+        minAt: s.minAt ? s.minAt.toISOString() : null,
+        max: s.max,
+        maxAt: s.maxAt ? s.maxAt.toISOString() : null,
+        avg: s.n > 0 ? s.sum / s.n : null,
+        resolution,
+      };
+    });
+    return {
+      deviceId: device.id,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      resolution,
+      stats,
+    };
+  }
+
+  /**
+   * The tags of every meter of the place, and the unit each key is given in: that of the meter asked for, else of
+   * the newest one that has it. A meter in another power unit is converted; a unit that cannot be compared is left
+   * out.
+   */
+  private async placeTags(
+    deviceId: string,
+    pieces: readonly PlacePiece[],
+    keys: readonly string[],
+  ) {
+    const ids = [...new Set([...pieces.map((p) => p.deviceId), deviceId])];
+    const tags: TagInfo[] = await this.history.findTags(
+      ids.flatMap((d) => keys.map((k) => [d, k] as const)),
+    );
+    const newestFirst = [deviceId, ...[...pieces].reverse().map((p) => p.deviceId)];
+    const unit = new Map<string, string | null>();
+    for (const d of newestFirst)
+      for (const t of tags) if (t.device_id === d && !unit.has(t.key)) unit.set(t.key, t.unit);
+    return { tags, unit };
+  }
+
+  /** `bucketMax` of one place: the highest value over its parts. */
+  private async placeBucketMax(
+    device: DeviceRecord,
+    keys: readonly string[],
+    windows: ReadonlyArray<{ from: Date; to: Date }>,
+    links: readonly PlaceLink[],
+  ): Promise<BucketMaxEntry[][]> {
+    const meter = { enabled: device.enabled, retiredAt: device.retired_at };
+    const pieces = windows.flatMap((w, i) =>
+      placePieces(device.id, meter, links, w.from, w.to, STATS_MINUTE_SPAN_MS).pieces.map((p) => ({
+        ...p,
+        i,
+      })),
+    );
+    const { tags, unit } = await this.placeTags(device.id, pieces, keys);
+    const own = keys.filter((k) => tags.some((t) => t.key === k && !t.is_counter));
+    const out: BucketMaxEntry[][] = windows.map(() =>
+      own.map((key) => ({ key, unit: unit.get(key)!, max: null, maxAt: null })),
+    );
+    const groups = new Map<string, typeof pieces>();
+    for (const p of pieces) {
+      const k = `${p.source}|${p.deviceId}`;
+      groups.set(k, [...(groups.get(k) ?? []), p]);
+    }
+    for (const group of groups.values()) {
+      const [got] = await this.bucketMaxPlain([group[0]!.deviceId], keys, group, group[0]!.source);
+      group.forEach((p, at) => {
+        for (const e of got![at]!) {
+          const f = unitFactor(e.unit, unit.get(e.key)!);
+          const sofar = out[p.i]!.find((x) => x.key === e.key);
+          if (f === null || !sofar || e.max === null) continue;
+          const max = e.max * f;
+          if (
+            sofar.max === null ||
+            max > sofar.max ||
+            (max === sofar.max && e.maxAt! < sofar.maxAt!)
+          ) {
+            sofar.max = max;
+            sofar.maxAt = e.maxAt;
+          }
+        }
+      });
+    }
+    return out;
+  }
+
   /**
    * The `max` / `maxAt` of `stats(device, keys, window.from, window.to)` for every device and window, in one
    * tag lookup and at most two aggregate reads (windows of up to two days read sample_1m, longer ones sample_1h
@@ -173,8 +370,31 @@ export class StatsService {
     if (deviceIds.length === 0 || windows.length === 0 || keys.length === 0) {
       return deviceIds.map(() => windows.map(() => []));
     }
-    // OD-05 (C-4): a retired meter is read only up to its retirement date, so it gets its own, shortened windows.
     const devices = new Map((await this.history.listDevices()).map((d) => [d.id, d] as const));
+    const links = await this.links();
+    const placed = deviceIds.filter((d) => devices.has(d) && inPlace(d, links));
+    if (placed.length === 0) return this.bucketMaxMeters(deviceIds, keys, windows, devices);
+    const others = deviceIds.filter((d) => !placed.includes(d));
+    const rest = await this.bucketMaxMeters(others, keys, windows, devices);
+    const out: BucketMaxEntry[][][] = [];
+    for (const d of deviceIds) {
+      out.push(
+        placed.includes(d)
+          ? await this.placeBucketMax(devices.get(d)!, keys, windows, links)
+          : rest[others.indexOf(d)]!,
+      );
+    }
+    return out;
+  }
+
+  /** `bucketMax` of meters without a link. */
+  private async bucketMaxMeters(
+    deviceIds: readonly string[],
+    keys: readonly string[],
+    windows: ReadonlyArray<{ from: Date; to: Date }>,
+    devices: ReadonlyMap<string, DeviceRecord>,
+  ): Promise<BucketMaxEntry[][][]> {
+    // OD-05 (C-4): a retired meter is read only up to its retirement date, so it gets its own, shortened windows.
     const cuts = deviceIds.map((d) => {
       const dev = devices.get(d);
       if (!dev) return null;
@@ -193,6 +413,7 @@ export class StatsService {
     deviceIds: readonly string[],
     keys: readonly string[],
     windows: ReadonlyArray<{ from: Date; to: Date }>,
+    source?: StatsSource,
   ): Promise<BucketMaxEntry[][][]> {
     const out: BucketMaxEntry[][][] = deviceIds.map(() => windows.map(() => []));
     if (deviceIds.length === 0 || windows.length === 0 || keys.length === 0) return out;
@@ -206,7 +427,7 @@ export class StatsService {
     const byResolution: Record<StatsSource, number[]> = { '1m': [], '1h': [] };
     windows.forEach((w, i) => {
       const r: StatsSource =
-        w.to.getTime() - w.from.getTime() <= STATS_MINUTE_SPAN_MS ? '1m' : '1h';
+        source ?? (w.to.getTime() - w.from.getTime() <= STATS_MINUTE_SPAN_MS ? '1m' : '1h');
       byResolution[r].push(i);
     });
     const cell = new Map<string, { max: number | null; at: Date | null }>();

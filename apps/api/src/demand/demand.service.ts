@@ -10,6 +10,11 @@ import {
   demandIntervals,
   demandLabel,
   demandLeadMs,
+  inPlaceGap,
+  metersBefore,
+  nodesAt,
+  placeCuts,
+  placeSegments,
   retiredIdsForWindow,
   retirementCutAt,
   demandText,
@@ -28,6 +33,7 @@ import {
   type HierarchyNode,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { parseIsoInstant, QueryReader } from '../common/query-reader';
 import { currentQuerySignal, withQuerySignal } from '../db/query-cancel';
 import { HistoryRepository, type TagInfo } from '../history/history.repository';
@@ -131,6 +137,7 @@ export class DemandService {
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
     private readonly settings: SettingsService,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
 
   /** `signal`: the caller went away; its month reads leave the queue. */
@@ -161,22 +168,40 @@ export class DemandService {
         ? new Set((await this.hierarchy.listSiteDevices(siteId)).map((d) => d.id))
         : new Set<string>();
     const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, own);
+    // replaced meters (F-11): which meter was at a place when. None, or no table, leaves everything as it was
+    const stored = await this.replacements.list(siteId);
+    const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    const meters = new Map(devices.map((d) => [d.id, d]));
+    // a meter asked for by id: an old one is only that meter, the newest one is its place with the history
+    const meterId = scope.kind === 'meter' ? scope.deviceId : null;
+    const oldLink = links.find((l) => l.oldDeviceId === meterId);
+    const newLink = links.find((l) => l.newDeviceId === meterId);
     const from = q.from.getTime();
     const to = q.to.getTime();
 
     // The meters that are expected change at a retirement date: each part of the read between two dates has its own
     // (a retired meter counts only before its date, OD-05 and answer 59).
     const readFrom = from - demandLeadMs(setup);
-    const cuts = devices.flatMap((d) => {
-      const at = retirementCutAt(d, q.to)?.getTime();
-      return at !== undefined && at > readFrom ? [at] : [];
-    });
+    const cuts = [
+      ...devices.flatMap((d) => retirementCutAt(d, q.to)?.getTime() ?? []),
+      ...placeCuts(links),
+    ].filter((at) => at > readFrom && at < to);
     const edges = [readFrom, ...[...new Set(cuts)].sort((a, b) => a - b), to];
     const retiring = new Set(devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id));
     const parts = edges.slice(1).map((end, i) => {
       const start = edges[i]!;
       const retired = retiredIdsForWindow(devices, start, end);
-      return { start, end, src: sourcesOf(scope, nodes, retired, retiring) };
+      if (meterId !== null && (oldLink || newLink)) {
+        const there = placeSegments(meterId, links, meters, start, end)[0]?.deviceId;
+        // between two meters of the place: still expected, and nothing is read
+        const gap = there === undefined && !oldLink && inPlaceGap(meterId, links, start);
+        const utility = there !== undefined ? [there] : gap ? [meterId] : [];
+        return { start, end, gap, src: { utility, excluded: [], unmetered: [], mixed: [] } };
+      }
+      const at = nodesAt(nodes, links, meters, start, end);
+      for (const d of [...at.standing, ...at.gaps]) retired.delete(d);
+      const src = sourcesOf(scope, at.nodes, retired, retiring);
+      return { start, end, gap: src.utility.some((d) => at.gaps.includes(d)), src };
     });
 
     // every meter the scope has ever expected, also one retired before the range: see the first reading below
@@ -186,16 +211,21 @@ export class DemandService {
         ...parts.flatMap((p) => p.src.utility),
       ]),
     ];
-    const tags = await this.history.findTags(ever.map((d) => [d, DEMAND_COUNTER_KEY] as const));
+    // the meters that were at these places before, for the first reading (an old meter asked for alone has none)
+    const before = meterId !== null && oldLink ? [] : ever.flatMap((d) => metersBefore(d, links));
+    const tags = await this.history.findTags(
+      [...new Set([...ever, ...before])].map((d) => [d, DEMAND_COUNTER_KEY] as const),
+    );
     const counters = counterTags(tags);
     const reads: (() => Promise<void>)[] = [];
     // two arrays per month, not an object per minute: requests that wait their turn hold little memory
     const found: { ms: Float64Array; kwh: Float64Array }[] = [];
     /** Parts in which nothing can ever be measured: their intervals are never waited for. */
     const dead: { start: number; end: number }[] = [];
-    for (const { start, end, src } of parts) {
+    for (const { start, end, src, gap } of parts) {
       // no partial sum: a place without a Total, or a meter without a counter, leaves the part not measured
       const usable =
+        !gap &&
         src.utility.length > 0 &&
         src.unmetered.length === 0 &&
         src.utility.every((d) => counters.has(d));
@@ -230,16 +260,24 @@ export class DemandService {
     // Demand starts where the data starts (answer A9, from the install date; reading it as below is a provisional
     // suggestion): time before the first good kWh reading of the oldest meter is not "not measured". The enabled date
     // does not count, unlike data health (D1). A retired meter asked for alone ends at its retirement date.
-    const counted = ever.flatMap((d) => counters.get(d)?.id ?? []);
+    // of a place it is the oldest meter that says since when: what a later meter read before it took over (on a
+    // bench, or beside the old one) is not part of the place
+    const all = [...new Set([...ever, ...before])].filter((d) => counters.has(d));
+    const counted = all
+      .filter((d) => !links.some((l) => l.newDeviceId === d && all.includes(l.oldDeviceId)))
+      .map((d) => counters.get(d)!.id);
     const first = await this.history.firstCounterReading(counted);
-    const firstMs =
+    let firstMs =
       counted.length === 0
         ? -Infinity
         : first
           ? Math.floor(first.getTime() / 60_000) * 60_000
           : Infinity;
-    const lastMs =
-      scope.kind === 'meter'
+    // an old meter alone counts from when it took over (if it did) to when its link ends it
+    if (oldLink && newLink) firstMs = Math.max(firstMs, new Date(newLink.newStartAt).getTime());
+    const lastMs = oldLink
+      ? new Date(oldLink.oldEndAt).getTime()
+      : scope.kind === 'meter'
         ? (devices
             .filter((d) => d.id === scope.deviceId)
             .flatMap((d) => retirementCutAt(d, q.to)?.getTime() ?? [])[0] ?? Infinity)

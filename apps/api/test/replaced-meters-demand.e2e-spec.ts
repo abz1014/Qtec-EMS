@@ -1,0 +1,342 @@
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { BillingService } from '../src/billing/billing.service';
+import { DemandService } from '../src/demand/demand.service';
+import { StatsService } from '../src/history/stats.service';
+import { Fixture, createFixture } from './db-fixture';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+/**
+ * Replaced meters in demand (new and old) and in the incomers of a bill (F-11, R5-3). The links go straight into the
+ * database. Meter `a` draws 60 kW, `b` 120 kW, `c` 180 kW, each sending all day (before and after its time at the
+ * place too), so a figure that takes a foreign minute or adds two of them shows it.
+ */
+describe('replaced meters: demand and bill incomers', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let db: Client;
+
+  /** `h:mm` of 10 November 2026, UTC. */
+  const t = (time: string) => `2026-11-10T${time.padStart(5, '0')}:00.000Z`;
+  const DAY_END = '2026-11-11T00:00:00.000Z';
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    await db.query(
+      `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+    );
+    await db.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+      ('a', 's1', 'A', 'generic', 1, 'tcp1', true), ('b', 's1', 'B', 'generic', 2, 'tcp1', true),
+      ('c', 's1', 'C', 'generic', 3, 'tcp1', true), ('x', 's1', 'X', 'generic', 4, 'tcp1', true)`);
+    await db.query(`INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+      ('a', 'e_act_del', 'Wh', true), ('b', 'e_act_del', 'Wh', true), ('c', 'e_act_del', 'Wh', true),
+      ('a', 'p_total', 'W', false), ('b', 'p_total', 'kW', false), ('c', 'p_total', 'W', false)`);
+    await db.query(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id,
+              i * CASE t.device_id WHEN 'a' THEN 1000 WHEN 'b' THEN 2000 ELSE 3000 END, 0
+         FROM generate_series(0, 360) i CROSS JOIN tag t WHERE t.is_counter`,
+      [t('0:00')],
+    );
+    // the meter's own readings: a flat load, one peak inside its time and one outside it
+    const sample = (device: string, at: string, value: number) =>
+      db.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         SELECT $2::timestamptz, id, $3, $3, $3, 1, 1, 0 FROM tag WHERE device_id = $1 AND key = 'p_total'`,
+        [device, at, value],
+      );
+    await sample('a', t('0:15'), 60_000);
+    await sample('a', t('1:05'), 70_000); // a's own peak, before 01:10
+    await sample('a', t('1:40'), 900_000); // after a gave way (switched on again as a spare)
+    await sample('b', t('0:20'), 800); // on the bench, before it took over (kW)
+    await sample('b', t('1:45'), 130); // b at the place
+    await sample('c', t('0:30'), 700_000);
+    await sample('c', t('2:30'), 180_000);
+    await db.query(
+      `SELECT ems_compute_energy('2026-11-09T00:00:00Z'::timestamptz, '2026-11-12T00:00:00Z'::timestamptz)`,
+    );
+    await db.query(`CALL refresh_continuous_aggregate('sample_1h', NULL, NULL)`);
+
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await db?.end();
+    await fixture?.drop();
+  });
+
+  /** The tree with `device` as the site's only incomer. */
+  const tree = async (device: string) => {
+    await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1'`);
+    const node = (id: string, parent: string | null, kind: string, meter: string | null = null) =>
+      db.query(
+        `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+         VALUES ('s1', $1, $2, $3, $1, $4, $5, $6, $7)`,
+        [id, parent, kind, meter, meter !== null, `/s1/${parent ?? ''}/${id}/`, parent ? 1 : 0],
+      );
+    await node('root', null, 'site');
+    await node('grid', 'root', 'supply');
+    await node('incomer', 'grid', 'meter', device);
+  };
+  /** old, new, end of the old, start of the new; an old meter is also retired at its end, as the API will do. */
+  const links = async (rows: [string, string, string, string][], retire = true) => {
+    await db.query('DELETE FROM app.meter_replacement');
+    await db.query(`UPDATE device SET enabled = true WHERE site_id = 's1'`);
+    for (const [oldId, newId, end, start] of rows) {
+      await db.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'incomer', $1, $2, $3, $4)`,
+        [oldId, newId, end, start],
+      );
+      if (!retire) continue;
+      await db.query(`UPDATE device SET enabled = false WHERE id = $1`, [oldId]);
+      await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ($1, $2)`, [
+        oldId,
+        end,
+      ]);
+    }
+    // the stats service keeps the links for a moment
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+  };
+
+  const demand = async (query: string) => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1/demand?${query}&series=true` });
+    expect(res.statusCode).toBe(200);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return res.json() as any;
+  };
+  /** `HH:mm` -> kW of each half hour. */
+  const series = async (from: string, to: string, extra = '') => {
+    const r = await demand(`from=${t(from)}&to=${t(to)}${extra}`);
+    return Object.fromEntries(
+      r.series.map((p: { start: string; kw: number | null }) => [p.start.slice(11, 16), p.kw]),
+    );
+  };
+  const maxOf = async (device: string, from: string, to: string) => {
+    const r = await app.get(StatsService).stats(device, ['p_total'], new Date(from), new Date(to));
+    const s = r.stats[0]!;
+    return { max: s.max, maxAt: s.maxAt?.slice(11, 16), unit: s.unit };
+  };
+
+  // first: once the table has been seen the repository does not ask about it again
+  it('works as before on a database without the table', async () => {
+    await tree('b');
+    await db.query('ALTER TABLE app.meter_replacement RENAME TO meter_replacement_gone');
+    try {
+      expect(await series('0:00', '2:00')).toEqual({
+        '00:00': 120,
+        '00:30': 120,
+        '01:00': 120,
+        '01:30': 120,
+      });
+      expect(await maxOf('b', t('0:00'), t('3:00'))).toMatchObject({ max: 800, maxAt: '00:20' });
+      const bill = await app.get(BillingService).get('s1', Date.parse(t('1:00')));
+      expect(bill.connections[0]!.incomerDeviceIds).toEqual(['b']);
+    } finally {
+      await db.query('ALTER TABLE app.meter_replacement_gone RENAME TO meter_replacement');
+    }
+  });
+
+  it('a change without a gap gives full half hours, never old and new added', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]]);
+    expect(await series('0:00', '2:00')).toEqual({
+      '00:00': 60,
+      '00:30': 60,
+      '01:00': 120,
+      '01:30': 120,
+    });
+    // a change inside a half hour: half from each
+    await links([['a', 'b', t('1:10'), t('1:10')]]);
+    expect((await series('0:00', '2:00'))['01:00']).toBe(100);
+    const r = await demand(`from=${t('0:00')}&to=${t('2:00')}`);
+    expect(r.sources.deviceIds).toEqual(['a', 'b']);
+    expect(r.countsFrom).toBe(t('0:00'));
+  });
+
+  it('a gap makes its half hour "not measured" and no other, also with an old meter still enabled', async () => {
+    await tree('b');
+    for (const retire of [true, false]) {
+      await links([['a', 'b', t('1:10'), t('1:20')]], retire);
+      expect(await series('0:00', '2:00')).toEqual({
+        '00:00': 60,
+        '00:30': 60,
+        '01:00': null,
+        '01:30': 120,
+      });
+    }
+  });
+
+  it('a chain of three reads each meter for its own part, by site, node or newest meter', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', t('1:00'), t('1:00')],
+      ['b', 'c', t('2:00'), t('2:00')],
+    ]);
+    const want = { '00:30': 60, '01:00': 120, '01:30': 120, '02:00': 180 };
+    for (const scope of ['', '&nodeId=grid', '&nodeId=incomer', '&deviceId=c'])
+      expect(await series('0:30', '2:30', scope)).toEqual(want);
+    // an old meter asked for is only that meter, for its own time: nothing before or after
+    expect(await series('0:00', '3:00', '&deviceId=a')).toEqual({ '00:00': 60, '00:30': 60 });
+    expect(await series('0:00', '3:00', '&deviceId=b')).toEqual({ '01:00': 120, '01:30': 120 });
+  });
+
+  it('counts from the oldest meter, not from what the new one read on the bench', async () => {
+    await tree('b');
+    await links([['a', 'b', t('2:00'), t('2:00')]]);
+    await db.query(
+      `DELETE FROM counter_reading WHERE time < $1 AND tag_id = (SELECT id FROM tag WHERE device_id = 'a' AND is_counter)`,
+      [t('0:30')],
+    );
+    try {
+      const r = await demand(`from=${t('0:00')}&to=${t('2:00')}`);
+      expect(r.countsFrom).toBe(t('0:30'));
+      expect(r.intervals.skipped).toBe(0);
+    } finally {
+      await db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', id, i * 1000, 0
+           FROM generate_series(0, 29) i, tag WHERE device_id = 'a' AND is_counter`,
+        [t('0:00')],
+      );
+    }
+  });
+
+  it('cuts at a month edge of the site clock', async () => {
+    await tree('b');
+    const edge = '2026-11-10T19:00:00.000Z'; // 00:00 on 11 November in Karachi
+    await links([['a', 'b', edge, edge]]);
+    const r = await demand(`from=${t('0:00')}&to=${DAY_END}&cuts=${t('0:00')},${edge},${DAY_END}`);
+    expect(r.buckets[0].peak.kw).toBe(60);
+  });
+
+  it('a retired newest meter ends the place, the old part stays', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]]);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'b'`);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('b', $1)`, [
+      t('2:00'),
+    ]);
+    const s = await series('0:00', '3:00', '&deviceId=b');
+    expect(s).toEqual({ '00:00': 60, '00:30': 60, '01:00': 120, '01:30': 120 });
+    // retired with no date: the newest meter is never counted, the old one still is up to the change
+    await db.query(`DELETE FROM app.device_retirement WHERE device_id = 'b'`);
+    expect(await series('0:00', '1:00')).toEqual({ '00:00': 60, '00:30': 60 });
+  });
+
+  it('an undone link changes nothing', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]], false);
+    await db.query('UPDATE app.meter_replacement SET undone_at = now()');
+    expect(await series('0:00', '2:00')).toEqual({
+      '00:00': 120,
+      '00:30': 120,
+      '01:00': 120,
+      '01:30': 120,
+    });
+    expect(await maxOf('b', t('0:00'), t('3:00'))).toMatchObject({ max: 800 });
+  });
+
+  it('old demand: the highest value over the parts, in the newest meter unit, no foreign reading', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:10'), t('1:20')]]);
+    // minute rows: a's 70 kW at 01:05 is below b's 130 kW; neither the bench 800 kW nor the spare's 900 kW
+    expect(await maxOf('b', t('0:00'), t('3:00'))).toEqual({
+      max: 130,
+      maxAt: '01:45',
+      unit: 'kW',
+    });
+    expect(await maxOf('a', t('0:00'), t('3:00'))).toEqual({
+      max: 70_000,
+      maxAt: '01:05',
+      unit: 'W',
+    });
+    const avg = await app
+      .get(StatsService)
+      .stats('b', ['p_total'], new Date(t('0:00')), new Date(t('3:00')));
+    expect(avg.stats[0]!.avg).toBeCloseTo((60 + 70 + 130) / 3, 9);
+    expect(avg.stats[0]!.min).toBe(60);
+  });
+
+  it('old demand over hour rows keeps the hour of the change clean', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:30'), t('1:30')]]);
+    const [from, to] = ['2026-11-09T00:00:00Z', '2026-11-13T00:00:00Z'];
+    // the hour 01:00 holds a's 900 kW at 01:40 and nothing of b before 01:30
+    expect(await maxOf('b', from, to)).toEqual({ max: 130, maxAt: '01:45', unit: 'kW' });
+    expect(await maxOf('a', from, to)).toEqual({ max: 70_000, maxAt: '01:05', unit: 'W' });
+    const windows = [{ from: new Date(from), to: new Date(to) }];
+    const [b, a, x] = await app.get(StatsService).bucketMax(['b', 'a', 'x'], ['p_total'], windows);
+    expect(b![0]).toEqual([{ key: 'p_total', unit: 'kW', max: 130, maxAt: t('1:45') }]);
+    expect(a![0]).toEqual([{ key: 'p_total', unit: 'W', max: 70_000, maxAt: t('1:05') }]);
+    expect(x![0]).toEqual([]);
+  });
+
+  it('a bill lists the meters of the place, cut at site midnight', async () => {
+    await tree('b');
+    const midnight = '2026-11-30T19:00:00.000Z'; // 1 December 00:00 in Karachi
+    await links([['a', 'b', midnight, midnight]]);
+    const billing = app.get(BillingService);
+    const ids = async (at: string) =>
+      (await billing.get('s1', Date.parse(at))).connections.map((c) => c.incomerDeviceIds);
+    expect(await ids('2026-11-15T00:00:00Z')).toEqual([['a']]);
+    expect(await ids('2026-12-15T00:00:00Z')).toEqual([['b']]);
+    const change = '2026-11-15T06:00:00.000Z';
+    await links([['a', 'b', change, change]]);
+    expect(await ids('2026-11-15T00:00:00Z')).toEqual([['a', 'b']]);
+
+    // with two connections the assignment of either meter means the place
+    await db.query(`INSERT INTO app.utility_connection (id, site_id, name)
+      VALUES ('00000000-0000-4000-8000-000000000002', 's1', 'Second')`);
+    try {
+      for (const stored of ['a', 'b']) {
+        await db.query('DELETE FROM app.utility_incomer');
+        await db.query(
+          `INSERT INTO app.utility_incomer (device_id, connection_id)
+           VALUES ($1, '00000000-0000-4000-8000-000000000002')`,
+          [stored],
+        );
+        const r = await billing.get('s1', Date.parse(t('12:00')));
+        const second = r.connections.find((c) => c.name === 'Second')!;
+        expect(second.incomerDeviceIds).toEqual(['a', 'b']);
+        expect(second.assignedDeviceIds).toEqual([stored]);
+        expect(r.unassignedDeviceIds).toEqual([]);
+        expect(r.warnings).toEqual([]);
+      }
+    } finally {
+      await db.query('DELETE FROM app.utility_incomer');
+      await db.query(`DELETE FROM app.utility_connection WHERE name = 'Second'`);
+    }
+  });
+
+  it('costs one more query a request at most', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]]);
+    const repo = app.get(StatsService) as unknown as {
+      replacements: { list: () => Promise<unknown> };
+    };
+    const list = jest.spyOn(repo.replacements, 'list');
+    const stats = app.get(StatsService);
+    const window = [new Date(t('0:00')), new Date(t('3:00'))] as const;
+    await stats.stats('x', ['p_total'], ...window);
+    await stats.stats('b', ['p_total'], ...window);
+    await stats.stats('a', ['p_total'], ...window);
+    expect(list).toHaveBeenCalledTimes(1);
+    list.mockClear();
+    await app.get(DemandService).demand({ from: window[0], to: window[1] });
+    await app.get(BillingService).get('s1');
+    expect(list).toHaveBeenCalledTimes(2);
+    list.mockRestore();
+  });
+});
