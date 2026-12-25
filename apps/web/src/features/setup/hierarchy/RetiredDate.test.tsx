@@ -114,6 +114,9 @@ describe('RetiredDate (C-4, OD-05)', () => {
     expect(screen.getByTestId('retired-suggestion-mtr-10')).toHaveTextContent(
       'Last good reading: 1 Dec 2026, 08:15',
     );
+    expect(screen.getByTestId('retired-suggestion-mtr-10').parentElement).toHaveTextContent(
+      'Saved one minute later, so that the last reading is counted.',
+    );
     expect(box().value).toBe('');
     expect(save()).toBeDisabled();
     fireEvent.click(use);

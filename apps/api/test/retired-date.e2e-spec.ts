@@ -147,6 +147,15 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
     expect(t['plant']).toBe(10 * DAY_KWH + 5 * DAY_KWH + 10 * 2 * DAY_KWH);
   });
 
+  it('retired in the middle of a month: the month keeps the energy up to that moment, nothing after', async () => {
+    const r = await get(
+      '/energy/nodes?tagKey=e_act_del&grain=month&from=2025-03-01T00:00:00Z&to=2025-04-01T00:00:00Z',
+    );
+    expect(r.status).toBe(200);
+    const meter = r.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'n-ret');
+    expect(meter.total).toBe(5 * DAY_KWH);
+  });
+
   it('a report entirely before the retirement counts the meter fully', async () => {
     const t = await nodeTotals(BEFORE);
     expect(t['n-ret']).toBe(4 * DAY_KWH);
@@ -438,12 +447,31 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         }
         await c.query(`DELETE FROM device_last_good WHERE device_id = 'g-ret'`);
         expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z'); // no row: the history search
+        // none of these is a good reading of the meter: all readings bad, a time not yet come, a counter
+        await c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT b, t.id, 1, 1, 1, g, 6, 0
+             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 'p_total', 0),
+                          (date_trunc('minute', now()) + INTERVAL '2 hours', 'p_total', 6),
+                          (TIMESTAMPTZ '2025-03-17T00:00:00Z', 'e_act_del', 6)) AS v(b, k, g)
+             JOIN tag t ON t.device_id = 'g-ret' AND t.key = v.k`,
+        );
+        expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z');
+        await c.query(
+          `DELETE FROM sample_1m WHERE bucket > '2025-03-15T00:00:00Z'
+             AND tag_id IN (SELECT id FROM tag WHERE device_id = 'g-ret')`,
+        );
         await c.query(`INSERT INTO device_last_good VALUES ('g-ret', '2025-03-14T10:00:00Z')`);
         expect(await at('g-ret')).toBe('2025-03-14T10:00:00.000Z');
         if (had.rows[0].t === null) await c.query('DROP TABLE device_last_good');
       } finally {
         await c.end();
       }
+    });
+
+    it('refuses a date only a few minutes ahead as well', async () => {
+      const soon = new Date(Date.now() + 5 * 60_000).toISOString();
+      expect((await put('g-nodate', { retiredAt: soon })).status).toBe(400);
     });
 
     it('writes an audit row', async () => {

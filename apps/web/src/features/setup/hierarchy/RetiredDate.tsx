@@ -161,6 +161,7 @@ export function RetiredDate({
           >
             Use this time
           </Button>
+          <span>Saved one minute later, so that the last reading is counted.</span>
         </div>
       )}
       {future && (

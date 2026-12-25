@@ -113,10 +113,15 @@ export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
       const lastGoodAt = id === MOCK_RETIRED.placed.id ? mockLastGood() : null;
       return json({ deviceId: id, lastGoodAt });
     }
-    const at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
+    let at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
     if (at !== null && Date.parse(at) > Date.now()) {
       const message = 'a retirement date cannot be in the future';
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
+    }
+    // as the server does: a date in the minute of the last reading is stored as the end of that minute
+    const last = id === MOCK_RETIRED.placed.id ? Date.parse(mockLastGood()) : NaN;
+    if (at !== null && Math.floor(Date.parse(at) / 60_000) === last / 60_000) {
+      at = new Date(last + 60_000).toISOString();
     }
     retirementMemory = { ...loadRetirement(), [id]: at };
     storage()?.setItem(RETIREMENT_KEY, JSON.stringify(retirementMemory));

@@ -1,4 +1,4 @@
--- 0033_device_retirement_history.up.sql : turning a retired meter back on keeps its retirement record
+-- 0032_device_retirement_history.up.sql : turning a retired meter back on keeps its retirement record
 -- (owner answer 93, plan item F-11). Migration 0017 deleted the row; it is now copied here first.
 -- app.device_retirement stays "the current retirement date", so no total reads anything new: a meter turned back on
 -- counts again exactly as before. This table is the record only; nothing calculates from it.

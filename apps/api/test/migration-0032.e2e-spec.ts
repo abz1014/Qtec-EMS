@@ -6,8 +6,8 @@ import { Fixture, createFixture } from './db-fixture';
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
-/** Migration 0033 (owner answer 93): earlier retirements are kept. PostgreSQL only (SQL Server is frozen at 15). */
-describe('migration 0033 device retirement history: up / down / up', () => {
+/** Migration 0032 (owner answer 93): earlier retirements are kept. PostgreSQL only (SQL Server is frozen at 15). */
+describe('migration 0032 device retirement history: up / down / up', () => {
   let fixture: Fixture;
   const q = async <T extends object = Record<string, unknown>>(sql: string): Promise<T[]> => {
     const c = new Client({ connectionString: fixture.dsn });
@@ -29,11 +29,11 @@ describe('migration 0033 device retirement history: up / down / up', () => {
   const current = () => q(`SELECT * FROM app.device_retirement`);
 
   beforeAll(async () => {
-    // stop at 0033, so a later migration never changes what "down 1" removes
-    const upTo33 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
-      (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 33,
+    // stop at 0032, so a later migration never changes what "down 1" removes
+    const upTo32 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
+      (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 32,
     ).length;
-    fixture = await createFixture(adminDsn, { migrateTo: upTo33 });
+    fixture = await createFixture(adminDsn, { migrateTo: upTo32 });
   });
   afterAll(async () => {
     await fixture?.drop();
@@ -46,7 +46,15 @@ describe('migration 0033 device retirement history: up / down / up', () => {
     await enable(false);
     expect(await current()).toHaveLength(0);
     await retire('2025-05-01T00:00:00Z');
+    const [set] = await q<{ set_at: Date }>(`SELECT set_at FROM app.device_retirement`);
     await enable(true);
+    const [kept] = await q<{ set_at: Date; age: string }>(
+      `SELECT set_at, extract(epoch FROM now() - ended_at)::text AS age
+         FROM app.device_retirement_history ORDER BY id DESC LIMIT 1`,
+    );
+    expect(kept!.set_at).toEqual(set!.set_at);
+    expect(Number(kept!.age)).toBeGreaterThanOrEqual(0);
+    expect(Number(kept!.age)).toBeLessThan(60);
     expect(await history()).toEqual([
       { device_id: 'mtr-11', at: '2025-03-01T00:00', set_by: 'u1' },
       { device_id: 'mtr-11', at: '2025-05-01T00:00', set_by: 'u1' },

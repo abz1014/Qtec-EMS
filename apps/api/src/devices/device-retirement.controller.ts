@@ -41,6 +41,18 @@ export class DeviceRetirementController {
     return { deviceId: id, lastGoodAt: at === null ? null : at.toISOString() };
   }
 
+  /**
+   * A date set in the minute of the last good reading is stored as the end of that minute, so that the reading (and the
+   * demand interval it completes) is counted (owner, 2026-12-25). The stored moment itself is still not counted.
+   */
+  private async countLastReading(id: string, at: Date): Promise<Date> {
+    const last = await this.repo.lastGoodReading(id);
+    const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
+    return last instanceof Date && minute(at) === minute(last)
+      ? new Date((minute(last) + 1) * 60_000)
+      : at;
+  }
+
   /** `retiredAt` an ISO instant sets the date, null clears it (the meter is then never counted). */
   @Put(':id/retirement')
   @Requires('devices.retirement.write')
@@ -51,11 +63,12 @@ export class DeviceRetirementController {
   ): Promise<{ deviceId: string; retiredAt: string | null }> {
     const parsed = DeviceRetirementUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const at = parsed.data.retiredAt === null ? null : new Date(parsed.data.retiredAt);
+    let at = parsed.data.retiredAt === null ? null : new Date(parsed.data.retiredAt);
     if (at !== null && at.getTime() > Date.now()) {
       // owner answer 87
       throw new BadRequestException('a retirement date cannot be in the future');
     }
+    if (at !== null) at = await this.countLastReading(id, at);
     const res = await this.repo.setDeviceRetirement(id, at, req.user?.id ?? null);
     if (res.status === 'not_found') throw new NotFoundException(`device "${id}" not found`);
     if (res.status === 'not_retired') {

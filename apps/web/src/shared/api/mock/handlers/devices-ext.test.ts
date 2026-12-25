@@ -89,6 +89,11 @@ describe('mock retirement handler (C-4)', () => {
     const retiredAt = '2025-03-12T00:00:00.000Z';
     expect(call(path, 'PUT', { retiredAt })!.status).toBe(200);
     expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
+    // set at the last reading: stored one minute later, so the reading counts
+    const last = (await call(path)!.json()).lastGoodAt as string;
+    call(path, 'PUT', { retiredAt: last });
+    expect(Date.parse(mockRetiredAt(MOCK_RETIRED.placed.id)!)).toBe(Date.parse(last) + 60_000);
+    call(path, 'PUT', { retiredAt });
     const future = new Date(Date.now() + 86_400_000).toISOString();
     expect(call(path, 'PUT', { retiredAt: future })!.status).toBe(400);
     expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
