@@ -1,5 +1,13 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { LIMIT_NAMES } from '@qtech-ems/contracts';
+import {
+  LIMIT_NAMES,
+  LIMIT_SETTING_KEYS,
+  SETTING_CONTRACT_MDI_KW,
+  SETTING_DEMAND_INTERVAL_MIN,
+  SETTING_DEMAND_METHOD,
+  SETTING_EMISSION_FACTOR,
+  SiteSettingsUpdateSchema,
+} from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
@@ -10,6 +18,17 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 const DEMAND_DEFAULT = { demandIntervalMin: 30, demandMethod: 'fixed' };
 /** A site where none of the "Limits and targets" numbers was entered. */
 const NO_LIMITS = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null]));
+/**
+ * Every app.site_setting key that PUT /settings/site/:id can write. The same table also holds rows the alarm engine
+ * writes on its own, at any moment (its markers), so a test must ask for these keys and not for the whole table.
+ */
+const PUT_KEYS = [
+  SETTING_CONTRACT_MDI_KW,
+  SETTING_EMISSION_FACTOR,
+  SETTING_DEMAND_INTERVAL_MIN,
+  SETTING_DEMAND_METHOD,
+  ...Object.values(LIMIT_SETTING_KEYS),
+];
 
 describe('site settings e2e', () => {
   let fixture: Fixture;
@@ -101,8 +120,11 @@ describe('site settings e2e', () => {
         contractMdiKw: 1800,
         emissionFactorKgPerKwh: 0.45,
       });
+      // all the keys a PUT can write, so a row for a setting that was not sent would show too
+      expect(PUT_KEYS).toHaveLength(Object.keys(SiteSettingsUpdateSchema.shape).length);
       const rows = await c.query(
-        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT IN ('alarm_engine_alive', 'alarm_catchup_pending') ORDER BY key`,
+        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key = ANY($1) ORDER BY key`,
+        [PUT_KEYS],
       );
       expect(rows.rows).toEqual([
         { key: 'contract_mdi_kw', value: { v: 1800 } },
