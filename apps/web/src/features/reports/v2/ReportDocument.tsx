@@ -21,6 +21,11 @@ import {
 } from './view';
 import './reports-v2.css';
 
+/** Most series that get a legend, on paper and on a wide screen; above that it is longer than it is useful. */
+const MAX_LEGEND_SERIES = 25;
+/** Most series whose legend a phone-width screen shows; the stylesheet swaps it for the sentence above that. */
+const MAX_LEGEND_SERIES_NARROW = 5;
+
 /**
  * The mockup chart preset as an ECharts option, drawn by the all-modules `EChart`. (`PresetChart` creates its
  * instance before its lazy chart modules are registered, so a bar or line series is never laid out the first
@@ -33,7 +38,7 @@ function Chart({
 }: {
   chart: ReportChart;
   label: string;
-  /** One series per source: the legend can wrap to several lines, so room is kept for them under the axis. */
+  /** One series per source: the legend is drawn under the chart, not on it, however many lines it takes. */
   manySeries?: boolean;
 }) {
   const option = useMemo(() => {
@@ -48,24 +53,47 @@ function Chart({
       series: chart.series,
       yName: chart.yName,
       ...(chart.unit ? { unit: chart.unit } : {}),
-      ...(chart.legend === false ? { legend: false } : {}),
+      ...(chart.legend === false || manySeries ? { legend: false } : {}),
       ...(chart.limit ? { limit: chart.limit } : {}),
     };
-    const opt =
-      chart.kind === 'line'
-        ? lineOption(data, C)
-        : chart.kind === 'stackedBar'
-          ? stackedBarOption(data, C)
-          : barOption(data, C);
-    // about 5 legend entries to a line on the page; the grid makes room for one line by itself
-    if (manySeries && chart.series.length > 5)
-      opt.grid.bottom = 8 + 26 * Math.ceil(chart.series.length / 5);
-    return opt;
+    return chart.kind === 'line'
+      ? lineOption(data, C)
+      : chart.kind === 'stackedBar'
+        ? stackedBarOption(data, C)
+        : barOption(data, C);
   }, [chart, manySeries]);
+  const count = manySeries && chart.kind !== 'hbar' ? chart.series.length : 0;
+  // from 6 to 25 sources both the list and the sentence are there, and the stylesheet picks one:
+  // paper always has the list, a phone-width screen the sentence, also after a resize
+  const swap = count > MAX_LEGEND_SERIES_NARROW && count <= MAX_LEGEND_SERIES ? ' rep-swap' : '';
+  // the same colours the preset gave the bars
+  const legend =
+    count > 0 && count <= MAX_LEGEND_SERIES
+      ? (option.series as { name: string; itemStyle?: { color?: string } }[])
+          .slice(0, count)
+          .map((s) => ({ name: s.name, color: s.itemStyle?.color }))
+      : null;
   return (
-    <div role="img" aria-label={label}>
-      <EChart option={option} height={300} />
-    </div>
+    <>
+      <div role="img" aria-label={label}>
+        <EChart option={option} height={300} />
+      </div>
+      {legend && (
+        <ul className={`rep-legend${swap}`} aria-label="Chart legend">
+          {legend.map((s, i) => (
+            <li key={i}>
+              <span style={{ background: s.color }} aria-hidden="true" />
+              {s.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      {count > MAX_LEGEND_SERIES_NARROW && (
+        <div className={`rep-kn rep-nolegend${swap}`}>
+          Chart legend not shown: too many sources. Each one has its own column in the table below.
+        </div>
+      )}
+    </>
   );
 }
 
