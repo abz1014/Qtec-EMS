@@ -128,18 +128,19 @@ describe('energy guard e2e (held readings and their review)', () => {
     await app.getHttpAdapter().getInstance().ready();
     const users = app.get(UserRepository);
     const hash = await app.get(PasswordService).hash(PW);
-    for (const role of ['viewer', 'operator', 'engineer', 'admin'] as const) {
-      await users.create({ username: `u-${role}`, displayName: role, role, passwordHash: hash });
+    for (const name of ['viewer', 'operator', 'engineer', 'admin', 'admin2'] as const) {
+      const role = name === 'admin2' ? 'admin' : name;
+      await users.create({ username: `u-${name}`, displayName: name, role, passwordHash: hash });
       const res = await app.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
         headers: CSRF,
-        payload: { username: `u-${role}`, password: PW },
+        payload: { username: `u-${name}`, password: PW },
       });
       const cookie = ([] as string[])
         .concat(res.headers['set-cookie'] as string[])
         .find((x) => x?.startsWith(`${SESSION_COOKIE}=`));
-      tokens[role] = (cookie as string).split(';')[0].slice(SESSION_COOKIE.length + 1);
+      tokens[name] = (cookie as string).split(';')[0].slice(SESSION_COOKIE.length + 1);
     }
   });
 
@@ -412,11 +413,11 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('two decisions at once: one wins, the other is told who decided', async () => {
     const item = await openOf('two');
     const [a, b] = await Promise.all([
-      decide(item.id, 'engineer', { decision: 'accept', note: 'a' }),
+      decide(item.id, 'admin2', { decision: 'accept', note: 'a' }),
       decide(item.id, 'admin', { decision: 'reject', wrongReading: 'current', note: 'b' }),
     ]);
     expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
-    const winner = a.statusCode === 200 ? 'engineer' : 'admin';
+    const winner = a.statusCode === 200 ? 'admin2' : 'admin';
     const loser = a.statusCode === 200 ? b : a;
     expect(loser.json().details.review.reviewedBy).toBe(winner);
     expect(
@@ -471,11 +472,20 @@ describe('energy guard e2e (held readings and their review)', () => {
     await db.query('BEGIN');
     try {
       await db.query('SELECT pg_advisory_xact_lock(297650028545)');
-      const waiting = [1, 2, 3].map(() =>
+      const waiting = [1, 2, 3, 4, 5, 6].map(() =>
         decide(item.id, 'engineer', { decision: 'accept', note: 'n' }).then((r) => r),
       );
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const started = Date.now();
       expect((await call('GET', '/devices', 'viewer')).statusCode).toBe(200);
+      const signIn = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        headers: CSRF,
+        payload: { username: 'u-operator', password: PW },
+      });
+      expect(signIn.statusCode).toBe(200);
+      expect(Date.now() - started).toBeLessThan(1500);
       for (const r of await Promise.all(waiting)) {
         expect(r.statusCode).toBe(503);
         expect(r.json().message).toContain('Nothing was saved');
@@ -557,6 +567,18 @@ describe('energy guard e2e (held readings and their review)', () => {
     const r = await decide(second.id, 'engineer', { decision: 'accept', note: 'n' });
     expect(r.statusCode).toBe(409);
     expect(r.json().details.review).toMatchObject({ reviewedBy: 'admin', decision: 'reject' });
+  });
+
+  it('two held jumps in a row: with only the first accepted, it is not "held again"', async () => {
+    await meter('row', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=row');
+    expect(
+      (await decide(first.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
+    ).toBe(200);
+    await recount();
+    const done = (await call('GET', `/energy-guard/held/${first.id}`, 'viewer')).json();
+    expect(done.review).toMatchObject({ totals: { status: 'updated' }, heldAgainId: null });
+    expect((await openOf('row')).id).toBe(second.id);
   });
 
   it('after a unit correction every reading has its unit, the copy is the one shown, and rejected stays right', async () => {

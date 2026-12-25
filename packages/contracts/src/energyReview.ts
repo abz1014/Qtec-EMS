@@ -55,6 +55,9 @@ export type EnergyReviewRequest = z.infer<typeof EnergyReviewRequestSchema>;
  * reading in the same minute, or a changed value), so it is out of the totals: see `heldAgainId`.
  * `unchanged`: the decision changes no total (meter replaced).
  *
+ * A reject with a `heldAgainId` reads `updated`, but the energy between the good readings may still be out of the
+ * totals: look at that item.
+ *
  * A finished decision can stop being finished: when other late data for the same time is queued, it reads `pending`
  * again, or `late` once 15 minutes have passed since the decision.
  */
@@ -132,6 +135,8 @@ export const HeldEnergyPageSchema = /* @__PURE__ */ z.object({
 export type HeldEnergyPage = z.infer<typeof HeldEnergyPageSchema>;
 
 /**
+ * The item shows the values at the time of the decision; the readings show the values stored now.
+ *
  * GET /energy-guard/held/:id. `readings` are good readings as stored now, in time order; the two readings of the jump
  * are always among them. Each has its own `unit`: after a unit correction it can differ from the item's `unit`, which
  * is the one the decision was taken in, so never compare the two without it.

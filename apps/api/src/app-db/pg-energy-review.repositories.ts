@@ -70,6 +70,11 @@ export type ReviewOutcome = 'done' | 'not_held' | 'already' | 'bad' | 'busy';
 
 /** The advisory lock of the energy calculation (and of ems_energy_review). */
 const ENERGY_LOCK = '297650028545';
+/**
+ * Pauses before trying for the lock again. No connection is held during a pause: the pool has only a few, and
+ * sign-in and the session check use them too, so a decision never queues for the lock.
+ */
+const LOCK_RETRY_MS = [300, 700];
 
 const us = (column: string) => `(extract(epoch FROM ${column}) * 1000000)::bigint`;
 
@@ -227,7 +232,8 @@ export class PgEnergyReviewRepository {
 
   /**
    * Records the decision with ems_energy_review, which also queues the recount. The lock of the energy
-   * calculation is taken first, so the row that is checked is the row that is reviewed.
+   * calculation is taken first, so the row that is checked is the row that is reviewed. When it is taken, the
+   * connection is given back and the lock is tried again after a pause; then the answer is "busy".
    */
   async review(
     key: HeldKey,
@@ -236,12 +242,30 @@ export class PgEnergyReviewRepository {
     by: string,
     note: string,
   ): Promise<ReviewOutcome> {
+    for (let attempt = 0; ; attempt++) {
+      const outcome = await this.tryReview(key, decision, wrongReading, by, note);
+      if (outcome !== 'locked') return outcome;
+      if (attempt >= LOCK_RETRY_MS.length) return 'busy';
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS[attempt]));
+    }
+  }
+
+  private async tryReview(
+    key: HeldKey,
+    decision: EnergyReviewDecision,
+    wrongReading: 'previous' | 'current' | null,
+    by: string,
+    note: string,
+  ): Promise<ReviewOutcome | 'locked'> {
     try {
       return await this.db.transaction(async (tx) => {
-        // A waiting decision holds one of the pool's few connections, which sign-in and the session check need too:
-        // give up well before their 3 s connection wait runs out, and answer "busy".
+        const [lock] = await tx.query<{ got: boolean }>(
+          `SELECT pg_try_advisory_xact_lock(${ENERGY_LOCK}) AS got`,
+        );
+        if (!lock.got) return 'locked';
+        // ems_energy_review takes the same lock, which this transaction now holds, so it does not wait for it.
+        // This limit is for any other lock it meets.
         await tx.execute(`SET LOCAL lock_timeout = '2s'`);
-        await tx.execute(`SELECT pg_advisory_xact_lock(${ENERGY_LOCK})`);
         const [held] = await tx.query<{ prev_time: string; cur_time: string }>(
           `SELECT h.prev_time::text AS prev_time, h.cur_time::text AS cur_time
              FROM public.energy_held h WHERE ${keyMatch('h')}`,

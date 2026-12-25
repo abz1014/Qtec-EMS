@@ -96,6 +96,32 @@ describe('energy guard service', () => {
     ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
+  it('tries again for the lock without keeping a connection, then says busy', async () => {
+    let free = 0;
+    let transactions = 0;
+    const db = {
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+        transactions += 1;
+        const got = transactions >= free;
+        return fn({
+          query: async (sql: string) =>
+            sql.includes('try_advisory') ? [{ got }] : [{ prev_time: 'p', cur_time: 'c' }],
+          execute: async () => 1,
+        });
+      },
+    } as unknown as AppDbService;
+    const repo = new PgEnergyReviewRepository(db);
+    const review = () =>
+      repo.review({ tagId: 1, prevUs: '1', curUs: '2' }, 'accept', null, 'u', 'n');
+    free = 2;
+    expect(await review()).toBe('done');
+    expect(transactions).toBe(2);
+    free = 99;
+    transactions = 0;
+    expect(await review()).toBe('busy');
+    expect(transactions).toBe(3);
+  });
+
   it('reads an id as tag and two times in microseconds', () => {
     expect(parseHeldId('7.1766500000000001.1766500060000000')).toEqual({
       tagId: 7,
