@@ -485,6 +485,50 @@ describe('demand e2e (F-2)', () => {
     expect((await get(range)).body.warnings.join(' ')).toContain('counts in MWh');
   });
 
+  it('a held or rejected reading leaves its interval not measured; an accepted jump counts', async () => {
+    await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+    await sql(`UPDATE energy_guard_setting SET effective_from = '2026-01-01T00:00:00Z'`);
+    await addMeter('d-bad');
+    await addMeter('d-jump');
+    // 60 kW. d-bad: one wrong reading at 00:10. d-jump: 500 kWh more from 00:40 on, far above 5000 kW x 1.5 a minute
+    await readings(
+      'd-bad',
+      '2026-11-14T00:00:00Z',
+      60,
+      '1000 * i + CASE WHEN i = 10 THEN 900000000 ELSE 0 END',
+    );
+    await readings(
+      'd-jump',
+      '2026-11-14T00:00:00Z',
+      60,
+      '1000 * i + CASE WHEN i >= 40 THEN 500000 ELSE 0 END',
+    );
+    await compute('2026-11-14T00:00:00Z', '2026-11-15T00:00:00Z');
+    const demand = async (incomerId: string, device: string) => {
+      await saveTree([site, ...incomer(incomerId, device)]);
+      const r = await get('/demand?from=2026-11-14T00:00:00Z&to=2026-11-14T01:00:00Z&series=true');
+      return r.body.series.map((x: { kw: number | null }) => x.kw);
+    };
+    const review = (device: string, decision: string, rejectCurrent: boolean) =>
+      sql(
+        `SELECT ems_energy_review(tag_id, prev_time, $2, CASE WHEN $3::boolean THEN cur_time END, 'installer', 'test')
+           FROM energy_held WHERE tag_id = (SELECT id FROM tag WHERE device_id = $1)`,
+        [device, decision, rejectCurrent],
+      );
+    const recount = () => sql(`CALL ems_late_data_job(0, '{}'::jsonb)`);
+
+    expect(await demand('bad', 'd-bad')).toEqual([null, 60]);
+    expect(await demand('jump', 'd-jump')).toEqual([60, null]);
+
+    // rejected: the minutes around the wrong reading become estimates, which never set a figure
+    await review('d-bad', 'reject', true);
+    await review('d-jump', 'accept', false);
+    await recount();
+    expect(await demand('bad', 'd-bad')).toEqual([null, 60]);
+    // accepted: the jump is real energy of a measured minute, so it is in the demand figure
+    expect(await demand('jump', 'd-jump')).toEqual([60, 1060]);
+  });
+
   it('sliding is stored, read back and named; another interval is refused', async () => {
     expect((await setSetting({ demandMethod: 'sliding' })).statusCode).toBe(200);
     expect((await get('/settings/site/s1')).body.demandMethod).toBe('sliding');

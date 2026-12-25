@@ -4,7 +4,7 @@
  * length; only complete intervals count (a minute with an estimated, reset or missing reading makes the interval
  * "not measured"); only incomers marked utility feed it.
  */
-import { ENERGY_SETTLE_MIN } from './coverage';
+import { ENERGY_SETTLE_MIN } from "./coverage";
 import { DEFAULT_SUPPLY_TYPE, type HierarchyNode } from "./hierarchy";
 import { incomerDeviceIds } from "./nodeEnergy";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
