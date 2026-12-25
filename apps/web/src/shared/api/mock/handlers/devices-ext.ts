@@ -57,6 +57,38 @@ function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettin
   return next;
 }
 
+const RETIREMENT_KEY = 'qtech.mock.retirement';
+let retirementMemory: Record<string, string | null> = {};
+
+/** Retired meters of the mock site: they are not in the engine, so they have no live data. */
+export const MOCK_RETIRED = {
+  placed: { id: 'mtr-9', name: 'Old Chiller' },
+  unplaced: { id: 'mtr-8', name: 'Old Pump' },
+};
+
+/** The newest good reading of the retired placed meter: 10:15 site time, three days ago. */
+const mockLastGood = (now = Date.now()) =>
+  new Date((Math.floor(now / 86_400_000) - 3) * 86_400_000 + 5.25 * 3_600_000).toISOString();
+
+function loadRetirement(): Record<string, string | null> {
+  const raw = storage()?.getItem(RETIREMENT_KEY);
+  if (!raw) return retirementMemory;
+  try {
+    return JSON.parse(raw) as Record<string, string | null>;
+  } catch {
+    return retirementMemory;
+  }
+}
+
+/** The retirement date saved for a meter in the mock; null = none. */
+export const mockRetiredAt = (id: string): string | null => loadRetirement()[id] ?? null;
+
+/** Test helper: forget every saved retirement date. */
+export function resetMockRetirement(): void {
+  retirementMemory = {};
+  storage()?.removeItem(RETIREMENT_KEY);
+}
+
 /**
  * Real-mode mock for GET/PUT /devices/:id/settings (owner: B3.2). Values persist for the browser session
  * (sessionStorage). The mock does not enforce roles (the UI hides the form from roles without
@@ -66,13 +98,19 @@ export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
   const r = /^\/devices\/([^/]+)\/retirement$/.exec(path);
   if (r && (method === 'PUT' || method === 'GET')) {
     const id = decodeURIComponent(r[1]!);
-    if (!engine.getDevice(id)) return notFound(`device "${id}" not found`);
-    if (method === 'GET') return json({ deviceId: id, lastGoodAt: null });
+    const retired = Object.values(MOCK_RETIRED).some((d) => d.id === id);
+    if (!retired && !engine.getDevice(id)) return notFound(`device "${id}" not found`);
+    if (method === 'GET') {
+      const lastGoodAt = id === MOCK_RETIRED.placed.id ? mockLastGood() : null;
+      return json({ deviceId: id, lastGoodAt });
+    }
     const at = (body as { retiredAt?: string | null } | undefined)?.retiredAt ?? null;
     if (at !== null && Date.parse(at) > Date.now()) {
       const message = 'a retirement date cannot be in the future';
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
+    retirementMemory = { ...loadRetirement(), [id]: at };
+    storage()?.setItem(RETIREMENT_KEY, JSON.stringify(retirementMemory));
     return json({ deviceId: id, retiredAt: at });
   }
   const m = /^\/devices\/([^/]+)\/settings$/.exec(path);

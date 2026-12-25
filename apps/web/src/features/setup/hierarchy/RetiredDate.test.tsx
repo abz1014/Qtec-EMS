@@ -29,12 +29,70 @@ describe('RetiredDate (C-4, OD-05)', () => {
     const { qc, calls } = backend('admin');
     wrap(qc, ui('2026-12-09T03:30:00.000Z'));
     expect(box().value).toBe('2026-12-09T08:30');
+    expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent(
+      'Retired on 9 Dec 2026, 08:30',
+    );
     fireEvent.change(box(), { target: { value: '2026-12-10T08:30' } });
     fireEvent.click(save());
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
       retiredAt: '2026-12-10T03:30:00.000Z',
     });
+  });
+
+  it('follows the zone of the site, also one that is not in Karachi', async () => {
+    vi.stubEnv('TZ', 'America/New_York');
+    const { qc, calls } = backend('admin', (_method, path) =>
+      path === '/sites'
+        ? Response.json([{ id: 's1', name: 'Site', timezone: 'Europe/London' }])
+        : undefined,
+    );
+    wrap(qc, ui('2026-06-01T08:00:00.000Z'));
+    await waitFor(() =>
+      expect(screen.getByTestId('retired-zone-mtr-10')).toHaveTextContent('Europe/London'),
+    );
+    expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent(
+      'Retired on 1 Jun 2026, 09:00',
+    );
+    expect(box().value).toBe('2026-06-01T09:00');
+    fireEvent.change(box(), { target: { value: '2026-06-01T10:00' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      retiredAt: '2026-06-01T09:00:00.000Z',
+    });
+  });
+
+  it('says beside the save button that saving changes past totals', () => {
+    const { qc } = backend('admin');
+    wrap(qc, ui(null));
+    expect(save().parentElement).toHaveTextContent(
+      'Saving changes past totals: this meter is counted up to this time.',
+    );
+  });
+
+  it.each(['viewer', 'operator', 'engineer'] as const)(
+    'a %s does not ask for the suggestion (the server would refuse)',
+    async (role) => {
+      const { qc, calls } = backend(role);
+      wrap(qc, ui(null));
+      await waitFor(() => expect(calls.some((c) => c.path === '/sites')).toBe(true));
+      expect(calls.some((c) => c.path === '/devices/mtr-10/retirement')).toBe(false);
+    },
+  );
+
+  it('says when there is no good reading, and when it could not be read', async () => {
+    const answer = (res: () => Response) =>
+      backend('admin', (_m, path) => (path === '/devices/mtr-10/retirement' ? res() : undefined));
+    const first = wrap(
+      answer(() => Response.json({ deviceId: 'mtr-10', lastGoodAt: null })).qc,
+      ui(null),
+    );
+    expect(await screen.findByText('No good reading found')).toBeInTheDocument();
+    first.unmount();
+    wrap(answer(() => new Response('{}', { status: 500 })).qc, ui(null));
+    expect(await screen.findByText('Could not read the last good reading')).toBeInTheDocument();
+    expect(screen.queryByText('No good reading found')).toBeNull();
   });
 
   it('refuses a date in the future (answer 87)', () => {
@@ -53,6 +111,9 @@ describe('RetiredDate (C-4, OD-05)', () => {
     );
     wrap(qc, ui(null));
     const use = await screen.findByRole('button', { name: 'Use last good reading for Meter 10' });
+    expect(screen.getByTestId('retired-suggestion-mtr-10')).toHaveTextContent(
+      'Last good reading: 1 Dec 2026, 08:15',
+    );
     expect(box().value).toBe('');
     expect(save()).toBeDisabled();
     fireEvent.click(use);
@@ -62,6 +123,7 @@ describe('RetiredDate (C-4, OD-05)', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
       retiredAt: '2026-12-01T03:15:00.000Z',
     });
+    await waitFor(() => expect(screen.queryByTestId('retired-suggestion-mtr-10')).toBeNull());
   });
 
   it('says a meter with no date is not counted, and an admin can set it', async () => {
@@ -93,6 +155,9 @@ describe('RetiredDate (C-4, OD-05)', () => {
     const clear = () =>
       fireEvent.click(screen.getByRole('button', { name: 'Clear retirement date of Meter 10' }));
     clear();
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'will then not be counted in any total, including past periods.',
+    );
     // nothing is sent until the admin confirms (answer 93)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();

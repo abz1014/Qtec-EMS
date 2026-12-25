@@ -63,11 +63,13 @@ export function RetiredDate({
     if (refocus > 0) box.current?.querySelector<HTMLInputElement>('input')?.focus();
   }, [refocus]);
 
-  const lastGood = useQuery({
+  const asked = editable && saved === null;
+  const suggestion = useQuery({
     queryKey: ['retirement-suggestion', deviceId],
     queryFn: ({ signal }) => api.getDeviceRetirement(deviceId, signal),
-    enabled: editable && saved === null,
-  }).data?.lastGoodAt;
+    enabled: asked,
+  });
+  const lastGood = suggestion.data?.lastGoodAt;
 
   const send = async (next: string | null) => {
     setBusy(true);
@@ -87,7 +89,16 @@ export function RetiredDate({
     }
   };
 
-  const show = (iso: string) => new Date(iso).toLocaleString(undefined, { timeZone: zone });
+  // the month as a word, so day and month cannot be read the wrong way round
+  const show = (iso: string) =>
+    new Date(iso).toLocaleString('en-GB', {
+      timeZone: zone,
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   const value = typed ?? (saved ? toSiteInput(new Date(saved), zone) : '');
   const picked = fromSiteInput(value, zone);
   const future = picked !== null && picked.getTime() > Date.now();
@@ -117,6 +128,9 @@ export function RetiredDate({
           >
             Save date
           </Button>
+          <span className="text-sm text-muted">
+            Saving changes past totals: this meter is counted up to this time.
+          </span>
           {saved && (
             <Button
               size="sm"
@@ -129,7 +143,13 @@ export function RetiredDate({
           )}
         </div>
       )}
-      {editable && !saved && lastGood && (
+      {asked && lastGood === null && (
+        <p className="m-0 text-sm text-muted">No good reading found</p>
+      )}
+      {asked && suggestion.isError && (
+        <p className="m-0 text-sm text-bad-text">Could not read the last good reading</p>
+      )}
+      {asked && lastGood && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
           <span data-testid={`retired-suggestion-${deviceId}`}>
             Last good reading: {show(lastGood)}

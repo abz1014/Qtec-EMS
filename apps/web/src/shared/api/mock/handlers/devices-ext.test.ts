@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as engine from '../engine';
-import { deviceExtHandler, resetMockDeviceSettings } from './devices-ext';
+import {
+  MOCK_RETIRED,
+  deviceExtHandler,
+  mockRetiredAt,
+  resetMockDeviceSettings,
+  resetMockRetirement,
+} from './devices-ext';
 
 const call = (path: string, method = 'GET', body?: unknown) =>
   deviceExtHandler({ path, method, body, url: new URL(`http://x${path}`), headers: new Headers() });
@@ -54,5 +60,21 @@ describe('mock device settings handler', () => {
       expect(call(`/devices/${id}/settings`, 'PUT', bad)!.status).toBe(400);
     }
     expect((await call(`/devices/${id}/settings`)!.json()).ratedKva).toBe(5);
+  });
+});
+
+describe('mock retirement handler (C-4)', () => {
+  beforeEach(() => resetMockRetirement());
+
+  it('keeps what was saved and refuses a date in the future', async () => {
+    const path = `/devices/${MOCK_RETIRED.placed.id}/retirement`;
+    expect((await call(path)!.json()).lastGoodAt).toMatch(/T05:15:00\.000Z$/);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBeNull();
+    const retiredAt = '2025-03-12T00:00:00.000Z';
+    expect(call(path, 'PUT', { retiredAt })!.status).toBe(200);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    expect(call(path, 'PUT', { retiredAt: future })!.status).toBe(400);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
   });
 });
