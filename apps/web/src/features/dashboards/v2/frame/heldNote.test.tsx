@@ -1,9 +1,11 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GadgetDoc } from '@qtech-ems/contracts';
 import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
 import { backend, wrap } from '@/features/setup/testBackend';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
+import { HELD_KEY } from '@/shared/energyReview/queries';
+import { useNodeEnergy } from '@/shared/api/energyQueries';
 import { ENERGY_GADGET_PERIOD, GadgetHeldNote } from './heldNote';
 
 beforeEach(() => resetMockEnergyGuard());
@@ -122,5 +124,70 @@ describe('the note on a dashboard card', () => {
     const note = await card('heatmap', plain);
     expect(note).toHaveTextContent('(Compressor Room, 9,000 kWh)');
     expect(note).not.toHaveTextContent('HVAC');
+  });
+});
+
+describe('the note leaves a card only with the figures (C-1)', () => {
+  const json = (b: unknown, status = 200) =>
+    new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+
+  /** A card of a closed period, which by itself is never read again. */
+  function Card() {
+    const q = useNodeEnergy({
+      tagKey: 'e_act_del',
+      from: '2026-01-01T00:00:00+05:00',
+      to: '2026-01-02T00:00:00+05:00',
+      grain: 'day',
+    });
+    return (
+      <>
+        <output>{(q.data as { total?: number } | undefined)?.total}</output>
+        <GadgetHeldNote
+          g={gadget('carbon', [{ kind: 'device', id: 'mtr-12' }])}
+          period="last_7d"
+          cut={null}
+          maximized
+          sources={{ deviceIds: ['mtr-12'], groups: null }}
+        />
+      </>
+    );
+  }
+
+  it('reads the energy again after the decision is counted, and keeps the note until it has it', async () => {
+    let counted = false;
+    let fail = true;
+    let answer: (() => void) | undefined;
+    let energyAsked = 0;
+    const { qc } = backend('engineer', (_m, path) => {
+      if (path === '/energy/nodes') {
+        energyAsked++;
+        if (!counted) return json({ total: 13248, devices: [], nodes: [] });
+        if (fail) return json({ message: 'boom' }, 500);
+        return new Promise<Response>((r) => {
+          answer = () => r(json({ total: 13654, devices: [], nodes: [] }));
+        }) as unknown as Response;
+      }
+      if (counted && (path === '/energy-guard/held' || path === '/energy-guard/reviews'))
+        return json({ items: [], total: 0, page: 1, pageSize: 200 });
+      return undefined;
+    });
+    wrap(qc, <Card />);
+    expect(await screen.findByTestId('held-note')).toHaveTextContent('HVAC Plant');
+    await screen.findByText('13248');
+
+    counted = true;
+    await qc.refetchQueries({ queryKey: [HELD_KEY] });
+    await waitFor(() => expect(energyAsked).toBe(2));
+    // the energy could not be read: the note stays with the old figure
+    expect(screen.getByTestId('held-note')).toBeInTheDocument();
+
+    fail = false;
+    await qc.refetchQueries({ queryKey: [HELD_KEY] });
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByTestId('held-note')).toBeInTheDocument();
+    expect(screen.getByText('13248')).toBeInTheDocument();
+    answer!();
+    await screen.findByText('13654');
+    await waitFor(() => expect(screen.queryByTestId('held-note')).toBeNull());
   });
 });

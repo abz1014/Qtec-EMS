@@ -223,7 +223,7 @@ const csvOfDownload = async (page: Page, click: () => Promise<void>) => {
 };
 // Energy by Meter draws the meters under the main meter, so the main meter's jump is not in its figures
 const CSV_LINE =
-  /Energy held for review: 2 readings need review \(Compressor Room, HVAC Plant, .* kWh\)/;
+  /Energy held for review when this file was made: 2 readings needed review \(Compressor Room, HVAC Plant, .* kWh\)/;
 
 for (const [width, height] of SIZES) {
   test(`the note on a kWh trend and in its CSV at ${width}`, async ({ page }, info) => {
@@ -261,7 +261,9 @@ for (const [width, height] of SIZES) {
     const saved = await csvOfDownload(page, () =>
       page.getByRole('button', { name: /CSV/ }).first().click(),
     );
-    expect(saved.trim().split('\r\n').at(-1)).toMatch(/^Energy held for review: |^"Energy held/);
+    expect(saved.trim().split('\r\n').at(-1)).toMatch(
+      /^"?Energy held for review when this file was made: /,
+    );
   });
 
   test(`a card's CSV carries the note at ${width}`, async ({ page }) => {
@@ -273,7 +275,7 @@ for (const [width, height] of SIZES) {
       page.getByRole('menuitem', { name: 'Export CSV' }).click(),
     );
     expect(csv.trim().split('\r\n').at(-1)).toMatch(
-      /Energy held for review: 1 reading needs review \(Main Incomer\)/,
+      /Energy held for review when this file was made: 1 reading needed review \(Main Incomer\)/,
     );
   });
 }

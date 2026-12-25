@@ -57,9 +57,28 @@ describe('the sentence a CSV gets (C-1)', () => {
     const view = wrap(qc, <HeldEnergyNote deviceIds={['m1']} onText={(t) => said.push(t)} />);
     await screen.findByTestId('held-note');
     expect(said.at(-1)).toBe(
-      'Could not check for held energy readings, so this total may leave energy out.',
+      'Could not check for held energy readings when this file was made, so this total may leave energy out.',
     );
     view.unmount();
     expect(said.at(-1)).toBeNull();
+  });
+});
+
+describe('the note with many meters (C-1)', () => {
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+
+  it.each([
+    ['names 1,000 short ids', Array.from({ length: 1000 }, (_, i) => `m${i}`), true],
+    ['reads the site past 1,000 meters', Array.from({ length: 1001 }, (_, i) => `m${i}`), false],
+    [
+      'reads the site when the address would be too long',
+      Array.from({ length: 450 }, (_, i) => uuid(i)),
+      false,
+    ],
+  ])('%s', async (_what, ids, named) => {
+    const { qc, asked } = busySite();
+    wrap(qc, <HeldEnergyNote deviceIds={ids} />);
+    await waitFor(() => expect(asked.length).toBeGreaterThan(0));
+    expect(asked[0]!.has('deviceIds')).toBe(named);
   });
 });

@@ -196,6 +196,13 @@ describe('energy guard e2e (held readings and their review)', () => {
       (await held('deviceIds=acc,low,nobody&pageSize=100')).map((x) => x.deviceId).sort(),
     ).toEqual(['acc', 'low']);
     expect(await held('deviceIds=nobody')).toEqual([]);
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`).join(',');
+    for (const path of ['held', 'reviews']) {
+      const get = (n: number) =>
+        call('GET', `/energy-guard/${path}?deviceIds=${many(n)}`, 'viewer');
+      expect((await get(1000)).statusCode).toBe(200);
+      expect((await get(1001)).statusCode).toBe(400);
+    }
     // from/to filter the later reading: 'acc' jumps at minute 2, 'low' at minute 1
     expect((await held(`to=${at(2)}`)).map((x) => x.deviceId)).toEqual(['low']);
     expect(await held(`from=${at(3)}`)).toEqual([]);
