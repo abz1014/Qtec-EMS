@@ -261,6 +261,36 @@ describe('Energy Usage template: missing data is a dash, never 0', () => {
   });
 });
 
+describe('Energy Usage template: partial data is said (answers 28, 200)', () => {
+  it('the cost tile and the notes say the cost and the totals are partial', async () => {
+    const ports = fakePorts({ cost: { configured: true, total: 100 } });
+    const sentence = 'The total is partial: data from 1 of 2 meters (B: comm lost).';
+    const cost = ports.cost.bind(ports);
+    ports.cost = async (q, s) => ({ ...(await cost(q, s)), warnings: [sentence] });
+    const nodeEnergy = ports.nodeEnergy.bind(ports);
+    ports.nodeEnergy = async (q, s) => {
+      const r = await nodeEnergy(q, s);
+      return {
+        ...r,
+        nodes: r.nodes.map((n) => ({
+          ...n,
+          coverage: {
+            expected: 2,
+            withData: 1,
+            missing: [{ id: 'b', name: 'B', reason: 'communication_lost' as const }],
+          },
+        })),
+      };
+    };
+    const m = await energyUsageTemplate().build(ports, params(), new AbortController().signal);
+    expect(m.kpis.find((k) => k.label === 'Energy cost')!.note).toBe('partial');
+    expect(m.notes).toContain(
+      'The energy cost is partial: data from 1 of 2 meters (B: comm lost).',
+    );
+    expect(m.notes).toContain('The totals are partial: data from 1 of 2 meters (B: comm lost).');
+  });
+});
+
 describe('Energy Usage template: cost port failure', () => {
   it('says the cost is not available right now, not "Set tariff in Setup"', async () => {
     const ports = fakePorts();
