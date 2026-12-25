@@ -1,8 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"log/slog"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,4 +122,115 @@ func TestHeldCounterIsNotPublishedOrSeeded(t *testing.T) {
 	close(st.changed)
 	<-done
 	a.st = nil
+}
+
+// Run keeps asking the database, so a released counter comes back without a restart.
+func TestRunReleasesHeldCounter(t *testing.T) {
+	cfg := kwhConfig(t)
+	a, err := New(cfg, Options{SkipHealth: true})
+	require.NoError(t, err)
+	dev := a.reg.AllDevices()[0].ID
+	st := &releasing{key: quality.Key{Device: dev, Tag: "e_act_del"}}
+	a.st = st
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	defer func() {
+		cancel()
+		require.NoError(t, <-done)
+	}()
+	is := func(q model.Quality) func() bool {
+		return func() bool {
+			e, ok := a.cache.Get(dev, "e_act_del", time.Now())
+			return ok && e.Quality == q
+		}
+	}
+	require.Eventually(t, is(model.QualityConfigError), 10*time.Second, 10*time.Millisecond, "held")
+	st.released.Store(true)
+	assert.Eventually(t, is(model.QualityGood), 10*time.Second, 10*time.Millisecond, "released")
+}
+
+// releasing holds one counter until released is set.
+type releasing struct {
+	storage.Backend
+	key      quality.Key
+	released atomic.Bool
+}
+
+func (r *releasing) ChangedCounters(context.Context, storage.SyncSpec) (map[quality.Key]bool, error) {
+	return map[quality.Key]bool{r.key: !r.released.Load()}, nil
+}
+
+func (r *releasing) LatestCounters(context.Context) (map[quality.Key]int64, error) { return nil, nil }
+
+func (r *releasing) Close() {}
+
+// The collector's logger reaches the database backend (the hold is reported
+// there), and buffered rows that had to be dropped are reported.
+func TestNewConnectsBackendLoggerAndWarnsOfDroppedRows(t *testing.T) {
+	cfg := kwhConfig(t)
+	dev := cfg.Devices[0].ID
+	// A row made with a factor below 1 was rounded and cannot be rescaled.
+	buf, err := buffer.Open(cfg.Buffer.Path, 1<<30)
+	require.NoError(t, err)
+	require.NoError(t, buf.Close())
+	db, err := sql.Open("sqlite", cfg.Buffer.Path)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality,counter_factor)
+		VALUES(1,1000,?,'e_act_del',5,0,'1/10')`, dev)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	backend := &logged{}
+	storage.Register("unit-logger-test", func(context.Context, config.Database, string) (storage.Backend, error) {
+		return backend, nil
+	})
+	cfg.Database.Engine = "unit-logger-test"
+	t.Setenv(pwEnvVar, "x")
+
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	a, err := New(cfg, Options{SkipHealth: true, Logger: log})
+	require.NoError(t, err)
+	a.closeResources()
+	assert.Same(t, log, backend.log)
+	assert.Contains(t, out.String(), "level=WARN")
+	assert.Contains(t, out.String(), "dropped buffered counter rows that could not be rescaled after a scale change")
+	assert.Contains(t, out.String(), "rows=1")
+}
+
+type logged struct {
+	storage.Backend
+	log *slog.Logger
+}
+
+func (l *logged) SetLogger(log *slog.Logger) { l.log = log }
+
+func (l *logged) Close() {}
+
+// A failed buffer conversion does not stop the start: it is logged, and the
+// waiting rows stay as they were for a later start.
+func TestStartSurvivesFailedBufferConversion(t *testing.T) {
+	cfg := kwhConfig(t)
+	dev := cfg.Devices[0].ID
+	buf, err := buffer.Open(cfg.Buffer.Path, 1<<30)
+	require.NoError(t, err)
+	require.NoError(t, buf.Close())
+	db, err := sql.Open("sqlite", cfg.Buffer.Path)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+	_, err = db.Exec(`INSERT INTO rows(kind,time_ms,device_id,tag_key,ival,quality) VALUES(1,1000,?,'e_act_del',5,0)`, dev)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TRIGGER stop BEFORE UPDATE ON rows BEGIN SELECT RAISE(ABORT,'power cut'); END`)
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	a, err := New(cfg, Options{SkipHealth: true, Logger: slog.New(slog.NewTextHandler(&out, nil))})
+	require.NoError(t, err)
+	a.closeResources()
+	assert.Contains(t, out.String(), "level=ERROR")
+	assert.Contains(t, out.String(), "buffered counter rows could not be converted")
+	var v int64
+	require.NoError(t, db.QueryRow(`SELECT ival FROM rows WHERE kind=1`).Scan(&v))
+	assert.Equal(t, int64(5), v)
 }

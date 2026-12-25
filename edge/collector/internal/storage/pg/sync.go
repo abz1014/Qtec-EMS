@@ -263,8 +263,9 @@ SELECT EXISTS(SELECT 1 FROM counter_reading WHERE tag_id = $1 AND value IS NOT N
 			return nil, err
 		}
 		ev := model.NewEvent(model.EventConfigError, &d.ID, map[string]any{
-			"message": "Energy counter " + c.key + " is not being saved: its unit or scale changed. Run the unit correction.",
-			"reason":  "counter held until the unit correction command has run", "tag": c.key,
+			"message": "Meter " + d.ID + ": energy counter " + c.key +
+				" is not being saved because its unit or scale changed. An administrator must run the unit correction.",
+			"reason": "counter held until the unit correction command has run", "tag": c.key,
 			"saved_unit": c.oldUnit, "saved_factor": c.oldFactor, "new_unit": c.newUnit, "new_factor": c.newFactor,
 		})
 		detail, err := json.Marshal(ev.Detail)

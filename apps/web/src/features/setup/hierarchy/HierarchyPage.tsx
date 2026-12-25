@@ -1,12 +1,15 @@
 import { PageHead } from '@/features/setup/v2/PageHead';
 import {
+  DEFAULT_SUPPLY_TYPE,
   HIERARCHY_ICONS,
+  SUPPLY_TYPES,
   validateHierarchy,
   type HierarchyDoc,
   type HierarchyIcon,
   type HierarchyIssue,
   type HierarchyKind,
   type HierarchyResponse,
+  type SupplyType,
 } from '@qtech-ems/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -46,6 +49,7 @@ import {
   reparent,
   ratingProblems,
   setIcon,
+  setSupplyType,
   setRating,
   setTotal,
   signature,
@@ -70,6 +74,12 @@ const KIND_LABEL: Record<HierarchyKind, string> = {
   meter: 'Meter',
   supply: 'Supply',
   transformer: 'Transformer',
+};
+
+const SUPPLY_TYPE_LABEL: Record<SupplyType, string> = {
+  utility: 'Utility (grid)',
+  generator: 'Generator',
+  solar: 'Solar',
 };
 
 const ICON_LABEL: Record<HierarchyIcon, string> = {
@@ -805,6 +815,32 @@ export function HierarchyEditor({
                       readOnly={!writable}
                       onChange={(v) => edit(setRating(nodes, sel.id, 'ratingKva', v))}
                     />
+                  )}
+                  {sel.kind === 'supply' && (
+                    <label className="flex items-center gap-2 text-sm">
+                      Supply type
+                      <select
+                        className="q-input"
+                        value={sel.supplyType ?? DEFAULT_SUPPLY_TYPE}
+                        disabled={!writable}
+                        onChange={(e) =>
+                          edit(setSupplyType(nodes, sel.id, e.target.value as SupplyType))
+                        }
+                      >
+                        {SUPPLY_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {SUPPLY_TYPE_LABEL[t]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {sel.kind === 'supply' && (
+                    <span className="q-hed-sub">
+                      Only incomers on a utility supply count for billing demand. Generator and
+                      solar supplies never do. Not used by the screens, reports, cost or alarms yet;
+                      they switch in the next update.
+                    </span>
                   )}
                   {takesIcon(sel.kind) && (
                     <IconPicker

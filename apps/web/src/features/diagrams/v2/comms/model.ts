@@ -98,9 +98,9 @@ export const endpointText = (e: TopologyEndpoint | null): string => {
 const fmtTime = (ms: number, sec: boolean) => fmtSiteTime(ms, sec);
 
 /**
- * The API's `lastSeen` is the newest GOOD reading among each tag's latest row, so it drops to null as soon as
- * every tag's latest row is bad (a meter that just went offline keeps answering with comm_fail rows). Page
- * code remembers the last non-null value per device here, so an offline meter keeps its "last seen".
+ * The API's `lastSeen` comes from the stored last-good-reading time, so an offline meter normally keeps it.
+ * For a meter that has no stored time (silent since before the upgrade's 30-day fill) it still drops to null
+ * once every tag's latest row is bad, so page code also remembers the last non-null value per device here.
  */
 export function rememberLastSeen(t: TopologyDto, seen: Map<string, number>): void {
   for (const c of t.connections)

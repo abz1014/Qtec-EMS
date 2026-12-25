@@ -161,13 +161,13 @@ BEGIN
   -- reviews: the same decision, person and time for the same two readings in the new unit
   INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
                                    jump_kwh, limit_kw, tolerance, rejected_time, rejected_value,
-                                   reviewed_by, reviewed_at, note, held_at)
+                                   reviewed_by, reviewed_at, note, held_at, unit, limit_source)
   SELECT v.tag_id, v.device_id, v.decision, v.prev_time, round(v.prev_value * v_new / v_old),
          v.cur_time, round(v.cur_value * v_new / v_old),
          coalesce(ems_counter_to_kilo(v_tag.unit, round(v.cur_value * v_new / v_old) - round(v.prev_value * v_new / v_old)),
                   v.jump_kwh),
          v.limit_kw, v.tolerance, v.rejected_time, round(v.rejected_value * v_new / v_old),
-         v.reviewed_by, v.reviewed_at, 'carried over by unit correction: ' || v.note, v.held_at
+         v.reviewed_by, v.reviewed_at, 'carried over by unit correction: ' || v.note, v.held_at, v_tag.unit, v.limit_source
     FROM energy_guard_review v
    WHERE v.tag_id = p_tag
      -- only reviews of the values as they were until now (not those left behind by an earlier correction)
@@ -217,7 +217,7 @@ BEGIN
                 FROM (
                   -- where a reviewer rejected one of the two readings, from the good reading before to the one after
                   SELECT time_bucket('1 minute', coalesce(w.a, s.prev_time)) AS a,
-                         coalesce(w.b, s.cur_time) + INTERVAL '1 minute' AS b
+                         time_bucket('1 minute', coalesce(w.b, s.cur_time)) + INTERVAL '1 minute' AS b
                     FROM (
                       SELECT h.prev_time, h.cur_time FROM energy_held h
                        WHERE h.tag_id = p_tag

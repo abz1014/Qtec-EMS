@@ -41,6 +41,8 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0021 | `0021_gap_energy_spread` | PostgreSQL only (SQL Server frozen at 15; the number is renumbered again at merge if another migration lands first): `ems_compute_energy_tag()` (the one body of 0020) spreads a gap evenly over its minutes (one status 1 row per minute, whole units adding up to the counter difference, each minute in its own hour and day); a gap of up to and including 7 days is spread, a longer one is not spread and goes to the new table `energy_unallocated` (read by `ems_energy_unallocated()` for the period totals only; in no minute, hour or day); a gap with no energy is ONE measured-zero row (status 0, its whole span; table `energy_zero_stretch` lists them and `ems_energy()` counts their minutes in every hour, day and month they cover); table `ems_gap_spread_setting` (`enabled`, `effective_from`; older history is left as it is). Rollover and reset gaps stay as before. `down` collapses every spread gap back into one row with the same total, puts unallocated gaps back as the single row, turns zero stretches back into status 1, restores the 0020 `ems_compute_energy_tag` and the 0012 `ems_energy`, and drops the tables; on a large compressed history it may need `timescaledb.max_tuples_decompressed_per_dml_transaction` raised (plan item C-2, DB-H1, OD-03, owner answers 171, 172, 178) |
 | 0023 | `0023_production_calendar` | `app.production_calendar_rule`: the production day and shifts of a site as effective-dated rules (F-1): the production-day label a rule starts on (null = from the beginning, one per site), the day start (`HH:MM`, site time) and the shifts (JSON: name, start, length in minutes). Every existing site gets the default rule (06:00, shifts A 06-14, B 14-22, C 22-06). The cuts are made in the site time zone by the API helper. PostgreSQL only (SQL Server frozen at 15; there the built-in default is used); `down` drops the table (loses every rule) |
 | 0024 | `0024_device_setting_wiring` | PostgreSQL only (SQL Server frozen at 15): `app.device_setting` key `wiring`, value `{"v": 3}` or `{"v": 4}` (Trends T-1; no row means 4-wire) |
+| 0025 | `0025_supply_type` | PostgreSQL only (SQL Server frozen at 15): `app.hierarchy_node.supply_type` (utility, generator or solar; supply nodes only, existing supplies become utility): only incomers under a utility supply feed billing demand (F-2) |
+| 0026 | `0026_device_last_good` | PostgreSQL only (SQL Server frozen at 15): `device_last_good` (one row per meter: minute of its newest good analog reading), written by the collector after each stored batch, only forward; filled once from the last 30 days of `sample_1m`; `down` drops the table |
 | 0029 | `0029_energy_guard` | PostgreSQL only: (1) the 5-minute and daily energy jobs lift the TimescaleDB decompression limit for their own transaction (large sites); (2) Max kW guard (C-1): `energy_held`, `energy_guard_limit`, `energy_guard_review`, `energy_guard_setting`, view `energy_held_open`, `ems_energy_review()`, read access to `ems_late_range` and `ems_recount_log` for `ems_app_rw`, device settings `max_kw`, `ct_primary_a`, `line_voltage_v`, and a new body of `ems_compute_energy_tag`. `down` restores the 0021 body; it drops the held list, the limit history and the three device settings, and keeps the reviews |
 | 0030 | `0030_counter_unit_correction` | PostgreSQL only: one-off correction of a counter saved in the wrong unit (F-5): `ems_correct_counter_unit()` multiplies the history of a counter the collector holds and releases it, `ems_finish_unit_correction()` writes the audit entry, `ems_unit_switch_time()`, log `ems_unit_correction` (kept by `down`); used by the admin command `counters correct-unit` (see below) |
 
@@ -66,18 +68,30 @@ Rollback and the queue: `ems_late_range` and `ems_recount_log` are their own tab
 
 ## Max kW guard (0029)
 
-A jump of a kWh, kvarh or kVAh counter bigger than Max kW x hours between the two readings x tolerance (1.5) is held: it is in no total, its minutes count as missing, and it is listed in `energy_held_open`. Raw readings are never changed or deleted. Max kW is the meter's `max_kw`, else sqrt(3) x `line_voltage_v` x `ct_primary_a`, else **5000 kW: a main incomer above 7.5 MW with no Max kW entered has real energy held**. Run `scripts/energy_guard_precheck.sql` (reads only) before upgrading, and enter Max kW for every meter it lists.
+A jump of a kWh, kvarh or kVAh counter bigger than Max kW x hours between the two readings x tolerance (1.5) is held: it is in no total, its minutes count as missing, and it is listed in `energy_held_open`. Raw readings are never changed or deleted. Max kW is the meter's `max_kw`, else sqrt(3) x `line_voltage_v` x `ct_primary_a`, else **5000 kW: a main incomer above 7.5 MW with no Max kW entered has real energy held**. **Do not install database version 0029 at a client unless the same release has the Max kW field (#334), the review API (MK-3) and the review screen with the note on totals (MK-5). The alarm for held readings and the tolerance setting belong in the same release.**
 
-A change of Max kW or tolerance counts from the moment it is saved; earlier readings are not judged again. A review (`ems_energy_review`) is applied by the late-data job within 15 minutes. `down` followed by a run books held jumps again, as before 0029.
+A test or demo database that already ran an earlier build of 0029 does not get later changes by itself: run that one migration down and up again, or recreate the database.
+
+Order at an upgrade (Max kW cannot be entered before it, because 0029 adds the setting): (1) run `scripts/energy_guard_precheck.sql` (reads only; needs database version 0021 or later) and note the meters that really run high; (2) upgrade; (3) enter their Max kW straight away; (4) look at `energy_held_open`. A Max kW entered later does not release readings already held: a 10.2 MW incomer has about 1,440 readings held a day until it is entered.
+
+A change of Max kW or tolerance counts from the moment it is saved; earlier readings are not judged again. A review (`ems_energy_review`) is applied by the late-data job within 15 minutes. `down` followed by a run books held and "meter replaced" jumps as energy, as before 0029, and they stay booked after a new `up` (readings from before an `up` are never judged): export `energy_held` first.
+
+Migration numbers: the database keeps one version number. A migration with a lower number that is merged after 0029 has reached a database is skipped there.
+
+0029 also replaces the late-data job (rejected readings are skipped; the recount ends on a whole minute) and lets `ems_app_rw` read `energy_zero_stretch` and `energy_unallocated`.
 
 Large sites: the energy jobs lift the decompression limit for their own transaction. The manual all-meters `ems_recompute_energy_range` (without a tag) is not covered.
 
 ## Correcting a meter saved in the wrong unit (F-5)
 
-Use this when a counter's history was saved in the wrong unit or scale (for example kWh saved as if it were Wh). When the meter template's unit or scale is changed for a counter that already has history, the collector **holds** that counter: it logs an error naming the meter and counter, saves nothing for it, and waits for this command. The command multiplies that one counter's history, then releases it; saving starts again without a restart. Other counters and meters are not touched. Reports already saved as files do not change. PostgreSQL only.
+Use this when a counter's history was saved in the wrong unit or scale (for example kWh saved as if it were Wh). When the meter template's unit or scale is changed for a counter that already has history, the collector **holds** that counter: it logs an error naming the meter and counter, saves nothing for it, and waits for this command. The command multiplies that one counter's history, then releases it; saving starts again without a restart. Other counters and meters are not touched. Reports already saved as files do not change. PostgreSQL only. The command is `counters correct-unit`; it needs database version 0030.
+
+After the upgrade, and before running the correction, reload every open EMS page and wall screen (F5). An old page shows 1,000 times too much otherwise.
+
+The upgrade itself is in [../docs/runbooks/upgrading-the-software.md](../docs/runbooks/upgrading-the-software.md) ("Meters that do not count in Wh").
 
 1. **Take a backup first** (`scripts/backup.ps1`, [../docs/backup-restore.md](../docs/backup-restore.md)). There is no undo: a wrong correction is repaired only from the backup.
-2. Fix the unit (or scale) in the meter's template and start the collector. Check that its log says the counter is held. Run the correction soon: nothing is saved for this counter while it is held (the counter is cumulative, so the total is kept).
+2. Check the unit and scale in the meter's template and start the collector (after an upgrade from an older collector the template is already right). Look in Alarms > System Events for "is not being saved": that counter is held. Run the correction soon: nothing is saved for this counter while it is held (the counter is cumulative, so the total is kept; after more than 7 days the energy of the gap is not put into any day, and is not priced).
 3. On the server, set `DATABASE_URL` to the **database owner** login (from your protected settings; never type the password on a command line).
 4. Dry run (changes nothing). It shows the meter, the counter, the factor, the number of rows, the time range, values before and after, and the exact command for the real run:
 
@@ -105,6 +119,8 @@ Files use golang-migrate naming (`NNNN_name.up.sql` / `.down.sql`) and the state
 - Go tests (`pgtest`) apply the files directly and then record the highest version in `schema_migrations`.
 
 ## Apply / roll back
+
+Upgrading a site with a meter that counts in kWh, MWh or with a scale: read [Meters that do not count in Wh](../docs/runbooks/upgrading-the-software.md#meters-that-do-not-count-in-wh) first.
 
 Password comes from `PGPASSWORD` (or the DSN); it is masked in script output.
 

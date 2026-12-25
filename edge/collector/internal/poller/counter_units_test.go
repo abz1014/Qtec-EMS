@@ -86,5 +86,6 @@ func TestCounterStoredAndLiveInWholeWh(t *testing.T) {
 		require.NotNil(t, e.Value)
 		assert.Equal(t, c.want, *e.Int)
 		assert.Equal(t, float64(c.want), *e.Value)
+		assert.Contains(t, []string{"Wh", "VARh", "VAh"}, e.Unit) // travels with the live value
 	}
 }

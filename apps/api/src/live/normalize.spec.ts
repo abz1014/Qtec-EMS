@@ -34,3 +34,11 @@ describe('normalize', () => {
     });
   });
 });
+
+describe('mapTag unit (F-5)', () => {
+  it('passes a counter unit on and adds nothing without one', () => {
+    const t = { int_str: '1020000', quality: 'good', time: 't' };
+    expect(mapTag({ ...t, unit: 'Wh' })).toEqual({ v: 1020000, q: 0, t: 't', u: 'Wh' });
+    expect(mapTag(t)).toEqual({ v: 1020000, q: 0, t: 't' });
+  });
+});

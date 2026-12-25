@@ -1,6 +1,7 @@
 package sink
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -857,5 +858,16 @@ func TestCloseLetsInFlightWriteFinish(t *testing.T) {
 	}
 	if got := buf.Stats().Rows(); got != 0 {
 		t.Fatalf("buffered = %d, want 0 (the row must reach the database)", got)
+	}
+}
+
+func TestWarnSkippedReportsHeldReadings(t *testing.T) {
+	var out bytes.Buffer
+	s := &Sink{log: slog.New(slog.NewTextHandler(&out, nil))}
+	s.warnSkipped(storage.WriteResult{Held: 3})
+	for _, want := range []string{"level=WARN", "held counters were not stored; run the unit correction", "held_readings=3"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("warning misses %q: %s", want, out.String())
+		}
 	}
 }

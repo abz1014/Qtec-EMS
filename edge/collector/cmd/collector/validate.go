@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -24,6 +25,13 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 	printPlan(stdout, cfg, reg)
 	for _, w := range cfg.Warnings {
 		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	shared, notes := cfg.CheckSharedAddresses(context.Background(), nil, config.AddressLookupTimeout)
+	for _, w := range shared {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintf(stdout, "NOTE: %s\n", n)
 	}
 	return 0
 }

@@ -365,6 +365,51 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     ).toEqual([{ old_unit: null, new_unit: 'Wh', f: 1 }]);
   });
 
+  it('a MWh counter is corrected; a PM5500 counter (already Wh, not held) is not touched', async () => {
+    const mwh = await counter('mtr-11', 'e_mwh', 'MWh');
+    const pm = await counter('mtr-11', 'e_pm5500', 'Wh');
+    await insert(mwh, [
+      [0, 5],
+      [M(1), 6],
+    ]);
+    await insert(pm, [
+      [0, 123_456_000],
+      [M(1), 123_457_000],
+    ]);
+    await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+    await refresh();
+    const before = await dump(pm);
+    await hold(mwh, 'Wh', '1000000');
+    await correct(mwh, 1_000_000);
+    expect(await readings(mwh)).toEqual([5_000_000, 6_000_000]);
+    expect((await tagRow(mwh)).meta).toEqual({ counter_factor: '1000000' });
+    await expect(correct(pm, 1000)).rejects.toThrow(/not held/);
+    expect(await dump(pm)).toBe(before);
+  });
+
+  it('computes a stretch with a rejected reading again up to a whole minute', async () => {
+    await c.query(`UPDATE energy_guard_setting SET effective_from = '2020-01-01Z'`);
+    const id = await counter('mtr-10', 'e_secs', 'Wh', { counter_factor: '1000' });
+    // readings 30 s past the minute; the third is wrong and rejected
+    await insert(id, [
+      [30_000, 1_000_000],
+      [M(1) + 30_000, 1_100_000],
+      [M(2) + 30_000, 900_000_000],
+      [M(3) + 30_000, 1_300_000],
+      [M(4) + 30_000, 1_400_000],
+    ]);
+    await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+    await c.query(
+      `SELECT ems_energy_review($1, (SELECT prev_time FROM energy_held WHERE tag_id = $1 AND cur_time = $2),
+                                'reject', $2, 'engineer', 'wrong reading')`,
+      [id, at(M(2) + 30_000)],
+    );
+    await hold(id, 'Wh', '1');
+    await correct(id, 0.001);
+    const sum = await rows(`SELECT sum(delta)::text AS s FROM energy_1m WHERE tag_id = $1`, [id]);
+    expect(Number(sum[0].s)).toBe(400);
+  });
+
   describe('with the Max kW guard (0029)', () => {
     // default limit 5000 kW x 1.5 = 125 kWh in one minute; judged from long before the test data
     let id: number;
@@ -463,11 +508,18 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect(await heldAt()).toEqual([]);
       expect(await counted()).toBe(2400);
       const carried = await rows(
-        `SELECT cur_value::text, jump_kwh::float8 AS kilo, held_at IS NOT NULL AS held FROM energy_guard_review
+        `SELECT cur_value::text, jump_kwh::float8 AS kilo, held_at IS NOT NULL AS held, unit, limit_source
+           FROM energy_guard_review
           WHERE tag_id = $1 AND note LIKE 'carried over%' ORDER BY cur_time`,
         [id],
       );
-      expect(carried[0]).toEqual({ cur_value: '2100', kilo: 1, held: true });
+      expect(carried[0]).toEqual({
+        cur_value: '2100',
+        kilo: 1,
+        held: true,
+        unit,
+        limit_source: 'default',
+      });
       expect(carried).toHaveLength(2);
     });
 

@@ -599,18 +599,9 @@ func TestGuardPrecheckListsEveryJumpAndChangesNothing(t *testing.T) {
 	e.seq(kvarh, guardDay, []int{0, 1}, []int64{0, 900000000})
 	e.compute(guardDay, guardDay.Add(time.Hour))
 	before := e.state()
-	dir, err := pgtest.FindMigrationsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	sql, err := os.ReadFile(filepath.Join(dir, "..", "scripts", "energy_guard_precheck.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var got string
-	q := strings.TrimSuffix(strings.TrimSpace(string(sql)), ";")
-	q = q[strings.Index(q, "WITH meter"):]
-	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ') FROM (`+q+`) x`)
+	e.exec(e.precheck())
+	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ' ORDER BY tag_key, prev_time) FROM ems_precheck_jumps`)
 	if got != "kvarh 900000.0 kvarh, kwh 1000000.0 kWh, kwh 2000000.0 kWh" {
 		t.Fatalf("listed %q", got)
 	}

@@ -26,7 +26,8 @@ type Store struct {
 	pool     *pgxpool.Pool
 	password string
 	desc     string
-	log      *slog.Logger // nil = slog.Default
+	log      *slog.Logger  // nil = slog.Default
+	lastGood lastGoodState // markLastGood's failures: the skip and the warnings
 }
 
 // SetLogger sets where Sync reports held counters.

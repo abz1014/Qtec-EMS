@@ -1,4 +1,5 @@
--- 0029_energy_guard.up.sql : (1) the energy jobs no longer fail on large sites (owner answers 98 and 198); (2) the Max kW guard (C-1).
+-- 0029_energy_guard.up.sql : (1) the energy jobs no longer fail on large sites (owner answers 98 and 198); (2) the Max kW guard (C-1);
+-- (3) the late-data job (0020) skips rejected readings and ends its recount on a whole minute.
 -- PostgreSQL only; SQL Server stays frozen at version 15.
 -- ems:pause-jobs  (apply-migrations pauses TimescaleDB jobs and waits for running workers before this file)
 
@@ -24,7 +25,7 @@ BEGIN
 END $$;
 
 -- (2) the Max kW guard (plan item C-1, OD-01; owner answers Q5, Q6, I-1, I-2 and of 2026-12-24).
--- A jump of a kWh counter that is bigger than Max kW x hours between the two readings x tolerance is "held": it is in
+-- A jump of a kWh, kvarh or kVAh counter that is bigger than Max kW x hours between the two readings x tolerance is "held": it is in
 -- no energy total and waits for a review. Raw readings are never changed or deleted.
 
 SELECT pg_advisory_xact_lock(297650028545);   -- the lock of ems_compute_energy_tag: no run sees half of this change
@@ -204,10 +205,14 @@ CREATE TABLE IF NOT EXISTS energy_guard_review (
   reviewed_at    timestamptz NOT NULL DEFAULT now(),
   note           text NOT NULL CHECK (btrim(note) <> ''),
   held_at        timestamptz,                  -- when the jump was first held (the held row goes with the recount)
+  unit           text,                         -- the counter's unit then: the values are in it (a unit can be corrected later)
+  limit_source   text,                         -- where limit_kw came from: entered, derived or default
   CHECK ((decision = 'reject') = (rejected_time IS NOT NULL)),
   CHECK ((rejected_time IS NULL) = (rejected_value IS NULL)),
   UNIQUE (tag_id, prev_time, prev_value, cur_time, cur_value)
 );
+-- a test or demo database that had an earlier build of 0029 keeps the table through "down"
+ALTER TABLE energy_guard_review ADD COLUMN IF NOT EXISTS unit text, ADD COLUMN IF NOT EXISTS limit_source text;
 CREATE INDEX IF NOT EXISTS energy_guard_review_rejected_idx ON energy_guard_review (tag_id, rejected_time)
   WHERE decision = 'reject';
 COMMENT ON TABLE energy_guard_review IS
@@ -570,9 +575,11 @@ BEGIN
   END IF;
 
   INSERT INTO public.energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
-                                          jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by, note, held_at)
+                                          jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by, note, held_at,
+                                          unit, limit_source)
   SELECT p_tag, t.device_id, p_decision, h.prev_time, h.prev_value, h.cur_time, h.cur_value,
-         h.jump_kwh, h.limit_kw, h.tolerance, p_rejected_time, v_value, p_by, p_note, h.held_at
+         h.jump_kwh, h.limit_kw, h.tolerance, p_rejected_time, v_value, p_by, p_note, h.held_at,
+         t.unit, h.limit_source
     FROM public.tag t WHERE t.id = p_tag
   RETURNING id INTO v_id;
 
@@ -593,7 +600,8 @@ BEGIN
   v_from := coalesce(v_from, h.prev_time);
   v_next := coalesce(v_next, h.cur_time);
   INSERT INTO public.ems_late_range (kind, tag_id, t_from, t_to) VALUES ('counter', p_tag, v_from, v_next);
-  RETURN QUERY SELECT v_id, v_from, v_next + INTERVAL '1 minute';
+  -- the range ends with the whole minute of the next good reading: the last reading of a minute stands for it
+  RETURN QUERY SELECT v_id, v_from, time_bucket('1 minute', v_next) + INTERVAL '1 minute';
 END $$;
 REVOKE ALL ON FUNCTION ems_energy_review(integer, timestamptz, text, timestamptz, text, text) FROM PUBLIC;
 
@@ -601,3 +609,146 @@ GRANT SELECT ON energy_guard_setting, energy_guard_limit, energy_held, energy_he
 GRANT EXECUTE ON FUNCTION ems_energy_review(integer, timestamptz, text, timestamptz, text, text) TO ems_app_rw;
 -- read only: whether the recount queued by a review is done (ems_late_range: still waiting) and what it changed
 GRANT SELECT ON ems_late_range, ems_recount_log TO ems_app_rw;
+-- read by ems_energy and ems_energy_unallocated (0021), which run with the caller's rights
+GRANT SELECT ON energy_zero_stretch, energy_unallocated TO ems_app_rw;
+
+-- (3) the late-data job of 0020. Changed: the good readings on either side are looked for without the rejected ones,
+-- and the window ends with a whole minute (it took only part of the next minute when there are several readings a
+-- minute, and booked that minute short).
+CREATE OR REPLACE PROCEDURE ems_late_data_job(job_id integer, config jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_ids    bigint[];
+  v_left   integer := coalesce((config ->> 'max_days')::integer, 100);
+  w        record;
+  d        timestamptz;
+  v_stop   timestamptz;
+  v_days   integer;
+  v_before numeric;
+  v_after  numeric;
+  v_a      timestamptz[];
+  v_b      timestamptz[];
+  i        integer;
+  v_keep   timestamptz;
+  v_ret    interval;
+  v_pol    interval;
+BEGIN
+  v_ids := ARRAY(SELECT id FROM ems_late_range WHERE kind = 'counter' ORDER BY id);
+  IF coalesce(cardinality(v_ids), 0) > 0 THEN
+    DROP TABLE IF EXISTS _ems_late_work;
+    CREATE TEMP TABLE _ems_late_work (
+      tag_id integer, a timestamptz, p timestamptz, b timestamptz,
+      tmin timestamptz, tmax timestamptz, ids bigint[], done boolean DEFAULT false);
+    INSERT INTO _ems_late_work (tag_id, a, p, b, tmin, tmax, ids)
+    SELECT tag_id, min(t_start), min(t_piece), max(t_end), min(t_from), max(t_to), array_agg(id)
+      FROM (
+        SELECT x.*, count(*) FILTER (WHERE brk) OVER (PARTITION BY tag_id ORDER BY t_piece, t_end) AS grp
+          FROM (
+            SELECT r.*, r.t_piece > max(r.t_end) OVER (PARTITION BY r.tag_id ORDER BY r.t_piece, r.t_end
+                                                        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS brk
+              FROM (
+                SELECT l.id, l.tag_id, l.t_from, l.t_to, s.t_start,
+                       coalesce(l.resume_from, s.t_start) AS t_piece, e.t_end
+                  FROM ems_late_range l
+                  CROSS JOIN LATERAL (
+                    SELECT coalesce((SELECT max(c.time) FROM counter_reading c
+                                      WHERE c.tag_id = l.tag_id AND c.quality = 0 AND c.value IS NOT NULL
+                                        AND c.time < time_bucket('1 minute', coalesce(l.resume_from, l.t_from))
+                                        AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                                         WHERE v.decision = 'reject' AND v.tag_id = c.tag_id
+                                                           AND v.rejected_time = c.time AND v.rejected_value = c.value)),
+                                    time_bucket('1 minute', coalesce(l.resume_from, l.t_from))) AS t_start) s
+                  CROSS JOIN LATERAL (
+                    SELECT time_bucket('1 minute',
+                             coalesce((SELECT min(c.time) FROM counter_reading c
+                                        WHERE c.tag_id = l.tag_id AND c.quality = 0 AND c.value IS NOT NULL
+                                          AND c.time > l.t_to
+                                          AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                                           WHERE v.decision = 'reject' AND v.tag_id = c.tag_id
+                                                             AND v.rejected_time = c.time AND v.rejected_value = c.value)),
+                                      l.t_to)) + INTERVAL '1 minute' AS t_end) e
+                 WHERE l.id = ANY (v_ids)
+              ) r
+          ) x
+      ) y
+     GROUP BY tag_id, grp;
+
+    LOOP
+      EXIT WHEN v_left <= 0;
+      SELECT * INTO w FROM _ems_late_work WHERE NOT done ORDER BY a, tag_id LIMIT 1;
+      EXIT WHEN NOT FOUND;
+      d      := time_bucket('1 minute', w.p);
+      v_days := least(v_left, greatest(1, ceil(extract(epoch FROM (w.b - d)) / 86400)::integer));
+      v_stop := least(w.b, d + v_days * INTERVAL '1 day');
+      v_before := ems_energy_sum(w.tag_id, time_bucket('1 minute', w.a), v_stop);
+      WHILE d < v_stop LOOP
+        PERFORM ems_compute_energy_tag(w.tag_id, d, least(d + INTERVAL '1 day', v_stop));
+        COMMIT;
+        d := d + INTERVAL '1 day';
+      END LOOP;
+      COMMIT;
+      CALL ems_refresh_late_cagg('energy_1h', w.a, v_stop);
+      CALL ems_refresh_late_cagg('energy_1d', w.a, v_stop);
+      v_after := ems_energy_sum(w.tag_id, time_bucket('1 minute', w.a), v_stop);
+      INSERT INTO ems_recount_log (tag_id, device_id, unit, t_from, t_to, energy_before, energy_after, energy_change, kwh_change)
+      SELECT t.id, t.device_id, t.unit, time_bucket('1 minute', w.a), v_stop, v_before, v_after, v_after - v_before,
+             ems_counter_to_kwh(t.unit, v_after - v_before)
+        FROM tag t WHERE t.id = w.tag_id;
+      DELETE FROM ems_late_range WHERE id = ANY (w.ids);
+      IF v_stop < w.b THEN
+        INSERT INTO ems_late_range (kind, tag_id, t_from, t_to, resume_from)
+        VALUES ('counter', w.tag_id, w.tmin, w.tmax, v_stop);
+      END IF;
+      UPDATE _ems_late_work SET done = true WHERE tag_id = w.tag_id AND a = w.a;
+      v_left := v_left - v_days;
+      COMMIT;
+    END LOOP;
+  END IF;
+
+  -- analog rollups
+  v_ids := ARRAY(SELECT id FROM ems_late_range WHERE kind = 'sample' ORDER BY id);
+  IF coalesce(cardinality(v_ids), 0) > 0 THEN
+    SELECT array_agg(a ORDER BY a), array_agg(b ORDER BY a) INTO v_a, v_b FROM (
+      SELECT min(t_start) AS a, max(t_end) AS b FROM (
+        SELECT t_start, t_end,
+               count(*) FILTER (WHERE brk) OVER (ORDER BY t_start, t_end) AS grp
+          FROM (
+            SELECT t_start, t_end,
+                   t_start > max(t_end) OVER (ORDER BY t_start, t_end
+                                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS brk
+              FROM (
+                SELECT l.t_from AS t_start, l.t_to + INTERVAL '1 minute' AS t_end
+                  FROM ems_late_range l
+                 WHERE l.id = ANY (v_ids) AND l.kind = 'sample'
+              ) r
+          ) x
+      ) y GROUP BY grp
+    ) w;
+
+    -- Never refresh a rollup range that the retention of sample_1m may already have cut: the refresh would
+    -- rebuild the buckets from the few rows left and shrink the stored rollup. The limit is the first whole
+    -- local day inside retention; no retention policy: no limit.
+    v_ret := ems_late_keep();
+    IF v_ret IS NOT NULL THEN
+      v_keep := time_bucket('1 day', now() - v_ret, 'Asia/Karachi') + INTERVAL '24 hours';
+    END IF;
+    FOR i IN 1 .. coalesce(cardinality(v_a), 0) LOOP
+      IF v_keep IS NOT NULL THEN
+        v_a[i] := greatest(v_a[i], v_keep);
+      END IF;
+      IF v_b[i] > v_a[i] THEN
+        CALL ems_refresh_late_cagg('sample_1h', v_a[i], v_b[i]);
+        CALL ems_refresh_late_cagg('sample_1d', v_a[i], v_b[i]);
+      END IF;
+    END LOOP;
+    DELETE FROM ems_late_range WHERE id = ANY (v_ids);
+    COMMIT;
+  END IF;
+
+  -- Old ranges (past the refresh policy window) whose energy_1m rows changed: refresh what is invalidated.
+  v_pol := coalesce(ems_policy_interval('policy_refresh_continuous_aggregate',
+             (SELECT materialization_hypertable_name FROM timescaledb_information.continuous_aggregates
+               WHERE view_name = 'energy_1h'), 'start_offset'), INTERVAL '35 days');
+  CALL refresh_continuous_aggregate('energy_1h'::regclass, NULL, time_bucket('1 hour', now() - v_pol));
+  CALL refresh_continuous_aggregate('energy_1d'::regclass, NULL, time_bucket('1 day', now() - v_pol, 'Asia/Karachi'));
+END $$;

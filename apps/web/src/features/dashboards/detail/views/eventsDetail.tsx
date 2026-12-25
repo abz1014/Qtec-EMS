@@ -7,6 +7,7 @@ import {
   SEVERITY_STYLE,
   describeEvent,
   flattenPages,
+  isHousekeeping,
   kindMeta,
   type Severity,
 } from '@/features/events/model';
@@ -68,9 +69,10 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
 
   const names = new Map((devices.data ?? []).map((x) => [x.id, x.name]));
   const to = Math.min(period.current.to, period.now + 1);
-  const inPeriod = eventsInPeriod(all, period.current.from, to, ctx.deviceIds);
+  const real = all.filter((e) => !isHousekeeping(e));
+  const inPeriod = eventsInPeriod(real, period.current.from, to, ctx.deviceIds);
   const rows = inPeriod.map((e) => {
-    const m = kindMeta(e.kind);
+    const m = kindMeta(e.kind, e.detail);
     return {
       e,
       t: Date.parse(e.time),

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -45,6 +47,10 @@ func TestConfigCheckRefusesUnknownCounterUnit(t *testing.T) {
 				want = `tag "e_act_del": No unit is set; a counter needs Wh, kWh, MWh`
 			}
 			assert.Contains(t, err.Error(), want)
+			assert.Contains(t, err.Error(), `template "t"`)
+			if unit != "" {
+				assert.Contains(t, err.Error(), "(the letter case of k and M matters)")
+			}
 		}
 		tpl.Tags[0].Unit = "kWh"
 		assert.NoError(t, tpl.validate())
@@ -68,6 +74,21 @@ tags: [{key: e, block: energy, addr: 0, type: uint32, unit: kWh, counter: true`+
 	assert.Empty(t, tpl(""))
 	assert.Empty(t, tpl(", scale: 0.1"))
 	assert.Contains(t, strings.Join(tpl(", scale: 0"), ""), "scale 0 is read as 1")
-	assert.Contains(t, strings.Join(tpl(", scale: 100000"), ""), "check it")
-	assert.Contains(t, strings.Join(tpl(", scale: 0.0000000001"), ""), "check it")
+	assert.Contains(t, strings.Join(tpl(", scale: 100000"), ""), "check the scale and unit against the meter")
+	assert.Contains(t, strings.Join(tpl(", scale: 0.0000000001"), ""), "check the scale and unit against the meter")
+}
+
+// A broken template shared by several meters is reported once.
+func TestBrokenTemplateReportedOnce(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte(`
+template: bad
+addressing: zero_based
+blocks: [{name: energy, function: 3, start: 0, count: 2, rate: slow}]
+tags: [{key: e, block: energy, addr: 0, type: uint32, unit: GWh, counter: true}]
+`), 0o600))
+	c := &Config{TemplatesDir: dir, Devices: []Device{{ID: "a", Template: "bad"}, {ID: "b", Template: "bad"}}}
+	err := c.loadTemplates()
+	require.Error(t, err)
+	assert.Equal(t, 1, strings.Count(err.Error(), "is not known"), err.Error())
 }
