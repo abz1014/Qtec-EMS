@@ -1210,20 +1210,45 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect(await dump(id)).toBe(before);
     });
 
-    it('a jump that is only impossible in the right unit is held after the correction', async () => {
-      // stored in kWh: 1 kWh, then 200 kWh in one minute (impossible), then 1 kWh
-      await guarded({}, [
-        [M(0), 1000],
-        [M(1), 1001],
-        [M(2), 1201],
-        [M(3), 1202],
-      ]);
-      expect(await heldAt()).toEqual([]);
-      await hold(id, 'Wh', '1000');
-      await correct(id, 1000);
-      expect(await heldAt()).toEqual([[2, 200_000]]);
-      expect(await counted()).toBe(2000);
-    });
+    /** A failure shows what the database held at that moment (this test failed once and nothing was saved). */
+    const showState = async (run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (err) {
+        const state: Record<string, unknown> = { id };
+        for (const [name, sql] of Object.entries({
+          counter_reading: `SELECT time, value FROM counter_reading WHERE tag_id = ${id} ORDER BY 1`,
+          energy_1m: `SELECT bucket, delta, status, prev_time, cur_time FROM energy_1m WHERE tag_id = ${id} ORDER BY 1`,
+          energy_held: `SELECT * FROM energy_held WHERE tag_id = ${id} ORDER BY cur_time`,
+          energy_guard_limit: `SELECT * FROM energy_guard_limit ORDER BY 1, 2`,
+          energy_guard_setting: `SELECT effective_from FROM energy_guard_setting`,
+          tag: `SELECT * FROM tag WHERE id = ${id}`,
+          ems_late_range: `SELECT * FROM ems_late_range ORDER BY id`,
+          ems_unit_correction: `SELECT * FROM ems_unit_correction ORDER BY id`,
+          running: `SELECT application_name, state, left(query, 80) AS query FROM pg_stat_activity
+                     WHERE datname = current_database() AND pid <> pg_backend_pid()`,
+        }))
+          state[name] = await rows(sql).catch((e: Error) => e.message);
+        (err as Error).message += `\n${JSON.stringify(state)}`;
+        throw err;
+      }
+    };
+
+    it('a jump that is only impossible in the right unit is held after the correction', async () =>
+      showState(async () => {
+        // stored in kWh: 1 kWh, then 200 kWh in one minute (impossible), then 1 kWh
+        await guarded({}, [
+          [M(0), 1000],
+          [M(1), 1001],
+          [M(2), 1201],
+          [M(3), 1202],
+        ]);
+        expect(await heldAt()).toEqual([]);
+        await hold(id, 'Wh', '1000');
+        await correct(id, 1000);
+        expect(await heldAt()).toEqual([[2, 200_000]]);
+        expect(await counted()).toBe(2000);
+      }));
   });
 
   it('migration 0030 goes down and up again and keeps the record of what was corrected', async () => {

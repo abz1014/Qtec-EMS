@@ -101,8 +101,9 @@ describe('site settings e2e', () => {
         contractMdiKw: 1800,
         emissionFactorKgPerKwh: 0.45,
       });
+      // the alarm engine writes its own alarm_* rows here at any moment; every other row must be one that was sent
       const rows = await c.query(
-        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT IN ('alarm_engine_alive', 'alarm_catchup_pending') ORDER BY key`,
+        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT LIKE 'alarm\\_%' ORDER BY key`,
       );
       expect(rows.rows).toEqual([
         { key: 'contract_mdi_kw', value: { v: 1800 } },
