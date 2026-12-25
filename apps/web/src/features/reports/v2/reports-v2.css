@@ -368,6 +368,20 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 6 to 25 sources: paper and wide screens show the list, a phone-width screen the sentence */
+.ems-v2 .rep-nolegend.rep-swap {
+  display: none;
+}
+@media screen and (max-width: 600px) {
+  .ems-v2 .rep-legend.rep-swap {
+    display: none;
+  }
+  .ems-v2 .rep-nolegend.rep-swap {
+    display: block;
+  }
 }
 .ems-v2 .rep-legend li span {
   flex: none;

@@ -21,15 +21,10 @@ import {
 } from './view';
 import './reports-v2.css';
 
-/** Most series that get a legend, on a page and on a phone; above that it is longer than it is useful. */
+/** Most series that get a legend, on paper and on a wide screen; above that it is longer than it is useful. */
 const MAX_LEGEND_SERIES = 25;
+/** Most series whose legend a phone-width screen shows; the stylesheet swaps it for the sentence above that. */
 const MAX_LEGEND_SERIES_NARROW = 5;
-
-/** Too many sources for a legend: the table below names each one. */
-function legendTooBig(series: number): boolean {
-  const narrow = globalThis.matchMedia?.('(max-width: 600px)').matches ?? false;
-  return series > (narrow ? MAX_LEGEND_SERIES_NARROW : MAX_LEGEND_SERIES);
-}
 
 /**
  * The mockup chart preset as an ECharts option, drawn by the all-modules `EChart`. (`PresetChart` creates its
@@ -46,7 +41,6 @@ function Chart({
   /** One series per source: the legend is drawn under the chart, not on it, however many lines it takes. */
   manySeries?: boolean;
 }) {
-  const noLegend = !!manySeries && chart.kind !== 'hbar' && legendTooBig(chart.series.length);
   const option = useMemo(() => {
     const C = readPresetColors();
     if (chart.kind === 'hbar')
@@ -68,11 +62,15 @@ function Chart({
         ? stackedBarOption(data, C)
         : barOption(data, C);
   }, [chart, manySeries]);
+  const count = manySeries && chart.kind !== 'hbar' ? chart.series.length : 0;
+  // from 6 to 25 sources both the list and the sentence are there, and the stylesheet picks one:
+  // paper always has the list, a phone-width screen the sentence, also after a resize
+  const swap = count > MAX_LEGEND_SERIES_NARROW && count <= MAX_LEGEND_SERIES ? ' rep-swap' : '';
   // the same colours the preset gave the bars
   const legend =
-    manySeries && !noLegend && chart.kind !== 'hbar'
+    count > 0 && count <= MAX_LEGEND_SERIES
       ? (option.series as { name: string; itemStyle?: { color?: string } }[])
-          .slice(0, chart.series.length)
+          .slice(0, count)
           .map((s) => ({ name: s.name, color: s.itemStyle?.color }))
       : null;
   return (
@@ -81,7 +79,7 @@ function Chart({
         <EChart option={option} height={300} />
       </div>
       {legend && (
-        <ul className="rep-legend" aria-label="Chart legend">
+        <ul className={`rep-legend${swap}`} aria-label="Chart legend">
           {legend.map((s, i) => (
             <li key={i}>
               <span style={{ background: s.color }} aria-hidden="true" />
@@ -90,8 +88,8 @@ function Chart({
           ))}
         </ul>
       )}
-      {noLegend && (
-        <div className="rep-kn">
+      {count > MAX_LEGEND_SERIES_NARROW && (
+        <div className={`rep-kn rep-nolegend${swap}`}>
           Chart legend not shown: too many sources. Each one has its own column in the table below.
         </div>
       )}

@@ -12,14 +12,20 @@ import { energyView } from './view';
 // jsdom has no canvas
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
-  EChart: ({ option }: { option: { legend: { show?: boolean } } }) => {
+  EChart: ({
+    option,
+  }: {
+    option: { legend: { show?: boolean }; series: { itemStyle: { color: string } }[] };
+  }) => {
     legends.push(option.legend.show ?? true);
+    barColours.push(option.series.map((x) => x.itemStyle.color));
     return <div data-testid="chart" />;
   },
 }));
 
 vi.mock('./export', () => ({ downloadText: vi.fn() }));
 const legends: unknown[] = [];
+const barColours: string[][] = [];
 
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -75,6 +81,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
   legends.length = 0;
+  barColours.length = 0;
 });
 
 async function open(doc: unknown) {
@@ -275,33 +282,43 @@ describe('Saved run: never add a meter and the meters below it', () => {
     expect(csv).not.toContain('1700');
   });
 
-  // the legend is page content under the chart (never drawn inside it), up to 25 sources, 5 on a phone
+  // the legend is page content under the chart: up to 5 sources the list, from 6 to 25 the list and the
+  // sentence (the stylesheet shows one of them), above 25 the sentence only
   it.each([
-    { n: 5, narrow: false, legend: true },
-    { n: 6, narrow: false, legend: true },
-    { n: 25, narrow: false, legend: true },
-    { n: 26, narrow: false, legend: false },
-    { n: 60, narrow: false, legend: false },
-    { n: 5, narrow: true, legend: true },
-    { n: 6, narrow: true, legend: false },
-    { n: 25, narrow: true, legend: false },
-    { n: 26, narrow: true, legend: false },
-    { n: 60, narrow: true, legend: false },
-  ])('chart legend with $n sources, phone width $narrow: shown $legend', async (c) => {
-    vi.stubGlobal('matchMedia', () => ({ matches: c.narrow }));
+    { n: 5, list: true, note: false },
+    { n: 6, list: true, note: true },
+    { n: 25, list: true, note: true },
+    { n: 26, list: false, note: true },
+    { n: 60, list: false, note: true },
+  ])('chart legend with $n sources: list $list, sentence $note', async (c) => {
     const many = Array.from({ length: c.n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
     const doc = await open(stored(many));
     const names = many.map((s) => s.label);
     const list = within(doc).queryByRole('list', { name: 'Chart legend' });
     expect(list ? [...list.children].map((li) => li.textContent) : null).toEqual(
-      c.legend ? names : null,
+      c.list ? names : null,
     );
     expect(legends.at(-1)).toBe(false); // never drawn on the chart itself
-    expect(doc.textContent!.includes('Chart legend not shown')).toBe(!c.legend);
+    expect(within(doc).queryByText(/Chart legend not shown/) !== null).toBe(c.note);
     const heads = within(doc)
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
     expect(names.filter((n) => !heads.includes(`${n} (kWh)`))).toEqual([]);
+  });
+
+  it('each dot has the colour of its own bars, also where the 6 colours repeat', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    const dots = [
+      ...within(doc).getByRole('list', { name: 'Chart legend' }).querySelectorAll('span'),
+    ].map((d) => d.style.background);
+    const rgb = (colour: string) => {
+      const e = document.createElement('span');
+      e.style.background = colour;
+      return e.style.background;
+    };
+    expect(dots).toEqual(barColours.at(-1)!.map(rgb));
+    expect(new Set(dots).size).toBeGreaterThan(1);
   });
 
   it('the CSV of a run with no total says why, without moving the columns', () => {
