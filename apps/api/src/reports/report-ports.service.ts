@@ -2,6 +2,7 @@ import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
+  ENERGY_HELD_TEXT,
   type AverageBasis,
   type CostResponse,
   type MissingReason,
@@ -46,6 +47,8 @@ const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 /** The alarm rule's name or kind label, as the alarm list shows it (`ruleName`). */
 function alarmType(r: AlarmInstanceRecord): string {
   const name = r.detail['ruleName'];
+  // the held-reading alarm carries the number waiting: one type whatever it is
+  if (typeof name === 'string' && name.startsWith(ENERGY_HELD_TEXT)) return ENERGY_HELD_TEXT;
   if (typeof name === 'string' && name !== '') return name;
   return (
     (ALARM_KIND_INFO as Record<string, { label: string } | undefined>)[r.kind]?.label ?? r.kind
