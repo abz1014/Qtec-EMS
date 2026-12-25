@@ -338,7 +338,7 @@ function DecisionForm({
           <b>This decision is final.</b>
         </p>
         <div className="hr-save">
-          <button type="button" className="btn-ghost" onClick={() => setConfirming(false)}>
+          <button type="button" className="hr-goback" onClick={() => setConfirming(false)}>
             Go back
           </button>
           <button type="button" className="rep-primary" onClick={send}>
