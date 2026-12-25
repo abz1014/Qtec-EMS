@@ -1,6 +1,14 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, type HeldEnergy } from '@qtech-ems/contracts';
+import {
+  CSRF_HEADER,
+  CSRF_VALUE,
+  ENERGY_HELD_TEXT,
+  SESSION_COOKIE,
+  type HeldEnergy,
+} from '@qtech-ems/contracts';
 import { Client } from 'pg';
+import { AlarmEngineService } from '../src/alarms/alarm-engine.service';
+import { ScopeResolver } from '../src/alarms/scope-resolver';
 import { createApp } from '../src/app.factory';
 import type { AppDbService, AppTx } from '../src/app-db/app-db.service';
 import { UserRepository } from '../src/app-db/app.repositories';
@@ -910,4 +918,60 @@ describe('energy guard e2e (held readings and their review)', () => {
       await c.end();
     }
   });
+
+  it('raises one Medium alarm per meter with held readings, also for 30,000 of them (N-42)', async () => {
+    const host = app.get(AlarmEngineService);
+    await meter('held', [1000, 2000, 500_000, 501_000]);
+    // meters added by the tests are not in the cached directory yet
+    app.get(ScopeResolver).invalidate();
+    await host.requestRebuild();
+    const alarms = async () => {
+      await host.pollHeldReadings();
+      await host.flush();
+      const r = await call('GET', '/alarms?view=active&siteId=s1', 'viewer');
+      expect(r.statusCode).toBe(200);
+      const all = (r.json().items ?? r.json().alarms) as Record<string, string>[];
+      return all.filter((a) => a['ruleName']!.startsWith(ENERGY_HELD_TEXT));
+    };
+    const ofHeld = async () => (await alarms()).filter((a) => a['deviceId'] === 'held');
+
+    // one alarm for each enabled meter that has an open jump; none for the retired one
+    const open = await db.query<{ device_id: string }>(
+      `SELECT DISTINCT h.device_id FROM energy_held_open h
+         JOIN device d ON d.id = h.device_id WHERE d.enabled ORDER BY 1`,
+    );
+    const first = await alarms();
+    expect(first).toHaveLength(open.rows.length);
+    // a second site's meter has no name here: built-in alarms belong to the first site (as before)
+    const named = first.flatMap((a) => (a['deviceId'] ? [a['deviceId']] : []));
+    const firstSite = await db.query<{ id: string }>(`SELECT id FROM device WHERE site_id = 's1'`);
+    expect(named.sort()).toEqual(
+      open.rows.map((r) => r.device_id).filter((d) => firstSite.rows.some((x) => x.id === d)),
+    );
+    expect(open.rows.map((r) => r.device_id)).not.toContain('old');
+    expect(await ofHeld()).toMatchObject([
+      { priority: 'medium', ruleName: `${ENERGY_HELD_TEXT}: 1 waiting` },
+    ]);
+    const id = (await ofHeld())[0]!['id'];
+
+    await db.query(
+      `INSERT INTO energy_held (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes,
+                                status, jump_kwh, limit_kw, tolerance, limit_source)
+       SELECT $1, t, t + interval '1 second', 0, 200000, 200000, 1, 0, 200, 100, 1.5, 'default'
+         FROM (SELECT now() - interval '30 days' + n * interval '1 minute' AS t
+                 FROM generate_series(1, 30000) n) x`,
+      [tags.held],
+    );
+    const started = Date.now();
+    const many = await ofHeld();
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(many).toMatchObject([{ id, ruleName: `${ENERGY_HELD_TEXT}: 30001 waiting` }]);
+
+    await db.query('DELETE FROM energy_held WHERE tag_id = $1 AND prev_value = 0', [tags.held]);
+    const item = await openOf('held');
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    expect(await ofHeld()).toEqual([]);
+  }, 120_000);
 });

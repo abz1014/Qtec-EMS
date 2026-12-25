@@ -78,6 +78,13 @@ describe('alarm catch-up after a stop (e2e)', () => {
   /** Values by minute ago from `from` down to `to` (inclusive), constant. */
   const span = (from: number, to: number, v: number): [number, number][] =>
     Array.from({ length: from - to + 1 }, (_, i) => [from - i, v]);
+  /** Gives one stored minute a lowest and highest reading of its own (the average stays). */
+  const extremes = (agoMin: number, min: number, max: number) =>
+    pg.query(
+      `UPDATE sample_1m SET min = $3, max = $4
+        WHERE tag_id = $2 AND bucket = to_timestamp(($1::bigint - $5 * 60000) / 1000.0)`,
+      [B, tagId, min, max, agoMin],
+    );
   const alarms = async () =>
     (
       await pg.query(
@@ -190,6 +197,20 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(await transitions(rows[0].id)).toEqual(['pickup']);
     const live = host.engine.snapshots().find((s) => s.ruleId.length > 0 && s.level === 'hi');
     expect(live).toMatchObject({ state: 'active_unacked', occurrences: 1 });
+  });
+
+  it('a one-minute spike the average hides is found from the stored max (F-9a)', async () => {
+    await store(span(30, 1, 200));
+    await extremes(20, 195, 270);
+    await setAlive(B - 45 * M + 10_000);
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: 'cleared', extreme_value: 270 });
+    expect(new Date(rows[0].started_at).getTime()).toBe(B - 20 * M);
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(B - 19 * M);
+    expect(rows[0].detail).toMatchObject({ foundOnCatchUp: true });
   });
 
   it('an alarm open before the stop is continued, not raised again', async () => {

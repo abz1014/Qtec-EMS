@@ -7,6 +7,7 @@ import {
   coverageShare,
   CostQuerySchema,
   isTariffConfigured,
+  NO_ENERGY_RATES_MESSAGE,
   periodNeedsSubHourData,
   retiredForWindow,
   TariffDocSchema,
@@ -178,7 +179,13 @@ export class CostService {
         parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
       );
     }
-    if (this.versions.supported) return this.versions.legacySave(parsed.data, req);
+    if (this.versions.supported) {
+      // answer 149; SQL Server is frozen and saves as before
+      if (!isTariffConfigured(parsed.data)) {
+        throw new BadRequestException(NO_ENERGY_RATES_MESSAGE);
+      }
+      return this.versions.legacySave(parsed.data, req);
+    }
     const before = await this.settings.get('tariff_doc');
     const stored = await this.settings.set('tariff_doc', parsed.data, req, null);
     await this.audit.record(req, {

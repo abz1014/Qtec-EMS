@@ -30,7 +30,7 @@ const all = async () =>
   (await call('GET', '/alarms/rules?include=all')).body['rules'] as AlarmRuleV2Dto[];
 
 describe('mock rule list matches the engine (F2, F4)', () => {
-  it('lists all 15 built-in rules, with the API categories', async () => {
+  it('lists all 16 built-in rules, with the API categories', async () => {
     const built = (await all()).filter((r) => r.builtIn);
     expect(built.map((r) => r.id).sort()).toEqual(
       [
@@ -41,6 +41,7 @@ describe('mock rule list matches the engine (F2, F4)', () => {
         'sys.counter_reset',
         'sys.data_health',
         'sys.demand_peak_reset',
+        'sys.energy_held',
         'sys.engine_paused',
         'sys.line_down',
         'sys.line_gap',
