@@ -819,6 +819,7 @@ describe('drawer mini trend', () => {
     store.push(
       alarm({
         id: 'h1',
+        deviceId: 'm 1&x',
         kind: 'system',
         ruleType: 'system',
         category: 'system_health',
@@ -830,7 +831,7 @@ describe('drawer mini trend', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Held on the incomer' }));
     expect(
       within(screen.getByRole('dialog')).getByRole('link', { name: 'Open held readings' }),
-    ).toHaveAttribute('href', '/setup/held-energy');
+    ).toHaveAttribute('href', `/setup/held-energy?device=${encodeURIComponent('m 1&x')}`);
     fireEvent.click(screen.getByRole('button', { name: 'Close alarm details' }));
     fireEvent.click(screen.getByRole('button', { name: 'Power factor below 0.90' }));
     expect(screen.queryByRole('link', { name: 'Open held readings' })).toBeNull();

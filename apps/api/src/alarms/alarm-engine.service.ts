@@ -110,8 +110,8 @@ export const HEARTBEAT_MS = 15_000;
 /** Commands applied by a catch-up between two waits for the write queue to drain. */
 export const CATCHUP_APPLY_BATCH = 500;
 /**
- * A read of the review list that has no answer by now is given up. The pool's 10 s statement limit is the server's:
- * it cannot end a query on a line that has gone silent.
+ * A read of the review list that has no answer by now is given up, whatever holds it up. The database pool drops
+ * the connection of an unanswered read after the same time (`query_timeout` in `DbService`).
  */
 export const HELD_READ_TIMEOUT_MS = 15_000;
 /** Site setting that holds the last sign of life (`{ v: epoch ms }`). */

@@ -6,6 +6,7 @@
 import { PgHeldReadings } from './held-readings';
 import type { AlarmV2Dto } from '@qtech-ems/contracts';
 import {
+  EVENTS_MS,
   HELD_READ_TIMEOUT_MS,
   AlarmEngineService,
   DEFAULT_QUEUE_LIMITS,
@@ -137,6 +138,8 @@ async function make(
     held?: Record<string, unknown>;
     /** N-42: energy jumps waiting for a review (meter -> count); a test changes the map to review or hold. */
     jumps?: Map<string, number>;
+    /** Starts the host's own timers (off by default: tests drive it by hand). */
+    timers?: boolean;
   } = {},
 ): Promise<Fixture> {
   let rules = opts.rules ?? [ruleRec()];
@@ -228,7 +231,7 @@ async function make(
     snapshot: () => ({ devices: [] }),
   };
   const host = new AlarmEngineService(
-    { alarmEvalMs: 0 } as never,
+    { alarmEvalMs: opts.timers ? 1000 : 0 } as never,
     {
       list: jest.fn(async () => rules),
       create: jest.fn(),
@@ -5038,6 +5041,51 @@ describe('N-42 held energy reading alarm', () => {
     });
     expect(f.pendingValue()).not.toHaveProperty('notify');
     expect(notified).toEqual([]);
+    await f.host.onModuleDestroy();
+  });
+
+  it('the list is read on its own every 30 s', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const f = await make({ jumps: new Map([['m1', 1]]), timers: true });
+      await jest.advanceTimersByTimeAsync(EVENTS_MS - 1);
+      expect(moves(f)).toEqual([]);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(moves(f)).toEqual(['pickup m1 : 1 waiting']);
+      const stopped = f.host.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(5000);
+      await stopped;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('after a restart the alarm has its text back before the list is read', async () => {
+    const jumps = new Map([['m1', 2]]);
+    const first = await make({ jumps });
+    await poll(first);
+    const raised = stored(first)[0]!;
+    await first.host.onModuleDestroy();
+    const row = {
+      ...raised,
+      state: 'active',
+      ackState: 'active_unacked',
+      startedAt: raised['at'],
+      lastPickupAt: raised['at'],
+      clearedAt: null,
+      lastValue: null,
+      shelvedUntil: null,
+      suppressed: false,
+      chattering: false,
+      extremeAt: null,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      ackNote: null,
+    };
+    const f = await make({ jumps, activeRows: [row] });
+    expect(f.host.engine.snapshot('sys.energy_held|m1|on')!.ruleName).toBe(`${HELD}: 2 waiting`);
+    await poll(f);
+    expect(moves(f)).toEqual([]); // same number: nothing is written or sent again
     await f.host.onModuleDestroy();
   });
 

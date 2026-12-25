@@ -211,7 +211,10 @@ export function AlarmDrawer({
             <>
               <dt>Review</dt>
               <dd>
-                <Link className="alarms-lnk" to="/setup/held-energy">
+                <Link
+                  className="alarms-lnk"
+                  to={`/setup/held-energy${a.deviceId ? `?device=${encodeURIComponent(a.deviceId)}` : ''}`}
+                >
                   Open held readings
                 </Link>
               </dd>
