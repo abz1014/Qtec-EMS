@@ -13,6 +13,10 @@ $sql = "$args"
 $db = Join-Path $env:E2_STATE 'db'
 if ($sql -match 'DROP DATABASE') { Add-Content -LiteralPath (Join-Path $env:E2_STATE 'dropped') -Value 'x'; Remove-Item -LiteralPath $db }
 elseif ($sql -match 'FROM pg_database' -and (Test-Path -LiteralPath $db)) { '1' }
+elseif ($sql -match 'pg_get_constraintdef') {
+    'constraint public.counter_reading pk PRIMARY KEY (tag_id, time)'
+    if (-not ($env:E2_COPY -eq 'lost' -and $sql -match '/ems_drill')) { 'trigger public.counter_reading note_late enabled=O' }
+}
 exit 0
 '@
 Set-Content -LiteralPath (Join-Path $fake 'restore.ps1') -Value @'
@@ -35,7 +39,7 @@ function Invoke-Drill([string]$mode, [string[]]$extra, [string]$source = 'postgr
     try {
         $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $drill -Backup $dump -SourceDsn $source -AdminDsn $admin -ScriptsDir $fake @extra)
         $code = $LASTEXITCODE
-    } finally { $env:PATH = $oldPath; Remove-Item Env:\E2_STATE, Env:\E2_MODE }
+    } finally { $env:PATH = $oldPath; Remove-Item Env:\E2_STATE, Env:\E2_MODE -ErrorAction SilentlyContinue }
     New-Object psobject -Property @{ Code = $code; Text = ($out -join ' '); Dropped = (Test-Path -LiteralPath (Join-Path $state 'dropped')) }
 }
 
@@ -67,8 +71,26 @@ Describe 'names and addresses that are refused before anything happens' {
         Test-Refused (Invoke-Drill '' @() -source 'postgres://postgres@127.0.0.1:1/ems?sslmode=disable&dbname=live')
     }
     It 'a source address without a database name' { Test-Refused (Invoke-Drill '' @() -source 'postgres://postgres@127.0.0.1:1') }
+    It 'a password with a slash in it, without showing it' {
+        $r = Invoke-Drill '' @() -admin 'postgres://postgres:Zq7/Wx9@127.0.0.1:1/postgres'
+        Test-Refused $r
+        $r.Text | Should Not Match 'Zq7|Wx9'
+    }
     It 'sslmode stays allowed' {
         (Invoke-Drill 'failed-before-create' @() -admin 'postgres://postgres@127.0.0.1:1/postgres?sslmode=disable').Text | Should Not Match 'REFUSED'
+    }
+}
+
+Describe 'the database rules of the copy are compared with the source' {
+    It 'says which rule the copy has lost, and fails' {
+        $env:E2_COPY = 'lost'
+        try { $r = Invoke-Drill 'ok' @() } finally { Remove-Item Env:\E2_COPY }
+        $r.Code | Should Be 1
+        $r.Text | Should Match 'Database rules\s*: DIFFERENT'
+        $r.Text | Should Match 'missing in the copy: trigger public\.counter_reading note_late'
+    }
+    It 'raises no alarm when both are the same' {
+        (Invoke-Drill 'ok' @()).Text | Should Match 'Database rules\s*: match'
     }
 }
 

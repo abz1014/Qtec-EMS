@@ -4,7 +4,7 @@ Plan item E-2. A restore drill proves that a backup can really be brought back. 
 
 Do it once after the install, then every three months, and after any PostgreSQL or TimescaleDB upgrade.
 
-**A drill needs both EMS services stopped** for a few minutes: nobody can sign in and no meter is read. Agree a time first.
+**A drill needs both EMS services stopped** for about 30 minutes: nobody can sign in and no meter is read. For example: stop at 10:00, take the backup at 10:20, start again at about 10:30. Agree a time first.
 
 Whether it can pass depends on the release on the PC: see "An older release" below.
 
@@ -15,7 +15,8 @@ Whether it can pass depends on the release on the PC: see "An older release" bel
 - The password of the PostgreSQL administrator (`postgres`) in a one-line text file that only Administrators can read. Delete the file after the drill.
 - On a new PC, run the installer first: the logins `ems` and `ems_app_rw` must exist, or the restore fails.
 - Free disk space of about three times the size of the backup file.
-- For a full PASS, the database must not have changed since the backup was taken. So: stop **both** services, take a fresh backup, run the drill, start both again. The collector alone is not enough: the web part writes to the database by itself (the alarm check notes every 15 seconds that it is alive).
+- Your own account needs read access to the second place. The installer lets only Administrators and the backup account read the backup folder.
+- For a full PASS, the database must not have changed since the backup was taken. So: stop **both** services, wait 20 minutes, take a fresh backup, run the drill, start both again. The wait is needed because the database still counts in the background (every 5 and every 15 minutes) after the services stop. The collector alone is not enough: the web part writes to the database by itself (the alarm check notes every 15 seconds that it is alive).
 
 ## Run it
 
@@ -26,6 +27,7 @@ Open PowerShell **as Administrator** and go to the folder that holds `restore-dr
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
 Stop-Service QtechEmsCollector, QtechEmsApi
+Start-Sleep -Seconds 1200   # wait 20 minutes before the backup
 schtasks /Run /TN "QtecEMS-DB-Backup"
 schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST
 ```
@@ -57,7 +59,7 @@ Start-Service QtechEmsCollector
 
 | Result | Meaning | What to do |
 |---|---|---|
-| `PASS` (green) | Restored, row counts and energy totals match, the EMS could run on the copy, inside the 4-hour target. | Nothing. Keep the record. |
+| `PASS` (green) | Restored, row counts, energy totals and database rules match, the EMS could run on the copy, inside the 4-hour target. | Nothing. Keep the record. |
 | `FAIL` (red) | Read the "Problem" line. | Do not ignore it. Send the whole screen to the developer. |
 | `INCOMPLETE` (yellow) | Only settings tables were compared (`-Scope app`, used when the services could not be stopped). Energy totals were **not** checked. | Do a full drill when the services can be stopped. |
 
@@ -71,11 +73,17 @@ Common "Problem" lines:
 | `pg_restore reported unexpected errors` | The file cannot be read completely, or the server does not match the one that made it. Send the lines above it to the developer. |
 | `not owned by ems`, `cannot write to`, `cannot change the schema`, `background jobs fail` | See "An older release" below. If "Row counts" and "Energy totals" both say `match`, the backup itself is good. Tell the developer. |
 | `the login ems does not exist on this server` | The application login is missing on this server, or it has another name (`-AppUser <name>`). |
-| `restored database differs from the source` | The numbers are not equal. Check both services were stopped before the backup. The database's own background jobs still run: if only lines with `chunks` or `job` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
+| `do not start the services on ...` | The restore script refused the copy. The rest of the line says why. Do not use the copy; send the screen to the developer. |
+| `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. Do not use it; send the screen to the developer. |
+| `restored database differs from the source` | The numbers are not equal. Check both services were stopped, and 20 minutes had passed, before the backup. The database's own background jobs still run: if only lines with `chunks`, `job`, `energy_...` or `number counter` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
 
-The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand: in `psql`, `DROP DATABASE ems_drill;`.
+The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand (you are asked for the `postgres` password):
 
-The comparison looks at the rows and the energy totals. It does not compare database rules such as keys, triggers or number counters one by one.
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -c "DROP DATABASE ems_drill;"
+```
+
+The comparison looks at the rows, the energy totals and the database rules (keys, indexes, triggers, functions, number counters, jobs switched on). It does not compare who may read or write each table.
 
 The time in the record covers the restore and the comparison only. A real recovery also needs time to find the backup, stop services and switch databases, and (if the PC is lost) a spare PC with the software ready.
 

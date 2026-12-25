@@ -8,13 +8,16 @@
   It refuses a target that is named ems_demo or that already exists, so it never writes into a database with data.
   It never passes -Force or -SkipChecksum to restore.ps1.
 
+  It also compares, by name and definition, the database rules of source and copy: constraints, indexes, triggers,
+  functions, number counters (sequences, -Scope all only) and whether each background job is switched on.
+
   Matching numbers are not enough: it then checks, on the scratch copy, that the EMS could run on it as the application
   login (-AppUser): the login owns the restored objects, the collector and API can write, a schema change (what an
   upgrade does) works, and every background job (energy, compression, retention) runs. The login is taken on with
   SET ROLE, so -AdminDsn must be a superuser and no password for the login is needed.
 
   Result:
-    PASS        restore worked, row counts and energy totals match the source, the EMS could run on the copy,
+    PASS        restore worked, row counts, energy totals and database rules match the source, the EMS could run on the copy,
                 and it was inside the time target.
     FAIL        anything went wrong, the numbers differ, the EMS could not run on the copy, or it took too long.
     INCOMPLETE  everything that was checked passed, but energy totals were not compared (-Scope app).
@@ -71,7 +74,8 @@ if ($Target -ieq 'ems_demo') { Stop-Drill 'ems_demo is never a restore target.' 
 if ($Target -cnotmatch '^[a-z_][a-z0-9_]{0,62}$') { Stop-Drill '-Target may hold small letters, digits and _ only, not start with a digit, 63 characters at most.' }
 foreach ($d in @($SourceDsn, $AdminDsn)) {
     if ($d -notmatch '^postgres(ql)?://') { Stop-Drill 'both DSNs must be postgres:// addresses.' }
-    if ($d -match '://[^/@]*:[^/@]*@' -or $d -match '[?&]password=') { Stop-Drill 'do not put a password in a DSN. Use -PasswordFile or PGPASSWORD.' }
+    # everything up to the LAST @ is the login: a password may itself hold / or @
+    if (($d -match '^[a-z]+://(.*)@' -and $Matches[1] -match ':') -or $d -match '[?&]password=') { Stop-Drill 'do not put a password in a DSN. Use -PasswordFile or PGPASSWORD.' }
     # something like ?dbname=... would silently point the same address at another database
     foreach ($kv in @((($d -split '\?', 2) + '')[1] -split '&' | Where-Object { $_ })) {
         if (@('sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connect_timeout', 'application_name') -cnotcontains ($kv -split '=', 2)[0]) {
@@ -157,6 +161,31 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
         if ($failed.Count -gt 0) { "$($failed.Count) of $($jobs.Count) background jobs fail when run as ${AppUser}: $($failed -join ', ')" }
     }
 
+    # One line for each rule of a database, so that a copy that lost one shows it. Read only.
+    function Get-Rules([string]$dsn) {
+        $sql = @"
+SELECT regexp_replace(line, '\s+', ' ', 'g') FROM (
+  SELECT 'constraint ' || n.nspname || '.' || c.relname || ' ' || x.conname || ' ' || pg_get_constraintdef(x.oid) AS line
+    FROM pg_constraint x JOIN pg_class c ON c.oid = x.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'app')
+  UNION ALL SELECT 'index ' || schemaname || '.' || indexname || ' ' || indexdef FROM pg_indexes WHERE schemaname IN ('public', 'app')
+  UNION ALL SELECT 'trigger ' || n.nspname || '.' || c.relname || ' ' || t.tgname || ' enabled=' || t.tgenabled::text || ' ' || pg_get_triggerdef(t.oid)
+    FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE NOT t.tgisinternal AND n.nspname IN ('public', 'app')
+  UNION ALL SELECT 'function ' || p.oid::regprocedure::text || ' ' || md5(pg_get_functiondef(p.oid))
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname IN ('public', 'app') AND p.prokind IN ('f', 'p')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  UNION ALL SELECT 'number counter ' || schemaname || '.' || sequencename || ' at ' || coalesce(last_value::text, 'unused')
+    FROM pg_sequences WHERE schemaname IN ('public', 'app') AND '$Scope' = 'all'
+  UNION ALL SELECT 'job ' || job_id || ' ' || proc_name || ' ' || coalesce(hypertable_name::text, '') || ' switched ' || CASE WHEN scheduled THEN 'on' ELSE 'off' END
+    FROM timescaledb_information.jobs WHERE job_id >= 1000
+) r ORDER BY 1
+"@
+        # an empty search_path makes both databases write every name in full
+        Invoke-DrillPsql $dsn @('-c', 'SET search_path = pg_catalog', '-c', $sql)
+    }
+
     function Get-FirstError([string]$text) { if ($text -match 'ERROR:\s+([^\r\n]*?)(\s+(DETAIL|HINT|CONTEXT|LINE \d+):|$)') { $Matches[1] } else { $text } }
 
     # Case-insensitive on purpose: a name that differs only in capitals is too easy to confuse with a real database.
@@ -202,7 +231,23 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
         if ($null -eq $restoreSeconds) { $counts = 'restore failed'; $energy = 'restore failed' }
     }
     $total.Stop()   # the time target covers restore and compare, not the checks below
+    $rules = 'not checked'
     if ($null -ne $restoreSeconds) {
+        try {
+            $delta = @(Compare-Object -CaseSensitive @(Get-Rules $SourceDsn) @(Get-Rules $restoredDsn))
+            if ($delta.Count -eq 0) { $rules = 'match' }
+            else {
+                $rules = 'DIFFERENT'
+                $lines = @($delta | ForEach-Object {
+                    $where = if ($_.SideIndicator -eq '<=') { 'missing in the copy' } else { 'only in the copy' }
+                    $text = [string]$_.InputObject
+                    "${where}: $(if ($text.Length -gt 120) { $text.Substring(0, 120) + '...' } else { $text })"
+                })
+                $lines | ForEach-Object { Write-Host "[drill] $_" }
+                $shown = ($lines | Select-Object -First 5) -join ', '
+                $problem = (@($problem, "the database rules of the copy differ from the source ($($lines.Count) lines): $shown") | Where-Object { $_ }) -join '; '
+            }
+        } catch { $problem = (@($problem, "could not compare the database rules: $($_.Exception.Message)") | Where-Object { $_ }) -join '; ' }
         Write-Host "[drill] checking that the EMS could run on the copy, as the login $AppUser"
         try {
             $appProblems = @(Get-AppProblems $restoredDsn)
@@ -228,6 +273,7 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
     Write-Host "Restore seconds  : $restoreText"
     Write-Host "Total seconds    : $totalSeconds (restore and compare; target $TargetSeconds)"
     Write-Host "Row counts       : $counts"
+    Write-Host "Database rules   : $rules"
     Write-Host "Energy totals    : $energy"
     $energyLines | ForEach-Object { Write-Host "    $_" }
     Write-Host "EMS can run on it: $canRun"

@@ -85,7 +85,7 @@ The installer does **not** set this up: after the install, the EMS can only be o
 
 ## F. First backup, and proof that it can be restored
 
-**Part F6 stops both services for a few minutes: nobody can sign in and no meter is read.** If you opened a new window, allow scripts in it first (B1).
+**Part F6 stops both services for about 30 minutes: nobody can sign in and no meter is read.** If you opened a new window, allow scripts in it first (B1).
 
 - [ ] **F1. The nightly backup is scheduled** (B3 did this): `Get-ScheduledTask -TaskName QtecEMS-DB-Backup*`. You should see: `QtecEMS-DB-Backup`, and on a workgroup PC with a NAS also `QtecEMS-DB-Backup-Copy`.
 - [ ] **F2. Take the first backup now:** `schtasks /Run /TN "QtecEMS-DB-Backup"`, then `schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST`. Repeat the second line until "Status" is `Ready`. You should see: "Last Result: 0".
