@@ -16,13 +16,7 @@ import {
   PRESETS as ENERGY_PRESETS,
   bucketLabelLong,
   buildEnergyModel,
-  customRange,
-  hourGrainAllowed,
-  presetRange,
-  sitePartsOf,
-  siteMidnight,
   startOfSiteDay,
-  startOfSiteMonth,
   toSiteIso,
   type Range,
 } from '@/features/energy/model';
@@ -30,7 +24,6 @@ import { toEnergy } from '@/shared/api/queries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { RETIRED_NOT_COUNTED, RETIRED_PREFIX, type ResolvedSource } from '@/shared/hierarchy';
 
-const DAY = 86_400_000;
 export const REPORT_TAG = 'e_act_del';
 export const REPORT_UNIT = 'kWh';
 
@@ -46,29 +39,6 @@ export const REPORT_PRESETS: { key: ReportPreset; label: string }[] = [
 ];
 
 export const presetLabel = (k: string) => REPORT_PRESETS.find((p) => p.key === k)?.label ?? k;
-
-/** Site-time range of a preset (`to` exclusive). Custom takes inclusive site dates; null when invalid. */
-export function reportRange(
-  preset: ReportPreset,
-  now: number,
-  custom?: { from: string; to: string },
-): Range | null {
-  if (preset === 'custom') return custom ? customRange(custom.from, custom.to) : null;
-  if (preset === 'last_month') {
-    const start = startOfSiteMonth(now);
-    const p = sitePartsOf(start - DAY);
-    return { from: siteMidnight(p.y, p.m, 1), to: start };
-  }
-  return presetRange(preset, now);
-}
-
-/** The sensible rollup after picking a preset. */
-export function defaultRollup(p: ReportPreset): EnergyGrain {
-  return p === 'today' || p === 'yesterday' ? 'hour' : 'day';
-}
-
-export const rollupAllowed = (range: Range | null, g: EnergyGrain) =>
-  g !== 'hour' || !range || hourGrainAllowed(range);
 
 export interface BuildInput {
   data: NodeEnergy;
@@ -300,6 +270,8 @@ export function bucketLabelOf(ts: string, rollup: EnergyGrain): string {
 
 export function periodText(doc: EnergyUsageReportDoc): string {
   const from = Date.parse(doc.period.from);
+  // a run cut on the production day: its days are not calendar days, so the hours are shown
+  if (from !== startOfSiteDay(from)) return `${stamp(doc.period.from)} to ${stamp(doc.period.to)}`;
   const last = Date.parse(doc.period.to) - 1;
   const d = (ms: number) => bucketLabelLong(startOfSiteDay(ms), 'day');
   return startOfSiteDay(from) === startOfSiteDay(last) ? d(from) : `${d(from)} to ${d(last)}`;
@@ -366,7 +338,3 @@ export function reportCsv(doc: EnergyUsageReportDoc): string {
 
 export const reportFileName = (doc: EnergyUsageReportDoc) =>
   `energy-usage_${doc.period.from.slice(0, 10)}_${doc.period.to.slice(0, 10)}_${doc.rollup}.csv`;
-
-/** Default name of a saved run. */
-export const runName = (doc: EnergyUsageReportDoc) =>
-  `Energy usage, ${doc.period.label} (${doc.rollup})`;
