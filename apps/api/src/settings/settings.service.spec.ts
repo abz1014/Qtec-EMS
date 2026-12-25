@@ -4,11 +4,11 @@ import { SettingsService } from './settings.service';
 
 /** SQL Server has no bad-reading guard, so its tolerance is not offered or accepted there. */
 describe('SettingsService without the energy guard', () => {
-  const put = jest.fn();
+  const save = jest.fn();
   const repo = {
     supportsEnergyGuard: false,
     get: () => Promise.resolve(null),
-    put,
+    save,
   } as unknown as SettingsRepository;
   const sites = { resolveSite: () => Promise.resolve('s1') } as unknown as HierarchyService;
   const service = new SettingsService(repo, sites);
@@ -25,6 +25,6 @@ describe('SettingsService without the energy guard', () => {
         energyGuardToleranceWas: null,
       }),
     ).rejects.toThrow('not available on SQL Server');
-    expect(put).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
   });
 });

@@ -1025,10 +1025,16 @@ paths:
     put:
       summary: Change site settings (limits admin, demand setup engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}` and the "Limits and targets"
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?, energyGuardTolerance?,
+        energyGuardToleranceWas?}` and the "Limits and targets"
         numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
         administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
+        PostgreSQL: on a site with one utility connection `contractMdiKw` is its sanctioned load in force today. Saving it
+        writes that load while there is at most one value from the beginning; with dated values the answer is 409.
+        `energyGuardTolerance` (1 to 10, or null) is sent together with `energyGuardToleranceWas`, the value it was
+        changed from (null when none was set); one without the other is 400. 409 when another value is stored by then.
+        PostgreSQL stores all values of one request in one transaction: after a 409 or an error none of them is stored.
       parameters:
         - name: id
           in: path
@@ -1045,6 +1051,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     AuditFrom:

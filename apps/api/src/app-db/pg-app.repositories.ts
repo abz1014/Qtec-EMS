@@ -10,9 +10,10 @@ import {
   LibraryScope,
   SiteSummary,
   layoutHierarchy,
+  SETTING_CONTRACT_MDI_KW,
 } from '@qtech-ems/contracts';
 import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
-import { AppDbService } from './app-db.service';
+import { AppDbService, type AppTx } from './app-db.service';
 import {
   AlarmAckResult,
   AlarmFilter,
@@ -46,6 +47,7 @@ import {
   UserRecord,
   UserRepository,
 } from './app.repositories';
+import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
 
 interface UserRow {
   id: string;
@@ -290,11 +292,46 @@ export class PgSessionRepository implements SessionRepository {
   }
 }
 
+/**
+ * Stores `value` only while the stored number is still `expected`, in one statement: a second save that waited for
+ * the first one's row sees the new number and changes nothing.
+ */
+async function replaceNumber(
+  tx: AppTx,
+  siteId: string,
+  key: string,
+  expected: number | null,
+  value: unknown,
+): Promise<boolean> {
+  const json = JSON.stringify(value);
+  const updated = await tx.execute(
+    `UPDATE site_setting SET value = $3, updated_at = now()
+      WHERE site_id = $1 AND key = $2
+        AND (CASE WHEN jsonb_typeof(value -> 'v') = 'number' THEN
+               CASE WHEN (value ->> 'v')::numeric > 0 THEN (value ->> 'v')::float8 END
+             END) IS NOT DISTINCT FROM $4::float8`,
+    [siteId, key, json, expected],
+  );
+  if (updated > 0) return true;
+  if (expected !== null) return false;
+  const inserted = await tx.execute(
+    'INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+    [siteId, key, json],
+  );
+  return inserted > 0;
+}
+
 export class PgSettingsRepository implements SettingsRepository {
   readonly supportsEnergyGuard = true;
   constructor(private readonly db: AppDbService) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      const c = await onlyConnection(this.db, siteId);
+      if (c) {
+        return c.kw === null ? null : { siteId, key, value: { v: c.kw }, updatedAt: c.updatedAt };
+      }
+    }
     const rows = await this.db.query<SettingRow>(
       `SELECT ${SETTING_COLS} FROM site_setting WHERE site_id = $1 AND key = $2`,
       [siteId, key],
@@ -311,9 +348,18 @@ export class PgSettingsRepository implements SettingsRepository {
   }
 
   /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
-  async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+  async put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by: string | null = null,
+  ): Promise<SettingRecord> {
     if (value === null || typeof value !== 'object') {
       throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
+    }
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      await this.db.transaction((tx) => writeContractMdi(tx, siteId, value, by));
+      return { siteId, key, value, updatedAt: new Date() };
     }
     const json = JSON.stringify(value);
     const update = () =>
@@ -335,28 +381,31 @@ export class PgSettingsRepository implements SettingsRepository {
     return (await this.get(siteId, key)) as SettingRecord;
   }
 
-  async replaceNumber(
+  async save(
     siteId: string,
-    key: string,
-    expected: number | null,
-    next: number | null,
+    values: { key: string; value: { v: unknown } }[],
+    by: string | null,
+    expect?: { key: string; value: number | null },
   ): Promise<boolean> {
-    const json = JSON.stringify({ v: next });
-    const updated = await this.db.execute(
-      `UPDATE site_setting SET value = $3, updated_at = now()
-        WHERE site_id = $1 AND key = $2
-          AND (CASE WHEN jsonb_typeof(value -> 'v') = 'number' THEN
-                 CASE WHEN (value ->> 'v')::numeric > 0 THEN (value ->> 'v')::float8 END
-               END) IS NOT DISTINCT FROM $4::float8`,
-      [siteId, key, json, expected],
-    );
-    if (updated > 0) return true;
-    if (expected !== null) return false;
-    const inserted = await this.db.execute(
-      'INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-      [siteId, key, json],
-    );
-    return inserted > 0;
+    return this.db.transaction(async (tx) => {
+      const rest = [...values];
+      if (expect) {
+        const i = rest.findIndex((w) => w.key === expect.key);
+        const [write] = rest.splice(i, 1);
+        if (!(await replaceNumber(tx, siteId, expect.key, expect.value, write!.value)))
+          return false;
+      }
+      for (const { key, value } of rest) {
+        if (key === SETTING_CONTRACT_MDI_KW) await writeContractMdi(tx, siteId, value, by);
+        else
+          await tx.execute(
+            `INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3)
+             ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+            [siteId, key, JSON.stringify(value)],
+          );
+      }
+      return true;
+    });
   }
 }
 

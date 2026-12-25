@@ -113,16 +113,23 @@ export abstract class SettingsRepository {
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
-  abstract put(siteId: string, key: string, value: unknown): Promise<SettingRecord>;
-  /**
-   * Stores {"v": next} only while the stored number is still `expected` (null: none, as `settingNumber` reads it);
-   * false when it is another one by now. One step, so two saves cannot both pass.
-   */
-  abstract replaceNumber(
+  /** `by` is recorded where the value is kept with its author (the contract MDI on PostgreSQL). */
+  abstract put(
     siteId: string,
     key: string,
-    expected: number | null,
-    next: number | null,
+    value: unknown,
+    by?: string | null,
+  ): Promise<SettingRecord>;
+  /**
+   * The values of one save. PostgreSQL: all in one transaction, so a refusal or an error stores none of them.
+   * With `expect`, nothing is stored (false) unless that key's number is still `value` (null: none, as
+   * `settingNumber` reads it); the check is part of the same transaction, so two saves cannot both pass.
+   */
+  abstract save(
+    siteId: string,
+    values: { key: string; value: { v: unknown } }[],
+    by: string | null,
+    expect?: { key: string; value: number | null },
   ): Promise<boolean>;
 }
 

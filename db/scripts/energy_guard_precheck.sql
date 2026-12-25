@@ -6,7 +6,8 @@
 -- Max kW can only be entered AFTER the upgrade (0029 adds the setting). So: run this, note the meters that really run
 -- high, upgrade, enter their Max kW straight away, then look at the view energy_held_open. A Max kW entered later does
 -- not release readings held before it.
--- After the upgrade a counter jump above Max kW x hours between the two readings x 1.5 is held out of the totals. A
+-- After the upgrade a counter jump above Max kW x hours between the two readings x the site's tolerance as it is now
+-- (1.5 when not set) is held out of the totals. This check uses today's value for all dates. A
 -- meter with no Max kW, and no CT primary and line voltage, entered gets 5000 kW. This lists EVERY stored jump of a
 -- kWh, kvarh or kVAh counter that is above that limit, one line each, so that the meters that really run that high can
 -- be noted and bad readings can be seen. Readings from before the upgrade are never held.

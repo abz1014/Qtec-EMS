@@ -348,9 +348,13 @@ export class MssqlSettingsRepository implements SettingsRepository {
     return (await this.get(siteId, key)) as SettingRecord;
   }
 
-  /** Used only by the energy guard tolerance, which the service refuses here before it gets this far. */
-  replaceNumber(): Promise<boolean> {
-    return Promise.reject(new Error('not available on SQL Server'));
+  /**
+   * One value after the other, as before: SQL Server is frozen. `expect` is used only by the energy guard tolerance,
+   * which the service refuses here before it gets this far.
+   */
+  async save(siteId: string, values: { key: string; value: { v: unknown } }[]): Promise<boolean> {
+    for (const { key, value } of values) await this.put(siteId, key, value);
+    return true;
   }
 }
 

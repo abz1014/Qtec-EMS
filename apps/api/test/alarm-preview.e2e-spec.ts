@@ -10,6 +10,7 @@ import {
 } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { BillingService } from '../src/billing/billing.service';
 import {
   SessionRepository,
   SettingsRepository,
@@ -289,11 +290,33 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
     it('needs the contract MDI of the site', async () => {
       const res = await eng(demand());
       expect(res.status).toBe(422);
-      expect(JSON.stringify(res.body)).toContain('contract MDI');
+      expect(JSON.stringify(res.body)).toContain('Set the sanctioned load in Setup');
+    });
+
+    it('with two connections names the site setting, which has no bill page field', async () => {
+      const billing = app.get(BillingService);
+      await (
+        await billing.createConnection('s1', { name: 'Second bill', billingDay: null }, null)
+      ).show();
+      const second = (await billing.get('s1')).connections.find((c) => c.name === 'Second bill')!;
+      const res = await eng(demand());
+      await (await billing.deleteConnection('s1', second.id, String(second.revision))).show();
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain(
+        'Set the contract maximum demand in Setup › Limits and targets',
+      );
     });
 
     it('counts warn and high pick-ups of the pinned meter as a share of the MDI', async () => {
-      await app.get(SettingsRepository).put('s1', SETTING_CONTRACT_MDI_KW, { v: 1000 });
+      // the value exists only as the sanctioned load: the preview must read it
+      const billing = app.get(BillingService);
+      const [connection] = (await billing.get('s1')).connections;
+      await billing.addLoad(
+        's1',
+        connection!.id,
+        { revision: connection!.revision, startDate: null, kw: 1000 },
+        null,
+      );
       const res = await eng(demand({ highPct: 100 }));
       expect(res.body).toMatchObject({
         count: 3,

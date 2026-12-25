@@ -100,5 +100,14 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
       message:
         "Send the tolerance you changed it from (null when none was set)",
     },
+  )
+  .refine(
+    (p) =>
+      p.energyGuardToleranceWas === undefined ||
+      p.energyGuardTolerance !== undefined,
+    {
+      path: ["energyGuardTolerance"],
+      message: "Send the new tolerance with the one you changed it from",
+    },
   );
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;

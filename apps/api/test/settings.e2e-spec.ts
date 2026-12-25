@@ -1,7 +1,9 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { LIMIT_NAMES } from '@qtech-ems/contracts';
+import { CSRF_HEADER, CSRF_VALUE, LIMIT_NAMES, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { UserRepository } from '../src/app-db/app.repositories';
+import { PasswordService } from '../src/auth/password.service';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -62,8 +64,13 @@ describe('site settings e2e', () => {
     await c.connect();
     try {
       await c.query(
-        `INSERT INTO app.site_setting (site_id, key, value) VALUES
-           ('s1', 'contract_mdi_kw', '{"v": 1500}'), ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+        `INSERT INTO app.site_setting (site_id, key, value)
+         VALUES ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+      );
+      // the contract MDI is the site's sanctioned load
+      await c.query(
+        `INSERT INTO app.sanctioned_load (id, connection_id, kw)
+         SELECT gen_random_uuid(), id, 1500 FROM app.utility_connection WHERE site_id = 's1'`,
       );
     } finally {
       await c.end();
@@ -179,7 +186,9 @@ describe('site settings e2e', () => {
         contractMdiKw: 4321,
       });
       expect(late.status).toBe(409);
-      expect(late.body.message).toMatch(/Someone else changed the tolerance\. Nothing was saved\./);
+      expect(late.body.message).toMatch(
+        /perhaps by your own earlier save\. This save was not stored\./,
+      );
       const now = await get('/settings/site/s1');
       expect(now.body.energyGuardTolerance).toBe(2);
       expect(now.body.contractMdiKw).not.toBe(4321);
@@ -204,9 +213,9 @@ describe('site settings e2e', () => {
       // from a stored "cleared" value, and two saves at the very same time: exactly one passes
       const both = await Promise.all([save(4, null), save(5, null)]);
       expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
-      // the value it was made from must be sent
-      const bare = await call('PUT', '/settings/site/s1', { energyGuardTolerance: 2 });
-      expect(bare.status).toBe(400);
+      // each of the two fields needs the other
+      for (const half of [{ energyGuardTolerance: 2 }, { energyGuardToleranceWas: 2 }])
+        expect((await call('PUT', '/settings/site/s1', half)).status).toBe(400);
     } finally {
       await c.end();
     }
@@ -226,5 +235,53 @@ describe('site settings e2e', () => {
     expect((await call('PUT', '/settings/site/s1', { contractMdiKw: 'x' })).status).toBe(400);
     expect((await call('PUT', '/settings/site/s1', { colour: 'red' })).status).toBe(400);
     expect((await call('PUT', '/settings/site/nope', { contractMdiKw: 5 })).status).toBe(404);
+  });
+});
+
+describe('energy guard tolerance, signed in', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'on' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  it('only an administrator changes it', async () => {
+    const password = 'Correct-Horse-Battery-1';
+    const hash = await app.get(PasswordService).hash(password);
+    const put = async (role: 'engineer' | 'admin') => {
+      await app
+        .get(UserRepository)
+        .create({ username: `u-${role}`, displayName: role, role, passwordHash: hash });
+      const login = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        headers: { [CSRF_HEADER]: CSRF_VALUE },
+        payload: { username: `u-${role}`, password },
+      });
+      const cookie = ([] as string[])
+        .concat(login.headers['set-cookie'] as string[])
+        .find((x) => x.startsWith(`${SESSION_COOKIE}=`))!
+        .split(';')[0]!;
+      return app.inject({
+        method: 'PUT',
+        url: '/api/v1/settings/site/s1',
+        headers: { [CSRF_HEADER]: CSRF_VALUE, cookie },
+        payload: { energyGuardTolerance: 2, energyGuardToleranceWas: null },
+      });
+    };
+    expect((await put('engineer')).statusCode).toBe(403);
+    expect((await put('admin')).statusCode).toBe(200);
   });
 });

@@ -62,35 +62,36 @@ export class SettingsService {
   }
 
   /** Stores the given keys as {"v": n} (null clears: stored as {"v": null}) and returns the result. */
-  async updateSite(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
+  async updateSite(
+    siteId: string,
+    patch: SiteSettingsUpdate,
+    by: string | null = null,
+  ): Promise<SiteSettings> {
     const site = await this.sites.resolveSite(siteId);
     if (patch.energyGuardTolerance !== undefined && !this.repo.supportsEnergyGuard)
       throw new BadRequestException('The energy guard tolerance is not available on SQL Server');
-    // First, and as one step: when another admin changed it meanwhile, nothing of this request is stored.
-    if (patch.energyGuardTolerance !== undefined) {
-      const stored = await this.repo.replaceNumber(
-        site,
-        SETTING_ENERGY_GUARD_TOLERANCE,
-        patch.energyGuardToleranceWas ?? null,
-        patch.energyGuardTolerance,
+    const values: { key: string; value: { v: unknown } }[] = [];
+    const add = (key: string, v: unknown) => {
+      if (v !== undefined) values.push({ key, value: { v } });
+    };
+    add(SETTING_CONTRACT_MDI_KW, patch.contractMdiKw);
+    add(SETTING_EMISSION_FACTOR, patch.emissionFactorKgPerKwh);
+    add(SETTING_ENERGY_GUARD_TOLERANCE, patch.energyGuardTolerance);
+    add(SETTING_DEMAND_INTERVAL_MIN, patch.demandIntervalMin);
+    add(SETTING_DEMAND_METHOD, patch.demandMethod);
+    for (const n of LIMIT_NAMES) add(LIMIT_SETTING_KEYS[n], patch[n]);
+    const stored = await this.repo.save(
+      site,
+      values,
+      by,
+      patch.energyGuardTolerance === undefined
+        ? undefined
+        : { key: SETTING_ENERGY_GUARD_TOLERANCE, value: patch.energyGuardToleranceWas ?? null },
+    );
+    if (!stored)
+      throw new ConflictException(
+        'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored. Reload the page and check before you try again.',
       );
-      if (!stored)
-        throw new ConflictException(
-          'Someone else changed the tolerance. Nothing was saved. Reload the page and check before you try again.',
-        );
-    }
-    if (patch.contractMdiKw !== undefined)
-      await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw });
-    if (patch.emissionFactorKgPerKwh !== undefined)
-      await this.repo.put(site, SETTING_EMISSION_FACTOR, { v: patch.emissionFactorKgPerKwh });
-    if (patch.demandIntervalMin !== undefined)
-      await this.repo.put(site, SETTING_DEMAND_INTERVAL_MIN, { v: patch.demandIntervalMin });
-    if (patch.demandMethod !== undefined)
-      await this.repo.put(site, SETTING_DEMAND_METHOD, { v: patch.demandMethod });
-    for (const n of LIMIT_NAMES) {
-      const v = patch[n];
-      if (v !== undefined) await this.repo.put(site, LIMIT_SETTING_KEYS[n], { v });
-    }
     return this.getSite(site);
   }
 }
