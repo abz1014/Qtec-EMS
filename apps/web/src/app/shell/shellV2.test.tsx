@@ -7,6 +7,17 @@ import { appRoutes } from '../routes';
 import { ThemeProvider } from '../theme';
 import { parseV2Route } from './librarySpec';
 
+// The shell loads these on demand. Under vitest the first load transforms and runs the whole module graph, which
+// took seconds inside a test's findBy window and failed on a busy PC. Loading them here moves that cost to file
+// collection, which has no time limit; the app's lazy() then finds them in the module cache.
+import './LibraryV2';
+import '@/features/account/AccountEntry';
+import '@/features/dashboards/v2/DashboardEntry';
+import '@/features/diagrams/v2/DeviceEntry';
+import '@/features/setup/v2/HierarchyEntry';
+import '@/features/trends/v2/TrendsEntry';
+import '../ShellV1';
+
 vi.mock('@/features/dashboards/DashboardsPage', () => ({
   DashboardsPage: () => <h1>Dashboards page</h1>,
 }));
