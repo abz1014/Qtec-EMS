@@ -75,7 +75,7 @@ const me = (): MeResponse => ({
 
 const now = Date.now();
 const iso = (ms: number) => new Date(ms).toISOString();
-let users: UserDto[] = [
+const seedUsers = (): UserDto[] => [
   ...ROLES.map((r, i) => ({
     id: `u-${r}`,
     username: r,
@@ -97,6 +97,12 @@ let users: UserDto[] = [
     passwordChangedAt: iso(now - 90 * 86_400_000),
   },
 ];
+let users = seedUsers();
+
+/** Test helper: back to the seeded users. */
+export function resetMockUsers(): void {
+  users = seedUsers();
+}
 let sessions: SessionInfo[] = [
   {
     id: 's-current',
@@ -195,7 +201,15 @@ export const authHandler: MockHandler = ({ path, method, body }) => {
       if (!p.success) return err(400, 'Nothing to change');
       if (target.id === `u-${role}` && (p.data.role || p.data.disabled !== undefined))
         return err(400, 'You cannot change your own role or access');
-      const { unlock, ...rest } = p.data;
+      const { unlock, roleWas, disabledWas, ...rest } = p.data;
+      if (
+        (roleWas !== undefined && roleWas !== target.role) ||
+        (disabledWas !== undefined && disabledWas !== target.disabled)
+      )
+        return err(
+          409,
+          'Someone changed this user after you opened this window. Nothing was saved. Close it and look again.',
+        );
       const next: UserDto = {
         ...target,
         ...rest,

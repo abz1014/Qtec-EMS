@@ -9,6 +9,8 @@ import {
 import { PasswordPolicyService } from '../auth/password-policy.service';
 import { PasswordService } from '../auth/password.service';
 
+const CHANGED_SINCE =
+  'Someone changed this user after you opened this window. Nothing was saved. Close it and look again.';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export function toUserDto(u: UserRecord): UserDto {
@@ -70,35 +72,43 @@ export class UsersService {
 
   async update(actorId: string, id: string, patch: UpdateUserRequest): Promise<UserChange> {
     const user = await this.find(id);
-    const changes: Record<string, unknown> = {};
-    const roleChanges = patch.role !== undefined && patch.role !== user.role;
-    const disabling = patch.disabled === true && !user.disabled;
-    if ((roleChanges || patch.disabled !== undefined) && id === actorId) {
+    const newRole = patch.role !== undefined && patch.role !== user.role;
+    if ((newRole || patch.disabled !== undefined) && id === actorId) {
       throw new ConflictException('You cannot change your own role or disabled flag');
     }
-    const demotesAdmin = user.role === 'admin' && !user.disabled && (roleChanges || disabling);
-    if (demotesAdmin && (await this.users.countActiveAdmins()) <= 1) {
-      throw new ConflictException('Cannot remove the last active admin');
-    }
-    if (patch.displayName !== undefined && patch.displayName !== user.displayName) {
-      await this.users.setDisplayName(id, patch.displayName);
-      changes.displayName = patch.displayName;
-    }
+    // the checks against what is stored now are part of the write, so two saves cannot both pass them
+    const saved = await this.users.applyChange(id, {
+      displayName: patch.displayName,
+      role: patch.role === undefined ? undefined : { to: patch.role, was: patch.roleWas! },
+      disabled:
+        patch.disabled === undefined ? undefined : { to: patch.disabled, was: patch.disabledWas! },
+    });
+    if (saved === null) throw new NotFoundException('User not found');
+    if (saved === 'stale') throw new ConflictException(CHANGED_SINCE);
+    if (saved === 'last-admin') throw new ConflictException('Cannot remove the last active admin');
+    const { before } = saved;
+    const changes: Record<string, unknown> = {};
+    const previous: Record<string, unknown> = {};
     let revoke = false;
-    if (roleChanges) {
-      await this.users.setRole(id, patch.role!);
-      changes.role = { from: user.role, to: patch.role };
+    if (patch.displayName !== undefined && patch.displayName !== before.displayName) {
+      changes.displayName = patch.displayName;
+      previous.displayName = before.displayName;
+    }
+    if (patch.role !== undefined && patch.role !== before.role) {
+      changes.role = { from: before.role, to: patch.role };
+      previous.role = before.role;
       revoke = true;
     }
-    if (patch.disabled !== undefined && patch.disabled !== user.disabled) {
-      await this.users.setDisabled(id, patch.disabled);
+    if (patch.disabled !== undefined && patch.disabled !== before.disabled) {
       changes.disabled = patch.disabled;
+      previous.disabled = before.disabled;
       if (patch.disabled) revoke = true;
     }
     if (patch.unlock) {
       await this.users.recordSuccess(id);
       changes.unlock = true;
     }
+    if (Object.keys(previous).length > 0) changes.previous = previous;
     const sessionsRevoked = revoke ? await this.sessions.deleteForUser(id) : 0;
     return { user: await this.find(id), changes, sessionsRevoked };
   }

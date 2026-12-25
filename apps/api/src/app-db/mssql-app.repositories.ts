@@ -43,6 +43,10 @@ import {
   SettingsRepository,
   SiteDevice,
   UserRecord,
+  UserChangeResult,
+  UserFieldChange,
+  changedSince,
+  lowersAdmin,
   UserRepository,
 } from './app.repositories';
 
@@ -190,6 +194,42 @@ export class MssqlUserRepository implements UserRepository {
       `SELECT COUNT(*) AS n FROM app.app_user WHERE role = 'admin' AND disabled = 0`,
     );
     return Number(rows[0].n);
+  }
+
+  applyChange(id: string, change: UserFieldChange): Promise<UserChangeResult> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(
+        `DECLARE @rc int;
+         EXEC @rc = sp_getapplock @Resource = 'app_user_change', @LockMode = 'Exclusive',
+              @LockOwner = 'Transaction', @LockTimeout = 10000;
+         IF @rc < 0 THROW 50000, 'another user change is still being saved', 1;`,
+      );
+      const rows = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app.app_user WHERE id = @p1`, [
+        id,
+      ]);
+      if (!rows[0]) return null;
+      const before = toUser(rows[0]);
+      if (changedSince(before, change)) return 'stale';
+      if (lowersAdmin(before, change)) {
+        const others = await tx.query<{ n: number }>(
+          `SELECT COUNT(*) AS n FROM app.app_user WHERE role = 'admin' AND disabled = 0 AND id <> @p1`,
+          [id],
+        );
+        if (Number(others[0]!.n) === 0) return 'last-admin';
+      }
+      await tx.execute(
+        `UPDATE app.app_user SET display_name = COALESCE(@p2, display_name), role = COALESCE(@p3, role),
+                disabled = COALESCE(@p4, disabled)
+          WHERE id = @p1`,
+        [
+          id,
+          change.displayName === undefined ? null : nv(change.displayName),
+          change.role?.to ?? null,
+          change.disabled?.to ?? null,
+        ],
+      );
+      return { before };
+    });
   }
 
   async setDisplayName(id: string, displayName: string): Promise<boolean> {

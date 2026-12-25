@@ -39,6 +39,29 @@ export interface NewUser {
   passwordHash: string;
 }
 
+/** One save of a user: only the fields that are sent, each with the value it was changed from where it matters. */
+export interface UserFieldChange {
+  displayName?: string;
+  role?: { to: Role; was: Role };
+  disabled?: { to: boolean; was: boolean };
+}
+
+/**
+ * `stale`: role or disabled flag is no longer what it was changed from. `last-admin`: it would leave no enabled
+ * administrator. Both store nothing. null: no such user.
+ */
+export type UserChangeResult = { before: UserRecord } | 'stale' | 'last-admin' | null;
+
+export const changedSince = (now: UserRecord, c: UserFieldChange): boolean =>
+  (c.role !== undefined && c.role.was !== now.role) ||
+  (c.disabled !== undefined && c.disabled.was !== now.disabled);
+
+/** True when the change takes an enabled administrator away. */
+export const lowersAdmin = (now: UserRecord, c: UserFieldChange): boolean =>
+  now.role === 'admin' &&
+  !now.disabled &&
+  ((c.role !== undefined && c.role.to !== 'admin') || c.disabled?.to === true);
+
 /** Thrown by create operations when a unique key already exists. */
 export class DuplicateError extends Error {}
 
@@ -51,6 +74,8 @@ export abstract class UserRepository {
   abstract count(): Promise<number>;
   /** Number of enabled admins (the API refuses to start remote without one). */
   abstract countActiveAdmins(): Promise<number>;
+  /** Checks and writes in one transaction, one such save at a time, so two cannot both pass a check. */
+  abstract applyChange(id: string, change: UserFieldChange): Promise<UserChangeResult>;
   abstract setDisplayName(id: string, displayName: string): Promise<boolean>;
   abstract setRole(id: string, role: Role): Promise<boolean>;
   abstract setDisabled(id: string, disabled: boolean): Promise<boolean>;
