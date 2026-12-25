@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
 
@@ -229,8 +231,91 @@ func Judge(r *Report) *Verdict {
 		}
 		v.Points[k] = pv
 	}
+	// The kWh counter's movement between the readings (answer 11 of 25 December).
+	for j := range v.Checks {
+		if c := &v.Checks[j]; c.Name == kwhCheck && c.Result == StatusPass {
+			c.Result, c.Detail = counterMovement(r)
+		}
+	}
 	conclude(r, v)
 	return v
+}
+
+const kwhCheck = "kWh and total kW values"
+
+// counterMovement compares every reading of e_act_del with the one before. It
+// never fails. A pass needs at least two readings (owner, 25 December, number
+// 60). There is load when the total or any phase kW is not zero (58), and a
+// counter that stands still under load is judged only after enough time for two
+// register steps at that load (59).
+func counterMovement(r *Report) (Status, string) {
+	// samples holds the readings of a point that carry a value.
+	samples := func(key string) (tag config.Tag, at []time.Time, out []float64) {
+		for _, p := range r.Points {
+			if p.Tag.Key != key {
+				continue
+			}
+			tag = p.Tag
+			for _, sm := range p.Samples {
+				if val, ok := valueOf(PointResult{Samples: []Sample{sm}}); ok && sm.Outcome.OK() {
+					at, out = append(at, sm.Outcome.At), append(out, val)
+				}
+			}
+		}
+		return tag, at, out
+	}
+	// mean is the mean size of a kW point over its readings, 0 without any.
+	mean := func(key string) (m float64) {
+		_, _, vals := samples(key)
+		for _, val := range vals {
+			m += math.Abs(val) / float64(len(vals))
+		}
+		return m
+	}
+	tag, at, kwh := samples("e_act_del")
+	if len(kwh) < 2 {
+		return StatusNotVerified, "one reading only: a pass needs at least two; read again with -samples 2 -interval 60s under load"
+	}
+	for i := 1; i < len(kwh); i++ {
+		if kwh[i] < kwh[i-1] {
+			return StatusNotVerified, "e_act_del went down between the readings (reset, rollover or fault); read again, and compare the counter with the meter screen"
+		}
+	}
+	if slices.Max(kwh) != kwh[0] {
+		return StatusPass, ""
+	}
+	// The measured load: the total, or the phases where the total reads zero.
+	load := mean("p_total")
+	if load == 0 {
+		load = mean("p_a") + mean("p_b") + mean("p_c")
+	}
+	if load == 0 {
+		return StatusPass, "counter movement not checked: total kW and every phase kW read zero; compare the counter with the meter screen"
+	}
+	const still = "e_act_del did not move between the readings under load"
+	step, known := stepKWh(tag)
+	if !known {
+		return StatusNotVerified, still + " (the template does not give the size of one register step); read again further apart (-interval)"
+	}
+	size := fmt.Sprintf("%s %s", fnum(ScaleOf(tag)), tag.Unit)
+	need := time.Duration(2 * step / load * float64(time.Hour))
+	if at[len(at)-1].Sub(at[0]) < need {
+		minutes := int(math.Ceil(need.Minutes() - 1e-6))
+		return StatusNotVerified, fmt.Sprintf("%s, but they are too close together to judge (two register steps of %s at %s kW); read again after %d min (-samples 2 -interval %dm)",
+			still, size, fnum(math.Round(load*1000)/1000), minutes, minutes)
+	}
+	return StatusNotVerified, fmt.Sprintf("%s (one register step is %s); compare the counter with the meter screen and check the register in the template", still, size)
+}
+
+// stepKWh is the size of one register step of an energy counter. An integer
+// register steps by 1, so the step is the scale in the unit; a float register
+// states no step.
+func stepKWh(t config.Tag) (float64, bool) {
+	if t.Type == model.Float32 {
+		return 0, false
+	}
+	perUnit, known := map[string]float64{"Wh": 0.001, "kWh": 1, "MWh": 1000}[t.Unit]
+	return ScaleOf(t) * perUnit, known
 }
 
 // severity orders results from harmless to worst, to keep the worst reading.
@@ -595,6 +680,32 @@ func judgeReading(r *Report) *Verdict {
 		}
 	}
 
+	// The kWh counter and the total kW are what the client is billed from: a
+	// run without a value for one of them cannot pass.
+	{
+		c := Check{Name: kwhCheck, Limit: "both give a value; the kWh counter moves under load (2 or more readings)", Result: StatusPass}
+		if _, missing := readings("e_act_del", "p_total"); len(missing) > 0 {
+			c.Result, c.Detail = StatusNotChecked, "not read: "+strings.Join(missing, ", ")+"; check the register in the template"
+		}
+		// A value the template's own range refuses is not a reading to bill from.
+		var outside []string
+		for _, key := range []string{"e_act_del", "p_total"} {
+			if s, ok := byKey[key].lastGood(); ok && s.Decoded != nil && s.Decoded.Quality != model.QualityGood.String() {
+				if _, has := valueOf(byKey[key]); has {
+					outside = append(outside, key+": value outside the template's range")
+				}
+			}
+		}
+		if len(outside) > 0 {
+			why := strings.Join(outside, "; ") + "; compare with the meter screen and check the unit and scale in the template"
+			if c.Detail != "" {
+				why = c.Detail + "; " + why
+			}
+			c.Result, c.Detail = StatusNotChecked, why
+		}
+		add(c)
+	}
+
 	// THD of current (owner F3): above 100 percent is a warning, not a fail. At
 	// light load (a phase current below 10% of the CT primary) THD-I is high and
 	// meaningless, so that point is skipped.
@@ -806,6 +917,8 @@ func missingRegisters(r *Report, points map[string]PointResult) []string {
 	need("per-phase kW (CT polarity)", pt, "p_a", "p_b", "p_c")
 	need("per-phase power factor", pt, "pf_a", "pf_b", "pf_c")
 	need("phase current", pt, "i_a", "i_b", "i_c")
+	need("kWh counter", pt, "e_act_del")
+	need("total kW", pt, "p_total")
 	return out
 }
 

@@ -4,6 +4,7 @@ import fs, {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  symlinkSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -147,6 +148,91 @@ describe('commissioning render', () => {
     expect(existsSync(pdf)).toBe(false);
     expect(existsSync(xlsx)).toBe(false);
     expect(out.join('\n')).not.toContain('written');
+  });
+
+  describe('never writes into the installed program', () => {
+    const install = (): { root: string; json: string } => {
+      const root = join(dir, 'install');
+      for (const f of ['bin', 'config', 'secrets', 'data', 'logs'])
+        mkdirSync(join(root, f, 'sub'), { recursive: true });
+      writeFileSync(join(root, 'secrets', 'db-password.txt'), 'keep');
+      writeFileSync(join(root, 'data', 'buffer.db'), 'keep');
+      const json = join(dir, 'r.json');
+      writeFileSync(json, JSON.stringify(report()));
+      return { root, json };
+    };
+    const to = (json: string, pdf: string): Promise<number> =>
+      runCli(['commissioning', 'render', json, '--pdf', pdf, '--force'], {}, io);
+
+    it('refuses the program, config, secret, data and log folders, also by another name', async () => {
+      const { root, json } = install();
+      // A junction on Windows, a symlink elsewhere.
+      symlinkSync(join(root, 'data', 'sub'), join(dir, 'j-sub'), 'junction');
+      symlinkSync(root, join(dir, 'j-root'), 'junction');
+      const outs = [
+        join(root, 'secrets', 'db-password.txt'),
+        join(root, 'data', 'buffer.db'),
+        join(root, 'config', 'new.pdf'),
+        join(root, 'bin', 'sub', 'new.pdf'),
+        join(root, 'logs', 'not-yet', 'new.pdf'),
+        `${root}/templates/../secrets/db-password.txt`,
+        join(dir, 'j-sub', 'new.pdf'),
+        join(dir, 'j-root', 'secrets', 'db-password.txt'),
+      ];
+      if (process.platform === 'win32') outs.push(join(root, 'data', 'buffer.db').toUpperCase());
+      for (const out of outs) {
+        err.length = 0;
+        expect([out, await to(json, out)]).toEqual([out, 1]);
+        expect(err.join('\n')).toContain('installed program');
+      }
+      expect(readFileSync(join(root, 'secrets', 'db-password.txt'), 'utf8')).toBe('keep');
+      expect(readFileSync(join(root, 'data', 'buffer.db'), 'utf8')).toBe('keep');
+      expect(existsSync(join(root, 'config', 'new.pdf'))).toBe(false);
+    });
+
+    it('refuses the Excel file there too', async () => {
+      const { root, json } = install();
+      const xlsx = join(root, 'data', 'new.xlsx');
+      const args = ['commissioning', 'render', json, '--xlsx', xlsx, '--force'];
+      expect(await runCli(args, {}, io)).toBe(1);
+      expect(existsSync(xlsx)).toBe(false);
+    });
+
+    it('writes only .pdf and .xlsx files, also with --force', async () => {
+      const { root, json } = install();
+      mkdirSync(join(root, 'templates'));
+      const template = join(root, 'templates', 't.yaml');
+      writeFileSync(template, 'keep');
+      for (const flag of ['--pdf', '--xlsx']) {
+        const args = ['commissioning', 'render', json, flag, template, '--force'];
+        expect(await runCli(args, {}, io)).toBe(2);
+      }
+      expect(readFileSync(template, 'utf8')).toBe('keep');
+      // Each flag takes its own kind of file only.
+      for (const [flag, file] of [
+        ['--pdf', 'swapped.xlsx'],
+        ['--xlsx', 'swapped.pdf'],
+      ] as const) {
+        const args = ['commissioning', 'render', json, flag, join(dir, file)];
+        expect(await runCli(args, {}, io)).toBe(2);
+        expect(existsSync(join(dir, file))).toBe(false);
+      }
+      expect(await to(json, join(dir, 'R.PDF'))).toBe(0);
+    });
+
+    it('allows a folder with only bin and data: it is not an install', async () => {
+      const { json } = install();
+      mkdirSync(join(dir, 'other', 'bin'), { recursive: true });
+      mkdirSync(join(dir, 'other', 'data'), { recursive: true });
+      expect(await to(json, join(dir, 'other', 'data', 'report.pdf'))).toBe(0);
+    });
+
+    it('allows a folder beside them, and data folders that are not an install', async () => {
+      const { root, json } = install();
+      expect(await to(json, join(root, 'report.pdf'))).toBe(0);
+      mkdirSync(join(dir, 'project', 'data'), { recursive: true });
+      expect(await to(json, join(dir, 'project', 'data', 'report.pdf'))).toBe(0);
+    });
   });
 
   describe('--force never loses an old report', () => {

@@ -175,12 +175,12 @@ Below, `230` and `400` are the nominal line-to-neutral and line-to-line volts of
 New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
 $collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
 & $collector stop
-& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -samples 2 -interval 60s -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
 & $collector start
 C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
-Save reports outside the install folder: the collector refuses any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
+Save reports outside the install folder: the collector and `commissioning render` refuse any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`. A bare `--pdf r.pdf` is written in the folder you are in (through `ems-cli.ps1` that is the API folder), so give a full path.
 
 If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
 
@@ -192,7 +192,7 @@ pnpm --filter "@qtech-ems/api" build
 New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
 Set-Location edge\collector
 go build -o C:\Commissioning\collector.exe ./cmd/collector
-C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -samples 2 -interval 60s -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
 Set-Location ..\..\apps\api
 node dist\cli.js commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 Set-Location ..\..
@@ -214,7 +214,7 @@ The limits (owner answer 126) are fixed in the program:
 | Voltage THD level (optional) | no limit: shown only. A value above 100 % is a reading error and fails under Impossible values | nothing |
 | Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD of voltage above 100 %, PF beyond +/-1 | nothing |
 
-With `-samples N` every reading is judged: one bad reading fails that check, and the detail says which reading. A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at low load as NOT VERIFIED; neither is ever a PASS. **Required** checks decide the result: communication (every read works), serial number, CT/PT ratio, wiring mode, voltage level and balance, frequency, CT polarity and per-phase PF. **Optional** power quality checks (current THD, voltage THD level) are shown and never change it. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any required check is NOT CHECKED or NOT VERIFIED, and PASS only when every required check ran and passed. FAIL always wins over INCOMPLETE. When register numbers are missing, the top of the report says "INCOMPLETE: register numbers not configured for: ...", so it is not mistaken for a site fault.
+With `-samples N` every reading is judged: one bad reading fails that check, and the detail says which reading. A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at low load as NOT VERIFIED; neither is ever a PASS. **Required** checks decide the result: communication (every read works), serial number, CT/PT ratio, wiring mode, voltage level and balance, frequency, CT polarity, per-phase PF, and a value for the kWh counter and the total kW. **Optional** power quality checks (current THD, voltage THD level) are shown and never change it. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any required check is NOT CHECKED or NOT VERIFIED, and PASS only when every required check ran and passed. FAIL always wins over INCOMPLETE. When register numbers are missing, the top of the report says "INCOMPLETE: register numbers not configured for: ...", so it is not mistaken for a site fault.
 
 The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) (read from the meter for templates that list them in an `identity:` section, otherwise empty rows to write in, with rows for the exact meter model and firmware), and a **Sign-off** section (engineer, client representative, signature, date). Sign-off text is free, but a name needs its role and a role needs its name: `-engineer NAME -engineer-role TEXT`, `-client-rep NAME -client-rep-role TEXT`; one without the other is refused before the meter is read (owner F6). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen in the empty rows. The report section "Not decided by this report" lists what stays with the engineer.
 
@@ -226,9 +226,13 @@ The PM5500 gap at registers 21336-21337 is no longer a failure: the template rea
 
 A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
 
+**kWh and total kW**: a run with no value for `e_act_del` or `p_total`, or with a template that lacks one of them, is INCOMPLETE; the check "kWh and total kW values" names it. The line can pass only with at least two readings (`-samples 2` or more; the default of 1 is always NOT VERIFIED). There is load when the total kW or any phase kW is not zero, also when it is negative. A counter that stands still under load is NOT VERIFIED, and it is judged only after enough time for two steps of its register at the measured load: before that the line says "read again after N min", and N goes into `-interval` (example: `-interval 24m`). The commands above use `-interval 60s`, which is enough for a counter in Wh (the PM5500 template) from 0.12 kW up; a counter in whole kWh at 5 kW needs 24 minutes. A reading lower than the one before it is NOT VERIFIED (reset, rollover or fault). A value outside the template's own range is NOT CHECKED. None of these is a fail. When total and phase kW all read zero the movement is not judged: the line can pass and its detail says so.
+
 **A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
 
 Not decided by this report (the same section name is in the report): whether the serial number, CT/PT ratios and wiring mode are correct (the engineer compares them with the meter screen and the site drawing), and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
+
+**Before signing**, write the meter's Max kW from EMS Setup on the report line "Max kW set in the EMS: ____ kW".
 
 ---
 

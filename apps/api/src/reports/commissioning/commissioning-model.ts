@@ -33,7 +33,26 @@ const REQUIRED_CHECKS = [
   'Frequency',
   'Per-phase kW sign',
   'Per-phase power factor',
+  'kWh and total kW values',
 ];
+
+/**
+ * The kWh line of an older collector that passed what the owner's rules of 25 December do not: a counter
+ * read only once (number 60), or not judged because the total kW was zero while the phases were not looked
+ * at (number 58). Such a line is not verified.
+ */
+function kwhLowered(r: CommissioningReport): ReportCheck[] {
+  return r.checks.map((c) => {
+    if (c.name !== 'kWh and total kW values' || c.result !== 'pass') return c;
+    const detail =
+      r.samples < 2
+        ? 'one reading only: a pass needs at least two; read again with -samples 2 -interval 60s under load'
+        : c.detail.includes('zero or negative')
+          ? 'an older collector did not look at the phases; run the check again with the current one'
+          : '';
+    return detail ? { ...c, result: 'not_verified', detail } : c;
+  });
+}
 
 /**
  * A file that says PASS while its own content says otherwise (an older collector, or an edited file) is
@@ -41,9 +60,10 @@ const REQUIRED_CHECKS = [
  * blocks that were all read. The result is only ever lowered.
  */
 function checkedResult(r: CommissioningReport): { overall: Overall; checks: ReportCheck[] } {
-  if (r.overall !== 'pass') return { overall: r.overall, checks: r.checks };
+  const lowered = kwhLowered(r);
+  if (r.overall !== 'pass') return { overall: r.overall, checks: lowered };
   // The list above decides what is required, not a flag in the file.
-  const own = r.checks.map((c) =>
+  const own = lowered.map((c) =>
     REQUIRED_CHECKS.includes(c.name) ? { ...c, optional: false } : c,
   );
   const absent: ReportCheck[] = REQUIRED_CHECKS.filter(
@@ -179,6 +199,10 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
     ...extra,
   ];
 
+  // A PASS line that carries a remark is easy to miss: say it in the notes too.
+  const kwh = checks.find((c) => c.name === 'kWh and total kW values');
+  if (kwh?.result === 'pass' && kwh.detail) notes.push(`kWh counter: ${kwh.detail}.`);
+
   const model: ReportModel = {
     title: `Commissioning report: ${r.device.id}`,
     ...(r.missingRegisters.length > 0
@@ -265,7 +289,10 @@ export function commissioningModel(r: CommissioningReport): ReportModel {
   model.subTables.push({
     title: 'Sign-off',
     headers: ['Role', 'Name', 'Signature', 'Date'],
+    writeIn: true,
     rows: [
+      // This tool reads no database, so the engineer writes the setting in before signing.
+      ['Max kW set in the EMS: ____________ kW', '(required before signing)', '', ''],
       [signRole('Engineer', r.signoff.engineerRole), r.signoff.engineer, '', ''],
       [signRole('Client representative', r.signoff.clientRepRole), r.signoff.clientRep, '', ''],
     ],
