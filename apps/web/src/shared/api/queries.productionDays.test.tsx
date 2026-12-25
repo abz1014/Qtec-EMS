@@ -232,6 +232,42 @@ describe('readsProductionDays: the 92-day limit and the guards (F-1b)', () => {
   });
 });
 
+describe('month buckets on the production day (reports, F-1c)', () => {
+  it('useNodeEnergy reads hours for a production-month request and adds them up per production month', async () => {
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('hour'));
+    const { result } = renderHook(
+      () =>
+        useNodeEnergy({
+          tagKey: 'e_act_del',
+          from: FROM,
+          to: TO,
+          grain: 'month',
+          cut,
+          productionMonths: true,
+        }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(spy.mock.calls[0]![0]).toMatchObject({ grain: 'hour' });
+    expect(spy.mock.calls[0]![0]).not.toHaveProperty('productionMonths');
+    const d = result.current.data!;
+    expect(d.grain).toBe('month');
+    expect(d.devices[0]!.series).toHaveLength(1);
+    expect(d.devices[0]!.series[0]!.ts).toBe(new Date(FROM).toISOString());
+    expect(d.devices[0]!.series[0]!.energyKwh).toBe(48);
+  });
+
+  it('a month request without the flag is read as before (other screens keep midnight months)', async () => {
+    const spy = vi.spyOn(api, 'nodeEnergy').mockResolvedValue(response('month'));
+    const { result } = renderHook(
+      () => useNodeEnergy({ tagKey: 'e_act_del', from: FROM, to: TO, grain: 'month', cut }),
+      { wrapper: wrap() },
+    );
+    await waitFor(() => expect(result.current.data).toBeDefined());
+    expect(spy.mock.calls[0]![0]).toMatchObject({ grain: 'month' });
+  });
+});
+
 describe('how often an open window is read again (C8)', () => {
   afterEach(() => vi.useRealTimers());
 

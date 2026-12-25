@@ -2,7 +2,9 @@ import {
   ReportModelSchema,
   ReportPreviewRequestSchema,
   hasPermission,
-  resolvePeriod,
+  reportMidnightNote,
+  reportRawRange,
+  reportUsesProductionDay,
   type HierarchyResponse,
   REPORT_FORMATS,
   REPORT_TEMPLATE_SLUGS,
@@ -24,6 +26,7 @@ import { isFixtureMode } from '../fixtureMode';
 import { fixtureHierarchy } from '../fixtures/mockup/handlers/hierarchy';
 import { mockUser } from './auth';
 import { mockHierarchy } from './hierarchy';
+import { mockCalendarCut } from './productionCalendar';
 import { mockReportRetentionDays } from './security';
 import { json, type MockHandler } from './types';
 
@@ -61,10 +64,7 @@ export function mockReportModel(
   generatedBy: string,
 ): ReportModel {
   const tpl = templateById(p.template)!;
-  const range =
-    p.period === 'custom'
-      ? { from: Date.parse(p.from!), to: Date.parse(p.to!) }
-      : resolvePeriod(p.period, now).current;
+  const range = reportRawRange(p, now);
   const byId = new Map(hier.nodes.map((n) => [n.id, n.name]));
   const meters = hier.nodes.filter((n) => n.kind === 'meter' && !n.isTotal).map((n) => n.name);
   const view = sampleView({
@@ -75,6 +75,10 @@ export function mockReportModel(
     meters,
     now,
   });
+  // as the API: templates cut on the production day say when their days run from midnight instead
+  const note = reportUsesProductionDay(p.template)
+    ? reportMidnightNote(p.period, range.from, range.to, mockCalendarCut(), now)
+    : null;
   const model: ReportModel = {
     title: tpl.title,
     subtitle: tpl.desc,
@@ -88,6 +92,7 @@ export function mockReportModel(
           : p.sources.map((s) => byId.get(s.id) ?? s.id).join(', '),
       periodText: `${rangeText(range.from, range.to)} (Pakistan Time)`,
       rollupText: rollupText(p.rollup),
+      ...(note ? { periodNote: note } : {}),
     },
     kpis: view.kpis.map((k) => ({ label: k.l, value: k.v, unit: k.u, note: k.n ?? null })),
     chart: view.chart,

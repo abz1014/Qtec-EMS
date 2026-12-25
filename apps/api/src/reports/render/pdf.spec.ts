@@ -262,3 +262,13 @@ describe('pdf renderer', () => {
     expect(buf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 });
+
+describe('pdf renderer: the line about midnight days (F-1d)', () => {
+  it('prints meta.periodNote', async () => {
+    const m = mockupModel();
+    const noted = { ...m, meta: { ...m.meta, periodNote: 'Midnight days only here.' } };
+    const words = (b: Buffer) => pdfText(b).pages.join(' ').replace(/\s+/g, ' ');
+    expect(words(await plain(noted))).toContain('Midnight days only here.');
+    expect(words(await plain(m))).not.toContain('Midnight days only here.');
+  });
+});

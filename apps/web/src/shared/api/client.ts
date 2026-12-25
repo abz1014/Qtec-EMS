@@ -69,7 +69,7 @@ export interface DataHealth {
     pct: number | null;
     lastGood: string | null;
     collecting?: boolean;
-    noData?: { since: string; cause: string; message: string };
+    noData?: { since: string; cause: string; message: string; overLookback?: boolean };
   }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;

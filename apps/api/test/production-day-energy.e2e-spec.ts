@@ -32,6 +32,7 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
  *  d-ret   retired at 12 Nov 12:00
  *  d-un    silent for more than 7 days (that energy stays unallocated)
  *  d-lon   site s2, 24 to 28 Oct
+ *  d-step  120 Wh a minute from Mon 3 Nov 10:00 (for sums worked by hand)
  */
 describe('Energy per production day on PostgreSQL', () => {
   let fixture: Fixture;
@@ -83,6 +84,7 @@ describe('Energy per production day on PostgreSQL', () => {
       ['d-ret', 's1'],
       ['d-un', 's1'],
       ['d-lon', 's2'],
+      ['d-step', 's1'],
     ];
     for (const [k, [id, site]] of devices.entries()) {
       await pg.query(
@@ -111,6 +113,12 @@ describe('Energy per production day on PostgreSQL', () => {
       readings('d-un', T('01'), 2 * 1440, 4_000_000),
       readings('d-un', T('12'), 9 * 1440, 4_000_000 + 60 * 11 * 1440),
       readings('d-lon', '2025-10-24T00:00:00+00:00', 5 * 1440, 5_000_000),
+      readings('d-step', T('01'), 2 * 1440 + 600, 6_000_000),
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT TIMESTAMPTZ '${T('03', '10:00')}' + i * INTERVAL '1 minute', t.id,
+              ${6_000_000 + 60 * (2 * 1440 + 600)} + 120 * i, 0
+         FROM generate_series(0, ${17 * 1440 - 1}) AS i
+         JOIN tag t ON t.device_id = 'd-step' AND t.key = 'e_act_del'`,
     ]) {
       await pg.query(sql);
     }
@@ -215,6 +223,31 @@ describe('Energy per production day on PostgreSQL', () => {
       complete: true,
     });
     expect(at(full.series, T('10', '07:00'))).toMatchObject({ expectedMinutes: 1440 });
+  });
+
+  it('matches sums worked by hand across a day, a week and an offline meter', async () => {
+    const days = (deviceId: string, from: string, to: string) =>
+      read({ deviceId, from, to, grain: 'day', dayCut: 'production' });
+    // across 06:00: Sunday is 24 h x 3.6 kWh; Monday is 4 h x 3.6 + 20 h x 7.2 (cut at midnight: 136.8)
+    const two = (await days('d-step', T('02', '06:00'), T('04', '06:00'))).devices[0]!;
+    expect(two.series.map((b) => b.energyKwh)).toEqual([86.4, 158.4]);
+    expect(two.total).toBe(244.8);
+    // Monday 3 Nov 06:00 to Monday 10 Nov 07:00 (the day start moves): 158.4 + 5 x 172.8 + 25 h x 7.2
+    const week = (await days('d-step', T('03', '06:00'), T('10', '07:00'))).devices[0]!;
+    expect(week.series.map((b) => b.energyKwh)).toEqual([
+      158.4, 172.8, 172.8, 172.8, 172.8, 172.8, 180,
+    ]);
+    expect(week.total).toBe(1202.4);
+    // offline for 2 h: the counter kept counting, so the day is still 86.4, marked as estimated
+    const short = (await days('d-gap', T('04', '06:00'), T('05', '06:00'))).devices[0]!;
+    expect(short.series.map((b) => b.energyKwh)).toEqual([86.4]);
+    // offline from 3 to 12 Nov: no figure for a day inside (never 0); those 9 days are unallocated
+    const long = (await days('d-un', T('02', '06:00'), T('13', '06:00'))).devices[0]!;
+    expect(
+      long.series.find((b) => b.ts === new Date(T('05', '06:00')).toISOString())?.energyKwh,
+    ).toBeUndefined();
+    // the last reading before the silence is 23:59 on 2 Nov: 9 days and 1 minute x 60 Wh
+    expect(long.unallocated).toBe(777.66);
   });
 
   it('a day equals the sum of the stored hourly rows', async () => {

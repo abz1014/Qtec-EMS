@@ -1,5 +1,7 @@
 import {
   coverageFromIds,
+  coverageShare,
+  COVERAGE_MISSING_BELOW,
   planNodeEnergy,
   rebucketManyToProductionDays,
   type MissingReason,
@@ -76,6 +78,17 @@ function nodeEnergy(q: URLSearchParams) {
     const total = vals.length
       ? round3(vals.reduce((a, b) => a + Number(b.energy) / 1000, 0))
       : null;
+    // the share of the period and the reason, by the same rule as the API (F-10)
+    const share =
+      total === null
+        ? null
+        : coverageShare(t.series, {
+            from: Date.parse(e.from),
+            to: Date.parse(e.to),
+            now: Date.now(),
+          });
+    const lost = engine.offlineSinceOf(t.deviceId) !== null;
+    const lacking = total === null || (share ?? 1) < COVERAGE_MISSING_BELOW;
     return {
       deviceId: t.deviceId,
       tagKey,
@@ -83,8 +96,13 @@ function nodeEnergy(q: URLSearchParams) {
       series: t.series,
       total,
       complete: t.series.length > 0 && t.series.every((b) => b.complete),
+      ...(share !== null ? { coverage: share } : {}),
+      ...(filter.length > 0 && lacking && (total === null || lost)
+        ? { reason: (lost ? 'communication_lost' : 'no_data') as MissingReason }
+        : {}),
     };
   });
+  const shareOf = new Map(devices.map((d) => [d.deviceId, d.coverage]));
   if (q.get('dayCut') === 'production') {
     const days = rebucketManyToProductionDays(
       devices.map((d) => d.series),
@@ -93,7 +111,14 @@ function nodeEnergy(q: URLSearchParams) {
     devices.forEach((d, i) => (d.series = days[i]!));
   }
   const amounts = new Map(
-    devices.map((d) => [d.deviceId, { total: d.total, complete: d.complete }]),
+    devices.map((d) => [
+      d.deviceId,
+      {
+        total: d.total,
+        complete: d.complete,
+        ...(d.coverage !== undefined ? { coverage: d.coverage } : {}),
+      },
+    ]),
   );
   // like the API: retired meters are never counted (owner decision 2026-12-04)
   const retired = new Set(h.retired.map((d) => d.id));
@@ -102,10 +127,12 @@ function nodeEnergy(q: URLSearchParams) {
   const byId = new Map(h.nodes.map((n) => [n.id, n]));
   const nameOf = (id: string) => byId.get(id)?.name ?? id;
   // like the API: a meter that has stopped answering is "communication lost", one that is online but recorded nothing "no data"
-  const reasonOf = (id: string): MissingReason => {
+  const reasonOf = (id: string): MissingReason | null => {
     const d = byId.get(id)?.deviceId;
-    return d && engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data';
+    if (d && engine.offlineSinceOf(d) !== null) return 'communication_lost';
+    return d && shareOf.get(d) !== undefined ? null : 'no_data';
   };
+  const pctOf = (id: string) => shareOf.get(byId.get(id)?.deviceId ?? '') ?? null;
   const out: NodeEnergy = {
     siteId: filter.length > 0 ? null : h.siteId,
     tagKey,
@@ -131,8 +158,8 @@ function nodeEnergy(q: URLSearchParams) {
           a.unmeteredTotal !== null && a.total !== null && a.total > 0
             ? Math.round((a.unmeteredTotal / a.total) * 10000) / 100
             : null,
-        coverage: coverageFromIds(a.coverage, nameOf, reasonOf),
-        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf, reasonOf),
+        coverage: coverageFromIds(a.coverage, nameOf, reasonOf, pctOf),
+        unmeteredCoverage: coverageFromIds(a.unmeteredCoverage, nameOf, reasonOf, pctOf),
       };
     }),
     devices,

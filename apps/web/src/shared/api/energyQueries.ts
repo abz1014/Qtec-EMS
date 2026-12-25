@@ -1,7 +1,18 @@
+import { useCallback } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { periodNeedsSubHourData, startsProductionDay, type PeriodCut } from '@qtech-ems/contracts';
+import {
+  periodNeedsSubHourData,
+  productionMonthAt,
+  productionMonthsBetween,
+  rebucketManyToProductionPeriods,
+  siteParts,
+  sumToBucket,
+  windowOnProductionDay,
+  type EnergyBucket,
+  type PeriodCut,
+} from '@qtech-ems/contracts';
 import { api } from './client';
-import { energyRefetchMs, isLongRange, toEnergy } from './queries';
+import { energyRefetchMs, hourReadFrom, isLongRange, toEnergy } from './queries';
 import type { EnergyGrain, NodeEnergy } from './types';
 
 // Energy reads on the production day (F-1b). In a module of its own so the entry chunk, which loads
@@ -23,6 +34,9 @@ export interface EnergyParams {
 
 /** The longest span summed per production day (the API refuses more: 92 days). */
 const MAX_PRODUCTION_DAY_MS = 92 * 86_400_000;
+
+/** The longest span read as hours, for production months (the API refuses more: 62 days). */
+const MAX_HOUR_READ_MS = 62 * 86_400_000;
 
 /** True when a day-grain request asks the server for production days. */
 export function readsProductionDays(p: {
@@ -49,11 +63,93 @@ export function productionRangeBlocked(
   fromMs: number,
   toMs: number,
 ): boolean {
-  return !!cut && startsProductionDay(cut, fromMs) && periodNeedsSubHourData(cut, fromMs, toMs);
+  return (
+    !!cut && windowOnProductionDay(cut, fromMs, toMs) && periodNeedsSubHourData(cut, fromMs, toMs)
+  );
+}
+
+/** True when a month-grain request is read as hours and added up per production month (reports). */
+function readsProductionMonths(p: NodeEnergyParams) {
+  const span = Date.parse(p.to) - Date.parse(p.from);
+  return (
+    !!p.cut && !!p.productionMonths && p.grain === 'month' && span > 0 && span <= MAX_HOUR_READ_MS
+  );
 }
 
 function productionDaysBlocked(p: { from: string; to: string; cut?: PeriodCut | null }) {
   return productionRangeBlocked(p.cut, Date.parse(p.from), Date.parse(p.to));
+}
+
+/**
+ * True when a month-grain request over production months is longer than hours can be read for ("This year", "Last
+ * 12 months"): the window starts where a production month starts. The service cuts months at midnight, so each
+ * production month is asked for on its own.
+ */
+export function readsMonthByMonth(p: {
+  grain: EnergyGrain;
+  from: string;
+  to: string;
+  cut?: PeriodCut | null;
+}): boolean {
+  if (!p.cut || p.grain !== 'month') return false;
+  const t = Date.parse(p.from);
+  return (
+    productionMonthAt(p.cut.rules, p.cut.timeZone, t).start === t &&
+    windowOnProductionDay(p.cut, t, Date.parse(p.to))
+  );
+}
+
+/** How many calendar months [from, to) touches, in site time. */
+function calendarMonths(from: number, to: number): number {
+  const a = siteParts(from);
+  const b = siteParts(to - 1);
+  return (b.y - a.y) * 12 + b.m - a.m + 1;
+}
+
+/**
+ * The whole window as asked (totals, nodes and coverage are exact there: the database clips to the window), with
+ * each device's series replaced by one bucket per production month, read month by month.
+ */
+async function fetchProductionMonths(
+  read: (from: string, to: string) => Promise<NodeEnergy>,
+  from: string,
+  to: string,
+  cut: PeriodCut,
+): Promise<NodeEnergy> {
+  const end = Date.parse(to);
+  const now = Date.now();
+  const months = productionMonthsBetween(cut, Date.parse(from), end).filter((m) => m.start <= now);
+  const [whole, ...reads] = await Promise.all([
+    read(from, to),
+    ...months.map((m) =>
+      read(new Date(m.start).toISOString(), new Date(Math.min(m.end, end)).toISOString()),
+    ),
+  ]);
+  return {
+    ...whole,
+    devices: whole.devices.map((d) => ({
+      ...d,
+      series: months.flatMap((m, i): EnergyBucket[] => {
+        const rows = reads[i]!.devices.find((x) => x.deviceId === d.deviceId)?.series ?? [];
+        const calendar = calendarMonths(m.start, Math.min(m.end, end, now));
+        const bucket = sumToBucket(rows, m.start, calendar);
+        return bucket ? [bucket] : [];
+      }),
+    })),
+  };
+}
+
+export function withProductionDays(
+  d: NodeEnergy,
+  cut: PeriodCut,
+  unit: 'day' | 'month' = 'day',
+): NodeEnergy {
+  const series = rebucketManyToProductionPeriods(
+    d.devices.map((x) => x.series),
+    cut,
+    unit,
+  );
+  return { ...d, grain: unit, devices: d.devices.map((x, i) => ({ ...x, series: series[i]! })) };
 }
 
 export interface NodeEnergyParams {
@@ -64,6 +160,8 @@ export interface NodeEnergyParams {
   grain: EnergyGrain;
   /** See `EnergyParams.cut`. */
   cut?: PeriodCut | null;
+  /** With `cut` and grain "month": the months are production months, read as hours (reports, F-1c). */
+  productionMonths?: boolean;
 }
 
 /**
@@ -76,18 +174,51 @@ export function useNodeEnergy(
   opts: { refetchMs?: number | false; long?: boolean } = {},
 ) {
   const days = p !== null && readsProductionDays(p);
+  const months = p !== null && readsProductionMonths(p);
+  // over 62 days the hours cannot be read in one go (reports stay on midnight there)
+  const monthly = p !== null && !months && readsMonthByMonth(p);
   const blocked = p !== null && productionDaysBlocked(p);
+  const cut = p?.cut ?? null;
+  const select = useCallback(
+    (d: NodeEnergy) => (months && cut ? withProductionDays(d, cut, 'month') : d),
+    [months, cut],
+  );
   return useQuery({
     queryKey: [
       'node-energy',
       'all',
-      p === null ? null : { ...p, cut: undefined, ...productionDayParam(days) },
+      p === null
+        ? null
+        : {
+            ...p,
+            cut: undefined,
+            productionMonths: undefined,
+            ...productionDayParam(days),
+            ...(months ? { grain: 'hour' as const } : {}),
+          },
+      ...(monthly ? ['production-months'] : []),
     ] as const,
     queryFn: ({ signal }) => {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { cut: _cut, ...rest } = p as NodeEnergyParams;
-      return api.nodeEnergy({ ...rest, ...productionDayParam(days) }, signal);
+      const { cut: _cut, productionMonths: _pm, ...rest } = p as NodeEnergyParams;
+      if (monthly)
+        return fetchProductionMonths(
+          (from, to) => api.nodeEnergy({ ...rest, from, to }, signal),
+          rest.from,
+          rest.to,
+          cut!,
+        );
+      return api.nodeEnergy(
+        {
+          ...rest,
+          from: hourReadFrom(rest.from),
+          ...productionDayParam(days),
+          ...(months ? { grain: 'hour' as const } : {}),
+        },
+        signal,
+      );
     },
+    select,
     enabled: p !== null && !blocked,
     placeholderData: keepPreviousData,
     refetchInterval:
@@ -101,21 +232,37 @@ export function useNodeEnergy(
 export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
   const ids = [...p.deviceIds].sort();
   const days = readsProductionDays(p);
+  const monthly = readsMonthByMonth(p);
   const blocked = productionDaysBlocked(p);
   return useQuery({
-    queryKey: ['node-energy', 'devices', ids, p.tagKey, p.from, p.to, p.grain, days] as const,
-    queryFn: ({ signal }) =>
-      api.nodeEnergy(
-        {
-          deviceId: ids,
-          tagKey: p.tagKey,
-          from: p.from,
-          to: p.to,
-          grain: p.grain,
-          ...productionDayParam(days),
-        },
-        signal,
-      ),
+    queryKey: [
+      'node-energy',
+      'devices',
+      ids,
+      p.tagKey,
+      p.from,
+      p.to,
+      p.grain,
+      days,
+      ...(monthly ? ['production-months'] : []),
+    ] as const,
+    queryFn: ({ signal }) => {
+      const read = (from: string, to: string) =>
+        api.nodeEnergy(
+          {
+            deviceId: ids,
+            tagKey: p.tagKey,
+            from,
+            to,
+            grain: p.grain,
+            ...productionDayParam(days),
+          },
+          signal,
+        );
+      return monthly
+        ? fetchProductionMonths(read, p.from, p.to, p.cut!)
+        : read(hourReadFrom(p.from), p.to);
+    },
     select: toEnergy as (d: NodeEnergy) => ReturnType<typeof toEnergy>,
     enabled: ids.length > 0 && !blocked,
     placeholderData: keepPreviousData,

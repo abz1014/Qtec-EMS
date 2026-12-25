@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DataHealthPill, QualityValue, type NoDataState } from '@/design';
 import { useDataHealth, useDevices, useOverview } from '@/shared/api/queries';
+import { metersOnlineText } from '@/shared/live/metersOnline';
 import { fmtNumber } from '@/shared/lib/format';
 import type { MeterStateKind } from '@/shared/live/meterState';
 import { useMeterRows } from '@/shared/live/useMeterState';
@@ -139,8 +140,7 @@ function View({ data, ctx }: { data: FleetHealthData; ctx: GadgetContext<Options
         <QualityValue
           value={data.online}
           quality={0}
-          format={(v) => `${v} of ${data.total}`}
-          unit="online"
+          format={(v) => metersOnlineText(v, data.total)}
         />
       </div>
       <div className="gx-mdi">

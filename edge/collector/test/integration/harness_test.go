@@ -410,9 +410,10 @@ func (e *env) waitLive(timeout time.Duration, devs []string, polls int) {
 }
 
 // checkCounterSeries asserts, for every counter tag of devs, that the stored
-// rows have no duplicate times, no gap above maxGap, and that the energy-block tags of
-// one device have the same number of rows (a slow poll writes all four). It
-// returns the total number of counter_reading rows of devs.
+// rows have no duplicate times, no gap above maxGap (0 = gaps are not checked),
+// and that the energy-block tags of one device have the same number of rows (a
+// slow poll writes all four). It returns the total number of counter_reading
+// rows of devs.
 func (e *env) checkCounterSeries(devs []string, maxGap time.Duration) int {
 	e.t.Helper()
 	total := 0
@@ -428,7 +429,9 @@ func (e *env) checkCounterSeries(devs []string, maxGap time.Duration) int {
 			for i := 1; i < len(times); i++ {
 				worst = max(worst, times[i].Sub(times[i-1]))
 			}
-			assert.LessOrEqual(e.t, worst, maxGap, "%s/%s: gap in counter_reading", d, tag)
+			if maxGap > 0 {
+				assert.LessOrEqual(e.t, worst, maxGap, "%s/%s: gap in counter_reading", d, tag)
+			}
 			if perDevice < 0 {
 				perDevice = len(times)
 			}

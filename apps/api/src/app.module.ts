@@ -9,7 +9,9 @@ import { UsersModule } from './users/users.module';
 import { DbModule } from './db/db.module';
 import { APP_CONFIG } from './db/db.service';
 import { CostModule } from './cost/cost.module';
+import { DemandModule } from './demand/demand.module';
 import { DevicesModule } from './devices/devices.module';
+import { EnergyGuardModule } from './energy-guard/energy-guard.module';
 import { HealthController } from './health/health.controller';
 import { HierarchyModule } from './hierarchy/hierarchy.module';
 import { HistoryModule } from './history/history.module';
@@ -34,6 +36,7 @@ export class AppModule {
         AuthModule,
         UsersModule,
         DevicesModule,
+        EnergyGuardModule,
         HistoryModule,
         HierarchyModule,
         SettingsModule,
@@ -43,6 +46,7 @@ export class AppModule {
         LiveModule,
         AlarmsModule,
         CostModule,
+        DemandModule,
         WeatherModule,
         TopologyModule,
         MaintenanceModule,

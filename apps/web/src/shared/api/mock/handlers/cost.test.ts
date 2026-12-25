@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import * as engine from '../engine';
+import { balanceHandler } from './balance';
 import { costHandler, resetMockTariff } from './cost';
+import { energyHandler } from './energy';
+import { mockHierarchy } from './hierarchy';
 
 const call = (path: string, method = 'GET', body?: unknown) =>
   costHandler({
@@ -56,5 +60,41 @@ describe('mock cost handler', () => {
 
   it('bad query is 400', () => {
     expect(call('/cost?from=x&to=y')!.status).toBe(400);
+  });
+});
+
+describe('mock cost handler: partial data', () => {
+  beforeEach(resetMockTariff);
+
+  it('sends the partial sentence and the flag when a selected meter is offline', async () => {
+    await call('/cost/tariff', 'PUT', TARIFF);
+    const meter = mockHierarchy().nodes.find((n) => n.deviceId)!;
+    engine.setOnline(meter.deviceId!, false);
+    const b = await call(`${Q}&nodeIds=${meter.id}`)!.json();
+    engine.setOnline(meter.deviceId!, true);
+    expect(b.incomplete).toBe(true);
+    expect(b.warnings.join(' ')).toContain('The total is partial: data from 0 of 1 meter');
+  });
+});
+
+describe('mock balance and energy handlers: coverage fields', () => {
+  it('send coverage, the estimated parts and each meter share', async () => {
+    const range = 'from=2026-11-10T00:00:00%2B05:00&to=2026-11-11T00:00:00%2B05:00';
+    const root = mockHierarchy().nodes.find((n) => n.parentId === null)!;
+    const get = (h: typeof balanceHandler, path: string) =>
+      h({
+        path: path.split('?')[0]!,
+        method: 'GET',
+        body: undefined,
+        url: new URL(`http://x${path}`),
+        headers: new Headers(),
+      })!.json();
+    const bal = await get(balanceHandler, `/nodes/${root.id}/energy-balance?grain=day&${range}`);
+    expect(bal.coverage.expected).toBeGreaterThan(0);
+    expect(bal.summary).toHaveProperty('estimatedPct');
+    expect(bal.summary).toHaveProperty('incomerEstimatedKwh');
+    const en = await get(energyHandler, `/energy/nodes?grain=day&tagKey=e_act_del&${range}`);
+    expect(en.nodes.some((n: { coverage?: unknown }) => n.coverage)).toBe(true);
+    expect(en.devices.every((d: object) => 'coverage' in d)).toBe(true);
   });
 });

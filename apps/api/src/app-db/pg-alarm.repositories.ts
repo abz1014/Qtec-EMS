@@ -290,7 +290,10 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
                     acknowledged_at = CASE WHEN $7::boolean THEN NULL ELSE acknowledged_at END,
                     acknowledged_by = CASE WHEN $7::boolean THEN NULL ELSE acknowledged_by END,
                     ack_note = CASE WHEN $7::boolean THEN NULL ELSE ack_note END,
-                    revision = revision + $8::int
+                    revision = revision + $8::int,
+                    -- the alarm's text follows the pick-up (a partial read or a data-gap record is renamed while open)
+                    detail = CASE WHEN $9::text IS NULL THEN detail
+                                  ELSE detail || jsonb_build_object('ruleName', $9::text) END
               WHERE id = $1 AND state = 'active'`,
             [
               existing.id,
@@ -301,6 +304,7 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
               i.ruleRevision,
               i.rearm === true,
               bump ? 1 : 0,
+              typeof i.detail?.['ruleName'] === 'string' ? i.detail['ruleName'] : null,
             ],
           );
           if (i.rearm === true && existing.acknowledgedAt !== null) {
@@ -543,6 +547,13 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
 
   async setChattering(id: string, chattering: boolean): Promise<void> {
     await this.db.execute(`UPDATE alarm SET chattering = $2 WHERE id = $1`, [id, chattering]);
+  }
+
+  async setDetail(id: string, patch: Record<string, unknown>): Promise<void> {
+    await this.db.execute(`UPDATE alarm SET detail = detail || $2::jsonb WHERE id = $1`, [
+      id,
+      JSON.stringify(patch),
+    ]);
   }
 
   async occurrences(id: string): Promise<number> {

@@ -7,10 +7,12 @@ import {
   estimatedEnergyNote,
   formatGapDuration,
   unallocatedNote,
-  hasMissing,
+  isIncomplete,
   makeNodeLayout,
+  startOfSiteDay,
   type HierarchyKind,
   type MeterCoverage,
+  SUB_HOUR_DAY_START_MESSAGE,
 } from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -35,7 +37,11 @@ import {
   useTodayLabel,
   openRefetchMs,
 } from '@/shared/api/queries';
-import { useNodeEnergy } from '@/shared/api/energyQueries';
+import {
+  productionRangeBlocked,
+  readsMonthByMonth,
+  useNodeEnergy,
+} from '@/shared/api/energyQueries';
 import type { EnergyGrain } from '@/shared/api/types';
 import { fmtNumber, fmtPercent } from '@/shared/lib/format';
 import { CoverageNote, MissingDash } from '@/shared/ui';
@@ -159,15 +165,14 @@ export function EnergyPage() {
   const [customTo, setCustomTo] = useState(() => dateParam('to', Date.now()));
 
   const info = metricInfo(metric);
-  // Today, yesterday and this month are cut on the production day of the site (F-1b); a custom range and the
-  // rolling 7 and 30 days keep their midnight cuts.
+  // Every range is cut on the production day of the site (F-1b, owner answer C3).
   const cut = usePeriodCut();
   const todayText = useTodayLabel();
   // The range only moves at the day start, so a fresh `now` per preset change is enough.
   const range: Range | null = useMemo(
     () =>
       preset === 'custom'
-        ? customRange(customFrom, customTo)
+        ? customRange(customFrom, customTo, cut)
         : presetRange(preset, Date.now(), cut),
     [preset, customFrom, customTo, cut],
   );
@@ -232,10 +237,25 @@ export function EnergyPage() {
     return (node.data?.unassigned ?? []).map((id) => names.get(id) ?? id);
   }, [node.data, devices.data]);
 
+  // month bars read one production month at a time start at the day start: the axis must start there too
+  const cutMonths =
+    !!range &&
+    readsMonthByMonth({
+      grain: effGrain,
+      from: toSiteIso(range.from),
+      to: toSiteIso(range.to),
+      cut: range.cut ?? null,
+    });
   const model = useMemo(
     () =>
-      range ? buildEnergyModel(energyData, selected, { range, grain: effGrain, metric }) : null,
-    [energyData, selected, range, effGrain, metric],
+      range
+        ? buildEnergyModel(energyData, selected, {
+            range: cutMonths ? { ...range, cutMonths } : range,
+            grain: effGrain,
+            metric,
+          })
+        : null,
+    [energyData, selected, range, cutMonths, effGrain, metric],
   );
 
   const pickPreset = (k: PresetKey) => {
@@ -285,6 +305,8 @@ export function EnergyPage() {
           name: m.name,
           hasData: m.total !== null,
           reason: reasonByDevice.get(m.id) ?? null,
+          // the API's share of the period for this meter (answers 18, 19)
+          pct: node.data?.devices.find((d) => d.deviceId === m.id)?.coverage ?? null,
         })),
       )
     : null;
@@ -293,7 +315,7 @@ export function EnergyPage() {
   const meteredCoverage = selectionCoverage;
   // the remainder row exists whenever the site has a Total meter; a dash when any meter is missing
   const showUnmetered =
-    unmetered !== null || (allSelected && !!rootNode && hasMissing(rootNode.unmeteredCoverage));
+    unmetered !== null || (allSelected && !!rootNode && isIncomplete(rootNode.unmeteredCoverage));
   const unmeteredPct = allSelected && rootNode ? rootNode.unmeteredPct : null;
   const total = fmtEnergy(grandTotal, info.unit);
   const metered = fmtEnergy(model?.total ?? null, info.unit);
@@ -520,6 +542,14 @@ export function EnergyPage() {
         </div>
       </Panel>
 
+      {/* a long custom range starts at the day start but its bars are whole calendar days (no cut) */}
+      {range && !range.cut && startOfSiteDay(range.from) !== range.from && (
+        <p className="text-xs text-muted">
+          This range is longer than 62 days, so its days and months are cut at midnight, not on the
+          production day. The first and last bars are part days.
+        </p>
+      )}
+
       {devices.isError ? (
         <EmptyState title="Can't load the meter list" description={`${devices.error.message}.`} />
       ) : node.isError && !node.data ? (
@@ -529,6 +559,11 @@ export function EnergyPage() {
             description={`${node.error.message}.`}
             action={<Button onClick={() => void node.refetch()}>Try again</Button>}
           />
+        </div>
+      ) : range && productionRangeBlocked(range.cut, range.from, range.to) ? (
+        // nothing is requested for such a range, so it would otherwise load for ever
+        <div role="alert">
+          <EmptyState title="Can't load energy data" description={SUB_HOUR_DAY_START_MESSAGE} />
         </div>
       ) : !model || (node.isPending && selected.length > 0) ? (
         <div role="status" aria-label="Loading energy">

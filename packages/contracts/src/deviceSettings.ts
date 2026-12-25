@@ -7,12 +7,16 @@
  *   % load per phase = phase current / `ratedCurrentA`;  apparent power % = kVA / `ratedKva`.
  */
 import { z } from "zod";
+import { effectiveKwLimit, KW_LIMIT_SOURCES } from "./energyGuard";
 
 export const DEVICE_SETTING_KEYS = [
   "rated_current_a",
   "nominal_voltage_v",
   "rated_kva",
   "wiring",
+  "max_kw",
+  "ct_primary_a",
+  "line_voltage_v",
 ] as const;
 export type DeviceSettingKey = (typeof DEVICE_SETTING_KEYS)[number];
 
@@ -22,13 +26,19 @@ export const DEVICE_SETTING_FIELDS = {
   nominal_voltage_v: "nominalVoltageV",
   rated_kva: "ratedKva",
   wiring: "wiring",
+  max_kw: "maxKw",
+  ct_primary_a: "ctPrimaryA",
+  line_voltage_v: "lineVoltageV",
 } as const satisfies Record<DeviceSettingKey, string>;
 
-/** Upper bounds guard against typos (a 100 MVA ceiling, 1 MV, 1 MA). */
+/** Upper bounds guard against typos (a 100 MVA / 100 MW ceiling, 1 MV, 1 MA). */
 export const DEVICE_SETTING_MAX = {
   ratedCurrentA: 1_000_000,
   nominalVoltageV: 1_000_000,
   ratedKva: 100_000,
+  maxKw: 100_000,
+  ctPrimaryA: 1_000_000,
+  lineVoltageV: 1_000_000,
 } as const;
 
 /**
@@ -67,7 +77,19 @@ export const DeviceSettingsSchema = /* @__PURE__ */ z.object({
   wiring: WiringSchema.nullable(),
   /** Present and false when the database cannot store the wiring (SQL Server); absent means it can. */
   wiringSupported: /* @__PURE__ */ z.boolean().optional(),
-  /** Latest change over the settings (the three nameplate values and the wiring), null when none was ever saved. */
+  /** Entered Max kW for the bad-reading guard (OD-01), null = not set. */
+  maxKw: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.maxKw).nullable(),
+  /** CT primary current in A, null = not set. */
+  ctPrimaryA: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ctPrimaryA).nullable(),
+  /** Line-to-line voltage in V, null = not set. Not the same as `nominalVoltageV`, which may be line-to-neutral. */
+  lineVoltageV: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.lineVoltageV).nullable(),
+  /** The limit the guard uses, in kW (not rounded); see `effectiveKwLimit`. */
+  effectiveMaxKw: /* @__PURE__ */ z.number().finite().positive(),
+  /** Where `effectiveMaxKw` comes from: entered Max kW, CT and voltage, or the 5,000 kW default. */
+  maxKwSource: /* @__PURE__ */ z.enum(KW_LIMIT_SOURCES),
+  /** Present and false when the database cannot store the three guard settings (SQL Server). */
+  guardSettingsSupported: /* @__PURE__ */ z.boolean().optional(),
+  /** Latest change over all the settings, null when none was ever saved. */
   updatedAt: /* @__PURE__ */ z.string().nullable(),
   /** Id of the user who made the newest change (not a display name), null when none was saved. */
   updatedBy: /* @__PURE__ */ z.string().nullable(),
@@ -84,10 +106,29 @@ export const DeviceSettingsUpdateSchema = /* @__PURE__ */ z
     nominalVoltageV: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.nominalVoltageV).nullable().optional(),
     ratedKva: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ratedKva).nullable().optional(),
     wiring: WiringSchema.nullable().optional(),
+    maxKw: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.maxKw).nullable().optional(),
+    ctPrimaryA: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.ctPrimaryA).nullable().optional(),
+    lineVoltageV: /* @__PURE__ */ positive(DEVICE_SETTING_MAX.lineVoltageV).nullable().optional(),
   })
   .strict()
   .refine((b) => Object.values(b).some((v) => v !== undefined), "at least one setting is required");
 export type DeviceSettingsUpdate = z.infer<typeof DeviceSettingsUpdateSchema>;
+
+/** The three guard settings together with the limit they give, as the settings response carries them. */
+export function withKwLimit(s: {
+  maxKw: number | null;
+  ctPrimaryA: number | null;
+  lineVoltageV: number | null;
+}) {
+  const { limitKw, source } = effectiveKwLimit(s);
+  return {
+    maxKw: s.maxKw,
+    ctPrimaryA: s.ctPrimaryA,
+    lineVoltageV: s.lineVoltageV,
+    effectiveMaxKw: limitKw,
+    maxKwSource: source,
+  };
+}
 
 /** The all-null DTO of a device that never had a setting saved. */
 export function emptyDeviceSettings(deviceId: string): DeviceSettings {
@@ -97,6 +138,7 @@ export function emptyDeviceSettings(deviceId: string): DeviceSettings {
     nominalVoltageV: null,
     ratedKva: null,
     wiring: null,
+    ...withKwLimit({ maxKw: null, ctPrimaryA: null, lineVoltageV: null }),
     updatedAt: null,
     updatedBy: null,
   };

@@ -93,3 +93,17 @@ describe('mock GET /settings/security stored values (B5.9)', () => {
     expect((await r!.json()).values.audit_retention_days).toBeNull();
   });
 });
+
+describe('mock report engine: the line about midnight days, as the API (F-1d)', () => {
+  it.each(['power_factor', 'data_health', 'alarm_summary', 'co2'] as const)(
+    '%s says it for Last 30 days; the Demand report does not',
+    async (template) => {
+      const of = async (t: string) =>
+        (await post({ template: t, sources: [], period: 'last_30d' }))!.body as {
+          meta: { periodNote?: string };
+        };
+      expect((await of(template)).meta.periodNote).toContain('Dashboards count days from 06:00');
+      expect((await of('demand_mdi')).meta.periodNote).toBeUndefined();
+    },
+  );
+});

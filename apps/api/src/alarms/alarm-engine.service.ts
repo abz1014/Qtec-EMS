@@ -25,6 +25,8 @@ import {
   settingNumber,
   type AlarmFrame,
   type IncidentFrame,
+  type AlarmV2Dto,
+  type IncidentDto,
 } from '@qtech-ems/contracts';
 import {
   AlarmInstanceRepository,
@@ -67,7 +69,7 @@ import {
   replayWindow,
   type CatchUpWindow,
 } from './engine/catchup';
-import { AlarmEngineCore, RULE_REMOVED_NOTE } from './engine/engine';
+import { AlarmEngineCore, COMM_HOLD_MS, RULE_REMOVED_NOTE } from './engine/engine';
 import {
   PRIORITY_ORDER,
   isActiveState,
@@ -103,6 +105,15 @@ export const CATCHUP_APPLY_BATCH = 500;
 export const HEARTBEAT_KEY = 'alarm_engine_alive';
 /** Site setting that holds a catch-up window not yet finished (`{ from, to, truncated?, notify? }`; `{}` when none). */
 export const PENDING_KEY = 'alarm_catchup_pending';
+/** Site setting with the meter-offline messages still held (`{ items: [{ id, due }], incidents: [...] }`). */
+export const HELD_KEY = 'alarm_notify_held';
+/**
+ * A meter-offline notification waits this long (owner answer G4), so that it can fold into a line or gateway alarm:
+ * when the line alarm comes, or the meter answers again, within the time, nothing is sent for the meter.
+ */
+export const COMM_NOTIFY_HOLD_MS = COMM_HOLD_MS;
+/** A held message waits this long after the live stream is back: the meters' own status has to arrive first. */
+export const HELD_LIVE_GRACE_MS = 10_000;
 /** Incident ids a catch-up derives (see `incId`) carry version 5 and variant 8; random ids are version 4. */
 const isCatchUpIncidentId = (id: string): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8/.test(id);
@@ -164,7 +175,15 @@ const EVENT_KINDS = [
   'service_stop',
   'line_down',
   'line_restored',
+  'comm_fail',
+  'comm_restored',
+  'partial_read',
+  'partial_read_restored',
 ] as const;
+/** The events the start-up reconcile replays: the lines, the meters' own returns and the partial reads. */
+const REPLAY_KINDS = EVENT_KINDS.filter(
+  (k) => k !== 'counter_reset' && k !== 'watchdog_restart' && k !== 'service_stop',
+);
 /** How far back the start-up reconcile reads line events. */
 const LINE_LOOKBACK_MS = 7 * 24 * 3600 * 1000;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
@@ -183,6 +202,8 @@ interface Meta {
   actorName?: string;
   /** Row of the previous, cleared-and-unacknowledged occurrence of this key: closed once this pick-up is stored. */
   supersedes?: string;
+  /** Built-in facts stored in the row's detail (the data-gap record and its line alarm). */
+  extra?: Record<string, unknown>;
   /** Detail the replay stamped on this row (`foundOnCatchUp`...): later frames and refreshes carry it too. */
   catchUpMark?: Record<string, unknown>;
   /** Last extreme queued as a history row (the deadband of the next one is measured from it). */
@@ -217,6 +238,7 @@ type StepKind =
   | 'extreme'
   | 'extreme_silent'
   | 'refresh'
+  | 'detail'
   | 'chattering';
 
 /**
@@ -232,7 +254,12 @@ const TOGGLE_GROUP: Partial<Record<StepKind, string>> = {
  * Latest-state steps: a newer one of the same kind replaces the waiting one. `extreme` is not one of them: each
  * one writes a history row (its number per job is bounded by `MAX_EXTREME_HISTORY` and the deadband instead).
  */
-const REPLACEABLE: ReadonlySet<StepKind> = new Set(['extreme_silent', 'refresh', 'chattering']);
+const REPLACEABLE: ReadonlySet<StepKind> = new Set([
+  'extreme_silent',
+  'refresh',
+  'detail',
+  'chattering',
+]);
 
 interface Step {
   kind: StepKind;
@@ -271,6 +298,16 @@ export interface CatchUpReport {
   cleared: number;
 }
 
+/** The built-in facts a stored row carries (see `Meta.extra`). */
+const storedExtra = (detail: Record<string, unknown>): { extra?: Record<string, unknown> } => {
+  const extra = Object.fromEntries(
+    ['notCounted', 'meters', 'linkedAlarmId']
+      .filter((k) => detail?.[k] !== undefined)
+      .map((k) => [k, detail[k]]),
+  );
+  return Object.keys(extra).length > 0 ? { extra } : {};
+};
+
 const unitOf = (r: EngineRule): string => {
   if ('unit' in r && typeof r.unit === 'string') return r.unit;
   return r.type === 'demand_mdi' ? '%' : '';
@@ -297,6 +334,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private meta = new Map<string, Meta>();
   private idToKey = new Map<string, string>();
+  /** Rows the database stored under another id than the one the engine asked for (asked -> stored). */
+  private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
   private shelfInfo = new Map<string, { by: string; actorId: string | null; note: string }>();
   /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
@@ -322,6 +361,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   /** Set when rows of a catch-up could not be written: the stop time stays where it was, the next start retries. */
   /** Alarm ids a finished-but-unannounced catch-up still has to notify (from the pending window). */
   private pendingNotify: string[] = [];
+  /** Meter-offline notifications being held, by engine key. */
+  private held = new Map<string, { id: string; due: number }>();
+  /** Incidents a meter-offline alarm opened: announced after the same hold, if one of those meters is still out. */
+  /**
+   * Each meter of a held incident has its own due time, kept until it is judged. No meter left: its time came with
+   * every meter back, and a meter that joins it starts a new hold. A closed incident takes no more meters.
+   */
+  private heldIncidents = new Map<
+    string,
+    { dto: IncidentDto; meters: Map<string, number>; closed?: boolean }
+  >();
+  /** Since when the live stream is up. */
+  private liveSince = 0;
+  private heldSave: Promise<unknown> = Promise.resolve();
   /** Windows still to replay (on record in `PENDING_KEY`), oldest first. */
   private pendingWindows: PendingWindow[] = [];
   /** Newest alarm transition just after the last sign of life, read before the restore (see `readPriorActivity`). */
@@ -423,6 +476,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // a start still running (a catch-up) ends first: its rows must be written before the queue is flushed
     await Promise.race([this.ready, sleep(30_000)]);
     await this.flush(3000);
+    await this.heldSave;
     // a clean stop leaves an exact stop time: the next start catches up from here
     if (this.started) await this.writeHeartbeat();
   }
@@ -441,6 +495,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // before the restore: it stamps `now` on the rows it closes
       this.priorActivity = await this.readPriorActivity();
       await this.rebuild(true);
+      // before the line reconcile: a line alarm found there cancels the held meter messages
+      await this.loadHeld();
       await this.reconcileLines(now);
       await this.runCatchUp(now);
       // what the repeat run did not close is closed now, as at any start
@@ -450,6 +506,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.started = true;
       // restart notice: evaluation was not running while the API was down (acceptance B1.6: "evaluation paused")
       this.pausedNotice = true;
+      this.liveSince = now;
       this.handle(this.engine.setEnginePaused(true, now));
       this.handle(this.engine.setUpstream(this.live.status() === 'up', now));
       this.onSnapshot(this.live.snapshot());
@@ -513,7 +570,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private onDevice(deviceId: string, online: boolean): void {
     this.flushDeltas();
-    this.handle(this.engine.deviceStatus(deviceId, online, this.now()));
+    // the relay reports every meter offline when it loses the stream: that says nothing about the meter
+    this.handle(
+      this.engine.deviceStatus(deviceId, online, this.now(), this.live.status() !== 'up'),
+    );
   }
 
   private onSnapshot(snap: {
@@ -532,6 +592,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   private onUpstream(status: 'up' | 'down'): void {
+    if (status === 'up') this.liveSince = this.now();
     this.flushDeltas();
     this.handle(this.engine.setUpstream(status === 'up', this.now()));
   }
@@ -560,6 +621,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       this.handle(this.engine.setEnginePaused(false, now));
     }
     this.handle(this.engine.tick(now));
+    this.sendHeld(now);
     if (now - this.lastTouchAt >= TOUCH_MS) {
       this.lastTouchAt = now;
       this.touchValues();
@@ -639,15 +701,26 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // the newest meter list each connection reported, and its start reports, whatever its final state
     const lists = new Map<string, { devices: string[]; at: number }>();
     const starts = new Map<string, number[]>();
+    // meter returns and losses, in order, and the last word on each meter's partial read
+    const meterEvents: EngineEvent[] = [];
+    const partial = new Map<string, EngineEvent>();
     let cursor = { time: new Date(from).toISOString(), id: NIL_UUID };
     for (;;) {
-      const recs = await this.history.eventsSince(
-        cursor.time,
-        cursor.id,
-        ['line_down', 'line_restored'],
-        500,
-      );
+      const recs = await this.history.eventsSince(cursor.time, cursor.id, REPLAY_KINDS, 500);
       for (const r of recs) {
+        if (r.kind !== 'line_down' && r.kind !== 'line_restored') {
+          if (!r.device_id) continue;
+          const e: EngineEvent = {
+            id: r.id,
+            time: Date.parse(r.time),
+            kind: r.kind,
+            deviceId: r.device_id,
+            detail: r.detail,
+          };
+          if (r.kind === 'comm_fail' || r.kind === 'comm_restored') meterEvents.push(e);
+          else partial.set(r.device_id, e);
+          continue;
+        }
         const d = r.detail as { connection?: unknown; devices?: unknown; start?: unknown } | null;
         const conn = d?.connection;
         if (typeof conn !== 'string' || conn === '') continue;
@@ -726,6 +799,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     for (const [conn, st] of last)
       if (st.kind === 'up' && st.devices.length > 0 && st.from !== undefined)
         this.handle(this.engine.applyGap(conn, st.devices, st.from, st.at, now));
+    this.handle(this.engine.events([...meterEvents, ...partial.values()], now));
     this.handle(this.engine.reconcileLines(this.knownDeviceIds(), now));
     // a stored `suppressed` flag that no rule or line holds any more (the line ended while the API was down)
     this.handle(this.engine.reindexSuppression(now));
@@ -1074,6 +1148,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           unit: r.unit,
           ruleRevision: r.ruleRevision,
           ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
+          ...storedExtra(r.detail),
           ack: r.acknowledgedAt
             ? { at: r.acknowledgedAt.getTime(), by: r.acknowledgedBy, note: r.ackNote }
             : null,
@@ -1347,6 +1422,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const m = key ? this.meta.get(key) : undefined;
       if (!s || !m || !isActiveState(s.state)) continue;
       if (PRIORITY_ORDER[s.priority] < PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]) continue;
+      if (s.ruleId === SYSTEM_RULE_IDS.lineGap) continue;
       const plain = snapshotToDto(s, m, this.names(s.siteId), s.highlighted);
       const dto = { ...plain, detail: { ...plain.detail, ...m.catchUpMark } };
       this.notify(() => this.notifier?.onPickup(dto));
@@ -1991,16 +2067,104 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     highlighted: boolean,
   ): void {
     const plain = snapshotToDto(s, m, this.names(s.siteId), highlighted);
-    const dto = m.catchUpMark ? { ...plain, detail: { ...plain.detail, ...m.catchUpMark } } : plain;
+    const dto = this.withStored(plain, m);
     this.published.set(s.key, highlighted);
     const frame: AlarmFrame = { type: 'alarm', transition, alarm: dto };
     this.live.publish('alarm', frame);
+    // folded into a line alarm, or the meter answers again: the held message is not sent
+    if (this.held.has(s.key) && (s.suppressed || !isActiveState(s.state))) {
+      this.held.delete(s.key);
+      this.saveHeld();
+    }
     if (
       transition === 'pickup' &&
       !this.replaying &&
+      // the data-gap record only explains the line alarm: never a message, whatever its priority is set to
+      s.ruleId !== SYSTEM_RULE_IDS.lineGap &&
       PRIORITY_ORDER[s.priority] >= PRIORITY_ORDER[NOTIFY_MIN_PRIORITY]
     ) {
+      if (s.ruleType === 'comm_loss') {
+        this.held.set(s.key, { id: m.id, due: this.now() + COMM_NOTIFY_HOLD_MS });
+        this.saveHeld();
+      } else this.notify(() => this.notifier?.onPickup(dto));
+    }
+  }
+
+  private withStored(plain: AlarmV2Dto, m: Meta): AlarmV2Dto {
+    if (!m.catchUpMark && !m.extra) return plain;
+    return { ...plain, detail: { ...plain.detail, ...m.extra, ...m.catchUpMark } };
+  }
+
+  /** Sends the held meter-offline messages whose time is up and whose alarm still stands. */
+  private sendHeld(now: number): void {
+    // without the stream nobody knows whether the meter is back
+    if (this.live.status() !== 'up' || now < this.liveSince + HELD_LIVE_GRACE_MS) return;
+    let changed = false;
+    for (const [key, h] of [...this.held]) {
+      if (now < h.due) continue;
+      this.held.delete(key);
+      changed = true;
+      const s = this.engine.snapshot(key);
+      const m = this.meta.get(key);
+      if (!s || !m || m.id !== h.id || s.suppressed || !isActiveState(s.state)) continue;
+      const dto = this.withStored(snapshotToDto(s, m, this.names(s.siteId), s.highlighted), m);
       this.notify(() => this.notifier?.onPickup(dto));
+    }
+    for (const [id, h] of [...this.heldIncidents]) {
+      const due = [...h.meters].filter(([, at]) => now >= at).map(([key]) => key);
+      if (due.length === 0) continue;
+      changed = true;
+      const out = due.some((key) => {
+        const s = this.engine.snapshot(key);
+        return s !== undefined && !s.suppressed && isActiveState(s.state);
+      });
+      if (out) {
+        this.heldIncidents.delete(id);
+        this.notify(() => this.notifier?.onIncidentOpen(h.dto));
+        continue;
+      }
+      for (const key of due) h.meters.delete(key);
+      if (h.meters.size === 0 && h.closed) this.heldIncidents.delete(id);
+    }
+    if (changed) this.saveHeld();
+  }
+
+  /** The held messages survive a restart. Writes keep their order; `putAll` logs its own failures. */
+  private saveHeld(): void {
+    const items = [...this.held.values()].map((h) => ({ id: h.id, due: h.due }));
+    const incidents = [...this.heldIncidents.values()].map((h) => ({
+      dto: h.dto,
+      meters: [...h.meters].flatMap(([key, due]) => {
+        const id = this.meta.get(key)?.id;
+        return id === undefined ? [] : [{ id, due }];
+      }),
+    }));
+    const value = incidents.length > 0 ? { items, incidents } : { items };
+    this.heldSave = this.heldSave.then(() => this.putAll(HELD_KEY, value));
+  }
+
+  private async loadHeld(): Promise<void> {
+    for (const siteId of this.dirs.keys()) {
+      const v = (await this.settings.get(siteId, HELD_KEY))?.value as
+        { items?: unknown; incidents?: unknown } | undefined;
+      if (Array.isArray(v?.incidents))
+        for (const x of v.incidents as { dto?: IncidentDto; meters?: unknown }[]) {
+          if (typeof x?.dto?.id !== 'string' || !Array.isArray(x.meters)) continue;
+          const meters = new Map<string, number>();
+          for (const m of x.meters as { id?: unknown; due?: unknown }[]) {
+            const key = typeof m?.id === 'string' ? this.idToKey.get(m.id) : undefined;
+            if (key && typeof m.due === 'number') meters.set(key, m.due);
+          }
+          // the start-up closes the open incidents: no meter joins this one any more
+          if (meters.size > 0)
+            this.heldIncidents.set(x.dto.id, { dto: x.dto, meters, closed: true });
+        }
+      if (!Array.isArray(v?.items)) continue;
+      for (const x of v.items as { id?: unknown; due?: unknown }[]) {
+        if (typeof x?.id !== 'string' || typeof x.due !== 'number') continue;
+        const key = this.idToKey.get(x.id);
+        if (key) this.held.set(key, { id: x.id, due: x.due });
+      }
     }
   }
 
@@ -2020,6 +2184,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (m.nominal !== undefined) detail['nominal'] = m.nominal;
     if (!this.dirs.get(s.siteId)?.devices.has(s.deviceId) && s.deviceId !== '')
       detail['source'] = s.deviceId;
+    if (m.extra) Object.assign(detail, m.extra);
     if (m.catchUpMark) Object.assign(detail, m.catchUpMark);
     return {
       id: m.id,
@@ -2043,6 +2208,40 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** The facts of a data-gap record: each meter with its own gap, and its line alarm. */
+  private gapFacts(s: InstanceSnapshot, m: Meta): Record<string, unknown> | undefined {
+    if (s.ruleId !== SYSTEM_RULE_IDS.lineGap) return undefined;
+    const names = this.names(s.siteId);
+    const meters = (s.extra?.['meters'] ?? []) as { deviceId: string; minutes: number | null }[];
+    const linked =
+      m.extra?.['linkedAlarmId'] ??
+      this.meta.get(`${SYSTEM_RULE_IDS.lineDown}|${s.deviceId}|on`)?.id;
+    return {
+      ruleName: s.ruleName,
+      notCounted: true,
+      meters: meters.map((x) => ({ ...x, name: names.deviceName(x.deviceId) ?? x.deviceId })),
+      ...(typeof linked === 'string' ? { linkedAlarmId: linked } : {}),
+    };
+  }
+
+  /** The other direction of the link: the line alarm points at its data-gap record. */
+  private linkLineAlarm(gap: InstanceSnapshot, m: Meta): void {
+    const key = `${SYSTEM_RULE_IDS.lineDown}|${gap.deviceId}|on`;
+    const line = this.meta.get(key);
+    const s = this.engine.snapshot(key);
+    if (!line || !s) return;
+    line.extra = { ...line.extra, linkedAlarmId: m.id };
+    this.storeDetail(key, line, line.extra);
+    this.publishAlarm(s, line, 'update', s.highlighted);
+  }
+
+  private storeDetail(key: string, m: Meta, patch: Record<string, unknown>): void {
+    const id = m.id;
+    this.enqueueState(id, 'detail', `detail ${key}`, async () => {
+      await this.instances.setDetail(this.rowOf(id), patch);
+    });
+  }
+
   private onUpsert(c: Extract<EngineCommand, { kind: 'upsert' }>, persisted: boolean): void {
     const s = c.instance;
     const t = c.transition;
@@ -2055,6 +2254,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (t?.kind === 'unshelve' && s.state === 'normal') return;
     const id = m.id;
     const key = s.key;
+    const gapFacts = this.gapFacts(s, m);
+    if (gapFacts && JSON.stringify(gapFacts) !== JSON.stringify(m.extra)) {
+      m.extra = gapFacts;
+      // a new row carries it from the start (`pickupInput`); a stored one is updated
+      if (t?.kind !== 'pickup') this.storeDetail(key, m, gapFacts);
+    }
     switch (t?.kind) {
       case 'pickup': {
         if (this.replaying && this.catchUpMark) m.catchUpMark = this.catchUpMark;
@@ -2088,10 +2293,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             const res = await this.instances.pickup(input);
             if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
             if (carry) await this.instances.shelve(res.alarm.id, carry);
-            if (prev && prev !== res.alarm.id && !this.unstored.has(prev)) {
+            if (prev && this.rowOf(prev) !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
               await this.instances.ack(
-                prev,
+                this.rowOf(prev),
                 {
                   by: 'system',
                   actorId: null,
@@ -2104,6 +2309,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           },
           { creates: id },
         );
+        if (gapFacts) this.linkLineAlarm(s, m);
         break;
       }
       case 'dropout': {
@@ -2118,7 +2324,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         // built-in rules go with it): the feed must not read that as "restored" (X3Q-P2R-06)
         const clearReason = t.note === RULE_REMOVED_NOTE ? 'rule_removed' : undefined;
         this.enqueueState(id, 'dropout', `dropout ${key}`, async () => {
-          const rid = this.meta.get(key)?.id ?? id;
+          const rid = this.rowOf(id);
           if (need)
             await this.instances.recordExtreme(
               rid,
@@ -2136,9 +2342,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
       case 'ack':
         // an ack the engine reports on its own (REST acks are `persisted`)
+        m.ack = { at: t.at, by: t.actorId ?? 'system', note: t.note ?? null };
         this.enqueueState(id, 'ack', `ack ${key}`, async () => {
           await this.instances.ack(
-            this.meta.get(key)?.id ?? id,
+            this.rowOf(id),
             {
               by: t.actorId ?? 'system',
               actorId: t.actorId ?? null,
@@ -2153,7 +2360,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const by = m.actorName ?? t.actorId ?? 'system';
         m.actorName = undefined;
         this.enqueueState(id, 'shelve', `shelve ${key}`, async () => {
-          await this.instances.shelve(this.meta.get(key)?.id ?? id, {
+          await this.instances.shelve(this.rowOf(id), {
             until: new Date(s.shelvedUntil ?? t.at),
             by,
             note: t.note ?? '',
@@ -2168,7 +2375,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const by = m.actorName ?? null;
         m.actorName = undefined;
         this.enqueueState(id, 'unshelve', `unshelve ${key}`, async () => {
-          await this.instances.unshelve(this.meta.get(key)?.id ?? id, new Date(t.at), {
+          await this.instances.unshelve(this.rowOf(id), new Date(t.at), {
             by,
             actorId: t.actorId ?? null,
           });
@@ -2189,13 +2396,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (last === undefined || Math.abs(value - last) >= EXTREME_HISTORY_FRACTION * scale) {
           m.historyExtreme = value;
           this.enqueueState(id, 'extreme', `extreme ${key}`, async () => {
-            await this.instances.recordExtreme(this.meta.get(key)?.id ?? id, { value, phase, at });
+            await this.instances.recordExtreme(this.rowOf(id), { value, phase, at });
           });
         } else {
           this.extremesMerged += 1;
           this.enqueueState(id, 'extreme_silent', `extreme ${key}`, async () => {
             await this.instances.recordExtreme(
-              this.meta.get(key)?.id ?? id,
+              this.rowOf(id),
               { value, phase, at },
               { transition: false },
             );
@@ -2207,7 +2414,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       case 'unsuppress': {
         const on = t.kind === 'suppress';
         this.enqueueState(id, t.kind, `${t.kind} ${key}`, async () => {
-          await this.instances.setSuppressed(this.meta.get(key)?.id ?? id, on, new Date(t.at));
+          await this.instances.setSuppressed(this.rowOf(id), on, new Date(t.at));
         });
         break;
       }
@@ -2222,7 +2429,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             m.persisted.priority = s.priority;
             m.persisted.ruleName = s.ruleName;
             this.enqueueState(id, 'refresh', `refresh ${key}`, async () => {
-              await this.instances.pickup({ ...input, id: this.meta.get(key)?.id ?? id });
+              await this.instances.pickup({ ...input, id: this.rowOf(id) });
             });
           } else if (s.extremeValue !== null && s.extremeValue !== m.persisted.extreme) {
             const value = s.extremeValue;
@@ -2231,7 +2438,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             m.persisted.extreme = value;
             this.enqueueState(id, 'extreme_silent', `extreme ${key}`, async () => {
               await this.instances.recordExtreme(
-                this.meta.get(key)?.id ?? id,
+                this.rowOf(id),
                 { value, phase, at },
                 { transition: false },
               );
@@ -2243,17 +2450,62 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       m.persisted.chattering = s.chattering;
       const on = s.chattering;
       this.enqueueState(id, 'chattering', `chattering ${key}`, () =>
-        this.instances.setChattering(this.meta.get(key)?.id ?? id, on),
+        this.instances.setChattering(this.rowOf(id), on),
       );
     }
   }
 
+  /** The row of the occurrence queued as `id`: never the row of a newer occurrence of the same key. */
+  private rowOf(id: string): string {
+    return this.storedAs.get(id) ?? id;
+  }
+
   private remapId(key: string, from: string, to: string): void {
+    // noted before the check: a newer occurrence may hold the key by now, this one's queued writes still follow
+    this.storedAs.set(from, to);
     const m = this.meta.get(key);
     if (!m || m.id !== from) return;
     this.idToKey.delete(from);
     m.id = to;
     this.idToKey.set(to, key);
+    // the held message follows its row
+    const h = this.held.get(key);
+    if (h?.id === from) {
+      h.id = to;
+      this.saveHeld();
+    }
+  }
+
+  /** A meter-offline incident waits like its meter's message; anything else is announced at once. */
+  private announceIncident(
+    c: Extract<EngineCommand, { kind: 'incident' }>,
+    dto: IncidentDto,
+  ): void {
+    const key = c.alarmKey;
+    const offline = key !== undefined && this.engine.snapshot(key)?.ruleType === 'comm_loss';
+    const held = this.heldIncidents.get(dto.id);
+    if (c.op === 'open') {
+      if (offline) {
+        this.heldIncidents.set(dto.id, {
+          dto,
+          meters: new Map([[key, this.now() + COMM_NOTIFY_HOLD_MS]]),
+        });
+        this.saveHeld();
+      } else this.notify(() => this.notifier?.onIncidentOpen(dto));
+    } else if (held && c.op === 'attach') {
+      held.dto = dto;
+      if (offline) {
+        held.meters.set(key, this.now() + COMM_NOTIFY_HOLD_MS);
+      } else {
+        this.heldIncidents.delete(dto.id);
+        this.notify(() => this.notifier?.onIncidentOpen(dto));
+      }
+      this.saveHeld();
+    } else if (held && c.op === 'close') {
+      if (held.meters.size === 0) this.heldIncidents.delete(dto.id);
+      else held.closed = true;
+      this.saveHeld();
+    }
   }
 
   private onIncident(c: Extract<EngineCommand, { kind: 'incident' }>, persisted: boolean): void {
@@ -2262,10 +2514,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const frame: IncidentFrame = { type: 'incident', incident: dto };
     // an older window is only stored: clients are told nothing about it
     if (!this.replayingOld) this.live.publish('incident', frame);
-    if (c.op === 'open' && !this.replaying) this.notify(() => this.notifier?.onIncidentOpen(dto));
+    if (!this.replaying) this.announceIncident(c, dto);
     if (persisted) return;
     const alarmKey = c.alarmKey;
-    const alarmId = () => (alarmKey ? this.meta.get(alarmKey)?.id : undefined);
+    // the occurrence that is meant now: a newer one may hold the key by the time the write runs
+    const asked = alarmKey ? this.meta.get(alarmKey)?.id : undefined;
+    const alarmId = () => (asked ? this.rowOf(asked) : undefined);
     if (c.op === 'open') {
       this.enqueue(`incident open ${inc.id}`, async () => {
         try {
@@ -2469,6 +2723,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.settled(job.creates);
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
+    // every write queued under an id that was asked for has run by now: what comes later carries the row's own id
+    if (this.queue.length === 0) this.storedAs.clear();
   }
 
   /** Intermediate writes dropped at the safety limit (never a pick-up). Counted and logged. */

@@ -20,12 +20,14 @@ const Q = 'fixture=mockup';
 
 // Shared windows (PKT, end exclusive). "WEEK" is Mon 30 Nov to Thu 03 Dec: the week to date at the frozen clock.
 const WEEK = { from: '2026-11-30T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
-// The same week on the production day (06:00 to 06:00): what the Plant Summary picker reads since F-1b. The Last 30 Days
-// gadget and the reports still cut days at midnight until the follow-up that moves the report roll-ups, so only the
-// Plant Summary is compared with this window.
+// The same week on the production day (06:00 to 06:00): what the Plant Summary picker and the Energy Usage report
+// ("This week") read since F-1b and F-1c.
 const PRODUCTION_WEEK = { from: '2026-11-30T06:00:00+05:00', to: '2026-12-04T06:00:00+05:00' };
-const LAST7 = { from: '2026-11-27T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
 const LAST30 = { from: '2026-11-04T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
+// The Last 7 / Last 30 Days dashboards read production days (answer C3); the reports' presets of the same name still cut at
+// midnight, so the report checks use LAST30.
+const PRODUCTION_LAST7 = { from: '2026-11-27T06:00:00+05:00', to: '2026-12-04T06:00:00+05:00' };
+const PRODUCTION_LAST30 = { from: '2026-11-04T06:00:00+05:00', to: '2026-12-04T06:00:00+05:00' };
 const NOV = { from: '2026-11-01T00:00:00+05:00', to: '2026-12-01T00:00:00+05:00' };
 const YEAR = { from: '2026-01-01T00:00:00+05:00', to: '2027-01-01T00:00:00+05:00' };
 
@@ -224,8 +226,9 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     expect(last30.slice(1).filter((r) => days.has(r[0]!))).toHaveLength(4);
 
     await page.goto(`/reports/energy-usage?${Q}`);
-    const report = await reportTotal(page, { custom: { from: '2026-11-30', to: '2026-12-03' } });
-    await expect(report.doc).toContainText('30 Nov 2026 to 03 Dec 2026');
+    // The report for the same week: the "This week" preset, cut on the production day like the Plant Summary (F-1c).
+    const report = await reportTotal(page, { preset: 'this_week' });
+    await expect(report.doc).toContainText('30 Nov 2026 06:00 to 04 Dec 2026 06:00');
 
     const siteId = (await plant(page)).site.id;
     const apiWeek = (await energyNodes(page, WEEK)).nodes.find((n) => n.nodeId === siteId)!.total!;
@@ -238,11 +241,24 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
 
     // CSV days are whole kWh: n rounded values are off by at most 0.5 x n. The report prints one rounded figure: 0.5.
     expect(Math.abs(summaryWeek - apiProductionWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
-    expect(Math.abs(last30Week - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
-    expect(Math.abs(report.total - apiWeek)).toBeLessThanOrEqual(0.5);
-    // Plant Summary (production days) and Last 30 Days / the report (midnight days) differ until the reports follow
-    // (F-1b, "Things to confirm" 4): the two windows differ by the hours between midnight and 06:00 at each end.
-    expect(summaryWeek).not.toBe(last30Week);
+    expect(Math.abs(last30Week - apiProductionWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    expect(Math.abs(report.total - apiProductionWeek)).toBeLessThanOrEqual(0.5);
+    // The pages agree (answer C2): the Plant Summary "This week" and the Energy Usage report for the same week show the
+    // same kWh, to the whole kWh the CSV days are rounded to.
+    expect(Math.abs(summaryWeek - report.total)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    // Day by day too, not only the week: each production day of the report is the same day of the Plant Summary.
+    const reportDays = (await report.doc.locator('table').first().locator('tbody tr').all()).slice(
+      0,
+      weekRows.length,
+    );
+    expect(reportDays).toHaveLength(weekRows.length);
+    for (const [i, row] of reportDays.entries()) {
+      const cells = await row.locator('td, th').allInnerTexts();
+      // one value rounded to the whole kWh on each side
+      expect(Math.abs(num(cells[1]!) - Number(weekRows[i]![2])), cells[0]).toBeLessThanOrEqual(1);
+    }
+    // The Last 30 Days gadget's bars are the same production days (C3), so its week is the Plant Summary's week.
+    expect(Math.abs(summaryWeek - last30Week)).toBeLessThanOrEqual(weekRows.length);
   });
 
   test('2. incomer kW: one-line diagram, Site Now and the Status Table agree at the frozen instant', async ({
@@ -266,7 +282,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
   });
 
   test('3. Sankey legs plus the residual equal the incomer', async ({ page }) => {
-    // Window: Last 30 Days, 04 Nov to 03 Dec 2026.
+    // Window: Last 30 Days, 04 Nov to 03 Dec 2026, production days.
     await open(page, '/dashboards/plant-energy/sankey');
     const flow = await gadgetCsv(page, 'Plant Energy Flow');
     expect(flow[0]).toEqual(['From', 'To', 'kWh']);
@@ -278,7 +294,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     expect(residual).toHaveLength(1);
 
     const { incomer, site } = await plant(page);
-    const api = await energyNodes(page, LAST30);
+    const api = await energyNodes(page, PRODUCTION_LAST30);
     const incomerTotal = api.devices.find((d) => d.deviceId === incomer.deviceId)!.total!;
     const siteRow = api.nodes.find((n) => n.nodeId === site.id)!;
 
@@ -302,12 +318,12 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
   });
 
   test('4. ranking sum equals the children sum, by area and by meter and day', async ({ page }) => {
-    // Window: Last 7 Days, 27 Nov to 03 Dec 2026.
+    // Window: Last 7 Days, 27 Nov to 03 Dec 2026, production days.
     await open(page, '/dashboards/plant-energy/ranking');
     const byArea = await gadgetCsv(page, 'Area Energy Ranking');
     const byDay = await gadgetCsv(page, 'Meter Energy Ranking by Day');
     const { site, incomer, meters, nameOf } = await plant(page);
-    const api = await energyNodes(page, LAST7);
+    const api = await energyNodes(page, PRODUCTION_LAST7);
     const siteRow = api.nodes.find((n) => n.nodeId === site.id)!;
 
     const areaSum = sumCol(byArea, 2);
@@ -357,10 +373,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     for (const r of retired)
       await expect(svg.locator(`.dg-meter[data-device="${r.id}"]`)).toHaveCount(0);
 
-    // status table: names and the "N active meters" count
+    // status table: names and the "Meters online n/N" count
     await page.goto(`/dashboards/plant-energy/status?${Q}`);
     const content = page.locator('#content');
-    await expect(content).toContainText(`${live.length + 1} active meters`); // live meters plus the incomer
+    await expect(content).toContainText(`Meters online ${live.length}/${live.length + 1}`); // one meter is offline; the incomer counts
     for (const r of retired)
       await expect(content.getByRole('cell', { name: r.name })).toHaveCount(0);
 
@@ -426,7 +442,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     // a gadget with no sources reads the same total
     await page.goto(`/dashboards/plant-energy/last30?${Q}`);
     const csv = await gadgetCsv(page, 'Total Active Energy (kWh)');
-    expect(Math.abs(sumCol(csv, 1) - incomerTotal)).toBeLessThanOrEqual(0.5 * (csv.length - 1));
+    const gadgetTotal = (await energyNodes(page, PRODUCTION_LAST30)).devices.find(
+      (d) => d.deviceId === incomer.deviceId,
+    )!.total!;
+    expect(Math.abs(sumCol(csv, 1) - gadgetTotal)).toBeLessThanOrEqual(0.5 * (csv.length - 1));
   });
 
   test('7. an ancestor and its meters are never added twice; unrelated groups add', async ({
@@ -547,7 +566,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
       ),
     ).toBeLessThan(0.5);
 
-    // The Last 7 Days card (27 Nov to 03 Dec): every day of its table equals the API for that one-day window, on every
+    // The Last 7 Days card (27 Nov to 03 Dec, production days): every day of its table equals the API for that one-day window, on every
     // column including MDI (a day's MDI is that day's peak, so the daily column does not add up to the period's).
     const rows = await gadgetCsv(page, 'Total Energy Cost', 0);
     expect(rows[0]).toEqual([
@@ -560,7 +579,7 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     ]);
     expect(rows.length - 1).toBe(7);
     const DAY = 86_400_000;
-    const start = Date.parse(LAST7.from);
+    const start = Date.parse(PRODUCTION_LAST7.from);
     const iso = (ms: number) =>
       new Date(ms + 5 * 3_600_000).toISOString().replace(/\.\d+Z$/, '+05:00');
     for (const [i, r] of rows.slice(1).entries()) {
