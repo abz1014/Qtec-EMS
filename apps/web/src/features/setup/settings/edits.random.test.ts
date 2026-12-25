@@ -15,9 +15,15 @@ import { FIELDS } from './fields';
 
 /**
  * Random orders of what two or three people can do around one open page: type and choose, save, another
- * administrator saves, the page reads again, a save succeeds, fails or loses its answer, the site is switched.
- * Fixed seeds, so a failure repeats. `wanted` is the test's own idea of what the person means to change: what they
- * last typed or chose, until that value is the stored one (or is saved).
+ * administrator saves, the page reads again, a save succeeds, is refused, fails or loses its answer, the site is
+ * switched. Fixed seeds, so a failure repeats. `wanted` is the test's own idea of what the person means to change:
+ * what they last typed or chose, until the rules in `edits.ts` say it is done.
+ *
+ * Two things the rules allow, on purpose:
+ * - The tolerance is guarded by the server against the value the person last knew only. Stored empty, somebody stores
+ *   2 and empties it again, "2" still in this box: the next save stores 2, and the box showed it all along.
+ * - A save that is over ends an edit in a box it did not send when it equals the value stored when Save was pressed,
+ *   also one typed while the save ran, after the page had read a newer value: the box then shows the newer one.
  */
 const RUNS = 4000;
 const STEPS = 30;
@@ -34,7 +40,11 @@ const NUMBERS: Record<Box, (number | null)[]> = {
   energyGuardTolerance: [null, 2, 2.5, 3],
 };
 
-type Wanted = { value: number | null | string } | undefined;
+/** `base`: the stored tolerance the person knew when they began to change it. */
+type Wanted = { value: number | null | string; base?: number | null } | undefined;
+type Key = Box | 'interval';
+const TOLERANCE = 'energyGuardTolerance';
+const keyOf = (name: string): Key => (name === 'demandIntervalMin' ? 'interval' : (name as Box));
 
 function rng(seed: number) {
   let x = seed * 2654435761;
@@ -56,24 +66,31 @@ function run(seed: number): { what: string; steps: string[] } | null {
   } as SiteSettings;
   let data = server;
   let state: Edits = start(data);
-  let wanted: Partial<Record<Box | 'interval', Wanted>> = {};
+  let wanted: Partial<Record<Key, Wanted>> = {};
   let lastText: Partial<Record<Box, string>> = {};
-  let flight: { body: SiteSettingsUpdate; sent: Sent; meant: typeof wanted } | null = null;
+  let flight: {
+    body: SiteSettingsUpdate;
+    sent: Sent;
+    meant: typeof wanted;
+    pressed: SiteSettings;
+  } | null = null;
+  /** Set by a refusal that showed the stored values, until somebody else saves again. */
+  let told = false;
   const steps: string[] = [];
 
   const act = (a: Action) => (state = edits(state, a));
-  const stored = (k: Box | 'interval', s: SiteSettings) =>
-    k === 'interval' ? intervalOf(s) : (s[k] ?? null);
-  /** What the person meant is stored now: nothing is left of it. */
-  const fulfil = () => {
-    for (const k of Object.keys(wanted) as (Box | 'interval')[])
-      if (wanted[k]?.value === stored(k, data)) delete wanted[k];
+  const stored = (k: Key, s: SiteSettings) => (k === 'interval' ? intervalOf(s) : (s[k] ?? null));
+  /** An edit, the tolerance apart, is done when its number is one of the stored values named. */
+  const done = (k: Key, ...when: SiteSettings[]) => {
+    if (k !== TOLERANCE && when.some((s) => wanted[k]?.value === stored(k, s))) delete wanted[k];
   };
+  const keys = () => Object.keys(wanted) as Key[];
   const read = (next: SiteSettings) => {
     if (JSON.stringify(next) === JSON.stringify(data)) return;
+    const before = data;
     data = next;
     act({ do: 'read', data });
-    if (!flight) fulfil();
+    if (!flight) for (const k of keys()) done(k, before, data);
   };
 
   const broken = (): string | null => {
@@ -114,15 +131,24 @@ function run(seed: number): { what: string; steps: string[] } | null {
       act({ do: 'type', name, text });
       lastText[name] = text;
       const p = parse(text, field(name));
-      wanted[name] = { value: p.error ? text : p.value };
-      if (!flight && wanted[name]!.value === stored(name, data)) delete wanted[name];
+      const value = p.error ? text : p.value;
+      const now = stored(name, data);
+      const began = wanted[name] ? wanted[name].base : (now as number | null);
+      const base = name === TOLERANCE ? began : undefined;
+      wanted[name] = { value, base };
+      if (
+        !flight &&
+        value === now &&
+        (name !== TOLERANCE || (base === now && text === show(data[name])))
+      )
+        delete wanted[name];
       steps.push(`type ${name} "${text}"`);
     } else if (step === 'choose') {
       const value = pick([15, 30] as const);
       if (value === (state.interval?.value ?? intervalOf(data))) continue;
       act({ do: 'interval', value });
       wanted.interval = { value };
-      if (!flight) fulfil();
+      if (!flight) done('interval', data);
       steps.push(`choose interval ${value}`);
     } else if (step === 'other') {
       const name = pick([...BOXES, 'interval' as const]);
@@ -130,6 +156,7 @@ function run(seed: number): { what: string; steps: string[] } | null {
         name === 'interval'
           ? { ...server, demandIntervalMin: pick([15, 30] as const) }
           : { ...server, [name]: pick(NUMBERS[name]) };
+      told = false;
       steps.push(`another admin: ${name} = ${String(stored(name, server))}`);
     } else if (step === 'read') {
       steps.push('read');
@@ -139,37 +166,58 @@ function run(seed: number): { what: string; steps: string[] } | null {
       const bad = BOXES.some((n) => parse(state.typed[n]?.value ?? show(data[n]), field(n)).error);
       const body = changesOf(state, data, false);
       if (bad || Object.keys(body).length === 0) continue;
-      const sent = { typed: state.typed, interval: state.interval?.value };
-      flight = { body, sent, meant: { ...wanted } };
+      const sent = { typed: state.typed, interval: state.interval?.value, body };
+      flight = { body, sent, meant: { ...wanted }, pressed: data };
       act({ do: 'save' });
       steps.push(`save ${JSON.stringify(body)}`);
     } else if (step === 'answer') {
       if (!flight) continue;
-      const { body, sent, meant } = flight;
+      const { body, sent, meant, pressed } = flight;
       const how = pick(['ok', 'ok', 'not stored', 'lost']);
       const { energyGuardToleranceWas: was, ...values } = body;
       const refused =
         values.energyGuardTolerance !== undefined && was !== server.energyGuardTolerance;
-      steps.push(`answer: ${refused ? 'refused (409)' : how}`);
+      // a refusal whose read fails shows nothing
+      const shows = refused && rand(5) > 0;
+      steps.push(`answer: ${refused ? `refused (409)${shows ? '' : ', read failed'}` : how}`);
+      if (refused && told) return { what: 'refused again after the person was told', steps };
       if (!refused && how !== 'not stored') {
-        for (const [key, value] of Object.entries(values)) {
-          const k = key === 'demandIntervalMin' ? 'interval' : (key as Box);
-          if (meant[k]?.value !== value)
-            return { what: `wrote ${key} = ${value}, not meant`, steps };
-        }
+        for (const [name, value] of Object.entries(values))
+          if (meant[keyOf(name)]?.value !== value)
+            return { what: `wrote ${name} = ${value}, not meant`, steps };
         server = { ...server, ...values };
+        // the person's own save, stored: what they were told is old
+        told = false;
       }
       flight = null;
+      const unsent = () => keys().filter((k) => !Object.keys(body).map(keyOf).includes(k));
       if (!refused && how === 'ok') {
         act({ do: 'saved', res: server, sent });
-        for (const k of Object.keys(meant) as (Box | 'interval')[])
-          if (wanted[k]?.value === meant[k]!.value && stored(k, server) === meant[k]!.value)
-            delete wanted[k];
-        const res = server;
-        data = res;
+        for (const k of unsent()) done(k, pressed, server);
+        for (const name of Object.keys(values)) {
+          const k = keyOf(name);
+          if (wanted[k]?.value === meant[k]!.value) delete wanted[k];
+          // typed again while the save ran: a change from the saved value
+          else if (k === TOLERANCE) wanted[k]!.base = server.energyGuardTolerance ?? null;
+        }
+        const before = data;
+        data = server;
         act({ do: 'read', data });
-      } else act({ do: 'failed' });
-      fulfil();
+        // the page reads its own save
+        if (before !== data) for (const k of keys()) done(k, data);
+      } else {
+        act({ do: 'failed', sent, told: shows ? server : undefined });
+        for (const k of unsent()) done(k, pressed, shows ? server : data);
+        if (shows) {
+          told = true;
+          if (wanted[TOLERANCE]) wanted[TOLERANCE].base = server.energyGuardTolerance ?? null;
+          if (JSON.stringify(server) !== JSON.stringify(data)) {
+            data = server;
+            act({ do: 'read', data });
+            for (const k of keys()) done(k, data);
+          }
+        }
+      }
     } else if (rand(4) === 0) {
       steps.push('switch site and back');
       data = server;
@@ -177,6 +225,7 @@ function run(seed: number): { what: string; steps: string[] } | null {
       wanted = {};
       lastText = {};
       flight = null;
+      told = false;
     }
     const what = broken();
     if (what) return { what, steps };

@@ -651,6 +651,87 @@ describe('SiteSettingsPage', () => {
     expect(screen.getByLabelText(EMISSION)).toHaveValue('0.45');
   });
 
+  it('a read never ends what was done in the tolerance box', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    type(TOLERANCE, '3');
+    await reload(qc, { energyGuardTolerance: 2 });
+    type(TOLERANCE, '');
+    await reload(qc, { energyGuardTolerance: 3 });
+    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('');
+  });
+
+  /** A types 2 in the tolerance box while another admin has stored 3; the page has not read it. */
+  const refused = async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    await fetch('/api/v1/settings/site/site1', {
+      method: 'PUT',
+      body: JSON.stringify({ energyGuardTolerance: 3, energyGuardToleranceWas: null }),
+    });
+    calls.length = 0;
+    type(TOLERANCE, '2');
+    type(EMISSION, '0.5');
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This save was not stored. Stored now: 3. Press Save again to save what the boxes show.',
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Reload');
+    expect(screen.getByLabelText(TOLERANCE)).toHaveValue('2');
+    return calls;
+  };
+
+  it('after the refusal, Save again goes through', async () => {
+    const calls = await refused();
+    save();
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(puts(calls)[1]).toEqual({
+      energyGuardTolerance: 2,
+      energyGuardToleranceWas: 3,
+      emissionFactorKgPerKwh: 0.5,
+    });
+  });
+
+  it('after the refusal, typing the stored tolerance lets the other boxes through', async () => {
+    const calls = await refused();
+    type(TOLERANCE, '3');
+    save();
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(puts(calls)[1]).toEqual({ emissionFactorKgPerKwh: 0.5 });
+  });
+
+  it.each(['succeeds', 'loses its answer'])(
+    'a read while a save runs is applied to the other boxes when the save %s',
+    async (how) => {
+      const { qc, calls } = backend('admin');
+      wrap(qc, <SiteSettingsPage />);
+      await screen.findByLabelText(EMISSION);
+      // the stored number, written another way: not a change
+      type(EMISSION, '0.450');
+      let finish = () => {};
+      let first = true;
+      serve((method, _url, pass) => {
+        if (method !== 'PUT' || !first) return null;
+        first = false;
+        const answer = pass();
+        return new Promise((resolve, reject) => {
+          finish = () => (how === 'succeeds' ? resolve(answer) : reject(new TypeError('network')));
+        });
+      });
+      type(TOLERANCE, '2');
+      save();
+      await waitFor(() => expect(puts(calls)).toHaveLength(1));
+      await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+      await act(async () => {
+        finish();
+        await new Promise((done) => setTimeout(done, 20));
+      });
+      await waitFor(() => expect(screen.getByLabelText(EMISSION)).not.toHaveValue('0.450'));
+    },
+  );
+
   it('forgets what was typed when the site is switched', async () => {
     const answer = (body: unknown) => new Response(JSON.stringify(body));
     const { qc, calls } = backend('admin', (method, path) => {

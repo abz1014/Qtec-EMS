@@ -2,6 +2,7 @@ import { PageHead } from '@/features/setup/v2/PageHead';
 import {
   DEFAULT_NOT_SET_TEXT,
   DEMAND_INTERVALS,
+  ENERGY_GUARD_TOLERANCE_DEFAULT,
   DEMAND_METHODS,
   inactiveWarnings,
   limitPairErrors,
@@ -91,12 +92,26 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       setMsg({ ok: true, text: 'Settings saved.' });
     },
     // only a 4xx says that nothing was saved
-    onError: (e) => {
-      dispatch({ do: 'failed' });
-      setMsg({
-        ok: false,
-        text: e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER,
-      });
+    onError: async (e, { body, sent }) => {
+      let text = e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER;
+      let told: SiteSettings | undefined;
+      // the tolerance was made from an old value: say what is stored now, so that the person can decide
+      if (e instanceof ApiError && e.status === 409 && 'energyGuardTolerance' in body) {
+        told = await qc
+          .fetchQuery({
+            queryKey: settingsKey(data.siteId),
+            queryFn: () => api.siteSettings(data.siteId),
+            staleTime: 0,
+          })
+          .catch(() => undefined);
+        if (told) {
+          const now =
+            told.energyGuardTolerance ?? `not set (${ENERGY_GUARD_TOLERANCE_DEFAULT} is used)`;
+          text = `${text.replace(/ Reload the page.*$/, '')} Stored now: ${now}. Press Save again to save what the boxes show.`;
+        }
+      }
+      dispatch({ do: 'failed', sent, told });
+      setMsg({ ok: false, text });
     },
   });
   const submit = (e: FormEvent) => {
@@ -107,7 +122,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     dispatch({ do: 'save' });
     m.mutate({
       body: changes,
-      sent: { typed, interval: state.interval?.value, method: state.method?.value },
+      sent: { typed, interval: state.interval?.value, method: state.method?.value, body: changes },
     });
   };
   // without the limits permission only the demand calculation can have changed
