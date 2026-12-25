@@ -9,9 +9,31 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
+/** A database with no utility connections (SQL Server): the contract MDI is still typed here. */
+const noConnections = (_method: string, path: string) =>
+  path.startsWith('/billing/')
+    ? new Response(JSON.stringify({ message: 'Not available on SQL Server' }), { status: 409 })
+    : undefined;
+
 describe('SiteSettingsPage', () => {
-  it('admin edits MDI and emission factor and saves them', async () => {
+  it('with one utility connection shows the sanctioned load, read only, and links to it', async () => {
     const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const link = await screen.findByRole('link', { name: 'Utility connection (bill)' });
+    expect(link).toHaveAttribute('href', '/setup/utility-connection');
+    const mdi = screen.getByLabelText('Contract maximum demand (kW)');
+    expect(mdi).toHaveValue('750');
+    expect(mdi).toHaveAttribute('readonly');
+    fireEvent.change(screen.getByLabelText('Emission factor (kg CO2 per kWh)'), {
+      target: { value: '0.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ emissionFactorKgPerKwh: 0.5 });
+  });
+
+  it('admin edits MDI and emission factor and saves them', async () => {
+    const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     expect(mdi).toHaveValue('750');
@@ -44,7 +66,7 @@ describe('SiteSettingsPage', () => {
   });
 
   it('blank clears a value; nonsense is rejected inline', async () => {
-    const { qc, calls } = backend('admin');
+    const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     fireEvent.change(mdi, { target: { value: 'abc' } });

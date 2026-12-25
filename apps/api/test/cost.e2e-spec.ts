@@ -6,6 +6,7 @@ import { createApp } from '../src/app.factory';
 import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -135,7 +136,7 @@ describe('cost e2e', () => {
 
   const call = async (
     who: Role | null,
-    method: 'GET' | 'PUT',
+    method: 'GET' | 'PUT' | 'POST',
     url: string,
     body?: unknown,
     extraHeaders: Record<string, string> = {},
@@ -187,16 +188,33 @@ describe('cost e2e', () => {
     expect((await call('viewer', 'GET', `${q()}&grain=week`)).status).toBe(400);
   });
 
-  it('role matrix: only engineer and admin may store the tariff', async () => {
+  const admin: Send = (method, url, body) => call('admin', method, url, body);
+
+  it('role matrix: only an admin may save rates; the one-step save is closed (answers 148, 153)', async () => {
     for (const role of ['viewer', 'operator'] as const) {
       expect((await call(role, 'PUT', '/cost/tariff', TARIFF)).status).toBe(403);
     }
-    expect((await call('engineer', 'PUT', '/cost/tariff', TARIFF)).status).toBe(200);
-    expect((await call('admin', 'PUT', '/cost/tariff', TARIFF)).status).toBe(200);
+    for (const role of ['engineer', 'admin'] as const) {
+      const old = await call(role, 'PUT', '/cost/tariff', TARIFF);
+      expect(old.status).toBe(410);
+      expect(old.body.message).toMatch(/reload/i);
+    }
+    for (const role of ['viewer', 'operator', 'engineer'] as const) {
+      expect((await call(role, 'POST', '/cost/tariff/versions', { tariff: TARIFF })).status).toBe(
+        403,
+      );
+      expect(
+        (await call(role, 'POST', '/cost/tariff/versions/preview', { action: 'create' })).status,
+      ).toBe(403);
+    }
+    expect((await call('viewer', 'GET', '/cost/tariff/versions')).body.versions).toEqual([]);
+    await setRates(admin, TARIFF);
   });
 
   it('overlapping peak windows and out-of-range rates are 400', async () => {
-    const overlap = await call('engineer', 'PUT', '/cost/tariff', {
+    const add = (tariff: unknown) =>
+      call('admin', 'POST', '/cost/tariff/versions', { effectiveFrom: '2030-01-01', tariff });
+    const overlap = await add({
       ...TARIFF,
       peakWindows: [
         { startHour: 18, endHour: 22 },
@@ -205,17 +223,16 @@ describe('cost e2e', () => {
     });
     expect(overlap.status).toBe(400);
     expect(JSON.stringify(overlap.body)).toMatch(/overlap/);
-    expect(
-      (await call('engineer', 'PUT', '/cost/tariff', { ...TARIFF, offPeakRatePerKwh: -1 })).status,
-    ).toBe(400);
-    expect(
-      (await call('engineer', 'PUT', '/cost/tariff', { ...TARIFF, currency: 'USD' })).status,
-    ).toBe(400);
+    expect((await add({ ...TARIFF, offPeakRatePerKwh: -1 })).status).toBe(400);
+    expect((await add({ ...TARIFF, currency: 'USD' })).status).toBe(400);
   });
 
-  it('the write is audited as tariff_update and read back', async () => {
+  it('the writes are audited and the rates are read back', async () => {
+    await setRates(admin, { ...TARIFF, offPeakRatePerKwh: 33 });
+    await setRates(admin, TARIFF);
     const audit = await app.get(AuditRepository).list({ limit: 50 });
-    expect(audit.filter((a) => a.action === 'tariff_update').length).toBeGreaterThanOrEqual(2);
+    expect(audit.filter((a) => a.action === 'tariff_version_create')).toHaveLength(1);
+    expect(audit.filter((a) => a.action === 'tariff_version_update')).toHaveLength(2);
     for (const role of ROLES) {
       expect((await call(role, 'GET', '/cost/tariff')).body).toEqual(TARIFF);
     }
@@ -348,9 +365,7 @@ describe('cost e2e', () => {
     });
 
     it('a rate that is not set gives a null component and a warning', async () => {
-      expect(
-        (await call('engineer', 'PUT', '/cost/tariff', { ...TARIFF, mdiRatePerKw: null })).status,
-      ).toBe(200);
+      await setRates(admin, { ...TARIFF, mdiRatePerKw: null });
       const r = await call('viewer', 'GET', q());
       expect(r.body.configured).toBe(true);
       expect(r.body.totals.mdi).toBeNull();

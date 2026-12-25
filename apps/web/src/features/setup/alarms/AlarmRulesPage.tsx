@@ -24,6 +24,7 @@ import { ApiError, api } from '@/shared/api/client';
 import { useAlarmRules, useAlarmRulesAll, useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
+import { useSingleConnection } from '@/features/setup/v2/bill/useBilling';
 import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DemandRulesSection, UnresolvedLine, withoutNote } from './DemandRules';
 import { DeleteRuleButton } from './DeleteRuleButton';
@@ -92,14 +93,18 @@ function levelsHint(kind: AlarmKind, site: Partial<SiteLimits> | undefined): str
 }
 
 /** What an empty rule parameter means. */
-function paramHint(name: string, site: Partial<SiteLimits> | undefined): string {
+function paramHint(name: string, site: Partial<SiteLimits> | undefined, single: boolean): string {
   const r = resolveLimit(PARAM_LIMIT[name]!, site);
   const unit = PARAM_UI[name]!.unit;
   const suffix = name === 'min' ? '' : ` ${name === 'pct' ? '%' : unit}`;
   const from = r.source === 'default' ? DEFAULT_NOT_SET_TEXT : 'from Limits and targets';
   const value = `${r.value}${suffix} (${from})`;
   return name === 'pct'
-    ? `Empty: ${value}. Needs the contract maximum demand under Limits and targets. ${DEMAND_CLEAR_TEXT}`
+    ? `Empty: ${value}. ${
+        single
+          ? 'Set the sanctioned load in Setup › Utility connection (bill): the rule needs it.'
+          : 'Needs the contract maximum demand under Limits and targets.'
+      } ${DEMAND_CLEAR_TEXT}`
     : `Empty: the meter template, else ${value}.`;
 }
 
@@ -152,6 +157,7 @@ function RuleCard({
 }) {
   const qc = useQueryClient();
   const site = useSiteSettings(rule.siteId).data;
+  const single = useSingleConnection();
   const names = ALARM_PARAMS[rule.kind];
   const [enabled, setEnabled] = useState(rule.enabled);
   const [priority, setPriority] = useState<AlarmPriority>(rule.priority);
@@ -288,8 +294,8 @@ function RuleCard({
                 label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`}
                 hint={
                   rule.kind === 'frequency'
-                    ? `${paramHint(n, site)} ${frequencyHint(n, site)}`
-                    : paramHint(n, site)
+                    ? `${paramHint(n, site, single)} ${frequencyHint(n, site)}`
+                    : paramHint(n, site, single)
                 }
               >
                 <TextInput
@@ -480,6 +486,7 @@ function AddRule({
 
 export function AlarmRulesPage({ v2 = false }: { v2?: boolean } = {}) {
   const { site, siteId, isLoading } = useActiveSite();
+  const single = useSingleConnection();
   const q = useAlarmRules(siteId);
   const all = useAlarmRulesAll(siteId);
   const settings = useSiteSettings(siteId);
@@ -531,8 +538,8 @@ export function AlarmRulesPage({ v2 = false }: { v2?: boolean } = {}) {
       <p className="m-0 text-sm text-muted">
         These limits are checked on every meter's live readings. Leave a value empty to use the
         meter's template, then the value under Limits and targets, then a built-in default. Contract
-        maximum demand is <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it
-        under Limits and targets.
+        maximum demand is <b className="text-ink">{mdi ? `${mdi} kW` : 'not set'}</b>; change it{' '}
+        {single ? 'in Setup › Utility connection (bill)' : 'under Limits and targets'}.
       </p>
       {readOnly && (
         <p role="status" className="q-hed-readonly m-0">

@@ -17,6 +17,7 @@ import {
   HELD_ENERGY_PAGE_SIZE_MAX,
   HeldEnergyDetail,
   HeldEnergyPage,
+  HeldReportNotes,
 } from '@qtech-ems/contracts';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
@@ -80,6 +81,23 @@ export class EnergyGuardController {
   list(@Query() query: Record<string, unknown>): Promise<HeldEnergyPage> {
     const { filter, status, page, pageSize } = readFilter(query);
     return this.guard.list(status, 'cur_time', filter, page, pageSize);
+  }
+
+  /**
+   * The lines an Energy Usage report built in the browser adds to its notes, so that they are counted and worded
+   * as in the report files: kWh counters of these meters, held in the period.
+   */
+  @Get('report-notes')
+  reportNotes(@Query() query: Record<string, unknown>): Promise<HeldReportNotes> {
+    const q = new QueryReader(query);
+    const deviceIds = q.idList('deviceIds', 1000, true);
+    const from = q.instant('from', true);
+    const to = q.instant('to', true);
+    if (from && to && from >= to) q.fail('from must be earlier than to');
+    q.done();
+    return this.guard
+      .reportNotes({ deviceIds, tagKeys: ['e_act_del'], from: from!, to: to! })
+      .then((notes) => ({ notes }));
   }
 
   @Get('held/:id')

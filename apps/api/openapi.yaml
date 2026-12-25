@@ -1028,6 +1028,8 @@ paths:
         numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
         administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
+        PostgreSQL: on a site with one utility connection `contractMdiKw` is its sanctioned load in force today. Saving it
+        writes that load while there is at most one value from the beginning; with dated values the answer is 409.
       parameters:
         - name: id
           in: path
@@ -1044,6 +1046,7 @@ paths:
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
 components:
   parameters:
     AuditFrom:

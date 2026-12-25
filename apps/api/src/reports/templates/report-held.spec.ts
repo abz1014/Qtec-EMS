@@ -1,0 +1,81 @@
+import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
+import { renderPdf } from '../render/pdf';
+import { co2Template } from './co2';
+import { energyUsageTemplate } from './energy-usage';
+import { powerFactorTemplate } from './power-factor';
+import type { ReportDataPorts } from './report-scope';
+import { fakePorts, params } from './template.fixtures';
+
+const LINE = '1 reading was held for review when this report was made (A). It is not counted.';
+const signal = new AbortController().signal;
+const TEMPLATES = [
+  ['energy_usage', energyUsageTemplate(), ['e_act_del']],
+  ['co2', co2Template, ['e_act_del']],
+  ['power_factor', powerFactorTemplate(), ['e_act_del', 'e_react_del']],
+] as const;
+
+type Query = Parameters<NonNullable<ReportDataPorts['heldNotes']>>[0];
+
+const ports = (lines: string[] | null, asked: Query[] = []): ReportDataPorts => ({
+  ...fakePorts(),
+  ...(lines
+    ? {
+        heldNotes: (q: Query) => {
+          asked.push(q);
+          return Promise.resolve(lines);
+        },
+      }
+    : {}),
+});
+
+describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) => {
+  const p: ReportParams = params({ template: id, includeQuality: false });
+  const build = (x: ReportDataPorts): Promise<ReportModel> => template.build(x, p, signal);
+
+  it('asks for the counters and the period of the report and prints the line first', async () => {
+    const asked: Query[] = [];
+    const m = await build(ports([LINE], asked));
+    // shown with the quality notes off too
+    expect(m.notes[0]).toBe(LINE);
+    expect(asked).toEqual([
+      {
+        deviceIds: expect.any(Array),
+        tagKeys: tags,
+        from: Date.parse(p.from!),
+        to: Date.parse(p.to!),
+      },
+    ]);
+    expect(asked[0]!.deviceIds.length).toBeGreaterThan(0);
+  });
+
+  it('a held list that cannot be read is said in the report, never an error', async () => {
+    const m = await build({
+      ...fakePorts(),
+      heldNotes: () => Promise.reject(new Error('relation does not exist')),
+    });
+    expect(m.notes[0]).toBe(HELD_NOTE_FAILED);
+  });
+
+  it('a stopped report stays stopped', async () => {
+    const stop = new AbortController();
+    const x: ReportDataPorts = {
+      ...fakePorts(),
+      heldNotes: () => {
+        stop.abort();
+        return Promise.reject(new Error('cancelled'));
+      },
+    };
+    await expect(template.build(x, p, stop.signal)).rejects.toThrow();
+  });
+
+  it('with nothing held the model and the PDF are what they were', async () => {
+    const before = await build(ports(null));
+    const after = await build(ports([]));
+    expect(after).toEqual(before);
+    const bytes = async (m: ReportModel) => (await renderPdf(m, { compress: false })).toString();
+    // the file id is drawn from the clock
+    const fixed = (s: string) => s.replace(/\/ID \[<[0-9a-f]+> <[0-9a-f]+>\]/, '/ID');
+    expect(fixed(await bytes(after))).toBe(fixed(await bytes(before)));
+  });
+});

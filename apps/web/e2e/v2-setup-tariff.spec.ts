@@ -22,9 +22,14 @@ test.describe('K2 tariff', () => {
     await freezeMockupClock(page);
   });
 
-  test('engineer sets TOU rates and sees last month cost', async ({ page }) => {
+  /** Only an administrator changes rates. */
+  const ADMIN = `${TARIFF}&mockRole=admin`;
+
+  test('admin sets the first TOU rates, confirms the months and sees last month cost', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
-    await page.goto(TARIFF);
+    await page.goto(ADMIN);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Tariff');
     await expect(page.locator('.k2-state')).toHaveText('Not set');
     await expect(page.getByText(/to see last month/)).toBeVisible();
@@ -35,7 +40,12 @@ test.describe('K2 tariff', () => {
     await page.getByLabel('Window 1 start').selectOption('18');
     await page.getByLabel('Window 1 end').selectOption('22');
     await expect(page.getByTestId('coverage')).toContainText('Peak 18:00 to 22:00 (4 h)');
-    await page.getByRole('button', { name: 'Save tariff' }).click();
+    await page.getByRole('button', { name: 'Save rates' }).click();
+
+    const review = page.getByTestId('change-review');
+    await expect(review).toContainText('Reports already saved do not change');
+    await expect(page.getByRole('table', { name: 'Months that change' })).toContainText('so far');
+    await page.getByRole('button', { name: 'Confirm and save' }).click();
 
     await expect(page.getByText('Tariff saved.')).toBeVisible();
     await expect(page.locator('.k2-state')).toHaveText('Configured');
@@ -43,8 +53,42 @@ test.describe('K2 tariff', () => {
     await expect(page.getByTestId('cost-preview')).toContainText('PKR');
   });
 
+  test('admin adds new rates from a date and deletes them, seeing the months both times', async ({
+    page,
+  }) => {
+    await page.goto(ADMIN);
+    await page.getByLabel('Off-peak rate (PKR per kWh)').fill('32');
+    await page.getByRole('button', { name: 'Save rates' }).click();
+    await page.getByRole('button', { name: 'Confirm and save' }).click();
+    await page.getByRole('button', { name: 'Add new rates from a date' }).click();
+    await page.getByLabel('Off-peak rate (PKR per kWh)').fill('40');
+    await page.getByLabel('Rates apply from (site date)').fill('2026-01-01');
+    await page.getByRole('button', { name: 'Add rates' }).click();
+    await expect(page.getByTestId('change-review')).toContainText('+');
+    await page.getByRole('button', { name: 'Confirm and save' }).click();
+    await expect(page.getByText('Rates added.')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Delete version 2' }).click();
+    await expect(page.getByTestId('change-review')).toBeVisible();
+    await page.getByRole('button', { name: 'Yes, delete version 2' }).click();
+    await expect(page.getByText('Version deleted.')).toBeVisible();
+  });
+
+  for (const [w, h] of SIZES) {
+    test(`the months that change are axe clean at ${w}px`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(ADMIN);
+      await page.getByLabel('Off-peak rate (PKR per kWh)').fill('32');
+      await page.getByRole('button', { name: 'Save rates' }).click();
+      await expect(page.getByTestId('change-review')).toBeVisible();
+      const res = await new AxeBuilder({ page }).include('#content').analyze();
+      expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+      await noOverflow(page);
+    });
+  }
+
   test('overlap blocks save', async ({ page }) => {
-    await page.goto(TARIFF);
+    await page.goto(ADMIN);
     await page.getByLabel('Off-peak rate (PKR per kWh)').fill('32');
     for (const [s, e] of [
       ['18', '22'],
@@ -56,7 +100,7 @@ test.describe('K2 tariff', () => {
       await page.getByLabel(`Window ${n} end`).selectOption(e!);
     }
     await expect(page.getByText('Peak windows must not overlap')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save tariff' })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: 'Save rates' })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
@@ -66,7 +110,7 @@ test.describe('K2 tariff', () => {
     await page.goto(`${TARIFF}&mockRole=viewer`);
     await expect(page.getByLabel('Off-peak rate (PKR per kWh)')).toHaveAttribute('readonly', '');
     await expect(page.getByText(/You can read the tariff but not change it/)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Save tariff' })).toHaveAttribute(
+    await expect(page.getByRole('button', { name: 'Save rates' })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
