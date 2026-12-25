@@ -1,0 +1,86 @@
+# Tests for restore-drill.ps1 (Pester 3). No database is used: a stand-in psql.ps1 and stand-in restore scripts play
+# the server. Run:  Invoke-Pester tools\rehearsal\restore-drill.Tests.ps1
+$drill = Join-Path $PSScriptRoot 'restore-drill.ps1'
+$base = Join-Path $env:TEMP ("e2-drill-{0}" -f [guid]::NewGuid())
+$fake = Join-Path $base 'fake'
+$null = New-Item -ItemType Directory -Force -Path $fake
+$dump = Join-Path $base 'ems.dump'
+Set-Content -LiteralPath $dump -Value 'x'
+
+# "the server": the file db exists while the scratch database exists; drops are logged
+Set-Content -LiteralPath (Join-Path $fake 'psql.ps1') -Value @'
+$sql = "$args"
+$db = Join-Path $env:E2_STATE 'db'
+if ($sql -match 'DROP DATABASE') { Add-Content -LiteralPath (Join-Path $env:E2_STATE 'dropped') -Value 'x'; Remove-Item -LiteralPath $db }
+elseif ($sql -match 'FROM pg_database' -and (Test-Path -LiteralPath $db)) { '1' }
+exit 0
+'@
+Set-Content -LiteralPath (Join-Path $fake 'restore.ps1') -Value @'
+param($Backup, $AdminDsn, $Target)
+$db = Join-Path $env:E2_STATE 'db'
+Set-Content -LiteralPath $db -Value 'x'   # the database exists from here on, whoever made it
+switch ($env:E2_MODE) {
+    'taken-before-restore' { throw "database $Target already exists (use -Force to drop and recreate)" }
+    'taken-at-create' { Write-Host "[restore] creating $Target on x"; throw "psql failed (1): CREATE DATABASE `"$Target`"" }
+    'failed-before-create' { throw 'CHECKSUM MISMATCH for x' }
+    'failed-after-create' { Write-Host "[restore] creating $Target on x"; throw 'pg_restore reported unexpected errors (exit 1)' }
+}
+'@
+Set-Content -LiteralPath (Join-Path $fake 'verify-restore.ps1') -Value ''
+
+function Invoke-Drill([string]$mode, [string[]]$extra, [string]$source = 'postgres://postgres@127.0.0.1:1/ems',
+    [string]$admin = 'postgres://postgres@127.0.0.1:1/postgres') {
+    $state = Join-Path $base ([guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $state
+    $oldPath = $env:PATH; $env:PATH = "$fake;$oldPath"; $env:E2_STATE = $state; $env:E2_MODE = $mode
+    try {
+        $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $drill -Backup $dump -SourceDsn $source -AdminDsn $admin -ScriptsDir $fake @extra)
+        $code = $LASTEXITCODE
+    } finally { $env:PATH = $oldPath; Remove-Item Env:\E2_STATE, Env:\E2_MODE }
+    New-Object psobject -Property @{ Code = $code; Text = ($out -join ' '); Dropped = (Test-Path -LiteralPath (Join-Path $state 'dropped')) }
+}
+
+Describe 'the drill deletes only a database that this run made' {
+    foreach ($mode in 'taken-before-restore', 'taken-at-create', 'failed-before-create') {
+        It "leaves the database alone when the restore did not make it ($mode)" {
+            $r = Invoke-Drill $mode @('-RemoveDrillDatabase')
+            $r.Code | Should Be 1
+            $r.Dropped | Should Be $false
+        }
+    }
+    It 'deletes its own half-restored database' {
+        $r = Invoke-Drill 'failed-after-create' @('-RemoveDrillDatabase')
+        $r.Code | Should Be 1
+        $r.Dropped | Should Be $true
+    }
+}
+
+Describe 'names and addresses that are refused before anything happens' {
+    function Test-Refused($r) { $r.Code | Should Be 1; $r.Text | Should Match 'REFUSED' }
+    It 'a name PostgreSQL would cut off at 63 characters' { Test-Refused (Invoke-Drill '' @('-Target', ('a' * 64))) }
+    It 'a name with capital letters' { Test-Refused (Invoke-Drill '' @('-Target', 'Ems_Drill')) }
+    It 'a name starting with a digit' { Test-Refused (Invoke-Drill '' @('-Target', '1drill')) }
+    It 'the source database as the target' { Test-Refused (Invoke-Drill '' @('-Target', 'ems')) }
+    It 'a database name hidden in the admin address' {
+        Test-Refused (Invoke-Drill '' @() -admin 'postgres://postgres@127.0.0.1:1/postgres?dbname=live')
+    }
+    It 'a database name hidden in the source address' {
+        Test-Refused (Invoke-Drill '' @() -source 'postgres://postgres@127.0.0.1:1/ems?sslmode=disable&dbname=live')
+    }
+    It 'a source address without a database name' { Test-Refused (Invoke-Drill '' @() -source 'postgres://postgres@127.0.0.1:1') }
+    It 'sslmode stays allowed' {
+        (Invoke-Drill 'failed-before-create' @() -admin 'postgres://postgres@127.0.0.1:1/postgres?sslmode=disable').Text | Should Not Match 'REFUSED'
+    }
+}
+
+Describe 'the record file' {
+    It 'starts a new line when the file does not end with one' {
+        $record = Join-Path $base 'record.md'
+        [IO.File]::WriteAllText($record, '|---|')
+        $null = Invoke-Drill 'failed-before-create' @('-RecordFile', $record)
+        $lines = @(Get-Content -LiteralPath $record)
+        $lines[0] | Should Be '|---|'
+        $lines.Count | Should Be 2
+    }
+}
+
+Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue

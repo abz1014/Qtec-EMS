@@ -22,7 +22,8 @@
 
   It does not start the API or collector services against the copy; it checks the database rights they need.
 
-  Password: -PasswordFile (first line) or PGPASSWORD. A DSN that contains a password is refused.
+  Password: -PasswordFile (first line) or PGPASSWORD. A DSN that contains a password is refused. After the ? of a DSN
+  only the connection settings sslmode, sslrootcert, sslcert, sslkey, connect_timeout and application_name may follow.
 .PARAMETER Backup
   The .dump file to restore. Its .sha256 file must be next to it. Use a copy from the second location (NAS).
 .PARAMETER SourceDsn
@@ -30,8 +31,12 @@
 .PARAMETER AdminDsn
   A maintenance database (/postgres) on the server to restore on, for a role that may create databases.
 .PARAMETER Scope
-  all (default): row counts and energy totals. The source must not have changed since the backup.
+  all (default): row counts and energy totals. The source must not have changed since the backup: stop BOTH services
+  (collector, then API) before the backup is taken; the API writes to the database by itself.
   app: settings tables only, for a live source that has moved on. The result can then only be INCOMPLETE.
+.PARAMETER Target
+  Name of the new scratch database (default ems_drill): small letters, digits and _, 63 characters at most.
+  It must not be the source database.
 .PARAMETER AppUser
   The database login the API and collector use (installer default: ems).
 .PARAMETER RecordFile
@@ -39,7 +44,7 @@
 .PARAMETER ScriptsDir
   Folder with restore.ps1 and verify-restore.ps1. On an installed PC: C:\ProgramData\QtecEMS\db\scripts.
 .PARAMETER RemoveDrillDatabase
-  Delete the scratch database at the end. Only a database that this run created is deleted.
+  Delete the scratch database at the end. Only a database that this run's restore made is deleted.
 .EXAMPLE
   .\restore-drill.ps1 -Backup \\nas\share\ems-20261224-020000.dump -SourceDsn postgres://postgres@127.0.0.1:5432/ems `
       -AdminDsn postgres://postgres@127.0.0.1:5432/postgres -PasswordFile C:\secure\pgadmin.txt -RemoveDrillDatabase
@@ -48,7 +53,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Backup,
     [Parameter(Mandatory = $true)][string]$SourceDsn,
     [Parameter(Mandatory = $true)][string]$AdminDsn,
-    [ValidatePattern('^[A-Za-z0-9_]+$')][string]$Target = 'ems_drill',
+    [string]$Target = 'ems_drill',
     [ValidateSet('all', 'app')][string]$Scope = 'all',
     [ValidatePattern('^[A-Za-z_][A-Za-z0-9_]*$')][string]$AppUser = 'ems',
     [string]$PasswordFile,
@@ -62,10 +67,20 @@ $ErrorActionPreference = 'Stop'
 function Stop-Drill([string]$why) { Write-Host "[drill] REFUSED: $why" -ForegroundColor Red; exit 1 }
 
 if ($Target -ieq 'ems_demo') { Stop-Drill 'ems_demo is never a restore target.' }
+# PostgreSQL cuts a name off at 63 characters, and capitals get lost on the way: both would hit another database.
+if ($Target -cnotmatch '^[a-z_][a-z0-9_]{0,62}$') { Stop-Drill '-Target may hold small letters, digits and _ only, not start with a digit, 63 characters at most.' }
 foreach ($d in @($SourceDsn, $AdminDsn)) {
     if ($d -notmatch '^postgres(ql)?://') { Stop-Drill 'both DSNs must be postgres:// addresses.' }
     if ($d -match '://[^/@]*:[^/@]*@' -or $d -match '[?&]password=') { Stop-Drill 'do not put a password in a DSN. Use -PasswordFile or PGPASSWORD.' }
+    # something like ?dbname=... would silently point the same address at another database
+    foreach ($kv in @((($d -split '\?', 2) + '')[1] -split '&' | Where-Object { $_ })) {
+        if (@('sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connect_timeout', 'application_name') -cnotcontains ($kv -split '=', 2)[0]) {
+            Stop-Drill "a DSN may not carry '$(($kv -split '=', 2)[0])' after the ?. Put the database name after the /."
+        }
+    }
 }
+if ($SourceDsn -notmatch '^postgres(ql)?://[^/?]*/([^/?]+)(\?|$)') { Stop-Drill '-SourceDsn must name the database, for example /ems.' }
+if ([uri]::UnescapeDataString($Matches[2]) -ieq $Target) { Stop-Drill '-Target is the source database itself. Choose another name.' }
 if (-not $ScriptsDir) { $ScriptsDir = Join-Path $PSScriptRoot '..\..\db\scripts' }
 $restore = Join-Path $ScriptsDir 'restore.ps1'
 $verify = Join-Path $ScriptsDir 'verify-restore.ps1'
@@ -113,10 +128,10 @@ SELECT count(*) FROM (
 "@))[0]
         if ($foreign -ne '0') { "$foreign restored tables, views and functions are not owned by $AppUser" }
 
-        # what the collector (first nine) and the API (the rest) write
+        # what the collector (the public ones) and the API (the app ones) write
         $noWrite = @(Invoke-DrillPsql $dsn ($asApp + @('-c', @"
 SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public.config_revision', 'public.counter_reading',
-    'public.sample', 'public.sample_1m', 'public.event', 'public.collector_heartbeat',
+    'public.sample', 'public.sample_1m', 'public.event', 'public.collector_heartbeat', 'public.device_last_good',
     'app.app_user', 'app.user_session', 'app.audit_event']) t
  WHERE to_regclass(t) IS NULL OR NOT has_table_privilege(current_user, to_regclass(t), 'INSERT')
     OR NOT has_table_privilege(current_user, to_regclass(t), 'UPDATE')
@@ -147,7 +162,7 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
     # Case-insensitive on purpose: a name that differs only in capitals is too easy to confuse with a real database.
     try { $found = Invoke-DrillPsql $AdminDsn @('-c', "SELECT datname FROM pg_database WHERE lower(datname) = lower('$Target')") }
     catch { Stop-Drill "cannot look at the database server, so nothing was restored. $($_.Exception.Message)" }
-    if ($found) { Stop-Drill "database $Target already exists. Choose another -Target; the drill only restores into a new database." }
+    if ($found) { Stop-Drill "database $Target already exists. Choose another -Target; the drill only restores into a new database. If an earlier drill that was stopped half way left it behind, delete it first: DROP DATABASE $Target;" }
 
     Write-Host "[drill] dump   : $($dump.Name) ($($dump.Length) bytes)"
     Write-Host "[drill] copy at: $($dump.DirectoryName)"
@@ -155,10 +170,16 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
     $counts = 'not reached'; $energy = 'not reached'; $energyLines = @()
     $canRun = 'not checked'; $appProblems = @()
     $restoreSeconds = $null
+    # true only when this run's restore made the database: someone else may create one of the same name meanwhile
+    $creating = $false; $made = $false
     $total = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         if ($dump.Length -eq 0) { throw "the backup file is empty (0 bytes): $($dump.FullName)" }
-        & $restore -Backup $dump.FullName -AdminDsn $AdminDsn -Target $Target
+        & $restore -Backup $dump.FullName -AdminDsn $AdminDsn -Target $Target 6>&1 | ForEach-Object {
+            if ("$_" -like "*creating $Target on *") { $creating = $true }
+            Write-Host "$_"
+        }
+        $made = $true
         $restoreSeconds = [int][math]::Ceiling($total.Elapsed.TotalSeconds)
         try {
             & $verify -SourceDsn $SourceDsn -RestoredDsn $restoredDsn -Scope $Scope
@@ -177,6 +198,7 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
         } else { $counts = 'match (settings tables only)'; $energy = 'not compared' }
     } catch {
         $problem = $_.Exception.Message
+        if ($creating -and $problem -notlike '*CREATE DATABASE "*' -and $problem -notlike '*already exists (use -Force*') { $made = $true }
         if ($null -eq $restoreSeconds) { $counts = 'restore failed'; $energy = 'restore failed' }
     }
     $total.Stop()   # the time target covers restore and compare, not the checks below
@@ -219,6 +241,9 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
             $note = if ($problem) { ($problem -replace '[\r\n|]+', ' ') } else { '' }
             $row = '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} |' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'),
                 $dump.Name, $dump.DirectoryName, $dump.Length, $restoreText, $totalSeconds, $counts, $energy, $canRun, $result, $note
+            if ((Test-Path -LiteralPath $RecordFile) -and ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $RecordFile).ProviderPath) -match '[^\n]\z')) {
+                Add-Content -LiteralPath $RecordFile -Value '' -Encoding UTF8   # else the row is glued to the last line
+            }
             Add-Content -LiteralPath $RecordFile -Value $row -Encoding UTF8
             Write-Host "[drill] row added to $RecordFile"
         } catch {
@@ -227,9 +252,10 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
         }
     }
 
-    # The database did not exist before this run (checked above), so whatever is there now was made by it.
     if (Invoke-DrillPsql $AdminDsn @('-c', "SELECT 1 FROM pg_database WHERE datname = '$Target'")) {
-        if ($RemoveDrillDatabase) {
+        if (-not $made) {
+            Write-Host "[drill] a database $Target is on the server, but this run did not make it. It is left as it is." -ForegroundColor Yellow
+        } elseif ($RemoveDrillDatabase) {
             try {
                 Invoke-DrillPsql $AdminDsn @('-c', "DROP DATABASE `"$Target`"") | Out-Null
                 Write-Host "[drill] scratch database $Target deleted"

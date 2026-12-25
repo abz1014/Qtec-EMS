@@ -4,29 +4,35 @@ Plan item E-2. A restore drill proves that a backup can really be brought back. 
 
 Do it once after the install, then every three months, and after any PostgreSQL or TimescaleDB upgrade.
 
-**Today every drill on an installed PC is expected to end in `FAIL`**, because of the "Known gap" below. That is correct: the numbers come back, but the EMS could not run on the copy.
+**A drill needs both EMS services stopped** for a few minutes: nobody can sign in and no meter is read. Agree a time first.
+
+Whether it can pass depends on the release on the PC: see "An older release" below.
 
 ## What you need
 
 - A backup file ending in `.dump`, with its `.dump.sha256` file next to it. Take it from the second location (NAS or second disk): that proves the copy is usable.
-- The file `restore-drill.ps1` (folder `tools\rehearsal` of the source code; it is not inside the release folder, so copy it to the PC yourself).
+- The file `tools\rehearsal\restore-drill.ps1` of the release folder. If your release does not have it, take it from the source code.
 - The password of the PostgreSQL administrator (`postgres`) in a one-line text file that only Administrators can read. Delete the file after the drill.
 - On a new PC, run the installer first: the logins `ems` and `ems_app_rw` must exist, or the restore fails.
 - Free disk space of about three times the size of the backup file.
-- For a full PASS, the database must not have changed since the backup was taken. So: stop the collector, take a fresh backup, run the drill, start the collector again. No meter readings are taken while it is stopped, so agree a time first.
+- For a full PASS, the database must not have changed since the backup was taken. So: stop **both** services, take a fresh backup, run the drill, start both again. The collector alone is not enough: the web part writes to the database by itself (the alarm check notes every 15 seconds that it is alive).
 
 ## Run it
 
-Open PowerShell **as Administrator** in the folder that holds `restore-drill.ps1`. In the commands, write your own database name where you see `ems_site`, and your own backup folder and file name.
+First, if you want a record file, copy this document to a private folder, for example `C:\secure\restore-drill-record.md`. Do not put filled-in rows with server names or folders into the source code repository: it is public.
+
+Open PowerShell **as Administrator** and go to the folder that holds `restore-drill.ps1` (for example `cd E:\ems-release\tools\rehearsal`). In the commands, write your own database name where you see `ems_site`, and your own backup folder and file name. Replace everything in `<...>`, the two brackets included.
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-Stop-Service QtechEmsCollector
+Stop-Service QtechEmsCollector, QtechEmsApi
 schtasks /Run /TN "QtecEMS-DB-Backup"
 schtasks /Query /TN "QtecEMS-DB-Backup" /V /FO LIST
 ```
 
-Repeat the last line until "Status" is `Ready` and "Last Result" is `0`. Then find the newest file in the second location and run the drill on it:
+Repeat the last line until "Status" is `Ready`. "Last Result" must then be `0`. On a workgroup PC that copies to a NAS in a second task, then run `schtasks /Run /TN "QtecEMS-DB-Backup-Copy"` and wait for it the same way.
+
+Then find the newest file in the second location and run the drill on it:
 
 ```powershell
 .\restore-drill.ps1 -Backup <second location>\ems_site-<date>-<time>.dump `
@@ -36,14 +42,14 @@ Repeat the last line until "Status" is `Ready` and "Last Result" is `0`. Then fi
     -ScriptsDir C:\ProgramData\QtecEMS\db\scripts `
     -RecordFile C:\secure\restore-drill-record.md `
     -RemoveDrillDatabase
-Start-Service QtechEmsCollector
 ```
 
-Start the collector again **whatever the result was**.
+Start the services again **whatever the result was**:
 
-On a workgroup PC that copies to a NAS in a second task, also run `schtasks /Run /TN "QtecEMS-DB-Backup-Copy"` after the first task has finished (installer part 2, pull request #328).
-
-For `-RecordFile`, first copy this document to a private folder and give that copy. Do not put filled-in rows with server names or folders into the source code repository: it is public.
+```powershell
+Start-Service QtechEmsApi
+Start-Service QtechEmsCollector
+```
 
 ## What you should see
 
@@ -53,7 +59,7 @@ For `-RecordFile`, first copy this document to a private folder and give that co
 |---|---|---|
 | `PASS` (green) | Restored, row counts and energy totals match, the EMS could run on the copy, inside the 4-hour target. | Nothing. Keep the record. |
 | `FAIL` (red) | Read the "Problem" line. | Do not ignore it. Send the whole screen to the developer. |
-| `INCOMPLETE` (yellow) | Only settings tables were compared (`-Scope app`, used when the collector could not be stopped). Energy totals were **not** checked. | Do a full drill when the collector can be stopped. |
+| `INCOMPLETE` (yellow) | Only settings tables were compared (`-Scope app`, used when the services could not be stopped). Energy totals were **not** checked. | Do a full drill when the services can be stopped. |
 
 Common "Problem" lines:
 
@@ -63,17 +69,21 @@ Common "Problem" lines:
 | `missing ... .sha256` | The copy is incomplete. Copy both files again, or take another backup. |
 | `the backup file is empty` | The backup did not finish. Check the backup task. |
 | `pg_restore reported unexpected errors` | The file cannot be read completely, or the server does not match the one that made it. Send the lines above it to the developer. |
-| `not owned by ems`, `cannot write to`, `cannot change the schema`, `background jobs fail` | The "Known gap" below. If "Row counts" and "Energy totals" both say `match`, the backup itself is good. Tell the developer. |
+| `not owned by ems`, `cannot write to`, `cannot change the schema`, `background jobs fail` | See "An older release" below. If "Row counts" and "Energy totals" both say `match`, the backup itself is good. Tell the developer. |
 | `the login ems does not exist on this server` | The application login is missing on this server, or it has another name (`-AppUser <name>`). |
-| `restored database differs from the source` | The numbers are not equal. Check the collector was stopped before the backup. If it was, send the DIFF lines to the developer. |
+| `restored database differs from the source` | The numbers are not equal. Check both services were stopped before the backup. The database's own background jobs still run: if only lines with `chunks` or `job` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
 
-The drill refuses to start if the target database already exists, or if it is named `ems_demo`. If it leaves a scratch database behind, it says so and gives the command that deletes it.
+The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand: in `psql`, `DROP DATABASE ems_drill;`.
+
+The comparison looks at the rows and the energy totals. It does not compare database rules such as keys, triggers or number counters one by one.
 
 The time in the record covers the restore and the comparison only. A real recovery also needs time to find the backup, stop services and switch databases, and (if the PC is lost) a spare PC with the software ready.
 
-## Known gap: the EMS cannot run on a restored copy yet
+## An older release: the EMS cannot run on a restored copy
 
-The restore script makes the administrator the owner of everything it restores. The application login (`ems`) can then still read, and change settings and users, but **cannot save meter readings or events**, the background jobs that compute energy fail, and the next upgrade would fail. Do not switch the EMS to a restored database without the developer.
+Older restore scripts make the administrator the owner of everything they restore. The application login (`ems`) can then still read, and change settings and users, but **cannot save meter readings or events**, the background jobs that compute energy fail, and the next upgrade would fail. The drill then ends in `FAIL`, and that is correct. Do not switch the EMS to such a copy without repairing it.
+
+A release with the fix prints `RESULT: ready to start the services` at the end of the restore, and has `docs\ops\restore-ownership.md`, which also says how to repair an older copy.
 
 The drill script checks this itself. It acts as the login inside the scratch copy (no password needed, but `-AdminDsn` must be the `postgres` administrator).
 
@@ -81,7 +91,8 @@ The drill script checks this itself. It acts as the login inside the scratch cop
 
 | Date | What | Result |
 |---|---|---|
-| 2026-12-24 | Small test database made for the purpose (5,760 counter readings, 0.3 MB backup), not real plant data. Good backup (with a stand-in application login): numbers match, restore 9 s, total 14 s. Damaged, incomplete, empty and checksum-less files, and changed source data, all ended in FAIL. | FAIL, as expected: EMS cannot run on the copy (known gap) |
+| 2026-12-24 | Small test database made for the purpose (5,760 counter readings, 0.3 MB backup), not real plant data. Good backup (with a stand-in application login): numbers match, restore 9 s, total 14 s. Damaged, incomplete, empty and checksum-less files, and changed source data, all ended in FAIL. | FAIL, as expected: EMS cannot run on the copy (old restore scripts) |
+| 2026-12-25 | Small test database made for the purpose (database migrations up to 34). Once with the fixed restore scripts, once with the older ones. | PASS with the fixed scripts; FAIL with the older ones |
 
 The time for a real plant database is not known yet. Measure it at each drill.
 
