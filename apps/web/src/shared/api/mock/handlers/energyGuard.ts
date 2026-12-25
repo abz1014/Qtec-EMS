@@ -6,6 +6,7 @@ import {
   hasPermission,
   type EnergyReview,
   type EnergyReviewRequest,
+  type EnergyReviewResult,
   type HeldEnergy,
   type HeldEnergyDetail,
   type HeldEnergyPage,
@@ -17,12 +18,14 @@ import { json, type MockHandler } from './types';
  * Mock of the review of held energy readings (MK-3), with the rules, nulls and error texts of the API. The mock's
  * energy totals do not change. The samples cover what a screen must handle:
  *
- *   Main Incomer     open, entered limit. The FIRST decision on it answers 503 (the calculation is running).
+ *   Main Incomer     open, entered limit. The FIRST decision on it answers 503 (the figures are being updated).
  *   Compressor Room  open, derived limit, a gap of 6 hours.
  *   Old Compressor   open, 5000 kW default, reactive energy (kvarh), a retired meter.
  *   HVAC Plant       open: the stretch left after the rejection below was held again (`heldAgainId`).
+ *   Packing Line     two open jumps in a row, counter in Wh and jump in kWh: rejecting the reading they share
+ *                    closes both.
  *   reviewed         a rejection (updated, held again), an accept that is held again, an accept whose recount is
- *                    late, a stored meter replacement.
+ *                    late, a stored meter replacement from a record without limit source and hold time.
  */
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -30,7 +33,9 @@ const RECOUNT_MS = 15 * MINUTE;
 
 interface Stored {
   item: Omit<HeldEnergy, 'status' | 'review'>;
-  review: Omit<EnergyReview, 'totals'> | null;
+  review: Omit<EnergyReview, 'totals' | 'heldAgainOpen'> | null;
+  /** The jump next to this one, whose rejected reading closed it. */
+  closedBy?: Stored;
   /** The recount never finishes: shows as pending, then late. */
   stuck?: boolean;
   /** The next decision answers 503 once. */
@@ -48,6 +53,8 @@ interface Sample {
   limit: number;
   source: 'entered' | 'derived' | 'default';
   reactive?: boolean;
+  /** The counter is in Wh while the jump is in kWh. */
+  wh?: boolean;
   retired?: boolean;
 }
 
@@ -66,9 +73,9 @@ function held(s: Sample): Stored {
       deviceEnabled: !s.retired,
       retiredAt: s.retired ? new Date(cur + HOUR).toISOString() : null,
       tagKey: s.reactive ? 'er_import' : 'e_import',
-      unit: s.reactive ? 'kvarh' : 'kWh',
+      unit: s.reactive ? 'kvarh' : s.wh ? 'Wh' : 'kWh',
       previous: { time: new Date(prev).toISOString(), value: first },
-      current: { time: new Date(cur).toISOString(), value: first + s.jump },
+      current: { time: new Date(cur).toISOString(), value: first + s.jump * (s.wh ? 1000 : 1) },
       jump: s.jump,
       jumpUnit: s.reactive ? 'kvarh' : 'kWh',
       limit: s.limit,
@@ -134,6 +141,23 @@ function seed(): Stored[] {
     limit: 554,
     source: 'derived',
   });
+  const line: [string, string] = ['mtr-13', 'Packing Line'];
+  const inWh = { tag: 5, device: line, limit: 5000, source: 'default', wh: true } as const;
+  const replaced = reviewed(
+    held({
+      tag: 1,
+      device: ['mtr-10', 'Main Incomer'],
+      ago: 2880,
+      jump: 50_000,
+      limit: 2000,
+      source: 'entered',
+    }),
+    3,
+    'meter_replaced',
+    'Meter was changed',
+  );
+  replaced.item.limitSource = null;
+  replaced.item.heldAt = null;
   return [
     {
       ...held({
@@ -167,19 +191,9 @@ function seed(): Stored[] {
       'Checked on site',
       open.item.id,
     ),
-    reviewed(
-      held({
-        tag: 1,
-        device: ['mtr-10', 'Main Incomer'],
-        ago: 2880,
-        jump: 50_000,
-        limit: 2000,
-        source: 'entered',
-      }),
-      3,
-      'meter_replaced',
-      'Meter was changed',
-    ),
+    replaced,
+    held({ ...inWh, ago: 31, previous: 2000, jump: 498 }),
+    held({ ...inWh, ago: 30, previous: 500_000, jump: 400 }),
   ];
 }
 
@@ -211,6 +225,9 @@ function view({ item, review, stuck }: Stored): HeldEnergy {
     review: {
       ...review,
       totals: { status, expectedBy: waiting ? new Date(by).toISOString() : null },
+      heldAgainOpen: store.some(
+        (x) => x.item.id === review.heldAgainId && !x.review && !x.closedBy,
+      ),
     },
   };
 }
@@ -240,7 +257,22 @@ function detail(s: Stored): HeldEnergyDetail {
 
 const fail = (status: number, message: string, details?: unknown) =>
   json({ statusCode: status, error: 'Error', message, details }, status);
-const NOT_HELD = 'This reading is not held for review.';
+const NOT_HELD =
+  'This reading is no longer waiting for review. It may have changed; reload the list.';
+const ALREADY = {
+  accept: 'Already accepted by',
+  reject: 'Already rejected by',
+  meter_replaced: 'Already recorded as a meter replacement by',
+} as const;
+
+/** 409 for a jump that is already decided, itself or through the jump next to it; else undefined. */
+function decided(s: Stored): Response | undefined {
+  const by = s.review ? s : s.closedBy;
+  if (!by) return undefined;
+  const review = view(by).review!;
+  const why = s.review ? ALREADY[review.decision] : 'One of its two readings was rejected by';
+  return fail(409, `${why} ${review.reviewedBy}.`, { review, reviewedId: by.item.id });
+}
 
 function page(url: URL, status: string, by: (x: HeldEnergy) => string): Response {
   const q = url.searchParams;
@@ -261,6 +293,7 @@ function page(url: URL, status: string, by: (x: HeldEnergy) => string): Response
     return fail(400, 'Check the filter: status, page, pageSize, from and to.');
   }
   const all = store
+    .filter((x) => !x.closedBy)
     .map(view)
     .filter(
       (x) =>
@@ -285,9 +318,27 @@ function decide(s: Stored, body: EnergyReviewRequest): Response {
     s.busy = false;
     return fail(
       503,
-      'The energy calculation is running. Nothing was saved; try again in a minute.',
+      'The energy figures are being updated. Nothing was saved; try again in a minute.',
     );
   }
+  if (body.previousValue !== s.item.previous.value || body.currentValue !== s.item.current.value) {
+    return fail(
+      409,
+      'The counter readings have changed since you opened this. Nothing was saved; reload the list.',
+    );
+  }
+  const wrong = body.wrongReading ? s.item[body.wrongReading].time : null;
+  const closed = store.filter(
+    (x) =>
+      wrong !== null &&
+      x !== s &&
+      !x.review &&
+      !x.closedBy &&
+      x.item.deviceId === s.item.deviceId &&
+      x.item.tagKey === s.item.tagKey &&
+      (x.item.previous.time === wrong || x.item.current.time === wrong),
+  );
+  closed.forEach((x) => (x.closedBy = s));
   s.review = {
     id: String(store.filter((x) => x.review).length + 1),
     decision: body.decision,
@@ -297,7 +348,8 @@ function decide(s: Stored, body: EnergyReviewRequest): Response {
     reviewedAt: new Date().toISOString(),
     heldAgainId: null,
   };
-  return json(view(s));
+  const result: EnergyReviewResult = { ...view(s), alsoClosed: closed.map((x) => x.item.id) };
+  return json(result);
 }
 
 const PLAIN: Record<string, string> = {
@@ -305,7 +357,9 @@ const PLAIN: Record<string, string> = {
   wrongReading:
     'For reject, say which reading was wrong: previous or current. Do not send it with accept.',
   note: 'Write a note of 1 to 500 characters.',
-  other: 'Send only decision, wrongReading and note.',
+  previousValue: 'Send the two counter values you were shown, as numbers.',
+  currentValue: 'Send the two counter values you were shown, as numbers.',
+  other: 'Send only decision, wrongReading, note, previousValue and currentValue.',
 };
 
 export const energyGuardHandler: MockHandler = ({ path, method, body, url }) => {
@@ -337,14 +391,7 @@ export const energyGuardHandler: MockHandler = ({ path, method, body, url }) => 
   if (!HELD_ENERGY_ID_RE.test(id)) return fail(400, 'This is not the id of a held reading.');
   const found = store.find((x) => x.item.id === id);
   if (!found) return fail(404, NOT_HELD);
-  if (!parsed) return json(detail(found));
-  if (found.review) {
-    const review = view(found).review!;
-    return fail(
-      409,
-      `Already reviewed by ${review.reviewedBy} (${review.decision}) at ${review.reviewedAt}.`,
-      { review },
-    );
-  }
-  return decide(found, parsed.data);
+  // a reviewed jump stays readable; one closed by its neighbour has nothing of its own to show
+  if (!parsed) return found.closedBy ? decided(found)! : json(detail(found));
+  return decided(found) ?? decide(found, parsed.data);
 };

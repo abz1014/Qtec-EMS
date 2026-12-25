@@ -3,12 +3,15 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  InternalServerErrorException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   EnergyReview,
   EnergyReviewRequest,
+  EnergyReviewResult,
   EnergyReviewTotals,
   HELD_ENERGY_CONTEXT_READINGS,
   HELD_ENERGY_ID_RE,
@@ -27,7 +30,17 @@ import { APP_CONFIG } from '../db/db.service';
 
 /** The queued recount (ems_late_data_job) runs every 15 minutes: the time a decision normally takes to show. */
 const RECOUNT_INTERVAL_MS = 15 * 60_000;
-const NOT_HELD = 'This reading is not held for review.';
+const NOT_HELD =
+  'This reading is no longer waiting for review. It may have changed; reload the list.';
+const BUSY = 'The energy figures are being updated. Nothing was saved; try again in a minute.';
+const CHANGED =
+  'The counter readings have changed since you opened this. Nothing was saved; reload the list.';
+const SAVED_NOT_SHOWN = 'Your decision was saved, but it could not be shown. Reload the page.';
+const ALREADY = {
+  accept: 'Already accepted by',
+  reject: 'Already rejected by',
+  meter_replaced: 'Already recorded as a meter replacement by',
+} as const;
 const LIMIT_UNIT = { kWh: 'kW', kvarh: 'kvar', kVAh: 'kVA' } as const;
 
 export function parseHeldId(id: string): HeldKey {
@@ -64,6 +77,7 @@ export function toHeldEnergy(r: HeldRow, now = Date.now()): HeldEnergy {
       note: r.note!,
       totals: totalsOf(r, now),
       heldAgainId: r.held_again_id,
+      heldAgainOpen: r.held_again_open,
     };
   }
   return {
@@ -94,6 +108,8 @@ export function toHeldEnergy(r: HeldRow, now = Date.now()): HeldEnergy {
 
 @Injectable()
 export class EnergyGuardService {
+  private readonly log = new Logger('EnergyGuard');
+
   constructor(
     private readonly repo: PgEnergyReviewRepository,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -128,7 +144,7 @@ export class EnergyGuardService {
     this.ensureSupported();
     const key = parseHeldId(id);
     const row = await this.repo.find(key);
-    if (!row) throw new NotFoundException(NOT_HELD);
+    if (!row) return this.refuse(key);
     const readings = await this.repo.readings(key, HELD_ENERGY_CONTEXT_READINGS);
     return {
       ...toHeldEnergy(row),
@@ -142,35 +158,57 @@ export class EnergyGuardService {
     };
   }
 
-  /** Records the decision under the signed-in user's name and returns the reviewed item. */
-  async review(id: string, body: EnergyReviewRequest, by: string): Promise<HeldEnergy> {
+  /**
+   * Records the decision under the signed-in user's name. Returns what was saved without reading anything after
+   * the commit, so the caller can write the audit entry first; then `saved` reads the item.
+   */
+  async review(
+    id: string,
+    body: EnergyReviewRequest,
+    by: string,
+  ): Promise<{ reviewId: string; before: HeldEnergy; alsoClosed: string[] }> {
     this.ensureSupported();
     const key = parseHeldId(id);
-    const outcome = await this.repo.review(
-      key,
-      body.decision,
-      body.wrongReading ?? null,
+    const outcome = await this.repo.review(key, {
+      decision: body.decision,
+      wrongReading: body.wrongReading ?? null,
       by,
-      body.note,
-    );
-    if (outcome === 'busy') {
-      throw new ServiceUnavailableException(
-        'The energy calculation is running. Nothing was saved; try again in a minute.',
-      );
-    }
+      note: body.note,
+      previousValue: body.previousValue,
+      currentValue: body.currentValue,
+    });
+    if (outcome === 'busy') throw new ServiceUnavailableException(BUSY);
+    if (outcome === 'changed') throw new ConflictException(CHANGED);
     if (outcome === 'bad') {
       throw new BadRequestException('The decision could not be saved. Check it and try again.');
     }
-    if (outcome === 'done') {
-      const row = await this.repo.find(key);
-      if (row) return toHeldEnergy(row);
+    if (outcome === 'not_held' || outcome === 'already') return this.refuse(key);
+    const { reviewId, held, alsoClosed } = outcome;
+    return { reviewId, before: toHeldEnergy(held), alsoClosed };
+  }
+
+  /** The item of a decision that has just been saved. A failure here must not read as "nothing was saved". */
+  async saved(reviewId: string, alsoClosed: string[]): Promise<EnergyReviewResult> {
+    try {
+      const row = await this.repo.byReviewId(reviewId);
+      if (row) return { ...toHeldEnergy(row), alsoClosed };
+    } catch (err) {
+      this.log.warn(`review ${reviewId} saved but not read back: ${(err as Error).message}`);
     }
+    throw new InternalServerErrorException(SAVED_NOT_SHOWN);
+  }
+
+  /** Why a jump cannot be decided or shown: already decided (409), or not waiting any more (404). */
+  private async refuse(key: HeldKey): Promise<never> {
     const other = await this.repo.decidedBy(key);
     if (!other) throw new NotFoundException(NOT_HELD);
-    const review = toHeldEnergy(other).review!;
+    const item = toHeldEnergy(other);
+    const review = item.review!;
+    const own = other.prev_us === key.prevUs && other.cur_us === key.curUs;
+    const why = own ? ALREADY[review.decision] : 'One of its two readings was rejected by';
     throw new ConflictException({
-      message: `Already reviewed by ${review.reviewedBy} (${review.decision}) at ${review.reviewedAt}.`,
-      details: { review },
+      message: `${why} ${review.reviewedBy}.`,
+      details: { review, reviewedId: item.id },
     });
   }
 }

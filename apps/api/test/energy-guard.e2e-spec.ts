@@ -4,7 +4,7 @@ import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import type { AppDbService, AppTx } from '../src/app-db/app-db.service';
 import { UserRepository } from '../src/app-db/app.repositories';
-import { PgEnergyReviewRepository } from '../src/app-db/pg-energy-review.repositories';
+import { PgEnergyReviewRepository, SavedReview } from '../src/app-db/pg-energy-review.repositories';
 import { PasswordService } from '../src/auth/password.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -82,8 +82,29 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(items).toHaveLength(1);
     return items[0];
   };
-  const decide = (item: string, role: string, body: unknown) =>
-    call('POST', `/energy-guard/held/${item}/review`, role, body);
+  /** A decision, with the counter values the user was shown in `item`. */
+  const decide = (item: HeldEnergy, role: string, body: object) =>
+    call('POST', `/energy-guard/held/${item.id}/review`, role, {
+      previousValue: item.previous.value,
+      currentValue: item.current.value,
+      ...body,
+    });
+  /**
+   * Runs `during` while another session holds the lock of the energy calculation. The lock is let go after 8 s in
+   * any case, so a decision that waits or retries for ever fails the test instead of hanging the run.
+   */
+  const whileLockHeld = async (during: () => Promise<void>): Promise<void> => {
+    await db.query('BEGIN');
+    let letGo: NodeJS.Timeout | undefined;
+    try {
+      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
+      letGo = setTimeout(() => void db.query('ROLLBACK'), 8000);
+      await during();
+    } finally {
+      clearTimeout(letGo);
+      await db.query('ROLLBACK');
+    }
+  };
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -213,7 +234,11 @@ describe('energy guard e2e (held readings and their review)', () => {
       [501_000, null],
       [502_000, null],
     ]);
-    expect((await call('GET', '/energy-guard/held/1.2.3', 'viewer')).statusCode).toBe(404);
+    const gone = await call('GET', '/energy-guard/held/1.2.3', 'viewer');
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json().message).toBe(
+      'This reading is no longer waiting for review. It may have changed; reload the list.',
+    );
     expect((await call('GET', '/energy-guard/held/abc', 'viewer')).statusCode).toBe(400);
   });
 
@@ -221,7 +246,7 @@ describe('energy guard e2e (held readings and their review)', () => {
     const item = await openOf('acc');
     const ok = { decision: 'accept', note: 'checked' };
     for (const role of ['viewer', 'operator']) {
-      expect((await decide(item.id, role, ok)).statusCode).toBe(403);
+      expect((await decide(item, role, ok)).statusCode).toBe(403);
     }
     for (const body of [
       { decision: 'accept', note: '' },
@@ -234,17 +259,17 @@ describe('energy guard e2e (held readings and their review)', () => {
       { ...ok, reviewedBy: 'someone else' },
       { decision: 'meter_replaced', note: 'new meter' },
     ]) {
-      const r = await decide(item.id, 'engineer', body);
+      const r = await decide(item, 'engineer', body);
       expect(r.statusCode).toBe(400);
       // plain sentences, no field paths or checker text
       expect(r.json().message).not.toMatch(/Invalid|expected|^[a-zA-Z]+: /);
     }
-    const replaced = await decide(item.id, 'admin', { decision: 'meter_replaced', note: 'n' });
+    const replaced = await decide(item, 'admin', { decision: 'meter_replaced', note: 'n' });
     expect(replaced.json().message).toContain('Meter replacement cannot be recorded here yet');
-    expect((await decide(item.id, 'engineer', { decision: 'accept' })).json().message).toBe(
+    expect((await decide(item, 'engineer', { decision: 'accept' })).json().message).toBe(
       'Write a note of 1 to 500 characters.',
     );
-    expect((await decide('1.2.3', 'engineer', ok)).statusCode).toBe(404);
+    expect((await decide({ ...item, id: '1.2.3' }, 'engineer', ok)).statusCode).toBe(404);
     expect((await db.query('SELECT 1 FROM energy_guard_review')).rowCount).toBe(0);
   });
 
@@ -252,7 +277,7 @@ describe('energy guard e2e (held readings and their review)', () => {
     const item = await openOf('acc');
     expect(await total('acc')).toBe(3000);
     const others = await total('rep');
-    const r = await decide(item.id, 'engineer', { decision: 'accept', note: ' large motor test ' });
+    const r = await decide(item, 'engineer', { decision: 'accept', note: ' large motor test ' });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({
       id: item.id,
@@ -293,13 +318,13 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect((await held('status=reviewed&deviceId=acc')).map((x) => x.id)).toEqual([item.id]);
 
     // a second decision, after the held row is gone: 409 with who decided
-    const again = await decide(item.id, 'admin', {
+    const again = await decide(item, 'admin', {
       decision: 'reject',
       wrongReading: 'current',
       note: 'late',
     });
     expect(again.statusCode).toBe(409);
-    expect(again.json().message).toContain('Already reviewed by engineer (accept)');
+    expect(again.json().message).toBe('Already accepted by engineer.');
     expect(again.json().details.review).toMatchObject({
       decision: 'accept',
       reviewedBy: 'engineer',
@@ -316,6 +341,12 @@ describe('energy guard e2e (held readings and their review)', () => {
           decision: 'accept',
           note: 'large motor test',
           jump: 498,
+          jumpUnit: 'kWh',
+          previousValue: 2000,
+          currentValue: 500_000,
+          unit: 'Wh',
+          limit: 5000,
+          limitUnit: 'kW',
         }),
       },
     ]);
@@ -324,7 +355,7 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('reject the later reading: energy is counted between the good readings around it', async () => {
     const item = await openOf('rej');
     expect(await total('rej')).toBe(2000);
-    const r = await decide(item.id, 'admin', {
+    const r = await decide(item, 'admin', {
       decision: 'reject',
       wrongReading: 'current',
       note: 'spike',
@@ -349,7 +380,7 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('reject the earlier reading', async () => {
     const item = await openOf('low');
     expect(await total('low')).toBe(2000);
-    const r = await decide(item.id, 'engineer', {
+    const r = await decide(item, 'engineer', {
       decision: 'reject',
       wrongReading: 'previous',
       note: 'bad first value',
@@ -383,7 +414,7 @@ describe('energy guard e2e (held readings and their review)', () => {
 
   it('a rejection whose stretch is still too large says it was held again', async () => {
     const item = await openOf('hag');
-    const r = await decide(item.id, 'engineer', {
+    const r = await decide(item, 'engineer', {
       decision: 'reject',
       wrongReading: 'current',
       note: 'spike',
@@ -396,12 +427,18 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(done.json().review).toMatchObject({
       totals: { status: 'updated' },
       heldAgainId: again.id,
+      heldAgainOpen: true,
     });
+    expect((await decide(again, 'engineer', { decision: 'accept', note: 'n' })).statusCode).toBe(
+      200,
+    );
+    const later = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(later.json().review).toMatchObject({ heldAgainId: again.id, heldAgainOpen: false });
   });
 
   it('a reactive counter keeps its units after the recount', async () => {
     const item = await openOf('var');
-    expect((await decide(item.id, 'engineer', { decision: 'accept', note: 'n' })).statusCode).toBe(
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'n' })).statusCode).toBe(
       200,
     );
     await recount();
@@ -413,8 +450,8 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('two decisions at once: one wins, the other is told who decided', async () => {
     const item = await openOf('two');
     const [a, b] = await Promise.all([
-      decide(item.id, 'admin2', { decision: 'accept', note: 'a' }),
-      decide(item.id, 'admin', { decision: 'reject', wrongReading: 'current', note: 'b' }),
+      decide(item, 'admin2', { decision: 'accept', note: 'a' }),
+      decide(item, 'admin', { decision: 'reject', wrongReading: 'current', note: 'b' }),
     ]);
     expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
     const winner = a.statusCode === 200 ? 'admin2' : 'admin';
@@ -427,24 +464,22 @@ describe('energy guard e2e (held readings and their review)', () => {
 
   it('a retired meter is reviewed like any other', async () => {
     const item = await openOf('old');
-    expect(
-      (await decide(item.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
-    ).toBe(200);
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
     await recount();
     expect(await total('old')).toBe(500_000);
   });
 
   it('503 and nothing saved while the energy calculation holds its lock', async () => {
     const item = await openOf('busy');
-    await db.query('BEGIN');
-    try {
-      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
-      const r = await decide(item.id, 'engineer', { decision: 'accept', note: 'n' });
+    await whileLockHeld(async () => {
+      const r = await decide(item, 'engineer', { decision: 'accept', note: 'n' });
       expect(r.statusCode).toBe(503);
-      expect(r.json().message).toContain('Nothing was saved');
-    } finally {
-      await db.query('ROLLBACK');
-    }
+      expect(r.json().message).toBe(
+        'The energy figures are being updated. Nothing was saved; try again in a minute.',
+      );
+    });
     expect((await openOf('busy')).review).toBeNull();
   });
 
@@ -459,6 +494,15 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(open).toMatchObject({ id: done.id, status: 'open', current: { value: 600_000 } });
     const got = await call('GET', `/energy-guard/held/${done.id}`, 'viewer');
     expect(got.json()).toMatchObject({ status: 'open', review: null });
+    // the user still has the old values on the screen: nothing is saved
+    const stale = await decide(done, 'engineer', { decision: 'accept', note: 'n' });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().message).toBe(
+      'The counter readings have changed since you opened this. Nothing was saved; reload the list.',
+    );
+    expect(
+      (await db.query('SELECT 1 FROM energy_guard_review WHERE tag_id = $1', [tags.acc])).rowCount,
+    ).toBe(1);
     // a unit corrected later does not change what was reviewed
     await db.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [tags.acc]);
     const [old] = await held('status=reviewed&deviceId=acc');
@@ -469,11 +513,9 @@ describe('energy guard e2e (held readings and their review)', () => {
 
   it('waiting decisions leave the connections free for everyone else', async () => {
     const item = await openOf('busy');
-    await db.query('BEGIN');
-    try {
-      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
+    await whileLockHeld(async () => {
       const waiting = [1, 2, 3, 4, 5, 6].map(() =>
-        decide(item.id, 'engineer', { decision: 'accept', note: 'n' }).then((r) => r),
+        decide(item, 'engineer', { decision: 'accept', note: 'n' }).then((r) => r),
       );
       await new Promise((resolve) => setTimeout(resolve, 100));
       const started = Date.now();
@@ -490,9 +532,7 @@ describe('energy guard e2e (held readings and their review)', () => {
         expect(r.statusCode).toBe(503);
         expect(r.json().message).toContain('Nothing was saved');
       }
-    } finally {
-      await db.query('ROLLBACK');
-    }
+    });
   });
 
   it('the log lists the decisions newest first, per site and time', async () => {
@@ -502,6 +542,7 @@ describe('energy guard e2e (held readings and their review)', () => {
       'old',
       'two',
       'var',
+      'hag',
       'hag',
       'rep',
       'low',
@@ -513,7 +554,7 @@ describe('energy guard e2e (held readings and their review)', () => {
     );
     expect((await call('GET', '/energy-guard/reviews?siteId=s2', 'viewer')).json().total).toBe(0);
     const since = items[1].review!.reviewedAt;
-    expect((await call('GET', `/energy-guard/reviews?to=${since}`, 'viewer')).json().total).toBe(6);
+    expect((await call('GET', `/energy-guard/reviews?to=${since}`, 'viewer')).json().total).toBe(7);
   });
 
   it('a record without unit and limit source falls back to the tag unit and says no source', async () => {
@@ -530,9 +571,9 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('an accept is not "updated" when a later reading in the same minute holds the jump again', async () => {
     await meter('min', [1000, 2000, 500_000, 501_000]);
     const item = await openOf('min');
-    expect(
-      (await decide(item.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
-    ).toBe(200);
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
     await recount();
     expect(await total('min')).toBe(500_000);
     const later = new Date(Date.parse(at(2)) + 30_000).toISOString();
@@ -551,30 +592,35 @@ describe('energy guard e2e (held readings and their review)', () => {
     });
   });
 
-  it('409 names who rejected the reading through the jump next to it', async () => {
+  it('a reject names the jump it closed; that one says why on GET and on POST', async () => {
     await meter('nbr', [1000, 900_000, 1_800_000]);
     const [second, first] = await held('deviceId=nbr');
-    expect(
-      (
-        await decide(first.id, 'admin', {
-          decision: 'reject',
-          wrongReading: 'current',
-          note: 'spike',
-        })
-      ).statusCode,
-    ).toBe(200);
+    const rejected = await decide(first, 'admin', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'spike',
+    });
+    expect(rejected.statusCode).toBe(200);
+    expect(rejected.json().alsoClosed).toEqual([second.id]);
     expect(await held('deviceId=nbr')).toEqual([]);
-    const r = await decide(second.id, 'engineer', { decision: 'accept', note: 'n' });
-    expect(r.statusCode).toBe(409);
-    expect(r.json().details.review).toMatchObject({ reviewedBy: 'admin', decision: 'reject' });
+    for (const r of [
+      await call('GET', `/energy-guard/held/${second.id}`, 'viewer'),
+      await decide(second, 'engineer', { decision: 'accept', note: 'n' }),
+    ]) {
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({
+        message: 'One of its two readings was rejected by admin.',
+        details: { reviewedId: first.id, review: { reviewedBy: 'admin', decision: 'reject' } },
+      });
+    }
   });
 
   it('two held jumps in a row: with only the first accepted, it is not "held again"', async () => {
     await meter('row', [1000, 900_000, 1_800_000]);
     const [second, first] = await held('deviceId=row');
-    expect(
-      (await decide(first.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
-    ).toBe(200);
+    expect((await decide(first, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
     await recount();
     const done = (await call('GET', `/energy-guard/held/${first.id}`, 'viewer')).json();
     expect(done.review).toMatchObject({ totals: { status: 'updated' }, heldAgainId: null });
@@ -642,6 +688,38 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(list).toHaveLength(50);
   });
 
+  it('a saved decision has its audit entry even when it cannot be read back', async () => {
+    await meter('lost', [1000, 2000, 500_000, 501_000]);
+    const item = await openOf('lost');
+    const spy = jest
+      .spyOn(app.get(PgEnergyReviewRepository), 'byReviewId')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const r = await decide(item, 'engineer', { decision: 'accept', note: 'n' });
+    spy.mockRestore();
+    expect(r.statusCode).toBe(500);
+    expect(r.json().message).toBe(
+      'Your decision was saved, but it could not be shown. Reload the page.',
+    );
+    const count = async (sql: string) => (await db.query(sql)).rowCount;
+    expect(await count(`SELECT 1 FROM energy_guard_review WHERE device_id = 'lost'`)).toBe(1);
+    expect(
+      await count(
+        `SELECT 1 FROM app.audit_event WHERE action = 'energy_held_review' AND target_id = 'lost'`,
+      ),
+    ).toBe(1);
+  });
+
+  it('a kVAh meter has its limit in kVA; the list says which site', async () => {
+    await meter('vah', [1000, 2000, 500_000, 501_000], 's2', 'VAh');
+    expect(await openOf('vah')).toMatchObject({
+      siteId: 's2',
+      siteName: 'Second site',
+      unit: 'VAh',
+      jumpUnit: 'kVAh',
+      limitUnit: 'kVA',
+    });
+  });
+
   it('works with the rights of the API role (ems_app_rw) only', async () => {
     const c = new Client({ connectionString: fixture.dsn });
     await c.connect();
@@ -670,13 +748,22 @@ describe('energy guard e2e (held readings and their review)', () => {
       const { rows } = await repo.list('open', 'cur_time', { deviceId: 'far' }, 10, 0);
       const key = { tagId: rows[0].tag_id, prevUs: rows[0].prev_us, curUs: rows[0].cur_us };
       expect(await repo.readings(key, 10)).toHaveLength(4);
-      expect(await repo.review(key, 'accept', null, 'limited', 'n')).toBe('done');
+      const request = {
+        decision: 'accept' as const,
+        wrongReading: null,
+        by: 'limited',
+        note: 'n',
+        previousValue: Number(rows[0].prev_value),
+        currentValue: Number(rows[0].cur_value),
+      };
+      const saved = (await repo.review(key, request)) as SavedReview;
+      expect(await repo.byReviewId(saved.reviewId)).toMatchObject({ reviewed_by: 'limited' });
       expect(await repo.find(key)).toMatchObject({
         reviewed_by: 'limited',
         recount_waiting: true,
         limit_source: 'default',
       });
-      expect(await repo.review(key, 'accept', null, 'limited', 'n')).toBe('already');
+      expect(await repo.review(key, request)).toBe('not_held');
       expect((await repo.decidedBy(key))?.reviewed_by).toBe('limited');
     } finally {
       await c.end();

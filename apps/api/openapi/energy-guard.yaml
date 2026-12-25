@@ -39,7 +39,11 @@ paths:
           description: 'HeldEnergy plus readings[{time, value, unit, role, rejected}] (HeldEnergyDetail in contracts)'
         '400': { description: bad id, or SQL Server }
         '401': { description: not signed in }
-        '404': { description: not held }
+        '404': { description: not waiting for review (the reading may have changed) }
+        '409':
+          {
+            description: 'closed by the rejection of one of its readings; details {review, reviewedId}',
+          }
   /energy-guard/held/{id}/review:
     post:
       summary: Accept or reject a held reading (engineer and admin)
@@ -50,7 +54,9 @@ paths:
         (400) until the replacement record is designed. The reviewer is the signed-in user.
         The totals follow with the queued recount, normally within about 15 minutes: `review.totals.status` is
         `pending` until it has finished and `late` when 15 minutes have passed since the decision. An accepted jump
-        that is held again reads `held_again`.
+        that is held again reads `held_again`. `review.heldAgainOpen` says whether that item still waits.
+        `previousValue` and `currentValue` are the counter values the user was shown; if they differ now,
+        nothing is saved (409). `alsoClosed` in the answer lists the other held items a reject closed.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -60,19 +66,25 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [decision, note]
+              required: [decision, note, previousValue, currentValue]
               properties:
                 decision: { type: string, enum: [accept, reject] }
                 wrongReading: { type: string, enum: [previous, current], description: reject only }
                 note: { type: string, minLength: 1, maxLength: 500 }
+                previousValue: { type: number }
+                currentValue: { type: number }
       responses:
-        '200': { description: the reviewed HeldEnergy }
+        '200': { description: the reviewed HeldEnergy plus alsoClosed (EnergyReviewResult in contracts) }
         '400': { description: bad input, or SQL Server }
         '401': { description: not signed in }
         '403': { description: viewer or operator }
-        '404': { description: not held }
-        '409': { description: 'already reviewed; details.review says who decided, what and when' }
-        '503': { description: the energy calculation is running; nothing was saved }
+        '404': { description: not waiting for review (the reading may have changed) }
+        '409':
+          {
+            description: 'already decided (details {review, reviewedId}), or the counter values changed (no details); nothing was saved',
+          }
+        '500': { description: the decision was saved but could not be shown; reload }
+        '503': { description: the energy figures are being updated; nothing was saved }
   /energy-guard/reviews:
     get:
       summary: Log of the decisions on held readings, newest first

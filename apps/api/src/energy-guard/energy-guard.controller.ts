@@ -12,9 +12,9 @@ import {
 import {
   EnergyReviewRequest,
   EnergyReviewRequestSchema,
+  EnergyReviewResult,
   HELD_ENERGY_PAGE_SIZE,
   HELD_ENERGY_PAGE_SIZE_MAX,
-  HeldEnergy,
   HeldEnergyDetail,
   HeldEnergyPage,
 } from '@qtech-ems/contracts';
@@ -49,7 +49,9 @@ const PLAIN: Record<string, string> = {
   wrongReading:
     'For reject, say which reading was wrong: previous or current. Do not send it with accept.',
   note: 'Write a note of 1 to 500 characters.',
-  other: 'Send only decision, wrongReading and note.',
+  previousValue: 'Send the two counter values you were shown, as numbers.',
+  currentValue: 'Send the two counter values you were shown, as numbers.',
+  other: 'Send only decision, wrongReading, note, previousValue and currentValue.',
 };
 
 /** The request, or a 400 in plain English. */
@@ -99,23 +101,31 @@ export class EnergyGuardController {
     @Param('id') id: string,
     @Body() body: unknown,
     @Req() req: AuthedRequest,
-  ): Promise<HeldEnergy> {
+  ): Promise<EnergyReviewResult> {
     const request = readRequest(body);
     // the guard has put the user on the request; the name never comes from the body (shown as alarms show it)
-    const res = await this.guard.review(id, request, req.user!.displayName || req.user!.username);
+    const by = req.user!.displayName || req.user!.username;
+    const { reviewId, before, alsoClosed } = await this.guard.review(id, request, by);
+    // first thing after the commit: nothing that can fail lies between the saved decision and its audit entry.
+    // Like every audited action, a failed audit write is logged and does not fail the request.
     await this.audit.record(req, {
       action: 'energy_held_review',
       targetType: 'device',
-      targetId: res.deviceId,
+      targetId: before.deviceId,
       detail: {
         ...request,
-        reviewId: res.review!.id,
-        previousTime: res.previous.time,
-        currentTime: res.current.time,
-        jump: res.jump,
-        jumpUnit: res.jumpUnit,
+        reviewId,
+        previousTime: before.previous.time,
+        currentTime: before.current.time,
+        previousValue: before.previous.value,
+        currentValue: before.current.value,
+        unit: before.unit,
+        jump: before.jump,
+        jumpUnit: before.jumpUnit,
+        limit: before.limit,
+        limitUnit: before.limitUnit,
       },
     });
-    return res;
+    return this.guard.saved(reviewId, alsoClosed);
   }
 }

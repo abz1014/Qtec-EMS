@@ -46,8 +46,9 @@ export interface HeldRow {
   note: string | null;
   /** The recount of a reviewed jump has not finished: it is still queued, or the held row is still there. */
   recount_waiting: boolean;
-  /** Reject only: the id of the jump between the good readings, if that was held too. */
+  /** The id of the jump that is held again (see the contract), and whether it still waits for a decision. */
   held_again_id: string | null;
+  held_again_open: boolean;
 }
 
 export interface ReadingRow {
@@ -66,7 +67,25 @@ export interface HeldFilter {
   to?: Date;
 }
 
-export type ReviewOutcome = 'done' | 'not_held' | 'already' | 'bad' | 'busy';
+/** What was saved, read in the same transaction: the jump as it was, so the audit entry needs no later read. */
+export interface SavedReview {
+  reviewId: string;
+  held: HeldRow;
+  /** Reject: the other open jumps that had the rejected reading. */
+  alsoClosed: string[];
+}
+
+export type ReviewOutcome = SavedReview | 'not_held' | 'changed' | 'already' | 'bad' | 'busy';
+
+export interface ReviewRequest {
+  decision: EnergyReviewDecision;
+  wrongReading: 'previous' | 'current' | null;
+  by: string;
+  note: string;
+  /** The counter values the user was shown. */
+  previousValue: number;
+  currentValue: number;
+}
 
 /** The advisory lock of the energy calculation (and of ems_energy_review). */
 const ENERGY_LOCK = '297650028545';
@@ -92,7 +111,8 @@ const columns = (
 
 const OPEN = `SELECT ${columns('h')}, h.jump_unit, h.limit_source, h.held_at, ${METER},
     NULL::bigint AS review_id, NULL::text AS decision, NULL::bigint AS rejected_us, NULL::text AS reviewed_by,
-    NULL::timestamptz AS reviewed_at, NULL::text AS note, false AS recount_waiting, NULL::text AS held_again_id
+    NULL::timestamptz AS reviewed_at, NULL::text AS note, false AS recount_waiting, NULL::text AS held_again_id,
+    false AS held_again_open
   FROM public.energy_held_open h ${METER_JOIN('h')}`;
 
 /**
@@ -102,24 +122,36 @@ const OPEN = `SELECT ${columns('h')}, h.jump_unit, h.limit_source, h.held_at, ${
 const REVIEW_UNIT = `coalesce(v.unit, t.unit)`;
 const JUMP_UNIT = `CASE WHEN ${REVIEW_UNIT} ~* 'varh$' THEN 'kvarh' WHEN ${REVIEW_UNIT} ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END`;
 
-/** A later jump of the same tag that spans a rejected one: the stretch between the good readings. */
+const itemId = (a: string) =>
+  `${a}.tag_id || '.' || ${us(`${a}.prev_time`)} || '.' || ${us(`${a}.cur_time`)}`;
+
+/**
+ * A later jump of the same tag that spans a rejected one: the stretch between the good readings. `rank` puts one
+ * that still waits for a decision first.
+ */
 const spanning = (
   table: string,
-) => `SELECT x.tag_id || '.' || ${us('x.prev_time')} || '.' || ${us('x.cur_time')} AS id
+  rank: number,
+) => `SELECT ${rank} AS rank, x.prev_time, ${itemId('x')} AS id
   FROM public.${table} x
- WHERE v.decision = 'reject' AND x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
+ WHERE x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
    AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
 
 /**
  * An accepted jump that is out of the totals again: a held jump that overlaps it in time and is not the very jump
  * that was accepted (a later reading in the same minute, or a changed value, gives another jump).
  */
-const overlappingHeld = `SELECT x.tag_id || '.' || ${us('x.prev_time')} || '.' || ${us('x.cur_time')}
-  FROM public.energy_held x
+const overlapping = (
+  table: string,
+  rank: number,
+) => `SELECT ${rank} AS rank, x.prev_time, ${itemId('x')} AS id
+  FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
    AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
-       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)
- ORDER BY x.prev_time LIMIT 1`;
+       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)`;
+
+const first = (arms: string[]) =>
+  `(SELECT a.id FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time LIMIT 1)`;
 
 /**
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
@@ -131,12 +163,18 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
     (h.tag_id IS NOT NULL OR EXISTS (SELECT 1 FROM public.ems_late_range l
        WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
     ) AS recount_waiting,
-    CASE v.decision
-      WHEN 'reject' THEN
-        (SELECT a.id FROM (${spanning('energy_held')} UNION ALL ${spanning('energy_guard_review')}) a LIMIT 1)
-      WHEN 'accept' THEN (${overlappingHeld})
-    END AS held_again_id
+    again.id AS held_again_id,
+    EXISTS (SELECT 1 FROM public.energy_held_open o
+             WHERE o.tag_id = v.tag_id AND ${itemId('o')} = again.id) AS held_again_open
   FROM public.energy_guard_review v ${METER_JOIN('v')}
+  LEFT JOIN LATERAL (SELECT CASE v.decision
+      WHEN 'reject' THEN ${first([
+        spanning('energy_held_open', 1),
+        spanning('energy_held', 2),
+        spanning('energy_guard_review', 3),
+      ])}
+      WHEN 'accept' THEN ${first([overlapping('energy_held_open', 1), overlapping('energy_held', 2)])}
+    END AS id) again ON true
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
 
@@ -192,6 +230,11 @@ export class PgEnergyReviewRepository {
     return done[0] ?? null;
   }
 
+  async byReviewId(reviewId: string): Promise<HeldRow | null> {
+    const rows = await this.db.query<HeldRow>(`${REVIEWED} WHERE v.id = $1::bigint`, [reviewId]);
+    return rows[0] ?? null;
+  }
+
   /**
    * The review that decided this jump: its own, or the rejection of one of its two readings through the jump
    * next to it.
@@ -235,28 +278,17 @@ export class PgEnergyReviewRepository {
    * calculation is taken first, so the row that is checked is the row that is reviewed. When it is taken, the
    * connection is given back and the lock is tried again after a pause; then the answer is "busy".
    */
-  async review(
-    key: HeldKey,
-    decision: EnergyReviewDecision,
-    wrongReading: 'previous' | 'current' | null,
-    by: string,
-    note: string,
-  ): Promise<ReviewOutcome> {
+  async review(key: HeldKey, request: ReviewRequest): Promise<ReviewOutcome> {
     for (let attempt = 0; ; attempt++) {
-      const outcome = await this.tryReview(key, decision, wrongReading, by, note);
+      const outcome = await this.tryReview(key, request);
       if (outcome !== 'locked') return outcome;
       if (attempt >= LOCK_RETRY_MS.length) return 'busy';
       await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_MS[attempt]));
     }
   }
 
-  private async tryReview(
-    key: HeldKey,
-    decision: EnergyReviewDecision,
-    wrongReading: 'previous' | 'current' | null,
-    by: string,
-    note: string,
-  ): Promise<ReviewOutcome | 'locked'> {
+  private async tryReview(key: HeldKey, request: ReviewRequest): Promise<ReviewOutcome | 'locked'> {
+    const { decision, wrongReading, by, note } = request;
     try {
       return await this.db.transaction(async (tx) => {
         const [lock] = await tx.query<{ got: boolean }>(
@@ -266,23 +298,37 @@ export class PgEnergyReviewRepository {
         // ems_energy_review takes the same lock, which this transaction now holds, so it does not wait for it.
         // This limit is for any other lock it meets.
         await tx.execute(`SET LOCAL lock_timeout = '2s'`);
-        const [held] = await tx.query<{ prev_time: string; cur_time: string }>(
-          `SELECT h.prev_time::text AS prev_time, h.cur_time::text AS cur_time
-             FROM public.energy_held h WHERE ${keyMatch('h')}`,
+        // the times as text too: a Date would lose the microseconds
+        const [held] = await tx.query<HeldRow & { prev_text: string; cur_text: string }>(
+          `SELECT o.*, x.prev_time::text AS prev_text, x.cur_time::text AS cur_text
+             FROM (${OPEN} WHERE ${keyMatch('h')}) o
+             JOIN public.energy_held x ON x.tag_id = o.tag_id AND x.prev_time = o.prev_time`,
           params(key),
         );
         if (!held) return 'not_held';
-        const rejected =
-          wrongReading === null
-            ? null
-            : wrongReading === 'previous'
-              ? held.prev_time
-              : held.cur_time;
-        await tx.execute(
+        if (
+          Number(held.prev_value) !== request.previousValue ||
+          Number(held.cur_value) !== request.currentValue
+        ) {
+          return 'changed';
+        }
+        let rejected: string | null = null;
+        let alsoClosed: string[] = [];
+        if (wrongReading !== null) {
+          rejected = wrongReading === 'previous' ? held.prev_text : held.cur_text;
+          const others = await tx.query<{ id: string }>(
+            `SELECT ${itemId('h')} AS id FROM public.energy_held_open h
+              WHERE h.tag_id = $1 AND $2::timestamptz IN (h.prev_time, h.cur_time) AND h.prev_time <> $3::timestamptz
+              ORDER BY h.prev_time`,
+            [key.tagId, rejected, held.prev_text],
+          );
+          alsoClosed = others.map((x) => x.id);
+        }
+        const [saved] = await tx.query<{ review_id: string }>(
           `SELECT review_id FROM public.ems_energy_review($1, $2::timestamptz, $3, $4::timestamptz, $5, $6)`,
-          [key.tagId, held.prev_time, decision, rejected, by, note],
+          [key.tagId, held.prev_text, decision, rejected, by, note],
         );
-        return 'done';
+        return { reviewId: String(saved.review_id), held, alsoClosed };
       });
     } catch (err) {
       const code = (err as { code?: string }).code;

@@ -33,13 +33,16 @@ export const HELD_ENERGY_CONTEXT_READINGS = 10;
 
 /**
  * Body of POST /energy-guard/held/:id/review. The reviewer's name is taken from the session, never from the body.
- * `wrongReading` goes with `reject` only.
+ * `wrongReading` goes with `reject` only. `previousValue` and `currentValue` are the two counter values the user was
+ * shown (`previous.value`, `current.value`): if they are different now, nothing is saved and the answer is 409.
  */
 export const EnergyReviewRequestSchema = /* @__PURE__ */ z
   .object({
     decision: /* @__PURE__ */ z.enum(ENERGY_REVIEW_REQUEST_DECISIONS),
     wrongReading: /* @__PURE__ */ z.enum(ENERGY_REVIEW_READINGS).optional(),
     note: /* @__PURE__ */ z.string().trim().min(1, "a note is required").max(ENERGY_REVIEW_NOTE_MAX),
+    previousValue: /* @__PURE__ */ z.number(),
+    currentValue: /* @__PURE__ */ z.number(),
   })
   .strict()
   .refine((b) => (b.decision === "reject") === (b.wrongReading !== undefined), {
@@ -85,6 +88,8 @@ export const EnergyReviewSchema = /* @__PURE__ */ z.object({
    * The id of that item.
    */
   heldAgainId: /* @__PURE__ */ z.string().nullable(),
+  /** The item of `heldAgainId` is still waiting for a decision; false when there is none. */
+  heldAgainOpen: /* @__PURE__ */ z.boolean(),
 });
 export type EnergyReview = z.infer<typeof EnergyReviewSchema>;
 
@@ -124,6 +129,13 @@ export const HeldEnergySchema = /* @__PURE__ */ z.object({
   review: /* @__PURE__ */ EnergyReviewSchema.nullable(),
 });
 export type HeldEnergy = z.infer<typeof HeldEnergySchema>;
+
+/** The answer to POST /energy-guard/held/:id/review. */
+export const EnergyReviewResultSchema = /* @__PURE__ */ HeldEnergySchema.extend({
+  /** Reject: the other held items that had the rejected reading, so they are closed too. Empty otherwise. */
+  alsoClosed: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string()),
+});
+export type EnergyReviewResult = z.infer<typeof EnergyReviewResultSchema>;
 
 /** GET /energy-guard/held and GET /energy-guard/reviews. */
 export const HeldEnergyPageSchema = /* @__PURE__ */ z.object({

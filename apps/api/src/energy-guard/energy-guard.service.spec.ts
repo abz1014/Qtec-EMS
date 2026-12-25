@@ -11,7 +11,7 @@ describe('energy guard service', () => {
   );
 
   it('answers 400 on SQL Server, before anything is read', async () => {
-    const body = { decision: 'accept' as const, note: 'n' };
+    const body = { decision: 'accept' as const, note: 'n', previousValue: 1, currentValue: 2 };
     await expect(service.list('open', 'cur_time', {}, 1, 50)).rejects.toBeInstanceOf(
       BadRequestException,
     );
@@ -91,35 +91,59 @@ describe('energy guard service', () => {
       transaction: () => Promise.reject(Object.assign(new Error('cancelled'), { code })),
     } as unknown as AppDbService;
     const busy = new EnergyGuardService(new PgEnergyReviewRepository(db), {} as AppConfig);
-    await expect(
-      busy.review('1.2.3', { decision: 'accept', note: 'n' }, 'u'),
-    ).rejects.toBeInstanceOf(ServiceUnavailableException);
+    const body = { decision: 'accept' as const, note: 'n', previousValue: 1, currentValue: 2 };
+    await expect(busy.review('1.2.3', body, 'u')).rejects.toBeInstanceOf(
+      ServiceUnavailableException,
+    );
   });
 
-  it('tries again for the lock without keeping a connection, then says busy', async () => {
-    let free = 0;
-    let transactions = 0;
-    const db = {
-      transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
-        transactions += 1;
-        const got = transactions >= free;
-        return fn({
-          query: async (sql: string) =>
-            sql.includes('try_advisory') ? [{ got }] : [{ prev_time: 'p', cur_time: 'c' }],
-          execute: async () => 1,
-        });
-      },
-    } as unknown as AppDbService;
-    const repo = new PgEnergyReviewRepository(db);
-    const review = () =>
-      repo.review({ tagId: 1, prevUs: '1', curUs: '2' }, 'accept', null, 'u', 'n');
-    free = 2;
-    expect(await review()).toBe('done');
-    expect(transactions).toBe(2);
-    free = 99;
-    transactions = 0;
-    expect(await review()).toBe('busy');
-    expect(transactions).toBe(3);
+  it('tries again after 0.3 s and 0.7 s without keeping a connection, then says busy', async () => {
+    jest.useFakeTimers({ now: 0 });
+    try {
+      let free = 99;
+      const tried: number[] = [];
+      const db = {
+        transaction: async (fn: (tx: unknown) => Promise<unknown>) => {
+          tried.push(Date.now());
+          const got = tried.length >= free;
+          return fn({
+            query: async (sql: string) =>
+              sql.includes('try_advisory')
+                ? [{ got }]
+                : sql.includes('ems_energy_review')
+                  ? [{ review_id: '9' }]
+                  : [{ prev_value: '1', cur_value: '2', prev_text: 'p', cur_text: 'c' }],
+            execute: async () => 1,
+          });
+        },
+      } as unknown as AppDbService;
+      const repo = new PgEnergyReviewRepository(db);
+      const review = () =>
+        repo.review(
+          { tagId: 1, prevUs: '1', curUs: '2' },
+          {
+            decision: 'accept',
+            wrongReading: null,
+            by: 'u',
+            note: 'n',
+            previousValue: 1,
+            currentValue: 2,
+          },
+        );
+      let done: unknown;
+      void review().then((r) => (done = r));
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(done).toBe('busy');
+      expect(tried).toEqual([0, 300, 1000]);
+      tried.length = 0;
+      free = 2;
+      void review().then((r) => (done = r));
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(done).toMatchObject({ reviewId: '9' });
+      expect(tried).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('reads an id as tag and two times in microseconds', () => {
