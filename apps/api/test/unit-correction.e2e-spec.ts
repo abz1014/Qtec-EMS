@@ -4,7 +4,9 @@
  * the database's decompression limit is set to 1, so the correction works only if it lifts the limit for its own
  * transaction. "Held" is what the collector's config sync writes: tag.meta.pending_unit and pending_factor.
  */
+import { AUDIT_ACTION_LABELS } from '@qtech-ems/contracts';
 import { Client } from 'pg';
+import { PgUnitCorrectionRepository } from '../src/app-db/pg-unit-correction.repositories';
 import { runCli, type CliIo } from '../src/cli/run';
 import { correctUnitCommand, type CorrectionStep } from '../src/cli/unit-correction';
 import { Fixture, createFixture } from './db-fixture';
@@ -187,9 +189,17 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     expect(r.code).toBe(0);
     expect(r.out).toContain('meter   mtr-10 (Meter 10)');
     expect(r.out).toContain('factor  1000');
-    expect(r.out).toContain('831 -> 831000');
+    expect(r.out).toContain("times are in the site's time zone (Asia/Karachi)");
+    expect(r.out).toContain('2026-03-02 05:01:00  831 kWh -> 831000 Wh (= 831 kWh)');
     expect(r.out).toContain('4 readings');
-    expect(r.out).toContain('--confirm-factor 1000');
+    expect(r.out).toContain(
+      'Check on the display of THIS meter (Meter 10): it must show about 1,231 kWh. If it does not, stop.',
+    );
+    expect(r.out).toContain('Take a backup');
+    expect(r.out).toMatch(
+      /\n {2}--apply --confirm-meter mtr-10 --confirm-factor 1000 --reason "<why>"$/,
+    );
+    expect(r.out).not.toContain('counter reset');
     expect(await dump(tag)).toBe(before);
     expect(await audits()).toEqual([]);
   });
@@ -201,6 +211,8 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       const r = await cli([...REAL.slice(0, i), ...REAL.slice(i + 2)]);
       expect([drop, r.code]).toEqual([drop, 2]);
     }
+    const otherMeter = REAL.map((a, i) => (REAL[i - 1] === '--confirm-meter' ? 'mtr-11' : a));
+    expect((await cli(otherMeter)).code).toBe(2);
     const wrong = REAL.map((a, i) => (REAL[i - 1] === '--confirm-factor' ? '1000000' : a));
     expect((await cli(wrong)).code).toBe(2);
     await expect(correct(tag, 1000000)).rejects.toThrow(/the factor to correct by is 1000/);
@@ -410,6 +422,200 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     expect(Number(sum[0].s)).toBe(400);
   });
 
+  it('explains a wrong name, names an unknown option, and refuses SQL Server', async () => {
+    const before = await dump(tag);
+    const meter = await cli(['--meter', 'MTR-10', '--counter', 'e_import']);
+    expect(meter.code).toBe(1);
+    expect(meter.out).toContain('there is no meter "MTR-10" (capital and small letters count)');
+    const key = await cli(['--meter', 'mtr-10', '--counter', 'e_imprt']);
+    expect(key.code).toBe(1);
+    expect(key.out).toContain(
+      'meter "mtr-10" (Meter 10) has no counter "e_imprt"; its counters are: e_import',
+    );
+    const typo = await cli([...BASE, '--aply']);
+    expect(typo.code).toBe(2);
+    expect(typo.out).toContain('unknown option --aply');
+    const x = io();
+    expect(
+      await runCli(['counters', 'correct-unit', ...REAL], { ...env(), DB_ENGINE: 'mssql' }, x),
+    ).toBe(2);
+    expect(x.text()).toContain('not available on SQL Server');
+    expect(await dump(tag)).toBe(before);
+  });
+
+  it('tells a login without rights to use the owner login', async () => {
+    const x = io();
+    const url = `${fixture.dsn}${fixture.dsn.includes('?') ? '&' : '?'}options=-c%20role%3Dems_app_rw`;
+    const code = await runCli(['counters', 'correct-unit', ...REAL], { DATABASE_URL: url }, x);
+    expect(code).toBe(1);
+    expect(x.text()).toContain('Use the database owner login');
+  });
+
+  it('labels the audit entry', () => {
+    expect(AUDIT_ACTION_LABELS.counter_unit_correction).toBe('Stored meter unit corrected');
+  });
+
+  it('a busy database: a refresh is retried, then says to run again; a deadlock changes nothing', async () => {
+    const busy = Object.assign(new Error('could not refresh due to a concurrent refresh'), {
+      code: '55P03',
+    });
+    const before = await dump(tag);
+    const deadlock = jest
+      .spyOn(PgUnitCorrectionRepository.prototype, 'correct')
+      .mockRejectedValueOnce(Object.assign(new Error('deadlock detected'), { code: '40P01' }));
+    const a = io();
+    expect(await correctUnitCommand(APPLY(), true, env(), a)).toBe(1);
+    expect(a.text()).toContain('Nothing was changed');
+    deadlock.mockRestore();
+    expect(await dump(tag)).toBe(before);
+
+    const refreshing = jest
+      .spyOn(PgUnitCorrectionRepository.prototype, 'refresh')
+      .mockRejectedValue(busy);
+    const b = io();
+    expect(await correctUnitCommand(APPLY(), true, env(), b, undefined, 0)).toBe(1);
+    expect(b.text()).toContain('The values are corrected');
+    expect(refreshing).toHaveBeenCalledTimes(5);
+    refreshing.mockRestore();
+    const once = jest
+      .spyOn(PgUnitCorrectionRepository.prototype, 'refresh')
+      .mockRejectedValueOnce(busy);
+    expect(await correctUnitCommand(APPLY(), true, env(), io(), undefined, 0)).toBe(0);
+    once.mockRestore();
+    await expectCorrected();
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('refuses a history whose newer or older part is already in the other unit, also at a factor of 100', async () => {
+    for (const [name, factor, values] of [
+      ['e_down', 1000, [730_000, 731_000, 732, 733]],
+      ['e_up100', 100, [500, 501, 50_200]],
+      ['e_down100', 100, [50_000, 50_100, 502]],
+    ] as const) {
+      const id = await counter('mtr-10', name, 'Wh');
+      await insert(
+        id,
+        values.map((v, i) => [M(i), v]),
+      );
+      await hold(id, 'Wh', String(factor));
+      await expect(correct(id, factor)).rejects.toThrow(/another unit/);
+      expect(await readings(id)).toEqual(values);
+    }
+  });
+
+  it('the dry run prints every counter reset, not a rollover', async () => {
+    const id = await counter('mtr-10', 'e_reset', 'kWh', { rollover_modulus: '10000' });
+    await insert(id, [
+      [0, 9990],
+      [M(1), 5],
+      [M(2), 4000],
+      [M(3), 3000],
+    ]);
+    await hold(id, 'Wh', '1000');
+    const r = await cli(['--meter', 'mtr-10', '--counter', 'e_reset']);
+    expect(r.code).toBe(0);
+    expect(r.out.match(/counter reset at .*/g)).toEqual([
+      'counter reset at 2026-03-02 05:03:00: check that the unit was the same before and after',
+    ]);
+  });
+
+  it('a rollover minute is multiplied, and the rollover size follows', async () => {
+    const id = await counter('mtr-10', 'e_roll', 'kWh', { rollover_modulus: '1000' });
+    await insert(id, [
+      [0, 990],
+      [M(1), 995],
+      [M(2), 5],
+      [M(3), 8],
+    ]);
+    await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+    await c.query(
+      `UPDATE tag SET meta = meta || '{"pending_rollover_modulus": "1000000"}' WHERE id = $1`,
+      [id],
+    );
+    await hold(id, 'Wh', '1000');
+    await correct(id, 1000);
+    const r = await rows(
+      `SELECT delta::text, status FROM energy_1m WHERE tag_id = $1 ORDER BY bucket`,
+      [id],
+    );
+    expect(r).toEqual([
+      { delta: '5000', status: 0 },
+      { delta: '10000', status: 3 },
+      { delta: '3000', status: 0 },
+    ]);
+  });
+
+  it('rounds to the nearest whole unit, halves up', async () => {
+    const id = await counter('mtr-10', 'e_round', 'Wh', { counter_factor: '1000' });
+    await insert(id, [
+      [0, 12_499],
+      [M(1), 12_500],
+      [M(2), 13_501],
+    ]);
+    await hold(id, 'Wh', '1');
+    await correct(id, 0.001);
+    expect(await readings(id)).toEqual([12, 13, 14]);
+  });
+
+  it('names a reading that would be too large, and changes nothing', async () => {
+    const id = await counter('mtr-10', 'e_big', 'kWh');
+    await insert(id, [
+      [0, 5],
+      [M(1), 1e17],
+    ]);
+    await hold(id, 'Wh', '1000');
+    await expect(correct(id, 1000)).rejects.toThrow(
+      /reading at 2026-03-02T00:01:00Z \(value 100000000000000000\) is too large/,
+    );
+    expect(await readings(id)).toEqual([5, 1e17]);
+  });
+
+  it('refreshes the totals up to the last day of the history', async () => {
+    await insert(tag, [[10 * DAY + M(1), 1240]]);
+    await c.query(`SELECT ems_compute_energy($1, $2)`, [at(10 * DAY), at(11 * DAY)]);
+    await refresh();
+    expect((await cli(REAL)).code).toBe(0);
+    for (const rollup of ['energy_1h', 'energy_1d']) {
+      const r = await rows(
+        `SELECT sum(energy)::text AS s FROM ${rollup} WHERE tag_id = $1 AND bucket >= $2`,
+        [tag, at(9 * DAY)],
+      );
+      expect([rollup, r[0].s]).toEqual([rollup, '9000']);
+    }
+  });
+
+  it('waits for the energy jobs', async () => {
+    const jobs = await connect();
+    try {
+      await jobs.query(`SELECT pg_advisory_lock(297650028545)`);
+      await c.query(`SET lock_timeout = '1s'`);
+      await expect(correct(tag, 1000)).rejects.toThrow(/lock timeout/);
+    } finally {
+      await jobs.end();
+    }
+  });
+
+  it('reads the counter again after the collector has changed what it asks for', async () => {
+    const collector = await connect();
+    try {
+      await collector.query('BEGIN');
+      await collector.query(
+        `UPDATE tag SET meta = meta || '{"pending_factor": "100"}' WHERE id = $1`,
+        [tag],
+      );
+      const running = correct(tag, 1000).then(
+        () => 'corrected',
+        (e: Error) => e.message,
+      );
+      await new Promise((r) => setTimeout(r, 1000));
+      await collector.query('COMMIT');
+      expect(await running).toContain('the factor to correct by is 100');
+      expect(await readings(tag)).toEqual([731, 831, 931, 1231]);
+    } finally {
+      await collector.end();
+    }
+  });
+
   describe('with the Max kW guard (0029)', () => {
     // default limit 5000 kW x 1.5 = 125 kWh in one minute; judged from long before the test data
     let id: number;
@@ -521,6 +727,72 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
         limit_source: 'default',
       });
       expect(carried).toHaveLength(2);
+    });
+
+    it('keeps "meter replaced" on a jump that is still above the limit', async () => {
+      // 1 kWh, then 4000 kWh in one minute (held before and after), then 1 kWh
+      await guarded({}, [
+        [M(0), 1000],
+        [M(1), 1001],
+        [M(2), 5001],
+        [M(3), 5002],
+      ]);
+      await c.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [id]);
+      await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+      await review(2, 'meter_replaced', null);
+      await hold(id, 'Wh', '1000');
+      await correct(id, 1000);
+      expect(await heldAt()).toEqual([[2, 4_000_000]]);
+      expect(await counted()).toBe(2000);
+    });
+
+    it('with a factor of 1 the held list shows the size in the new unit', async () => {
+      await guarded({}, []);
+      await c.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [id]);
+      await insert(id, [
+        [M(0), 1000],
+        [M(1), 201_000],
+      ]);
+      await c.query(`SELECT ems_compute_energy($1, $2)`, [at(-DAY), at(DAY)]);
+      const kwh = async () =>
+        (
+          await rows(`SELECT jump_kwh::float8 AS k FROM energy_held_open WHERE tag_id = $1`, [id])
+        ).map((r) => r.k);
+      expect(await kwh()).toEqual([200_000]);
+      await hold(id, 'Wh', '1');
+      await correct(id, 1);
+      expect(await kwh()).toEqual([200]);
+    });
+
+    it('looks for new jumps with the lowest limit the meter ever had', async () => {
+      await guarded({}, [
+        [M(0), 1000],
+        [M(1), 1001],
+        [M(2), 1101],
+        [M(3), 1102],
+      ]);
+      // from 2021 on: 100 kW, so more than 2.5 kWh a minute is held; before that the default stays
+      await c.query(
+        `INSERT INTO energy_guard_limit (device_id, effective_from, max_kw, tolerance, source)
+         VALUES ('mtr-10', '2021-01-01Z', 100, 1.5, 'entered')`,
+      );
+      await hold(id, 'Wh', '1000');
+      await correct(id, 1000);
+      expect(await heldAt()).toEqual([[2, 100_000]]);
+    });
+
+    it('a second correction copies only the reviews of the values as they are now', async () => {
+      await tooBig();
+      await review(2, 'accept', null);
+      await correct(id, 0.001);
+      await c.query(`SELECT ems_finish_unit_correction(id) FROM ems_unit_correction`);
+      await hold(id, 'Wh', '10');
+      await correct(id, 10);
+      const r = await rows(
+        `SELECT cur_value::text AS v FROM energy_guard_review WHERE tag_id = $1 ORDER BY id`,
+        [id],
+      );
+      expect(r.map((x) => x.v)).toEqual(['2100000', '2100', '21000']);
     });
 
     it('"meter replaced" that would now be counted is refused and nothing changes', async () => {
