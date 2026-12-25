@@ -15,7 +15,7 @@ import { useActiveSite } from '@/shared/site';
 import { RecentFiles } from './RecentFiles';
 import { ReportDocument } from './ReportDocument';
 import { rangeText } from './periods';
-import { loadDocs, parseRunDoc, periodCell, type RunDoc } from './savedRuns';
+import { loadDocs, parseRunDoc, periodCell, savedTotalBlock, type RunDoc } from './savedRuns';
 import { sampleView } from './sample';
 import { templateById, templateByTitle } from './templates';
 import { useStoredRunCost } from './useEnergyReport';
@@ -256,7 +256,8 @@ function RunBody({
   const server = run.kind === 'server' ? run.doc : null;
   const settingsFactor = energy ? (energy.emissionFactorKgPerKwh ?? null) : null;
   const view = useMemo(() => {
-    if (energy) return energyView(energy, cost, settingsFactor);
+    if (energy)
+      return energyView(energy, cost, settingsFactor, false, savedTotalBlock(energy) ?? undefined);
     // A server run reopens as it was saved: the stored model, nothing recomputed.
     if (server) return modelView(server.model);
     const d = legacy!;
@@ -309,7 +310,10 @@ function RunBody({
         back: { label: 'Back to saved reports', onClick: () => nav('/saved-reports') },
         onCsv: () =>
           energy
-            ? downloadText(reportFileName(energy), reportCsv(energy))
+            ? downloadText(
+                reportFileName(energy),
+                reportCsv(energy, savedTotalBlock(energy) ?? undefined),
+              )
             : downloadText(
                 `${tpl.slug}-${(server?.params.from ?? legacy?.from ?? run.doc.generatedAt).slice(0, 10)}.csv`,
                 toCsv({ header: view.headers, rows: csvRows(view) }),
