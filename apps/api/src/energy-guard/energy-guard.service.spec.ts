@@ -1,4 +1,5 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import type { AppDbService } from '../app-db/app-db.service';
 import { HeldRow, PgEnergyReviewRepository } from '../app-db/pg-energy-review.repositories';
 import type { AppConfig } from '../config';
 import { EnergyGuardService, parseHeldId, toHeldEnergy } from './energy-guard.service';
@@ -25,6 +26,7 @@ describe('energy guard service', () => {
       decision: 'accept',
       reviewed_at: at,
       recount_waiting: true,
+      held_again_id: null,
       prev_time: at,
       cur_time: at,
       jump_unit: 'kWh',
@@ -43,6 +45,55 @@ describe('energy guard service', () => {
       status: 'updated',
       expectedBy: null,
     });
+  });
+
+  it('never says updated for an accept that is held again', () => {
+    const at = new Date('2026-12-24T10:00:00Z');
+    const row = {
+      review_id: '1',
+      decision: 'accept',
+      reviewed_at: at,
+      recount_waiting: false,
+      held_again_id: '1.2.3',
+      prev_time: at,
+      cur_time: at,
+      jump_unit: 'kWh',
+      held_at: null,
+      retired_at: null,
+      rejected_us: null,
+    } as unknown as HeldRow;
+    const of = (r: Partial<HeldRow>) => toHeldEnergy({ ...row, ...r }, at.getTime()).review!.totals;
+    expect(of({}).status).toBe('held_again');
+    expect(of({ recount_waiting: true }).status).toBe('pending');
+    expect(of({ decision: 'reject' }).status).toBe('updated');
+  });
+
+  it('allows for at least one minute between the readings', () => {
+    const at = (seconds: number) => new Date(Date.UTC(2026, 11, 24, 10, 0, seconds));
+    const allowed = (seconds: number) =>
+      toHeldEnergy({
+        review_id: null,
+        prev_time: at(0),
+        cur_time: at(seconds),
+        limit_kw: '5000',
+        tolerance: '1.5',
+        jump_unit: 'kWh',
+        held_at: null,
+        retired_at: null,
+      } as unknown as HeldRow).allowed;
+    expect(allowed(20)).toBe(125);
+    expect(allowed(60)).toBe(125);
+    expect(allowed(120)).toBe(250);
+  });
+
+  it.each(['55P03', '57014'])('answers 503 when the database gives %s', async (code) => {
+    const db = {
+      transaction: () => Promise.reject(Object.assign(new Error('cancelled'), { code })),
+    } as unknown as AppDbService;
+    const busy = new EnergyGuardService(new PgEnergyReviewRepository(db), {} as AppConfig);
+    await expect(
+      busy.review('1.2.3', { decision: 'accept', note: 'n' }, 'u'),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('reads an id as tag and two times in microseconds', () => {

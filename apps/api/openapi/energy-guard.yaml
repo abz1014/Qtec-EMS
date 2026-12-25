@@ -36,7 +36,7 @@ paths:
         - { name: id, in: path, required: true, schema: { type: string } }
       responses:
         '200':
-          description: 'HeldEnergy plus readings[{time, value, role, rejected}] (HeldEnergyDetail in contracts)'
+          description: 'HeldEnergy plus readings[{time, value, unit, role, rejected}] (HeldEnergyDetail in contracts)'
         '400': { description: bad id, or SQL Server }
         '401': { description: not signed in }
         '404': { description: not held }
@@ -49,7 +49,8 @@ paths:
         (`review.heldAgainId`, filled once the recount has run). A decision is final. `meter_replaced` is refused
         (400) until the replacement record is designed. The reviewer is the signed-in user.
         The totals follow with the queued recount, normally within about 15 minutes: `review.totals.status` is
-        `pending` until it has finished and `late` when 15 minutes have passed since the decision.
+        `pending` until it has finished and `late` when 15 minutes have passed since the decision. An accepted jump
+        that is held again reads `held_again`.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:

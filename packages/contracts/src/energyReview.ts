@@ -51,16 +51,25 @@ export type EnergyReviewRequest = z.infer<typeof EnergyReviewRequestSchema>;
 /**
  * Whether the totals already show the decision. `pending`: the recount is queued, normally done within about 15
  * minutes of the decision (`expectedBy`). `late`: that time has passed and the recount is still waiting.
- * `updated`: the totals include it. `unchanged`: the decision changes no total (meter replaced).
+ * `updated`: the totals include it. `held_again`: accepted, but a jump over the same time is held again (a later
+ * reading in the same minute, or a changed value), so it is out of the totals: see `heldAgainId`.
+ * `unchanged`: the decision changes no total (meter replaced).
+ *
+ * A finished decision can stop being finished: when other late data for the same time is queued, it reads `pending`
+ * again, or `late` once 15 minutes have passed since the decision.
  */
 export const EnergyReviewTotalsSchema = /* @__PURE__ */ z.object({
-  status: /* @__PURE__ */ z.enum(["pending", "late", "updated", "unchanged"]),
+  status: /* @__PURE__ */ z.enum(["pending", "late", "updated", "held_again", "unchanged"]),
   /** Decision time plus 15 minutes; set while `pending` or `late`. */
   expectedBy: /* @__PURE__ */ z.string().nullable(),
 });
 export type EnergyReviewTotals = z.infer<typeof EnergyReviewTotalsSchema>;
 
 export const EnergyReviewSchema = /* @__PURE__ */ z.object({
+  /**
+   * The key of a row in the reviewed list and the log. The item `id` is not unique there: a unit correction copies a
+   * decision into the new unit, and a changed reading can be decided twice.
+   */
   id: /* @__PURE__ */ z.string(),
   decision: /* @__PURE__ */ z.enum(ENERGY_REVIEW_DECISIONS),
   wrongReading: /* @__PURE__ */ z.enum(ENERGY_REVIEW_READINGS).nullable(),
@@ -68,7 +77,10 @@ export const EnergyReviewSchema = /* @__PURE__ */ z.object({
   reviewedAt: /* @__PURE__ */ z.string(),
   note: /* @__PURE__ */ z.string(),
   totals: EnergyReviewTotalsSchema,
-  /** Reject only: the stretch between the good readings was held again; the id of that new item. */
+  /**
+   * Reject: the stretch between the good readings was held again. Accept: a jump over the same time is held again.
+   * The id of that item.
+   */
   heldAgainId: /* @__PURE__ */ z.string().nullable(),
 });
 export type EnergyReview = z.infer<typeof EnergyReviewSchema>;
@@ -119,10 +131,15 @@ export const HeldEnergyPageSchema = /* @__PURE__ */ z.object({
 });
 export type HeldEnergyPage = z.infer<typeof HeldEnergyPageSchema>;
 
-/** GET /energy-guard/held/:id. `readings` are good readings in time order. */
+/**
+ * GET /energy-guard/held/:id. `readings` are good readings as stored now, in time order; the two readings of the jump
+ * are always among them. Each has its own `unit`: after a unit correction it can differ from the item's `unit`, which
+ * is the one the decision was taken in, so never compare the two without it.
+ */
 export const HeldEnergyDetailSchema = /* @__PURE__ */ HeldEnergySchema.extend({
   readings: /* @__PURE__ */ z.array(
     /* @__PURE__ */ ReadingSchema.extend({
+      unit: /* @__PURE__ */ z.string().nullable(),
       /** Marks the two readings of this jump. */
       role: /* @__PURE__ */ z.enum(ENERGY_REVIEW_READINGS).nullable(),
       /** A review marked this reading as wrong. */

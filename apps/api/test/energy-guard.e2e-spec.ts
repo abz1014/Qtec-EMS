@@ -461,8 +461,28 @@ describe('energy guard e2e (held readings and their review)', () => {
     // a unit corrected later does not change what was reviewed
     await db.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [tags.acc]);
     const [old] = await held('status=reviewed&deviceId=acc');
+    expect(old.review).toMatchObject({ totals: { status: 'held_again' }, heldAgainId: open.id });
     expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', jump: 498, limitSource: 'default' });
     await db.query(`UPDATE tag SET unit = 'Wh' WHERE id = $1`, [tags.acc]);
+  });
+
+  it('waiting decisions leave the connections free for everyone else', async () => {
+    const item = await openOf('busy');
+    await db.query('BEGIN');
+    try {
+      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
+      const waiting = [1, 2, 3].map(() =>
+        decide(item.id, 'engineer', { decision: 'accept', note: 'n' }).then((r) => r),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect((await call('GET', '/devices', 'viewer')).statusCode).toBe(200);
+      for (const r of await Promise.all(waiting)) {
+        expect(r.statusCode).toBe(503);
+        expect(r.json().message).toContain('Nothing was saved');
+      }
+    } finally {
+      await db.query('ROLLBACK');
+    }
   });
 
   it('the log lists the decisions newest first, per site and time', async () => {
@@ -495,6 +515,109 @@ describe('energy guard e2e (held readings and their review)', () => {
     );
     const [old] = await held('status=reviewed&deviceId=busy');
     expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', limitSource: null, heldAt: null });
+  });
+
+  it('an accept is not "updated" when a later reading in the same minute holds the jump again', async () => {
+    await meter('min', [1000, 2000, 500_000, 501_000]);
+    const item = await openOf('min');
+    expect(
+      (await decide(item.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
+    ).toBe(200);
+    await recount();
+    expect(await total('min')).toBe(500_000);
+    const later = new Date(Date.parse(at(2)) + 30_000).toISOString();
+    await db.query(
+      'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, 500500, 0)',
+      [later, tags.min],
+    );
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.min, at(-1)]);
+    expect(await total('min')).toBe(1500);
+    const again = await openOf('min');
+    expect(again).toMatchObject({ current: { time: later, value: 500_500 } });
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'held_again', expectedBy: null },
+      heldAgainId: again.id,
+    });
+  });
+
+  it('409 names who rejected the reading through the jump next to it', async () => {
+    await meter('nbr', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=nbr');
+    expect(
+      (
+        await decide(first.id, 'admin', {
+          decision: 'reject',
+          wrongReading: 'current',
+          note: 'spike',
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(await held('deviceId=nbr')).toEqual([]);
+    const r = await decide(second.id, 'engineer', { decision: 'accept', note: 'n' });
+    expect(r.statusCode).toBe(409);
+    expect(r.json().details.review).toMatchObject({ reviewedBy: 'admin', decision: 'reject' });
+  });
+
+  it('after a unit correction every reading has its unit, the copy is the one shown, and rejected stays right', async () => {
+    const [before] = await held('status=reviewed&deviceId=low');
+    // what the unit correction (F-5) does: the readings are multiplied, the tag gets the unit, the decision is copied
+    await db.query('UPDATE counter_reading SET value = value * 1000 WHERE tag_id = $1', [tags.low]);
+    await db.query(`UPDATE tag SET unit = 'VARh' WHERE id = $1`, [tags.low]);
+    const readings = async () =>
+      (await call('GET', `/energy-guard/held/${before.id}`, 'viewer')).json();
+    // no copy yet: the record is in the old unit, the readings say theirs, and the changed value is not "rejected"
+    const uncopied = await readings();
+    expect(uncopied).toMatchObject({ unit: 'Wh', previous: { value: 5000 } });
+    expect(uncopied.readings[0]).toMatchObject({ value: 5_000_000, unit: 'VARh', rejected: false });
+
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by,
+                                        reviewed_at, note, held_at, unit, limit_source)
+       SELECT tag_id, device_id, decision, prev_time, prev_value * 1000, cur_time, cur_value * 1000,
+              jump_kwh * 1000, limit_kw, tolerance, rejected_time, rejected_value * 1000, reviewed_by,
+              reviewed_at, 'carried over: ' || note, held_at, 'VARh', limit_source
+         FROM energy_guard_review WHERE tag_id = $1`,
+      [tags.low],
+    );
+    const copied = await readings();
+    expect(copied).toMatchObject({ unit: 'VARh', previous: { value: 5_000_000 } });
+    expect(copied.review.note).toContain('carried over');
+    expect(copied.readings[0]).toMatchObject({ value: 5_000_000, unit: 'VARh', rejected: true });
+    const rows = await held('status=reviewed&deviceId=low');
+    expect(rows.map((x) => x.id)).toEqual([before.id, before.id]);
+    expect(new Set(rows.map((x) => x.review!.id)).size).toBe(2);
+  });
+
+  it('keeps both readings of the jump with more than 50 readings between them', async () => {
+    await meter('gap', [1000]);
+    // 60 bad-minute readings cannot exist in one calculation pair, so the record is written directly
+    for (let i = 1; i <= 60; i++) {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [new Date(Date.parse(at(0)) + i * 1000).toISOString(), tags.gap, 1000 + i],
+      );
+    }
+    const end = new Date(Date.parse(at(0)) + 61_000).toISOString();
+    await db.query(
+      'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, 900000, 0)',
+      [end, tags.gap],
+    );
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       VALUES ($1, 'gap', 'accept', $2, 1000, $3, 900000, 899, 5000, 1.5, 'u', 'n')`,
+      [tags.gap, at(0), end],
+    );
+    const [row] = await held('status=reviewed&deviceId=gap');
+    const r = await call('GET', `/energy-guard/held/${row.id}`, 'viewer');
+    const list = r.json().readings as { value: number; role: string | null }[];
+    expect(list.filter((x) => x.role).map((x) => [x.role, x.value])).toEqual([
+      ['previous', 1000],
+      ['current', 900_000],
+    ]);
+    expect(list).toHaveLength(50);
   });
 
   it('works with the rights of the API role (ems_app_rw) only', async () => {

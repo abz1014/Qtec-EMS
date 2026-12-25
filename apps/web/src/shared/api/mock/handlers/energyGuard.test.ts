@@ -43,6 +43,7 @@ describe('mock energy guard', () => {
     expect(open.some((x) => x.jumpUnit === 'kvarh' && !x.deviceEnabled && x.retiredAt)).toBe(true);
     const done = (await list('?status=reviewed')).items;
     expect(done.map((x) => x.review!.totals.status).sort()).toEqual([
+      'held_again',
       'late',
       'unchanged',
       'updated',
@@ -65,7 +66,7 @@ describe('mock energy guard', () => {
     expect(again.status).toBe(409);
     expect((await again.json()).details.review.reviewedBy).toBe('Mock engineer');
     expect((await list()).total).toBe(3);
-    expect((await call('GET', '/energy-guard/reviews').json()).total).toBe(4);
+    expect((await call('GET', '/energy-guard/reviews').json()).total).toBe(5);
   });
 
   it('answers 503 once on the busy sample, then saves', async () => {

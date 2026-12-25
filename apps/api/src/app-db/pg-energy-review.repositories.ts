@@ -54,6 +54,8 @@ export interface ReadingRow {
   time: Date;
   us: string;
   value: string;
+  /** The tag's unit now, which the stored readings are in. */
+  unit: string | null;
   rejected: boolean;
 }
 
@@ -104,6 +106,17 @@ const spanning = (
    AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
 
 /**
+ * An accepted jump that is out of the totals again: a held jump that overlaps it in time and is not the very jump
+ * that was accepted (a later reading in the same minute, or a changed value, gives another jump).
+ */
+const overlappingHeld = `SELECT x.tag_id || '.' || ${us('x.prev_time')} || '.' || ${us('x.cur_time')}
+  FROM public.energy_held x
+ WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
+   AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
+       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)
+ ORDER BY x.prev_time LIMIT 1`;
+
+/**
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
  * daily rollups are refreshed, while the 5-minute calculation can drop the held row long before that.
  */
@@ -113,7 +126,11 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
     (h.tag_id IS NOT NULL OR EXISTS (SELECT 1 FROM public.ems_late_range l
        WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
     ) AS recount_waiting,
-    (SELECT a.id FROM (${spanning('energy_held')} UNION ALL ${spanning('energy_guard_review')}) a LIMIT 1) AS held_again_id
+    CASE v.decision
+      WHEN 'reject' THEN
+        (SELECT a.id FROM (${spanning('energy_held')} UNION ALL ${spanning('energy_guard_review')}) a LIMIT 1)
+      WHEN 'accept' THEN (${overlappingHeld})
+    END AS held_again_id
   FROM public.energy_guard_review v ${METER_JOIN('v')}
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
@@ -183,7 +200,10 @@ export class PgEnergyReviewRepository {
     return rows[0] ?? null;
   }
 
-  /** Good readings of the tag around the jump, in time order: `each` before it and after it. */
+  /**
+   * Good readings of the tag around the jump, in time order: `each` before it and after it, and between the two
+   * readings of the jump the first 48. The two readings themselves are always there.
+   */
   readings(key: HeldKey, each: number): Promise<ReadingRow[]> {
     const side = (cond: string, order: 'ASC' | 'DESC', limit: number) => `(
       SELECT c.time, c.value FROM public.counter_reading c
@@ -192,10 +212,13 @@ export class PgEnergyReviewRepository {
     const at = (p: string) => `(timestamptz 'epoch' + ${p}::bigint * interval '1 microsecond')`;
     return this.db.query<ReadingRow>(
       `SELECT x.time, ${us('x.time')} AS us, x.value,
+          (SELECT t.unit FROM public.tag t WHERE t.id = $1) AS unit,
           EXISTS (SELECT 1 FROM public.energy_guard_review v WHERE v.decision = 'reject' AND v.tag_id = $1
                      AND v.rejected_time = x.time AND v.rejected_value = x.value) AS rejected
          FROM (${side(`c.time < ${at('$2')}`, 'DESC', each)}
-               UNION ALL ${side(`c.time >= ${at('$2')} AND c.time <= ${at('$3')}`, 'ASC', 50)}
+               UNION ALL ${side(`c.time = ${at('$2')}`, 'ASC', 1)}
+               UNION ALL ${side(`c.time > ${at('$2')} AND c.time < ${at('$3')}`, 'ASC', 48)}
+               UNION ALL ${side(`c.time = ${at('$3')}`, 'ASC', 1)}
                UNION ALL ${side(`c.time > ${at('$3')}`, 'ASC', each)}) x
         ORDER BY x.time`,
       params(key),
@@ -215,8 +238,9 @@ export class PgEnergyReviewRepository {
   ): Promise<ReviewOutcome> {
     try {
       return await this.db.transaction(async (tx) => {
-        // below the pool's statement_timeout, so a long energy job gives a clear "busy" answer
-        await tx.execute(`SET LOCAL lock_timeout = '8s'`);
+        // A waiting decision holds one of the pool's few connections, which sign-in and the session check need too:
+        // give up well before their 3 s connection wait runs out, and answer "busy".
+        await tx.execute(`SET LOCAL lock_timeout = '2s'`);
         await tx.execute(`SELECT pg_advisory_xact_lock(${ENERGY_LOCK})`);
         const [held] = await tx.query<{ prev_time: string; cur_time: string }>(
           `SELECT h.prev_time::text AS prev_time, h.cur_time::text AS cur_time

@@ -21,7 +21,8 @@ import { json, type MockHandler } from './types';
  *   Compressor Room  open, derived limit, a gap of 6 hours.
  *   Old Compressor   open, 5000 kW default, reactive energy (kvarh), a retired meter.
  *   HVAC Plant       open: the stretch left after the rejection below was held again (`heldAgainId`).
- *   reviewed         a rejection (updated, held again), an accept whose recount is late, a stored meter replacement.
+ *   reviewed         a rejection (updated, held again), an accept that is held again, an accept whose recount is
+ *                    late, a stored meter replacement.
  */
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -124,6 +125,15 @@ function seed(): Stored[] {
   });
   const late = held({ tag: 2, device: comp, ago: 720, jump: 40, limit: 554, source: 'derived' });
   late.stuck = true;
+  const open = held({
+    tag: 2,
+    device: comp,
+    ago: 240,
+    span: 360,
+    jump: 9000,
+    limit: 554,
+    source: 'derived',
+  });
   return [
     {
       ...held({
@@ -136,7 +146,7 @@ function seed(): Stored[] {
       }),
       busy: true,
     },
-    held({ tag: 2, device: comp, ago: 240, span: 360, jump: 9000, limit: 554, source: 'derived' }),
+    open,
     held({
       tag: 3,
       device: ['mtr-9', 'Old Compressor'],
@@ -150,6 +160,13 @@ function seed(): Stored[] {
     again,
     reviewed(spike, 1, 'reject', 'Spike on the meter', again.item.id),
     reviewed(late, 2, 'accept', 'Large motor test'),
+    reviewed(
+      held({ tag: 2, device: comp, ago: 420, jump: 300, limit: 554, source: 'derived' }),
+      4,
+      'accept',
+      'Checked on site',
+      open.item.id,
+    ),
     reviewed(
       held({
         tag: 1,
@@ -177,14 +194,17 @@ function view({ item, review, stuck }: Stored): HeldEnergy {
   if (!review) return { ...item, status: 'open', review: null };
   const by = Date.parse(review.reviewedAt) + RECOUNT_MS;
   const waiting = review.decision !== 'meter_replaced' && (stuck || Date.now() <= by);
+  const out = review.decision === 'accept' && review.heldAgainId !== null;
   const status =
     review.decision === 'meter_replaced'
       ? 'unchanged'
-      : !waiting
-        ? 'updated'
-        : Date.now() > by
+      : waiting
+        ? Date.now() > by
           ? 'late'
-          : 'pending';
+          : 'pending'
+        : out
+          ? 'held_again'
+          : 'updated';
   return {
     ...item,
     status: 'reviewed',
@@ -200,6 +220,7 @@ function detail(s: Stored): HeldEnergyDetail {
   const step = (from: { time: string; value: number }, k: number) => ({
     time: new Date(Date.parse(from.time) + k * MINUTE).toISOString(),
     value: from.value + k * 10,
+    unit: item.unit,
     role: null,
     rejected: false,
   });
@@ -209,8 +230,8 @@ function detail(s: Stored): HeldEnergyDetail {
     readings: [
       step(item.previous, -2),
       step(item.previous, -1),
-      { ...item.previous, role: 'previous', rejected: wrong === 'previous' },
-      { ...item.current, role: 'current', rejected: wrong === 'current' },
+      { ...item.previous, unit: item.unit, role: 'previous', rejected: wrong === 'previous' },
+      { ...item.current, unit: item.unit, role: 'current', rejected: wrong === 'current' },
       step(item.current, 1),
       step(item.current, 2),
     ],

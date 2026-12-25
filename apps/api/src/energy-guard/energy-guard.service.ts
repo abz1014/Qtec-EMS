@@ -39,7 +39,10 @@ export function parseHeldId(id: string): HeldKey {
 /** Where the totals stand for a decision: the recount is counted from the time of the decision. */
 function totalsOf(r: HeldRow, now: number): EnergyReviewTotals {
   if (r.decision === 'meter_replaced') return { status: 'unchanged', expectedBy: null };
-  if (!r.recount_waiting) return { status: 'updated', expectedBy: null };
+  if (!r.recount_waiting) {
+    const out = r.decision === 'accept' && r.held_again_id !== null;
+    return { status: out ? 'held_again' : 'updated', expectedBy: null };
+  }
   const by = new Date(r.reviewed_at!.getTime() + RECOUNT_INTERVAL_MS);
   return { status: now > by.getTime() ? 'late' : 'pending', expectedBy: by.toISOString() };
 }
@@ -132,6 +135,7 @@ export class EnergyGuardService {
       readings: readings.map((x) => ({
         time: x.time.toISOString(),
         value: Number(x.value),
+        unit: x.unit,
         role: x.us === key.prevUs ? 'previous' : x.us === key.curUs ? 'current' : null,
         rejected: x.rejected,
       })),
