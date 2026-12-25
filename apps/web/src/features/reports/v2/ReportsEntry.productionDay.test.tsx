@@ -31,12 +31,16 @@ const siteMonth = (t: number) => {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 5 * HOUR;
 };
 
-/** `GET /energy/nodes` as the service answers it: hours, or days and months cut at site midnight. */
+/** A production day (06:00 to 06:00), as the service buckets it with `dayCut=production`. */
+const productionDay = (t: number) => siteDay(t - 6 * HOUR) + 6 * HOUR;
+
+/** `GET /energy/nodes` as the service answers it: hours, production days, or days and months cut at site midnight. */
 function energyNodes(u: URL) {
   const grain = u.searchParams.get('grain')!;
   const from = Date.parse(u.searchParams.get('from')!);
   const to = Math.min(Date.parse(u.searchParams.get('to')!), NOW);
-  const key = grain === 'hour' ? (t: number) => t : grain === 'day' ? siteDay : siteMonth;
+  const day = u.searchParams.get('dayCut') === 'production' ? productionDay : siteDay;
+  const key = grain === 'hour' ? (t: number) => t : grain === 'day' ? day : siteMonth;
   const sums = new Map<number, { kwh: number; hours: number }>();
   for (let t = from; t < to; t += HOUR) {
     const b = sums.get(key(t)) ?? { kwh: 0, hours: 0 };

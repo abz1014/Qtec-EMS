@@ -33,7 +33,7 @@ function fake(state: 'ready' | 'empty' = 'ready') {
       editFields: [],
       useData: (ctx) =>
         state === 'ready'
-          ? { state: 'ready', data: { n: ctx.deviceIds?.length ?? -1 } }
+          ? { state: 'ready', data: { n: ctx.deviceIds?.length ?? -1 }, updatedAt: null }
           : { state: 'empty', reason: 'nothing here' },
       View: ({ data, ctx }) => (
         <div data-testid={`fake-${ctx.gadget.id}`}>

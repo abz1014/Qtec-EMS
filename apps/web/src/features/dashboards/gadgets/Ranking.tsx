@@ -4,7 +4,14 @@ import { QualityValue } from '@/design';
 import { useOverview } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { meterStateOf } from '@/shared/live/meterState';
-import { NO_SOURCES, lifecycle, sourceUnits, useGadgetEnergy, useSourceDevices } from './data';
+import {
+  NO_SOURCES,
+  lifecycle,
+  sourceUnits,
+  useGadgetEnergy,
+  useSourceDevices,
+  readAt,
+} from './data';
 import { alignEnergy, energyUnit, totalOf } from './model';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
@@ -116,7 +123,7 @@ function useRanking(ctx: GadgetContext<Options>): GadgetResult<RankingData> {
       state: 'empty',
       reason: 'No device has readings for this measurement in this period.',
     };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(energy) };
 }
 
 const REASON = { no_data: 'No data in this period', not_measured: 'Not measured by this meter' };
