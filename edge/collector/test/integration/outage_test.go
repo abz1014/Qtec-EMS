@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"slices"
+	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -209,6 +211,9 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	sim := e.startSim(units...)
 	cfg := e.baseConfig(sim)
 	setDevices(cfg, gwConnID, units)
+	// Not the harness's 150 ms: a slow machine answers later than that now and
+	// then, and the last check of this test wants every counter good.
+	cfg.Connections[0].Timeout = 5 * time.Second
 	cfg.Buffer.MaxSizeMB = 1              // the minimum config validation allows
 	cfg.Polling.SampleInterval = fastPoll // a sample row per tag per fast read: fills 1 MB in seconds
 	devs := deviceIDs(cfg)
@@ -273,6 +278,30 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	// every 2 s even on an idle machine, and a busy one adds to that.
 	total := e.checkCounterSeries(devs, 0)
 	assert.Equal(t, total, e.n(`SELECT count(*) FROM counter_reading`), "no stray counter rows")
+	// A meter that was not read for a while shows as two counter rows far apart.
+	// Far is measured in Modbus requests sent on the line in between, not in
+	// seconds, so it does not depend on the speed of the machine: a healthy run
+	// has about 100 to 120 of them, a meter left out for 20 s over 1000.
+	const maxRequestsBetween = 300
+	var reqTimes []time.Time
+	for _, q := range sim.Requests() {
+		reqTimes = append(reqTimes, q.Time)
+	}
+	slices.SortFunc(reqTimes, time.Time.Compare)
+	requestsUpTo := func(at time.Time) int {
+		return sort.Search(len(reqTimes), func(i int) bool { return reqTimes[i].After(at) })
+	}
+	for _, d := range devs {
+		for _, tag := range counterTags {
+			times := e.counterTimes(d, tag)
+			most := 0
+			for i := 1; i < len(times); i++ {
+				most = max(most, requestsUpTo(times[i])-requestsUpTo(times[i-1]))
+			}
+			assert.LessOrEqual(t, most, maxRequestsBetween,
+				"%s/%s: requests on the line between two counter rows", d, tag)
+		}
+	}
 	leftCounters := probe.Stats().Counters
 	enq := int(enqueuedMetric(t, metrics.TableCounter) - enq0)
 	assert.LessOrEqual(t, total, enq, "no counter row is duplicated or invented")
@@ -286,19 +315,18 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	assert.Zero(t, st.DroppedMemSamples+st.DroppedMemCounters+st.DroppedMemEvents, "the memory queue never overflowed")
 	assert.Zero(t, st.DeadLettered)
 
-	// Accounting (same invariant as scenario 6): shutdown may interrupt an
-	// in-flight live write, whose chunk then stays in the SQLite buffer. Every
-	// enqueued row is in the database, evicted (and reported), or left in the
-	// buffer; the database and the evictions never exceed what was enqueued.
+	// Accounting. Every enqueued row is in the database, evicted (and reported),
+	// or left in the buffer. A row can be in two of these: a write that commits
+	// just as the database is cut off loses its answer, so the sink also puts
+	// that chunk into the buffer (see package sink). A replay is ignored by the
+	// database, but a row of that chunk that is evicted first is counted both as
+	// stored and as evicted. One cut can do that to one write chunk at most.
 	left := probe.Stats().Rows()
 	accounted := e.totalRows() + evSamples + evAggregates + evCounters + evEvents
-	assert.LessOrEqual(t, int64(accounted), st.Enqueued,
-		"rows in the database + evicted never exceed the rows enqueued")
+	assert.LessOrEqual(t, int64(accounted), st.Enqueued+int64(cfg.Database.BatchSize),
+		"rows in the database + evicted exceed the rows enqueued by one write chunk at most")
 	assert.GreaterOrEqual(t, int64(accounted+left), st.Enqueued,
 		"enqueued rows = rows in the database + rows evicted + rows left in the buffer")
-	if left == 0 {
-		assert.EqualValues(t, st.Enqueued, accounted, "nothing left in the buffer: every enqueued row is in the database or evicted")
-	}
 	assert.Zero(t, e.n(`SELECT count(*) FROM counter_reading WHERE quality <> 0`))
 }
 

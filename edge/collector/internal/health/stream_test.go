@@ -114,16 +114,25 @@ func TestStreamSnapshotThenDelta(t *testing.T) {
 
 func TestStreamStaleDelta(t *testing.T) {
 	c := live.New(3)
-	// Stale after 3 intervals (1.5 s): the client has that long to connect and read the good value.
-	c.Set("m1", "a", live.Entry{Value: f64(1), Quality: model.QualityGood, Time: time.Now(), Interval: 500 * time.Millisecond})
+	set := func(interval time.Duration) {
+		c.Set("m1", "a", live.Entry{Value: f64(1), Quality: model.QualityGood, Time: time.Now(), Interval: interval})
+	}
+	set(time.Hour) // cannot go stale while the client connects
 	s := newStreamServer(t, c)
 	cl, _ := startStream(t, s)
 	name, data := cl.next(t)
 	require.Equal(t, "snapshot", name)
 	require.Contains(t, data, `"quality":"good"`)
-	name, data = cl.next(t)
-	require.Equal(t, "delta", name)
-	require.Contains(t, data, `"quality":"stale"`)
+	set(30 * time.Millisecond) // stale after 3 intervals
+	// The new reading may be sent as a good delta first.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		name, data = cl.next(t)
+		require.Equal(t, "delta", name)
+		if strings.Contains(data, `"quality":"stale"`) {
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "no stale delta: %s", data)
+	}
 }
 
 func TestStreamPing(t *testing.T) {
