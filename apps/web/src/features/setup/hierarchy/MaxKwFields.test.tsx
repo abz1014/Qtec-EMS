@@ -9,11 +9,14 @@ vi.mock('@/app/auth', () => ({
 }));
 const get = vi.fn();
 const put = vi.fn();
+const site = vi.fn();
+vi.mock('@/shared/site', () => ({ useActiveSite: () => ({ siteId: 'site1' }) }));
 vi.mock('@/shared/api/client', async (orig) => ({
   ...(await orig<typeof import('@/shared/api/client')>()),
   api: {
     deviceSettings: (...a: unknown[]) => get(...a),
     putDeviceSettings: (...a: unknown[]) => put(...a),
+    siteSettings: (...a: unknown[]) => site(...a),
   },
 }));
 
@@ -43,6 +46,7 @@ const loaded = () => screen.findByRole('textbox', { name: /^Max kW$/ });
 beforeEach(() => {
   allowed = true;
   get.mockReset().mockResolvedValue(settings());
+  site.mockReset().mockResolvedValue({ energyGuardTolerance: null });
   put.mockReset().mockImplementation(async (_id: string, body: Partial<Guard>) => settings(body));
 });
 
@@ -58,8 +62,8 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
       ),
     ).toBeTruthy();
     expect(
-      screen.getByText(
-        'Max kW used by the bad-reading check: 5,000 kW (the default; enter both CT primary and line voltage to calculate it). An energy jump is held for review only when it means more power than this number times the site tolerance (1.5 unless changed).',
+      await screen.findByText(
+        'Max kW used by the bad-reading check: 5,000 kW (the default; enter both CT primary and line voltage to calculate it). An energy jump is held for review only when it means more power than this number times the site tolerance (1.5, the default).',
       ),
     ).toBeTruthy();
     expect(
@@ -68,6 +72,19 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /as Max kW/ })).toBeNull();
+  });
+
+  it('shows the tolerance the site has, and names no number while it cannot be read', async () => {
+    site.mockResolvedValue({ energyGuardTolerance: 2 });
+    const first = show();
+    expect(await screen.findByText(/times the site tolerance \(2\)\./)).toBeTruthy();
+    first.unmount();
+    site.mockRejectedValue(new Error('down'));
+    show();
+    await loaded();
+    expect(
+      screen.getByText(/times the site tolerance \(set on Limits and targets\)\./),
+    ).toBeTruthy();
   });
 
   it.each([
