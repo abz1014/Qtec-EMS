@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   bucketStarts,
   coverageNote,
@@ -49,31 +49,52 @@ const csvMeta = (configured: boolean, header: string[], filename: string) => ({
   filename: configured ? filename : `${filename}-preview-sample`,
 });
 
-/** Notes over the plot: the tariff state, then the K1 warnings of a configured answer, then `extra`. */
-function CostNotes({ cost, extra }: { cost: CostResponse; extra?: string }) {
-  if (!cost.configured) return <TariffNotSet />;
-  const text = [...cost.warnings, ...(extra ? [extra] : [])].join(' ');
-  if (!text) return null;
+const PARTIAL_PREFIX = 'The total is partial:';
+/** Says no more than the partial sentence that names the meters, so it is dropped next to it. */
+const GENERIC_INCOMPLETE = 'Energy data is incomplete for part of the period';
+/** The sentences that carry a list of names: shown without it until clicked. */
+const NAMING = [PARTIAL_PREFIX, 'Unmetered / losses:'];
+
+/** The full note of a configured answer, and its short form for the card. */
+export function costNote(warnings: readonly string[], extra: readonly string[] = []) {
+  const named = warnings.some((w) => w.startsWith(PARTIAL_PREFIX));
+  const sentences = [...warnings.filter((w) => !(named && w === GENERIC_INCOMPLETE)), ...extra].map(
+    (w) => (w.endsWith('.') ? w : `${w}.`),
+  );
+  return {
+    full: sentences.join(' '),
+    short: sentences
+      .map((w) => (NAMING.some((n) => w.startsWith(n)) ? w.replace(/ \(.*\)\.$/, '.') : w))
+      .join(' '),
+  };
+}
+
+/** The warnings of a configured answer: at most two lines, the full text on click. */
+function CostWarnings({ full, short }: { full: string; short: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <p className="en-note en-warn" data-testid="cost-warnings">
-      {text}
-    </p>
+    <button
+      type="button"
+      className={`cost-note en-warn${open ? ' cost-note-open' : ''}`}
+      data-testid="cost-warnings"
+      aria-expanded={open}
+      title={full}
+      onClick={() => setOpen((v) => !v)}
+    >
+      {open ? full : short}
+    </button>
   );
 }
 
-/** Height of the note strip over the plot (one 11.5 px line plus a gap): the axes start below it (B-5, G24). */
+/** Height of the strip over the plot for the tariff note: the axes start below it (B-5, G24). */
 export const NOTE_CLEARANCE = 34;
 
 /**
- * Chart option that moves the plot below the note, so the tariff link never covers the top axis label. The note is
- * an overlay (the chart keeps the mockup's box); only the plot's own top margin grows, and only while a note shows.
+ * Chart option that moves the plot below the "tariff not set" note, which lies over the chart so the chart keeps the
+ * mockup's box. The warnings of a configured answer have their own space instead (`Wrapped`).
  */
-export function noteClearance(
-  cost: CostResponse,
-  extra?: string,
-): Record<string, unknown> | undefined {
-  const shown = !cost.configured || cost.warnings.length > 0 || Boolean(extra);
-  return shown ? { grid: { top: NOTE_CLEARANCE } } : undefined;
+export function noteClearance(cost: CostResponse): Record<string, unknown> | undefined {
+  return cost.configured ? undefined : { grid: { top: NOTE_CLEARANCE } };
 }
 
 type Q = { isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
@@ -89,21 +110,30 @@ function costState(queries: Q[]) {
   return null;
 }
 
-/** The note is absolutely placed over the strip above the plot, so the chart stays the direct child of the card body. */
+/** The chart stays the direct child of the card body, unless there are warnings: then they sit above it. */
 function Wrapped({
   cost,
   extra,
   children,
 }: {
   cost: CostResponse;
-  extra?: string;
+  extra?: readonly string[];
   children: React.ReactNode;
 }) {
+  if (!cost.configured)
+    return (
+      <>
+        <TariffNotSet />
+        {children}
+      </>
+    );
+  const note = costNote(cost.warnings, extra);
+  if (!note.full) return <>{children}</>;
   return (
-    <>
-      <CostNotes cost={cost} {...(extra ? { extra } : {})} />
-      {children}
-    </>
+    <div className="cost-noted">
+      <CostWarnings {...note} />
+      <div className="cost-plot">{children}</div>
+    </div>
   );
 }
 
@@ -292,8 +322,21 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   );
 
   // useQueries returns a new array every render: key the per-area energy by value so the memos below hold.
-  const energiesKey = JSON.stringify(parts.map((p) => (p.data ? energyCost(p.data.totals) : null)));
-  const energies = useMemo(() => JSON.parse(energiesKey) as Array<number | null>, [energiesKey]);
+  const energiesKey = JSON.stringify(
+    parts.map((p) =>
+      p.data
+        ? [
+            energyCost(p.data.totals),
+            !!p.data.incomplete,
+            p.data.warnings.some((w) => w.startsWith(PARTIAL_PREFIX)),
+          ]
+        : null,
+    ),
+  );
+  const energies = useMemo(
+    () => JSON.parse(energiesKey) as Array<[number | null, boolean, boolean] | null>,
+    [energiesKey],
+  );
 
   const model = useMemo(() => {
     const t = total.data;
@@ -301,7 +344,15 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     if (!t.configured) {
       const site = sampleTotals(period);
       const siteEnergy = energyCost(site);
-      if (siteEnergy === null) return { rows: [], overBy: null, coverage: null };
+      if (siteEnergy === null)
+        return {
+          rows: [],
+          overBy: null,
+          coverage: null,
+          lossHidden: false,
+          incompleteNames: [],
+          emptyNames: [],
+        };
       const names = areas.length ? areas.map((a) => a.name) : ['Area 1', 'Area 2', 'Area 3'];
       return areaRows(
         names.slice(0, SAMPLE_AREA_SHARES.length).map((name, i) => ({
@@ -314,22 +365,44 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     return areaRows(
       areas.map((a, i) => ({
         name: a.name,
-        energy: energies[i] ?? null,
+        energy: energies[i]?.[0] ?? null,
+        incomplete: energies[i]?.[1] ?? false,
         metered: a.metered,
       })),
       t.totals,
+      t.incomplete,
     );
   }, [total.data, areas, energies, period]);
+
+  // areas whose cost is built on some missing data but still counts for the loss (95 to 99 %): marked (answer 200)
+  const partialKey = JSON.stringify(
+    areas.flatMap((a, i) => (energies[i]?.[2] && !energies[i]?.[1] ? [a.name] : [])),
+  );
+  const partialNames = useMemo(() => JSON.parse(partialKey) as string[], [partialKey]);
 
   const csv = useMemo(
     () =>
       model && total.data
         ? {
             ...csvMeta(total.data.configured, ['Area', 'PKR'], 'energy-cost-by-area'),
-            rows: model.rows.map((r) => [r.name, Math.round(r.value)]),
+            rows: [
+              ...model.rows.map((r) => [
+                model.incompleteNames.includes(r.name)
+                  ? `${r.name} (incomplete data)`
+                  : partialNames.includes(r.name)
+                    ? `${r.name} (partial data)`
+                    : r.name,
+                Math.round(r.value),
+              ]),
+              // an area with no cost at all has no bar: its row is here, empty
+              ...model.emptyNames.map((n) => [`${n} (incomplete data)`, null]),
+              ...(model.lossHidden
+                ? [['Unmetered / losses: not available, incomplete data', null]]
+                : []),
+            ],
           }
         : null,
-    [model, total.data],
+    [model, total.data, partialNames],
   );
   usePublishCsv(doc.id, preset, csv);
 
@@ -347,16 +420,22 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
     model.overBy === null
       ? undefined
       : `The areas add up to ${Math.round(model.overBy).toLocaleString('en-PK')} PKR more energy cost than the site meter.`;
-  const covText = coverageNote(model.coverage);
+  // the areas by name; when only the site's own cost is incomplete, what its note says
+  const covText =
+    coverageNote(model.coverage)?.replace(/^incomplete data \((.*)\)$/, '$1') ??
+    total.data.warnings
+      .find((w) => w.startsWith(PARTIAL_PREFIX))
+      ?.slice(PARTIAL_PREFIX.length + 1, -1);
   const over = [
     overText,
-    covText ? `Unmetered / losses: not available, a meter is missing (${covText}).` : undefined,
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const clearance = noteClearance(total.data, over);
+    model.lossHidden
+      ? `Unmetered / losses: not available, incomplete data${covText ? ` (${covText})` : ''}.`
+      : undefined,
+    partialNames.length > 0 ? `Partial data in: ${partialNames.join(', ')}.` : undefined,
+  ].filter((x): x is string => !!x);
+  const clearance = noteClearance(total.data);
   return (
-    <Wrapped cost={total.data} {...(over ? { extra: over } : {})}>
+    <Wrapped cost={total.data} extra={over}>
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="hbar"

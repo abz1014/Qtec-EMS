@@ -1,10 +1,11 @@
-import { SUB_HOUR_DAY_START_MESSAGE } from '@qtech-ems/contracts';
+import { SUB_HOUR_DAY_START_MESSAGE, combineCoverage } from '@qtech-ems/contracts';
 import { useMemo } from 'react';
+import { CoverageNote } from '@/shared/ui';
 import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { byDayCharts } from './charts';
-import { buildByDay, indexNodes, leafMeters, type DayUnit } from './model';
+import { buildByDay, coverageOfNode, indexNodes, leafMeters, type DayUnit } from './model';
 import { PlantState, csvNum, num, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { usePicks } from './usePicks';
@@ -73,6 +74,17 @@ export function RankingByDayBody(props: V2GadgetProps) {
     [model],
   );
   useGadgetCsv(csv);
+  // the totals add up several meters: say which have no data (OD-11)
+  const coverage = useMemo(() => {
+    if (!node || !model) return null;
+    const ix = indexNodes(node.nodes);
+    return combineCoverage(
+      model.units.map((u) => {
+        const n = ix.byId.get(u.id);
+        return n ? coverageOfNode(n) : null;
+      }),
+    );
+  }, [node, model]);
 
   if (blocked) return <PlantState kind="empty" message={SUB_HOUR_DAY_START_MESSAGE} />;
   if (waiting || query.isPending) return <PlantState kind="loading" />;
@@ -94,6 +106,7 @@ export function RankingByDayBody(props: V2GadgetProps) {
           {model.units.length} {model.units.length === 1 ? 'meter' : 'meters'}, {model.days.length}{' '}
           days
         </small>
+        <CoverageNote coverage={coverage} className="pl-cov" />
       </div>
       <div className="pl-rank-row">
         <div className="pl-cell">

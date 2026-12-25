@@ -1,7 +1,9 @@
 import {
+  buildCoverage,
   isNonMeteredKind,
   type HierarchyNode,
   type HierarchyResponse,
+  type MeterCoverage,
   type NodeEnergy,
 } from '@qtech-ems/contracts';
 import { bucketKwh } from '@/features/energy/model';
@@ -102,4 +104,27 @@ export function subtreeMeters(h: HierarchyResponse, nodeId: string): Set<string>
   };
   walk(nodeId);
   return out;
+}
+
+/** Which meters of the bars have no data, or too little of the period, for the note next to them (OD-11). */
+export function deviceCoverage(
+  devices: NodeEnergy['devices'],
+  sources: ReadonlyArray<{ deviceIds: readonly string[] }>,
+  h: HierarchyResponse | undefined,
+): MeterCoverage | null {
+  if (devices.length === 0) return null;
+  const meters = [...new Set(sources.flatMap((s) => s.deviceIds))];
+  return buildCoverage(
+    meters.map((id) => {
+      const name = h?.nodes.find((n) => n.deviceId === id)?.name ?? id;
+      const d = devices.find((x) => x.deviceId === id);
+      return {
+        id,
+        name,
+        hasData: !!d && d.total !== null,
+        reason: d?.reason ?? null,
+        ...(d?.coverage !== undefined ? { pct: d.coverage } : {}),
+      };
+    }),
+  );
 }
