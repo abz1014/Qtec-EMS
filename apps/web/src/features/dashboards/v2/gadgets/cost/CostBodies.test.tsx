@@ -88,7 +88,8 @@ function stub(configured: boolean, partialDay = -1) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const u = new URL(String(input), 'http://localhost');
-      calls.push(u);
+      // the cards also read the site calendar (C5); these tests count the cost requests
+      if (u.pathname.endsWith('/cost')) calls.push(u);
       return new Response(JSON.stringify(costResponse(u, configured, partialDay)), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -130,6 +131,28 @@ afterEach(() => {
 });
 
 describe('cost gadgets', () => {
+  it.each([
+    // bills are cut at midnight (C5); the other periods at the production day
+    ['this_month', '2026-12-01T00:00:00+05:00'],
+    ['last_month', '2026-11-01T00:00:00+05:00'],
+    ['this_year', '2026-01-01T00:00:00+05:00'],
+    ['last_12m_over_prev', '2026-01-01T00:00:00+05:00'],
+    ['today', '2026-12-03T06:00:00+05:00'],
+    ['this_week', '2026-11-30T06:00:00+05:00'],
+    ['last_7d', '2026-11-27T06:00:00+05:00'],
+  ] as const)('the %s card asks from %s', async (period, from) => {
+    const calls = stub(true);
+    mount(doc({ type: 'cost_total', period }));
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    expect(calls[0]!.searchParams.get('from')).toBe(from);
+  });
+
+  it('cost cards are not midnight cards: the frame shows their production days', () => {
+    for (const type of ['cost_total', 'cost_breakdown'] as const) {
+      expect(getV2Gadget(type)!.costPeriods).toBe(true);
+      expect(getV2Gadget(type)!.midnightPeriods).toBeFalsy();
+    }
+  });
   it('tariff not set: sample stacked bars and the Setup link; the Preview badge is the card header draws it', async () => {
     const calls = stub(false);
     mount(doc({ type: 'cost_total', period: 'last_7d', options: { view: 'by_day_stacked' } }));

@@ -2,19 +2,24 @@
  * Reporting periods with site-time boundaries.
  *
  * Site time is Asia/Karachi: UTC+5 all year, no DST, so fixed-offset arithmetic is exact. Weeks start on
- * Monday. All functions are pure (they take `now`), so they are safe to share with the API.
+ * Monday unless the site chose another day (`PeriodCut.weekStartDay`, owner answer C1). All functions are pure
+ * (they take `now`), so they are safe to share with the API.
  */
 import {
   addLabelDays,
+  DEFAULT_WEEK_START_DAY,
   productionDayAt,
   productionDayByLabel,
   productionDaysBetween,
   productionMonthAt,
   productionMonthByLabel,
+  hasPartHourStart,
   needsSubHourData,
+  zoneOffsetMs,
   type CalendarRule,
 } from "./productionCalendar";
 
+import { productionMonthBucketStarts } from "./productionDayBuckets";
 import { SITE_OFFSET_MS, siteParts } from "./siteTime";
 // The site zone and `siteParts` live in a small module of their own: the web entry chunk needs them for the clock
 // and the shell, and must not carry the whole of this file with them (build budget).
@@ -88,6 +93,8 @@ export interface PeriodRange {
 export interface PeriodCut {
   rules: readonly CalendarRule[];
   timeZone: string;
+  /** The day the week starts on, 1 = Monday to 7 = Sunday (site setting, owner answer C1). Monday when absent. */
+  weekStartDay?: number;
 }
 
 export interface ResolvedPeriod {
@@ -106,12 +113,13 @@ export interface ResolvedPeriod {
   inProgressIndex: number;
   /**
    * The calendar the period was cut with, when it was cut on the production day (a `PeriodCut` was given and the
-   * preset is one of the production-day presets): day buckets start at the day start, not at midnight. Null otherwise.
+   * preset is one of the production-day presets): day buckets start at the day start, not at midnight, and month
+   * buckets are production months. Null otherwise.
    */
   cut: PeriodCut | null;
 }
 
-/** Presets that the production day changes (F-1b). The others keep their midnight cuts. */
+/** Presets that the production day changes (F-1b, owner answer C3). `last_24h` is rolling, not cut on a day. */
 export const PRODUCTION_DAY_PRESETS: readonly PeriodPreset[] = [
   "today_over_yesterday",
   "today",
@@ -121,7 +129,47 @@ export const PRODUCTION_DAY_PRESETS: readonly PeriodPreset[] = [
   "week_over_week",
   "this_month",
   "last_month",
+  "last_7d",
+  "last_30d",
+  "this_year",
+  "last_12m_over_prev",
 ];
+
+/**
+ * The presets added by C3. A site that still has a half-hour day or shift start keeps them on midnight, as before:
+ * the hourly roll-ups cannot split such a day, and these screens showed figures until now (owner answer C6, "a
+ * site that already has a half-hour start keeps working").
+ */
+const MIDNIGHT_ON_PART_HOUR: readonly PeriodPreset[] = [
+  "last_7d",
+  "last_30d",
+  "this_year",
+  "last_12m_over_prev",
+];
+
+/** Presets whose cost is a billing figure: it follows bill dates, the calendar month until F-4 (owner answer C5). */
+export const BILLING_COST_PRESETS: readonly PeriodPreset[] = [
+  "this_month",
+  "last_month",
+  "this_year",
+  "last_12m_over_prev",
+];
+
+/**
+ * The calendar a COST period is cut with (owner answer C5): the production day, priced hour by hour, except for
+ * the billing-month figures. A period the hourly roll-ups cannot build (a half-hour start) stays on midnight, as
+ * before. Undefined = cut at midnight.
+ */
+export function costPeriodCut(
+  preset: PeriodPreset,
+  now: number,
+  cut: PeriodCut | null | undefined,
+): PeriodCut | undefined {
+  if (!cut || BILLING_COST_PRESETS.includes(preset)) return undefined;
+  // decided on the days themselves: a part hour comes from a half-hour start or from a half-hour time zone
+  const r = resolvePeriod(preset, now, "none", cut).current;
+  return periodNeedsSubHourData(cut, r.from, r.to) ? undefined : cut;
+}
 
 /** Epoch ms of site-local midnight for a calendar date (month may overflow, as in Date.UTC). */
 export function siteMidnight(y: number, m: number, d: number): number {
@@ -136,11 +184,14 @@ export function startOfSiteDay(ms: number): number {
   return siteMidnight(p.y, p.m, p.d);
 }
 
-/** Monday 00:00 site time of the week containing `ms`. */
-export function startOfSiteWeek(ms: number): number {
+/** 00:00 site time of the first day (Monday unless the site chose another) of the week containing `ms`. */
+export function startOfSiteWeek(
+  ms: number,
+  weekStartDay: number = DEFAULT_WEEK_START_DAY,
+): number {
   const day = startOfSiteDay(ms);
-  const sinceMonday = (siteParts(ms).wd + 6) % 7;
-  return day - sinceMonday * DAY;
+  const sinceStart = (siteParts(ms).wd - (weekStartDay % 7) + 7) % 7;
+  return day - sinceStart * DAY;
 }
 
 export function startOfSiteMonth(ms: number): number {
@@ -186,10 +237,18 @@ export function resolvePeriod(
   let grain: PeriodGrain;
   let cur: PeriodRange;
   let prev: PeriodRange;
-  const production =
+  let production =
     cut && PRODUCTION_DAY_PRESETS.includes(preset)
       ? productionRanges(preset, t, cut)
       : null;
+  if (
+    production &&
+    MIDNIGHT_ON_PART_HOUR.includes(preset) &&
+    periodNeedsSubHourData(cut!, production.prev.from, production.cur.to)
+  )
+    production = null;
+  // owner answer C3: on a screen (a calendar is given) "Last 24 h" is now minus 24 h, to the minute
+  const rolling = preset === "last_24h" && !!cut;
 
   switch (production ? "production" : preset) {
     case "production":
@@ -211,7 +270,7 @@ export function resolvePeriod(
       prev = { from: today - 2 * DAY, to: today - DAY, label: "Day before" };
       break;
     case "this_week": {
-      const wk = startOfSiteWeek(t);
+      const wk = startOfSiteWeek(t, cut?.weekStartDay);
       grain = "day";
       cur = { from: wk, to: wk + 7 * DAY, label: "This week" };
       prev = { from: wk - 7 * DAY, to: wk, label: "Last week" };
@@ -219,14 +278,17 @@ export function resolvePeriod(
     }
     case "this_week_over_last":
     case "week_over_week": {
-      const wk = startOfSiteWeek(t);
+      const wk = startOfSiteWeek(t, cut?.weekStartDay);
       grain = "day";
       cur = { from: wk, to: wk + 7 * DAY, label: "This week" };
       prev = { from: wk - 7 * DAY, to: wk, label: "Last week" };
       break;
     }
     case "last_24h": {
-      const end = startOfSiteHour(t) + HOUR;
+      // to the end of the running minute when rolling, else to the next full hour
+      const end = rolling
+        ? Math.floor(t / 60_000) * 60_000 + 60_000
+        : startOfSiteHour(t) + HOUR;
       grain = "hour";
       cur = { from: end - 24 * HOUR, to: end, label: "Last 24 h" };
       prev = {
@@ -319,7 +381,8 @@ export function resolvePeriod(
 
   const buckets = production
     ? productionBucketStarts(cur.from, cur.to, grain, cut!)
-    : bucketStarts(cur.from, cur.to, grain);
+    : // a rolling window starts inside an hour; its hour buckets are the whole hours after that
+      bucketStarts(rolling ? Math.ceil(cur.from / HOUR) * HOUR : cur.from, cur.to, grain);
   let inProgressIndex = -1;
   if (t >= cur.from && t < cur.to) {
     // The last bucket that starts at or before `now` (months have unequal lengths).
@@ -343,7 +406,7 @@ export function resolvePeriod(
 }
 
 
-/** Bucket starts of a period cut on the production day: hours, or production days (day grain). */
+/** Bucket starts of a period cut on the production day: hours, production days or production months. */
 export function productionBucketStarts(
   from: number,
   to: number,
@@ -354,6 +417,8 @@ export function productionBucketStarts(
     return productionDaysBetween(cut.rules, cut.timeZone, from, to).map(
       (d) => d.start,
     );
+  if (grain === "month")
+    return productionMonthBucketStarts(cut, from, to).filter((s) => s >= from);
   return bucketStarts(from, to, grain);
 }
 
@@ -367,20 +432,28 @@ export function periodBucketStarts(
 ): number[] {
   return period.cut
     ? productionBucketStarts(range.from, range.to, period.grain, period.cut)
-    : bucketStarts(range.from, range.to, period.grain);
+    : bucketStarts(
+        period.grain === "hour" ? Math.ceil(range.from / HOUR) * HOUR : range.from,
+        range.to,
+        period.grain,
+      );
 }
 
-/** Monday label (`YYYY-MM-DD`) of the week that holds a production-day label. Weeks start on Monday. */
-function mondayOf(label: string): string {
+/** Label (`YYYY-MM-DD`) of the first day of the week that holds a production-day label (Monday by default). */
+export function weekStartLabel(
+  label: string,
+  weekStartDay: number = DEFAULT_WEEK_START_DAY,
+): string {
   const [y, m, d] = label.split("-").map(Number) as [number, number, number];
   const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-  return addLabelDays(label, -((wd + 6) % 7));
+  return addLabelDays(label, -((wd - (weekStartDay % 7) + 7) % 7));
 }
 
 /**
- * The ranges of the production-day presets: today, yesterday, this week (Monday to Sunday, in production days) and
- * this month (the production month, from the 1st at the day start). A day is cut where the site's rule for that
- * day says, so a day with a changed start is 23 or 25 hours long.
+ * The ranges of the production-day presets: today, yesterday, this week (seven production days from the site's
+ * week-start day), the last 7 and 30 production days, this and last month (production months, from the 1st at the
+ * day start), this year (from 1 January at the day start) and the last 12 production months. A day is cut where the
+ * site's rule for that day says, so a day with a changed start is 23 or 25 hours long.
  */
 function productionRanges(
   preset: PeriodPreset,
@@ -408,12 +481,52 @@ function productionRanges(
     case "this_week":
     case "this_week_over_last":
     case "week_over_week": {
-      const mon = mondayOf(day.label);
+      const first = weekStartLabel(day.label, cut.weekStartDay);
       return {
         grain: "day",
-        cur: span(mon, addLabelDays(mon, 7), "This week"),
-        prev: span(addLabelDays(mon, -7), mon, "Last week"),
+        cur: span(first, addLabelDays(first, 7), "This week"),
+        prev: span(addLabelDays(first, -7), first, "Last week"),
       };
+    }
+    case "last_7d":
+    case "last_30d": {
+      const n = preset === "last_7d" ? 7 : 30;
+      const end = addLabelDays(day.label, 1);
+      const start = addLabelDays(end, -n);
+      return {
+        grain: "day",
+        cur: span(start, end, `Last ${n} d`),
+        prev: span(addLabelDays(start, -n), start, `Previous ${n} d`),
+      };
+    }
+    case "this_year":
+    case "last_12m_over_prev": {
+      const [y, mo] = day.label.split("-").map(Number) as [number, number];
+      /** Start of the production month `k` months after January of year `y` (k may be negative). */
+      const monthStart = (k: number) => {
+        const d = new Date(Date.UTC(y, k, 1));
+        return productionMonthByLabel(
+          rules,
+          tz,
+          `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`,
+        ).start;
+      };
+      const between = (a: number, b: number, label: string): PeriodRange => ({
+        from: monthStart(a),
+        to: monthStart(b),
+        label,
+      });
+      return preset === "this_year"
+        ? {
+            grain: "month",
+            cur: between(0, 12, "This year"),
+            prev: between(-12, 0, "Last year"),
+          }
+        : {
+            grain: "month",
+            cur: between(mo - 12, mo, "Last 12 months"),
+            prev: between(mo - 24, mo - 12, "Previous 12 months"),
+          };
     }
     case "this_month": {
       const m = productionMonthAt(rules, tz, t);
@@ -464,12 +577,43 @@ export function startsProductionDay(cut: PeriodCut, ms: number): boolean {
   return productionDayAt(cut.rules, cut.timeZone, ms).start === ms && ms !== startOfSiteDay(ms);
 }
 
+/**
+ * True when the day or month buckets of [from, to) are cut on the production day: the window starts on a production
+ * day start and, at its start or anywhere later, a day does not start at midnight (the day start can be moved to
+ * 00:00 and back). A window that ends on a midnight which is no day start was cut at midnight (a bill month).
+ */
+export function windowOnProductionDay(
+  cut: PeriodCut,
+  from: number,
+  to: number,
+): boolean {
+  if (!Number.isFinite(from)) return false;
+  if (startsProductionDay(cut, from)) return true;
+  // a site whose day always starts at 00:00 has no production day to cut on
+  if (!(to > from) || cut.rules.every((r) => r.dayStart === "00:00")) return false;
+  const startOfDay = (ms: number) =>
+    productionDayAt(cut.rules, cut.timeZone, ms).start;
+  if (startOfDay(from) !== from) return false;
+  if (to === startOfSiteDay(to) && startOfDay(to) !== to) return false;
+  return productionDaysBetween(cut.rules, cut.timeZone, from, to).some((d) =>
+    startsProductionDay(cut, d.start),
+  );
+}
+
 /** True when the presets cut with this calendar need minute data the hourly rollups do not have. */
 export function periodNeedsSubHourData(
   cut: PeriodCut,
   from: number,
   to: number,
 ): boolean {
+  // Cheap answer first (this runs on every render, over up to two years of days): whole-hour starts in a zone
+  // on whole hours need no finer data. The zone is looked at once a month across the window.
+  if (!hasPartHourStart(cut.rules)) {
+    const month = 30 * DAY;
+    let t = from;
+    while (t < to && zoneOffsetMs(t, cut.timeZone) % HOUR === 0) t += month;
+    if (t >= to && zoneOffsetMs(to, cut.timeZone) % HOUR === 0) return false;
+  }
   return productionDaysBetween(cut.rules, cut.timeZone, from, to).some((d) =>
     needsSubHourData(cut.rules, cut.timeZone, d.label),
   );
