@@ -488,7 +488,7 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
     expect(b.pct).toBe(100);
     expect(b.devices[0]).toMatchObject({ id: 'dev-g3', pct: 100 });
     const checks = app.get(SystemHealthChecks, { strict: false });
-    expect(await checks.dataHealth('g3', ['dev-g3'], g3End)).toEqual([
+    expect(await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000)).toEqual([
       { deviceId: 'dev-g3', pct: 100 },
     ]);
     // one minute missing since the re-enable must show: the older data must not fill the gap (the 100 % cap hides it)
@@ -496,7 +496,7 @@ describe('data health: no data for 15 minutes, and the cause (F-17, owner answer
       `DELETE FROM sample_1m WHERE bucket = $1 AND tag_id IN (SELECT id FROM tag WHERE device_id = 'dev-g3')`,
       [new Date(g3End - 5 * 60_000)],
     );
-    const [gap] = await checks.dataHealth('g3', ['dev-g3'], g3End);
+    const [gap] = await checks.dataHealth('g3', ['dev-g3'], g3End + 30_000);
     expect(gap!.pct).toBeGreaterThan(95);
     expect(gap!.pct).toBeLessThan(100);
   });
