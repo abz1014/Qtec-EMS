@@ -204,7 +204,12 @@ SELECT regexp_replace(line, '\s+', ' ', 'g') FROM (
     $total = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         if ($dump.Length -eq 0) { throw "the backup file is empty (0 bytes): $($dump.FullName)" }
-        & $restore -Backup $dump.FullName -AdminDsn $AdminDsn -Target $Target 6>&1 | ForEach-Object {
+        # a login named to the drill is named to restore.ps1 too (older ones have no -AppUser)
+        $named = @{}
+        if ($PSBoundParameters.ContainsKey('AppUser')) {
+            if ((Get-Command $restore).Parameters.ContainsKey('AppUser')) { $named['AppUser'] = $AppUser }
+        }
+        & $restore -Backup $dump.FullName -AdminDsn $AdminDsn -Target $Target @named 6>&1 | ForEach-Object {
             if ("$_" -like "*creating $Target on *") { $creating = $true }
             Write-Host "$_"
         }
@@ -285,16 +290,16 @@ SELECT regexp_replace(line, '\s+', ' ', 'g') FROM (
     if ($RecordFile) {
         try {
             $note = if ($problem) { ($problem -replace '[\r\n|]+', ' ') } else { '' }
-            $row = '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {7} | {8} | {9} | {10} |' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'),
-                $dump.Name, $dump.DirectoryName, $dump.Length, $restoreText, $totalSeconds, $counts, $energy, $canRun, $result, $note
+            $row = '| {0} | {1} | {2} | {3} | {4} | {5} | {6} | {11} | {7} | {8} | {9} | {10} |' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'),
+                $dump.Name, $dump.DirectoryName, $dump.Length, $restoreText, $totalSeconds, $counts, $energy, $canRun, $result, $note, $rules
             if ((Test-Path -LiteralPath $RecordFile) -and ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $RecordFile).ProviderPath) -match '[^\n]\z')) {
                 Add-Content -LiteralPath $RecordFile -Value '' -Encoding UTF8   # else the row is glued to the last line
             }
             Add-Content -LiteralPath $RecordFile -Value $row -Encoding UTF8
             Write-Host "[drill] row added to $RecordFile"
         } catch {
-            Write-Host "[drill] could not write ${RecordFile}: $($_.Exception.Message). Copy the record above by hand." -ForegroundColor Red
-            $code = 1
+            Write-Host "[drill] could not write ${RecordFile}: $($_.Exception.Message). Copy the row by hand; the result stands." -ForegroundColor Red
+            Write-Host $row
         }
     }
 

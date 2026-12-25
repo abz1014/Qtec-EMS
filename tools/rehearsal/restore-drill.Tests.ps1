@@ -20,7 +20,8 @@ elseif ($sql -match 'pg_get_constraintdef') {
 exit 0
 '@
 Set-Content -LiteralPath (Join-Path $fake 'restore.ps1') -Value @'
-param($Backup, $AdminDsn, $Target)
+param($Backup, $AdminDsn, $Target, $AppUser)
+Set-Content -LiteralPath (Join-Path $env:E2_STATE 'restore-login') -Value "login=$AppUser"
 $db = Join-Path $env:E2_STATE 'db'
 Set-Content -LiteralPath $db -Value 'x'   # the database exists from here on, whoever made it
 switch ($env:E2_MODE) {
@@ -40,7 +41,8 @@ function Invoke-Drill([string]$mode, [string[]]$extra, [string]$source = 'postgr
         $out = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $drill -Backup $dump -SourceDsn $source -AdminDsn $admin -ScriptsDir $fake @extra)
         $code = $LASTEXITCODE
     } finally { $env:PATH = $oldPath; Remove-Item Env:\E2_STATE, Env:\E2_MODE -ErrorAction SilentlyContinue }
-    New-Object psobject -Property @{ Code = $code; Text = ($out -join ' '); Dropped = (Test-Path -LiteralPath (Join-Path $state 'dropped')) }
+    New-Object psobject -Property @{ Code = $code; Text = ($out -join ' '); Dropped = (Test-Path -LiteralPath (Join-Path $state 'dropped'))
+        Login = [string](Get-Content -LiteralPath (Join-Path $state 'restore-login') -ErrorAction SilentlyContinue) }
 }
 
 Describe 'the drill deletes only a database that this run made' {
@@ -94,7 +96,23 @@ Describe 'the database rules of the copy are compared with the source' {
     }
 }
 
+Describe 'a login named to the drill is named to the restore script too' {
+    It 'passes -AppUser on' { (Invoke-Drill 'ok' @('-AppUser', 'postgres')).Login | Should Be 'login=postgres' }
+    It 'leaves the restore script to read the login when none is named' { (Invoke-Drill 'ok' @()).Login | Should Be 'login=' }
+}
+
 Describe 'the record file' {
+    It 'has a column for the database rules' {
+        $record = Join-Path $base 'rules.md'
+        $null = Invoke-Drill 'ok' @('-RecordFile', $record)
+        $cells = (Get-Content -LiteralPath $record | Select-Object -Last 1).Split('|')
+        $cells.Count | Should Be 14
+        $cells[8].Trim() | Should Be 'match'
+    }
+    It 'keeps the result when the file cannot be written' {
+        $r = Invoke-Drill 'ok' @('-RecordFile', (Join-Path $base 'no\such\folder\record.md'))
+        $r.Text | Should Match 'Copy the row by hand; the result stands\.'
+    }
     It 'starts a new line when the file does not end with one' {
         $record = Join-Path $base 'record.md'
         [IO.File]::WriteAllText($record, '|---|')

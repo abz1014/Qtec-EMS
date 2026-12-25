@@ -13,7 +13,7 @@ In every command, write your own database name where you see `ems_site`, and you
 - [ ] **A1. You have an Administrator account** on the PC. You should see: Admin PowerShell opens with "Administrator" in its title bar.
 - [ ] **A2. The PC will stay on.** Sleep is off, and the PC is on a UPS. You should see: Settings, Power: sleep set to "Never".
 - [ ] **A3. The clock is right.** Run `w32tm /query /status`. You should see: a "Source" that is your company time server, not "Local CMOS Clock".
-- [ ] **A4. PostgreSQL 17 and TimescaleDB are on the PC.** The installer does not install them. On an empty PC: (1) install PostgreSQL 17 for Windows, keep port 5432, and put the password you give the `postgres` user in your password manager; (2) install TimescaleDB 2.32.1 for PostgreSQL 17 (Windows) as administrator, from the file the developer gives you; (3) open `C:\Program Files\PostgreSQL\17\data\postgresql.conf` as administrator, set `shared_preload_libraries = 'timescaledb'` (keep other names already there, separated by commas), and run `Restart-Service postgresql-x64-17`. You should see: `Get-Service postgresql*` shows one service, "Running".
+- [ ] **A4. PostgreSQL 17 and TimescaleDB are on the PC.** The installer does not install them. On an empty PC: (1) install PostgreSQL 17 for Windows, keep port 5432, and put the password you give the `postgres` user in your password manager; (2) install TimescaleDB 2.32.1 for PostgreSQL 17 (Windows) as administrator, from the file the developer gives you; (3) open `C:\Program Files\PostgreSQL\17\data\postgresql.conf` as administrator, set `shared_preload_libraries = 'timescaledb'` (keep other names already there, separated by commas) and `listen_addresses = 'localhost'`, and run `Restart-Service postgresql-x64-17`. You should see: `Get-Service postgresql*` shows one service, "Running".
 - [ ] **A5. TimescaleDB is switched on.** Run `& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -c "SHOW shared_preload_libraries;"` and type the password when asked. You should see: a line containing `timescaledb`.
 - [ ] **A6. You have the release folder** (USB stick or share) from the developer. You should see: `VERSION.json`, `SHA256SUMS`, and folders `install`, `db`, `web`. Write the version here: ______________
 - [ ] **A7. You have the collector settings file** `site.yaml` for this site from the developer. You should see: your meters listed in it, and no password. It must match this install: database name `ems_site`, user `ems`, and the folders under `C:\ProgramData\QtecEMS` listed in [install.md](install.md), "Before you start", point 6.
@@ -43,7 +43,7 @@ All in **Admin PowerShell**, opened in the release folder (for example `cd E:\em
   ```powershell
   .\install\install.ps1 -DbName ems_site -CollectorConfig C:\secure\site.yaml -AdminPasswordFile C:\secure\pgadmin.txt -BackupDir D:\Backups\ems -BackupCopyTo <second place>
   ```
-  You should see: a "Summary" with `ok` for Database, Config and Services, and no red `ERROR`. It takes a few minutes.
+  You should see: a "Summary" with `ok` for Database, Config and Services, a line `Nightly backup  ok`, and no red `ERROR`. If that line says `NOT AS ASKED`, stop. It takes a few minutes.
 - [ ] **B4. Only on a PC that is not in a domain, with a NAS:** the installer asks for a password for the account `svc-qtec-backup`, or makes one and shows it once. Keep it in your password manager. Then store the NAS login as in [../backup-restore.md](../backup-restore.md), "Workgroup PC".
 
 ## C. After the install
@@ -59,7 +59,7 @@ All in **Admin PowerShell**, opened in the release folder (for example `cd E:\em
 
 - [ ] **D1. Restart the PC** (Start, Restart). Do not sign in to the EMS yet; wait two minutes after Windows is back.
 - [ ] **D2. Everything came back by itself.** Repeat C1, C2 and C3. You should see the same results without starting anything by hand.
-- [ ] **D3. No gap stays open.** Open the same meter as in C6. You should see: new values after the restart. A short gap for the minutes of the restart is normal.
+- [ ] **D3. Values continue after the restart.** Open the same meter as in C6. You should see: new values after the restart. A short gap for the minutes of the restart is normal.
 
 ## E. Sign in from another PC
 

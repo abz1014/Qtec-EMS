@@ -73,6 +73,8 @@ Common "Problem" lines:
 | `pg_restore reported unexpected errors` | The file cannot be read completely, or the server does not match the one that made it. Send the lines above it to the developer. |
 | `not owned by ems`, `cannot write to`, `cannot change the schema`, `background jobs fail` | See "An older release" below. If "Row counts" and "Energy totals" both say `match`, the backup itself is good. Tell the developer. |
 | `the login ems does not exist on this server` | The application login is missing on this server, or it has another name (`-AppUser <name>`). |
+| `these database logins do not exist on this server` | Nothing was restored. Run the installer first (it creates the logins), or call the developer. |
+| `pg_restore ended early` | The copy is only half restored. Do not use it; run the drill again. |
 | `do not start the services on ...` | The restore script refused the copy. The rest of the line says why. Do not use the copy; send the screen to the developer. |
 | `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. Do not use it; send the screen to the developer. |
 | `restored database differs from the source` | The numbers are not equal. Check both services were stopped, and 20 minutes had passed, before the backup. The database's own background jobs still run: if only lines with `chunks`, `job`, `energy_...` or `number counter` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
@@ -108,5 +110,5 @@ The time for a real plant database is not known yet. Measure it at each drill.
 
 Add one line per drill (the script does this for `-RecordFile`). Keep this table as the last thing in the file.
 
-| Date and time | Backup file | Where the copy was | Bytes | Restore s | Total s | Row counts | Energy totals | EMS can run on it | Result | Problem |
-|---|---|---|---|---|---|---|---|---|---|---|
+| Date and time | Backup file | Where the copy was | Bytes | Restore s | Total s | Row counts | Database rules | Energy totals | EMS can run on it | Result | Problem |
+|---|---|---|---|---|---|---|---|---|---|---|---|
