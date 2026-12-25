@@ -232,7 +232,7 @@ export function EnergyByMeter({
           onText={setHeldText}
         />
       )}
-      {q.isError ? (
+      {q.isError && !q.data ? (
         <div className="g-error" role="alert">
           Energy data could not be loaded.
         </div>

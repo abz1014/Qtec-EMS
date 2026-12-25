@@ -6,6 +6,7 @@ import { backend, wrap } from '@/features/setup/testBackend';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { HELD_KEY } from '@/shared/energyReview/queries';
 import { useNodeEnergy } from '@/shared/api/energyQueries';
+import { useDeviceEnergy } from '@/features/diagrams/v2/device/hooks';
 import { ENERGY_GADGET_PERIOD, GadgetHeldNote } from './heldNote';
 
 beforeEach(() => resetMockEnergyGuard());
@@ -132,16 +133,29 @@ describe('the note leaves a card only with the figures (C-1)', () => {
     new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
 
   /** A card of a closed period, which by itself is never read again. */
-  function Card() {
-    const q = useNodeEnergy({
-      tagKey: 'e_act_del',
-      from: '2026-01-01T00:00:00+05:00',
-      to: '2026-01-02T00:00:00+05:00',
-      grain: 'day',
-    });
+  const FROM = '2026-01-01T00:00:00+05:00';
+  const TO = '2026-01-02T00:00:00+05:00';
+  const useCardFigure = () =>
+    (
+      useNodeEnergy({ tagKey: 'e_act_del', from: FROM, to: TO, grain: 'day' }).data as
+        { total?: number } | undefined
+    )?.total;
+  // the device page, Energy & Demand
+  const useDeviceFigure = () =>
+    useDeviceEnergy('mtr-12', 'e_act_del', FROM, TO).data?.total ?? undefined;
+
+  /** A figure that never loaded, as a card whose own read fails. */
+  function Broken() {
+    useNodeEnergy({ tagKey: 'e_react_del', from: FROM, to: TO, grain: 'day' });
+    return null;
+  }
+
+  function Card({ useFigure }: { useFigure: () => number | undefined }) {
+    const total = useFigure();
     return (
       <>
-        <output>{(q.data as { total?: number } | undefined)?.total}</output>
+        <output>{total}</output>
+        <Broken />
         <GadgetHeldNote
           g={gadget('carbon', [{ kind: 'device', id: 'mtr-12' }])}
           period="last_7d"
@@ -153,41 +167,54 @@ describe('the note leaves a card only with the figures (C-1)', () => {
     );
   }
 
-  it('reads the energy again after the decision is counted, and keeps the note until it has it', async () => {
-    let counted = false;
-    let fail = true;
-    let answer: (() => void) | undefined;
-    let energyAsked = 0;
-    const { qc } = backend('engineer', (_m, path) => {
-      if (path === '/energy/nodes') {
-        energyAsked++;
-        if (!counted) return json({ total: 13248, devices: [], nodes: [] });
-        if (fail) return json({ message: 'boom' }, 500);
-        return new Promise<Response>((r) => {
-          answer = () => r(json({ total: 13654, devices: [], nodes: [] }));
-        }) as unknown as Response;
-      }
-      if (counted && (path === '/energy-guard/held' || path === '/energy-guard/reviews'))
-        return json({ items: [], total: 0, page: 1, pageSize: 200 });
-      return undefined;
-    });
-    wrap(qc, <Card />);
-    expect(await screen.findByTestId('held-note')).toHaveTextContent('HVAC Plant');
-    await screen.findByText('13248');
+  it.each([
+    ['a card of a closed period', useCardFigure],
+    ['the device page', useDeviceFigure],
+  ])(
+    '%s: the energy is read again, and the note stays until it has it',
+    async (_what, useFigure) => {
+      let counted = false;
+      let fail = true;
+      let answer: (() => void) | undefined;
+      let energyAsked = 0;
+      const figures = (total: number) => ({
+        total,
+        devices: [{ deviceId: 'mtr-12', total, complete: true }],
+        nodes: [],
+      });
+      const { qc } = backend('engineer', (_m, path, _b, _h, url) => {
+        if (path === '/energy/nodes' && url.searchParams.get('tagKey') === 'e_react_del')
+          return json({ message: 'boom' }, 500);
+        if (path === '/energy/nodes') {
+          energyAsked++;
+          if (!counted) return json(figures(13248));
+          if (fail) return json({ message: 'boom' }, 500);
+          return new Promise<Response>((r) => {
+            answer = () => r(json(figures(13654)));
+          }) as unknown as Response;
+        }
+        if (counted && (path === '/energy-guard/held' || path === '/energy-guard/reviews'))
+          return json({ items: [], total: 0, page: 1, pageSize: 200 });
+        return undefined;
+      });
+      wrap(qc, <Card useFigure={useFigure} />);
+      expect(await screen.findByTestId('held-note')).toHaveTextContent('HVAC Plant');
+      await screen.findByText('13248');
 
-    counted = true;
-    await qc.refetchQueries({ queryKey: [HELD_KEY] });
-    await waitFor(() => expect(energyAsked).toBe(2));
-    // the energy could not be read: the note stays with the old figure
-    expect(screen.getByTestId('held-note')).toBeInTheDocument();
+      counted = true;
+      await qc.refetchQueries({ queryKey: [HELD_KEY] });
+      await waitFor(() => expect(energyAsked).toBe(2));
+      // the energy could not be read: the note stays with the old figure
+      expect(screen.getByTestId('held-note')).toBeInTheDocument();
 
-    fail = false;
-    await qc.refetchQueries({ queryKey: [HELD_KEY] });
-    await waitFor(() => expect(answer).toBeDefined());
-    expect(screen.getByTestId('held-note')).toBeInTheDocument();
-    expect(screen.getByText('13248')).toBeInTheDocument();
-    answer!();
-    await screen.findByText('13654');
-    await waitFor(() => expect(screen.queryByTestId('held-note')).toBeNull());
-  });
+      fail = false;
+      await qc.refetchQueries({ queryKey: [HELD_KEY] });
+      await waitFor(() => expect(answer).toBeDefined());
+      expect(screen.getByTestId('held-note')).toBeInTheDocument();
+      expect(screen.getByText('13248')).toBeInTheDocument();
+      answer!();
+      await screen.findByText('13654');
+      await waitFor(() => expect(screen.queryByTestId('held-note')).toBeNull());
+    },
+  );
 });

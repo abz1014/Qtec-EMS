@@ -571,7 +571,7 @@ export function TrendBuilder() {
         <div className="trends-empty" role="status">
           Select at least one meter and press Plot.
         </div>
-      ) : active.isError ? (
+      ) : active.isError && !active.data ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>

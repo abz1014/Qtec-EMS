@@ -452,7 +452,7 @@ export function ChartPanel(p: ChartPanelProps) {
         <div className="trends-empty" role="status">
           {blocker}
         </div>
-      ) : active.isError ? (
+      ) : active.isError && !active.data ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>

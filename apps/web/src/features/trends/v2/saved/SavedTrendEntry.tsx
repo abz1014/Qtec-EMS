@@ -329,7 +329,7 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
         <div className="trends-empty" role="status">
           None of the meters of this trend can be shown.
         </div>
-      ) : active.isError || hier.isError ? (
+      ) : (active.isError && !active.data) || hier.isError ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>

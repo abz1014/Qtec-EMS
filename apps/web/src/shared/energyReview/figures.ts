@@ -6,6 +6,7 @@ const FIGURES = new Set([
   'energy-average',
   'energy-balance',
   'cost',
+  'device-energy',
   'trends-v2-energy',
   'trends-v2-builder-energy',
   'trends-v2-saved-energy',
@@ -19,7 +20,7 @@ const running = new WeakMap<QueryClient, Promise<void>>();
 
 /**
  * Reads the energy on screen again. Notes that change in the same render share one reading. Rejects when a figure
- * could not be read.
+ * that is on screen could not be read; one that never loaded holds no note back.
  */
 export function readFiguresAgain(qc: QueryClient): Promise<void> {
   let run = running.get(qc);
@@ -27,7 +28,10 @@ export function readFiguresAgain(qc: QueryClient): Promise<void> {
     run = Promise.resolve().then(() => {
       running.delete(qc);
       return qc.refetchQueries(
-        { type: 'active', predicate: (q) => isEnergyFigure(q.queryKey) },
+        {
+          type: 'active',
+          predicate: (q) => isEnergyFigure(q.queryKey) && q.state.data !== undefined,
+        },
         { throwOnError: true },
       );
     });
