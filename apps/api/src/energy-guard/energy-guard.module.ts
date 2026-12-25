@@ -7,5 +7,6 @@ import { EnergyGuardService } from './energy-guard.service';
 @Module({
   controllers: [EnergyGuardController],
   providers: [PgEnergyReviewRepository, EnergyGuardService],
+  exports: [EnergyGuardService],
 })
 export class EnergyGuardModule {}
