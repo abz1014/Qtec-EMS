@@ -103,7 +103,20 @@ export function humanizeKind(kind: string): string {
   return s ? s[0]!.toUpperCase() + s.slice(1) : 'Event';
 }
 
-export function kindMeta(kind: string): KindMeta {
+/** A meter that goes offline ends its partial-read warning; that is not an all-clear. */
+const PARTIAL_OFFLINE: KindMeta = {
+  label: 'Partial read ended: the meter went offline',
+  severity: 'info',
+  icon: WifiOff,
+  hint: 'The warning closed because the meter stopped answering. It does not say the registers read again.',
+};
+
+export const isPartialOffline = (e: { kind: string; detail?: Record<string, unknown> | null }) =>
+  e.kind === 'partial_read_restored' && e.detail?.['reason'] === 'offline';
+
+/** With `detail`, the text of one event; without, the text of the kind (filters). */
+export function kindMeta(kind: string, detail?: Record<string, unknown> | null): KindMeta {
+  if (isPartialOffline({ kind, detail })) return PARTIAL_OFFLINE;
   return (
     KIND_META[kind] ?? {
       label: humanizeKind(kind),
@@ -324,6 +337,7 @@ export function groupRuns(items: EventItem[], windowMs = GROUP_WINDOW_MS): Event
       prev &&
       last.kind === e.kind &&
       last.deviceId === e.deviceId &&
+      isPartialOffline(prev) === isPartialOffline(e) &&
       new Date(prev.time).getTime() - new Date(e.time).getTime() <= windowMs
     ) {
       last.items.push(e);

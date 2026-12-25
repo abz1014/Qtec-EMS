@@ -686,6 +686,20 @@ describe.each(engines)('alarm repositories contract: $name', ({ setup }) => {
     });
   });
 
+  it('a pick-up of an open row stores the alarm text it carries and keeps the rest of the detail', async () => {
+    const first = pick({
+      deviceId: 'renamed-1',
+      detail: { ruleName: 'Partial read (a)', phase: 'x' },
+    });
+    const row = (await instances.pickup(first)).alarm;
+    const again = await instances.pickup({ ...first, detail: { ruleName: 'Partial read (a, b)' } });
+    expect(again.kind).toBe('existing');
+    expect((await instances.get(row.id))?.detail).toEqual({
+      ruleName: 'Partial read (a, b)',
+      phase: 'x',
+    });
+  });
+
   it('transitions: append and keyset history (time desc, id desc) with filters', async () => {
     const a = (await instances.pickup(pick({ deviceId: 'tr-1' }))).alarm;
     const t0 = ago(H);
