@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lostAnswerText, type Write } from '@/shared/api/lostAnswer';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll, usePeriodCut } from '@/shared/api/queries';
 import { refreshQueries, useAlarmStore } from '@/shared/alarms';
@@ -108,19 +109,17 @@ export function useAckOne() {
 }
 
 export type ShelveOutcome =
-  | { kind: 'ok' }
-  | { kind: 'conflict' }
-  | { kind: 'unavailable' }
-  | { kind: 'error'; message: string };
+  { kind: 'ok' } | { kind: 'conflict' } | { kind: 'error'; message: string };
 
-/** Map a failed shelve or unshelve call: 409 (changed by someone), 503 (the store is unavailable), the rest. */
+/** Map a failed shelve or unshelve call: 409 (changed by someone), a lost answer, the rest. */
 export function shelveFailure(
   e: unknown,
   fallback: string,
+  did: Write = 'saved',
 ): Exclude<ShelveOutcome, { kind: 'ok' }> {
   if (e instanceof ApiError && e.status === 409) return { kind: 'conflict' };
-  if (e instanceof ApiError && e.status === 503) return { kind: 'unavailable' };
-  return { kind: 'error', message: e instanceof Error ? e.message : fallback };
+  const message = lostAnswerText(e, did) ?? (e instanceof Error ? e.message : fallback);
+  return { kind: 'error', message };
 }
 
 /** Shelve one alarm with If-Match. The lists and counts are read again whatever the outcome. */
@@ -153,7 +152,7 @@ export function useUnshelveOne() {
         await alarmsV2Api.unshelve(v.id);
         return { kind: 'ok' };
       } catch (e) {
-        return shelveFailure(e, 'Could not unshelve');
+        return shelveFailure(e, 'Could not unshelve', 'changed');
       }
     },
     onSettled: () => refreshQueries(qc, ['alarms']),

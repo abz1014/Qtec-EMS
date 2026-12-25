@@ -137,3 +137,19 @@ describe('save conflicts and revision', () => {
     expect(lib.mutate).not.toHaveBeenCalled();
   });
 });
+
+describe('a save whose answer was lost', () => {
+  it('says it may have been saved and keeps the draft', () => {
+    current = item('private');
+    lib.conflict = null;
+    lib.mutate.mockReset().mockImplementation((_v, o: { onError: (e: unknown) => void }) => {
+      o.onError(new TypeError('Failed to fetch'));
+    });
+    mount('u-1', '/?edit=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('may or may not have been saved');
+    expect(screen.queryByText('Ranked')).toBeNull();
+    expect(lib.mutate).toHaveBeenCalledTimes(1);
+  });
+});

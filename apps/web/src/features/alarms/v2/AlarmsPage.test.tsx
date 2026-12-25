@@ -590,7 +590,7 @@ describe('shelve (B2.6b)', () => {
     expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
   });
 
-  it('a 503 (store unavailable) shows an error and keeps the dialog', async () => {
+  it('a 503 (lost answer) says the alarm may have been shelved and keeps the dialog', async () => {
     boot('operator', '/alarms/active');
     await screen.findByText('3 alarms');
     shelveAnswer = { status: 503, body: { statusCode: 503, message: 'not stored yet' } };
@@ -598,7 +598,10 @@ describe('shelve (B2.6b)', () => {
     const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
     fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
     fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
-    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/service unavailable/);
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+      'The server did not answer. Your change may or may not have been saved. Reload the page and check before you try again.',
+    );
+    expect(within(dlg).getByLabelText(/Note/)).toHaveValue('noisy');
     expect(screen.getByRole('dialog', { name: 'Shelve alarm' })).toBeInTheDocument();
   });
 

@@ -9,6 +9,7 @@ import {
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Pill, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { api } from '@/shared/api/client';
 
 const FIELDS = [
@@ -149,7 +150,7 @@ export function MaxKwFields({
       setDone(`Max kW settings of ${name} saved.`);
       return true;
     } catch (e) {
-      setError(`Not saved: ${errorText(e)}`);
+      setError(lostAnswerText(e) ?? `Not saved: ${errorText(e)}`);
       return false;
     } finally {
       setBusy(false);

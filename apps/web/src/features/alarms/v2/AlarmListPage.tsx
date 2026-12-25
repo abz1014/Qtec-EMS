@@ -224,12 +224,10 @@ export function AlarmListPage({
     setShelveError(null);
   };
 
-  const failureText = (o: Exclude<ShelveOutcome, { kind: 'ok' }>, verb: string): string =>
+  const failureText = (o: Exclude<ShelveOutcome, { kind: 'ok' }>): string =>
     o.kind === 'conflict'
       ? 'Someone else changed this alarm. The list was refreshed; check it and try again.'
-      : o.kind === 'unavailable'
-        ? `The ${verb} could not be stored (service unavailable). Reload and check the alarm before trying again.`
-        : o.message;
+      : o.message;
 
   const submitShelve = async (minutes: number, note: string) => {
     if (!shelveTarget) return;
@@ -269,7 +267,7 @@ export function AlarmListPage({
         /* keep the stale target: the message below asks the user to check */
       }
     }
-    setShelveError(failureText(r, 'shelve'));
+    setShelveError(failureText(r));
   };
 
   const unshelve = async (a: AlarmV2Dto) => {
@@ -278,9 +276,8 @@ export function AlarmListPage({
     if (r.kind === 'ok') {
       setToast(`Unshelved ${alarmMessage(a)}`);
       setOpen(null);
-    } else if (open?.id === a.id)
-      setUnshelveError({ id: a.id, message: failureText(r, 'unshelve') });
-    else setToast(failureText(r, 'unshelve'));
+    } else if (open?.id === a.id) setUnshelveError({ id: a.id, message: failureText(r) });
+    else setToast(failureText(r));
   };
 
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).

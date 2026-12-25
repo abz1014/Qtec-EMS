@@ -300,3 +300,24 @@ describe('LibraryV2 (data-driven)', () => {
     expect(screen.getByRole('button', { name: 'New folder' })).toBeDisabled();
   });
 });
+
+describe('a rename whose answer was lost', () => {
+  it('says it may have happened, keeps the typed name and sends nothing again', async () => {
+    patch = () => json({ message: 'Bad gateway' }, 502);
+    const user = setupUser();
+    mount('/dashboards/my/u-1');
+    await screen.findByText('1 - Night shift');
+    const menu = await openMenu(user, 'Night shift');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Rename' }));
+    const box = screen.getByRole('textbox', { name: 'Rename Night shift' });
+    await user.clear(box);
+    await user.type(box, 'Day shift');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'may or may not have been changed. Reload the page and check before you try again.',
+    );
+    expect(screen.getByRole('textbox', { name: 'Rename Night shift' })).toHaveValue('Day shift');
+    await user.click(screen.getByRole('searchbox'));
+    expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+  });
+});
