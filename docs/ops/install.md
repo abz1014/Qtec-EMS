@@ -74,7 +74,7 @@ On the site PC:
    The build PC needs a stand-alone `node.exe` of **exactly** the version in `tools/install/node-version.txt` (the one on PATH, or `-NodeExe <path>`): it is copied into the release and written to `VERSION.json` (`bundledNode`). To move to a newer Node.js, change that file (and tag again). The release version is the git tag of the commit, and **a commit without a tag, or with local changes, is refused**; the same text is written into the API's `package.json`, so `/api/v1/health` shows it.
 
    Copy that folder to the site PC (USB or share). It contains `VERSION.json` and `SHA256SUMS`; the installer refuses a folder that is incomplete or changed.
-6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). A database on another PC also needs a secure connection: see `collector-db-tls.md`. See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
+6. For the collector: the finished `site.yaml` of this site (meters, templates). It must use the install folders: `templates_dir: C:\ProgramData\QtecEMS\templates`, `buffer.path: C:\ProgramData\QtecEMS\data\buffer.db`, `logging.file: C:\ProgramData\QtecEMS\logs\collector.log` and `database.password_file: C:\ProgramData\QtecEMS\secrets\db-password.txt` (the database `name` and `user` as in the installer command). A database on another PC also needs a secure connection: see `collector-db-tls.md`. Make the `certs` folder and put the CA file there **before** you run `install.ps1`; its check stops if the file is missing. Give the server's name with `-PgHost`. See `edge/collector/config/site.example.yaml` in the release's `config` folder. Never put a password in it.
 
 ## Install
 
@@ -155,7 +155,7 @@ sc.exe qfailure QtechEmsApi                          # restart after 10 s
 
 The same command can be run again at any time. It keeps what is right and fixes what differs: missing folders, permissions (`-RepairAcl` for all), changed program files, a service registered with another command line, a stopped service. `config\api.env` and the stored password are kept (a different password in `-DbPasswordFile` is refused unless you also pass `-ResetDbPassword`); to regenerate `api.env`, delete it and run again. If the collector config changed, pass `-CollectorConfig` again.
 
-With the database on another PC, first run `collector.exe validate`. `install.ps1` stops on result 3 (for example an expired certificate) and can leave the services stopped. Fix the certificate first.
+With the database on another PC, first run `C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml`. `install.ps1` stops on result 3 (for example an expired certificate) and can leave the services stopped. Fix the certificate first.
 
 ### API settings
 

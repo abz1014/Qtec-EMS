@@ -111,6 +111,10 @@ after the start, `curl.exe -s http://127.0.0.1:9108/healthz` must show
   account cannot open the file.
 - `... holds no PEM certificate` - the file is not a PEM CA certificate.
 - `... expired on ...` - replace the certificate.
+- `x509: certificate has expired or is not yet valid` - usually the certificate
+  of the database server. Renew it on the database PC, and check the clock of
+  both PCs. If the CA certificate itself expired, replace the CA file here. The
+  collector then connects by itself.
 - `failed to verify certificate: x509: certificate is valid for A, not B` -
   `database.host` is not a name in the server certificate.
 - `x509: certificate signed by unknown authority` - the CA file is not the CA
@@ -120,3 +124,6 @@ after the start, `curl.exe -s http://127.0.0.1:9108/healthz` must show
 
 The PostgreSQL server side (enabling `ssl = on`, issuing the server
 certificate). The SQL Server copy tool (`emsdb`) is unchanged.
+
+The connections of the API service, the backup and the installer. This setting
+protects only the collector's connection.

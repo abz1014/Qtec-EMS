@@ -30,7 +30,7 @@ The poll plan is printed for results 0 and 3, so read the last lines and the num
 | 1, `INVALID` | The new collector would not start | Do not upgrade. Fix `site.yaml` or the template, or send the output to the developer. |
 | 3, `CANNOT CONNECT SECURELY` | It would read the meters but send nothing to the database | Fix it first: [collector-db-tls.md](../ops/collector-db-tls.md). **Put the certificate file in place before you edit `site.yaml`**: the old collector does not start if the file named there is missing. If it restarts before the upgrade, it uses the new settings. Run the check again. |
 
-A database on another PC needs `sslmode: verify-full`. Any other value (`disable`, `allow`, `prefer`, `require`, `verify-ca`) stops the sending after the upgrade, and the upgrade still reports success: `/healthz` answers 200 with `"db": false`. After the upgrade, check for `"db": true`. `validate` does not connect, so only that check shows that the certificate and the server name are right.
+A database on another PC needs `sslmode: verify-full`. Any other value (`disable`, `allow`, `prefer`, `require`, `verify-ca`) stops the sending after the upgrade, and the upgrade still reports success: `/healthz` answers 200 with `"db": false`. After the upgrade, check for `"db": true`. If it stays `false` for a minute, see [database-down.md](database-down.md), step 5. Leave the collector running: it buffers. `validate` does not connect, so only that check shows that the certificate and the server name are right.
 
 ## Meters that do not count in Wh
 
