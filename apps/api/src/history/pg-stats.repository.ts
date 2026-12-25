@@ -1,12 +1,38 @@
 import { Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
-import { StatsRecord, StatsRepository, StatsSource, WindowMaxRecord } from './stats.repository';
+import {
+  MonthDemandRecord,
+  StatsRecord,
+  StatsRepository,
+  StatsSource,
+  WindowMaxRecord,
+} from './stats.repository';
 
 /** PostgreSQL / TimescaleDB implementation (DB_ENGINE=postgres). */
 @Injectable()
 export class PgStatsRepository extends StatsRepository {
   constructor(private readonly db: DbService) {
     super();
+  }
+
+  demandByMonth(keys: string[], from: Date, to: Date): Promise<MonthDemandRecord[]> {
+    // sample_1d, not the sample_1h the cost reads: with 200 meters and 15 months, 0.3 s instead of 5 s. It is
+    // refreshed hourly (sample_1h every 15 minutes), so a late reading can reach it later than the cost.
+    return this.db.query<MonthDemandRecord>(
+      `SELECT date_trunc('month', s.bucket AT TIME ZONE 'Asia/Karachi') AT TIME ZONE 'Asia/Karachi' AS month,
+              s.tag_id,
+              max(s.max) AS max,
+              sum(s.n_good)::float8 AS n_good,
+              sum(s.avg * s.n_good)::float8 AS total
+         FROM sample_1d s JOIN tag t ON t.id = s.tag_id
+        WHERE t.key = ANY($1::text[])
+          AND s.bucket >= $2::timestamptz
+          AND s.bucket < $3::timestamptz
+          AND s.n_good > 0
+        GROUP BY 1, 2
+        ORDER BY 1, 2`,
+      [keys, from.toISOString(), to.toISOString()],
+    );
   }
 
   stats(tagIds: number[], from: Date, to: Date, source: StatsSource): Promise<StatsRecord[]> {

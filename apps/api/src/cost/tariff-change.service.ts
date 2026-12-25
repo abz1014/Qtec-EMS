@@ -18,8 +18,9 @@ import {
 import type { AuthedRequest } from '../auth/auth.guard';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
+import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
-import { COST_ENERGY_TAG, CostService } from './cost.service';
+import { COST_DEMAND_KEYS, COST_ENERGY_TAG, CostService } from './cost.service';
 import { TariffVersionsService, type TariffPlan } from './tariff-versions.service';
 
 const HOUR_MS = 3_600_000;
@@ -29,12 +30,25 @@ const MONTH_CONCURRENCY = 2;
 /** A preview request starts no further months after this long; the page asks again and shows how far it is. */
 const STAGE_MS = 3_000;
 const KEEP_MS = 15 * 60_000;
+/** A save gets a little longer than one preview request, so what a preview did in one request it can do again. */
+const SAVE_SLACK = 1.5;
 const KEEP_MONTHS = 2_000;
+/** A confirmation is good for this long after its preview. */
+const CONFIRM_MS = 60 * 60_000;
 
 const NEEDS_CONFIRM =
   'This changes the cost of past months. Check them and confirm. Nothing was saved.';
 const STALE_CONFIRM =
   'The figures changed since you checked them. Nothing was saved. Check the months and confirm again.';
+const EXPIRED_CONFIRM =
+  'This check is more than an hour old. Nothing was saved. Check the months and confirm again.';
+const RECALCULATE =
+  'The figures must be calculated again. Nothing was saved. Check the months and confirm again.';
+/** When the preview read its data and when it was made (both epoch ms); both are part of the token. */
+interface Stamp {
+  asOf: number;
+  issued: number;
+}
 const EMPTY_PARTS: TariffCostParts = { energy: null, mdi: null, fixed: null, total: null };
 
 const nextMonth = (m: number): number => {
@@ -60,9 +74,10 @@ export class TariffChangeService {
   /** Tests set 0 to see every stage. */
   stageMs = STAGE_MS;
   /**
-   * Months already priced, so a staged preview goes on where it stopped and the save does not read them again. The
-   * key holds the change, the stored versions, the meter tree and the month's energy up to `asOf`: new readings or
-   * another tree price it again.
+   * Months already priced, so that a preview too long for one request goes on where it stopped and its save does not
+   * read them again. A preview done in one request keeps nothing: the save prices it anew. The key holds the change,
+   * the stored versions, the meter tree, and the month's energy and demand readings up to `asOf`. Not in the key:
+   * energy that moved between hours with the same month total.
    */
   private readonly priced = new Map<string, { at: number; change: TariffMonthChange }>();
 
@@ -71,6 +86,7 @@ export class TariffChangeService {
     private readonly cost: CostService,
     private readonly energy: NodeEnergyService,
     private readonly hierarchy: HierarchyService,
+    private readonly stats: StatsService,
   ) {}
 
   async preview(body: unknown): Promise<TariffChangePreview> {
@@ -105,12 +121,18 @@ export class TariffChangeService {
   }
 
   private async save(plan: TariffPlan, req: AuthedRequest): Promise<string> {
-    const preview = await this.build(plan, this.asOfOf(plan.confirm));
-    if (preview.confirm !== (plan.confirm ?? null)) {
-      throw new ConflictException({
-        message: plan.confirm ? STALE_CONFIRM : NEEDS_CONFIRM,
-        details: preview,
-      });
+    const stamp = this.stampOf(plan.confirm);
+    // a save does not run for minutes: what is not priced after a few seconds goes back to the page, in stages
+    const preview = await this.build(plan, stamp.good, this.stageMs * SAVE_SLACK);
+    if (preview.pending || preview.confirm !== (plan.confirm ?? null)) {
+      const why = !plan.confirm
+        ? NEEDS_CONFIRM
+        : stamp.expired
+          ? EXPIRED_CONFIRM
+          : preview.pending
+            ? RECALCULATE
+            : STALE_CONFIRM;
+      throw new ConflictException({ message: why, details: preview });
     }
     // Closed bills do not exist yet. When they do, a change that alters a closed bill is refused here.
     return this.versions.apply(
@@ -122,6 +144,7 @@ export class TariffChangeService {
               month: m.month,
               oldTotal: m.old.total,
               newTotal: m.new.total,
+              ...(m.soFar ? { soFar: true } : {}),
             })),
             noCostAfter: preview.noCostAfter,
           }
@@ -129,13 +152,17 @@ export class TariffChangeService {
     );
   }
 
-  /** The instant a token was computed at, while it is still usable: not in the future, and in this month. */
-  private asOfOf(confirm: string | undefined): number | undefined {
-    const at = Number(confirm?.split('.')[0]);
+  /** The stamp of a token while it is still usable: at most an hour old, not from the future, made this month. */
+  private stampOf(confirm: string | undefined): { good?: Stamp; expired: boolean } {
+    const [asOf, issued] = (confirm ?? '').split('.').map(Number) as [number?, number?];
     const now = Date.now();
-    return Number.isInteger(at) && at <= now && startOfSiteMonth(at) === startOfSiteMonth(now)
-      ? at
-      : undefined;
+    if (!Number.isInteger(asOf) || !Number.isInteger(issued) || issued! > now) {
+      return { expired: false };
+    }
+    if (now - issued! > CONFIRM_MS) return { expired: true };
+    return startOfSiteMonth(issued!) === startOfSiteMonth(now)
+      ? { good: { asOf: asOf!, issued: issued! }, expired: false }
+      : { expired: false };
   }
 
   /** Energy of all meters per month up to `asOf` (keyed by the start of the site month): the months with data. */
@@ -155,6 +182,17 @@ export class TariffChangeService {
           const m = startOfSiteMonth(Date.parse(b.ts));
           out.set(m, (out.get(m) ?? 0) + Number(b.energy));
         }
+    return out;
+  }
+
+  /** The demand readings of all meters per month up to `asOf`, as one text per month. */
+  private async demandByMonth(asOf: number): Promise<Map<number, string>> {
+    const rows = await this.stats.demandByMonth(COST_DEMAND_KEYS, FIRST_DATA, new Date(asOf));
+    const out = new Map<number, string>();
+    for (const r of rows) {
+      const m = r.month.getTime();
+      out.set(m, `${out.get(m) ?? ''}${r.tag_id}:${r.max}:${r.n_good}:${r.total};`);
+    }
     return out;
   }
 
@@ -187,30 +225,31 @@ export class TariffChangeService {
   }
 
   /**
-   * The preview of a planned change. With `stageMs` it gives up after that long and says how many months are done
-   * (`pending`); without it, every month is priced.
+   * The preview of a planned change. After `stageMs` it starts no further months and says how many are done
+   * (`pending`). `stamp` is that of the token being checked.
    */
   private async build(
     plan: TariffPlan,
-    asOfGiven?: number,
-    stageMs = Infinity,
+    stamp: Stamp | undefined,
+    stageMs: number,
   ): Promise<TariffChangePreview> {
     const started = Date.now();
     const now = started;
     // up to the last settled hour, so the running month does not change under the administrator's hands
-    const asOf = asOfGiven ?? startOfSiteHour(now) - HOUR_MS;
+    const asOf = stamp?.asOf ?? startOfSiteHour(now) - HOUR_MS;
+    const issued = stamp?.issued ?? now;
     const { before, after } = plan;
     const spans = changedSpans(before, after, now);
     const noCostAfter =
       !after.some((s) => isTariffConfigured(s.tariff)) &&
       before.some((s) => isTariffConfigured(s.tariff));
-    const data = spans.length > 0 ? await this.monthsWithData(asOf) : new Map<number, number>();
+    const energy = spans.length > 0 ? await this.monthsWithData(asOf) : new Map<number, number>();
+    const demand = spans.length > 0 ? await this.demandByMonth(asOf) : new Map<number, string>();
+    // a month with demand and no energy is a month with data too: its demand charge changes
+    const data = new Set([...energy.keys(), ...demand.keys()]);
     const starts: number[] = [];
     if (data.size > 0) {
-      const first = Math.max(
-        Math.min(...data.keys()),
-        startOfSiteMonth(Math.max(spans[0]!.from, 0)),
-      );
+      const first = Math.max(Math.min(...data), startOfSiteMonth(Math.max(spans[0]!.from, 0)));
       for (let m = first; m < now; m = nextMonth(m)) {
         if (spans.some((s) => s.from < nextMonth(m) && s.to > m)) starts.push(m);
       }
@@ -229,15 +268,18 @@ export class TariffChangeService {
     for (const [k, v] of this.priced) if (now - v.at > KEEP_MS) this.priced.delete(k);
     const keyOf = (m: number) =>
       createHash('sha256')
-        .update(`${change}|${m}|${Math.min(nextMonth(m), asOf)}|${data.get(m) ?? ''}`)
+        .update(
+          `${change}|${m}|${Math.min(nextMonth(m), asOf)}|${energy.get(m) ?? ''}|${demand.get(m) ?? ''}`,
+        )
         .digest('hex');
     const found = new Map(starts.map((m) => [m, this.priced.get(keyOf(m))?.change]));
     let missing = starts.filter((m) => !found.get(m));
+    const fresh = missing.length === starts.length;
     while (missing.length > 0) {
       const batch = missing.slice(0, MONTH_CONCURRENCY);
       missing = missing.slice(batch.length);
       await mapLimit(batch, MONTH_CONCURRENCY, async (m) => {
-        const c = await this.priceMonth(plan, m, asOf, data.get(m));
+        const c = await this.priceMonth(plan, m, asOf, energy.get(m));
         found.set(m, c);
         this.priced.set(keyOf(m), { at: Date.now(), change: c });
         if (this.priced.size > KEEP_MONTHS) this.priced.delete(this.priced.keys().next().value!);
@@ -253,12 +295,17 @@ export class TariffChangeService {
         };
       }
     }
+    // done within one request: nothing is kept, so the save calculates what the server would answer then
+    if (fresh && Date.now() - started < this.stageMs)
+      for (const m of starts) this.priced.delete(keyOf(m));
     const months = starts.map((m) => found.get(m)!);
     const confirmRequired = noCostAfter || starts.some((m) => data.has(m));
     const confirm = confirmRequired
-      ? `${asOf}.${createHash('sha256')
+      ? `${asOf}.${issued}.${createHash('sha256')
           .update(
             JSON.stringify([
+              asOf,
+              issued,
               plan.action,
               plan.prior?.id ?? null,
               plan.from?.getTime() ?? null,

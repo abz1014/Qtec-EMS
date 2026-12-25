@@ -73,7 +73,9 @@ paths:
       description: |
         Body `{ effectiveFrom, tariff, revision?, confirm? }`. 409 when `revision` is not the stored one (someone
         else saved), and 409 with the preview in `details` when a month with data changes and `confirm` is missing
-        or is not the token of exactly this change and these readings. The same holds for PUT and DELETE.
+        or is not the token of exactly this change and these readings, is older than one hour or is of the month
+        before. A save that would have to calculate for longer answers 409 at once with `details.pending`: run the
+        preview again. The same holds for PUT and DELETE.
         `effectiveFrom` is a date (`YYYY-MM-DD`, site midnight) or an ISO
         date-time on a whole site hour; required once a version exists, and not used for the very first
         version (it is from the beginning). A start in the past is accepted. 400 when the rates have no energy rates
@@ -100,6 +102,8 @@ paths:
         that get a new price, with the old and new energy, MDI, fixed and total cost, `confirmRequired`, the
         `confirm` token and `noCostAfter`. `incomplete` marks a month with missing readings; an amount that cannot
         be computed is null, never 0. The month still running is taken up to the last settled hour (`asOf`).
+        A large site answers in stages: `pending` `{ done, total }` is present, `confirmRequired` is true, `confirm`
+        is null and `months` is empty; send the same body again until `pending` is gone.
       requestBody:
         required: true
         content:

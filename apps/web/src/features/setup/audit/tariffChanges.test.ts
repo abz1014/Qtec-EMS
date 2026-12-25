@@ -19,12 +19,12 @@ describe('tariffChanges', () => {
         effectiveFrom: '2026-11-16T06:00:00+05:00',
         tariff: { ...rates, offPeakRatePerKwh: 12 },
       },
-      months: [{ month: '2026-11', oldTotal: 36600, newTotal: 42900 }],
+      months: [{ month: '2026-11', oldTotal: 36600, newTotal: 42900, soFar: true }],
     })!;
     expect(text).toContain('Applies from: 1 Nov 2026 -> 16 Nov 2026, 06:00');
     expect(text).toContain('Off-peak rate: 10 PKR per kWh -> 12 PKR per kWh');
-    expect(text).toContain('MDI charge: not set -> not set');
-    expect(text).toContain('November 2026: PKR 36,600 -> PKR 42,900');
+    expect(text).not.toMatch(/MDI charge|Fixed charge/); // unchanged lines are left out
+    expect(text).toContain('November 2026 (so far): PKR 36,600 -> PKR 42,900');
     expect(text).not.toMatch(/PerKwh|effectiveFrom|oldTotal/);
   });
 
@@ -39,7 +39,9 @@ describe('tariffChanges', () => {
     })!;
     expect(gone).toContain('Deleted the rates that applied from 1 Nov 2026');
     expect(gone).toContain('After this there is no energy cost.');
-    expect(tariffChanges({ before: rates, after: rates })).toContain('Peak hours: 18:00 to 22:00');
+    expect(tariffChanges({ before: rates, after: { ...rates, peakWindows: [] } })).toContain(
+      'Peak hours: 18:00 to 22:00 -> none',
+    );
   });
 
   it('leaves any other detail alone', () => {

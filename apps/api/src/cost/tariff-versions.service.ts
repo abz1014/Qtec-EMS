@@ -241,7 +241,8 @@ export class TariffVersionsService {
       from,
       tariff: input?.tariff ?? null,
       confirm: input?.confirm,
-      before: await this.slices(),
+      // from the rows read above, so the plan and its state are of one and the same read
+      before: rows.length > 0 ? rows.map(slice) : await this.slices(),
       after,
       state,
       revision: revisionOf(state),

@@ -15,13 +15,27 @@ const monthName = new Intl.DateTimeFormat('en-GB', {
 });
 const PARTS: { key: keyof TariffCostParts; label: string }[] = [
   { key: 'energy', label: 'Energy' },
-  { key: 'mdi', label: 'MDI' },
+  { key: 'mdi', label: 'MDI charge' },
   { key: 'fixed', label: 'Fixed charge' },
   { key: 'total', label: 'Total' },
 ];
 
+const INTRO = {
+  save: 'Nothing is saved yet. Check the months, then press Confirm and save.',
+  first:
+    'Nothing is saved yet. Check the months, then press Confirm and save. These first rates apply to all past readings too.',
+  delete:
+    'Nothing is deleted yet. A deleted version cannot be brought back; you would have to enter it again.',
+};
+
 /** The months a change would reprice, shown before it is saved. */
-export function ChangeReview({ preview }: { preview: TariffChangePreview }) {
+export function ChangeReview({
+  preview,
+  intent,
+}: {
+  preview: TariffChangePreview;
+  intent: keyof typeof INTRO;
+}) {
   const top = useRef<HTMLHeadingElement>(null);
   useEffect(() => top.current?.focus(), [preview.confirm]);
   return (
@@ -29,6 +43,10 @@ export function ChangeReview({ preview }: { preview: TariffChangePreview }) {
       <h3 className="k2-h" ref={top} tabIndex={-1}>
         Months that change
       </h3>
+      <p className="k2-note">
+        <b>{INTRO[intent]}</b>
+        {preview.months.length === 0 && ' No past month changes.'}
+      </p>
       {preview.noCostAfter && (
         <p role="alert" className="k2-msg bad">
           After this there is no energy cost: no rates with energy rates are left.

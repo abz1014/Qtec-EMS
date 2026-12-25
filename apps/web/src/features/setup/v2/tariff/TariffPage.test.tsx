@@ -310,7 +310,7 @@ describe('TariffPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Delete version 2' }));
       expect(await screen.findByTestId('change-review')).toBeInTheDocument();
       expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm delete version 2' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, delete version 2' }));
       expect(await screen.findByText('Version deleted.')).toBeInTheDocument();
       const del = calls.find((c) => c.method === 'DELETE')!;
       expect(del.headers.get('content-type')).toBeNull();
@@ -407,6 +407,334 @@ describe('TariffPage', () => {
       await screen.findByRole('table', { name: 'Tariff versions' });
       expect(off(screen.getByRole('button', { name: 'Add new rates from a date' }))).toBe(true);
       expect(off(screen.getByRole('button', { name: 'Edit version 1' }))).toBe(true);
+    });
+
+    describe('review of #375', () => {
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      const offPeak = () => {
+        const all = screen.getAllByLabelText('Off-peak rate (PKR per kWh)');
+        return all[all.length - 1] as HTMLInputElement;
+      };
+      const type = (value: string) => fireEvent.change(offPeak(), { target: { value } });
+      const dateField = () => screen.getByLabelText('Rates apply from (site date)');
+      const click = async (name: string) =>
+        fireEvent.click(await screen.findByRole('button', { name }));
+      const api = (path: string, method: string, body?: unknown) =>
+        fetch(`/api/v1${path}`, {
+          method,
+          ...(body === undefined
+            ? {}
+            : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        });
+      const rateSet = (off: number) => ({
+        schemaVersion: 1,
+        currency: 'PKR',
+        peakWindows: [],
+        peakRatePerKwh: null,
+        offPeakRatePerKwh: off,
+        mdiRatePerKw: null,
+        fixedChargePerMonth: null,
+      });
+      /** Save through the API, as another administrator would: preview, then save with its token. */
+      const other = async (change: { effectiveFrom: string | null; tariff: unknown }) => {
+        const p = (await (
+          await api('/cost/tariff/versions/preview', 'POST', { action: 'create', ...change })
+        ).json()) as { confirm: string | null };
+        await api('/cost/tariff/versions', 'POST', {
+          ...change,
+          ...(p.confirm ? { confirm: p.confirm } : {}),
+        });
+      };
+      const firstRates = async (off = '32') => {
+        await screen.findByLabelText('Off-peak rate (PKR per kWh)');
+        await screen.findByRole('button', { name: 'Save rates' });
+        type(off);
+        await click('Save rates');
+        await click('Confirm and save');
+        await screen.findByRole('table', { name: 'Tariff versions' });
+      };
+      const addVersion = async (date: string, off: string) => {
+        await click('Add new rates from a date');
+        type(off);
+        fireEvent.change(dateField(), { target: { value: date } });
+        await click('Add rates');
+        await click('Confirm and save');
+        await screen.findByText('Rates added.');
+      };
+      const PREVIEW = '/cost/tariff/versions/preview';
+
+      it('first rates saved by someone else while typing: the typing is carried, with a message', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await screen.findByTestId('change-review');
+        await other({ effectiveFrom: null, tariff: rateSet(33) });
+        await click('Confirm and save');
+        expect(
+          await screen.findByText(/Someone else saved the first rates while you were typing/),
+        ).toBeInTheDocument();
+        expect(offPeak()).toHaveValue('32');
+        expect(screen.getByRole('button', { name: 'Add rates' })).toBeInTheDocument();
+      });
+
+      it("a refetch that shows someone else's first rates leaves the typed form", async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await other({ effectiveFrom: null, tariff: rateSet(33) });
+        await qc.invalidateQueries({ queryKey: ['cost'] });
+        await screen.findByRole('table', { name: 'Tariff versions' });
+        expect(offPeak()).toHaveValue('32');
+        await click('Save rates');
+        expect(await screen.findByText(/Nothing of yours was saved/)).toBeInTheDocument();
+        expect(offPeak()).toHaveValue('32');
+      });
+
+      it('the edited version deleted by someone else: message, figures stay, can be added', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        await addVersion('2026-01-01', '40');
+        await click('Edit version 2');
+        type('45');
+        await click('Save version');
+        await screen.findByTestId('change-review');
+        const list = (await (await api('/cost/tariff/versions', 'GET')).json()) as {
+          versions: { id: string }[];
+        };
+        const id = list.versions[1]!.id;
+        const p = (await (await api(PREVIEW, 'POST', { action: 'delete', id })).json()) as {
+          confirm: string;
+        };
+        await api(`/cost/tariff/versions/${id}?confirm=${encodeURIComponent(p.confirm)}`, 'DELETE');
+        await click('Confirm and save');
+        expect(
+          await screen.findByText(/Someone else deleted these rates while you were working/),
+        ).toBeInTheDocument();
+        expect(offPeak()).toHaveValue('45');
+        expect(screen.queryByRole('button', { name: 'Save version' })).toBeNull();
+        await click('Add these figures as new rates from a date');
+        expect(offPeak()).toHaveValue('45');
+        expect(dateField()).toHaveValue('2026-01-01');
+        expect(screen.getByRole('button', { name: 'Add rates' })).toBeInTheDocument();
+      });
+
+      it('SQL Server: "Tariff saved." stays and typing survives a refetch', async () => {
+        let asked = 0;
+        const { qc } = backend('engineer', (method, path) => {
+          if (path === '/cost/tariff/versions') {
+            asked += 1;
+            return json({ message: 'PostgreSQL only' }, 501);
+          }
+          if (method === 'PUT') return json(stored([]));
+          return undefined;
+        });
+        // the 501 takes a moment, as from a server: the page renders while the versions are being read again
+        const instant = fetch;
+        vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+          if (String(input).includes('/versions')) await new Promise((r) => setTimeout(r, 20));
+          return instant(input, init);
+        });
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save tariff' });
+        type('32');
+        const field = offPeak();
+        await click('Save tariff');
+        expect(await screen.findByText('Tariff saved.')).toBeInTheDocument();
+        await waitFor(() => expect(asked).toBeGreaterThan(1));
+        await new Promise((r) => setTimeout(r, 80)); // the reread has landed
+        expect(screen.getByText('Tariff saved.')).toBeInTheDocument();
+        expect(offPeak()).toBe(field);
+        type('35');
+        await qc.invalidateQueries({ queryKey: ['cost'] });
+        expect(offPeak()).toBe(field);
+        expect(field).toHaveValue('35');
+      });
+
+      it('"Tariff saved." goes when a form or a delete opens', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        expect(await screen.findByText('Tariff saved.')).toBeInTheDocument();
+        await click('Add new rates from a date');
+        expect(screen.queryByText('Tariff saved.')).toBeNull();
+      });
+
+      it('a save that got no answer says the rates may have been saved and reloads the history', async () => {
+        let lose = false;
+        const { qc, calls } = backend('admin', (method, path) =>
+          lose && method === 'POST' && path === '/cost/tariff/versions'
+            ? json({ message: 'Bad gateway' }, 502)
+            : undefined,
+        );
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        await click('Add new rates from a date');
+        type('40');
+        fireEvent.change(dateField(), { target: { value: '2026-01-01' } });
+        await click('Add rates');
+        await screen.findByTestId('change-review');
+        lose = true;
+        const before = calls.filter(
+          (c) => c.method === 'GET' && c.path.endsWith('versions'),
+        ).length;
+        await click('Confirm and save');
+        expect(await screen.findByText(/The rates may have been saved/)).toBeInTheDocument();
+        await waitFor(() =>
+          expect(
+            calls.filter((c) => c.method === 'GET' && c.path.endsWith('versions')).length,
+          ).toBeGreaterThan(before),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Add rates' })).toHaveFocus(),
+        );
+      });
+
+      const pending = { done: 2, total: 14 };
+      const staged = (more: boolean, confirm: string | null) =>
+        json({
+          confirmRequired: true,
+          noCostAfter: false,
+          confirm,
+          asOf: '2026-12-01T00:00:00+05:00',
+          months: [],
+          ...(more ? { pending } : {}),
+        });
+
+      it('the fields are off while the months are worked out', async () => {
+        let more = true;
+        const { qc } = backend('admin', (_m, path) =>
+          path === PREVIEW ? staged(more, more ? null : 't') : undefined,
+        );
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('50');
+        await click('Save rates');
+        await screen.findByText(/2 of 14 done/);
+        expect(offPeak()).toBeDisabled();
+        more = false;
+        await screen.findByRole('button', { name: 'Confirm and save' });
+        expect(offPeak()).toBeEnabled();
+      });
+
+      it('an edit of the form takes the shown months away', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await screen.findByTestId('change-review');
+        type('33');
+        expect(screen.queryByTestId('change-review')).toBeNull();
+        // and typing the old figure back does not bring the old table back
+        type('32');
+        expect(screen.queryByTestId('change-review')).toBeNull();
+      });
+
+      it('a save that has to work the months out again shows how far it is', async () => {
+        let expired = false;
+        let more = true;
+        const { qc } = backend('admin', (method, path) => {
+          if (path === PREVIEW) {
+            if (!expired) return staged(false, 't');
+            return staged(more, more ? null : 't2');
+          }
+          if (method === 'POST' && path === '/cost/tariff/versions') {
+            expired = true;
+            return json({ message: 'The figures must be calculated again.' }, 409);
+          }
+          return undefined;
+        });
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await click('Confirm and save');
+        expect(await screen.findByText(/2 of 14 done/)).toBeInTheDocument();
+        expect(screen.getByRole('alert')).toHaveTextContent('calculated again');
+        expect(offPeak()).toHaveValue('32');
+        more = false;
+        expect(await screen.findByRole('button', { name: 'Confirm and save' })).toBeInTheDocument();
+      });
+
+      it('leaving the page stops a staged preview', async () => {
+        let asked = 0;
+        const { qc } = backend('admin', (_m, path) => {
+          if (path !== PREVIEW) return undefined;
+          asked += 1;
+          return staged(asked < 500, null);
+        });
+        const view = wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await screen.findByText(/2 of 14 done/);
+        view.unmount();
+        const then = asked;
+        await new Promise((r) => setTimeout(r, 60));
+        expect(asked).toBeLessThanOrEqual(then + 1);
+      });
+
+      it('"Yes, delete" waits for the preview; Delete, Keep, Delete quickly stays waiting', async () => {
+        let more = false;
+        const { qc } = backend('admin', (_m, path, body) =>
+          path === PREVIEW && more && (body as { action: string }).action === 'delete'
+            ? staged(true, null)
+            : undefined,
+        );
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        await addVersion('2026-01-01', '40');
+        more = true;
+        await click('Delete version 2');
+        const yes = () => screen.getByRole('button', { name: 'Yes, delete version 2' });
+        expect(yes()).toBeDisabled();
+        await click('Keep');
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Delete version 2' })).toHaveFocus(),
+        );
+        await click('Delete version 2');
+        await new Promise((r) => setTimeout(r, 30));
+        expect(yes()).toBeDisabled();
+        expect(screen.getByText(/Working out which months change/)).toBeInTheDocument();
+        more = false;
+        await waitFor(() => expect(yes()).toBeEnabled());
+        expect(screen.getByTestId('change-review')).toHaveTextContent('Nothing is deleted yet');
+      });
+
+      it('Back returns the focus, and a year before 2000 is refused', async () => {
+        const { qc } = backend('admin');
+        wrap(qc, <TariffPage />);
+        await screen.findByRole('button', { name: 'Save rates' });
+        type('32');
+        await click('Save rates');
+        await click('Back');
+        await waitFor(() =>
+          expect(screen.getByRole('button', { name: 'Save rates' })).toHaveFocus(),
+        );
+        await click('Save rates');
+        await click('Confirm and save');
+        await click('Add new rates from a date');
+        fireEvent.change(dateField(), { target: { value: '1999-01-01' } });
+        expect(screen.getByText('Pick a date between 2000 and 2100.')).toBeInTheDocument();
+      });
+
+      it('a save refreshes the report cost too', async () => {
+        const { qc } = backend('admin');
+        qc.setQueryData(['report-cost', 'x'], {});
+        wrap(qc, <TariffPage />);
+        await firstRates();
+        await waitFor(() =>
+          expect(qc.getQueryState(['report-cost', 'x'])?.isInvalidated).toBe(true),
+        );
+      });
     });
   });
 });

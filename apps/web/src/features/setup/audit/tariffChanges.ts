@@ -51,7 +51,7 @@ export function tariffChanges(detail: unknown): string | null {
   const d = detail as {
     before?: unknown;
     after?: unknown;
-    months?: { month: string; oldTotal: number | null; newTotal: number | null }[];
+    months?: { month: string; oldTotal: number | null; newTotal: number | null; soFar?: boolean }[];
     noCostAfter?: boolean;
   } | null;
   if (!d || typeof d !== 'object') return null;
@@ -66,17 +66,18 @@ export function tariffChanges(detail: unknown): string | null {
   if (a !== undefined && b !== undefined) out.push(`Applies from: ${a} -> ${b}`);
   else if (b !== undefined) out.push(`New rates, from ${b}`);
   else if (a !== undefined) out.push(`Deleted the rates that applied from ${a}`);
+  // only what changed
   for (const [name, show] of LINES) {
-    out.push(
-      `${name}: ${was?.tariff ? show(was.tariff) : 'not set'} -> ${now?.tariff ? show(now.tariff) : 'not set'}`,
-    );
+    const x = was?.tariff ? show(was.tariff) : 'not set';
+    const y = now?.tariff ? show(now.tariff) : 'not set';
+    if (x !== y) out.push(`${name}: ${x} -> ${y}`);
   }
   if (d.months?.length) {
     out.push('Months that got a new price:');
     const money = (n: number | null) => (n === null ? 'no figure' : `PKR ${num.format(n)}`);
     for (const m of d.months)
       out.push(
-        `${month.format(new Date(`${m.month}-01T00:00:00Z`))}: ${money(m.oldTotal)} -> ${money(m.newTotal)}`,
+        `${month.format(new Date(`${m.month}-01T00:00:00Z`))}${m.soFar ? ' (so far)' : ''}: ${money(m.oldTotal)} -> ${money(m.newTotal)}`,
       );
   }
   if (d.noCostAfter) out.push('After this there is no energy cost.');

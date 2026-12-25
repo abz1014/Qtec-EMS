@@ -70,7 +70,7 @@ test.describe('K2 tariff', () => {
 
     await page.getByRole('button', { name: 'Delete version 2' }).click();
     await expect(page.getByTestId('change-review')).toBeVisible();
-    await page.getByRole('button', { name: 'Confirm delete version 2' }).click();
+    await page.getByRole('button', { name: 'Yes, delete version 2' }).click();
     await expect(page.getByText('Version deleted.')).toBeVisible();
   });
 
