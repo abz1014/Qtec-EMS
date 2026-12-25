@@ -17,6 +17,7 @@ import {
   type ReportChart,
   type ReportMeta,
   type ReportView,
+  splitColumns,
 } from './view';
 import './reports-v2.css';
 
@@ -25,7 +26,16 @@ import './reports-v2.css';
  * instance before its lazy chart modules are registered, so a bar or line series is never laid out the first
  * time a page uses it: a kit follow-up, see the PR.)
  */
-function Chart({ chart, label }: { chart: ReportChart; label: string }) {
+function Chart({
+  chart,
+  label,
+  manySeries,
+}: {
+  chart: ReportChart;
+  label: string;
+  /** One series per source: the legend can wrap to several lines, so room is kept for them under the axis. */
+  manySeries?: boolean;
+}) {
   const option = useMemo(() => {
     const C = readPresetColors();
     if (chart.kind === 'hbar')
@@ -41,12 +51,17 @@ function Chart({ chart, label }: { chart: ReportChart; label: string }) {
       ...(chart.legend === false ? { legend: false } : {}),
       ...(chart.limit ? { limit: chart.limit } : {}),
     };
-    return chart.kind === 'line'
-      ? lineOption(data, C)
-      : chart.kind === 'stackedBar'
-        ? stackedBarOption(data, C)
-        : barOption(data, C);
-  }, [chart]);
+    const opt =
+      chart.kind === 'line'
+        ? lineOption(data, C)
+        : chart.kind === 'stackedBar'
+          ? stackedBarOption(data, C)
+          : barOption(data, C);
+    // about 5 legend entries to a line on the page; the grid makes room for one line by itself
+    if (manySeries && chart.series.length > 5)
+      opt.grid.bottom = 8 + 26 * Math.ceil(chart.series.length / 5);
+    return opt;
+  }, [chart, manySeries]);
   return (
     <div role="img" aria-label={label}>
       <EChart option={option} height={300} />
@@ -189,22 +204,32 @@ export function ReportDocument({
             ))}
           </div>
           <div className="rep-chart">
-            <Chart chart={view.chart} label={`${title} chart`} />
-          </div>
-          <div
-            className="rep-tblwrap"
-            tabIndex={0}
-            role="group"
-            aria-label={`${meta.title} table, scrollable`}
-          >
-            <Table
-              headers={view.headers}
-              rows={view.rows}
-              totalRow={view.totalRow}
-              shareCol={view.shareCol}
-              label={`${meta.title} table`}
+            <Chart
+              chart={view.chart}
+              label={`${title} chart`}
+              manySeries={view.columnsPerTable !== undefined}
             />
           </div>
+          {splitColumns(view.headers, view.rows, view.columnsPerTable).map((t, i, all) => {
+            const part = all.length > 1 ? ` ${i + 1} of ${all.length}` : '';
+            return (
+              <div
+                key={i}
+                className={`rep-tblwrap${view.columnsPerTable ? ' rep-bysource' : ''}`}
+                tabIndex={0}
+                role="group"
+                aria-label={`${meta.title} table${part}, scrollable`}
+              >
+                <Table
+                  headers={t.headers}
+                  rows={t.rows}
+                  totalRow={view.totalRow}
+                  shareCol={view.shareCol}
+                  label={`${meta.title} table${part}`}
+                />
+              </div>
+            );
+          })}
           {[...(view.sub ? [view.sub] : []), ...(view.moreSubs ?? [])].map((sub) => (
             <Fragment key={sub.title}>
               <h3 className="rep-h3">{sub.title}</h3>
