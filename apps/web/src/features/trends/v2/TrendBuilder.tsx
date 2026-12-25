@@ -46,6 +46,7 @@ import { csvNum, isZoomed, Legend, saveCsv, withNote, type CsvData } from './par
 import { builderMeters, energyGrid, type MeterRow } from './stack';
 import { builderToDoc, docToBuilder } from './saved/api';
 import { trendLineOption } from './trendOption';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
@@ -316,6 +317,7 @@ export function TrendBuilder() {
     ? builderToDoc({ sel: ids, qty: shown.qty, period: shown.period, win: shown.win })
     : null;
   const leftOut = shown ? shown.sel.filter((d) => !meters.some((m) => m.deviceId === d)).length : 0;
+  const once = useOneAtATime();
   const saveNew = async (name: string) => {
     if (!saveDoc) return;
     try {
@@ -440,7 +442,7 @@ export function TrendBuilder() {
               }
               onClick={() => {
                 openedBy.current = 'save';
-                if (editing) void saveOver();
+                if (editing) void once(saveOver);
                 else setNaming('New trend');
               }}
             >
@@ -466,7 +468,7 @@ export function TrendBuilder() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = naming.trim();
-                if (name) void saveNew(name);
+                if (name) void once(() => saveNew(name));
               }}
             >
               <label className="trends-fld">
