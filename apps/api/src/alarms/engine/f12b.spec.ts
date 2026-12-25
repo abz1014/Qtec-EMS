@@ -148,6 +148,22 @@ describe('F-12b: the start and end of a meter in the record', () => {
     expect(visibleHealth(e)).toEqual(['m1']);
   });
 
+  it('keeps the start of an early loss after the status log no longer holds it', () => {
+    const e = mk();
+    for (const m of ids) e.deviceStatus(m, true, B - 50 * MIN);
+    e.deviceStatus('m1', false, B - 40 * MIN);
+    e.events([down(B)], B);
+    e.events([up(B + 12 * MIN)], B + 12 * MIN);
+    e.deviceStatus('m1', true, B + 12 * MIN);
+    let t = B + 14 * MIN;
+    for (let i = 0; i < 150; i++) {
+      e.deviceStatus('m1', false, (t += 5 * S));
+      e.deviceStatus('m1', true, (t += 5 * S));
+    }
+    e.dataHealth(health(ids, 40), t + MIN);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 52 });
+  });
+
   it('a released meter is not counted in the record', () => {
     const e = outage();
     for (const m of ids) e.deviceStatus(m, true, B + 12 * MIN);
@@ -164,6 +180,98 @@ describe('F-12b: the start and end of a meter in the record', () => {
     // (lost for too short a time to leave on that account)
     e.dataHealth(health(['m1'], 40), B + 72 * MIN + 30 * S);
     expect(visibleHealth(e)).toEqual([]);
+  });
+});
+
+describe('F-12b leftovers: releases and gap times', () => {
+  const released = (e: Engine) =>
+    (e as unknown as { gaps: Map<string, { released: Set<string> }> }).gaps.get('gw1')!.released;
+  const back = () => {
+    const e = outage();
+    for (const m of ids) e.deviceStatus(m, true, B + 12 * MIN);
+    return e;
+  };
+
+  it('nothing is released while the stream is down, nor on the time it was down', () => {
+    const e = back();
+    e.deviceStatus('m1', false, B + 20 * MIN);
+    e.setUpstream(false, B + 20 * MIN + S);
+    e.tick(B + 30 * MIN);
+    expect(visibleHealth(e)).toEqual([]);
+    e.setUpstream(true, B + 30 * MIN);
+    e.tick(B + 30 * MIN + 74 * S);
+    expect(visibleHealth(e)).toEqual([]);
+    e.tick(B + 30 * MIN + 75 * S);
+    expect(visibleHealth(e)).toEqual(['m1']);
+  });
+
+  it('a loss that ended during the break is not measured over the break', () => {
+    const e = back();
+    e.deviceStatus('m1', false, B + 20 * MIN);
+    e.setUpstream(false, B + 20 * MIN + S);
+    e.setUpstream(true, B + 30 * MIN);
+    e.deviceStatus('m1', true, B + 30 * MIN);
+    e.tick(B + 35 * MIN);
+    expect(released(e).size).toBe(0);
+  });
+
+  it('a meter of a line that is down under another name is not released', () => {
+    const e = back();
+    e.events(
+      [down(B + 20 * MIN, 30, ['m1', 'm2'])].map((x) => ({
+        ...x,
+        detail: { connection: 'gw2', devices: ['m1', 'm2'] },
+      })),
+      B + 20 * MIN,
+    );
+    for (const m of ['m1', 'm2']) e.deviceStatus(m, false, B + 20 * MIN);
+    e.tick(B + 25 * MIN);
+    expect(released(e).size).toBe(0);
+  });
+
+  it('a loss that was over before the outage does not set the start', () => {
+    const e = mk();
+    e.events(
+      [
+        meterEvent('comm_fail', 'm1', B - 40 * MIN, 40),
+        meterEvent('comm_restored', 'm1', B - 30 * MIN, 41),
+      ],
+      B,
+    );
+    e.events([down(B)], B);
+    e.events([up(B + 12 * MIN)], B + 12 * MIN);
+    e.deviceStatus('m1', true, B + 12 * MIN);
+    e.dataHealth(health(ids, 40), B + 13 * MIN);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 12 });
+  });
+
+  it('a flapping meter keeps the gap it had', () => {
+    const e = back();
+    e.dataHealth(health(ids, 40), B + 13 * MIN);
+    let t = B + 14 * MIN;
+    for (let i = 0; i < 150; i++) {
+      e.deviceStatus('m1', false, (t += 5 * S));
+      e.events([meterEvent('comm_fail', 'm1', t, 1000 + 2 * i)], t);
+      e.deviceStatus('m1', true, (t += 5 * S));
+      e.events([meterEvent('comm_restored', 'm1', t, 1001 + 2 * i)], t);
+    }
+    e.dataHealth(health(ids, 40), t);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 12 });
+  });
+
+  it('keeps the gap when one replay after a restart holds more changes than the log', () => {
+    const e = mk();
+    e.applyGap('gw1', ids, B, B + 12 * MIN, B + 60 * MIN);
+    const events = [meterEvent('comm_restored', 'm1', B + 12 * MIN, 500)];
+    let t = B + 14 * MIN;
+    for (let i = 0; i < 150; i++)
+      events.push(
+        meterEvent('comm_fail', 'm1', (t += 5 * S), 600 + 2 * i),
+        meterEvent('comm_restored', 'm1', (t += 5 * S), 601 + 2 * i),
+      );
+    e.events(events, B + 60 * MIN);
+    e.dataHealth(health(ids, 40), B + 61 * MIN);
+    expect(meters(e)[0]).toEqual({ deviceId: 'm1', minutes: 12 });
   });
 });
 

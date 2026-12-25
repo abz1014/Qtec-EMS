@@ -28,6 +28,7 @@ Work through these in order. Stop at the first one that explains it.
 
 - Fix the setting that is wrong (meter CT/PT, template, address, hierarchy, time zone, tariff). If you edit `site.yaml`, run `collector.exe validate -config <path>` and restart `QtechEmsCollector`.
 - Past data already stored is not rewritten automatically. Do not edit database tables by hand.
+- Log line 'buffered counter rows could not be converted': free disk space, then restart the collector once. If it comes back, call the developer. Do not delete `buffer.db`.
 - Re-check against the meter display after the fix.
 
 ## When to escalate

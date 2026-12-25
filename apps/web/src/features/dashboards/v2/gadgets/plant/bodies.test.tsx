@@ -241,7 +241,7 @@ describe('Area Energy Ranking', () => {
     expect(note.textContent).toMatch(/^data from \d+ of \d+ meters? \(.+\)$/);
     expect(note.textContent).toContain('B one');
     expect(document.body.textContent).toMatch(
-      /unmetered \/ losses\s*—not available: a meter is missing/,
+      /unmetered \/ losses\s*—not available: incomplete data/,
     );
     expect(screen.queryByText(/unmetered \/ losses 500/)).toBeNull();
   });
@@ -357,7 +357,7 @@ describe('Plant Energy Flow', () => {
     const note = await screen.findByTestId('coverage-note');
     expect(note.textContent).toContain('B one');
     expect(document.body.textContent).toMatch(
-      /unmetered \/ losses\s*—not available: a meter is missing/,
+      /unmetered \/ losses\s*—not available: incomplete data/,
     );
   });
   it('draws incomer to areas to meters with the unmetered leg and the balance sentence', async () => {
@@ -648,5 +648,13 @@ describe('plant gadgets with a day start that is not a whole hour', () => {
     });
     renderBody(Body, { type, title: 'G', period: 'this_week' }, h);
     expect(await screen.findByText(SUB_HOUR_DAY_START_MESSAGE)).toBeInTheDocument();
+  });
+});
+
+describe('Meter Ranking by Day: a meter without data (F-10)', () => {
+  it('names it next to the totals', async () => {
+    const h = serve({ totals: { ...TOTALS, b1: null } });
+    renderBody(RankingByDayBody, { type: 'ranking_by_day', title: 'R', period: 'last_7d' }, h);
+    expect((await screen.findByTestId('coverage-note')).textContent).toMatch(/data from \d+ of/);
   });
 });

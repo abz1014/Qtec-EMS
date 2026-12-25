@@ -290,6 +290,13 @@ func (c *Config) validate() error {
 	return ve.err()
 }
 
+// A counter's register step (scale x unit factor, in Wh, VARh or VAh) outside
+// these bounds draws a warning.
+const (
+	minSaneCounterFactor = 1e-6
+	maxSaneCounterFactor = 1e6
+)
+
 // MaxSaneOfflineProbeInterval is the longest offline_probe_interval that does
 // not draw a warning (owner answer 100).
 const MaxSaneOfflineProbeInterval = 5 * time.Minute
@@ -411,6 +418,18 @@ func (t *Template) validate() error {
 			default:
 				ve.add(f("counter"), "tag %q: counter tags must use an integer type (got %q)", tg.Key, tg.Type)
 			}
+			if tg.Unit == "" {
+				ve.add(f("unit"), "template %q, tag %q: No unit is set; a counter needs Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh", t.Template, tg.Key)
+			} else if _, factor, ok := CounterUnit(tg.Unit); ok {
+				if per := tg.Scale * float64(factor); per > 0 && (per < minSaneCounterFactor || per > maxSaneCounterFactor) {
+					stored, _, _ := CounterUnit(tg.Unit)
+					t.Warnings = append(t.Warnings, fmt.Sprintf("%s: tag %q: one register step is %s %s; check the scale and unit against the meter",
+						f("scale"), tg.Key, strconv.FormatFloat(per, 'f', -1, 64), stored))
+				}
+			} else {
+				ve.add(f("unit"), "template %q, tag %q: counter unit %q is not known; use Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh "+
+					"(the letter case of k and M matters)", t.Template, tg.Key, tg.Unit)
+			}
 		}
 		if tg.RolloverBits != nil {
 			switch {
@@ -470,6 +489,35 @@ func (t *Template) validate() error {
 		}
 	}
 	return ve.err()
+}
+
+// counterUnits maps every accepted counter unit to the unit the collector
+// stores and the number of those in one template unit (owner answers 67, 70,
+// 71). Only the letter case of "var" is free; k and M are exact because m
+// means milli.
+var counterUnits = func() map[string]counterUnit {
+	m := map[string]counterUnit{}
+	for prefix, factor := range map[string]int64{"": 1, "k": 1000, "M": 1000000} {
+		m[prefix+"Wh"] = counterUnit{"Wh", factor}
+		m[prefix+"VAh"] = counterUnit{"VAh", factor}
+		for _, v := range []string{"var", "VAr", "VAR"} {
+			m[prefix+v+"h"] = counterUnit{"VARh", factor}
+		}
+	}
+	return m
+}()
+
+type counterUnit struct {
+	stored string
+	factor int64
+}
+
+// CounterUnit looks up a counter tag's template unit. stored is the unit the
+// collector stores the counter in (Wh, VARh or VAh) and factor is how many of
+// them make one template unit. ok is false for an empty or unknown unit.
+func CounterUnit(unit string) (stored string, factor int64, ok bool) {
+	u, ok := counterUnits[unit]
+	return u.stored, u.factor, ok
 }
 
 // serialPortKey normalises a serial port name so that two spellings of the

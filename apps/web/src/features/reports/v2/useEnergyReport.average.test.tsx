@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useEnergyReport, type RunParams } from './useEnergyReport';
+import { useEnergyReport, type RunParams, useReportCost } from './useEnergyReport';
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
@@ -22,7 +22,10 @@ const run: RunParams = {
 };
 
 /** Two sites; the server answers /energy/average only for a request that names its site (as the real one does). */
-function stub(average: (u: URL) => Response, { meters = ['d1'] }: { meters?: string[] } = {}) {
+function stub(
+  average: (u: URL) => Response,
+  { meters = ['d1'], withSeries = ['d1'] }: { meters?: string[]; withSeries?: string[] } = {},
+) {
   const calls: URL[] = [];
   vi.stubGlobal(
     'fetch',
@@ -72,16 +75,14 @@ function stub(average: (u: URL) => Response, { meters = ['d1'] }: { meters?: str
           nodes: [],
           unassigned: [],
           warnings: [],
-          devices: [
-            {
-              deviceId: 'd1',
-              tagKey: 'e_act_del',
-              unit: 'Wh',
-              series: [],
-              total: null,
-              complete: true,
-            },
-          ],
+          devices: withSeries.map((deviceId) => ({
+            deviceId,
+            tagKey: 'e_act_del',
+            unit: 'Wh',
+            series: [],
+            total: null,
+            complete: true,
+          })),
         });
       return json({});
     }),
@@ -144,6 +145,19 @@ describe('Energy Usage report: the average call (B-1)', () => {
     expect(r.doc.sourcesDisjoint).toBeUndefined();
   });
 
+  it('asks only for meters that have the energy series (the same list the PDF and Excel report use)', async () => {
+    const calls = stub(
+      () => json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 }),
+      { meters: ['d1', 'd2'], withSeries: ['d1'] },
+    );
+    const { result } = render(client());
+    await waitFor(() => expect(result.current.state).toBe('ready'));
+    const asked = calls
+      .filter((u) => u.pathname.endsWith('/energy/average'))
+      .map((u) => u.searchParams.getAll('deviceId'));
+    expect(asked).toEqual([['d1']]);
+  });
+
   it('a failed average shows the error with a retry, not a report that says "no data" and not a spinner', async () => {
     let fail = true;
     const calls = stub(() =>
@@ -201,5 +215,29 @@ describe('Energy Usage report: the average call (B-1)', () => {
     const { result } = render(client());
     await waitFor(() => expect(result.current.state).toBe('error'));
     expect(result.current.state === 'error' && result.current.tooBig).toBe(null);
+  });
+});
+
+describe('useReportCost (answer 200)', () => {
+  it('passes on that the cost is partial, worded as the energy cost', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          configured: true,
+          totals: { total: 100 },
+          warnings: ['The total is partial: incomplete data (M1: 96% of period).'],
+        }),
+      ),
+    );
+    const { result } = renderHook(() => useReportCost({ nodeIds: [], from: 0, to: 1 }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client()}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.state).toBe('value'));
+    expect(result.current).toMatchObject({
+      partial: 'The energy cost is partial: incomplete data (M1: 96% of period).',
+    });
   });
 });

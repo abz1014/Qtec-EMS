@@ -105,8 +105,13 @@ export function buildKpi(
     devices.map((d, i) => ({
       name: d.name,
       hasData: isOk(rs[i]!),
-      // a meter that has stopped answering is "communication lost"; one that answers but has no value, "no data"
-      reason: d.online ? ('no_data' as const) : ('communication_lost' as const),
+      // a meter that has stopped answering is "communication lost"; one that answers but has no value, "no data",
+      // and for live power "online, no power reading" (owner answer 45)
+      reason: !d.online
+        ? ('communication_lost' as const)
+        : key.startsWith('p_')
+          ? ('no_power_reading' as const)
+          : ('no_data' as const),
     })),
   );
   const coverage = cov.missing.length > 0 ? cov : null;

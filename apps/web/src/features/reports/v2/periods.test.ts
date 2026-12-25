@@ -33,6 +33,17 @@ describe('report periods (PKT, Monday weeks)', () => {
     expect(toSiteIso(c.to)).toBe('2026-12-04T00:00:00+05:00');
   });
 
+  it('Last month is the previous calendar month, also across the year', () => {
+    expect(reportRange('last_month', NOW)).toEqual({
+      from: site('2026-11-01'),
+      to: site('2026-12-01'),
+    });
+    expect(reportRange('last_month', site('2027-01-03'))).toEqual({
+      from: site('2026-12-01'),
+      to: site('2027-01-01'),
+    });
+  });
+
   it('custom takes inclusive site dates and rejects an end before the start', () => {
     const r = reportRange('custom', NOW, { from: '2026-11-23', to: '2026-11-29' })!;
     expect(r).toEqual({ from: site('2026-11-23'), to: site('2026-11-30') });

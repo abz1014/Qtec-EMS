@@ -119,7 +119,8 @@ export const kwhText = (v: number | null, dp = 0): string =>
 
 /** What the Energy cost tile shows. */
 export type CostTile =
-  | { state: 'value'; total: number; note: string }
+  /** `partial`: the cost service's sentence when the cost is built on partial data (answer 200). */
+  | { state: 'value'; total: number; note: string; partial?: string }
   | { state: 'unset' }
   /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
@@ -204,7 +205,12 @@ export function energyView(
       n: peak?.label ?? '',
     },
     cost.state === 'value'
-      ? { l: 'Energy cost', v: kwhText(cost.total), u: 'PKR', n: cost.note }
+      ? {
+          l: 'Energy cost',
+          v: kwhText(cost.total),
+          u: 'PKR',
+          n: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+        }
       : {
           l: 'Energy cost',
           v: cost.state === 'loading' ? '…' : '—',
@@ -245,12 +251,15 @@ export function energyView(
     ]),
     shareCol: 2,
     totalRow: ['Total', total === null ? null : Math.round(total), sharePct(total, total)],
-    notes: overlap
-      ? [
-          ...doc.notes,
-          'Some selected meters are already included in a parent total and were counted once.',
-        ]
-      : doc.notes,
+    notes: withCostNote(
+      cost,
+      overlap
+        ? [
+            ...doc.notes,
+            'Some selected meters are already included in a parent total and were counted once.',
+          ]
+        : doc.notes,
+    ),
   };
   if (noTotal) {
     const last = doc.buckets.reduce((m, b, i) => (b.values.some((v) => v !== null) ? i : m), -1);
@@ -340,3 +349,7 @@ export function modelMeta(m: ReportModel, title: string, preview: boolean): Repo
     rollupText: m.meta.rollupText,
   };
 }
+
+/** A cost built on partial data says so in the report's notes too. */
+const withCostNote = (cost: CostTile, notes: string[]): string[] =>
+  cost.state === 'value' && cost.partial ? [...notes, cost.partial] : notes;
