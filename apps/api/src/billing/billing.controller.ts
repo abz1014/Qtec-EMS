@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { UtilityBillingResponse } from '@qtech-ems/contracts';
 import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
@@ -49,9 +49,10 @@ export class BillingController {
   async remove(
     @Param('siteId') siteId: string,
     @Param('id') id: string,
+    @Query('revision') revision: unknown,
     @Req() req: AuthedRequest,
   ) {
-    const c = await this.billing.deleteConnection(siteId, id);
+    const c = await this.billing.deleteConnection(siteId, id, revision);
     await this.audit.record(req, c.audit);
     return c.result;
   }
@@ -102,9 +103,10 @@ export class BillingController {
     @Param('siteId') siteId: string,
     @Param('id') id: string,
     @Param('loadId') loadId: string,
+    @Query('revision') revision: unknown,
     @Req() req: AuthedRequest,
   ) {
-    const c = await this.billing.deleteLoad(siteId, id, loadId, by(req));
+    const c = await this.billing.deleteLoad(siteId, id, loadId, revision, by(req));
     await this.audit.record(req, c.audit);
     return c.result;
   }
@@ -144,7 +146,7 @@ export class BillingController {
     @Param('date') date: string,
     @Req() req: AuthedRequest,
   ) {
-    const c = await this.billing.deleteDate(siteId, id, date);
+    const c = await this.billing.deleteDate(siteId, id, date, by(req));
     await this.audit.record(req, c.audit);
     return c.result;
   }

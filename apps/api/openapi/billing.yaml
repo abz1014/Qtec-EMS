@@ -16,6 +16,8 @@ paths:
         names a place with meters but no Total meter, and a bill longer than 40 days. `currentBill.label` is set only
         while no date is typed and the billing day is empty or 1; otherwise read `currentBill.status`. A change of
         `billingDay` also moves past bills that have no typed date, and the answer of that PUT says so in `warnings`.
+        `revision` is raised by every change of the connection, its incomers, sanctioned loads and bill dates. It is sent
+        with a change or delete of the connection, its incomers and loads; bill dates are written without it.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
       responses:
@@ -70,10 +72,17 @@ paths:
     delete:
       summary: Delete a connection with its incomers, sanctioned loads and bill dates (admin)
       description: |
-        409 for the site's only connection and for one that still has meters assigned. Audited as `utility_connection_delete` with all old values.
+        409 for the site's only connection, for one that still has meters assigned and for a stale `revision`. Audited as `utility_connection_delete` with all old values.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
+        - {
+            name: revision,
+            in: query,
+            required: true,
+            schema: { type: integer },
+            description: the connection revision,
+          }
       responses:
         '200': { description: UtilityBillingResponse }
         '401': { $ref: '#/components/responses/Error' }
@@ -106,8 +115,8 @@ paths:
     post:
       summary: Add a sanctioned load from a date (admin)
       description: |
-        Body `{ startDate, kw }` (`startDate` `YYYY-MM-DD`, or null = from the beginning). 409 when a value already
-        starts there. Audited as `sanctioned_load_create`.
+        Body `{ revision, startDate, kw }` (`startDate` `YYYY-MM-DD`, or null = from the beginning). 409 when a value
+        already starts there or `revision` is stale. Audited as `sanctioned_load_create`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -146,11 +155,18 @@ paths:
         '409': { $ref: '#/components/responses/Error' }
     delete:
       summary: Delete a sanctioned load (admin)
-      description: Audited as `sanctioned_load_delete`.
+      description: 409 when `revision` is stale. Audited as `sanctioned_load_delete`.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: loadId, in: path, required: true, schema: { type: string } }
+        - {
+            name: revision,
+            in: query,
+            required: true,
+            schema: { type: integer },
+            description: the connection revision,
+          }
       responses:
         '200': { description: UtilityBillingResponse }
         '401': { $ref: '#/components/responses/Error' }

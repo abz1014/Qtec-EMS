@@ -54,11 +54,13 @@ describe('migration 0031 on a filled database', () => {
   beforeAll(async () => {
     ({ fixture, c } = await open());
     await c.query(
-      `INSERT INTO site (id, name) VALUES ('s2', 'No contract MDI'), ('s3', 'Cleared contract MDI')`,
+      `INSERT INTO site (id, name) VALUES ('s2', 'No contract MDI'), ('s3', 'Cleared contract MDI'), ('s3b', 'Negative')`,
     );
     await c.query(`INSERT INTO app.site_setting (site_id, key, value) VALUES
       ('s1', 'contract_mdi_kw', '{"v": 1100}'), ('s1', 'emission_factor_kg_per_kwh', '{"v": 0.4}'),
-      ('s3', 'contract_mdi_kw', '{"v": null}')`);
+      ('s3', 'contract_mdi_kw', '{"v": null}'), ('s3b', 'contract_mdi_kw', '{"v": -5}')`);
+    await c.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+      VALUES ('other-site', 's2', 'Other', 'generic', 1, 'tcp1', true)`);
   });
   afterAll(async () => {
     await c?.end();
@@ -90,6 +92,14 @@ describe('migration 0031 on a filled database', () => {
       start_date: null,
       kw: null,
     },
+    {
+      site_id: 's3b',
+      name: 'Utility connection',
+      billing_day: null,
+      demand_combination: 'coincident',
+      start_date: null,
+      kw: null,
+    },
   ];
 
   it('gives each site one connection, copies contract MDI 1100 and changes no setting', async () => {
@@ -103,6 +113,48 @@ describe('migration 0031 on a filled database', () => {
   it('gives a site added later its connection', async () => {
     await c.query(`INSERT INTO site (id, name) VALUES ('s4', 'Later')`);
     expect((await connections(c)).filter((r) => r.site_id === 's4')).toHaveLength(1);
+  });
+
+  it('refuses a bad billing day, demand choice, name, date and a meter of another site', async () => {
+    const id = (await c.query(`SELECT id FROM app.utility_connection WHERE site_id = 's1'`))
+      .rows[0]!.id as string;
+    const set = (sql: string) =>
+      c.query(`UPDATE app.utility_connection SET ${sql} WHERE id = $1`, [id]);
+    await expect(set('billing_day = 0')).rejects.toThrow('billing_day_chk');
+    await expect(set('billing_day = 32')).rejects.toThrow('billing_day_chk');
+    await expect(set(`demand_combination = 'sum'`)).rejects.toThrow('demand_chk');
+    await expect(
+      c.query(
+        `INSERT INTO app.utility_connection (id, site_id, name)
+         VALUES (gen_random_uuid(), 's1', 'UTILITY CONNECTION')`,
+      ),
+    ).rejects.toThrow('name_uq');
+    const date = () =>
+      c.query(
+        `INSERT INTO app.billing_period (connection_id, reading_date) VALUES ($1, '2027-01-05')`,
+        [id],
+      );
+    await date();
+    await expect(date()).rejects.toThrow('billing_period_pkey');
+    await c.query('DELETE FROM app.billing_period');
+    const assign = () =>
+      c.query(
+        `INSERT INTO app.utility_incomer (device_id, connection_id) VALUES ('other-site', $1)`,
+        [id],
+      );
+    await expect(assign()).rejects.toThrow('another site');
+  });
+
+  it('gives a new site its connection even for a role with no right to add one', async () => {
+    // rights of this throwaway database only, and rolled back
+    await c.query('BEGIN');
+    await c.query('GRANT INSERT ON site TO ems_app_rw');
+    await c.query('REVOKE INSERT ON app.utility_connection FROM ems_app_rw');
+    await c.query('SET LOCAL ROLE ems_app_rw');
+    await c.query(`INSERT INTO site (id, name) VALUES ('s6', 'By another role')`);
+    const rows = await c.query(`SELECT 1 FROM app.utility_connection WHERE site_id = 's6'`);
+    await c.query('ROLLBACK');
+    expect(rows.rowCount).toBe(1);
   });
 
   it('keeps one value per start date and a meter on one connection only', async () => {
@@ -142,6 +194,7 @@ describe('migration 0031 on a filled database', () => {
       ['s1', 1100],
       ['s2', null],
       ['s3', null],
+      ['s3b', null],
       ['s4', null],
       ['s5', null],
     ]);

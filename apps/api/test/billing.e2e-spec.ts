@@ -10,6 +10,7 @@ import {
 } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { AppDbService } from '../src/app-db/app-db.service';
 import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -76,6 +77,10 @@ describe('utility connections e2e (PostgreSQL)', () => {
     );
     await db.query(`UPDATE app.hierarchy_node SET supply_type = 'solar' WHERE id = 'sup-pv'`);
 
+    // every session from here on is the API role, as installed: the grants of 0031 are in use
+    const name = new globalThis.URL(fixture.dsn).pathname.slice(1);
+    await db.query(`ALTER DATABASE ${name} SET role TO 'ems_app_rw'`);
+
     app = await createApp({
       databaseUrl: fixture.dsn,
       host: '127.0.0.1',
@@ -139,6 +144,15 @@ describe('utility connections e2e (PostgreSQL)', () => {
   const byName = async (name: string) => (await state()).connections.find((c) => c.name === name)!;
   const main = () => byName('Utility connection');
   const second = () => byName('Second feed');
+
+  /** The revision a screen that just loaded would send. */
+  const rev = async (id: string, url = URL) =>
+    (await state(url)).connections.find((c) => c.id === id)!.revision;
+
+  it('runs as the API role, not as the database owner', async () => {
+    const r = await app.get(AppDbService).query<{ u: string }>('SELECT current_user AS u');
+    expect(r[0]!.u).toBe('ems_app_rw');
+  });
 
   it('one connection takes every utility incomer; generator and solar take none', async () => {
     const s = await state();
@@ -236,16 +250,14 @@ describe('utility connections e2e (PostgreSQL)', () => {
   it('adds sanctioned loads from a date, one per date, and corrects them with the revision', async () => {
     const id = (await main()).id;
     const loads = `${URL}/connections/${id}/sanctioned-loads`;
-    expect((await call('admin', 'POST', loads, { startDate: null, kw: 1100 })).status).toBe(201);
-    expect((await call('admin', 'POST', loads, { startDate: '2027-01-01', kw: 1400 })).status).toBe(
-      201,
-    );
-    expect((await call('admin', 'POST', loads, { startDate: '2027-01-01', kw: 1 })).status).toBe(
-      409,
-    );
-    expect((await call('admin', 'POST', loads, { startDate: null, kw: 1 })).status).toBe(409);
-    expect((await call('admin', 'POST', loads, { startDate: null, kw: -5 })).status).toBe(400);
-    const huge = await call('admin', 'POST', loads, { startDate: '2028-01-01', kw: 10_000_001 });
+    const add = async (startDate: string | null, kw: number) =>
+      call('admin', 'POST', loads, { startDate, kw, revision: await rev(id) });
+    expect((await add(null, 1100)).status).toBe(201);
+    expect((await add('2027-01-01', 1400)).status).toBe(201);
+    expect((await add('2027-01-01', 1)).status).toBe(409);
+    expect((await add(null, 1)).status).toBe(409);
+    expect((await add(null, -5)).status).toBe(400);
+    const huge = await add('2028-01-01', 10_000_001);
     expect([huge.status, huge.body.message]).toEqual([
       400,
       'The sanctioned load is a number of kW above 0, up to 10,000,000.',
@@ -265,8 +277,108 @@ describe('utility connections e2e (PostgreSQL)', () => {
       (await call('admin', 'PUT', `${loads}/${later.id}`, { ...body, revision: c.revision }))
         .status,
     ).toBe(200);
-    expect((await call('admin', 'DELETE', `${loads}/${later.id}`)).status).toBe(200);
-    expect((await call('admin', 'DELETE', `${loads}/${later.id}`)).status).toBe(404);
+    // the correction raised the revision
+    expect(await rev(id)).toBe(c.revision + 1);
+    const remove = async () =>
+      call('admin', 'DELETE', `${loads}/${later.id}?revision=${await rev(id)}`);
+    expect((await remove()).status).toBe(200);
+    expect((await remove()).status).toBe(404);
+  });
+
+  it('refuses every change from a screen older than somebody else’s entry', async () => {
+    expect((await call('admin', 'POST', `${URL}/connections`, { name: 'B' })).status).toBe(201);
+    const b = await byName('B');
+    const url = `${URL}/connections/${b.id}`;
+    // the engineer types a date after the admin's screen loaded
+    expect(
+      (await call('engineer', 'POST', `${url}/bill-dates`, { date: '2027-06-05' })).status,
+    ).toBe(201);
+    const old = b.revision;
+    expect((await call('admin', 'DELETE', `${url}?revision=${old}`)).status).toBe(409);
+    expect((await byName('B')).billDates).toEqual(['2027-06-05']);
+    const load = { startDate: null, kw: 5 };
+    expect(
+      (await call('admin', 'POST', `${url}/sanctioned-loads`, { ...load, revision: old })).status,
+    ).toBe(409);
+    expect(
+      (
+        await call('admin', 'POST', `${url}/sanctioned-loads`, {
+          ...load,
+          revision: await rev(b.id),
+        })
+      ).status,
+    ).toBe(201);
+    const stored = (await byName('B')).sanctionedLoads[0]!.id;
+    const loaded = await rev(b.id);
+
+    // each kind of change makes the screen old
+    const date = `${url}/bill-dates`;
+    const changes = [
+      () => call('engineer', 'PUT', `${date}/2027-06-05`, { date: '2027-06-06' }),
+      () => call('engineer', 'DELETE', `${date}/2027-06-06`),
+      async () =>
+        call('admin', 'PUT', `${url}/incomers`, { revision: await rev(b.id), deviceIds: [] }),
+    ];
+    for (const change of changes) {
+      const before = await rev(b.id);
+      expect((await change()).status).toBe(200);
+      expect(await rev(b.id)).toBe(before + 1);
+    }
+    expect(
+      (await call('admin', 'DELETE', `${url}/sanctioned-loads/${stored}?revision=${loaded}`))
+        .status,
+    ).toBe(409);
+    expect((await call('admin', 'DELETE', `${url}?revision=${loaded}`)).status).toBe(409);
+    for (const bad of ['', '?revision=', '?revision=x', '?revision=0']) {
+      expect((await call('admin', 'DELETE', `${url}${bad}`)).status).toBe(400);
+      expect(
+        (await call('admin', 'DELETE', `${url}/sanctioned-loads/${stored}${bad}`)).status,
+      ).toBe(400);
+    }
+    expect((await call('admin', 'DELETE', `${url}?revision=${await rev(b.id)}`)).status).toBe(200);
+  });
+
+  it('refuses a name with a control character', async () => {
+    for (const name of ['a\u0000b', 'a\tb', 'a\u007fb']) {
+      expect((await call('admin', 'POST', `${URL}/connections`, { name })).status).toBe(400);
+    }
+  });
+
+  it('does not say bills moved when the billing day goes from empty to 1 or back', async () => {
+    const c = await main();
+    for (const billingDay of [1, null]) {
+      const res = await call('admin', 'PUT', `${URL}/connections/${c.id}`, {
+        revision: await rev(c.id),
+        name: c.name,
+        billingDay,
+      });
+      expect((res.body as UtilityBillingResponse).warnings).toEqual([]);
+    }
+  });
+
+  it('a change waits for the site lock', async () => {
+    const id = (await main()).id;
+    await db.query('BEGIN');
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('utility_billing:s1', 0))`);
+    let done = false;
+    const request = call('engineer', 'POST', `${URL}/connections/${id}/bill-dates`, {
+      date: '2027-09-05',
+    }).then((r) => {
+      done = true;
+      return r;
+    });
+    // until the request is seen waiting for the lock, or ends without having waited
+    let waiting = false;
+    while (!waiting && !done) {
+      const r = await db.query(
+        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+      );
+      waiting = r.rowCount! > 0;
+    }
+    await db.query('COMMIT');
+    expect([waiting, (await request).status]).toEqual([true, 201]);
+    await call('engineer', 'DELETE', `${URL}/connections/${id}/bill-dates/2027-09-05`);
   });
 
   it('two connections: an unassigned incomer is reported, not guessed', async () => {
@@ -397,7 +509,7 @@ describe('utility connections e2e (PostgreSQL)', () => {
 
   it('will not delete a connection while meters are assigned to it', async () => {
     const b = await second();
-    const res = await call('admin', 'DELETE', `${URL}/connections/${b.id}`);
+    const res = await call('admin', 'DELETE', `${URL}/connections/${b.id}?revision=${b.revision}`);
     expect(res.status).toBe(409);
     expect(res.body.message).toContain('still has meters assigned');
     expect((await second()).assignedDeviceIds.length).toBeGreaterThan(0);
@@ -411,16 +523,26 @@ describe('utility connections e2e (PostgreSQL)', () => {
     const s1 = (await main()).id;
     for (const [method, url, body] of [
       ['POST', `/billing/sites/s2/connections/${s1}/bill-dates`, { date: '2027-01-05' }],
-      ['DELETE', `/billing/sites/s2/connections/${s1}`, undefined],
-      ['POST', `/billing/sites/s2/connections/${s1}/sanctioned-loads`, { startDate: null, kw: 5 }],
+      ['DELETE', `/billing/sites/s2/connections/${s1}?revision=1`, undefined],
+      [
+        'POST',
+        `/billing/sites/s2/connections/${s1}/sanctioned-loads`,
+        { startDate: null, kw: 5, revision: 1 },
+      ],
     ] as const) {
       expect((await call('admin', method, url, body)).status).toBe(404);
     }
     expect((await call('admin', 'GET', '/billing/sites/nope')).status).toBe(404);
     const only = other.connections[0]!.id;
-    expect((await call('admin', 'DELETE', `/billing/sites/s2/connections/${only}`)).status).toBe(
-      409,
-    );
+    expect(
+      (
+        await call(
+          'admin',
+          'DELETE',
+          `/billing/sites/s2/connections/${only}?revision=${await rev(only, '/billing/sites/s2')}`,
+        )
+      ).status,
+    ).toBe(409);
   });
 
   it('writes an audit row with old and new values for every change', async () => {
@@ -429,18 +551,28 @@ describe('utility connections e2e (PostgreSQL)', () => {
     await call('engineer', 'POST', date, { date: '2027-04-05' });
     await call('engineer', 'PUT', `${date}/2027-04-05`, { date: '2027-04-07' });
     await call('engineer', 'DELETE', `${date}/2027-04-07`);
+    await call('engineer', 'POST', date, { date: '2027-05-05' });
     const c = await second();
     await call('admin', 'PUT', `${URL}/connections/${c.id}`, {
       revision: c.revision,
       name: 'Second feed',
       billingDay: 7,
     });
+    await call('admin', 'PUT', `${URL}/connections/${c.id}`, {
+      revision: await rev(c.id),
+      name: 'Second feed',
+      billingDay: 9,
+    });
     const d = await second();
+    expect(d.assignedDeviceIds.length).toBeGreaterThan(0);
     await call('admin', 'PUT', `${URL}/connections/${d.id}/incomers`, {
       revision: d.revision,
       deviceIds: [],
     });
-    expect((await call('admin', 'DELETE', `${URL}/connections/${c.id}`)).status).toBe(200);
+    expect(
+      (await call('admin', 'DELETE', `${URL}/connections/${c.id}?revision=${await rev(c.id)}`))
+        .status,
+    ).toBe(200);
 
     const events = await app.get(AuditRepository).list({ limit: 500 });
     const of = (action: string) => events.filter((e) => e.action === action);
@@ -468,9 +600,17 @@ describe('utility connections e2e (PostgreSQL)', () => {
       after: { startDate: '2027-02-01', kw: 1500 },
     });
     expect(of('utility_connection_delete')[0]!.detail).toMatchObject({
-      before: { name: 'Second feed', billingDay: 7 },
+      before: { name: 'Second feed', billingDay: 9, billDates: ['2027-05-05'] },
     });
-    // a refused change leaves no row: only the successful creates
-    expect(of('utility_connection_create')).toHaveLength(1);
+    expect(of('utility_connection_update')[0]!.detail).toMatchObject({
+      before: { billingDay: 7 },
+      after: { billingDay: 9 },
+    });
+    expect(of('utility_incomers_update')[0]!.detail).toMatchObject({
+      before: { deviceIds: d.assignedDeviceIds },
+      after: { deviceIds: [] },
+    });
+    // a refused change leaves no row: only the successful creates (the second feed and "B")
+    expect(of('utility_connection_create')).toHaveLength(2);
   });
 });

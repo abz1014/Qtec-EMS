@@ -50,7 +50,7 @@ const BAD_DATE = 'Enter a real date (year 2000 to 2100).';
 const BAD_REQUEST = 'The request is not in the expected form. Reload the page and try again.';
 /** What to tell a person when a field is wrong. */
 const FIELD_PROBLEMS: Record<string, string> = {
-  name: 'Give the connection a name of 1 to 80 characters.',
+  name: 'Give the connection a name of 1 to 80 characters, without tabs or line breaks.',
   billingDay: 'The billing day is a number from 1 to 31, or empty.',
   demandCombination:
     "Choose how demand is added: minute by minute, or each meter's own maximum added.",
@@ -79,6 +79,13 @@ function parse<T>(schema: Schema<T>, body: unknown): T {
     );
   }
   return p.data;
+}
+
+/** The revision a delete sends in its address (`?revision=`). */
+function revisionParam(raw: unknown): number {
+  const n = typeof raw === 'string' && /^[1-9]\d{0,8}$/.test(raw) ? Number(raw) : null;
+  if (n === null) throw new BadRequestException(BAD_REQUEST);
+  return n;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -306,7 +313,8 @@ export class BillingService {
       const c = this.connection(rows, id);
       this.current(c, input.revision);
       this.freeName(rows, input.name, id);
-      if (c.billingDay !== input.billingDay) {
+      // no billing day means the 1st, so empty and 1 give the same bills
+      if ((c.billingDay ?? 1) !== (input.billingDay ?? 1)) {
         moved =
           `The billing day of "${input.name}" changed. Bills without typed dates, past ones too, ` +
           'now start on the new day.';
@@ -330,12 +338,14 @@ export class BillingService {
     });
   }
 
-  async deleteConnection(siteId: string, id: string): Promise<Change> {
+  async deleteConnection(siteId: string, id: string, rawRevision: unknown): Promise<Change> {
+    const revision = revisionParam(rawRevision);
     await this.zoneOf(siteId);
     const { name } = await this.incomersOf(siteId);
     return this.change(siteId, async (tx) => {
       const rows = await tx.list();
       const c = this.connection(rows, id);
+      this.current(c, revision);
       if (rows.length === 1) {
         throw new ConflictException('A site keeps at least one utility connection.');
       }
@@ -409,6 +419,7 @@ export class BillingService {
     const input = parse(SanctionedLoadCreateSchema, body);
     return this.change(siteId, async (tx) => {
       const c = this.connection(await tx.list(), id);
+      this.current(c, input.revision);
       this.freeStart(c, input.startDate);
       const load = { id: randomUUID(), startDate: input.startDate, kw: input.kw };
       await tx.insertLoad(id, load, by);
@@ -448,10 +459,18 @@ export class BillingService {
     });
   }
 
-  deleteLoad(siteId: string, id: string, loadId: string, by: string | null): Promise<Change> {
+  deleteLoad(
+    siteId: string,
+    id: string,
+    loadId: string,
+    rawRevision: unknown,
+    by: string | null,
+  ): Promise<Change> {
+    const revision = revisionParam(rawRevision);
     return this.change(siteId, async (tx) => {
       const c = this.connection(await tx.list(), id);
       const old = this.load(c, loadId);
+      this.current(c, revision);
       await tx.deleteLoad(loadId);
       await tx.touch(id, by);
       return {
@@ -479,6 +498,7 @@ export class BillingService {
     return this.change(siteId, async (tx) => {
       this.freeDate(this.connection(await tx.list(), id), date);
       await tx.insertDate(id, date, by);
+      await tx.touch(id, by);
       return { action: 'bill_date_create', targetId: id, detail: { after: { date } } };
     });
   }
@@ -497,6 +517,7 @@ export class BillingService {
       this.hasDate(c, from);
       if (date !== from) this.freeDate(c, date);
       await tx.moveDate(id, from, date, by);
+      await tx.touch(id, by);
       return {
         action: 'bill_date_update',
         targetId: id,
@@ -505,11 +526,12 @@ export class BillingService {
     });
   }
 
-  deleteDate(siteId: string, id: string, date: string): Promise<Change> {
+  deleteDate(siteId: string, id: string, date: string, by: string | null): Promise<Change> {
     this.dateParam(date);
     return this.change(siteId, async (tx) => {
       this.hasDate(this.connection(await tx.list(), id), date);
       await tx.deleteDate(id, date);
+      await tx.touch(id, by);
       return { action: 'bill_date_delete', targetId: id, detail: { before: { date } } };
     });
   }

@@ -92,3 +92,58 @@ describe('the meters of the running bill', () => {
     expect(s.incomers.map((i) => i.deviceId)).toEqual(['new', 'old']);
   });
 });
+
+describe('what the warnings and today are read from', () => {
+  const service = (billDates: string[], isTotal = true) =>
+    new BillingService(
+      {
+        list: async () => [
+          {
+            id: 'c1',
+            name: 'Grid',
+            billingDay: null,
+            demandCombination: 'coincident',
+            revision: 1,
+            deviceIds: [],
+            billDates,
+            sanctionedLoads: [
+              { id: 'a', startDate: null, kw: 100 },
+              { id: 'b', startDate: '2027-01-01', kw: 200 },
+            ],
+          },
+        ],
+      } as unknown as BillingRepository,
+      {
+        listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
+        getCurrent: async () => ({
+          nodes: [
+            { id: 'site', parentId: null, kind: 'site', name: 'Site' },
+            { id: 'sup', parentId: 'site', kind: 'supply', name: 'Feed' },
+            { id: 'm', parentId: 'sup', kind: 'meter', name: 'm', deviceId: 'd', isTotal },
+          ],
+        }),
+      } as unknown as HierarchyRepository,
+      {
+        listDevices: async () => [{ id: 'd', name: 'd', enabled: true, retired_at: null }],
+      } as unknown as HistoryRepository,
+    );
+  const at = Date.parse('2026-06-15T07:00:00Z');
+
+  it('takes "today" in the site time zone, not UTC', async () => {
+    const s = await service([]).get('s1', Date.parse('2026-12-31T20:00:00Z'));
+    expect(s.connections[0]!.sanctionedLoadKw).toBe(200);
+  });
+
+  it.each([
+    ['2026-02-14', 0],
+    ['2026-02-15', 1],
+  ])('a bill from 5 January to %s: %i long-bill warnings', async (next, count) => {
+    const s = await service(['2026-01-05', next]).get('s1', at);
+    expect(s.warnings.filter((w) => w.includes('days long'))).toHaveLength(count);
+  });
+
+  it('names a place with meters but no Total meter', async () => {
+    const s = await service([], false).get('s1', at);
+    expect(s.warnings).toContain('"Feed" has meters but no Total meter, so no bill includes them.');
+  });
+});

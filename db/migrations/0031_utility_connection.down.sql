@@ -6,4 +6,5 @@ DROP FUNCTION app.utility_connection_for_new_site();
 DROP TABLE app.billing_period;
 DROP TABLE app.sanctioned_load;
 DROP TABLE app.utility_incomer;
+DROP FUNCTION app.utility_incomer_same_site();
 DROP TABLE app.utility_connection;

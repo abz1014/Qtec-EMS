@@ -189,7 +189,11 @@ describe("request shapes", () => {
     );
     expect(BillDateSchema.safeParse({ date: "2026-02-28" }).success).toBe(true);
     expect(
-      SanctionedLoadCreateSchema.safeParse({ startDate: null, kw: 0 }).success,
+      SanctionedLoadCreateSchema.safeParse({
+        revision: 1,
+        startDate: null,
+        kw: 0,
+      }).success,
     ).toBe(false);
     expect(
       ConnectionIncomersSchema.safeParse({ revision: 1, deviceIds: ["a", "a"] })

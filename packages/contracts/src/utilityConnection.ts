@@ -45,7 +45,11 @@ export interface UtilityConnection {
   /** Day of the month the bill is expected to be read (1-31), or null if not set. */
   billingDay: number | null;
   demandCombination: DemandCombination;
-  /** Send it back with every change of this connection; a stale one is refused with 409. */
+  /**
+   * Raised by every change of the connection, its incomers, sanctioned loads and bill dates. Send it back with a
+   * change or delete of the connection, its incomers and its loads (adding one too): a stale one is refused with 409.
+   * Bill dates are entered, moved and deleted without it.
+   */
   revision: number;
   /** The incomers an admin assigned (stored). */
   assignedDeviceIds: string[];
@@ -243,7 +247,8 @@ export function sanctionedLoadOn(
 
 /**
  * The values in force during [startDate, endDate): the one in force on `startDate`, then each one that starts later
- * inside the bill. More than one = the load changed mid-bill; how to split the demand charge then is not decided.
+ * inside the bill. More than one = the load changed mid-bill: the demand charge is then split by days (owner answer 8),
+ * which is the bill calculation's job.
  */
 export function sanctionedLoadsInPeriod(
   loads: readonly SanctionedLoad[],
@@ -267,7 +272,13 @@ const date = /* @__PURE__ */ z
   .refine((v) => calendarDateProblem(v) === null, {
     message: "not a real date (YYYY-MM-DD, years 2000 to 2100)",
   });
-const name = /* @__PURE__ */ z.string().trim().min(1).max(CONNECTION_NAME_MAX);
+// no control characters: PostgreSQL cannot store a NUL, and a name is one line
+const name = /* @__PURE__ */ z
+  .string()
+  .trim()
+  .min(1)
+  .max(CONNECTION_NAME_MAX)
+  .regex(/^\P{Cc}*$/u);
 const billingDay = /* @__PURE__ */ z.number().int().min(1).max(31).nullable();
 const kw = /* @__PURE__ */ z.number().finite().positive().max(MDI_MAX_KW);
 const revision = /* @__PURE__ */ z.number().int().positive();
@@ -301,7 +312,7 @@ export const ConnectionIncomersSchema = /* @__PURE__ */ z
   })
   .strict();
 export const SanctionedLoadCreateSchema = /* @__PURE__ */ z
-  .object({ startDate: date.nullable(), kw })
+  .object({ revision, startDate: date.nullable(), kw })
   .strict();
 export const SanctionedLoadUpdateSchema = /* @__PURE__ */ z
   .object({ revision, startDate: date.nullable(), kw })

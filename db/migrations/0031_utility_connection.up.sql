@@ -33,6 +33,22 @@ CREATE TABLE app.utility_incomer (
 );
 CREATE INDEX utility_incomer_connection_idx ON app.utility_incomer (connection_id);
 
+-- a meter belongs to a connection of its own site
+CREATE FUNCTION app.utility_incomer_same_site() RETURNS trigger
+  LANGUAGE plpgsql SET search_path = pg_catalog, app, public AS $$
+BEGIN
+  IF (SELECT site_id FROM public.device WHERE id = NEW.device_id)
+     <> (SELECT site_id FROM app.utility_connection WHERE id = NEW.connection_id) THEN
+    RAISE EXCEPTION 'meter % belongs to another site than the connection', NEW.device_id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER utility_incomer_same_site
+  BEFORE INSERT OR UPDATE ON app.utility_incomer
+  FOR EACH ROW EXECUTE FUNCTION app.utility_incomer_same_site();
+
 CREATE TABLE app.sanctioned_load (
   id            uuid             PRIMARY KEY,
   connection_id uuid             NOT NULL REFERENCES app.utility_connection(id) ON DELETE CASCADE,
