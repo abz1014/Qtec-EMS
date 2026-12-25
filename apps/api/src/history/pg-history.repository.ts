@@ -312,12 +312,15 @@ export class PgHistoryRepository extends HistoryRepository {
 
   async firstCounterReading(tagIds: number[]): Promise<Date | null> {
     if (tagIds.length === 0) return null;
-    // per tag the first row is an index probe on (tag_id, time)
+    // per tag the first row is an index probe on (tag_id, time); a reading a reviewer rejected is not a reading
     const rows = await this.db.query<{ first: Date | null }>(
       `SELECT min(f.time) AS first
          FROM unnest($1::integer[]) AS t(id)
         CROSS JOIN LATERAL (SELECT r.time FROM counter_reading r
                              WHERE r.tag_id = t.id AND r.quality = 0
+                               AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                                WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
+                                                  AND v.rejected_time = r.time AND v.rejected_value = r.value)
                              ORDER BY r.time LIMIT 1) f`,
       [tagIds],
     );

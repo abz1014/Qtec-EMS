@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { DemandResult } from '@qtech-ems/contracts';
+import { resetMockRetirement, MOCK_RETIRED } from './devices-ext';
 import { mockHierarchy } from './hierarchy';
 import { mockHandlers } from './index';
 import { resetMockSettings } from './settings';
+import { setNoDataUnit } from '../series';
 
 const ask = async (search: string): Promise<DemandResult> => {
   const url = new URL(`http://x/api/v1/demand?${search}`);
@@ -53,6 +55,7 @@ describe('mock GET /demand', () => {
       `${range}&cuts=${to.toISOString()},${from.toISOString()}`,
       `${range}&cuts=x,y`,
       `${range}&nodeId=a&deviceId=b`,
+      `${range}&series=1`,
     ])
       expect(status(bad), bad).toBe(400);
     expect(status(`${range}&deviceId=nope`)).toBe(404);
@@ -73,6 +76,38 @@ describe('mock GET /demand', () => {
       kind: 'meter',
       deviceId: node.deviceId,
     });
+  });
+
+  it('counts a retired meter to its date, and starts at the first reading', async () => {
+    const at = new Date(from.getTime() + 12 * 3_600_000).toISOString();
+    const url = new URL(`http://x/api/v1/devices/${MOCK_RETIRED.placed.id}/retirement`);
+    const put = { path: url.pathname.slice(7), url, method: 'PUT', headers: new Headers() };
+    try {
+      expect(
+        mockHandlers.map((h) => h({ ...put, body: { retiredAt: at } })).find(Boolean)!.status,
+      ).toBe(200);
+      const r = await ask(`${range}&deviceId=${MOCK_RETIRED.placed.id}&series=true`);
+      expect(r.intervals).toEqual({ total: 24, measured: 24, skipped: 0, pending: 0 });
+      expect(r.series!.at(-1)!.end).toBe(at);
+    } finally {
+      resetMockRetirement();
+    }
+    const early = await ask('from=2026-06-30T00:00:00Z&to=2026-07-01T00:00:00Z');
+    expect(early.countsFrom).toBe('2026-06-30T19:00:00.000Z');
+    expect(early.intervals.total).toBe(10);
+  });
+
+  it('says so when a meter has never been read', async () => {
+    setNoDataUnit(10, true);
+    try {
+      const r = await ask(`${range}&deviceId=mtr-10`);
+      expect(r.countsFrom).toBeNull();
+      expect(r.intervals.total).toBe(0);
+      expect(r.peak).toBeNull();
+      expect(r.warnings).toContain('No reading has been received yet');
+    } finally {
+      setNoDataUnit(10, false);
+    }
   });
 
   it('one meter has a figure', async () => {

@@ -19,6 +19,8 @@ import {
 } from '@qtech-ems/contracts';
 import { listDevices } from '../engine';
 import * as history from '../history';
+import { energyWh, lastSeenMs } from '../series';
+import { MOCK_RETIRED, mockRetiredAt } from './devices-ext';
 import { mockHierarchy } from './hierarchy';
 import { mockDemandSetup } from './settings';
 import { json, notFound, type MockHandler } from './types';
@@ -49,6 +51,8 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
   const from = Date.parse(p.get('from') ?? '');
   const to = Date.parse(p.get('to') ?? '');
   if (!(to > from)) return badRequest('from and to are needed');
+  if (p.has('series') && !['true', 'false'].includes(p.get('series')!))
+    return badRequest('series must be true or false');
   const series = p.get('series') === 'true';
   if (to - from > (series ? 32 : 400) * DAY)
     return badRequest(`the range is at most ${series ? '32 days' : '400 days'}`);
@@ -78,52 +82,103 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
   const node = nodeId ? h.nodes.find((n) => n.id === nodeId) : undefined;
   if (nodeId && !node) return notFound(`node "${nodeId}" not found`);
   const meter = deviceId ?? (node?.kind === 'meter' ? node.deviceId : undefined);
-  if (meter && !listDevices().some((d) => d.id === meter))
+  const live = new Map(listDevices().map((d) => [d.id, d]));
+  const retiredIds = Object.values(MOCK_RETIRED).map((d) => d.id);
+  if (meter && !live.has(meter) && !retiredIds.includes(meter))
     return notFound(`meter "${meter}" not found`);
   const scope: DemandScope = meter
     ? { kind: 'meter', deviceId: meter }
     : node && node.kind !== 'site'
       ? { kind: 'node', nodeId: node.id }
       : { kind: 'site' };
-  const retired = new Set(h.retired.map((d) => d.id));
-  const src =
-    scope.kind === 'meter'
-      ? { utility: [scope.deviceId], excluded: [], unmetered: [], mixed: [] }
-      : utilityIncomerDeviceIds(
-          h.nodes,
-          retired,
-          new Set(),
-          scope.kind === 'node' ? scope.nodeId : undefined,
-        );
-
   const setup = mockDemandSetup();
   const now = Date.now();
-  const perMinute = new Map<number, { kwh: number; n: number }>();
-  if (src.utility.length > 0 && src.unmetered.length === 0) {
+  // as on the server: a retired meter counts only before its date, so each part between two dates has its own meters
+  const retiredAt = new Map(
+    retiredIds.flatMap((id) => {
+      const at = mockRetiredAt(id);
+      return at ? [[id, Date.parse(at)] as const] : [];
+    }),
+  );
+  const dated = new Set(retiredAt.keys());
+  const sourcesAt = (start: number) => {
+    const out = new Set(retiredIds.filter((id) => (retiredAt.get(id) ?? -Infinity) <= start));
+    if (scope.kind === 'meter') {
+      const utility = out.has(scope.deviceId) ? [] : [scope.deviceId];
+      return { utility, excluded: [], unmetered: [], mixed: [] };
+    }
+    const startId = scope.kind === 'node' ? scope.nodeId : undefined;
+    return utilityIncomerDeviceIds(h.nodes, out, dated, startId);
+  };
+  const edges = [
+    from,
+    ...[...new Set(retiredAt.values())].filter((t) => t > from && t < to).sort((a, b) => a - b),
+    to,
+  ];
+  const parts = edges
+    .slice(1)
+    .map((end, i) => ({ start: edges[i]!, end, src: sourcesAt(edges[i]!) }));
+
+  /** Energy per whole hour of one meter in [start, end). */
+  const hours = (id: string, start: number, end: number): { at: number; kwh: number }[] => {
+    if (!live.has(id)) {
+      const out = [];
+      for (let t = Math.floor(start / HOUR) * HOUR; t < end; t += HOUR)
+        out.push({ at: t, kwh: energyWh(Number(id.slice(4)), t, t + HOUR, now) / 1000 });
+      return out;
+    }
     const q = new URLSearchParams({
       tagKey: DEMAND_COUNTER_KEY,
       grain: 'hour',
-      from: iso(from),
-      to: iso(to),
+      from: iso(start),
+      to: iso(end),
+      deviceId: id,
     });
-    src.utility.forEach((d) => q.append('deviceId', d));
     const e = history.energy(q);
-    if ('error' in e) return notFound(e.error);
-    for (const tag of e.tags) {
-      for (const b of tag.series) {
-        const lo = Math.max(Date.parse(b.ts), from);
-        const hi = Math.min(Date.parse(b.ts) + HOUR, to, now);
-        if (!b.complete || b.energyKwh === null || b.energyKwh === undefined || hi <= lo) continue;
-        const minutes = Math.round((hi - lo) / MIN);
+    if ('error' in e) return [];
+    return e.tags.flatMap((tag) =>
+      tag.series.flatMap((b) =>
+        b.complete && b.energyKwh !== null && b.energyKwh !== undefined
+          ? [{ at: Date.parse(b.ts), kwh: b.energyKwh }]
+          : [],
+      ),
+    );
+  };
+  const minutes: DemandMinute[] = [];
+  for (const { start, end, src } of parts) {
+    if (src.utility.length === 0 || src.unmetered.length > 0) continue;
+    const perMinute = new Map<number, { kwh: number; n: number }>();
+    for (const id of src.utility)
+      for (const b of hours(id, start, end)) {
+        const lo = Math.max(b.at, start);
+        const hi = Math.min(b.at + HOUR, end, now);
+        if (hi <= lo) continue;
+        // a live meter's hour holds the part inside the asked time; a retired one is read for the whole hour
+        const span = live.has(id) ? Math.round((hi - lo) / MIN) : 60;
         for (let t = lo; t < hi; t += MIN) {
           const m = perMinute.get(t) ?? { kwh: 0, n: 0 };
-          perMinute.set(t, { kwh: m.kwh + b.energyKwh / minutes, n: m.n + 1 });
+          perMinute.set(t, { kwh: m.kwh + b.kwh / span, n: m.n + 1 });
         }
       }
-    }
+    for (const [ms, m] of perMinute)
+      if (m.n === src.utility.length) minutes.push({ ms, kwh: m.kwh, nOk: 1 });
   }
-  const minutes: DemandMinute[] = [...perMinute].map(([ms, m]) => ({ ms, kwh: m.kwh, nOk: m.n }));
-  const intervals = demandIntervals(minutes, src.utility.length, setup, from, to, now);
+
+  const src = {
+    utility: [...new Set(parts.flatMap((x) => x.src.utility))].sort(),
+    excluded: parts[0]!.src.excluded,
+    mixed: parts[0]!.src.mixed,
+    unmetered: parts[0]!.src.unmetered,
+  };
+  // the demo history starts on one day for every meter; a meter switched to "no data" has never been read
+  const read = src.utility.some(
+    (id) => !live.has(id) || lastSeenMs(live.get(id)!.unit_id, now) > 0,
+  );
+  const firstMs = src.utility.length === 0 ? -Infinity : read ? history.HISTORY_START : Infinity;
+  const lastMs = scope.kind === 'meter' ? (retiredAt.get(scope.deviceId) ?? Infinity) : Infinity;
+  const intervals = demandIntervals(minutes, 1, setup, from, to, now).filter(
+    (i) => i.startMs >= firstMs && i.endMs <= lastMs,
+  );
   const calc = summarizeDemand(intervals, setup.method, from, to);
   const warnings = [
     ...src.excluded.map(
@@ -145,7 +200,13 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
         ? 'No utility incomer meter found in the hierarchy'
         : 'No meter found for this demand figure',
     );
-  const between = demandBlocksBetween(setup, windows ?? [], from, now);
+  if (firstMs === Infinity) warnings.push('No reading has been received yet');
+  const between = demandBlocksBetween(
+    setup,
+    windows ?? [],
+    Math.max(from, firstMs),
+    Math.min(now, lastMs),
+  );
   if (between > 0) warnings.push(demandBlocksBetweenText(between));
   const label = demandLabel(setup, 'Max demand');
 
@@ -156,6 +217,7 @@ export const demandHandler: MockHandler = ({ path, url, method }) => {
     scope,
     setup,
     label,
+    countsFrom: Number.isFinite(firstMs) ? iso(firstMs) : null,
     sources: {
       deviceIds: src.utility,
       excluded: src.excluded,

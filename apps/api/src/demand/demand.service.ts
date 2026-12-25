@@ -227,8 +227,9 @@ export class DemandService {
     for (const f of found)
       for (let i = 0; i < f.ms.length; i++) minutes.push({ ms: f.ms[i]!, kwh: f.kwh[i]!, nOk: 1 });
 
-    // Demand starts where the data starts (answer A9, counted as data health does): time before the first reading of
-    // the oldest meter is not "not measured". A retired meter asked for alone ends at its retirement date.
+    // Demand starts where the data starts (answer A9, from the install date; reading it as below is a provisional
+    // suggestion): time before the first good kWh reading of the oldest meter is not "not measured". The enabled date
+    // does not count, unlike data health (D1). A retired meter asked for alone ends at its retirement date.
     const counted = ever.flatMap((d) => counters.get(d)?.id ?? []);
     const first = await this.history.firstCounterReading(counted);
     const firstMs =
@@ -270,6 +271,7 @@ export class DemandService {
       scope,
       setup,
       label,
+      countsFrom: Number.isFinite(firstMs) ? iso(firstMs) : null,
       sources: {
         deviceIds: sources.deviceIds,
         excluded: sources.excluded,

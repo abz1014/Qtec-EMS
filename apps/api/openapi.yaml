@@ -960,7 +960,8 @@ paths:
         belongs to a window when it lies wholly inside it; a sliding window belongs to the window it ENDS in. Only
         complete intervals count: a minute with an estimated, reset or missing reading makes its interval not measured
         (`intervals.skipped`, `text`); one that ended under 10 minutes ago and has no figure yet is `intervals.pending`.
-        Counting starts at the first reading of the oldest meter of the scope: earlier time is in no count. A retired
+        Counting starts at the first good kWh reading of the oldest meter of the scope (`countsFrom`, null when nothing
+        was read): earlier time is in no count. A rejected reading is not a reading. A retired
         meter asked for alone ends at its retirement date. A fixed block that a `by` or `cuts` boundary falls inside is
         in no bucket, and `warnings` says how many. A meter or node of another site is 404.
         `lastFinished` is the last interval that is not pending (the demand alarm reads it). Show `warnings` whenever

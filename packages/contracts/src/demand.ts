@@ -430,6 +430,11 @@ export interface DemandResult {
   setup: DemandSetup;
   /** "Max demand (30-min)" built from the setup. */
   label: string;
+  /**
+   * The time from which the figure counts: the minute of the first good reading of the oldest meter asked for, which
+   * may be before `from`. A screen can say "measured since ..." when it is later. Null when nothing was read.
+   */
+  countsFrom: string | null;
   /** The Total meters that feed the figure, and what was left out or is missing. */
   sources: {
     deviceIds: string[];

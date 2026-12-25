@@ -643,6 +643,72 @@ describe('demand e2e (F-2)', () => {
     expect(r.intervals).toEqual({ total: 2, measured: 0, skipped: 2, pending: 0 });
   });
 
+  it('a rejected first reading does not set the start', async () => {
+    await setSetting({ demandIntervalMin: 30, demandMethod: 'fixed' });
+    await sql(`UPDATE energy_guard_setting SET effective_from = '2026-01-01T00:00:00Z'`);
+    await addMeter('d-rej');
+    await saveTree([site, ...incomer('rj', 'd-rej')]);
+    // one wrong reading on 10 July, the real ones from 20 July
+    await readings('d-rej', '2026-07-10T00:00:00Z', 0, '1');
+    await readings('d-rej', '2026-07-20T00:00:00Z', 1440, '3000000000000 + 1000 * i');
+    await compute('2026-07-10T00:00:00Z', '2026-07-22T00:00:00Z');
+    const q = '/demand?from=2026-07-01T00:00:00Z&to=2026-07-21T00:00:00Z&deviceId=d-rej';
+    expect((await get(q)).body.countsFrom).toBe('2026-07-10T00:00:00.000Z');
+    await sql(
+      `SELECT ems_energy_review(tag_id, prev_time, 'reject', prev_time, 'installer', 'wrong reading')
+         FROM energy_held WHERE tag_id = (SELECT id FROM tag WHERE device_id = 'd-rej')`,
+    );
+    await sql(`CALL ems_late_data_job(0, '{}'::jsonb)`);
+    const r = await get(q);
+    expect(r.body.countsFrom).toBe('2026-07-20T00:00:00.000Z');
+    expect(r.body.intervals).toEqual({ total: 48, measured: 48, skipped: 0, pending: 0 });
+  });
+
+  it('a new meter still counts the gap after the meter retired before the asked time', async () => {
+    await addMeter('d-may');
+    await addMeter('d-june');
+    await readings('d-may', '2026-05-30T00:00:00Z', 60, '1000 * i');
+    await readings('d-june', '2026-06-02T00:00:00Z', 60, '1000 * i');
+    await compute('2026-05-30T00:00:00Z', '2026-06-03T00:00:00Z');
+    await saveTree([site, ...incomer('old', 'd-may'), ...incomer('new', 'd-june')]);
+    await sql(`UPDATE device SET enabled = false WHERE id = 'd-may'`);
+    await sql(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d-may', '2026-05-31T00:00:00Z')`,
+    );
+    // June 1 had no meter reading anything: a real gap, not time before the start
+    const r = await get('/demand?from=2026-06-01T00:00:00Z&to=2026-06-02T00:00:00Z');
+    expect(r.body.countsFrom).toBe('2026-05-30T00:00:00.000Z');
+    expect(r.body.intervals).toEqual({ total: 48, measured: 0, skipped: 48, pending: 0 });
+  });
+
+  it('a bad reading does not set the start, and a day cut before the start is not mentioned', async () => {
+    await addMeter('d-q');
+    await saveTree([site, ...incomer('q', 'd-q')]);
+    await sql(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT '2026-06-10T08:00:00Z', id, 1, 2 FROM tag WHERE device_id = 'd-q'`,
+    );
+    await readings('d-q', '2026-06-10T10:00:00Z', 60, '1000 * i');
+    await compute('2026-06-10T00:00:00Z', '2026-06-11T00:00:00Z');
+    const r = await get(
+      '/demand?from=2026-06-10T00:00:00Z&to=2026-06-10T11:00:00Z&deviceId=d-q' +
+        '&cuts=2026-06-10T00:00:00Z,2026-06-10T09:15:00Z,2026-06-10T11:00:00Z',
+    );
+    expect(r.body.countsFrom).toBe('2026-06-10T10:00:00.000Z');
+    expect(r.body.intervals.total).toBe(2);
+    expect(r.body.warnings.join(' ')).not.toContain('crosses');
+  });
+
+  it('a site whose new meter has no reading says so and counts nothing', async () => {
+    await addMeter('d-none');
+    await saveTree([site, ...incomer('no', 'd-none')]);
+    const r = await get(`/demand?${RANGE}`);
+    expect(r.body.countsFrom).toBeNull();
+    expect(r.body.intervals).toEqual({ total: 0, measured: 0, skipped: 0, pending: 0 });
+    expect(r.body.peak).toBeNull();
+    expect(r.body.warnings).toContain('No reading has been received yet');
+  });
+
   it('sliding is stored, read back and named; another interval is refused', async () => {
     expect((await setSetting({ demandMethod: 'sliding' })).statusCode).toBe(200);
     expect((await get('/settings/site/s1')).body.demandMethod).toBe('sliding');
