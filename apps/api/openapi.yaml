@@ -674,7 +674,8 @@ paths:
         `revision` is 0 until the first save; also sent as `ETag`. `siteId` may be omitted when
         exactly one site exists. `unassigned` = enabled devices not placed in the tree;
         `retired` = placed devices that are disabled, each with `retiredAt` (the date it stops counting in
-        totals, OD-05; null = no known date, never counted). Types: `HierarchyResponse` in
+        totals, OD-05; null = no known date, never counted); `retiredUnplaced` = disabled devices not placed in the
+        tree (Setup warns about them), with their `retiredAt`. Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
@@ -898,6 +899,14 @@ paths:
           in: query
           required: true
           schema: { type: string, enum: [hour, day, month] }
+        - name: dayCut
+          in: query
+          description: >-
+            `production` (only with grain=day, at most 62 days): a bucket is a production day of the meter's site
+            (its day start and time zone, dated changes included), summed from the same hour rows grain=hour returns.
+            `ts` is the day start. A bucket is `complete` only with every hour of the day complete; the device `total`
+            and `complete` are the same as for grain=hour. A day that does not start on a whole hour is a 400.
+          schema: { type: string, enum: [production] }
       responses:
         '200': { description: NodeEnergy }
         '400': { $ref: '#/components/responses/Error' }

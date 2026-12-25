@@ -58,6 +58,24 @@ describe('mock cost handler', () => {
     expect(call('/cost/tariff', 'PUT', bad)!.status).toBe(400);
   });
 
+  it('rates with no energy rates are 400, on the single save and on a new version (answer 149)', () => {
+    const none = { ...TARIFF, offPeakRatePerKwh: null, peakRatePerKwh: null };
+    expect(call('/cost/tariff', 'PUT', none)!.status).toBe(400);
+    expect(call('/cost/tariff/versions', 'POST', { tariff: none })!.status).toBe(400);
+  });
+
+  it('a version edit with no energy rates is 400 and the version keeps its rates', async () => {
+    const added = await call('/cost/tariff/versions', 'POST', { tariff: TARIFF })!.json();
+    const r = call(`/cost/tariff/versions/${added.id}`, 'PUT', {
+      tariff: { ...TARIFF, offPeakRatePerKwh: null },
+    })!;
+    expect(r.status).toBe(400);
+    expect((await r.json()).message).toBe(
+      'Enter the energy rates: the off-peak rate, and the peak rate when there are peak hours',
+    );
+    expect((await call('/cost/tariff', 'GET')!.json()).offPeakRatePerKwh).toBe(32);
+  });
+
   it('bad query is 400', () => {
     expect(call('/cost?from=x&to=y')!.status).toBe(400);
   });

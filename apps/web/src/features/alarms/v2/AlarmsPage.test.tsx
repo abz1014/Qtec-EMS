@@ -20,6 +20,20 @@ vi.mock('@/design/charts/presets', async (orig) => ({
   ...(await orig<typeof import('@/design/charts/presets')>()),
   PresetChart: () => <div data-testid="preset-chart" />,
 }));
+// The truncation tests are about paging, not rows: 1000 real rows cost over 10 s of jsdom rendering and failed on a
+// busy PC. They swap the table for a row count; every other test gets the real table.
+const table = vi.hoisted(() => ({ countOnly: false }));
+vi.mock('./AlarmTable', async (orig) => {
+  const real = await orig<typeof import('./AlarmTable')>();
+  return {
+    AlarmTable: (props: Parameters<typeof real.AlarmTable>[0]) =>
+      table.countOnly ? (
+        <div data-testid="row-count">{props.items.length}</div>
+      ) : (
+        <real.AlarmTable {...props} />
+      ),
+  };
+});
 interface ChartOption {
   series: {
     markLine?: { data: unknown; label: { formatter: string } };
@@ -801,6 +815,27 @@ describe('drawer mini trend', () => {
     await waitFor(() => expect(within(dlg).getAllByText(text)).toHaveLength(2));
     expect(dlg).not.toHaveTextContent('Returned to normal');
   });
+  it('the held-reading alarm links to the review screen, others do not (N-42)', async () => {
+    store.push(
+      alarm({
+        id: 'h1',
+        deviceId: 'm 1&x',
+        kind: 'system',
+        ruleType: 'system',
+        category: 'system_health',
+        ruleName: 'Energy reading held for review: 2 waiting',
+        detail: { message: 'Held on the incomer' },
+      }),
+    );
+    boot('operator', '/alarms/active');
+    fireEvent.click(await screen.findByRole('button', { name: 'Held on the incomer' }));
+    expect(
+      within(screen.getByRole('dialog')).getByRole('link', { name: 'Open held readings' }),
+    ).toHaveAttribute('href', `/setup/held-energy?device=${encodeURIComponent('m 1&x')}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Close alarm details' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Power factor below 0.90' }));
+    expect(screen.queryByRole('link', { name: 'Open held readings' })).toBeNull();
+  });
   it('an ordinary alarm has no catch-up line', async () => {
     store.push(
       alarm({
@@ -938,6 +973,14 @@ describe('live dot', () => {
 });
 
 describe('By Priority truncation', () => {
+  beforeEach(() => {
+    table.countOnly = true;
+  });
+  afterEach(() => {
+    table.countOnly = false;
+  });
+  const pagesRead = () => calls.filter((c) => c.path === '/alarms').length;
+
   it('says the list is cut off when the API holds more than 1000 alarms', async () => {
     store = Array.from({ length: 1001 }, (_, i) =>
       alarm({
@@ -951,20 +994,22 @@ describe('By Priority truncation', () => {
     );
     boot('operator', '/alarms/priority');
     expect(
-      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/, undefined, {
-        timeout: 20_000,
-      }),
+      await screen.findByText(/Showing the newest 1000 alarms of the last 30 days/),
     ).toBeInTheDocument();
-  }, 30_000);
+    expect(screen.getByTestId('row-count')).toHaveTextContent('1000');
+    expect(pagesRead()).toBe(10);
+  });
 
   it('shows no note at exactly 1000', async () => {
     store = Array.from({ length: 1000 }, (_, i) =>
       alarm({ id: `bulk${i}`, priority: 'low', startedAt: '2026-12-03T10:00:00Z' }),
     );
     boot('operator', '/alarms/priority');
-    await screen.findByText(/last 30 days, 1000 active now/, undefined, { timeout: 20_000 });
+    await screen.findByText(/last 30 days, 1000 active now/);
+    expect(screen.getByTestId('row-count')).toHaveTextContent('1000');
     expect(screen.queryByText(/Showing the newest/)).toBeNull();
-  }, 30_000);
+    expect(pagesRead()).toBe(10);
+  });
 });
 
 describe('system events', () => {

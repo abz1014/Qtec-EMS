@@ -206,6 +206,8 @@ export const api = {
       from: string;
       to: string;
       grain: EnergyGrain;
+      /** With grain=day: buckets are production days of the site, summed from their hours. */
+      dayCut?: 'production';
     },
     signal?: AbortSignal,
   ) => request<NodeEnergy>('/energy/nodes', q, { signal }),
@@ -287,6 +289,13 @@ export const api = {
       body: JSON.stringify(body),
       headers: { 'Content-Type': 'application/json' },
     }),
+  /** The meter's last good reading, suggested as its retirement date (admin). */
+  getDeviceRetirement: (deviceId: string, signal?: AbortSignal) =>
+    request<{ deviceId: string; lastGoodAt: string | null }>(
+      `/devices/${enc(deviceId)}/retirement`,
+      undefined,
+      { signal },
+    ),
   /** Set (ISO instant) or clear (null) the retirement date of a retired meter (C-4, OD-05; admin). */
   putDeviceRetirement: (deviceId: string, retiredAt: string | null) =>
     request<{ deviceId: string; retiredAt: string | null }>(

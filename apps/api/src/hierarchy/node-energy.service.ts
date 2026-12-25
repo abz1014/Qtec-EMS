@@ -12,7 +12,12 @@ import {
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
+  DEFAULT_CALENDAR_RULE,
   planNodeEnergy,
+  productionDaysBetween,
+  SITE_TIMEZONE,
+  type PeriodCut,
+  rebucketManyToProductionDays,
   retiredIdsForWindow,
   type EnergyBucket,
   type MeterCoverage,
@@ -29,6 +34,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { DataHourRecord, HistoryRepository } from '../history/history.repository';
+import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 import {
   measuredFrom,
   missingReasons,
@@ -38,6 +44,9 @@ import {
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
+/** The longest window summed per production day (it is read from the database as hours). */
+export const MAX_PRODUCTION_DAY_SPAN_MS = MAX_HOUR_SPAN_MS;
+const HOUR_MS = 3_600_000;
 
 export interface NodeEnergyQuery {
   siteId?: string;
@@ -47,6 +56,8 @@ export interface NodeEnergyQuery {
   grain: Grain;
   /** When set the call is device-only: just these devices, no nodes. */
   deviceIds: string[];
+  /** `production`: with grain=day a bucket is a production day of the meter's site, summed from its hours. */
+  dayCut?: 'production';
   /**
    * false = skip the coverage look-ups (the start of each meter, the reason it has no data): the caller adds the
    * buckets of several calls itself and asks once (cost, F-10). Default true.
@@ -66,8 +77,23 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
   if (r.ok && grain === 'hour' && to!.getTime() - from!.getTime() > MAX_HOUR_SPAN_MS) {
     r.fail('time span must not exceed 62 days for grain=hour');
   }
+  const dayCut = r.oneOf('dayCut', ['production'] as const, false);
+  // an empty value is a wrong value here: it must not quietly give midnight days
+  if (q.dayCut === '') r.fail('dayCut must be one of production');
+  if (r.ok && dayCut && grain !== 'day') r.fail('dayCut needs grain=day');
+  if (r.ok && dayCut && to!.getTime() - from!.getTime() > MAX_PRODUCTION_DAY_SPAN_MS) {
+    r.fail('time span must not exceed 62 days with dayCut=production');
+  }
   r.done();
-  return { siteId, tagKey, deviceIds, from: from!, to: to!, grain: grain! };
+  return {
+    siteId,
+    tagKey,
+    deviceIds,
+    from: from!,
+    to: to!,
+    grain: grain!,
+    ...(dayCut ? { dayCut } : {}),
+  };
 }
 
 const UNITS = NODE_ENERGY_COUNTER_UNITS;
@@ -84,6 +110,7 @@ export class NodeEnergyService {
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+    @Optional() private readonly calendars?: ProductionCalendarService,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
   }
@@ -104,6 +131,53 @@ export class NodeEnergyService {
     const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
     const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
     return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
+  }
+
+  /** The production calendar of a site; a meter of no site is cut with the default calendar. */
+  private async periodCut(siteId: string | undefined): Promise<PeriodCut> {
+    const cal = siteId && this.calendars ? await this.calendars.calendarOf(siteId) : null;
+    return {
+      rules: cal?.rules ?? [DEFAULT_CALENDAR_RULE],
+      timeZone: cal?.timeZone ?? SITE_TIMEZONE,
+    };
+  }
+
+  /**
+   * Replaces each meter's hour buckets by one bucket per production day of its own site, with the same helper the
+   * browser used on the hours, so a day always equals the sum of its stored hours. Totals and coverage were already
+   * taken from the hours.
+   */
+  private async toProductionDays(
+    q: NodeEnergyQuery,
+    devices: NodeEnergyDevice[],
+    onlySite: string | null,
+  ): Promise<void> {
+    const siteOf = new Map<string, string>();
+    const sites = onlySite ? [onlySite] : await this.hierarchy.listSiteIds();
+    if (sites.length > 1) {
+      for (const s of sites) {
+        for (const d of await this.hierarchy.listSiteDevices(s)) siteOf.set(d.id, s);
+      }
+    }
+    const bySite = new Map<string | undefined, NodeEnergyDevice[]>();
+    for (const d of devices) {
+      const site = sites.length === 1 ? sites[0] : siteOf.get(d.deviceId);
+      bySite.set(site, [...(bySite.get(site) ?? []), d]);
+    }
+    for (const [site, list] of bySite) {
+      const cut = await this.periodCut(site);
+      const days = productionDaysBetween(cut.rules, cut.timeZone, q.from.getTime(), q.to.getTime());
+      if (days.some((d) => d.start % HOUR_MS !== 0 || d.end % HOUR_MS !== 0)) {
+        throw new BadRequestException(
+          'a production day that does not start on a whole hour cannot be built from hourly data',
+        );
+      }
+      const series = rebucketManyToProductionDays(
+        list.map((d) => d.series),
+        cut,
+      );
+      list.forEach((d, i) => (d.series = series[i]!));
+    }
   }
 
   /** Why these meters have no or too little data, asked once (the cost adds the buckets of several calls first). */
@@ -193,8 +267,11 @@ export class NodeEnergyService {
       usable.set(t.id, { deviceId: d, factor: u[0] });
     }
 
+    // production days are added up from the hour rows below, after totals and coverage are taken from them
     const rows =
-      usable.size > 0 ? await this.history.energy([...usable.keys()], q.from, q.to, q.grain) : [];
+      usable.size > 0
+        ? await this.history.energy([...usable.keys()], q.from, q.to, q.dayCut ? 'hour' : q.grain)
+        : [];
     const series = new Map<string, EnergyBucket[]>();
     for (const r of rows) {
       const u = usable.get(r.tag_id);
@@ -279,6 +356,7 @@ export class NodeEnergyService {
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));
+    if (q.dayCut === 'production') await this.toProductionDays(q, devices, siteId);
 
     // A retired (disabled) meter counts only for time before its retirement date (OD-05, C-4); with no known date,
     // or when it was retired before the window, it is not counted. The energy read itself stops at the date.

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { DeviceSettings } from '@qtech-ems/contracts';
 import { api, request } from '@/shared/api/client';
+import { isLongRange, openRefetchMs, orRetry } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import type { Trend } from '@/shared/api/types';
 
@@ -72,6 +73,8 @@ export function useDeviceEnergy(
   from: string,
   to: string,
   enabled = true,
+  /** "This month" and longer: `to` stops at today, which is short early in the month. */
+  long = isLongRange(from, to),
 ) {
   return useQuery({
     queryKey: ['device-energy', id, tagKey, from, to] as const,
@@ -84,7 +87,7 @@ export function useDeviceEnergy(
     },
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: 60_000,
+    refetchInterval: orRetry(openRefetchMs(long)),
   });
 }
 
