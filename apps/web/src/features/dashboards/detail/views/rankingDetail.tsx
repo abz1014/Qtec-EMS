@@ -1,4 +1,4 @@
-import { periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
+import { buildCoverage, coverageNote, periodBucketStarts, toSiteIso } from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import {
   NO_SOURCES,
@@ -143,6 +143,22 @@ export function useRankingDetail(d: DetailCtx): DetailResult {
     }),
   };
 
+  // the total adds up several meters: say which have no data or too little of the period (OD-11)
+  const note = coverageNote(
+    buildCoverage(
+      devices.map((x) => {
+        const t = energy.data?.tags.find((e) => e.deviceId === x.id);
+        return {
+          id: x.id,
+          name: x.name,
+          hasData: !!t?.series.some((b) => b.energy !== null),
+          reason: t?.reason ?? null,
+          ...(t?.coverage !== undefined ? { pct: t.coverage } : {}),
+        };
+      }),
+    ),
+  );
+
   return {
     state: 'ready',
     data: {
@@ -181,6 +197,7 @@ export function useRankingDetail(d: DetailCtx): DetailResult {
         },
       ],
       notes: [
+        ...(note ? [`The totals are partial: ${note}.`] : []),
         'A source with no reading or that does not measure this tag is ranked last and never counted as 0.',
       ],
       table,

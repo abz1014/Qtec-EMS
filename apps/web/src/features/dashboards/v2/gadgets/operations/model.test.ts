@@ -350,6 +350,30 @@ describe('energy balance', () => {
     expect(r.diffKwh).toBeNull();
     expect(r.coverage).toEqual(coverage);
   });
+  it('F-10: a meter at 93% (only low) makes the area difference a dash too (answers 18, 134)', () => {
+    const coverage = {
+      expected: 4,
+      withData: 4,
+      missing: [],
+      low: [{ name: 'Meter B', reason: null, pct: 0.93 }],
+    };
+    const area = bal({
+      coverage,
+      children: [{ nodeId: 'x', name: 'x', kind: 'meter', deviceIds: ['m2'] }],
+      summary: {
+        incomerKwh: 100,
+        childrenKwh: 60,
+        residualKwh: null,
+        residualPct: null,
+        coveredBuckets: 1,
+        totalBuckets: 1,
+        quality: 'partial',
+      },
+    });
+    const r = areaRow({ nodeId: 'a', name: 'Area A', deviceIds: ['m2', 'm3'] }, area, 1000);
+    expect(r.diffKwh).toBeNull();
+    expect(r.coverage).toEqual(coverage);
+  });
   it('a missing bucket stays a gap, not a zero', () => {
     const m = buildBalance(bal({ series: [bucket(0, 1000, null, [null, null])] }));
     expect(m.children).toEqual([null]);

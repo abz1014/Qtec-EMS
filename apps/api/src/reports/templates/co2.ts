@@ -3,6 +3,7 @@ import {
   counterToKwh,
   coverageNote,
   unallocatedExcludedNote,
+  type MissingReason,
   type ReportModel,
   type ReportParams,
 } from '@qtech-ems/contracts';
@@ -79,13 +80,19 @@ async function build(
     const coverage = buildCoverage(
       ids
         // map first, filter after: `k` must stay the index of the id in `ids`, which is the order of `results`
-        .map((id, k) => ({
-          id,
-          name: snap.devices.find((d) => d.id === id)?.name ?? id,
-          hasData: (results[k]?.device?.series ?? []).some((b) => b.energy !== null),
-        }))
-        .filter((m) => !snap.retiredBefore?.includes(m.id))
-        .map(({ name, hasData }) => ({ name, hasData })),
+        .map((id, k) => {
+          const dev = results[k]?.device;
+          const hasData = (dev?.series ?? []).some((b) => b.energy !== null);
+          return {
+            id,
+            name: snap.devices.find((d) => d.id === id)?.name ?? id,
+            hasData,
+            // the short reason (owner answers 11, 28): why the meter has no or too little data
+            reason: (dev?.reason ?? results[k]?.reason ?? null) as MissingReason | null,
+            ...(hasData && dev?.coverage !== undefined ? { pct: dev.coverage } : {}),
+          };
+        })
+        .filter((m) => !snap.retiredBefore?.includes(m.id)),
     );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);
