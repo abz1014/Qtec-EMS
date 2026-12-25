@@ -12,6 +12,8 @@ import (
 
 	"github.com/kardianos/service"
 	"gopkg.in/natefinch/lumberjack.v2"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/winsvc"
 )
 
 // Service identity and recovery settings (same pattern as the collector).
@@ -194,7 +196,8 @@ func newLogWriter(o options) *lumberjack.Logger {
 	return &lumberjack.Logger{Filename: o.logFile, MaxSize: o.logMaxMB, MaxBackups: o.logMaxBackups}
 }
 
-// runAPI blocks in svc.Run until the service is stopped (SCM) or Ctrl+C is pressed (interactive).
+// runAPI blocks until the service is stopped (SCM: stop, shutdown or
+// pre-shutdown) or Ctrl+C is pressed (interactive).
 func runAPI(o options) error {
 	sp, err := loadSpec(o)
 	if err != nil {
@@ -217,7 +220,7 @@ func runAPI(o options) error {
 			prg.svcLog = sl
 		}
 	}
-	if err := svc.Run(); err != nil {
+	if err := winsvc.Run(svc, serviceName, prg, o.stopWait); err != nil {
 		log.Error("service run failed", "err", err)
 		return err
 	}

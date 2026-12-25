@@ -6,6 +6,7 @@ import {
   type HierarchyKind,
   type HierarchyNode,
   type HierarchyNodeInput,
+  type SupplyType,
 } from '@qtech-ems/contracts';
 
 /** Editing model: the same shape PUT /hierarchy takes. Sibling order is `sortOrder` (dense, per parent). */
@@ -23,6 +24,8 @@ export interface EditNode {
   ratingKv?: number;
   /** Rated kVA; transformer only. */
   ratingKva?: number;
+  /** Supply only: utility (the default when absent), generator or solar. */
+  supplyType?: SupplyType;
 }
 
 export type Nodes = readonly EditNode[];
@@ -32,10 +35,12 @@ const extras = (n: {
   icon?: HierarchyIcon;
   ratingKv?: number;
   ratingKva?: number;
-}): Pick<EditNode, 'icon' | 'ratingKv' | 'ratingKva'> => ({
+  supplyType?: SupplyType;
+}): Pick<EditNode, 'icon' | 'ratingKv' | 'ratingKva' | 'supplyType'> => ({
   ...(n.icon !== undefined ? { icon: n.icon } : {}),
   ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
   ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
+  ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
 });
 
 /** A GET /hierarchy node as an editable node (drops the derived path and depth). */
@@ -162,6 +167,20 @@ export const setIcon = (nodes: Nodes, id: string, icon: HierarchyIcon | undefine
     const next: EditNode = { ...n };
     if (icon === undefined) delete next.icon;
     else next.icon = icon;
+    return next;
+  });
+
+/** Sets or clears (undefined = utility) the supply type of a supply (F-2). */
+export const setSupplyType = (
+  nodes: Nodes,
+  id: string,
+  supplyType: SupplyType | undefined,
+): EditNode[] =>
+  nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next: EditNode = { ...n };
+    if (supplyType === undefined) delete next.supplyType;
+    else next.supplyType = supplyType;
     return next;
   });
 
@@ -309,6 +328,7 @@ export function signature(nodes: Nodes): string {
       n.icon ?? null,
       n.ratingKv ?? null,
       n.ratingKva ?? null,
+      n.supplyType ?? null,
     ])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return JSON.stringify(flat);
@@ -326,7 +346,8 @@ export function diffNodes(mine: Nodes, theirs: Nodes) {
     x.isTotal === y.isTotal &&
     x.icon === y.icon &&
     x.ratingKv === y.ratingKv &&
-    x.ratingKva === y.ratingKva;
+    x.ratingKva === y.ratingKva &&
+    x.supplyType === y.supplyType;
   return {
     /** Only in your edits. */
     onlyMine: mine.filter((n) => !b.has(n.id)).map((n) => n.name),
