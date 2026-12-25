@@ -146,6 +146,11 @@ export const HeldEnergyPageSchema = /* @__PURE__ */ z.object({
 });
 export type HeldEnergyPage = z.infer<typeof HeldEnergyPageSchema>;
 
+/** GET /energy-guard/report-notes: what a report says about held readings; empty when none are concerned. */
+export interface HeldReportNotes {
+  notes: string[];
+}
+
 /**
  * The item shows the values at the time of the decision; the readings show the values stored now.
  *

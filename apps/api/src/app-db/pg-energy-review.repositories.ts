@@ -219,6 +219,48 @@ export class PgEnergyReviewRepository {
     return { rows, total: Number(count.n) };
   }
 
+  /**
+   * What the figures of a report leave out: the open jumps of these meters and counters that touch the period, per
+   * meter, and the decisions on such jumps the totals do not include yet. Two statements, whatever the number of
+   * meters. A jump is placed by its minute (one ending at 06:00:05 is in the period that ends at 06:00), and a
+   * retired meter counts up to its retirement only, as its energy does.
+   */
+  async heldInPeriod(q: {
+    deviceIds: readonly string[];
+    tagKeys: readonly string[];
+    from: Date;
+    to: Date;
+  }): Promise<{ open: { name: string; readings: number }[]; waiting: number }> {
+    const args = [q.deviceIds, q.tagKeys, q.from.toISOString(), q.to.toISOString()];
+    const scope = (a: string) => `d.id = ANY($1::text[]) AND t.key = ANY($2::text[])
+      AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz
+      AND (${a}.prev_time < $4::timestamptz OR date_trunc('minute', ${a}.cur_time) <= $4::timestamptz)
+      AND (d.enabled OR r.retired_at IS NULL
+           OR (r.retired_at > $3::timestamptz AND ${a}.prev_time < r.retired_at))`;
+    const [open, waiting] = await Promise.all([
+      this.db.query<{ name: string; readings: string }>(
+        `SELECT d.name, count(*) AS readings FROM public.energy_held_open h ${METER_JOIN('h')}
+          WHERE ${scope('h')} GROUP BY d.id, d.name ORDER BY d.name, d.id`,
+        args,
+      ),
+      // waiting as in REVIEWED: still queued for the recount, or the held row is still there
+      this.db.query<{ n: string }>(
+        `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')}
+          WHERE ${scope('v')} AND v.decision <> 'meter_replaced'
+            AND (EXISTS (SELECT 1 FROM public.energy_held h WHERE h.tag_id = v.tag_id
+                   AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
+                   AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value)
+              OR EXISTS (SELECT 1 FROM public.ems_late_range l WHERE l.kind = 'counter'
+                   AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time))`,
+        args,
+      ),
+    ]);
+    return {
+      open: open.map((o) => ({ name: o.name, readings: Number(o.readings) })),
+      waiting: Number(waiting[0]?.n ?? 0),
+    };
+  }
+
   /** The jump with exactly these two readings: open first, else its review. */
   async find(key: HeldKey): Promise<HeldRow | null> {
     const open = await this.db.query<HeldRow>(`${OPEN} WHERE ${keyMatch('h')}`, params(key));

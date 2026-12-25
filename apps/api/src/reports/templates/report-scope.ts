@@ -552,6 +552,20 @@ export async function withPeriodNote(
  * The grain the energy service is asked for: a production window's days and months are not site-midnight days and
  * months, so they are read as hours and added up (`shapeEnergy`). Every other window is read at its own grain.
  */
+/** The held-reading lines of a report (C-1): the meters its figures are made from, over its period. */
+export function heldNotesFor(
+  ports: ReportPorts,
+  deviceIds: readonly string[],
+  tagKeys: readonly string[],
+  win: { from: number; to: number },
+  signal: AbortSignal,
+): Promise<string[]> {
+  if (!ports.heldNotes || deviceIds.length === 0) return Promise.resolve([]);
+  return abortable(signal, () =>
+    ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+  );
+}
+
 export const energyReadGrain = (w: Pick<ReportWindow, 'grain' | 'production'>): EnergyGrain =>
   w.production && w.grain !== 'hour' ? 'hour' : w.grain;
 

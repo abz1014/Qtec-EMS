@@ -21,6 +21,7 @@ import {
   sumScope,
   snapshotForWindow,
   type ReportDataPorts,
+  heldNotesFor,
 } from './report-scope';
 
 /** Brand green of the CO2 chart. */
@@ -47,7 +48,8 @@ async function build(
     w.to,
   );
   const scope = sumScope(snap, params.sources);
-  const notes = [...w.notes, ...scope.notes];
+  const held = await heldNotesFor(ports, scope.deviceIds, ['e_act_del'], w, signal);
+  const notes = [...held, ...w.notes, ...scope.notes];
 
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
     .emissionFactorKgPerKwh;

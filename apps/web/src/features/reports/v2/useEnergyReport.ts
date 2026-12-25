@@ -6,6 +6,7 @@ import {
   periodNeedsSubHourData,
   type CostResponse,
   type EnergyUsageReportDoc,
+  type HeldReportNotes,
   type PeriodCut,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
@@ -51,6 +52,37 @@ export interface RunParams {
 type CostAnswer = CostResponse & { sample?: Pick<CostResponse, 'totals'> };
 
 type CostQuery = { nodeIds: string[]; from: number; to: number };
+
+/** As the report files word it (API `held-report-note.ts`), when the held readings cannot be read. */
+const HELD_NOTE_FAILED =
+  'Could not check for held energy readings, so this total may leave energy out.';
+
+/**
+ * The note lines on held energy readings of a run (C-1), counted and worded on the server. Asked once per run, so
+ * the report on screen, its CSV and the saved run keep what was true when it was made. Null while it is loading.
+ */
+function useHeldReportNotes(run: RunParams | null, deviceIds: string[] | null): string[] | null {
+  const q = useQuery({
+    queryKey: ['report-held', run?.id, run?.from, run?.to, deviceIds] as const,
+    queryFn: ({ signal }) =>
+      request<HeldReportNotes>(
+        '/energy-guard/report-notes',
+        { deviceIds: deviceIds!.join(','), from: toSiteIso(run!.from), to: toSiteIso(run!.to) },
+        { signal },
+      ),
+    enabled: !!run && !!deviceIds?.length,
+    staleTime: Infinity,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  return useMemo(() => {
+    if (!run || !deviceIds) return null;
+    if (deviceIds.length === 0) return [];
+    if (q.isError) return [HELD_NOTE_FAILED];
+    return q.data ? (q.data.notes ?? []) : null;
+  }, [run, deviceIds, q.data, q.isError]);
+}
 
 /** The cost tile of a period for the given nodes: real cost once a tariff is set, the example amount only where the API sends one. */
 export function useReportCost(
@@ -180,6 +212,16 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     refetchMs: false,
   });
 
+  // every meter the figures are made from, one with no reading included
+  const heldIds = useMemo(() => {
+    if (!run || !hier.index || !selection) return null;
+    const ids = resolveSources(selection, hier.index, {
+      unassigned: hier.data?.unassigned,
+    }).flatMap((s) => s.deviceIds);
+    return [...new Set(ids)].sort();
+  }, [run, hier.index, hier.data, selection]);
+  const heldNotes = useHeldReportNotes(run, heldIds);
+
   const ready =
     !!run &&
     !!q.data &&
@@ -189,6 +231,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     !settings.isPending &&
     cut.settled &&
     !avg.pending &&
+    heldNotes !== null &&
     !avg.isError;
 
   const cost = useReportCost(
@@ -222,6 +265,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
+    built.notes = [...heldNotes, ...built.notes];
     // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
     // the run: a saved run is judged on this, never on today's plant tree.
     const read = sources.flatMap((s) => s.deviceIds);
@@ -237,6 +281,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     return built;
   }, [
     ready,
+    heldNotes,
     run,
     q.data,
     avg.basis,

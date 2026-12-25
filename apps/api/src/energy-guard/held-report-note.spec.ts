@@ -1,0 +1,28 @@
+import type { AppDbService } from '../app-db/app-db.service';
+import { PgEnergyReviewRepository } from '../app-db/pg-energy-review.repositories';
+import type { AppConfig } from '../config';
+import { EnergyGuardService } from './energy-guard.service';
+import { heldReportNotes } from './held-report-note';
+
+const q = { deviceIds: ['d1'], tagKeys: ['e_act_del'], from: new Date(0), to: new Date(1) };
+
+describe('the note of a report on held readings', () => {
+  it('says nothing when nothing is held and nothing waits', () => {
+    expect(heldReportNotes({ open: [], waiting: 0 })).toEqual([]);
+  });
+
+  it('adds up the readings, names three meters at most and counts the waiting decisions', () => {
+    const open = ['A', 'B', 'C', 'D', 'E'].map((name) => ({ name, readings: 6000 }));
+    expect(heldReportNotes({ open, waiting: 2 })).toEqual([
+      '30,000 readings were held for review when this report was made (A, B, C and 2 more). They are not counted.',
+      '2 decisions on held readings were not in the totals yet when this report was made.',
+    ]);
+  });
+
+  it('is empty on SQL Server and for a report without meters, with nothing read', async () => {
+    const never = new PgEnergyReviewRepository({} as AppDbService);
+    const service = (dbEngine: string) => new EnergyGuardService(never, { dbEngine } as AppConfig);
+    await expect(service('mssql').reportNotes(q)).resolves.toEqual([]);
+    await expect(service('postgres').reportNotes({ ...q, deviceIds: [] })).resolves.toEqual([]);
+  });
+});
