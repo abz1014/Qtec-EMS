@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useActiveSite } from '@/shared/site';
 import { backend, wrap } from '../testBackend';
 import { KpiInputsPage } from './KpiInputsPage';
 
@@ -329,5 +330,62 @@ describe('KpiInputsPage', () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     await screen.findByText('No KPI inputs yet');
     expect(screen.queryByText('Engineers and admins can change this.')).toBeNull();
+  });
+
+  it('with two sites reads and saves the site chosen in the header', async () => {
+    const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const entry = (siteId: string, name: string) => ({
+      id: name.toLowerCase(),
+      siteId,
+      name,
+      unit: 'units',
+      periodGrain: 'month',
+      periodStart: '2026-11-01T00:00:00+05:00',
+      value: 1,
+      enteredBy: null,
+      enteredAt: null,
+    });
+    const asked: string[] = [];
+    const { qc } = backend('engineer', (method, path, _b, _h, url) => {
+      if (path === '/sites')
+        return answer([
+          { id: 'site1', name: 'Plant one' },
+          { id: 'site2', name: 'Plant two' },
+        ]);
+      if (path !== '/kpi-denominators') return undefined;
+      const siteId = url.searchParams.get('siteId');
+      // as the API answers when there is more than one site and none is named
+      if (!siteId) return answer({ statusCode: 400, message: 'siteId is required' }, 400);
+      asked.push(`${method} ${siteId}`);
+      return answer({ entries: [entry(siteId, siteId === 'site1' ? 'Cloth' : 'Yarn')] });
+    });
+    function Switch() {
+      const { setSiteId } = useActiveSite();
+      return ['site1', 'site2'].map((id) => (
+        <button key={id} type="button" onClick={() => setSiteId(id)}>
+          go {id}
+        </button>
+      ));
+    }
+    wrap(
+      qc,
+      <>
+        <Switch />
+        <KpiInputsPage />
+      </>,
+    );
+    expect(await screen.findByText('Cloth')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    expect(await screen.findByText('Yarn')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Remove Yarn/ }));
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(asked).toContain('PUT site2'));
+    // an open window belongs to the site it was opened for
+    fireEvent.click(screen.getByRole('button', { name: /^Edit Yarn/ }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'go site1', hidden: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect([...new Set(asked)].sort()).toEqual(['GET site1', 'GET site2', 'PUT site2']);
   });
 });
