@@ -1219,6 +1219,130 @@ describe('alarm catch-up after a stop (e2e)', () => {
     }
   });
 
+  /** Incidents that no alarm belongs to. */
+  const emptyIncidents = async (): Promise<string[]> =>
+    (
+      await pg.query(
+        `SELECT title FROM app.incident i
+          WHERE NOT EXISTS (SELECT 1 FROM app.alarm a WHERE a.incident_id = i.id)`,
+      )
+    ).rows.map((r: Body) => r.title as string);
+
+  it('a return that ended again beside an alarm that is on now writes no empty incident (F-9b)', async () => {
+    await openSince(320, 300);
+    await store([
+      ...span(299, 291, 270),
+      ...span(290, 281, 200),
+      ...span(280, 270, 270),
+      ...span(269, 240, 200),
+    ]);
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    await start();
+    await host.flush();
+    expect(await history()).toMatchObject([row(320, null)]);
+    expect(await emptyIncidents()).toEqual([]);
+  });
+
+  it('a second rule that joins an alarm whose record is left alone has its incident (F-9b)', async () => {
+    const cookie = `${SESSION_COOKIE}=${engineerToken}`;
+    const headers = { [CSRF_HEADER]: CSRF_VALUE, cookie };
+    await store(span(320, 300, 255));
+    await setAlive(B - 330 * M);
+    await start();
+    await host.flush();
+    const res = await app!.inject({
+      method: 'POST',
+      url: '/api/v1/alarms/rules',
+      headers,
+      payload: {
+        type: 'threshold',
+        siteId: 's1',
+        name: 'Very high L1 voltage',
+        priority: 'high',
+        tagKey: 'v_an',
+        levels: { hi: { setpoint: 265, priority: 'high' } },
+        scope: { kind: 'devices', ids: ['mtr-10'] },
+        delayOnS: 0,
+        delayOffS: 0,
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const second = (JSON.parse(res.body) as Body).id as string;
+    try {
+      await stop();
+      // the alarms that are on now end, come back (their records stay as they are), and the second rule joins
+      await store([...span(299, 281, 200), ...span(280, 270, 270), ...span(269, 240, 200)]);
+      await setAliveRaw(B - 2 * M);
+      await pending([299, 240]);
+      await start();
+      await host.flush();
+      const stored = (
+        await pg.query(`SELECT incident_id FROM app.alarm WHERE rule_id = $1`, [second])
+      ).rows as Body[];
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.incident_id).not.toBeNull();
+      expect(await emptyIncidents()).toEqual([]);
+    } finally {
+      if (!app) await start();
+      await app!.inject({ method: 'DELETE', url: `/api/v1/alarms/rules/${second}`, headers });
+    }
+  });
+
+  /** Raises this file's limit to `setpoint` V, as an engineer would while the service runs. */
+  const setLimit = async (setpoint: number): Promise<void> => {
+    const res = await app!.inject({
+      method: 'PUT',
+      url: `/api/v1/alarms/rules/${ruleId}`,
+      headers: { [CSRF_HEADER]: CSRF_VALUE, cookie: `${SESSION_COOKIE}=${engineerToken}` },
+      payload: {
+        type: 'threshold',
+        siteId: 's1',
+        name: 'High L1 voltage',
+        priority: 'high',
+        tagKey: 'v_an',
+        levels: { hi: { setpoint, priority: 'high' } },
+        scope: { kind: 'devices', ids: ['mtr-10'] },
+        delayOnS: 0,
+        delayOffS: 0,
+      },
+    });
+    expect(res.statusCode).toBe(200);
+  };
+
+  it('a limit changed between two starts gives no exact end from the old window (F-9b)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    await store([...span(299, 271, 270), ...span(270, 240, 255)]);
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    try {
+      await twoStarts(299, () => setLimit(260));
+      expect((await incident(id)).approximate).toBe(true);
+    } finally {
+      await setLimit(250);
+    }
+  }, 60_000);
+
+  it('nor does it split an alarm that was raised under the old limit (F-9b, answer 182)', async () => {
+    await openSince(320, 300);
+    await start();
+    try {
+      await setLimit(260);
+      await host.flush();
+      await stop();
+      await store([...span(299, 271, 270), ...span(270, 261, 255), ...span(260, 240, 270)]);
+      await setAliveRaw(B - 2 * M);
+      await pending([299, 240]);
+      await start();
+      await host.flush();
+      expect(await history()).toMatchObject([row(320, null)]);
+    } finally {
+      if (!app) await start();
+      await setLimit(250);
+    }
+  });
+
   it.each([
     [200, true],
     [31, false],
