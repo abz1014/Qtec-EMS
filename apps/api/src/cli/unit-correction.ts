@@ -9,6 +9,7 @@ import {
   type CounterTag,
   type UnitCorrection,
 } from '../app-db/pg-unit-correction.repositories';
+import { isDbUnavailable } from '../common/all-exceptions.filter';
 import type { CliIo } from './run';
 
 export const CORRECT_UNIT_USAGE = `usage: counters correct-unit --meter <deviceId> --counter <key>                 dry run: shows what would change
@@ -143,6 +144,8 @@ export async function correctUnitCommand(
       return 1;
     }
     io.err(e.message ?? String(err));
+    // wherever the line broke, a second run finishes the job and multiplies nothing twice
+    if (isDbUnavailable(err)) io.err('Run the same command again.');
     if (e.code === '42501') io.err('Use the database owner login for this command.');
     return 1;
   } finally {
