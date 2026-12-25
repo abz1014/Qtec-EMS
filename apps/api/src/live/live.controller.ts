@@ -15,6 +15,9 @@ export class LiveController {
   @Get()
   @BackgroundRoute()
   stream(@Req() req: AuthedRequest, @Res() reply: FastifyReply): void {
+    if (this.relay.closing()) {
+      throw new ServiceUnavailableException('shutting down');
+    }
     if (this.relay.clientCount() >= this.relay.maxClients) {
       throw new ServiceUnavailableException('too many live clients');
     }

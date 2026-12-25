@@ -8,34 +8,35 @@ The Windows service `QtechEmsCollector` ("Q-Tech EMS Collector") is stopped, kee
 
 Paths use the layout made by `tools/dev-admin-setup.ps1`. Use the real folder of your site if different. Open PowerShell as Administrator.
 
-1. Service state and failure recovery (it should restart itself 10 s after a failure):
+1. Was an install or upgrade cut off or failed? Run `Get-Service QtechEmsApi, QtechEmsCollector | Select Name, Status, StartType` and `Test-Path C:\ProgramData\QtecEMS\previous\upgrade-in-progress.json`. If StartType is Manual, or the answer is True, do NOT start anything. Run `upgrade.ps1` (or `install.ps1`) of that release again: see [install.md](../ops/install.md), "If an install or upgrade fails" and "Interrupted upgrade".
+2. Service state and failure recovery (it should restart itself 10 s after a failure):
 
    ```powershell
    Get-Service QtechEmsCollector
    sc.exe qfailure QtechEmsCollector
    ```
 
-2. Check the config. `validate` prints the poll plan, or `INVALID: ...` with the reason:
+3. Check the config. `validate` prints the poll plan, or `INVALID: ...` with the reason:
 
    ```powershell
    C:\ProgramData\QtecEMS\bin\collector.exe validate -config C:\ProgramData\QtecEMS\config\site.yaml
    ```
 
-   Common reasons: a wrong path (`templates_dir`), a meter template name that does not exist, a `password:` key in the file (not allowed), `health.listen` not on loopback, a typing mistake in the YAML.
-3. Read the log and the Windows Event Log (start errors are written there too):
+   Common reasons: a wrong path (`templates_dir`), a meter template name that does not exist, an energy counter with no unit or an unknown unit (for example `KWH` or `GWh`), a `password:` key in the file (not allowed), `health.listen` not on loopback, a typing mistake in the YAML.
+4. Read the log and the Windows Event Log (start errors are written there too):
 
    ```powershell
    Get-Content C:\ProgramData\QtecEMS\logs\collector.log -Tail 50
    Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='QtechEmsCollector'} -MaxEvents 10 | Format-List TimeCreated, Message
    ```
 
-4. Is port 9108 already used by another program?
+5. Is port 9108 already used by another program?
 
    ```powershell
    Get-NetTCPConnection -LocalPort 9108 -ErrorAction SilentlyContinue
    ```
 
-5. Can the service account read the database password file (`database.password_file`, normally `C:\ProgramData\QtecEMS\secrets\db-password.txt`)? Only SYSTEM and Administrators should have access. The collector still starts and buffers when the database is down, so a database problem alone should not stop it.
+6. Can the service account read the database password file (`database.password_file`, normally `C:\ProgramData\QtecEMS\secrets\db-password.txt`)? Only SYSTEM and Administrators should have access. The collector still starts and buffers when the database is down, so a database problem alone should not stop it.
 
 ## Fix
 

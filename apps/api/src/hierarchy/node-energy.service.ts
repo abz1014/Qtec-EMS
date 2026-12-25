@@ -6,7 +6,9 @@ import {
   Optional,
 } from '@nestjs/common';
 import {
+  COVERAGE_MISSING_BELOW,
   coverageFromIds,
+  coverageShare,
   DeviceAmount,
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
@@ -14,6 +16,7 @@ import {
   retiredIdsForWindow,
   type EnergyBucket,
   type MeterCoverage,
+  type MissingReason,
   type NodeCoverageIds,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -26,7 +29,12 @@ import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { DataHourRecord, HistoryRepository } from '../history/history.repository';
-import { missingReasons, onlineThresholdMs } from './coverage-reasons';
+import {
+  measuredFrom,
+  missingReasons,
+  onlineThresholdMs,
+  type MissingReasonOptions,
+} from './coverage-reasons';
 
 export const DEFAULT_NODE_ENERGY_TAG = 'e_act_del';
 const MAX_DEVICE_FILTER = 500;
@@ -39,6 +47,11 @@ export interface NodeEnergyQuery {
   grain: Grain;
   /** When set the call is device-only: just these devices, no nodes. */
   deviceIds: string[];
+  /**
+   * false = skip the coverage look-ups (the start of each meter, the reason it has no data): the caller adds the
+   * buckets of several calls itself and asks once (cost, F-10). Default true.
+   */
+  lookups?: boolean;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -60,6 +73,8 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
 const UNITS = NODE_ENERGY_COUNTER_UNITS;
 
 const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
+
+export { coverageShare };
 
 @Injectable()
 export class NodeEnergyService {
@@ -89,6 +104,19 @@ export class NodeEnergyService {
     const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
     const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
     return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
+  }
+
+  /** Why these meters have no or too little data, asked once (the cost adds the buckets of several calls first). */
+  reasonsFor(
+    deviceIds: readonly string[],
+    opts: MissingReasonOptions,
+  ): ReturnType<typeof missingReasons> {
+    return missingReasons(this.history, deviceIds, new Date(), this.thresholdMs, opts);
+  }
+
+  /** When each of these meters starts to be measured (see `measuredFrom`). */
+  startsFor(deviceIds: readonly string[], to: Date): ReturnType<typeof measuredFrom> {
+    return measuredFrom(this.history, deviceIds, to);
   }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
@@ -129,10 +157,13 @@ export class NodeEnergyService {
     let unit: NodeEnergyUnit = 'kWh';
     let unitSet = false;
     const usable = new Map<number, { deviceId: string; factor: number }>();
+    // meters left out by their setup: the note says so, it never calls it a lost link (owner answer 22)
+    const setup = new Map<string, MissingReason>();
     for (const d of wanted) {
       const t = byDevice.get(d);
       if (!t) {
         if (deviceOnly) throw new NotFoundException(`tag "${q.tagKey}" not found on device "${d}"`);
+        setup.set(d, 'setup_no_tag');
         continue; // devices without this counter are simply not measured
       }
       if (!t.is_counter) {
@@ -142,11 +173,13 @@ export class NodeEnergyService {
           );
         }
         warnings.push(`tag "${q.tagKey}" of device "${d}" is not a counter`);
+        setup.set(d, 'setup_not_counter');
         continue;
       }
       const u = t.unit ? UNITS[t.unit] : undefined;
       if (!u) {
         warnings.push(`tag "${q.tagKey}" of device "${d}" has unsupported unit "${t.unit}"`);
+        setup.set(d, 'setup_unit');
         continue;
       }
       if (!unitSet) {
@@ -154,6 +187,7 @@ export class NodeEnergyService {
         unitSet = true;
       } else if (u[1] !== unit) {
         warnings.push(`tag "${q.tagKey}" of device "${d}" is in ${u[1]}, not ${unit}; left out`);
+        setup.set(d, 'setup_unit');
         continue;
       }
       usable.set(t.id, { deviceId: d, factor: u[0] });
@@ -200,6 +234,16 @@ export class NodeEnergyService {
       const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
       return at && at < q.to ? { countedUntil: at.toISOString() } : {};
     };
+    const shareOf = new Map<string, number>();
+    const lookups = q.lookups !== false;
+    // each meter is measured from the later of its enabled_at and its first reading, as data health does (#286)
+    const starts = lookups
+      ? await measuredFrom(
+          this.history,
+          [...usable.values()].map((u) => u.deviceId),
+          q.to,
+        )
+      : new Map<string, number>();
     for (const [tagId, u] of usable) {
       const tag = tags.find((t) => t.id === tagId)!;
       const list = series.get(u.deviceId) ?? [];
@@ -208,7 +252,20 @@ export class NodeEnergyService {
         ? round(vals.reduce((a, b) => a + Number(b.energy) * u.factor, 0))
         : null;
       const complete = list.length > 0 && list.every((b) => b.complete);
-      amounts.set(u.deviceId, { total, complete });
+      // a meter retired inside the window is judged up to its retirement date (owner answer D4)
+      const until = cutAt(u.deviceId).countedUntil;
+      const share =
+        total === null
+          ? null
+          : coverageShare(list, {
+              from: q.from.getTime(),
+              to: q.to.getTime(),
+              now: Date.now(),
+              start: starts.get(u.deviceId) ?? null,
+              until: until ? Date.parse(until) : null,
+            });
+      if (share !== null) shareOf.set(u.deviceId, share);
+      amounts.set(u.deviceId, { total, complete, ...(share !== null ? { coverage: share } : {}) });
       devices.push({
         deviceId: u.deviceId,
         tagKey: q.tagKey,
@@ -217,6 +274,7 @@ export class NodeEnergyService {
         total,
         complete,
         ...cutAt(u.deviceId),
+        ...(share !== null ? { coverage: round(share, 4) } : {}),
         ...(unalloc.has(u.deviceId) ? { unallocated: unalloc.get(u.deviceId)! } : {}),
       });
     }
@@ -249,6 +307,7 @@ export class NodeEnergyService {
       [...missingNodeIds].map((id) => nodeById.get(id)?.deviceId).filter((d): d is string => !!d),
       new Date(),
       this.thresholdMs,
+      { tagKey: q.tagKey, setup },
     );
     const coverageOf = (ids: NodeCoverageIds | null): MeterCoverage | null =>
       coverageFromIds(
@@ -256,9 +315,28 @@ export class NodeEnergyService {
         (id) => nodeById.get(id)?.name ?? id,
         (id) => {
           const d = nodeById.get(id)?.deviceId;
-          return d ? (reasons.get(d) ?? null) : null;
+          const r = d ? (reasons.get(d) ?? null) : null;
+          // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
+          return d && shareOf.has(d) && r !== 'communication_lost' ? null : r;
+        },
+        (id) => {
+          const d = nodeById.get(id)?.deviceId;
+          return d ? (shareOf.get(d) ?? null) : null;
         },
       );
+    // device-only calls (cost, reports): say why a meter with no or too little data has it
+    if (deviceOnly && lookups) {
+      const lacking = devices
+        .filter((dv) => dv.total === null || (dv.coverage ?? 1) < COVERAGE_MISSING_BELOW)
+        .map((dv) => dv.deviceId);
+      const why = await missingReasons(this.history, lacking, new Date(), this.thresholdMs, {
+        tagKey: q.tagKey,
+      });
+      for (const dv of devices) {
+        const r = why.get(dv.deviceId);
+        if (r && (dv.total === null || r === 'communication_lost')) dv.reason = r;
+      }
+    }
     const outNodes: NodeEnergyNode[] = nodes.map((n) => {
       const a = plan.get(n.id)!;
       return {

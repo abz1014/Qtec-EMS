@@ -16,6 +16,7 @@ import {
   useSiteSettings,
   useTodayLabel,
 } from '@/shared/api/queries';
+import { deviceLimits, refSourceText, type Ref } from '../../device/limits';
 import type { Device, DeviceTag } from '@/shared/api/types';
 import { useHierarchy } from '@/shared/hierarchy';
 import { EM_DASH, fmtNumber } from '@/shared/lib/format';
@@ -649,6 +650,19 @@ export function SetupTab({
       : [['Wiring', settings?.wiring === 3 ? '3-wire' : '4-wire'] as [string, string]]),
     ['THD', state === 'none' ? NOT_MEASURED : 'Reported by the meter'],
   ];
+  const hierarchy = useHierarchy();
+  const limits = deviceLimits(tags, useSiteSettings(hierarchy.data?.siteId).data);
+  const ref = (x: Ref, unit: string) => `${x.value}${unit}${refSourceText(x.source)}`;
+  rows.push(
+    ['Nominal phase voltage', ref(limits.vln, ' V')],
+    ['Nominal line voltage', ref(limits.vll, ' V')],
+    ['Voltage alarm tolerance', ref(limits.vTolPct, ' %')],
+    ['Voltage unbalance limit', ref(limits.vUnbalanceMax, ' %')],
+    ['Nominal frequency', ref(limits.freqNominal, ' Hz')],
+    ['Frequency warning tolerance', ref(limits.freqTol, ' Hz')],
+    ['Current unbalance limit', ref(limits.iUnbalanceMax, ' %')],
+    ['Minimum power factor', ref(limits.pfMin, '')],
+  );
   return (
     <>
       <div className="dv-note dv-ro">

@@ -1,4 +1,10 @@
-import { REPORT_MAX_FILE_BYTES, type ReportParams } from '@qtech-ems/contracts';
+import {
+  DEFAULT_CALENDAR_RULE,
+  REPORT_MAX_FILE_BYTES,
+  type ReportParams,
+} from '@qtech-ems/contracts';
+import ExcelJS from 'exceljs';
+import { xlsxRenderer } from './render/xlsx';
 import { bigModel, mockupModel } from './report.fixtures';
 import {
   REPORT_GENERIC_FAILURE_TEXT,
@@ -135,7 +141,10 @@ const gate = (): Gate => {
 
 function setup(
   build?: ReportTemplate['build'],
-  extra: { renderers?: Record<string, ReportRenderer> } = {},
+  extra: {
+    renderers?: Record<string, ReportRenderer>;
+    ports?: ConstructorParameters<typeof ReportRunner>[0]['ports'];
+  } = {},
 ) {
   const runs = new FakeRuns();
   const audit = new FakeAudit();
@@ -188,6 +197,17 @@ describe('ReportRunner', () => {
     expect(row.file!.fileName).toBe('energy-usage-2026-12-09.csv');
     expect(row.file!.fileSize).toBe(row.file!.bytes.length);
     expect(row.file!.bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(true);
+  });
+
+  it('names a preset run between 00:00 and 06:00 by the production day still running (F-1c)', async () => {
+    jest.setSystemTime(Date.parse('2026-12-10T03:00:00+05:00'));
+    const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+    const { runs, runner, submit } = setup(undefined, {
+      ports: { now: () => Date.now(), productionCut: () => Promise.resolve(cut) },
+    });
+    const id = await submit();
+    await runner.idle();
+    expect(runs.rows.get(id)!.file!.fileName).toBe('energy-usage-2026-12-09.csv');
   });
 
   it('runs one at a time, in the order submitted', async () => {
@@ -644,5 +664,24 @@ describe('ReportRunner.reconcile (stale runs)', () => {
     g.open();
     await runner.idle();
     expect(runs.rows.get(id)!.status).toBe('done');
+  });
+});
+
+describe('ReportRunner: the stored file says that its days run from midnight (F-1d)', () => {
+  it('writes the line into a Last 30 Days workbook', async () => {
+    const { runs, runner, submit } = setup(undefined, {
+      renderers: { xlsx: xlsxRenderer },
+      ports: {
+        now: () => Date.now(),
+        productionCut: async () => ({ rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' }),
+      } as never,
+    });
+    const id = await submit('u1', 'xlsx', params({ period: 'last_30d' }));
+    await runner.idle();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(runs.rows.get(id)!.file!.bytes as unknown as ExcelJS.Buffer);
+    const cells: unknown[] = [];
+    wb.getWorksheet('Report')!.eachRow((r) => cells.push(r.getCell(2).value));
+    expect(cells.join(' ')).toContain('Days in this report run from midnight to midnight.');
   });
 });

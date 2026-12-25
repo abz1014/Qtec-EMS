@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import {
   addLabelDays,
   buildCoverage,
-  hasMissing,
+  isIncomplete,
   periodNeedsSubHourData,
   productionDayAt,
   productionDayByLabel,
@@ -104,10 +104,19 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         dayLen,
       ),
     );
+    // the share of today each meter has data for (owner answers 18, 19) and the reason, both from the API: it
+    // measures a meter from its data-health start (enabled / first reading), so a meter enabled mid-day is not flagged
+    const tagOf = (id: string) => today.data?.tags.find((t) => t.deviceId === id);
     const cov = buildCoverage(
-      mine.map((id) => ({ id, name: names.get(id) ?? id, hasData: has(id) })),
+      mine.map((id) => ({
+        id,
+        name: names.get(id) ?? id,
+        hasData: has(id),
+        pct: tagOf(id)?.coverage ?? null,
+        reason: tagOf(id)?.reason ?? null,
+      })),
     );
-    const coverage: MeterCoverage | null = hasMissing(cov) ? cov : null;
+    const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day, dayLen));
     // yesterday up to the same time since the day start
@@ -133,13 +142,14 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         id,
         name: names.get(id) ?? id,
         hasData: reading(id, 'p_total') !== null,
-        // as the KPI tile: an online meter without a power reading is "no data", an offline one "communication lost"
+        // an online meter without a power reading is a setup issue ("Online, no power reading - check setup", owner
+        // answer 45); an offline one is "communication lost" (a live state)
         reason: live.data?.devices.find((x) => x.id === id)?.online
-          ? ('no_data' as const)
+          ? ('no_power_reading' as const)
           : ('communication_lost' as const),
       })),
     );
-    const liveCoverage: MeterCoverage | null = hasMissing(liveCov) ? liveCov : null;
+    const liveCoverage: MeterCoverage | null = isIncomplete(liveCov) ? liveCov : null;
     const pfOne =
       ids.length === 1
         ? (live.data?.devices.find((x) => x.id === ids[0])?.values['pf_total']?.value ?? null)

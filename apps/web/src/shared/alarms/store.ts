@@ -31,6 +31,8 @@ export interface AlarmFrameFields {
   priority?: string;
   state?: string;
   acknowledgedAt?: string | null;
+  /** `detail.notCounted` keeps a record out of the badges. */
+  detail?: Record<string, unknown> | null;
   shelvedUntil?: number | string | null;
   suppressed?: boolean | null;
 }
@@ -91,6 +93,7 @@ export function tickOf(
           ? new Date(a.shelvedUntil).toISOString()
           : a.shelvedUntil,
       suppressed: a.suppressed ?? undefined,
+      detail: a.detail,
     },
     at,
   );

@@ -87,7 +87,7 @@ test.describe('v1 mode', () => {
         'device-online',
         'trends-energy',
         'alarms-active',
-        'reports',
+        'saved-reports',
         'setup-hierarchy',
         'account',
       ].includes(r.name),

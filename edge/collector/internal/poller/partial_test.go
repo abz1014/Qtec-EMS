@@ -1,12 +1,14 @@
 package poller
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
@@ -105,7 +107,7 @@ func TestPartialReadFromAWorker(t *testing.T) {
 	h := startWorker(t, conn, lr, WorkerConfig{
 		Fast: 30 * time.Millisecond, Slow: 30 * time.Millisecond, Timeout: 5 * time.Millisecond,
 	})
-	require.Eventually(t, func() bool { return len(h.sink.events(model.EventPartialRead, "mtr-14")) == 1 },
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventPartialRead, "mtr-14")) > 0 },
 		10*time.Second, 10*time.Millisecond)
 	assert.Empty(t, h.sink.events(model.EventCommFail, "mtr-14"), "it is not a communication fault")
 	assert.Empty(t, h.sink.events(model.EventPartialRead, "mtr-10"))
@@ -119,4 +121,112 @@ func TestPartialReadFromAWorker(t *testing.T) {
 		}
 		return false
 	}, 10*time.Second, 10*time.Millisecond)
+}
+
+func TestPartialReadOneMissedReadInTenStillWarns(t *testing.T) {
+	w, dev, good, bad := partialFixture(t)
+	var got []string
+	for i := range 5 * PartialReadAfterCycles {
+		if i%10 == 9 { // the first block is lost once; the meter never goes offline
+			w.states[dev.ID].ObserveFailureCycle(ReasonTimeout, time.Now(), DefaultOfflineAfterCycles)
+			got = append(got, kinds(w.partialEvents(dev, good, true))...)
+			continue
+		}
+		w.states[dev.ID].ObserveSuccess(time.Now())
+		got = append(got, kinds(w.partialEvents(dev, good, false))...)
+		got = append(got, kinds(w.partialEvents(dev, bad, true))...)
+	}
+	assert.Equal(t, []string{model.EventPartialRead}, got)
+}
+
+func TestPartialReadOpenWarningStaysThroughOneMiss(t *testing.T) {
+	w, dev, good, bad := partialFixture(t)
+	for range PartialReadAfterCycles + 1 {
+		w.partialEvents(dev, good, false)
+		w.partialEvents(dev, bad, true)
+	}
+	w.states[dev.ID].ObserveFailureCycle(ReasonTimeout, time.Now(), DefaultOfflineAfterCycles)
+	assert.Empty(t, w.partialEvents(dev, good, true))
+	w.states[dev.ID].ObserveSuccess(time.Now())
+	assert.Empty(t, w.partialEvents(dev, good, false))
+	assert.Empty(t, w.partialEvents(dev, bad, true))
+}
+
+func TestPartialReadSingleBlockTemplateEndsAnOldWarning(t *testing.T) {
+	w, dev, good, _ := partialFixture(t)
+	one := *dev
+	one.Blocks = []*registry.Block{good} // the template was changed to one block
+	ev := w.partialEvents(&one, good, false)
+	require.Equal(t, []string{model.EventPartialReadRestored}, kinds(ev))
+	assert.Equal(t, true, ev[0].Detail["start"])
+}
+
+func TestPartialReadSaysAgainWhenTheFailingBlocksChange(t *testing.T) {
+	w, dev, good, bad := partialFixture(t)
+	require.GreaterOrEqual(t, len(dev.Blocks), 3)
+	late := dev.Blocks[2]
+	read := func(lateFails bool) (ev []model.Event) {
+		ev = append(ev, w.partialEvents(dev, good, false)...)
+		ev = append(ev, w.partialEvents(dev, bad, true)...)
+		return append(ev, w.partialEvents(dev, late, lateFails)...)
+	}
+	var said []model.Event
+	for range PartialReadAfterCycles + 2 {
+		said = append(said, read(false)...)
+	}
+	require.Equal(t, []string{model.EventPartialRead}, kinds(said))
+	for range PartialReadAfterCycles + 2 {
+		assert.Empty(t, read(true), "not again within the repeat time")
+	}
+	p := w.partial[dev.ID]
+	p.saidAt = p.saidAt.Add(-PartialRepeatAfter)
+	assert.Empty(t, w.partialEvents(dev, late, true), "only at the start of a cycle")
+	said = w.partialEvents(dev, good, false)
+	require.Equal(t, []string{model.EventPartialRead}, kinds(said))
+	assert.Equal(t, []any{bad.Name, late.Name}, said[0].Detail["blocks"])
+}
+
+func TestPartialReadAMissedFirstBlockIsNotCounted(t *testing.T) {
+	w, dev, good, _ := partialFixture(t)
+	w.states[dev.ID].ObserveFailureCycle(ReasonTimeout, time.Now(), DefaultOfflineAfterCycles)
+	w.partialEvents(dev, good, true)
+	assert.Empty(t, w.partial[dev.ID].fails)
+}
+
+func TestPartialReadEndsWhenTheConnectionTakesTheMeterOffline(t *testing.T) {
+	w, dev, good, bad := partialFixture(t)
+	for range PartialReadAfterCycles + 1 {
+		w.partialEvents(dev, good, false)
+		w.partialEvents(dev, bad, true)
+	}
+	assert.Empty(t, w.partialOffline(), "the meter is still online")
+	for range DefaultOfflineAfterCycles {
+		w.states[dev.ID].ObserveFailureCycle(ReasonConnection, time.Now(), DefaultOfflineAfterCycles)
+	}
+	ev := w.partialOffline()
+	require.Equal(t, []string{model.EventPartialReadRestored}, kinds(ev))
+	assert.Equal(t, "offline", ev[0].Detail["reason"])
+}
+
+// exceptionReader answers every block but the first of one unit with a Modbus exception.
+type exceptionReader struct {
+	*lineReader
+	unit uint8
+}
+
+func (r exceptionReader) ReadRegisters(ctx context.Context, unit uint8, fc driver.FunctionCode, start, count uint16) ([]uint16, error) {
+	if unit == r.unit && start != 2999 {
+		return nil, &driver.ExceptionError{Code: 4}
+	}
+	return r.lineReader.ReadRegisters(ctx, unit, fc, start, count)
+}
+
+func TestPartialReadCountsExceptionReplies(t *testing.T) {
+	conn := fiveMeterLine(t, "t-partial-exc")
+	rd := exceptionReader{newLineReader(time.Millisecond, 5*time.Millisecond), 14}
+	h := startWorker(t, conn, rd, WorkerConfig{
+		Fast: 30 * time.Millisecond, Slow: 30 * time.Millisecond, Timeout: 5 * time.Millisecond,
+	})
+	require.Eventually(t, func() bool { return len(h.sink.events(model.EventPartialRead, "mtr-14")) > 0 },
+		10*time.Second, 10*time.Millisecond)
 }

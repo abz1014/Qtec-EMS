@@ -47,7 +47,7 @@ Read from `edge/collector/internal/config/types.go`, `edge/collector/internal/co
 - Offsets (value plus a constant). Only multiply is supported.
 - A power factor in any four-quadrant form other than the Schneider one. Other vendors' sign conventions are not coded (see Step C, check 9).
 
-Not confirmed in the repo: how a scale on an `int64` counter is stored. The decode code comment says the int64 value is kept raw and unscaled for counters. So an `int64` counter should already be in Wh (or VARh, VAh) in the meter. If the counter is in another unit, ask the developer before relying on it.
+Counters are saved as whole Wh, VARh or VAh: register value x `scale` x unit. The template `unit` of a counter must be Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh (the letter case of k and M matters); any other unit, or none, fails `validate`. Example: a register in steps of 0.1 kWh is `scale: 0.1`, `unit: kWh`; register 123456 is saved as 12,345,600 Wh.
 
 **If the meter needs any "not supported" item, stop here and ask the owner.** It needs new collector work and owner approval before anything is built.
 
@@ -58,7 +58,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 1. Set `template` (file/model name), `vendor`, `model`, `addressing`, `word_order`, `max_block`.
 2. List the `blocks`: one contiguous register range per block, with the function code (3 or 4), a `fast` or `slow` rate, and no more than 125 registers. Group live values as `fast`, counters, demand and THD as `slow` (as the PM5560 template does).
 3. Map each register to the EMS's standard tag key. A tag needs `key`, `block`, `addr` (the number printed in the vendor list), `type` and `unit`; add `scale`, `min`, `max`, `counter`, `verify: true` as needed. Keep `verify: true` on every tag until Step C passes.
-4. Run `collector.exe validate -config <path>` (a site config that names the template). It reports any mistake.
+4. Run `collector.exe validate -config <path>` (a site config that names the template). It reports any mistake. It prints one line per counter; check each against the meter's register list.
 
 **Standard tag keys** (the 43 register tags in `schneider_pm5500.yaml`, plus the computed `pf_total_lead`):
 
@@ -72,7 +72,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 
 **Keys the app relies on most** (from a search of `apps/api/src`; the counts include test files, so treat them as a guide):
 
-- `e_act_del` (active energy delivered): the single counter behind "kWh today", "kWh this month", energy by meter and cost (`COST_ENERGY_TAG` in `cost.service.ts`, `TODAY_ENERGY_TAG` in `overview.service.ts`). **Without it, no kWh and no cost.** It must be in Wh.
+- `e_act_del` (active energy delivered): the single counter behind "kWh today", "kWh this month", energy by meter and cost (`COST_ENERGY_TAG` in `cost.service.ts`, `TODAY_ENERGY_TAG` in `overview.service.ts`). **Without it, no kWh and no cost.** Its unit must be Wh, kWh or MWh; the EMS saves it in Wh.
 - `p_total` (kW total): live power, the most used tag by far.
 - `p_dmd_present` and `p_dmd_peak`: demand and MDI alarms.
 - `pf_total`: power factor.
@@ -82,7 +82,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 
 **Missing tags are fine.** If the meter does not have a register for a tag, leave the tag out. The app shows a dash and never turns a missing value into 0. (The EMS calculates N current and L-L voltage when the meter does not supply them and labels them "calculated".)
 
-**Units.** The template `unit` must be what the value is after `scale`. The shipped template stores power as kW and energy counters as Wh. If your meter reports W, use `scale: 0.001` and unit kW. If it reports kWh, the counter cannot simply be scaled (see the int64 note in Step A); ask the developer.
+**Units.** The template `unit` must be what the value is after `scale`. The shipped template stores power as kW and energy counters as Wh. If your meter reports W, use `scale: 0.001` and unit kW. For an energy counter, write the unit the meter counts in (for example `unit: kWh`) and a `scale` only if one register step is not one unit. Do not convert to Wh yourself. Run `collector.exe validate` and check the line it prints, for example `e_act_del: stored in Wh, register x 1000`. Changing the unit or scale of a counter that already has saved history stops that counter until the unit correction has run.
 
 ## Step C: Checks on real hardware
 
@@ -127,13 +127,13 @@ Two read-only commands of `collector.exe` help the engineer on site. Both send o
 
 Before you start:
 
-- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
+- **Stop the collector service first.** Both commands check it and **refuse to run while the `QtechEmsCollector` service is running** (owner answer 129): two masters on one line collide. On Linux a serial port is not opened exclusively, so the operating system would not stop a second program from using it: this check is the protection. If the state of the service cannot be read at all (for example no right to ask), the commands **refuse to run** too (owner F4); once you have checked by hand that the service is stopped, add `--collector-stopped-confirmed`. That flag never overrides a running service. `collector.exe stop` and `collector.exe start` need an **administrator terminal**.
 - **The EMS has a gap in its data while the service is stopped** (no readings are collected or buffered for that time). Keep the stop short, and start the service again when you are done.
-- Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
-- `-timeout 0` means the driver default (2 s), not "no timeout".
-- Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). Their folder is checked before the meter is read, so a wrong path fails at once.
+- Use the site config that the service uses: `-config <path>` (default `config\site.yaml` next to the executable) and `-device <device id>`. To find the device id, run `collector.exe validate -config <path>`: it prints one line `device <id>: unit ...` per device. The connection, unit id and template come from the config. Without a config you can give the meter by flags (direct mode, see `collector.exe dump -h`).
+- `-timeout 0` means the driver default (2 s), not "no timeout". Without `-timeout`, the timeout of the connection in the config is used (1 s when the config does not set one).
+- Output files (`-out`, `-csv`, `-json`) are **never overwritten** unless you add `-force` (owner answer 128). With `-force` the new file is written to a temporary file in the same folder and then replaces the old one; if the write fails, the old file is kept and the temporary file is removed (owner F5). Their folder is checked before the meter is read, so a wrong path fails at once.
 - A single read is at most 125 registers; a dump is at most 2000 registers (owner answer 127).
-- Exit codes: **0** = every read worked (and, for `commission`, the result is PASS). **1** = a read failed, the commissioning result is FAIL, or the command could not start (config error, wrong value for a flag, unknown device, output file exists or is not writable, collector service running). **2** = only when the command line cannot be parsed.
+- Exit codes: **0** = PASS (for `dump`: every read worked). **1** = FAIL: a meter read failed or a value failed. **2** = the check was not completed: a report could not be saved after the read, or the run could not start: config or template error, unknown flag or wrong value, no or unknown device, output file exists or cannot be written, an output that is the site config (also the one in the default place) or a template in use, collector service running or its state unreadable, a sign-off name without a role or a sign-off text over 200 characters. **3** = INCOMPLETE (`commission` only).
 
 ### Raw register dump: `collector.exe dump`
 
@@ -163,37 +163,72 @@ This replaces the "generic Modbus tool" in the raw-read steps (for example 4.1 b
 
 ### Commissioning report: `collector.exe commission`
 
-Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS or FAIL against the owner's limits and writes the report:
+Reads every block once (as the collector reads it), the template's identity registers once, and every point the template defines (`-samples N` times, default 1, `-interval` apart), one request per point. It marks each value PASS, FAIL or WARNING against the owner's limits and writes the report:
 
-```
-collector.exe stop
-collector.exe commission -config C:\path\site.yaml -device mtr-10 -nominal-voltage 230 -feeder importing -engineer "A. Name" -client-rep "B. Name" -out mtr-10.md -json mtr-10.json
-collector.exe start
-node cli.js commissioning render mtr-10.json --pdf mtr-10.pdf --xlsx mtr-10.xlsx
+Below, `230` and `400` are the nominal line-to-neutral and line-to-line volts of the site. **Give both `-nominal-voltage` and `-nominal-voltage-ll`: a PASS needs both.** Replace the names, the device id (`mtr-10`) and the folders with your own.
+
+**Every PM5500 run ends INCOMPLETE (exit code 3)** until the register numbers checked on the bench meter (serial number, CT/PT ratios, wiring mode, per-phase PF) are in the template. That is expected and is not a fault at the site.
+
+**On an installed site** (install folder `C:\ProgramData\QtecEMS`), in an **administrator PowerShell**. Use full paths everywhere: `ems-cli.ps1` changes to the API folder before it runs, so a short file name would be looked for there.
+
+```powershell
+New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
+$collector = 'C:\ProgramData\QtecEMS\bin\collector.exe'
+& $collector stop
+& $collector commission -config C:\ProgramData\QtecEMS\config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+& $collector start
+C:\ProgramData\QtecEMS\bin\ems-cli.ps1 commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
 ```
 
-The second command (the API's CLI, `node dist/cli.js` in the API folder; it reads no database and talks to no meter) makes the **PDF for the client** and the **Excel file for the data** from the JSON. The Markdown (`-out`) and the CSV (`-csv`) stay for internal use.
+Save reports outside the install folder: the collector refuses any output in its `bin`, `config`, `secrets`, `data` or `logs` folder, also with `-force`.
+
+If PowerShell refuses to run the script, run `Set-ExecutionPolicy -Scope Process Bypass` in that window first.
+
+**From the source code**, in PowerShell, starting in the repository folder, with your site config at `edge\collector\config\site.yaml`. If the installed collector service runs on the same PC, stop it first and start it again afterwards. Build the program and run it (`go run` would hide exit codes 2 and 3 behind its own code 1):
+
+```powershell
+pnpm --filter "@qtech-ems/contracts" build
+pnpm --filter "@qtech-ems/api" build
+New-Item -ItemType Directory -Force C:\Commissioning | Out-Null
+Set-Location edge\collector
+go build -o C:\Commissioning\collector.exe ./cmd/collector
+C:\Commissioning\collector.exe commission -config config\site.yaml -device mtr-10 -nominal-voltage 230 -nominal-voltage-ll 400 -feeder importing -engineer "A. Name" -engineer-role "Commissioning engineer" -client-rep "B. Name" -client-rep-role "Plant manager" -out C:\Commissioning\mtr-10.md -json C:\Commissioning\mtr-10.json
+Set-Location ..\..\apps\api
+node dist\cli.js commissioning render C:\Commissioning\mtr-10.json --pdf C:\Commissioning\mtr-10.pdf --xlsx C:\Commissioning\mtr-10.xlsx
+Set-Location ..\..
+```
+
+`commissioning render` (the API's command line; it reads no database and talks to no meter) makes the **PDF for the client** and the **Excel file for the data** from the JSON. The Markdown (`-out`) and the CSV (`-csv`) stay for internal use. It refuses to overwrite a file without `--force`. With `--force` it writes both new files beside the old ones first and then swaps them in; if one cannot be written (open in Excel, read-only, a folder), it says so and the old files stay. A JSON file that says PASS but holds a required check that was not run, a failed point or a failed read (for example one written by an older collector) is printed as INCOMPLETE or FAIL, never PASS.
 
 The limits (owner answer 126) are fixed in the program:
 
 | Check | Limit | Needs from the engineer |
 |---|---|---|
-| Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and/or `-nominal-voltage-ll V` (L-L); there is no default |
+| Voltage against nominal | within +/-10% of nominal (L-N tags `v_an`, `v_bn`, `v_cn`, `v_ln_avg`; L-L tags `v_ab`, `v_bc`, `v_ca`, `v_ll_avg`) | `-nominal-voltage V` (L-N) and `-nominal-voltage-ll V` (L-L), both for a PASS; there is no default. A phase that gave no value leaves the check NOT CHECKED |
 | Voltage balance | each phase within 2% of the phase average | nothing |
 | Frequency | 49.5 to 50.5 Hz | nothing |
-| Per-phase kW sign | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up) | `-feeder importing`; there is no default |
-| Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other | the template must list those points |
-| Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD above 100 %, PF beyond +/-1 | nothing |
+| Per-phase kW sign (CT polarity) | `p_a`, `p_b`, `p_c` not negative on an importing feeder (negative means a reversed CT or CT/PT phase mix-up). A phase whose current is below 5 % of the CT primary shows NOT VERIFIED (low load): CT polarity can only be proven under load. While the CT primary is not known, only a meter at exactly zero kW shows NOT VERIFIED (no load). A phase with exactly 0 kW also shows NOT VERIFIED, whatever its current: it proves nothing about direction. With a known CT primary, a phase whose current was not read shows NOT VERIFIED (current not known); a phase with no kW value leaves the check NOT CHECKED | `-feeder importing`; there is no default |
+| Per-phase power factor | `pf_a`, `pf_b`, `pf_c` within 0.1 of each other, on the phases that carry load; the same low-load rule as CT polarity | the template must list those points |
+| Serial number, CT/PT ratio, wiring mode | read from the meter; compare with the meter screen and drawing. NOT CHECKED while the template has no register for them, when a CT or VT value is 0 or less, or the serial number is 0. A wiring mode of 0 is a real setting | the template `identity:` keys `serial_number`, `ct_primary`, `ct_secondary`, `vt_primary`, `vt_secondary`, `wiring_mode` |
+| Current THD (optional) | `thd_i_*` above 100 % is a WARNING. A phase whose current is below 10 % of the CT primary shows "not applicable (light load)". While the CT primary is not known, nothing is skipped and the report says so | nothing |
+| Voltage THD level (optional) | no limit: shown only. A value above 100 % is a reading error and fails under Impossible values | nothing |
+| Impossible values (owner answer 131) | negative energy counter, negative voltage, current, frequency or THD, THD of voltage above 100 %, PF beyond +/-1 | nothing |
 
-A check whose input is missing is shown as NOT CHECKED, never as PASS. The overall result is FAIL when any value fails or is impossible, or when any read failed.
+With `-samples N` every reading is judged: one bad reading fails that check, and the detail says which reading. A check whose input is missing is shown as NOT CHECKED, and a check that cannot prove anything at low load as NOT VERIFIED; neither is ever a PASS. **Required** checks decide the result: communication (every read works), serial number, CT/PT ratio, wiring mode, voltage level and balance, frequency, CT polarity and per-phase PF. **Optional** power quality checks (current THD, voltage THD level) are shown and never change it. The overall result is FAIL when any value fails or is impossible, or when any read failed. Otherwise it is INCOMPLETE when any required check is NOT CHECKED or NOT VERIFIED, and PASS only when every required check ran and passed. FAIL always wins over INCOMPLETE. When register numbers are missing, the top of the report says "INCOMPLETE: register numbers not configured for: ...", so it is not mistaken for a site fault.
 
-The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) for templates that list them in an `identity:` section, and a **Sign-off** section (engineer, client representative, signature, date). The PM5500 template does not list identity registers yet (see "Open items" in the F-13 pull request); until it does, write them from the meter screen.
+The report has a column **Value on meter screen** (empty, for the engineer to write in), the meter identity (serial number, CT/PT ratios, wiring mode) (read from the meter for templates that list them in an `identity:` section, otherwise empty rows to write in, with rows for the exact meter model and firmware), and a **Sign-off** section (engineer, client representative, signature, date). Sign-off text is free, but a name needs its role and a role needs its name: `-engineer NAME -engineer-role TEXT`, `-client-rep NAME -client-rep-role TEXT`; one without the other is refused before the meter is read (owner F6). The PM5500 template does not list identity registers yet; until it does, write them from the meter screen in the empty rows. The report section "Not decided by this report" lists what stays with the engineer.
 
 If the meter stops answering, the command stops after `-max-comm-failures` communication failures in a row (default 3, `0` = never) and marks the remaining points `skipped`. `-timeout`, `-retries`, `-inter-request-delay` and `-unit` override the connection settings for one run.
 
+**What to do next.** No answer: check power, unit id, IP or baud and parity, then A/B wiring. "Illegal data address" on many blocks: wrong meter type or template; compare the model on the label. One phase at 0 V: check that phase's fuse and voltage lead. Negative kW: see section 4.6 below. Then run the check again.
+
 The PM5500 gap at registers 21336-21337 is no longer a failure: the template reads the THD registers as two blocks (`thd_a` 21300-21335 and `thd_b` 21338-21339) that skip it (owner answer 130).
 
-What is deliberately not decided by the report: whether CT/PT ratios and wiring are right, and whether the `verify: true` flags can be cleared.
+A point the meter answers with no value (a "not available" sentinel, NaN or Inf) counts as a good read; the report says "N points gave no value: ..." under Summary (Markdown) and in the notes (PDF and Excel). Look at that line before signing.
+
+**A 3-wire meter that gives no phase-to-neutral values can never reach PASS**: the line-to-neutral voltage checks stay NOT CHECKED.
+
+Not decided by this report (the same section name is in the report): whether the serial number, CT/PT ratios and wiring mode are correct (the engineer compares them with the meter screen and the site drawing), and whether the `verify: true` flags can be cleared. These faults can pass every check, so look for them by hand: a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load); all three CTs moved by one phase; a kW scale 1000 times too high; a total kW that does not fit the three phases; a current far above the CT primary; a very small kW (close to, but not exactly, zero); a wiring mode code that is not in the maker's list.
 
 ---
 

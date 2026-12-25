@@ -22,6 +22,9 @@ import {
   isShelved,
   kindLabel,
   trendWindowHref,
+  RAISED_NOTE,
+  RAISED_TEXT,
+  raisedToAlarm,
 } from './model';
 import type { AlarmV2Dto } from './contract';
 
@@ -146,6 +149,12 @@ export function AlarmDrawer({
           </dd>
           <dt>Cleared</dt>
           <dd>{fmtIsoDateTime(a.clearedAt)}</dd>
+          {raisedToAlarm(a) && (
+            <>
+              <dt>Why</dt>
+              <dd>{RAISED_TEXT}</dd>
+            </>
+          )}
           {a.detail['foundOnCatchUp'] === true && (
             <>
               <dt>Found</dt>
@@ -178,10 +187,19 @@ export function AlarmDrawer({
             <>
               <dt>Meters</dt>
               <dd>
+                <p className="alarms-count">
+                  The title gives the length of the line outage; the list gives each meter&apos;s
+                  own time. The list shows every meter of the line.
+                </p>
                 <ul aria-label="Data gap per meter">
                   {meters.map((m) => (
                     <li key={m.deviceId}>
-                      {m.name}: {m.minutes === null ? 'not back yet' : `${m.minutes} min`}
+                      {m.name}:{' '}
+                      {m.minutes !== null
+                        ? `${m.minutes} min`
+                        : a.state === 'active'
+                          ? 'not back yet'
+                          : 'not back when this record closed'}
                     </li>
                   ))}
                 </ul>
@@ -232,9 +250,15 @@ export function AlarmDrawer({
               <li key={t.id}>
                 <span className="alarms-tt">{fmtIsoDateTime(t.time)}</span>
                 <span>
-                  {TRANSITION_LABEL[t.kind] ?? t.kind}
-                  {t.actorName ? ` by ${t.actorName}` : ''}
-                  {t.note ? `: ${t.note}` : ''}
+                  {t.kind === 'dropout' && t.note === RAISED_NOTE ? (
+                    RAISED_TEXT
+                  ) : (
+                    <>
+                      {TRANSITION_LABEL[t.kind] ?? t.kind}
+                      {t.actorName ? ` by ${t.actorName}` : ''}
+                      {t.note ? `: ${t.note}` : ''}
+                    </>
+                  )}
                 </span>
               </li>
             ))}

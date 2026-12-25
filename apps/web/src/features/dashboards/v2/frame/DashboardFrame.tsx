@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  costPeriodCut,
   resolvePeriod,
   safeParseDashboardDoc,
   type DashboardDoc,
@@ -100,8 +101,14 @@ function GadgetCell({
   // A gadget with a period but no picker still shows its range line (the mockup does); weather has none.
   const showRange = g.type !== 'weather';
   const def = getV2Gadget(g.type);
-  // only the cards that read production days show them: the cost and demand gadgets stay on midnight dates
-  const cut = def?.midnightPeriods ? null : calendar;
+  // only the cards that read production days show them: the demand gadget stays on midnight dates, and a cost card
+  // does for its billing-month periods
+  const cut =
+    def?.midnightPeriods || (period && def?.midnightFor?.includes(period))
+      ? null
+      : def?.costPeriods && period
+        ? (costPeriodCut(period, now ?? Date.now(), calendar) ?? null)
+        : calendar;
   // Preview badge of the cost gadgets while the tariff is unset (a document badge wins).
   const tariffBadge = useTariffPreviewBadge(!!def?.previewWhenTariffUnset && !g.badge);
   const badge = g.badge ?? tariffBadge;
