@@ -92,6 +92,8 @@ Files use golang-migrate naming (`NNNN_name.up.sql` / `.down.sql`) and the state
 
 ## Apply / roll back
 
+Upgrading a site with a meter that counts in kWh, MWh or with a scale: read [Meters that do not count in Wh](../docs/runbooks/upgrading-the-software.md#meters-that-do-not-count-in-wh) first.
+
 Password comes from `PGPASSWORD` (or the DSN); it is masked in script output.
 
 ```powershell
