@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth';
@@ -65,6 +65,13 @@ let events: unknown[] = [];
 let trendsAnswer: { status: number; body: unknown } | null = null;
 /** Answer of POST /alarms/:id/shelve in the shelve tests; null = the mock backend's own answer. */
 let shelveAnswer: { status: number; body: unknown } | null = null;
+/** A write that never answers. */
+let slow: { method: string; path: RegExp } | null = null;
+/** A write that answers only when the test says so. */
+let held: { method: string; path: RegExp; answer?: (status: number) => void } | null = null;
+let unshelveAnswer: { status: number; body: unknown } | null = null;
+/** Answer of POST /library/items ("Save view"). */
+let viewAnswer: { status: number; body: unknown } | null = null;
 
 const server = createAlarmsV2Handler({
   alarms: () => store.map((a) => ({ ...a, revision: mockAlarmRevision(a.id) })),
@@ -115,6 +122,20 @@ function boot(role: 'operator' | 'viewer', path: string, opt: { hierarchyFails?:
       return new Response(JSON.stringify({ items: events, nextCursor: null }), { status: 200 });
     if (p === '/trends' && trendsAnswer)
       return new Response(JSON.stringify(trendsAnswer.body), { status: trendsAnswer.status });
+    const hold = held;
+    if (hold && !hold.answer && method === hold.method && hold.path.test(p))
+      return new Promise<Response>((resolve) => {
+        hold.answer = (status) => {
+          // a success goes through the mock server, so that the alarm really changes
+          if (status < 300) resolve(server({ path: p, url, method, body, headers })!);
+          else resolve(new Response(JSON.stringify({ message: 'refused' }), { status }));
+        };
+      });
+    if (slow && method === slow.method && slow.path.test(p)) return new Promise<Response>(() => {});
+    if (unshelveAnswer && method === 'DELETE' && /^\/alarms\/[^/]+\/shelve$/.test(p))
+      return new Response(JSON.stringify(unshelveAnswer.body), { status: unshelveAnswer.status });
+    if (viewAnswer && method === 'POST' && p === '/library/items')
+      return new Response(JSON.stringify(viewAnswer.body), { status: viewAnswer.status });
     if (shelveAnswer && method === 'POST' && /^\/alarms\/[^/]+\/shelve$/.test(p))
       return new Response(JSON.stringify(shelveAnswer.body), { status: shelveAnswer.status });
     const ctx = { path: p, url, method, body, headers };
@@ -139,6 +160,10 @@ beforeEach(() => {
   events = [];
   trendsAnswer = null;
   shelveAnswer = null;
+  slow = null;
+  held = null;
+  unshelveAnswer = null;
+  viewAnswer = null;
   chart.option = null;
   store = [
     alarm({
@@ -590,16 +615,63 @@ describe('shelve (B2.6b)', () => {
     expect(screen.queryByRole('dialog', { name: 'Shelve alarm' })).toBeNull();
   });
 
-  it('a 503 (store unavailable) shows an error and keeps the dialog', async () => {
+  const BUSY = 'the alarm queue is busy; try again shortly';
+  const NOT_STORED =
+    'the alarm change is applied and audited but not stored yet; reload and check before retrying';
+  const lost = (who: string) =>
+    `The ${who} did not answer, so we do not know if this was done. Reload the page and check before you try again.`;
+
+  it.each([
+    ['a gateway error', 502, 'Bad gateway', lost('server')],
+    ['the database away', 503, 'Database unavailable', lost('database')],
+    ['the queue busy', 503, BUSY, BUSY],
+    ['applied but not stored', 503, NOT_STORED, NOT_STORED],
+  ])('shelve, %s: says so and keeps the dialog', async (_name, status, message, shown) => {
     boot('operator', '/alarms/active');
     await screen.findByText('3 alarms');
-    shelveAnswer = { status: 503, body: { statusCode: 503, message: 'not stored yet' } };
+    shelveAnswer = { status, body: { statusCode: status, message } };
     fireEvent.click(rowMenu('a2', 'Shelve'));
     const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
     fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
     fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
-    expect(await within(dlg).findByRole('alert')).toHaveTextContent(/service unavailable/);
-    expect(screen.getByRole('dialog', { name: 'Shelve alarm' })).toBeInTheDocument();
+    expect((await within(dlg).findByRole('alert')).textContent).toContain(shown);
+    expect(within(dlg).getByLabelText(/Note/)).toHaveValue('noisy');
+  });
+
+  it.each([
+    ['a lost answer', 502, 'Bad gateway', lost('server')],
+    ['the queue busy', 503, BUSY, BUSY],
+  ])('unshelve from the row menu, %s: the words stay until closed', async (...args) => {
+    const [, status, message, shown] = args;
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    unshelveAnswer = { status, body: { statusCode: status, message } };
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: NOW });
+    fireEvent.click(rowMenu('a2', 'Unshelve'));
+    await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(shown));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(shown);
+    fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('"Save view" with a lost answer says it may have happened and keeps the dialog', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    viewAnswer = { status: 502, body: { message: 'Bad gateway' } };
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    const dlg = screen.getByRole('dialog', { name: 'Save view' });
+    fireEvent.change(within(dlg).getByLabelText('View name'), { target: { value: 'Highs' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(lost('server'));
+    expect(within(dlg).getByLabelText('View name')).toHaveValue('Highs');
   });
 
   it('a 409 because the alarm was cleared and acknowledged meanwhile closes the dialog, no retry loop', async () => {
@@ -1170,5 +1242,252 @@ describe('the data-gap record and its line alarm (F-12b)', () => {
         '/alarms/line1/ack',
       ]),
     );
+  });
+});
+
+describe('a write is not sent twice by a double click or a double Enter', () => {
+  const sent = (method: string, path: RegExp) =>
+    calls.filter((c) => c.method === method && path.test(c.path));
+  /** Two presses in one go: the second lands before the screen can show that the first is running. */
+  const twice = (el: HTMLElement) =>
+    act(async () => {
+      fireEvent.click(el);
+      fireEvent.click(el);
+    });
+
+  it('shelve, then unshelve', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await twice(within(dlg).getByRole('button', { name: 'Shelve' }));
+    expect(sent('POST', /\/shelve$/)).toHaveLength(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    fireEvent.click(
+      within(rowOf('a2')).getByRole('button', {
+        name: /^Demand above|^Voltage|^Current|^Power|^Communication/,
+      }),
+    );
+    const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+    await twice(within(drawer).getByRole('button', { name: 'Unshelve' }));
+    expect(sent('DELETE', /\/shelve$/)).toHaveLength(1);
+  });
+
+  it('acknowledge', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ }));
+    const dlg = screen.getByRole('dialog', { name: 'Acknowledge alarm' });
+    await twice(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+    expect(sent('POST', /\/ack$/)).toHaveLength(1);
+  });
+
+  it('"Save view"', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    const dlg = screen.getByRole('dialog', { name: 'Save view' });
+    fireEvent.change(within(dlg).getByLabelText('View name'), { target: { value: 'Highs' } });
+    await twice(within(dlg).getByRole('button', { name: 'Save' }));
+    expect(sent('POST', /^\/library\/items$/)).toHaveLength(1);
+  });
+});
+
+describe('a slow write holds back only itself', () => {
+  const sent = (method: string, path: RegExp) =>
+    calls.filter((c) => c.method === method && path.test(c.path));
+  const shelve = async (id: string) => {
+    fireEvent.click(rowMenu(id, 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await act(async () => {
+      fireEvent.click(within(dlg).getByRole('button', { name: /Shelve|Shelving/ }));
+    });
+    return dlg;
+  };
+
+  it('a slow shelve, Cancel, then an acknowledge of another alarm is sent', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    slow = { method: 'POST', path: /\/shelve$/ };
+    const dlg = await shelve('a2');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(rowOf('a1')).getByRole('button', { name: /^Acknowledge/ }));
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: 'Acknowledge alarm' })).getByRole('button', {
+          name: 'Acknowledge',
+        }),
+      );
+    });
+    expect(sent('POST', /\/alarms\/a1\/ack$/)).toHaveLength(1);
+  });
+
+  it('unshelve from the row menu: once per alarm while it runs, another alarm still goes', async () => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    await shelve('a2');
+    await screen.findByRole('button', { name: 'Shelved (1)' });
+    await shelve('a1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (2)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    slow = { method: 'DELETE', path: /\/shelve$/ };
+    for (const id of ['a2', 'a2', 'a1']) {
+      const item = rowMenu(id, 'Unshelve');
+      await act(async () => {
+        fireEvent.click(item);
+      });
+    }
+    expect(sent('DELETE', /\/alarms\/a2\/shelve$/)).toHaveLength(1);
+    expect(sent('DELETE', /\/alarms\/a1\/shelve$/)).toHaveLength(1);
+  });
+});
+
+describe('an answer that comes late changes only the window of its own alarm', () => {
+  const OTHER = 'Demand above 90 % of contract MDI (Main Incomer)';
+  const kinds = {
+    Shelve: {
+      dialog: 'Shelve alarm',
+      path: /\/alarms\/a2\/shelve$/,
+      done: /^Shelved .* on Extruder B2 for /,
+    },
+    Acknowledge: {
+      dialog: 'Acknowledge alarm',
+      path: /\/alarms\/a2\/ack$/,
+      done: /^Acknowledged .* on Extruder B2$/,
+    },
+  } as const;
+
+  /** Press `kind` on a2, Cancel before the answer, then open the same window for a1. */
+  const openOtherMeanwhile = async (kind: keyof typeof kinds) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    held = { method: 'POST', path: kinds[kind].path };
+    const open = (id: string) =>
+      fireEvent.click(
+        kind === 'Shelve'
+          ? rowMenu(id, 'Shelve')
+          : within(rowOf(id)).getByRole('button', { name: /^Acknowledge/ }),
+      );
+    open('a2');
+    let dlg = screen.getByRole('dialog', { name: kinds[kind].dialog });
+    if (kind === 'Shelve')
+      fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    await act(async () => {
+      fireEvent.click(within(dlg).getByRole('button', { name: kind }));
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    open('a1');
+    dlg = screen.getByRole('dialog', { name: kinds[kind].dialog });
+    expect(dlg).toHaveTextContent(OTHER);
+    return dlg;
+  };
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a refusal (409) of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(409));
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toMatch(
+      new RegExp(`^Could not ${kind.toLowerCase()} .* on Extruder B2\\. `),
+    );
+    expect(dlg).toBeInTheDocument();
+    expect(dlg).toHaveTextContent(OTHER);
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+  });
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a lost answer of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(500));
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toMatch(
+      new RegExp(`^${kind} .* on Extruder B2: The server did not answer`),
+    );
+    expect(said).not.toHaveTextContent('Could not');
+    expect(within(dlg).queryByRole('alert')).toBeNull();
+    expect(dlg).toHaveTextContent(OTHER);
+  });
+
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a success of the first', async (kind) => {
+    const dlg = await openOtherMeanwhile(kind);
+    await act(async () => held!.answer!(200));
+    await waitFor(() =>
+      expect(screen.getAllByRole('status').map((s) => s.textContent)).toContainEqual(
+        expect.stringMatching(kinds[kind].done),
+      ),
+    );
+    expect(dlg).toBeInTheDocument();
+    expect(dlg).toHaveTextContent(OTHER);
+  });
+});
+
+describe('a slow answer for one alarm leaves the window of another free', () => {
+  const sent = (path: RegExp) => calls.filter((c) => c.method === 'POST' && path.test(c.path));
+
+  it.each([
+    ['Shelve', 'Shelve alarm', /\/shelve$/, 'Shelving...'],
+    ['Acknowledge', 'Acknowledge alarm', /\/ack$/, 'Acknowledging...'],
+  ])('%s', async (kind, name, path, running) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    slow = { method: 'POST', path };
+    const open = (id: string) => {
+      fireEvent.click(
+        kind === 'Shelve'
+          ? rowMenu(id, 'Shelve')
+          : within(rowOf(id)).getByRole('button', { name: /^Acknowledge/ }),
+      );
+      return screen.getByRole('dialog', { name });
+    };
+    const press = async (dlg: HTMLElement) => {
+      if (kind === 'Shelve')
+        fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+      await act(async () => {
+        fireEvent.click(within(dlg).getByRole('button', { name: kind }));
+      });
+    };
+    const cancel = (dlg: HTMLElement) =>
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    let dlg = open('a2');
+    await press(dlg);
+    cancel(dlg);
+    dlg = open('a1');
+    await press(dlg);
+    expect(sent(path).map((c) => c.path.split('/')[2])).toEqual(['a2', 'a1']);
+    cancel(dlg);
+    // the first is still unanswered: its window stays busy, and nothing is sent twice
+    dlg = open('a2');
+    const button = within(dlg).getByRole('button', { name: running });
+    expect(button).toBeDisabled();
+    await act(async () => {
+      fireEvent.submit(button.closest('form')!);
+    });
+    expect(sent(path)).toHaveLength(2);
+  });
+});
+
+describe('a failed unshelve from the row menu names the alarm', () => {
+  it.each([
+    [409, /^Could not unshelve .* on Extruder B2\. /],
+    [500, /^Unshelve .* on Extruder B2: The server did not answer/],
+  ])('%i', async (status, words) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    unshelveAnswer = { status, body: { statusCode: status, message: 'refused' } };
+    const item = rowMenu('a2', 'Unshelve');
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toMatch(words);
+    // one column with the short message, so that the two never cover each other
+    expect(said.parentElement).toHaveClass('alarms-toasts');
   });
 });

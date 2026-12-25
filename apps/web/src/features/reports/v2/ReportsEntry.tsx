@@ -23,6 +23,7 @@ import { ReportDocument } from './ReportDocument';
 import { clampToToday, effectiveRollup, periodName, rangeText, reportRange } from './periods';
 import { useServerReport } from './useServerReport';
 import { templateBySlug, type ReportTemplate } from './templates';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { costSnapshot, useEnergyReport, type RunParams } from './useEnergyReport';
 import {
   csvRows,
@@ -35,6 +36,7 @@ import {
   type ReportView,
 } from './view';
 import './reports-v2.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Parameters survive switching between templates and tabs for the session (mockup `state[tplId]`). */
 const memory = new Map<string, FormState>();
@@ -86,6 +88,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const dl = useReportDownload(useMemo(() => reportParams(tpl, run, siteId), [tpl, run, siteId]));
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
+  const once = useOneAtATime();
   const savedFor = useRef(0);
   const [tooBig, setTooBig] = useState(false);
   // Save was asked for (the card's Save button, or the button before the cost answered): done once the cost is known.
@@ -109,7 +112,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     };
     const big = tooLargeToSave(body);
     setTooBig(big);
-    if (!big) create.mutate(body);
+    if (!big) void once(() => create.mutateAsync(body).catch(() => undefined));
   };
   useEffect(() => {
     if (!doc || !costKnown || !wanted || !mayStore || savedFor.current === run.id) return;
@@ -200,7 +203,7 @@ function fileControls(dl: ReturnType<typeof useReportDownload>) {
 /** Save button and its status line, shared by every template. */
 function saveControls(
   mayStore: boolean,
-  create: { isError: boolean; isSuccess: boolean; isPending: boolean },
+  create: { isError: boolean; error: unknown; isSuccess: boolean; isPending: boolean },
   save: () => void,
   tooBig = false,
 ) {
@@ -209,7 +212,7 @@ function saveControls(
     : tooBig
       ? REPORT_TOO_LARGE_TO_SAVE
       : create.isError
-        ? 'This run could not be saved.'
+        ? (lostAnswerText(create.error) ?? 'This run could not be saved.')
         : create.isSuccess
           ? 'Saved to Saved Reports.'
           : create.isPending
@@ -218,7 +221,10 @@ function saveControls(
   return (
     <>
       {status && (
-        <span className="rep-msg" role="status">
+        <span
+          className={create.isError && mayStore && !tooBig ? 'rep-msg rep-msg-bad' : 'rep-msg'}
+          role={create.isError && mayStore && !tooBig ? 'alert' : 'status'}
+        >
           {status}
         </span>
       )}
@@ -243,6 +249,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const dl = useReportDownload(rep.state === 'ready' ? rep.params : null);
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
+  const once = useOneAtATime();
   const savedFor = useRef(0);
   const [tooBig, setTooBig] = useState(false);
   const ready = rep.state === 'ready' ? rep : null;
@@ -267,7 +274,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     };
     const big = tooLargeToSave(body);
     setTooBig(big);
-    if (!big) create.mutate(body);
+    if (!big) void once(() => create.mutateAsync(body).catch(() => undefined));
   };
   useEffect(() => {
     if (!ready || !run.saveAfter || !mayStore || savedFor.current === run.id) return;

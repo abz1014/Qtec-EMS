@@ -3,13 +3,17 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ctVoltageKw,
   DEVICE_SETTING_MAX,
+  ENERGY_GUARD_TOLERANCE_DEFAULT,
   type DeviceSettings,
   type DeviceSettingsUpdate,
 } from '@qtech-ems/contracts';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Pill, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { api } from '@/shared/api/client';
+import { useSiteSettings } from '@/shared/api/pageQueries';
+import { useActiveSite } from '@/shared/site';
 
 const FIELDS = [
   {
@@ -33,6 +37,12 @@ const kw = (n: number) =>
 
 /** Rounded UP to one decimal, so a suggested limit is never below the calculated one. */
 const roundUp = (n: number) => Math.ceil(n * 10) / 10;
+
+/** The tolerance in use; `undefined` while it has not been read, `null` when the site has none of its own. */
+const toleranceNow = (t: number | null | undefined) => {
+  if (t === undefined) return 'set on Limits and targets';
+  return t === null ? `${ENERGY_GUARD_TOLERANCE_DEFAULT}, the default` : `${t}`;
+};
 
 /** Blank clears; a plain positive decimal within the bound sets; anything else is a typing error. */
 function parse(text: string, max: number): number | null | undefined {
@@ -67,6 +77,7 @@ export function MaxKwFields({
 }) {
   const qc = useQueryClient();
   const reason = useDisabledReason('devices.settings.write');
+  const tolerance = useSiteSettings(useActiveSite().siteId).data?.energyGuardTolerance;
   const q = useQuery({
     queryKey: ['device-settings', deviceId] as const,
     queryFn: ({ signal }) => api.deviceSettings(deviceId, signal),
@@ -81,6 +92,8 @@ export function MaxKwFields({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // the last save got no answer: the value may be stored, so "Not saved yet" must not stand over it
+  const [lost, setLost] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const [refocus, setRefocus] = useState(0);
   // The "Use" button goes away once its value is saved, so keyboard focus moves to the Max kW box.
@@ -132,6 +145,7 @@ export function MaxKwFields({
     setBusy(true);
     setError(null);
     setDone(null);
+    setLost(false);
     try {
       const res = await api.putDeviceSettings(deviceId, body);
       qc.setQueryData(['device-settings', deviceId], res);
@@ -149,7 +163,9 @@ export function MaxKwFields({
       setDone(`Max kW settings of ${name} saved.`);
       return true;
     } catch (e) {
-      setError(`Not saved: ${errorText(e)}`);
+      const unknown = lostAnswerText(e);
+      setLost(unknown !== null);
+      setError(unknown ?? `Not saved: ${errorText(e)}`);
       return false;
     } finally {
       setBusy(false);
@@ -202,7 +218,7 @@ export function MaxKwFields({
       <p className="q-hed-sub m-0">
         Max kW used by the bad-reading check: {kw(limit)} kW ({SOURCE_TEXT[s.maxKwSource]}). An
         energy jump is held for review only when it means more power than this number times the site
-        tolerance (1.5 unless changed).
+        tolerance ({toleranceNow(tolerance)}).
       </p>
       <p className="q-hed-sub m-0">
         A change to Max kW, CT primary or line voltage counts only from the moment it is saved.
@@ -218,6 +234,7 @@ export function MaxKwFields({
             onChange={(e) => {
               const text = e.target.value;
               setDone(null);
+              setLost(false);
               setDrafts((d) => ({ ...d, [key]: text }));
             }}
             onBlur={() => {
@@ -243,7 +260,7 @@ export function MaxKwFields({
         )}
       </div>
       <p role="status" aria-live="polite" className="m-0 text-sm text-muted">
-        {unsaved ? 'Not saved yet' : done}
+        {unsaved && !lost ? 'Not saved yet' : done}
       </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-bad-text">

@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll, usePeriodCut } from '@/shared/api/queries';
 import { refreshQueries, useAlarmStore } from '@/shared/alarms';
@@ -84,7 +85,9 @@ export function conflictRevision(err: unknown): number | null {
   return typeof d?.currentRevision === 'number' ? d.currentRevision : -1;
 }
 
-export type AckOutcome = { kind: 'ok' } | { kind: 'conflict' } | { kind: 'error'; message: string };
+/** `lost`: the words for a write with no clear answer, so it may have been done. Absent for a refusal. */
+type Failed = { kind: 'error'; message: string; lost?: string };
+export type AckOutcome = { kind: 'ok' } | { kind: 'conflict' } | Failed;
 
 /** Acknowledge one alarm with If-Match. A conflict refreshes the lists and reports `conflict`. */
 export function useAckOne() {
@@ -100,26 +103,25 @@ export function useAckOne() {
         return { kind: 'ok' };
       } catch (e) {
         if (conflictRevision(e) !== null) return { kind: 'conflict' };
-        return { kind: 'error', message: e instanceof Error ? e.message : 'Could not acknowledge' };
+        const message = e instanceof Error ? e.message : 'Could not acknowledge';
+        const lost = lostAnswerText(e);
+        return { kind: 'error', message, ...(lost ? { lost } : {}) };
       }
     },
     onSettled: () => refreshQueries(qc, ['alarms']),
   });
 }
 
-export type ShelveOutcome =
-  | { kind: 'ok' }
-  | { kind: 'conflict' }
-  | { kind: 'unavailable' }
-  | { kind: 'error'; message: string };
+export type ShelveOutcome = { kind: 'ok' } | { kind: 'conflict' } | Failed;
 
-/** Map a failed shelve or unshelve call: 409 (changed by someone), 503 (the store is unavailable), the rest. */
+/** Map a failed shelve or unshelve call: 409 (changed by someone), a lost answer, the rest. */
 export function shelveFailure(
   e: unknown,
   fallback: string,
 ): Exclude<ShelveOutcome, { kind: 'ok' }> {
   if (e instanceof ApiError && e.status === 409) return { kind: 'conflict' };
-  if (e instanceof ApiError && e.status === 503) return { kind: 'unavailable' };
+  const lost = lostAnswerText(e);
+  if (lost) return { kind: 'error', message: lost, lost };
   return { kind: 'error', message: e instanceof Error ? e.message : fallback };
 }
 
