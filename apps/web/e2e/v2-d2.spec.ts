@@ -52,17 +52,19 @@ test.describe('v2 plant gadgets', () => {
 
   // The expected numbers below are the fixture plant's, at the frozen clock (the reference shots 05 and 07).
   // They do not come from the gadgets: a wrong incomer, a counted retired meter or a double count breaks them.
-  test('ranking: the fixture plant, last 7 days (84,185 in, 80,896 metered, 3,290 unmetered)', async ({
+  // The "last 7 / 30 days" are production days (06:00, owner answer C3), so the figures differ from the shots, whose
+  // windows start at midnight, by the first night's six hours.
+  test('ranking: the fixture plant, last 7 days (82,151 in, 78,942 metered, 3,210 unmetered)', async ({
     page,
   }) => {
     await page.goto(`${PAGES[0][1]}${BASE}`);
     await expect(page.locator('.pl-total').first()).toHaveText(
-      /Total: 80,896 kWh\s*of Main Incomer 84,185 kWh; unmetered \/ losses 3,290 kWh \(3\.9 %\)/,
+      /Total: 78,942 kWh\s*of Main Incomer 82,151 kWh; unmetered \/ losses 3,210 kWh \(3\.9 %\)/,
     );
     await expect(page.locator('.pl-total').nth(1)).toContainText('10 meters, 7 days');
     const rows = (await csvRows(page)).slice(1);
     expect(rows.map((r) => r[1])).toEqual(['Warehouse', 'Utilities', 'Area A', 'Area B']);
-    expect(rows.map((r) => Number(r[3]))).toEqual([7.31, 26.77, 29.15, 36.77]);
+    expect(rows.map((r) => Number(r[3]))).toEqual([7.34, 26.66, 29.19, 36.8]);
   });
 
   test('Export CSV of the ranking downloads the table the gadget shows', async ({ page }) => {
@@ -80,11 +82,11 @@ test.describe('v2 plant gadgets', () => {
   });
 
   const SANKEY_LEGS = [
-    ['Main Incomer', 'Area A', 108250],
-    ['Main Incomer', 'Area B', 138756],
-    ['Main Incomer', 'Utilities', 105116],
-    ['Main Incomer', 'Warehouse', 27389],
-    ['Main Incomer', 'Unmetered / losses', 15311],
+    ['Main Incomer', 'Area A', 107678],
+    ['Main Incomer', 'Area B', 137993],
+    ['Main Incomer', 'Utilities', 104412],
+    ['Main Incomer', 'Warehouse', 27275],
+    ['Main Incomer', 'Unmetered / losses', 15216],
   ] as const;
   const legsOf = (rows: string[][]) =>
     rows
@@ -92,12 +94,12 @@ test.describe('v2 plant gadgets', () => {
       .filter((r) => r[0] === 'Main Incomer')
       .map((r) => [r[0], r[1], Math.round(Number(r[2]))]);
 
-  test('sankey: the fixture plant, last 30 days (394,823 in, 379,511 metered, 15,311 unmetered)', async ({
+  test('sankey: the fixture plant, last 30 days (392,575 in, 377,359 metered, 15,216 unmetered)', async ({
     page,
   }) => {
     await page.goto(`${PAGES[2][1]}${BASE}`);
     await expect(page.locator('.pl-note')).toContainText(
-      'Main Incomer 394,823 kWh = metered areas 379,511 kWh + unmetered / losses 15,311 kWh (3.9 %)',
+      'Main Incomer 392,575 kWh = metered areas 377,359 kWh + unmetered / losses 15,216 kWh (3.9 %)',
     );
     const rows = await csvRows(page);
     expect(legsOf(rows)).toEqual(SANKEY_LEGS.map((l) => [...l]));
@@ -106,7 +108,7 @@ test.describe('v2 plant gadgets', () => {
         .slice(1)
         .filter((r) => r[0] === p)
         .reduce((s, r) => s + Number(r[2]), 0);
-    expect(Math.abs(under('Utilities') - 105116)).toBeLessThan(1);
+    expect(Math.abs(under('Utilities') - 104412)).toBeLessThan(1);
   });
 
   test('sankey: a retired meter in the energy answer is not drawn and not counted', async ({
@@ -167,7 +169,7 @@ test.describe('v2 plant gadgets', () => {
       });
     });
     await page.goto(`${PAGES[2][1]}${BASE}`);
-    await expect(page.locator('.pl-note')).toContainText('Main Incomer 394,823 kWh');
+    await expect(page.locator('.pl-note')).toContainText('Main Incomer 392,575 kWh');
     const rows = await csvRows(page);
     expect(rows.flat().join(' ')).not.toContain('Ghost');
     expect(legsOf(rows)).toEqual(SANKEY_LEGS.map((l) => [...l]));
