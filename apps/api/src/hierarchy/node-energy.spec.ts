@@ -1,7 +1,7 @@
 import { layoutHierarchy, planNodeEnergy, type HierarchyNodeInput } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { EnergyRecord, HistoryRepository } from '../history/history.repository';
-import { NodeEnergyService, parseNodeEnergyQuery } from './node-energy.service';
+import { coverageShare, NodeEnergyService, parseNodeEnergyQuery } from './node-energy.service';
 
 const n = (
   id: string,
@@ -91,6 +91,35 @@ describe('parseNodeEnergyQuery', () => {
   });
 });
 
+describe('coverageShare (F-10)', () => {
+  const H = 3_600_000;
+  const t0 = Date.parse('2025-03-10T19:00:00Z');
+  const hour = (k: number, minutes = 60) => ({
+    ts: new Date(t0 + k * H),
+    minutes,
+    expectedMinutes: 60,
+  });
+  const w = (hours: number, nowHours = 100) => ({
+    from: t0,
+    to: t0 + hours * H,
+    now: t0 + nowHours * H + 20 * 60_000,
+  });
+  it('counts the minutes of the WHOLE period, so a day with no bucket at all is missing', () => {
+    expect(coverageShare([hour(0), hour(1)], w(4))).toBe(0.5);
+    expect(coverageShare([hour(0), hour(1), hour(2), hour(3)], w(4))).toBe(1);
+  });
+  it('estimated gap minutes count as covered; a bucket never counts more than its expected minutes', () => {
+    expect(coverageShare([hour(0, 60), hour(1, 90)], w(2))).toBe(1);
+    expect(coverageShare([hour(0, 54), hour(1)], w(2))).toBeCloseTo(114 / 120, 10);
+  });
+  it('does not judge the hour in progress, and a period not yet judged gives null', () => {
+    // now is 20 minutes into hour 2: only hours 0 and 1 are judged
+    expect(coverageShare([hour(0), hour(1), hour(2, 20)], w(4, 2))).toBe(1);
+    expect(coverageShare([], w(4, 0))).toBeNull();
+    expect(coverageShare([hour(0)], { from: t0, to: t0 + H, now: t0 + 10 * 60_000 })).toBeNull();
+  });
+});
+
 describe('NodeEnergyService', () => {
   const T0 = new Date('2025-03-10T19:00:00Z');
   const ids: Record<string, number> = {
@@ -113,18 +142,29 @@ describe('NodeEnergyService', () => {
     complete: true,
     ...extra,
   });
-  const make = (rows: EnergyRecord[], disabled: string[] = [], latestRows: unknown[] = []) => {
+  const make = (
+    rows: EnergyRecord[],
+    disabled: string[] = [],
+    latestRows: unknown[] = [],
+    noTag: string[] = [],
+    retiredAt: Record<string, Date> = {},
+    startsAt: Record<string, Date> = {},
+  ) => {
     const hist = {
+      analogTagCounts: async () =>
+        Object.entries(startsAt).map(([device_id, enabled_at]) => ({ device_id, enabled_at })),
+      firstAnalogSamples: async () => [],
       listDevices: async () =>
         Object.keys(ids).map((id) => ({
           id,
           name: id,
+          retired_at: retiredAt[id] ?? null,
           enabled: !disabled.includes(id),
           unit_id: ids[id],
         })),
       findTags: async (pairs: ReadonlyArray<readonly [string, string]>) =>
         pairs
-          .filter(([d]) => ids[d] !== undefined)
+          .filter(([d]) => ids[d] !== undefined && !noTag.includes(d))
           .map(([d, key]) => ({ id: ids[d], device_id: d, key, unit: 'Wh', is_counter: true })),
       energy: async () => rows,
       unallocated: async () => [],
@@ -201,6 +241,124 @@ describe('NodeEnergyService', () => {
     expect(r2.nodes.find((x) => x.nodeId === 'area-2')!.coverage!.missing).toEqual([
       { id: 'y', name: 'Y', reason: 'no_data' },
     ]);
+  });
+
+  it('F-10: a meter left out by its setup says "setup incomplete", never communication lost (answer 22)', async () => {
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000)];
+    const r = await make(rows, [], [], ['d-y']).nodeEnergy(q);
+    const area2 = r.nodes.find((x) => x.nodeId === 'area-2')!;
+    expect(area2.coverage?.missing).toEqual([{ id: 'y', name: 'Y', reason: 'setup_no_tag' }]);
+  });
+
+  it('F-10: an online meter that never recorded the energy tag is "no energy reading" (answer 44)', async () => {
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000)];
+    const online = [{ device_id: 'd-y', key: 'p_total', quality: 0, time: new Date() }];
+    const r = await make(rows, [], online).nodeEnergy(q);
+    expect(r.nodes.find((x) => x.nodeId === 'area-2')!.coverage?.missing).toEqual([
+      { id: 'y', name: 'Y', reason: 'no_energy_reading' },
+    ]);
+  });
+
+  it('F-10: a share of the period gives missing under 90% and low at 90 to 95%; the loss is a dash for both (answers 18, 19, 134)', async () => {
+    const at = (tag: number, wh: number, minutes: number) =>
+      rec(tag, wh, { minutes: String(minutes) });
+    const base = (yMinutes: number) => [
+      rec(1, 100_000),
+      rec(2, 40_000),
+      rec(3, 30_000),
+      rec(4, 20_000),
+      at(5, 10_000, yMinutes),
+    ];
+    const full = await make(base(60)).nodeEnergy(q);
+    expect(full.nodes.find((x) => x.nodeId === 'plant')).toMatchObject({ unmeteredTotal: 30 });
+    expect(full.devices.find((d) => d.deviceId === 'd-y')).toMatchObject({ coverage: 1 });
+
+    const low = await make(base(56)).nodeEnergy(q);
+    const plantLow = low.nodes.find((x) => x.nodeId === 'plant')!;
+    expect(plantLow.unmeteredTotal).toBeNull();
+    expect(plantLow.total).toBe(100);
+    expect(plantLow.unmeteredCoverage?.low).toMatchObject([{ id: 'y', name: 'Y' }]);
+    expect(plantLow.unmeteredCoverage?.missing).toEqual([]);
+
+    const online = [{ device_id: 'd-y', key: 'e_act_del', quality: 0, time: new Date() }];
+    const gone = await make(base(30), [], online).nodeEnergy(q);
+    const a2 = gone.nodes.find((x) => x.nodeId === 'area-2')!;
+    expect(a2.total).toBe(30); // the energy it has is still summed
+    expect(a2.coverage?.missing).toMatchObject([{ id: 'y', reason: null, pct: 0.5 }]);
+    expect(gone.nodes.find((x) => x.nodeId === 'plant')!.unmeteredTotal).toBeNull();
+  });
+
+  it('F-10: a meter retired inside the window is judged up to its retirement date (answer D4)', async () => {
+    const retiredAt = { 'd-y': new Date(T0.getTime() + 30 * 60_000) };
+    const run = async (minutes: string) => {
+      const rows = [
+        rec(1, 100_000),
+        rec(2, 40_000),
+        rec(3, 30_000),
+        rec(4, 20_000),
+        rec(5, 10_000, { minutes }),
+      ];
+      const r = await make(rows, ['d-y'], [], [], retiredAt).nodeEnergy({
+        ...q,
+        deviceIds: ['d-y'],
+      });
+      return r.devices.find((d) => d.deviceId === 'd-y')!;
+    };
+    // full data up to the retirement hour: not flagged
+    expect((await run('60')).coverage).toBe(1);
+    // a gap before the retirement is real missing data
+    expect((await run('30')).coverage).toBe(0.5);
+  });
+
+  it('F-10: a meter retired two hours into a four-hour window is judged for those two hours only (answer D4)', async () => {
+    const at = (h: number, wh = 10_000) =>
+      rec(5, wh, { ts: new Date(T0.getTime() + h * 3_600_000) });
+    const long = { ...q, to: new Date(T0.getTime() + 4 * 3_600_000), deviceIds: ['d-y'] };
+    const retiredAt = { 'd-y': new Date(T0.getTime() + 2 * 3_600_000) };
+    const ok = await make([at(0), at(1)], ['d-y'], [], [], retiredAt).nodeEnergy(long);
+    expect(ok.devices[0]!.coverage).toBe(1);
+    const gap = await make([at(0)], ['d-y'], [], [], retiredAt).nodeEnergy(long);
+    expect(gap.devices[0]!.coverage).toBe(0.5);
+  });
+
+  it('F-10: buckets from before a meter was (re-)enabled do not hide a gap after it (answer D3)', async () => {
+    const at = (h: number) => rec(5, 10_000, { ts: new Date(T0.getTime() + h * 3_600_000) });
+    const long = { ...q, to: new Date(T0.getTime() + 4 * 3_600_000), deviceIds: ['d-y'] };
+    const late = { 'd-y': new Date(T0.getTime() + 2 * 3_600_000) };
+    const gap = await make([at(0), at(1), at(3)], [], [], [], {}, late).nodeEnergy(long);
+    expect(gap.devices[0]!.coverage).toBe(0.5);
+    const ok = await make([at(0), at(1), at(2), at(3)], [], [], [], {}, late).nodeEnergy(long);
+    expect(ok.devices[0]!.coverage).toBe(1);
+  });
+
+  it('F-10: a meter is measured from the later of its enabled_at and first reading, as data health does (#286)', async () => {
+    const half = rec(5, 10_000, { minutes: '30' });
+    const rows = [rec(1, 100_000), rec(2, 40_000), rec(3, 30_000), rec(4, 20_000), half];
+    const late = new Date(T0.getTime() + 30 * 60_000);
+    const withStart = await make(rows, [], [], [], {}, { 'd-y': late }).nodeEnergy(q);
+    expect(withStart.devices.find((d) => d.deviceId === 'd-y')!.coverage).toBe(1);
+    // no known start: the whole hour counts, 30 of 60 minutes
+    const without = await make(rows).nodeEnergy(q);
+    expect(without.devices.find((d) => d.deviceId === 'd-y')!.coverage).toBe(0.5);
+  });
+
+  it('F-10: a device-only call gives a reason only for a meter with no data, or one that is offline now (answers 10, 44)', async () => {
+    const dq = { ...q, deviceIds: ['d-y'] };
+    const online = [{ device_id: 'd-y', key: 'e_act_del', quality: 0, time: new Date() }];
+    const part = rec(5, 10_000, { minutes: '30' });
+    // some data (50%), online now: the share says it, no reason
+    const a = await make([part], [], online).nodeEnergy(dq);
+    expect(a.devices[0]!.coverage).toBe(0.5);
+    expect(a.devices[0]!.reason).toBeUndefined();
+    // some data, offline now: communication lost
+    const b = await make([part]).nodeEnergy(dq);
+    expect(b.devices[0]!.reason).toBe('communication_lost');
+    // no data at all, online with the tag recorded: no data in period
+    const c = await make([], [], online).nodeEnergy(dq);
+    expect(c.devices[0]!.reason).toBe('no_data');
+    // enough data: no look-up result is shown
+    const d = await make([rec(5, 10_000)], [], online).nodeEnergy(dq);
+    expect(d.devices[0]!.reason).toBeUndefined();
   });
 
   it('B-2: a retired meter is neither counted nor listed as missing; full data has no missing list', async () => {

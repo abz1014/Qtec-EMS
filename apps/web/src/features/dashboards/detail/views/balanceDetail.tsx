@@ -1,5 +1,11 @@
 import { Link } from 'react-router-dom';
-import { coverageNote, toSiteIso } from '@qtech-ems/contracts';
+import {
+  balanceEstimatedNote,
+  coverageNote,
+  estimatedPart,
+  isIncomplete,
+  toSiteIso,
+} from '@qtech-ems/contracts';
 import { buildBarOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { useEnergyBalance } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
@@ -45,6 +51,9 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
   const hour = period.grain === 'hour';
   const stamps = b.series.map((s) => Date.parse(s.ts));
   const labels = stamps.map((t) => (hour ? fmtSiteDateTime(t).slice(-5) : fmtSiteDate(t).slice(5)));
+  // an incomplete balance states no difference for the period, so not for its hours or days either (answers 18, 134)
+  const incomplete = isIncomplete(b.coverage);
+  const diffOf = (v: number | null) => (incomplete ? null : v);
   const option = buildBarOption({
     categories: labels,
     series: [
@@ -63,7 +72,7 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
   option.series.push({
     type: 'line',
     name: 'Difference',
-    data: b.series.map((s) => s.residualKwh),
+    data: b.series.map((s) => diffOf(s.residualKwh)),
     smooth: false,
     connectNulls: false,
     showSymbol: b.series.length <= 40,
@@ -165,8 +174,20 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
         />
       ),
       summary: [
-        { label: 'Incomer', value: fmtDigits(S.incomerKwh, 0, UNIT), note: b.incomer.name },
-        { label: `Sum of ${b.children.length} below`, value: fmtDigits(S.childrenKwh, 0, UNIT) },
+        {
+          label: 'Incomer',
+          value: fmtDigits(S.incomerKwh, 0, UNIT),
+          note: [b.incomer.name, estimatedPart(S.incomerEstimatedKwh, (v) => fmtDigits(v, 0, ''))]
+            .filter(Boolean)
+            .join(', incl. '),
+        },
+        {
+          label: `Sum of ${b.children.length} below`,
+          value: fmtDigits(S.childrenKwh, 0, UNIT),
+          ...(estimatedPart(S.childrenEstimatedKwh, (v) => fmtDigits(v, 0, ''))
+            ? { note: `incl. ${estimatedPart(S.childrenEstimatedKwh, (v) => fmtDigits(v, 0, ''))}` }
+            : {}),
+        },
         {
           label: 'Difference',
           value: fmtDigits(S.residualKwh, 0, UNIT),
@@ -175,7 +196,9 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
         {
           label: 'Difference share',
           value: S.residualPct === null ? '—' : `${fmtDigits(S.residualPct, 1)}%`,
-          note: 'Of the incomer',
+          note: balanceEstimatedNote(S)
+            ? `Of the incomer. ${balanceEstimatedNote(S)}`
+            : 'Of the incomer',
         },
         {
           label: 'Data quality',
@@ -184,7 +207,10 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
         },
       ],
       notes: [
-        'Totals cover the intervals where the incomer and at least one child have a reading.',
+        incomplete
+          ? 'Totals add up every interval each meter has a reading for.'
+          : 'Totals cover the intervals where the incomer and at least one child have a reading.',
+        ...(balanceEstimatedNote(S) ? [`${balanceEstimatedNote(S)}.`] : []),
         ...(coverageNote(b.coverage)
           ? [`Difference left blank: ${coverageNote(b.coverage)}.`]
           : []),
@@ -205,8 +231,8 @@ export function useBalanceDetail(d: DetailCtx): DetailResult {
           hour ? fmtSiteDateTime(stamps[i]!) : fmtSiteDate(stamps[i]!),
           s.incomerKwh,
           s.childrenKwh,
-          s.residualKwh,
-          s.residualPct,
+          diffOf(s.residualKwh),
+          diffOf(s.residualPct),
           s.quality,
         ]),
       },
