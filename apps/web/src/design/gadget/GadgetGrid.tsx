@@ -51,10 +51,23 @@ export function cellStyle(c: GridCell): CSSProperties {
 /** The card grid of a dashboard (mockup `EMS.grid`). Rows share the available height; the page scrolls below the minimum. */
 export function GadgetGrid({ cells, children, ...layout }: GadgetGridProps) {
   const kids = Array.isArray(children) ? children : [children];
+  // --ems-row-min and --ems-span repeat the minimum for CSS, where rows must grow (held-energy note)
   return (
-    <div className="ems-grid" style={gridStyle(layout)}>
+    <div
+      className="ems-grid"
+      style={
+        {
+          ...gridStyle(layout),
+          '--ems-row-min': `${layout.minRow ?? GRID_DEFAULT_MIN_ROW}px`,
+        } as CSSProperties
+      }
+    >
       {cells.map((c, i) => (
-        <div key={i} className="ems-cell" style={cellStyle(c)}>
+        <div
+          key={i}
+          className="ems-cell"
+          style={{ ...cellStyle(c), '--ems-span': c.h ?? 1 } as CSSProperties}
+        >
           {kids[i]}
         </div>
       ))}

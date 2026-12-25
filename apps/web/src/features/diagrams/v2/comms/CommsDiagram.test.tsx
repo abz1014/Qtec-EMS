@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import { Profiler, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { CommsDiagram } from './CommsDiagram';
@@ -9,6 +9,10 @@ import { buildCommsModel } from './model';
 import { genTopology } from './testData';
 
 const NOW = Date.UTC(2026, 11, 7, 10, 0, 0);
+/** DOM elements one meter may add to the diagram. */
+const PER_METER = 12;
+/** DOM elements not tied to a meter at 8 connections: 130 today (2530 in all, 200 of them meters at 12 each), plus room for small changes. */
+const OTHER_ELEMENTS = 300;
 const model = (
   conns: number,
   per: number,
@@ -130,14 +134,32 @@ describe('CommsDiagram', () => {
     expect(n.querySelector('.cm-ico.idle')).toBeTruthy();
   });
 
-  it('renders 200 meters in under 500 ms', () => {
-    const m = model(8, 25);
-    const t0 = performance.now();
-    const { container } = r(<CommsDiagram model={m} onOpen={() => undefined} />);
-    const ms = performance.now() - t0;
-    expect(container.querySelectorAll('.cm-meter')).toHaveLength(200);
-    expect(ms).toBeLessThan(500);
-    expect(layoutOf(m).blocks).toHaveLength(8);
+  // No wall-clock limit here (it failed on a busy PC): the time is checked alone by `pnpm bench`
+  // (CommsDiagram.perf.test.ts). Here: one commit, no update loop, few elements per meter and in total.
+  it('renders 200 meters in one commit with a fixed number of elements each', () => {
+    const draw = (conns: number, per: number) => {
+      const commits = vi.fn();
+      const { container, unmount } = r(
+        <Profiler id="comms" onRender={commits}>
+          <CommsDiagram model={model(conns, per)} onOpen={() => undefined} />
+        </Profiler>,
+      );
+      const out = {
+        commits: commits.mock.calls.length,
+        meters: container.querySelectorAll('.cm-meter').length,
+        elements: container.querySelectorAll('*').length,
+      };
+      unmount();
+      return out;
+    };
+    const small = draw(8, 5);
+    const large = draw(8, 25);
+    expect(large.meters).toBe(200);
+    expect(large.commits).toBe(1);
+    const perMeter = (large.elements - small.elements) / (large.meters - small.meters);
+    expect(perMeter).toBeLessThanOrEqual(PER_METER);
+    expect(large.elements).toBeLessThanOrEqual(200 * PER_METER + OTHER_ELEMENTS);
+    expect(layoutOf(model(8, 25)).blocks).toHaveLength(8);
   });
 });
 
