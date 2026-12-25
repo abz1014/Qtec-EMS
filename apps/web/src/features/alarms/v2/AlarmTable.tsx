@@ -4,6 +4,8 @@ import { Menu, type MenuItem } from '@/design';
 import type { AlarmV2Dto } from './contract';
 import { LiveDuration } from './LiveDuration';
 import {
+  RAISED_SHORT,
+  raisedToAlarm,
   NO_ACK_REASON,
   NO_ACK_REASON_ID,
   NO_SHELVE_REASON,
@@ -102,6 +104,7 @@ function Row({
         <span className={`alarms-st ${active ? 'active' : 'cleared'}`}>
           {active ? 'Active' : 'Cleared'}
         </span>
+        {raisedToAlarm(a) && <span className="alarms-shelf">{RAISED_SHORT}</span>}
         {shelved && a.shelvedUntil && (
           <span
             className="alarms-shelf"

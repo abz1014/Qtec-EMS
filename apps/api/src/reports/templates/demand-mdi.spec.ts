@@ -76,6 +76,18 @@ describe('Demand / MDI template', () => {
     expect(m.chart).toMatchObject({ limit: { value: 1000, label: 'Contract MDI' } });
   });
 
+  it("counts periods above the site's MDI warning level when one is entered", async () => {
+    const m = await demandMdiTemplate().build(
+      fakePorts({
+        samples,
+        settings: { contractMdiKw: 1000, emissionFactorKgPerKwh: null, mdiAlarmPct: 96 },
+      }),
+      params({ template: 'demand_mdi', sources: [] }),
+      new AbortController().signal,
+    );
+    expect(kpi(m, 'Periods above 96 %').value).toBe('1');
+  });
+
   it('says "Contract MDI not set" and shows dashes when the MDI is unset', async () => {
     const m = await run([], null);
     expect(kpi(m, 'Contract MDI')).toMatchObject({ value: '—', note: 'Contract MDI not set' });
