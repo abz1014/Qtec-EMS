@@ -1113,6 +1113,80 @@ describe('alarm catch-up after a stop (e2e)', () => {
     ).toMatchObject({ state: 'active_acked' });
   });
 
+  /** The windows on record, in minutes before B. */
+  const onRecord = async (): Promise<[number, number][]> => {
+    const r = await pg.query(
+      `SELECT value FROM app.site_setting WHERE site_id = 's1' AND key = 'alarm_catchup_pending'`,
+    );
+    return (r.rows[0]?.value.windows ?? []).map((w: Body) => [(B - w.from) / M, (B - w.to) / M]);
+  };
+
+  it('windows do not pile up on record behind one that never succeeds (F-9b)', async () => {
+    await openSince(700, 690);
+    const id = await openIncident();
+    await store([...span(299, 191, 270), ...span(190, 150, 200)]);
+    await setAliveRaw(B - 2 * M);
+    await pending([600, 500], [299, 150]);
+    const spy = failWindow(600);
+    try {
+      for (let restart = 0; restart < 5; restart++) {
+        await start();
+        await host.flush();
+        // the window that cannot be read, and the one that holds the proven end: nothing else
+        expect(await onRecord()).toEqual([
+          [600, 500],
+          [299, 150],
+        ]);
+        await stop();
+        await setAliveRaw(B - 2 * M);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+    await start();
+    await host.flush();
+    expect(await incident(id)).toEqual({ ago: 190, approximate: false });
+    expect(await onRecord()).toEqual([]);
+  }, 90_000);
+
+  it('an alarm the stored minutes already show as ended before the stop gets no exact end (F-9b)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    // normal from -280, but the live readings were missing: the alarm was still open at the stop at -30
+    await store([...span(299, 281, 270), ...span(280, 1, 200)]);
+    await setAliveRaw(B - 30 * M);
+    await start();
+    await host.flush();
+    expect((await incident(id)).approximate).toBe(true);
+  });
+
+  it('nor does the recorded history give one to such an alarm in a later window (F-9b)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    await setAlive(null);
+    await start();
+    await host.flush();
+    await stop();
+    await store([...span(299, 281, 270), ...span(280, 100, 200)]);
+    await setAliveRaw(B - 2 * M);
+    await pending([200, 100]);
+    await start();
+    await host.flush();
+    expect((await incident(id)).approximate).toBe(true);
+  });
+
+  it('an end marked as not seen is corrected once an older window proves it (F-9b, answer 201)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    await store([...span(299, 261, 270), ...span(260, 240, 200), ...span(9, 1, 200)]);
+    await setAliveRaw(B - 40 * M);
+    await pending([299, 240]);
+    await twoStarts(299, async () => expect((await incident(id)).approximate).toBe(true));
+    expect(await incident(id)).toEqual({ ago: 260, approximate: false });
+    const [r] = await alarms();
+    expect(r.detail.endNotSeen).toBe(false);
+  }, 60_000);
+
   it('a warning raised to alarm level is not the end of the condition (F-9b, answer 201)', async () => {
     // the built-in voltage rule: one value is one alarm, the warning gives way to the alarm
     const first = ruleId;

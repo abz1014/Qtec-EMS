@@ -14,6 +14,11 @@ export const MAX_MISSING_MIN = 2;
  * 196: the real end from the data, otherwise approximate).
  */
 export class SeenMinutes {
+  /**
+   * Alarms (engine key) that were on at the window's start although the stored minutes before it already show them
+   * ended: the live readings were missing while the service ran. Value = the latest end still "at the start".
+   */
+  readonly offBefore = new Map<string, number>();
   private readonly last = new Map<string, number>();
   /** `[first missing minute, next good minute)` of runs longer than `MAX_MISSING_MIN`. */
   private readonly holes = new Map<string, [number, number][]>();
