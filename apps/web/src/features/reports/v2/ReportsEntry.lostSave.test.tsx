@@ -1,0 +1,48 @@
+import { fireEvent, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { backend, wrap } from '@/features/setup/testBackend';
+import { ReportsEntry } from './ReportsEntry';
+
+// jsdom has no canvas: a real chart throws when it is taken down
+vi.mock('@/design/charts', async (orig) => ({
+  ...(await orig<typeof import('@/design/charts')>()),
+  EChart: () => <div data-testid="chart" />,
+}));
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('saving a report whose answer was lost', () => {
+  it('says it may have been saved, keeps the report and sends nothing again', async () => {
+    const { qc, calls } = backend('engineer', (method, path) =>
+      method === 'POST' && path === '/library/items'
+        ? new Response('<html>Bad gateway</html>', { status: 502 })
+        : undefined,
+    );
+    wrap(qc, <ReportsEntry />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate report' }));
+    // "Save" on the parameter card: the run is saved as soon as it is made
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(
+      await screen.findByText(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      ),
+    ).toBeInTheDocument();
+    // an error: announced at once, in the error colour, on its own line
+    expect(screen.getByRole('alert')).toHaveClass('rep-msg', 'rep-msg-bad');
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeEnabled();
+    expect(calls.filter((c) => c.method === 'POST' && c.path === '/library/items')).toHaveLength(1);
+  });
+
+  it('keeps its own words when the save is refused with 403', async () => {
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'POST' && path === '/library/items'
+        ? new Response('{"statusCode":403,"message":"Forbidden"}', { status: 403 })
+        : undefined,
+    );
+    wrap(qc, <ReportsEntry />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This run could not be saved.');
+    expect(screen.queryByText(/did not answer/)).toBeNull();
+  });
+});
