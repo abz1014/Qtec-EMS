@@ -24,6 +24,7 @@ import {
 } from './DemandSource';
 import { DEMAND_CLEAR_TEXT } from './demandClear';
 import { DeleteRuleButton } from './DeleteRuleButton';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
   high: 'High',
@@ -137,6 +138,7 @@ function DemandRuleCard({
     (pinMissing ? 'Choose the meter to read' : null) ??
     (!dirty ? 'No changes to save' : null);
 
+  const onceSave = useOneAtATime();
   const save = useMutation({
     mutationFn: () => {
       if (docDirty) {
@@ -192,7 +194,7 @@ function DemandRuleCard({
     setNote(null);
     setSrcErr(null);
     if (reason) return;
-    save.mutate();
+    void onceSave(() => save.mutateAsync().catch(() => undefined));
   };
   const label = `${rule.name}, ${scopeName}`;
   return (
@@ -353,6 +355,7 @@ function AddDemandRule({
   const [source, setSource] = useState<DemandSourceValue>(SUM_SOURCE);
   const [msg, setMsg] = useState<string | null>(null);
   const [srcErr, setSrcErr] = useState<string | null>(null);
+  const once = useOneAtATime();
   const create = useMutation({
     mutationFn: () =>
       api.createAlarmRuleDoc({
@@ -449,7 +452,7 @@ function AddDemandRule({
             onClick={() => {
               setMsg(null);
               setSrcErr(null);
-              create.mutate();
+              void once(() => create.mutateAsync().catch(() => undefined));
             }}
             disabled={create.isPending}
             disabledReason={reason ?? undefined}
