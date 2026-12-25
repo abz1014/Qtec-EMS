@@ -1,4 +1,6 @@
 import {
+  buildCoverage,
+  coverageNote,
   bucketStarts,
   EMPTY_TARIFF,
   isPeakHour,
@@ -16,6 +18,8 @@ import {
   type TariffDoc,
   type TariffVersion,
 } from '@qtech-ems/contracts';
+import * as engine from '../engine';
+import { mockHierarchy } from './hierarchy';
 import { json, type MockHandler } from './types';
 
 const HOUR = 3_600_000;
@@ -221,6 +225,26 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
   };
 }
 
+/** As the API's partial-cost sentence: the meters of the selection (empty = all) that are offline in the mock. */
+function offlineNote(nodeIds: string | null): string | null {
+  const nodes = mockHierarchy().nodes;
+  const wanted = new Set(nodeIds ? nodeIds.split(',') : []);
+  const selected = (id: string | null): boolean => {
+    const n = nodes.find((x) => x.id === id);
+    return !!n && (wanted.has(n.id) || selected(n.parentId));
+  };
+  return coverageNote(
+    buildCoverage(
+      nodes
+        .filter((n) => n.deviceId && (wanted.size === 0 || selected(n.id)))
+        .map((n) => {
+          const lost = engine.offlineSinceOf(n.deviceId!) !== null;
+          return { name: n.name, hasData: !lost, reason: lost ? 'communication_lost' : null };
+        }),
+    ),
+  );
+}
+
 /** Real-mode mock handler for /cost (owner: K1). `configured: false` until a tariff is stored in the session. */
 export const costHandler: MockHandler = ({ path, method, body, url, headers }) => {
   const vr = versionsHandler(path, method, body, headers);
@@ -267,7 +291,17 @@ export const costHandler: MockHandler = ({ path, method, body, url, headers }) =
         400,
       );
     }
-    return json(mockCost(from, to, grain as 'day' | 'month' | 'total'));
+    const cost = mockCost(from, to, grain as 'day' | 'month' | 'total');
+    const note = cost.configured ? offlineNote(url.searchParams.get('nodeIds')) : null;
+    return json(
+      note
+        ? {
+            ...cost,
+            incomplete: true,
+            warnings: [...cost.warnings, `The total is partial: ${note}.`],
+          }
+        : cost,
+    );
   }
   return undefined;
 };

@@ -11,7 +11,7 @@
  */
 import {
   combineCoverage,
-  hasMissing,
+  isIncomplete,
   makeNodeLayout,
   planBalance,
   siteParts,
@@ -234,14 +234,18 @@ export function rankAreas(
   else if (ix.root)
     for (const k of meteredKids(ix, ix.root.nodeId, retired))
       add(k.nodeId, k.name, k.total, coverageOfNode(k));
-  const coverage = combineCoverage(cov);
+  // the loss compares the incomer with the areas: the API's coverage of both sides decides (answers 18, 134)
+  const sideCov =
+    bal && ix.root && isIncomplete(ix.root.unmeteredCoverage) ? ix.root.unmeteredCoverage : null;
+  const own = combineCoverage(cov);
+  const coverage = isIncomplete(own) ? own : (sideCov ?? own);
   rows.sort((a, b) => a.value - b.value);
   const total = rows.reduce((s, r) => s + r.value, 0);
   let incomer: AreaRanking['incomer'] = null;
   if (bal && bal.kwh !== null) {
     // rows above the incomer (a reading missing on one side): no loss is stated rather than a negative one
     // a meter without data counts as nothing, so the loss would be inflated: none is stated then (B-2)
-    const loss = hasMissing(coverage) ? -1 : Math.round((bal.kwh - total) * 1e6) / 1e6;
+    const loss = isIncomplete(coverage) ? -1 : Math.round((bal.kwh - total) * 1e6) / 1e6;
     incomer = {
       name: bal.name,
       kwh: bal.kwh,
@@ -249,7 +253,7 @@ export function rankAreas(
       lossPct: loss >= 0 && bal.kwh > 0 ? (100 * loss) / bal.kwh : null,
     };
   }
-  return { rows, total, incomer, coverage: hasMissing(coverage) ? coverage : null };
+  return { rows, total, incomer, coverage: isIncomplete(coverage) ? coverage : null };
 }
 
 /* ---------- 5b. meter ranking by day ---------- */
@@ -478,7 +482,10 @@ export function buildFlow(
   });
   const coverageOut = () => {
     const c = combineCoverage(cov);
-    return hasMissing(c) ? c : null;
+    if (isIncomplete(c)) return c;
+    // the incomer side too: a low-covered incomer or feeder makes the loss a dash (answers 18, 134)
+    const side = !picks && siteBalance(data, retired) ? ix.root?.unmeteredCoverage : null;
+    return isIncomplete(side) ? side : null;
   };
   const empty = (rootName: string): Flow => ({
     nodes,
