@@ -415,7 +415,8 @@ function Test-Energy {
         $diff = $null
         if ($null -ne $got) { $diff = [math]::Round($got - $sim, 3) }
         $rows += [pscustomobject]@{ device = $id; simulatorWh = $sim; apiWh = $got; differenceWh = $diff }
-        if ($sim -le 0) { $unknown += "$id (simulator counter did not move)"; continue }
+        if ($sim -lt 0) { $bad += "$id the simulator counter went back (it was reset)"; continue }
+        if ($sim -eq 0) { $unknown += "$id (simulator counter did not move)"; continue }
         if ($null -eq $got) { $bad += "$id the API reports no energy"; continue }
         if ([math]::Abs($diff) -gt $worst) { $worst = [math]::Abs($diff) }
         if ([math]::Abs($diff) -gt $Limits.EnergyToleranceWh) { $bad += "$id differs by $diff Wh" }

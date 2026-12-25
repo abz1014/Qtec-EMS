@@ -516,9 +516,11 @@ function Get-Checks {
     $foreign = Get-ForeignList
     $checks += Test-Count 'meters' 'Only simulated meters in the database' $foreign.Count 0
 
+    # quality 2 rows are "no data" markers, not readings: the collector writes two of them a millisecond apart
+    $real = "$inRun AND quality <> 2"
     $dup = Invoke-Sql @"
-SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $inRun) a WHERE d < interval '1 second')
-     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $inRun) b WHERE d < interval '1 second')
+SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $real) a WHERE d < interval '1 second')
+     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $real) b WHERE d < interval '1 second')
      + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $inRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
 "@
     $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) $lim.MaxDuplicates

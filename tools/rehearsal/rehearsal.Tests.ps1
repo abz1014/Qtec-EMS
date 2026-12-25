@@ -218,6 +218,14 @@ Describe 'verdict: energy' {
         $a['mtr-13'] = $null
         (Test-Energy -From $from -To $to -Api $a -Meters 10 -Limits $lim).Check.verdict | Should Be 'FAIL'
     }
+    It 'fails when a simulator counter went back' {
+        $from = @{}; $to = @{}; $api = @{}
+        foreach ($u in (Get-UnitIds 10)) { $from["$u"] = 1000; $to["$u"] = 2000; $api["mtr-$u"] = 1.0 }
+        $to['12'] = 5
+        $r = Test-Energy -From ([pscustomobject]$from) -To ([pscustomobject]$to) -Api $api -Meters 10 -Limits $lim
+        $r.Check.verdict | Should Be 'FAIL'
+        $r.Check.detail | Should Match 'mtr-12 the simulator counter went back'
+    }
     It 'says NOT CHECKED, never PASS, when the counters were not written down' {
         (Test-Energy -From $null -To $to -Api (New-Api 100) -Meters 10 -Limits $lim).Check.verdict | Should Be 'NOT CHECKED'
     }
@@ -306,7 +314,7 @@ Describe 'the script itself' {
         $root = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid())
         $null = New-Item -ItemType Directory -Force -Path (Join-Path $root 'config'), (Join-Path $root 'secrets')
         Set-Content -LiteralPath (Join-Path $root 'config\api.env') -Value 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_rehearsal'
-        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020 -WriteSiteConfig (Join-Path $root 'config\site.yaml')
+        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 39420 -WriteSiteConfig (Join-Path $root 'config\site.yaml')
         return $root
     }
     # names of everything, and size and time of every file (NTFS updates folder times late, so those are not compared)
@@ -320,13 +328,13 @@ Describe 'the script itself' {
             $env:ProgramData = $data
             $before = Get-Snapshot $root
             $services = Get-ServiceStates
-            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020) -join "`n"
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 39420) -join "`n"
             $code = $LASTEXITCODE
             $code | Should Be 0
             $out | Should Match 'DRY RUN'
             (Get-Snapshot $root) | Should Be $before
             (Get-ServiceStates) | Should Be $services
-            @(Get-NetTCPConnection -LocalPort 59020 -ErrorAction SilentlyContinue).Count | Should Be 0
+            @(Get-NetTCPConnection -LocalPort 39420 -ErrorAction SilentlyContinue).Count | Should Be 0
         } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $root -Recurse -Force }
     }
     It 'refuses ems_demo, and a run without the PC name, writing nothing' {
@@ -336,10 +344,10 @@ Describe 'the script itself' {
         try {
             $env:ProgramData = $data
             $before = Get-Snapshot $root
-            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_demo -InstallFolder $root -SimPort 59020) -join "`n"
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_demo -InstallFolder $root -SimPort 39420) -join "`n"
             $LASTEXITCODE | Should Be 2
             $out | Should Match 'ems_demo'
-            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 59020 -Run) -join "`n"
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $root -SimPort 39420 -Run) -join "`n"
             $LASTEXITCODE | Should Be 2
             $out | Should Match 'ConfirmComputerName'
             (Get-Snapshot $root) | Should Be $before
@@ -421,7 +429,7 @@ Describe 'the script ends by itself' {
         $d = New-Temp
         # stands in for the meter simulator on both its ports; notes the commands it got
         $sim = Start-TestShell $d 'sim' @"
-`$b = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 59031); `$b.Start()
+`$b = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 39431); `$b.Start()
 Set-Content '$d\ready' 1
 `$until = (Get-Date).AddSeconds(90)
 while ((Get-Date) -lt `$until) {
@@ -433,14 +441,14 @@ while ((Get-Date) -lt `$until) {
 "@
         for ($i = 0; $i -lt 100 -and -not (Test-Path "$d\ready"); $i++) { Start-Sleep -Milliseconds 200 }
         $null = New-Item -ItemType Directory -Path "$d\install\config"
-        Set-Content -LiteralPath "$d\install\config\site.yaml" -Value (New-SiteConfigText -InstallFolder "$d\install" -Database ems_rehearsal -DbHost 127.0.0.1 -DbPort 59034 -DbUser ems -DbPasswordFile "$d\db-password.txt" -Meters 10 -SimPort 59030 -HealthPort 59033) -Encoding UTF8
-        Set-Content -LiteralPath "$d\install\config\api.env" -Value "DATABASE_URL=postgres://ems@127.0.0.1:59034/ems_rehearsal`nAPI_PORT=59032"
+        Set-Content -LiteralPath "$d\install\config\site.yaml" -Value (New-SiteConfigText -InstallFolder "$d\install" -Database ems_rehearsal -DbHost 127.0.0.1 -DbPort 39434 -DbUser ems -DbPasswordFile "$d\db-password.txt" -Meters 10 -SimPort 39430 -HealthPort 39433) -Encoding UTF8
+        Set-Content -LiteralPath "$d\install\config\api.env" -Value "DATABASE_URL=postgres://ems@127.0.0.1:39434/ems_rehearsal`nAPI_PORT=39432"
         $now = [datetime]::UtcNow
         $drill = { param($id, $status, $started) [ordered]@{ id = $id; kind = 'cable'; day = 1; offsetMin = 0; durationMin = 1; manual = $true; status = $status; startedUtc = $started; restoredUtc = $null; recoveredUtc = $null; recovered = $false; note = ''; unit = $null } }
         $state = [ordered]@{ mode = 'Simulated'; computerName = $env:COMPUTERNAME; startUtc = (Format-Utc $now.AddHours(-1)); endUtc = $null; finished = $false
             lastHeartbeatUtc = (Format-Utc $now); markA = [ordered]@{ done = $true }; markB = $null; unplannedRestarts = @()
-            settings = [ordered]@{ Database = 'ems_rehearsal'; InstallFolder = "$d\install"; Days = 2; Meters = 10; ApiPort = 59032; HealthPort = 59033; SimPort = 59030; ControlPort = 59031
-                SimExe = "$env:windir\System32\PING.EXE"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; MinutesPerDay = 0.1; MaxRunMinutes = $maxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 59034 }
+            settings = [ordered]@{ Database = 'ems_rehearsal'; InstallFolder = "$d\install"; Days = 2; Meters = 10; ApiPort = 39432; HealthPort = 39433; SimPort = 39430; ControlPort = 39431
+                SimExe = "$env:windir\System32\PING.EXE"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; MinutesPerDay = 0.1; MaxRunMinutes = $maxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 39434 }
             limits = [ordered]@{ SettleMinutes = 0; SampleSeconds = 2 }
             drills = @((& $drill 1 'waiting' (Format-Utc $now.AddHours(-1))), (& $drill 2 'pending' $null)) }
         Set-Content -LiteralPath (Join-Path $d 'state.json') -Value ($state | ConvertTo-Json -Depth 6) -Encoding UTF8

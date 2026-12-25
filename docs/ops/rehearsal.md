@@ -109,7 +109,7 @@ At the end the window shows each check and one line `OVERALL`. The same is in `C
 | Buffer lost no rows / empty at the end | readings kept on disk while the database was away all reached the database |
 | Collector memory / API memory flat | neither program slowly used more and more memory |
 | Only simulated meters | no other meter appeared in the database |
-| No duplicates | no reading or event is stored twice |
+| No duplicates | no reading or event is stored twice. Two readings of one value less than 1 s apart count as doubled; "no data" markers are not readings |
 | No gaps | no missing minutes, except where the drill switched the meters or collector off |
 | No counter reset, no bad values | the readings are clean |
 | Energy equals | the energy the web page reports equals what the simulated meters counted, to the watt-hour |
