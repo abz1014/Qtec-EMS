@@ -5,8 +5,8 @@
 -- turning the old meter on again (which clears its retirement date) does not change it. An undone row stays.
 -- Nothing reads or writes the table yet, so no figure changes. node_id has no key to app.hierarchy_node: a tree save
 -- rewrites the nodes.
--- Rules of one row are checks; "once old, once new" among rows not undone are unique indexes; same site, time order
--- along a chain and no loop (A > B > A) are a trigger.
+-- Rules of one row are checks; "once old, once new" among rows not undone are unique indexes; same site, one chain per
+-- place, time order along a chain, no loop (A > B > A) and undo of the newest link only are a trigger.
 -- No Timescale objects, so no `-- ems:pause-jobs` marker.
 -- Down: drops the table and the function (documented loss: every link).
 
@@ -27,6 +27,11 @@ CREATE TABLE app.meter_replacement (
   new_pt_ratio  text,
   new_serial    text,
   note          text,
+  -- what an undo needs to put back (filled by the save, R5-6); all optional
+  old_retired_at_before  timestamptz,
+  old_retired_by_before  text,
+  new_node_before        jsonb,
+  bill_connection_before uuid,
   created_at    timestamptz      NOT NULL DEFAULT now(),
   created_by    text,
   undone_at     timestamptz,
@@ -46,6 +51,14 @@ CREATE TABLE app.meter_replacement (
     AND char_length(new_serial) <= 80 AND char_length(note) <= 500),
   CONSTRAINT meter_replacement_undone_chk CHECK (undone_by IS NULL OR undone_at IS NOT NULL)
 );
+COMMENT ON COLUMN app.meter_replacement.old_retired_at_before IS
+  'Retirement date of the old meter before this link was saved; empty = it had none';
+COMMENT ON COLUMN app.meter_replacement.old_retired_by_before IS
+  'Who had set that retirement date';
+COMMENT ON COLUMN app.meter_replacement.new_node_before IS
+  'The new meter''s own tree node, removed by the save; empty = the meter was unassigned';
+COMMENT ON COLUMN app.meter_replacement.bill_connection_before IS
+  'Utility connection of the old meter before the save moved it; empty = none. No key: the connection may be gone';
 CREATE UNIQUE INDEX meter_replacement_old_uq ON app.meter_replacement (old_device_id) WHERE undone_at IS NULL;
 CREATE UNIQUE INDEX meter_replacement_new_uq ON app.meter_replacement (new_device_id) WHERE undone_at IS NULL;
 CREATE INDEX meter_replacement_site_idx ON app.meter_replacement (site_id);
@@ -55,27 +68,57 @@ CREATE FUNCTION app.meter_replacement_check() RETURNS trigger
 DECLARE
   v_device text;
 BEGIN
+  -- writers of one site take turns, so two of them cannot each add one half of a loop, and a link cannot be added
+  -- to a chain while its newest link is being undone
+  PERFORM pg_advisory_xact_lock(hashtextextended('meter_replacement:' || NEW.site_id, 0));
+  IF NEW.undone_at IS NOT NULL THEN
+    -- only the newest link of a chain can be undone
+    IF TG_OP = 'UPDATE' THEN
+      IF OLD.undone_at IS NULL AND EXISTS (
+        SELECT 1 FROM app.meter_replacement r
+         WHERE r.id <> OLD.id AND r.undone_at IS NULL AND r.old_device_id = OLD.new_device_id
+      ) THEN
+        RAISE EXCEPTION 'undo the later replacement of meter % first', OLD.new_device_id
+          USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_newest_first';
+      END IF;
+    END IF;
+    RETURN NEW;
+  END IF;
+  -- below the undo: an undo still works after the collector moved a meter to another site
   IF (SELECT count(*) FROM public.device
        WHERE id IN (NEW.old_device_id, NEW.new_device_id) AND site_id <> NEW.site_id) > 0 THEN
     RAISE EXCEPTION 'both meters of a replacement must belong to its site'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_same_site';
   END IF;
-  IF NEW.undone_at IS NOT NULL THEN
-    RETURN NEW;
-  END IF;
-  -- writers of one site take turns, so two of them cannot each add one half of a loop
-  PERFORM pg_advisory_xact_lock(hashtextextended('meter_replacement:' || NEW.site_id, 0));
   -- walk forward from the new meter: reaching the old one would close a loop
   v_device := NEW.new_device_id;
   LOOP
     SELECT r.new_device_id INTO v_device FROM app.meter_replacement r
      WHERE r.old_device_id = v_device AND r.undone_at IS NULL AND r.id <> NEW.id;
     EXIT WHEN NOT FOUND;
-    IF v_device = NEW.old_device_id THEN
+    -- reaching the new meter again: a loop is stored already (two REPEATABLE READ writers do not see each other),
+    -- and the walk would never end
+    IF v_device = NEW.old_device_id OR v_device = NEW.new_device_id THEN
       RAISE EXCEPTION 'meter % is already later in this chain', NEW.old_device_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_loop';
     END IF;
   END LOOP;
+  -- one place holds one chain: links that share a meter are at one node, and a node with links only takes a link
+  -- that joins them
+  IF EXISTS (
+    SELECT 1 FROM app.meter_replacement r
+     WHERE r.id <> NEW.id AND r.undone_at IS NULL AND r.site_id = NEW.site_id AND r.node_id <> NEW.node_id
+       AND (r.new_device_id = NEW.old_device_id OR r.old_device_id = NEW.new_device_id)
+  ) OR (
+    EXISTS (SELECT 1 FROM app.meter_replacement r
+             WHERE r.id <> NEW.id AND r.undone_at IS NULL AND r.site_id = NEW.site_id AND r.node_id = NEW.node_id)
+    AND NOT EXISTS (SELECT 1 FROM app.meter_replacement r
+             WHERE r.id <> NEW.id AND r.undone_at IS NULL AND r.site_id = NEW.site_id AND r.node_id = NEW.node_id
+               AND (r.new_device_id = NEW.old_device_id OR r.old_device_id = NEW.new_device_id))
+  ) THEN
+    RAISE EXCEPTION 'one place holds one chain of replacements'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'meter_replacement_one_place';
+  END IF;
   IF EXISTS (
     SELECT 1 FROM app.meter_replacement r
      WHERE r.id <> NEW.id AND r.undone_at IS NULL
@@ -92,5 +135,6 @@ CREATE TRIGGER meter_replacement_check
   BEFORE INSERT OR UPDATE ON app.meter_replacement
   FOR EACH ROW EXECUTE FUNCTION app.meter_replacement_check();
 
--- no DELETE: undoing marks the row, it stays
-GRANT SELECT, INSERT, UPDATE ON app.meter_replacement TO ems_app_rw;
+-- a saved link is never changed or deleted by the application: it can only be marked as undone
+GRANT SELECT, INSERT ON app.meter_replacement TO ems_app_rw;
+GRANT UPDATE (undone_at, undone_by) ON app.meter_replacement TO ems_app_rw;

@@ -69,7 +69,7 @@ describe('migration 0036 meter replacement', () => {
       note: 'changed outside peak hours',
       created_by: 'u1',
     });
-    await insert({ old_device_id: 'c', new_device_id: 'd', new_start_at: T1 });
+    await insert({ node_id: 'n2', old_device_id: 'c', new_device_id: 'd', new_start_at: T1 });
   });
 
   it.each([
@@ -113,11 +113,111 @@ describe('migration 0036 meter replacement', () => {
 
   it('lets a meter be old once and new once, among links that are not undone', async () => {
     await insert();
-    await refused({ new_device_id: 'c' }, 'meter_replacement_old_uq');
-    await refused({ old_device_id: 'c' }, 'meter_replacement_new_uq');
+    await refused({ node_id: 'n2', new_device_id: 'c' }, 'meter_replacement_old_uq');
+    await refused({ node_id: 'n2', old_device_id: 'c' }, 'meter_replacement_new_uq');
     await undo();
     await insert({ new_device_id: 'c' });
-    await insert({ old_device_id: 'd', new_device_id: 'b' });
+    await insert({ node_id: 'n2', old_device_id: 'd', new_device_id: 'b' });
+  });
+
+  const undoOf = (oldId: string) =>
+    c.query(
+      `UPDATE app.meter_replacement SET undone_at = now(), undone_by = 'u1'
+        WHERE old_device_id = $1 AND undone_at IS NULL`,
+      [oldId],
+    );
+
+  /** A second link of the same day, later than the first. */
+  const later = (oldId: string, newId: string, node = 'n1') => ({
+    node_id: node,
+    old_device_id: oldId,
+    new_device_id: newId,
+    old_end_at: T2,
+    new_start_at: T2,
+  });
+
+  it('lets one place hold one chain only', async () => {
+    await insert();
+    // the chain of n1 cannot go on, or start earlier, at another node
+    await refused(later('b', 'c', 'n2'), 'meter_replacement_one_place');
+    await refused(
+      { node_id: 'n2', old_device_id: 'c', new_device_id: 'a', old_end_at: T1, new_start_at: T1 },
+      'meter_replacement_one_place',
+    );
+    // nor can n1 take a second, unrelated chain
+    await refused(later('c', 'd'), 'meter_replacement_one_place');
+    await insert(later('c', 'd', 'n2'));
+    await insert(later('b', 'empty-1'));
+    // once undone, a link holds no place
+    await undoOf('b');
+    await undoOf('a');
+    await undoOf('c');
+    await insert(later('c', 'd'));
+  });
+
+  it('undoes only the newest link of a chain', async () => {
+    await insert();
+    await insert(later('b', 'c'));
+    await expect(undoOf('a')).rejects.toMatchObject({
+      constraint: 'meter_replacement_newest_first',
+    });
+    await undoOf('b');
+    await undoOf('a');
+  });
+
+  it('can still undo after a meter moved to another site', async () => {
+    await insert();
+    await c.query(`UPDATE device SET site_id = 's2' WHERE id = 'b'`);
+    try {
+      await undoOf('a');
+      await refused({}, 'meter_replacement_same_site');
+    } finally {
+      await c.query(`UPDATE device SET site_id = 's1' WHERE id = 'b'`);
+    }
+  });
+
+  it('keeps what an undo needs, all of it optional', async () => {
+    await insert({
+      old_retired_at_before: T1,
+      old_retired_by_before: 'u1',
+      new_node_before: JSON.stringify({ id: 'n2', name: 'Spare' }),
+      bill_connection_before: '00000000-0000-4000-8000-000000000009',
+    });
+    const [r] = (
+      await c.query(
+        `SELECT count(*)::int AS n FROM pg_attribute
+          WHERE attrelid = 'app.meter_replacement'::regclass AND attname LIKE '%\\_before'
+            AND NOT attnotnull AND col_description(attrelid, attnum) IS NOT NULL`,
+      )
+    ).rows;
+    expect(r.n).toBe(4);
+  });
+
+  it('stops the walk on a loop two REPEATABLE READ writers got past it', async () => {
+    const other = new Client({ connectionString: fixture.dsn });
+    await other.connect();
+    try {
+      for (const w of [c, other]) {
+        await w.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+        await w.query('SELECT 1 FROM app.meter_replacement');
+      }
+      await insert();
+      await c.query('COMMIT');
+      await other.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'n1', 'b', 'a', $1, $1)`,
+        [T2],
+      );
+      await other.query('COMMIT');
+    } finally {
+      await other.end();
+    }
+    await c.query(`SET statement_timeout = '5s'`);
+    try {
+      await refused({ old_device_id: 'c', new_device_id: 'a' }, 'meter_replacement_loop');
+    } finally {
+      await c.query('RESET statement_timeout');
+    }
   });
 
   it('keeps the parts of a chain in time order, in either order of saving', async () => {
@@ -170,7 +270,7 @@ describe('migration 0036 meter replacement', () => {
     }
   });
 
-  it('the application role reads, adds and undoes, and cannot delete a row', async () => {
+  it('the application role reads, adds and undoes, and changes or deletes nothing else', async () => {
     const [r] = (
       await c.query(
         `SELECT has_table_privilege('ems_app_rw', 'app.meter_replacement', 'SELECT') AS s,
@@ -179,13 +279,32 @@ describe('migration 0036 meter replacement', () => {
                 has_table_privilege('ems_app_rw', 'app.meter_replacement', 'DELETE') AS d`,
       )
     ).rows;
-    expect(r).toEqual({ s: true, i: true, u: true, d: false });
-    // the checks also work for that role
+    expect(r).toEqual({ s: true, i: true, u: false, d: false });
     await c.query('BEGIN');
     try {
       await c.query('SET LOCAL ROLE ems_app_rw');
       await insert();
-      await undo();
+      for (const change of [
+        `old_end_at = old_end_at - interval '1 minute'`,
+        `new_start_at = new_start_at + interval '1 minute'`,
+        'old_final_kwh = 1',
+        'new_first_kwh = 1',
+        `created_by = 'other'`,
+        `old_device_id = 'c'`,
+        `new_device_id = 'c'`,
+        'DELETE',
+      ]) {
+        await c.query('SAVEPOINT s');
+        await expect(
+          c.query(
+            change === 'DELETE'
+              ? 'DELETE FROM app.meter_replacement'
+              : `UPDATE app.meter_replacement SET ${change}`,
+          ),
+        ).rejects.toMatchObject({ code: '42501' });
+        await c.query('ROLLBACK TO SAVEPOINT s');
+      }
+      expect((await undo()).rowCount).toBe(1);
     } finally {
       await c.query('ROLLBACK');
     }

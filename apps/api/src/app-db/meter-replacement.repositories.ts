@@ -15,6 +15,11 @@ export interface MeterReplacementRow extends PlaceLink {
   newPtRatio: string | null;
   newSerial: string | null;
   note: string | null;
+  /** The four `...Before` values are what an undo puts back. */
+  oldRetiredAtBefore: Date | null;
+  oldRetiredByBefore: string | null;
+  newNodeBefore: unknown;
+  billConnectionBefore: string | null;
   createdBy: string | null;
   createdAt: Date;
   undoneBy: string | null;

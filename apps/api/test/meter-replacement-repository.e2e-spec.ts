@@ -45,14 +45,16 @@ describe('meter replacement repository', () => {
         VALUES ('far-a', 's2', 'a', 'generic', 1, 'tcp1'), ('far-b', 's2', 'b', 'generic', 2, 'tcp1');
       INSERT INTO app.meter_replacement
         (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at, old_final_kwh, new_serial,
-         created_by, undone_at, undone_by)
+         created_by, undone_at, undone_by, old_retired_at_before, old_retired_by_before, new_node_before,
+         bill_connection_before)
       VALUES
         ('00000000-0000-4000-8000-000000000001', 's1', 'n1', 'mtr-10', 'empty-1',
-         '2027-03-12T10:30Z', '2027-03-12T10:50Z', 5004, 'SN-1', 'u1', NULL, NULL),
+         '2027-03-12T10:30Z', '2027-03-12T10:50Z', 5004, 'SN-1', 'u1', NULL, NULL,
+         '2027-02-01T00:00Z', 'u3', '{"id": "n2"}', '00000000-0000-4000-8000-000000000009'),
         ('00000000-0000-4000-8000-000000000002', 's1', 'n2', 'mtr-11', 'mtr-10',
-         '2027-01-01T00:00Z', '2027-01-01T00:00Z', NULL, NULL, NULL, '2027-01-02T00:00Z', 'u2'),
+         '2027-01-01T00:00Z', '2027-01-01T00:00Z', NULL, NULL, NULL, '2027-01-02T00:00Z', 'u2', NULL, NULL, NULL, NULL),
         ('00000000-0000-4000-8000-000000000003', 's2', 'n9', 'far-a', 'far-b',
-         '2027-03-12T10:30Z', '2027-03-12T10:30Z', NULL, NULL, NULL, NULL, NULL)`);
+         '2027-03-12T10:30Z', '2027-03-12T10:30Z', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`);
     const links = await repo.list('s1');
     if (links === 'not_available') throw new Error('links expected');
     expect(links.map((l) => l.id.slice(-1))).toEqual(['2', '1']);
@@ -76,6 +78,10 @@ describe('meter replacement repository', () => {
       createdAt: expect.any(Date),
       undoneBy: null,
       undoneAt: null,
+      oldRetiredAtBefore: new Date('2027-02-01T00:00Z'),
+      oldRetiredByBefore: 'u3',
+      newNodeBefore: { id: 'n2' },
+      billConnectionBefore: '00000000-0000-4000-8000-000000000009',
     });
     // what the readers will do with it
     const parts = placeSegments(
@@ -94,7 +100,13 @@ describe('meter replacement repository', () => {
 
   it('says "not available" when the table is missing, and passes on any other error', async () => {
     await sql('ALTER TABLE app.meter_replacement RENAME TO meter_replacement_gone');
+    // the missing table is asked about, never read, so the server logs no error
+    const query = jest.spyOn(db, 'query');
     expect(await repo.list('s1')).toBe('not_available');
+    expect(query.mock.calls.map(([text]) => text)).toEqual([
+      expect.stringContaining('to_regclass'),
+    ]);
+    query.mockRestore();
     await sql('CREATE TABLE app.meter_replacement (site_id text)');
     await expect(repo.list('s1')).rejects.toMatchObject({ code: '42703' });
   });
