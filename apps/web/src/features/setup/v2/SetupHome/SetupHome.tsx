@@ -22,6 +22,7 @@ import {
   usersForCard,
   type TileModel,
 } from './model';
+import { useBilling } from '../bill/useBilling';
 import { useKpiEntryCount, useTariffDoc, useUserList, useWeatherLocation } from './useSetupHome';
 import '../setupV2.css';
 import './setupHome.css';
@@ -316,6 +317,7 @@ function Tiles() {
   const weather = useWeatherLocation();
   const kpi = useKpiEntryCount();
   const calendar = useProductionCalendar();
+  const billing = useBilling(siteId);
   const supplyNames = useMemo(
     () =>
       (h.data?.nodes ?? [])
@@ -329,6 +331,7 @@ function Tiles() {
     weather: weather.data?.location,
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
     kpiEntries: kpi.data,
+    bills: billing.data?.connections,
     productionDay: calendar.data
       ? {
           dayStart: calendar.data.today.dayStart,

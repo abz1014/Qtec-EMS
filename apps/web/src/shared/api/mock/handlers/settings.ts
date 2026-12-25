@@ -25,6 +25,10 @@ const NOT_SET = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])) as SiteLim
 
 let edits: Partial<SiteSettings> = {};
 
+/** The demo site's contract MDI now (the billing mock copies it as the first sanctioned load). */
+export const mockContractMdiKw = (): number | null =>
+  edits.contractMdiKw !== undefined ? edits.contractMdiKw : mdiOff() ? null : 750;
+
 /** Test helper: back to the seeded values. */
 export function resetMockSettings(): void {
   edits = {};

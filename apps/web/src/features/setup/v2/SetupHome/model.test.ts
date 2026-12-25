@@ -188,6 +188,7 @@ describe('tileModels', () => {
     const t = tileModels(base);
     expect(t.map((x) => x.id)).toEqual([
       'supply',
+      'bill',
       'tariff',
       'production',
       'weather',
