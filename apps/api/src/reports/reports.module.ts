@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CostModule } from '../cost/cost.module';
+import { EnergyGuardModule } from '../energy-guard/energy-guard.module';
 import { HierarchyModule } from '../hierarchy/hierarchy.module';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { HistoryModule } from '../history/history.module';
@@ -19,6 +20,7 @@ import { ReportsService } from './reports.service';
     SettingsModule,
     TopologyModule,
     ProductionCalendarModule,
+    EnergyGuardModule,
   ],
   controllers: [ReportsController],
   providers: [NodeEnergyService, ReportPortsService, ReportsService],

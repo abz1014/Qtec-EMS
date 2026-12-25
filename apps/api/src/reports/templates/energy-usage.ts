@@ -58,6 +58,7 @@ import {
   type ReportDataPorts,
   type Scope,
   type ScopeSource,
+  heldNotesFor,
 } from './report-scope';
 
 const DAY = 86_400_000;
@@ -358,6 +359,8 @@ export function energyModelOf(
     scope: Scope;
     notice: string | null;
     longPeriodNotes?: readonly string[];
+    /** Held readings (C-1), shown whether or not the quality notes are on. */
+    heldNotes?: readonly string[];
   },
 ): ReportModel {
   const grain = doc.rollup;
@@ -433,6 +436,7 @@ export function energyModelOf(
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
+    ...(i.heldNotes ?? []),
     ...(i.longPeriodNotes ?? []),
     ...retiredNotes,
     ...doc.notes,
@@ -617,6 +621,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ...input,
         notice: win.notice,
         longPeriodNotes: win.longPeriodNotes,
+        heldNotes: await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal),
       });
     },
   };
