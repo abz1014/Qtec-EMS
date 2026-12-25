@@ -522,6 +522,103 @@ describe('alarm writes while the database is away (e2e)', () => {
     expect((await rows())[1]).toEqual(live);
   });
 
+  /**
+   * Rows the live engine stored, replayed over (the sign of life is put back before them). `over` are the times above
+   * the limit, in seconds from a whole minute; the live engine sees the readings from `seen` to `killed`.
+   */
+  it.each([
+    ['60 s delay', 60, [[300, 600]], 0, 900, [300]],
+    ['120 s delay', 120, [[300, 600]], 0, 900, [300]],
+    ['90 s delay from second 45', 90, [[345, 645]], 0, 900, [345]],
+    ['30 s delay from second 45', 30, [[345, 645]], 0, 900, [345]],
+    ['60 s delay, still on at the kill', 60, [[300, 1800]], 0, 600, [300]],
+    [
+      '60 s delay, the first of two never stored',
+      60,
+      [
+        [180, 300],
+        [480, 720],
+      ],
+      420,
+      900,
+      [180, 480],
+    ],
+    [
+      '120 s delay, the first of two never stored',
+      120,
+      [
+        [120, 300],
+        [480, 720],
+      ],
+      420,
+      900,
+      [120, 480],
+    ],
+  ] as const)(
+    'a replay over stored rows adds no second one: %s',
+    async (_name, delayS, over, seen, killed, began) => {
+      const M = 60 * SEC;
+      await fresh();
+      await pg.query('DELETE FROM sample_1m');
+      const delay = (s: number) =>
+        pg.query(
+          `UPDATE app.alarm_rule SET doc = jsonb_set(doc, '{delayOnS}', to_jsonb($2::int)), raise_delay_s = $2
+            WHERE id = $1`,
+          [ruleIds[0], s],
+        );
+      await delay(delayS);
+      await host.requestRebuild();
+      const tag = (await pg.query(`SELECT id FROM tag WHERE device_id = 'mtr-10' AND key = 'v_an'`))
+        .rows[0].id;
+      const from = Math.floor(Date.now() / M) * M - 30 * M;
+      const volts = (s: number): number => (over.some(([a, b]) => s >= a && s < b) ? 215 : 200);
+      for (let m = 0; m < 30; m++) {
+        const part = Array.from({ length: 12 }, (_, i) => volts(m * 60 + i * 5));
+        await pg.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           VALUES (to_timestamp($1::bigint / 1000.0), $2, $3, $4, $5, 12, 12, 0)`,
+          [
+            from + m * M,
+            tag,
+            part.reduce((a, b) => a + b) / 12,
+            Math.min(...part),
+            Math.max(...part),
+          ],
+        );
+      }
+      for (let s = seen; s < killed; s += 5) {
+        now = from + s * SEC;
+        await value(volts(s));
+        await host.flush();
+      }
+      await stop();
+      await pg.query(`UPDATE app.site_setting SET value = $2::jsonb WHERE key = $1`, [
+        HEARTBEAT_KEY,
+        JSON.stringify({ v: from }),
+      ]);
+      await start();
+      await host.flush(60_000);
+      await delay(0);
+      const rows = (
+        await pg.query(
+          `SELECT started_at, incident_id FROM app.alarm WHERE rule_id = $1 ORDER BY started_at`,
+          [ruleIds[0]],
+        )
+      ).rows as Any[];
+      expect(rows).toHaveLength(began.length);
+      rows.forEach((r, i) =>
+        expect(Math.abs(r.started_at.getTime() - (from + (began[i]! + delayS) * SEC))).toBeLessThan(
+          2 * M + 1,
+        ),
+      );
+      const empty = await pg.query(
+        `SELECT i.id FROM app.incident i
+          WHERE NOT EXISTS (SELECT 1 FROM app.alarm a WHERE a.incident_id = i.id)`,
+      );
+      expect(empty.rows).toEqual([]);
+    },
+  );
+
   it('a stop while it is away leaves the last sign of life where it was', async () => {
     await fresh();
     const alive = async () =>

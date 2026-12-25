@@ -51,6 +51,23 @@ export function isTransientDbError(err: unknown): boolean {
   return (e?.number ?? e?.originalError?.number) === 1205;
 }
 
+/**
+ * Of the errors above, those that one record can cause by itself (a statement that always runs out of time or
+ * clashes, a value the server rejects as a protocol or limit error), while everything else could be written.
+ */
+export function isPerRecordError(err: unknown): boolean {
+  const e = err as {
+    code?: unknown;
+    number?: unknown;
+    originalError?: { number?: unknown };
+    message?: unknown;
+  } | null;
+  if (['57014', '40001', '40P01', '08P01', '53400', 'ETIMEOUT'].includes(String(e?.code)))
+    return true;
+  if (e?.message === 'Query read timeout') return true;
+  return (e?.number ?? e?.originalError?.number) === 1205;
+}
+
 /** `code` (Postgres) or `number` (SQL Server) of an error, for a log line. */
 export function dbErrorCode(err: unknown): string {
   const e = err as {
