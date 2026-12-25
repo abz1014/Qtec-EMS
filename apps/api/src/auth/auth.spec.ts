@@ -69,7 +69,7 @@ describe('PasswordService', () => {
 describe('AuthService.login timing', () => {
   const passwords = new PasswordService();
 
-  it('unknown and locked accounts take as long as a wrong password', async () => {
+  it('unknown and locked accounts cost as much CPU and time as a wrong password', async () => {
     const user = {
       id: 'u1',
       username: 'known',
@@ -101,14 +101,21 @@ describe('AuthService.login timing', () => {
     };
     await login('nobody'); // warm up: the first one also makes the dummy hash
     const total = { known: 0, nobody: 0, locked: 0 };
+    const fastest = { known: Infinity, nobody: Infinity, locked: Infinity };
     for (let i = 0; i < 5; i++)
-      for (const name of ['known', 'nobody', 'locked'] as const)
-        total[name] += (await cost(() => login(name))).cpu;
+      for (const name of ['known', 'nobody', 'locked'] as const) {
+        const c = await cost(() => login(name));
+        total[name] += c.cpu;
+        fastest[name] = Math.min(fastest[name], c.wall);
+      }
 
     for (const other of [total.nobody, total.locked]) {
       expect(other / total.known).toBeGreaterThan(0.5);
       expect(other / total.known).toBeLessThan(2);
     }
+    // waiting costs no CPU: compare the real times too
+    const times = Object.values(fastest);
+    expect(Math.max(...times)).toBeLessThan(Math.min(...times) * 1.5 + 50);
   });
 });
 

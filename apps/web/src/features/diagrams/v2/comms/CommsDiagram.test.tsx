@@ -11,6 +11,8 @@ import { genTopology } from './testData';
 const NOW = Date.UTC(2026, 11, 7, 10, 0, 0);
 /** DOM elements one meter may add to the diagram. */
 const PER_METER = 12;
+/** DOM elements not tied to a meter at 8 connections: 130 today (2530 in all, 200 of them meters at 12 each), plus room for small changes. */
+const OTHER_ELEMENTS = 300;
 const model = (
   conns: number,
   per: number,
@@ -132,8 +134,8 @@ describe('CommsDiagram', () => {
     expect(n.querySelector('.cm-ico.idle')).toBeTruthy();
   });
 
-  // No wall-clock limit (it failed on a busy PC). What keeps a large site fast: one commit, no update loop, and a
-  // small, fixed number of elements per meter.
+  // No wall-clock limit here (it failed on a busy PC): the time is checked alone by `pnpm bench`
+  // (CommsDiagram.perf.test.ts). Here: one commit, no update loop, few elements per meter and in total.
   it('renders 200 meters in one commit with a fixed number of elements each', () => {
     const draw = (conns: number, per: number) => {
       const commits = vi.fn();
@@ -156,6 +158,7 @@ describe('CommsDiagram', () => {
     expect(large.commits).toBe(1);
     const perMeter = (large.elements - small.elements) / (large.meters - small.meters);
     expect(perMeter).toBeLessThanOrEqual(PER_METER);
+    expect(large.elements).toBeLessThanOrEqual(200 * PER_METER + OTHER_ELEMENTS);
     expect(layoutOf(model(8, 25)).blocks).toHaveLength(8);
   });
 });

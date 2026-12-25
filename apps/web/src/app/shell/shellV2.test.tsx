@@ -14,6 +14,7 @@ import './LibraryV2';
 import '@/features/account/AccountEntry';
 import '@/features/dashboards/v2/DashboardEntry';
 import '@/features/diagrams/v2/DeviceEntry';
+import '@/features/setup/v2/HierarchyEntry';
 import '@/features/trends/v2/TrendsEntry';
 import '../ShellV1';
 
