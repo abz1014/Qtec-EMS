@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  MDI_MAX_KW,
   NewPasswordSchema,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH_FLOOR,
@@ -370,6 +371,10 @@ async function setSettings(
     );
     return 2;
   }
+  if (mdi !== undefined && mdi > MDI_MAX_KW) {
+    io.err(`--contract-mdi must be at most ${MDI_MAX_KW} kW`);
+    return 2;
+  }
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl) {
     io.err('DATABASE_URL is required');
@@ -387,11 +392,33 @@ async function setSettings(
     repos.settings,
     new HierarchyService(repos.hierarchy, repos.audit),
   );
+  const actor = `cli:${(env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40)}`;
   try {
-    const saved = await service.updateSite(siteId, {
+    const patch = {
       ...(ef !== undefined && { emissionFactorKgPerKwh: ef }),
       ...(mdi !== undefined && { contractMdiKw: mdi }),
-    });
+    };
+    const before = await service.getSite(siteId);
+    const saved = await service.updateSite(siteId, patch, actor);
+    try {
+      await repos.audit.record({
+        action: 'settings_update',
+        actorId: null,
+        actorName: actor,
+        targetType: 'site',
+        targetId: saved.siteId,
+        detail: {
+          ...patch,
+          previous: Object.fromEntries(
+            Object.keys(patch).map((k) => [k, before[k as keyof typeof patch]]),
+          ),
+          via: 'cli',
+        },
+        ip: null,
+      });
+    } catch {
+      /* the audit table may be unreachable; the change itself already succeeded */
+    }
     io.out(
       `site "${saved.siteId}": emission factor ${saved.emissionFactorKgPerKwh ?? 'not set'} kgCO2e/kWh, contract MDI ${saved.contractMdiKw ?? 'not set'} kW`,
     );

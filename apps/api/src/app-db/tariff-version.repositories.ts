@@ -27,13 +27,38 @@ export class TariffVersionNoFirst extends Error {
   }
 }
 
+/** The versions changed between reading them and writing (another administrator saved). */
+export class TariffVersionsChanged extends Error {
+  constructor() {
+    super(
+      'Someone else changed the tariff while you were working on it. Nothing was saved. Check your change again.',
+    );
+  }
+}
+
+/** Identifies the stored versions a change was worked out from. */
+export function versionsFingerprint(rows: readonly TariffVersionRecord[]): string {
+  return JSON.stringify(
+    rows.map((r) => [
+      r.id,
+      r.effectiveFrom?.getTime() ?? null,
+      r.updatedAt.getTime(),
+      JSON.stringify(r.rates),
+    ]),
+  );
+}
+
 export abstract class TariffVersionRepository {
   /** False on SQL Server: the version endpoints answer 501 and the single stored tariff is used. */
   abstract readonly supported: boolean;
   /** All versions, "from the beginning" first, then by start. */
   abstract list(): Promise<TariffVersionRecord[]>;
-  /** Throws `TariffVersionStartTaken` on a duplicate start. */
-  abstract insert(r: TariffVersionRecord): Promise<void>;
+  /**
+   * Every write takes `expected`, the `versionsFingerprint` the change was worked out from. It is compared under the
+   * version lock; when the stored versions differ, `TariffVersionsChanged` is thrown and nothing is written.
+   * `insert` and `update` throw `TariffVersionStartTaken` on a duplicate start.
+   */
+  abstract insert(r: TariffVersionRecord, expected: string): Promise<void>;
   /** Returns false when the id does not exist. Throws `TariffVersionStartTaken` on a duplicate start. */
   abstract update(
     id: string,
@@ -41,21 +66,10 @@ export abstract class TariffVersionRepository {
     rates: unknown,
     updatedAt: Date,
     updatedBy: string | null,
+    expected: string,
   ): Promise<boolean>;
   /** Returns false when the id does not exist. */
-  abstract remove(id: string): Promise<boolean>;
-  /**
-   * The old single-tariff save, in ONE transaction under the same lock as every version write: with more than one
-   * version nothing is written (`conflict`); otherwise the rates go to version 1 (created when none exists) and to
-   * the `tariff_doc` setting. `before` is the rates version 1 had (or the setting when there was no version).
-   */
-  abstract legacySave(
-    rates: unknown,
-    at: Date,
-    byName: string | null,
-    byId: string | null,
-    newId: string,
-  ): Promise<{ conflict: boolean; before: unknown }>;
+  abstract remove(id: string, expected: string): Promise<boolean>;
 }
 
 /** SQL Server is frozen (OD-09): no tariff versions there. */
@@ -74,9 +88,6 @@ export class UnsupportedTariffVersionRepository extends TariffVersionRepository 
     return this.no();
   }
   async remove(): Promise<boolean> {
-    return this.no();
-  }
-  async legacySave(): Promise<{ conflict: boolean; before: unknown }> {
     return this.no();
   }
 }

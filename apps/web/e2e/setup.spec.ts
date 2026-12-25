@@ -166,14 +166,18 @@ test('operator sees the hierarchy read-only with the reason', async ({ page }) =
 test('admin changes the limits and targets', async ({ page }) => {
   await page.goto('/setup/settings?mockRole=admin');
   await settle(page);
-  await page.getByLabel('Contract maximum demand (kW)').fill('1800');
+  // one utility connection: the contract demand is its sanctioned load, set on the bill page
+  await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveAttribute('readonly', '');
+  await page.getByLabel('Demand warning level (% of contract maximum demand)').fill('80');
   await page.getByLabel('Emission factor (kg CO2 per kWh)').fill('0.41');
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByText('Settings saved.')).toBeVisible();
   // The mock lives in the page, so come back through the app rather than reloading.
   await goSetupPage(page, 'hierarchy');
   await goSetupPage(page, 'settings');
-  await expect(page.getByLabel('Contract maximum demand (kW)')).toHaveValue('1800');
+  await expect(page.getByLabel('Demand warning level (% of contract maximum demand)')).toHaveValue(
+    '80',
+  );
 });
 
 test('Setup pages have the v2 breadcrumb, which leads to Setup home and on to Users', async ({

@@ -10,6 +10,7 @@ import {
   LibraryScope,
   SiteSummary,
   layoutHierarchy,
+  SETTING_CONTRACT_MDI_KW,
 } from '@qtech-ems/contracts';
 import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
 import { AppDbService } from './app-db.service';
@@ -46,6 +47,7 @@ import {
   UserRecord,
   UserRepository,
 } from './app.repositories';
+import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
 
 interface UserRow {
   id: string;
@@ -294,6 +296,12 @@ export class PgSettingsRepository implements SettingsRepository {
   constructor(private readonly db: AppDbService) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      const c = await onlyConnection(this.db, siteId);
+      if (c) {
+        return c.kw === null ? null : { siteId, key, value: { v: c.kw }, updatedAt: c.updatedAt };
+      }
+    }
     const rows = await this.db.query<SettingRow>(
       `SELECT ${SETTING_COLS} FROM site_setting WHERE site_id = $1 AND key = $2`,
       [siteId, key],
@@ -310,9 +318,18 @@ export class PgSettingsRepository implements SettingsRepository {
   }
 
   /** UPDATE first, INSERT when absent; a concurrent insert race falls back to UPDATE once. */
-  async put(siteId: string, key: string, value: unknown): Promise<SettingRecord> {
+  async put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by: string | null = null,
+  ): Promise<SettingRecord> {
     if (value === null || typeof value !== 'object') {
       throw new TypeError('setting value must be a JSON object or array, e.g. { v: 1500 }');
+    }
+    if (key === SETTING_CONTRACT_MDI_KW) {
+      await this.db.transaction((tx) => writeContractMdi(tx, siteId, value, by));
+      return { siteId, key, value, updatedAt: new Date() };
     }
     const json = JSON.stringify(value);
     const update = () =>
