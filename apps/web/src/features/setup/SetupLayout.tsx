@@ -15,7 +15,7 @@ export function SetupLayout({ children }: { children?: ReactNode } = {}) {
     <div>
       <nav aria-label="Setup" className="q-setup-nav mt-3">
         <NavLink to="/setup/hierarchy">Hierarchy</NavLink>
-        <NavLink to="/setup/settings">Site settings</NavLink>
+        <NavLink to="/setup/settings">Limits and targets</NavLink>
         <NavLink to="/setup/alarms">Alarm rules</NavLink>
         {can('users.manage') && <NavLink to="/setup/users">Users</NavLink>}
         {SETUP_NAV.filter((n) => can(n.permission)).map((n) => (

@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
+  LIMIT_NAMES,
   SiteSettingsUpdateSchema,
   validateHierarchy,
   type DeviceLatest,
@@ -142,6 +143,7 @@ describe('fixture settings', () => {
   it('gives the mockup contract MDI and emission factor', async () => {
     const s = await ask<SiteSettings>(settingsHandler, '/settings/site/site1');
     expect(s).toEqual({
+      ...Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])),
       siteId: 'site1',
       contractMdiKw: d.contractMdiKw,
       emissionFactorKgPerKwh: 0.4,
