@@ -69,6 +69,34 @@ describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) 
     await expect(template.build(x, p, stop.signal)).rejects.toThrow();
   });
 
+  it('a check that never answers is stopped after 3 s and said in the report', async () => {
+    let asked: AbortSignal | undefined;
+    const m = await build({
+      ...fakePorts(),
+      heldNotes: (_q, s) => {
+        asked = s;
+        return new Promise<string[]>(() => undefined);
+      },
+    });
+    expect(m.notes[0]).toBe(HELD_NOTE_FAILED);
+    // the port is told to stop, so the database query is cancelled
+    expect(asked!.aborted).toBe(true);
+  }, 8000);
+
+  it('a report cancelled while the check hangs is cancelled, not given the line', async () => {
+    const stop = new AbortController();
+    const x: ReportDataPorts = {
+      ...fakePorts(),
+      heldNotes: () => {
+        setTimeout(() => stop.abort(), 20);
+        return new Promise<string[]>(() => undefined);
+      },
+    };
+    const started = Date.now();
+    await expect(template.build(x, p, stop.signal)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it('with nothing held the model and the PDF are what they were', async () => {
     const before = await build(ports(null));
     const after = await build(ports([]));

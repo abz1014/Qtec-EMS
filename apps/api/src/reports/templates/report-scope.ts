@@ -550,6 +550,8 @@ export async function withPeriodNote(
   return note ? { ...model, meta: { ...model.meta, periodNote: note } } : model;
 }
 
+const HELD_CHECK_LIMIT_MS = 3000;
+
 /**
  * The held-reading lines of a report (C-1): the meters its figures are made from, over its period. A list that
  * cannot be read is said in the report; it never stops the report.
@@ -562,9 +564,12 @@ export async function heldNotesFor(
   signal: AbortSignal,
 ): Promise<string[]> {
   if (!ports.heldNotes || deviceIds.length === 0) return [];
+  // Its own limit, shorter than the statement and the preview limit (both 10 s): a check that hangs is stopped
+  // and said in the report, instead of stopping the whole report.
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(HELD_CHECK_LIMIT_MS)]);
   try {
-    return await abortable(signal, () =>
-      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+    return await abortable(limit, () =>
+      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, limit),
     );
   } catch (e) {
     if (signal.aborted) throw e;
