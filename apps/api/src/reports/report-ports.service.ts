@@ -19,6 +19,7 @@ import {
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { withQuerySignal } from '../db/query-cancel';
 import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
+import { EnergyGuardService } from '../energy-guard/energy-guard.service';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { DataHealthService } from '../history/data-health.service';
@@ -83,6 +84,7 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly alarms: AlarmInstanceRepository,
     private readonly average: EnergyAverageService,
     private readonly calendar: ProductionCalendarService,
+    private readonly guard: EnergyGuardService,
   ) {}
 
   now(): number {
@@ -96,6 +98,15 @@ export class ReportPortsService implements ReportDataPorts {
       const c = await this.calendar.calendarOf(site);
       return { rules: c.rules, timeZone: c.timeZone };
     });
+  }
+
+  heldNotes(
+    q: Parameters<NonNullable<ReportDataPorts['heldNotes']>>[0],
+    signal: AbortSignal,
+  ): Promise<string[]> {
+    return withQuerySignal(signal, () =>
+      this.guard.reportNotes({ ...q, from: new Date(q.from), to: new Date(q.to) }),
+    );
   }
 
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot> {
