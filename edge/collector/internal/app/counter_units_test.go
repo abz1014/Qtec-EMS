@@ -115,7 +115,8 @@ func TestHeldCounterIsNotPublishedOrSeeded(t *testing.T) {
 	go func() { a.runWithheld(ctx, st, time.Millisecond); close(done) }()
 	st.changed <- map[quality.Key]bool{{Device: dev, Tag: "e_act_del"}: true}
 	st.changed <- map[quality.Key]bool{{Device: dev, Tag: "e_act_del"}: true}
-	assert.Equal(t, model.QualityConfigError, qualityNow(), "held")
+	// A send returns once the loop has taken the previous answer, not once it is applied.
+	assert.Eventually(t, func() bool { return qualityNow() == model.QualityConfigError }, 5*time.Second, time.Millisecond, "held")
 	st.changed <- map[quality.Key]bool{}
 	assert.Eventually(t, func() bool { return qualityNow() == model.QualityGood }, 5*time.Second, time.Millisecond, "released")
 	cancel()
