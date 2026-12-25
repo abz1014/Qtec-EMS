@@ -305,7 +305,8 @@ const freeStart = (c: Row, startDate: string | null, own?: string) => {
     );
 };
 const freeDate = (c: Row, date: string) => {
-  if (c.billDates.includes(date)) refuse(409, `The bill date ${dayWords(date)} is already entered.`);
+  if (c.billDates.includes(date))
+    refuse(409, `The bill date ${dayWords(date)} is already entered.`);
 };
 const sortLoads = (c: Row) =>
   c.sanctionedLoads.sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));

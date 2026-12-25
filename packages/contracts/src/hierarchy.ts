@@ -140,6 +140,8 @@ export interface HierarchyResponse {
   unassigned: HierarchyDeviceRef[];
   /** Placed devices that are disabled ("Retired" badge); counted only for time before their `retiredAt`, never when it is unknown (OD-05, replacing the 2026-12-04 rule). */
   retired: HierarchyRetiredDevice[];
+  /** Disabled devices not placed in the tree: they stay uncounted, and Setup warns (owner answer 88). */
+  retiredUnplaced?: (HierarchyDeviceRef & { retiredAt?: string | null })[];
 }
 
 /** GET /hierarchy/revisions */

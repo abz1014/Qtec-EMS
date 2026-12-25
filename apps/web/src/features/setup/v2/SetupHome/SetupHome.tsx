@@ -89,7 +89,7 @@ function HierarchyCard() {
   return (
     <Card
       title="Hierarchy"
-      sub="Site tree. Retired meters are flagged and never counted."
+      sub="Site tree. Retired meters are flagged and counted only up to their retirement date."
       extra="set-tall"
     >
       {h.isError ? (
