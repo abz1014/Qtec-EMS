@@ -315,7 +315,7 @@ describe('load with 30,249 held readings', () => {
     const { qc } = backend('engineer', list([], [old]).override);
     wrap(qc, <HeldEnergyNote />);
     await settled(qc);
-    expect(note()).toHaveTextContent('1 reviewed reading is not in the totals yet');
+    expect(note()).toHaveTextContent('1 decision is not in the totals yet');
   });
 });
 

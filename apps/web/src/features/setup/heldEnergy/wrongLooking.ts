@@ -23,7 +23,7 @@ function around(readings: Readings) {
  *
  * The counter came back to where it was before (the later reading reaches D or more): the earlier one, unless it is
  * not a dip (a reading before D is at or below it) or the later one does not hold. Otherwise: the later one, only if
- * the counter falls back below it.
+ * the counter falls back below it, though not below the earlier one.
  */
 export function wrongLooking(readings: Readings): number | null {
   const j = around(readings);
@@ -34,7 +34,7 @@ export function wrongLooking(readings: Readings): number | null {
     const noDip = j.before.slice(0, j.d).some((r) => r.value <= j.low);
     return noDip || fallsBack ? null : j.earlier;
   }
-  return fallsBack ? j.later : null;
+  return fallsBack && next.value >= j.low ? j.later : null;
 }
 
 /** Nothing is marked and the counter stays at a new level: every reading after the jump is at or above the later one. */

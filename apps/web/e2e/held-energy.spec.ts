@@ -156,3 +156,59 @@ for (const [name, path] of NOTE_PAGES) {
     });
   }
 }
+
+/** In a maximised card: the parts of the chart that reach the table, and whatever lies over the note. */
+function maximisedSpills(page: Page) {
+  return page.evaluate(() => {
+    const modal = document.querySelector('.g-modal')!;
+    const note = modal.querySelector('.held-note')!;
+    const chart = modal.querySelector('.m-chart')!;
+    const n = note.getBoundingClientRect();
+    const table = modal.querySelector('.m-table')!.getBoundingClientRect();
+    const out: string[] = [];
+    for (const el of [chart, ...chart.querySelectorAll('*')]) {
+      if (note.contains(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const name = el.getAttribute('class') || el.tagName;
+      if (r.bottom > table.top + 1)
+        out.push(`${name} under the table by ${Math.round(r.bottom - table.top)}`);
+      if (Math.min(r.bottom, n.bottom) - Math.max(r.top, n.top) > 1) out.push(`${name} over note`);
+    }
+    for (const part of modal.querySelectorAll('.m-head, .m-table')) {
+      const r = part.getBoundingClientRect();
+      if (Math.min(r.bottom, n.bottom) - Math.max(r.top, n.top) > 1)
+        out.push(`${part.className} over note`);
+    }
+    return out;
+  });
+}
+
+for (const [name, path] of [
+  ...NOTE_PAGES,
+  ['Ranking', '/dashboards/plant-energy/ranking'],
+] as const) {
+  for (const [width, height] of SIZES) {
+    test(`maximised cards keep the note clear: ${name} at ${width}`, async ({ page }, info) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(path);
+      await expect(page.getByTestId('held-note').first()).toBeVisible();
+      const cards = page.locator('.ems-cell > .gadget', { has: page.getByTestId('held-note') });
+      const titles = await cards.locator('.g-title').allTextContents();
+      expect(titles.length).toBeGreaterThan(0);
+      console.log(`${name} ${width}: ${titles.join(' | ')}`);
+      for (const [i, title] of titles.entries()) {
+        await cards.nth(i).getByRole('button', { name: 'Maximize' }).click();
+        const dialog = page.getByRole('dialog', { name: `${title} (maximized)` });
+        await expect(dialog.getByTestId('held-note')).toBeVisible();
+        await expect(dialog.locator('[aria-busy="true"]')).toHaveCount(0);
+        await expect
+          .poll(() => maximisedSpills(page), { timeout: 8000, message: title })
+          .toEqual([]);
+        await page.screenshot({ path: info.outputPath(`max-${i}-${width}.png`) });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+      }
+    });
+  }
+}

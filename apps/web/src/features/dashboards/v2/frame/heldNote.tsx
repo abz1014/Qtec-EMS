@@ -2,6 +2,7 @@ import {
   resolvePeriod,
   type GadgetDoc,
   type GadgetType,
+  type HierarchyResponse,
   type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
@@ -48,6 +49,7 @@ export function GadgetHeldNote({
   cut,
   now,
   sources,
+  hierarchy,
   maximized,
 }: {
   g: GadgetDoc;
@@ -55,6 +57,8 @@ export function GadgetHeldNote({
   cut: PeriodCut | null | undefined;
   now?: number;
   sources: ResolvedGadgetSources;
+  /** Says which meters a whole-site card can reach; absent while it could not be read. */
+  hierarchy?: HierarchyResponse;
   /** The maximised card has room for names; a card in the grid gives the count. */
   maximized?: boolean;
 }) {
@@ -75,6 +79,14 @@ export function GadgetHeldNote({
       siteId={siteId}
       short={!maximized}
       mainIds={g.sources.length === 0 ? sources.deviceIds : null}
+      treeIds={
+        hierarchy
+          ? [
+              ...hierarchy.nodes.map((n) => n.deviceId),
+              ...hierarchy.retired.map((d) => d.id),
+            ].filter((id): id is string => !!id)
+          : null
+      }
       counters={cardCounters(g)}
       from={compares && r.previous ? r.previous.from : r.current.from}
       to={r.current.to}

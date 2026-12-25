@@ -175,10 +175,10 @@ export function GadgetCard(props: GadgetCardProps) {
             csv={csv}
             onDownload={exportCsv}
             detail={detail}
+            notice={notice?.(period, { maximized: true })}
             onClose={() => setMaxed(false)}
             openerRef={maxBtn}
           >
-            {notice?.(period, { maximized: true })}
             {children(period, { maximized: true })}
           </MaximizeOverlay>
         )}

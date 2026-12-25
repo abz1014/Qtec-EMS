@@ -145,6 +145,7 @@ function GadgetCell({
                   period={p}
                   cut={cut}
                   sources={sources()}
+                  hierarchy={hierarchy}
                   {...(now != null ? { now } : {})}
                 />
               ),

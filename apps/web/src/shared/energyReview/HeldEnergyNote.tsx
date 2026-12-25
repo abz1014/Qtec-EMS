@@ -17,6 +17,8 @@ export interface HeldEnergyNoteProps {
   counters?: readonly string[];
   /** Whole site only: the meters the site total adds up. The others are under one of them. */
   mainIds?: readonly string[] | null;
+  /** Whole site only: the meters in the hierarchy. A meter outside it is in no site total. */
+  treeIds?: readonly string[] | null;
   /** For a small card: the count only. */
   short?: boolean;
 }
@@ -72,11 +74,13 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   });
   const pending = usePendingScan(props.siteId);
   const failed = [open.error, pending.error].some((e) => e instanceof ApiError && e.status >= 500);
-  const keep = inScope(props);
+  const main = props.deviceIds ? null : props.mainIds;
+  const scoped = inScope(props);
+  const keep = (h: HeldEnergy) =>
+    scoped(h) && (!main || !props.treeIds || props.treeIds.includes(h.deviceId));
   const held = (open.data?.items ?? []).filter(keep);
   const waiting = (pending.data ?? []).filter(keep);
   const tooMany = open.data?.truncated;
-  const main = props.deviceIds ? null : props.mainIds;
   const text = props.short
     ? cardNoteText(held.length, waiting.length, tooMany)
     : heldNoteText(held, waiting, {

@@ -127,12 +127,12 @@ async function openDetail(override?: Override, role: 'engineer' | 'viewer' = 'en
 const UNCLEAR =
   'It is not clear which reading is wrong. The wrong one does not fit the readings before and after it. If you are not sure, leave it waiting.';
 const STAYED =
-  'The counter stayed at the new level after the jump. This can be real energy or a changed meter. Rejecting one reading will not remove it.';
+  'The counter stayed at the new level after the jump. This can be real energy or a changed meter. Rejecting one reading will not remove it. If you are not sure, leave it waiting.';
 
 describe('what the detail says about the readings', () => {
-  it('says it is not clear, and that the counter stayed up', async () => {
+  it('says only that the counter stayed up, not that it is unclear', async () => {
     await openDetail(detail([2000, 500_000, 501_000], 0));
-    expect(screen.getByText(UNCLEAR)).toBeInTheDocument();
+    expect(screen.queryByText(UNCLEAR)).toBeNull();
     expect(screen.getByText(STAYED)).toBeInTheDocument();
   });
   it('does not say it stayed up when it came down', async () => {
@@ -348,6 +348,8 @@ describe('the short note on a card', () => {
     });
     const { qc } = backend('engineer', lists([], [...done, late(NOW - 40 * 24 * HOUR)]));
     wrap(qc, <HeldEnergyNote />);
-    expect(await screen.findByTestId('held-note')).toHaveTextContent('1 reviewed reading');
+    expect(await screen.findByTestId('held-note')).toHaveTextContent(
+      '1 decision is not in the totals yet',
+    );
   });
 });

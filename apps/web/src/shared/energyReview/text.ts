@@ -180,7 +180,7 @@ export function heldNoteText(
   }
   if (waiting.length > 0) {
     const what =
-      waiting.length === 1 ? '1 reviewed reading is' : `${waiting.length} reviewed readings are`;
+      waiting.length === 1 ? '1 decision is' : `${fmtNumber(waiting.length, 0)} decisions are`;
     const when = waiting.some((h) => h.review?.totals.status === 'late')
       ? 'The recount is taking longer than expected.'
       : UPDATE_TIME;

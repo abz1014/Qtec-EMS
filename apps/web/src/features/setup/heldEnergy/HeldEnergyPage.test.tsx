@@ -400,7 +400,7 @@ describe('the note on a total', () => {
     accept();
     await waitFor(() =>
       expect(screen.getByTestId('held-note')).toHaveTextContent(
-        '1 reviewed reading is not in the totals yet. Totals are normally updated within about 15 minutes.',
+        '1 decision is not in the totals yet. Totals are normally updated within about 15 minutes.',
       ),
     );
   });
