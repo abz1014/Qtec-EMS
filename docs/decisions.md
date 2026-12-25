@@ -410,6 +410,11 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-24 | The power-factor limit on the Trends cards is the PF limit of the site's tariff, or 0.90 if none is set | owner accepted the suggestion | owner |
 | 2026-12-24 | Downloading the Playwright Chromium test browser is approved | needed to run the browser tests | owner |
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
+| 2026-12-24 | Provisional (question 3): the bill keeps both charge boxes, per kW and flat monthly; an empty one is an unused charge and has no line | a tariff may have only one of the two | owner (recommendation adopted) |
+| 2026-12-24 | Provisional (question 8): when the sanctioned load changes inside a bill, the demand charge is split by days, on one MDI for the whole bill; the minimum % is split the same way (our reading: it belongs to the dated rates) | the same as for price changes | owner (recommendation adopted) |
+| 2026-12-24 | Provisional (question 9): with no sanctioned load or minimum share entered, the bill charges the measured demand and says no minimum was applied | nothing to compare against | owner (recommendation adopted) |
+| 2026-12-24 | Provisional (question 10): a bill line that cannot be worked out leaves no total; only for the unknown PF penalty the total is shown, marked before penalty, taxes and fuel adjustment | a partial sum must not look like the bill | owner (recommendation adopted) |
+| 2026-12-24 | Provisional (question 11): each bill line is rounded to paisa before the lines are added; to be compared with a real bill | keeps today's cost rounding | owner (recommendation adopted) |
 | 2026-12-24 | Held jump, reject: the wrong reading is ignored, energy is counted between the good readings before and after it | keeps the good energy and drops only the bad reading | owner |
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
 | 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged | billing decisions need a record | owner |
