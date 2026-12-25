@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { AuditAction } from '@qtech-ems/contracts';
 import { AlarmPurgeRepository, PURGE_BATCH_SIZE } from '../app-db/alarm-purge.repositories';
 import { AuditRepository } from '../app-db/app.repositories';
@@ -73,14 +73,16 @@ export class AuditRetentionTarget implements RetentionTarget {
 
 /**
  * Report files: `report_retention_days` (default 90, B5.9 puts it on the Security page). Runs requested before the
- * cut-off are deleted in batches of `REPORT_PURGE_BATCH_SIZE` (50: a row holds up to 20 MiB, so one big delete
- * would blow up the transaction log; never the 5000 of the alarm purge). A queued or running run is never
- * deleted. The job then writes one `report_purge` row (the cut-off and the count), also when nothing went.
+ * cut-off are deleted by calls of at most `REPORT_PURGE_BATCH_SIZE` (50; how a call splits them into statements is
+ * the repository's matter, since a file is up to 20 MiB). A queued or running run is never deleted. The job then
+ * writes one `report_purge` row (the cut-off and the count), also when nothing went. A failure after some runs went
+ * ends the night with what went, so that it is recorded; a failure before any is the job's to log.
  */
 @Injectable()
 export class ReportRetentionTarget implements RetentionTarget {
   readonly name = 'reports';
   readonly auditAction = 'report_purge' as const;
+  private readonly logger = new Logger(ReportRetentionTarget.name);
 
   constructor(
     private readonly repo: ReportRunRepository,
@@ -92,7 +94,14 @@ export class ReportRetentionTarget implements RetentionTarget {
     const cutoff = new Date(now.getTime() - retentionDays * DAY_MS);
     let runs = 0;
     for (;;) {
-      const n = await this.repo.purge(cutoff, REPORT_PURGE_BATCH_SIZE);
+      let n: number;
+      try {
+        n = await this.repo.purge(cutoff, REPORT_PURGE_BATCH_SIZE);
+      } catch (err) {
+        if (runs === 0) throw err;
+        this.logger.error(`report clean-up stopped after ${runs} files: ${(err as Error).message}`);
+        break;
+      }
       runs += n;
       if (n < REPORT_PURGE_BATCH_SIZE) break;
     }

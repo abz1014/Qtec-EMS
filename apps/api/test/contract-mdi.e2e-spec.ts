@@ -132,6 +132,35 @@ describe('contract MDI is the sanctioned load e2e', () => {
     expect((await putMdi(900)).status).toBe(200);
   });
 
+  it('a refused or failed save stores no value of the request, the guard tolerance included', async () => {
+    await addLoad(null, 800);
+    await addLoad('2020-01-01', 900);
+    const limits = async () =>
+      (
+        await db.query(
+          'SELECT device_id, effective_from::text AS f, tolerance::text AS t FROM energy_guard_limit ORDER BY 1, 2',
+        )
+      ).rows;
+    const audits = async () =>
+      (await db.query(`SELECT 1 FROM app.audit_event WHERE action = 'settings_update'`)).rowCount;
+    const [rows, audited] = [await limits(), await audits()];
+    const tolerance = { energyGuardTolerance: 9, energyGuardToleranceWas: null };
+    expect((await putMdi(1000, tolerance)).status).toBe(409);
+    // a database error on a value stored after the tolerance
+    await db.query(
+      `ALTER TABLE app.site_setting ADD CONSTRAINT boom CHECK (key <> 'power_factor_alarm_min') NOT VALID`,
+    );
+    try {
+      const failed = await call('PUT', '/settings/site/s1', { ...tolerance, pfAlarmMin: 0.9 });
+      expect(failed.status).toBeGreaterThanOrEqual(500);
+    } finally {
+      await db.query('ALTER TABLE app.site_setting DROP CONSTRAINT boom');
+    }
+    expect((await call('GET', '/settings/site/s1')).body.energyGuardTolerance).toBeNull();
+    expect(await limits()).toEqual(rows);
+    expect(await audits()).toBe(audited);
+  });
+
   it('the settings command writes and respects the same figure', async () => {
     const out: string[] = [];
     const io = {
