@@ -10,10 +10,13 @@ import { PgReportRunRepository } from './pg-reports.repositories';
  */
 function database(files: number, perStatement: () => number) {
   const sizes: number[] = [];
+  let calls = 0;
   const db = {
     left: files,
     sizes,
     execute: async (_sql: string, [, limit]: [Date, number]) => {
+      // a wrong step size must fail the test, not run it for ever
+      if (++calls > 1000) throw new Error('the clean-up does not end');
       const n = Math.min(limit, db.left);
       if (n > perStatement()) throw new Error('canceling statement due to statement timeout');
       db.left -= n;
@@ -71,7 +74,7 @@ describe('the nightly clean-up of report files', () => {
     await cleanUp(db);
     expect(warn.mock.calls.map((c) => c[0])).toEqual([
       'report clean-up goes on one file at a time: canceling statement due to statement timeout',
-      'report clean-up stopped after 10 files: canceling statement due to statement timeout',
+      'report clean-up stopped after 10 files of this batch: canceling statement due to statement timeout',
     ]);
     warn.mockRestore();
   });

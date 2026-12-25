@@ -196,7 +196,7 @@ export class PgReportRunRepository extends ReportRunRepository {
         // what is gone stays gone and is reported; the next night goes on, and fails here if it still cannot
         if (gone > 0) {
           this.logger.warn(
-            `report clean-up stopped after ${gone} files: ${(err as Error).message}`,
+            `report clean-up stopped after ${gone} files of this batch: ${(err as Error).message}`,
           );
           return gone;
         }
