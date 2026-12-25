@@ -4,9 +4,9 @@ import { CSRF_HEADER, CSRF_VALUE, ROLES, Role, SESSION_COOKIE } from '@qtech-ems
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
-import { SystemSettingsService } from '../src/settings/system-settings.service';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
+import { saveVersion, type Send } from './tariff-save';
 
 /**
  * Tariff versions (C-3, OD-06) against PostgreSQL. One site meter delivers 60 kWh in every hour of 2026-11-10 (site
@@ -158,6 +158,7 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as any };
   };
+  const admin: Send = (method, url, body) => call('admin', method, url, body);
   const total = async () => (await call('viewer', 'GET', COST)).body.totals.total as number;
 
   let bId = '';
@@ -187,14 +188,21 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     const add = await call('admin', 'POST', '/cost/tariff/versions', { tariff: NO_ENERGY });
     expect(add.status).toBe(400);
     expect(add.body.message).toBe(NO_ENERGY_MESSAGE);
-    const old = await call('engineer', 'PUT', '/cost/tariff', NO_ENERGY);
-    expect(old.status).toBe(400);
-    expect(old.body.message).toBe(NO_ENERGY_MESSAGE);
+    const seen = await call('admin', 'POST', '/cost/tariff/versions/preview', {
+      action: 'create',
+      tariff: NO_ENERGY,
+    });
+    expect(seen.status).toBe(400);
+    expect(seen.body.message).toBe(NO_ENERGY_MESSAGE);
     expect((await call('viewer', 'GET', '/cost/tariff/versions')).body.versions).toEqual([]);
   });
 
   it('the first version is from the beginning; the cost is version A alone (16800)', async () => {
-    const r = await call('admin', 'POST', '/cost/tariff/versions', { tariff: A });
+    // the site has readings, so the first rates change the cost of past months: not without a confirmation
+    const unconfirmed = await call('admin', 'POST', '/cost/tariff/versions', { tariff: A });
+    expect(unconfirmed.status).toBe(409);
+    expect(unconfirmed.body.details.months[0]).toMatchObject({ month: '2026-11' });
+    const r = await saveVersion(admin, { tariff: A });
     expect(r.status).toBe(201);
     expect(r.body.effectiveFrom).toBeNull();
     firstId = r.body.id;
@@ -208,24 +216,39 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     });
   });
 
-  it('an engineer can still use the old single save while there is one version; it is audited with old and new rates', async () => {
-    const changed = { ...A, peakRatePerKwh: 21 };
-    expect((await call('engineer', 'PUT', '/cost/tariff', changed)).status).toBe(200);
-    // the old save stores tariff_doc itself and must not leave the cached old value behind
-    expect((await app.get(SystemSettingsService).get('tariff_doc')).peakRatePerKwh).toBe(21);
-    const v = (await call('viewer', 'GET', '/cost/tariff/versions')).body.versions;
-    expect(v).toHaveLength(1);
-    expect(v[0].tariff.peakRatePerKwh).toBe(21);
-    expect((await call('engineer', 'PUT', '/cost/tariff', A)).status).toBe(200);
+  it('the one-step save is closed: 410 for engineer and admin, nothing changes (answer 148)', async () => {
+    for (const role of ['engineer', 'admin'] as const) {
+      const old = await call(role, 'PUT', '/cost/tariff', { ...A, peakRatePerKwh: 21 });
+      expect(old.status).toBe(410);
+      expect(old.body.message).toMatch(/reload/i);
+    }
     expect((await call('viewer', 'GET', '/cost/tariff')).body).toEqual(A);
+    // the rates are changed by version, and the log has the old and the new ones
+    expect(
+      (await saveVersion(admin, { tariff: { ...A, peakRatePerKwh: 21 } }, firstId)).status,
+    ).toBe(200);
+    expect((await call('viewer', 'GET', '/cost/tariff')).body.peakRatePerKwh).toBe(21);
+    expect((await saveVersion(admin, { tariff: A }, firstId)).status).toBe(200);
     const audit = await app.get(AuditRepository).list({ limit: 100 });
-    const last = audit.find((a) => a.action === 'tariff_update');
-    expect(last?.actorName).toBe('u-engineer');
+    const last = audit.find((a) => a.action === 'tariff_version_update');
+    expect(last?.actorName).toBe('u-admin');
     expect(last?.detail).toMatchObject({
-      before: { peakRatePerKwh: 21 },
-      after: { peakRatePerKwh: 20 },
+      before: { tariff: { peakRatePerKwh: 21 } },
+      after: { tariff: { peakRatePerKwh: 20 } },
     });
     expect(await total()).toBe(16800);
+  });
+
+  it('an engineer gets 403 for a change of past rates, and for its preview', async () => {
+    const past = { effectiveFrom: '2026-11-10', tariff: B };
+    expect(
+      (await call('engineer', 'POST', '/cost/tariff/versions/preview', { action: 'create' }))
+        .status,
+    ).toBe(403);
+    expect((await call('engineer', 'POST', '/cost/tariff/versions', past)).status).toBe(403);
+    expect(
+      (await call('engineer', 'PUT', `/cost/tariff/versions/${firstId}`, { tariff: B })).status,
+    ).toBe(403);
   });
 
   it('a saved version cannot be changed to one with no energy rates', async () => {
@@ -269,31 +292,6 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     await call('admin', 'DELETE', `/cost/tariff/versions/${win.body.id}`);
   });
 
-  it('the old save racing with an add never leaves the setting and version 1 apart', async () => {
-    const other = { ...A, offPeakRatePerKwh: 11 };
-    const [save, add] = await Promise.all([
-      call('engineer', 'PUT', '/cost/tariff', other),
-      call('admin', 'POST', '/cost/tariff/versions', { effectiveFrom: '2026-12-02', tariff: B }),
-    ]);
-    expect(add.status).toBe(201);
-    expect([200, 409]).toContain(save.status);
-    const v1 = (await call('viewer', 'GET', '/cost/tariff/versions')).body.versions[0];
-    const c = new Client({ connectionString: fixture.dsn });
-    await c.connect();
-    try {
-      const row = await c.query(
-        `SELECT value->'v' AS v FROM app.system_setting WHERE key = 'tariff_doc'`,
-      );
-      // 200: both hold the new rates; 409: neither was changed
-      expect(row.rows[0].v).toEqual(v1.tariff);
-      expect(v1.tariff.offPeakRatePerKwh).toBe(save.status === 200 ? 11 : 10);
-    } finally {
-      await c.end();
-    }
-    await call('admin', 'DELETE', `/cost/tariff/versions/${add.body.id}`);
-    await call('engineer', 'PUT', '/cost/tariff', A);
-  });
-
   it('a new version needs a start; a start must be on a whole hour; the same start twice is 409', async () => {
     expect((await call('admin', 'POST', '/cost/tariff/versions', { tariff: B })).status).toBe(400);
     expect(
@@ -308,10 +306,7 @@ describe('tariff versions e2e (PostgreSQL)', () => {
       (await call('admin', 'POST', '/cost/tariff/versions', { effectiveFrom: 'soon', tariff: B }))
         .status,
     ).toBe(400);
-    const ok = await call('admin', 'POST', '/cost/tariff/versions', {
-      effectiveFrom: '2026-11-11',
-      tariff: B,
-    });
+    const ok = await saveVersion(admin, { effectiveFrom: '2026-11-11', tariff: B });
     expect(ok.status).toBe(201);
     expect(ok.body.effectiveFrom).toBe('2026-11-11T00:00:00+05:00');
     bId = ok.body.id;
@@ -341,10 +336,16 @@ describe('tariff versions e2e (PostgreSQL)', () => {
   });
 
   it('moving B to 12:00 on the day splits it: 7200 + 7200 + 5760 = 20160', async () => {
-    const r = await call('admin', 'PUT', `/cost/tariff/versions/${bId}`, {
-      effectiveFrom: '2026-11-10T12:00:00+05:00',
-      tariff: B,
+    const change = { effectiveFrom: '2026-11-10T12:00:00+05:00', tariff: B };
+    const unconfirmed = await call('admin', 'PUT', `/cost/tariff/versions/${bId}`, change);
+    expect(unconfirmed.status).toBe(409);
+    // the preview shows both totals: the data is one day, 16,800 before and 20,160 after
+    expect(unconfirmed.body.details.months[0]).toMatchObject({
+      month: '2026-11',
+      old: { total: 16800 },
+      new: { total: 20160 },
     });
+    const r = await saveVersion(admin, change, bId);
     expect(r.status).toBe(200);
     const day = (await call('viewer', 'GET', COST)).body;
     expect(day.totals.offpeak).toBe(7200 + 5760);
@@ -361,8 +362,8 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     expect((await call('viewer', 'GET', '/cost/tariff')).body).toEqual(B);
   });
 
-  it('with two versions the old single-tariff save is refused; editing is by version', async () => {
-    expect((await call('engineer', 'PUT', '/cost/tariff', A)).status).toBe(409);
+  it('with two versions too, editing is by version and only by an admin', async () => {
+    expect((await call('engineer', 'PUT', '/cost/tariff', A)).status).toBe(410);
     expect(
       (
         await call('engineer', 'PUT', `/cost/tariff/versions/${bId}`, {
@@ -399,7 +400,15 @@ describe('tariff versions e2e (PostgreSQL)', () => {
   it('the first version cannot be deleted; deleting B restores 16800 and is audited', async () => {
     expect((await call('admin', 'DELETE', `/cost/tariff/versions/${firstId}`)).status).toBe(409);
     expect((await call('engineer', 'DELETE', `/cost/tariff/versions/${bId}`)).status).toBe(403);
-    expect((await call('admin', 'DELETE', `/cost/tariff/versions/${bId}`)).status).toBe(204);
+    expect((await call('admin', 'DELETE', `/cost/tariff/versions/${bId}`)).status).toBe(409);
+    const p = await call('admin', 'POST', '/cost/tariff/versions/preview', {
+      action: 'delete',
+      id: bId,
+    });
+    expect(
+      (await call('admin', 'DELETE', `/cost/tariff/versions/${bId}?confirm=${p.body.confirm}`))
+        .status,
+    ).toBe(204);
     expect(await total()).toBe(16800);
     const audit = await app.get(AuditRepository).list({ limit: 100 });
     expect(

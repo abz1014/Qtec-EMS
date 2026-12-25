@@ -25,6 +25,7 @@ import {
   HeldRow,
   PgEnergyReviewRepository,
 } from '../app-db/pg-energy-review.repositories';
+import { heldReportNotes } from './held-report-note';
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 
@@ -138,6 +139,17 @@ export class EnergyGuardService {
       (page - 1) * pageSize,
     );
     return { items: rows.map((r) => toHeldEnergy(r)), total, page, pageSize };
+  }
+
+  /** The note lines of a report over these meters; none on SQL Server, which has no guard. */
+  async reportNotes(q: {
+    deviceIds: readonly string[];
+    tagKeys: readonly string[];
+    from: Date;
+    to: Date;
+  }): Promise<string[]> {
+    if (this.config.dbEngine === 'mssql' || q.deviceIds.length === 0) return [];
+    return heldReportNotes(await this.repo.heldInPeriod(q));
   }
 
   async get(id: string): Promise<HeldEnergyDetail> {

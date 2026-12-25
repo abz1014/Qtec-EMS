@@ -35,6 +35,7 @@ import {
 } from '@qtech-ems/contracts';
 import { readSiteLimits } from '../settings/site-limits';
 import { SettingsRepository } from '../app-db/app.repositories';
+import { BillingRepository } from '../app-db/billing.repositories';
 import { PreviewDb, type PreviewJob } from '../db/preview-db';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { AlarmRulesService } from './alarm-rules.service';
@@ -394,7 +395,20 @@ export class AlarmRulePreviewService {
     private readonly resolver: ScopeResolver,
     private readonly settings: SettingsRepository,
     private readonly rules: AlarmRulesService,
+    private readonly billing: BillingRepository,
   ) {}
+
+  /** Where the contract figure is typed: with one utility connection it is the sanctioned load. */
+  private async noContractFigure(site: string): Promise<string> {
+    // SQL Server has no connections: its repository refuses
+    const connections = await this.billing.list(site).catch(() => []);
+    if (connections.length === 1) {
+      return 'Set the sanctioned load in Setup › Utility connection (bill) to preview a demand rule.';
+    }
+    return connections.length > 1
+      ? 'Set the contract maximum demand in Setup › Limits and targets to preview a demand rule.'
+      : 'Preview needs the contract MDI (kW) of the site: set it in the site settings';
+  }
 
   /** kW per reading unit of each meter: `p_total` in W is 0.001, in MW 1000 (same rule as the engine). */
   private async factors(deviceIds: string[]): Promise<Map<string, number>> {
@@ -449,9 +463,7 @@ export class AlarmRulePreviewService {
       if (src.unresolved) throw new UnprocessableEntityException(src.unresolved);
       const mdi = settingNumber((await this.settings.get(site, SETTING_CONTRACT_MDI_KW))?.value);
       if (mdi === null || !(mdi > 0)) {
-        throw new UnprocessableEntityException(
-          'Preview needs the contract MDI (kW) of the site: set it in the site settings',
-        );
+        throw new UnprocessableEntityException(await this.noContractFigure(site));
       }
       const factors = await this.factors(src.ids);
       evaluated = src.ids;

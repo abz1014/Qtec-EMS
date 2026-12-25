@@ -1,5 +1,5 @@
 # Paths of the energy-guard feature (merged with ../openapi.yaml by src/openapi.spec.ts).
-# PostgreSQL only: with SQL Server every path answers 400.
+# PostgreSQL only: with SQL Server every path answers 400, except report-notes (an empty list).
 paths:
   /energy-guard/held:
     get:
@@ -95,6 +95,27 @@ paths:
           {
             description: 'The energy figures are being updated, nothing was saved; or "Database unavailable": reload to see whether it was saved.',
           }
+  /energy-guard/report-notes:
+    get:
+      summary: The note lines of a report on held readings
+      description: |
+        For the Energy Usage report built in the browser: the same lines the report files carry, over the kWh
+        counters of the meters given, for jumps that touch `from`..`to`. `notes` is empty when nothing is held and
+        no decision waits, and always with SQL Server.
+      parameters:
+        - {
+            name: deviceIds,
+            in: query,
+            required: true,
+            schema: { type: string },
+            description: comma list,
+          }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+      responses:
+        '200': { description: '{notes: string[]} (HeldReportNotes in contracts)' }
+        '400': { description: bad query }
+        '401': { description: not signed in }
   /energy-guard/reviews:
     get:
       summary: Log of the decisions on held readings, newest first
