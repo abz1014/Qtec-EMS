@@ -58,11 +58,20 @@ interface Edit<V, F = V> {
   from: F;
 }
 /**
- * The edit while it differs from what it was made from; one typed or chosen back to that counts as untouched, so the
- * box follows the stored value again.
+ * The edit after the person typed or chose `value`. `from` stays what it was when this change began; putting back the
+ * value stored now ends the change, so the box follows the stored value again. While a save runs nothing is ended:
+ * what counts as stored is about to change.
  */
-const changed = <V, F>(e: Edit<V, F> | undefined, same: (from: F) => V) =>
-  e && e.value !== same(e.from) ? e : undefined;
+function nextEdit<V, F>(
+  prev: Edit<V, F> | undefined,
+  value: V,
+  stored: F,
+  same: V,
+  saving: boolean,
+): Edit<V, F> | undefined {
+  if (!saving && value === same) return undefined;
+  return { value, from: prev ? prev.from : stored };
+}
 /**
  * The edits left after a save: the saved ones are done, and one typed or chosen while the save ran stays, now as a
  * change from the saved value.
@@ -90,40 +99,35 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   // never sent: a number another administrator saved meanwhile is not written back.
   const [typed, setTyped] = useState<Partial<Record<FieldName, Edit<string, number | null>>>>({});
   const stored = (name: FieldName) => data[name] ?? null;
-  const edit = (name: FieldName) => changed(typed[name], show);
-  const type = (name: FieldName, value: string) =>
-    setTyped((t) => ({ ...t, [name]: { value, from: t[name] ? t[name].from : stored(name) } }));
   // the demand calculation is not a limit: it stays with the roles that could change it before
   const demandReason = useDisabledReason('settings.write');
   const intervalNow = data.demandIntervalMin ?? DEFAULT_DEMAND_SETUP.intervalMin;
   const methodNow = data.demandMethod ?? DEFAULT_DEMAND_SETUP.method;
   const [intervalEdit, setIntervalEdit] = useState<Edit<DemandIntervalMin>>();
   const [methodEdit, setMethodEdit] = useState<Edit<DemandMethod>>();
-  const newInterval = changed(intervalEdit, (from) => from);
-  const newMethod = changed(methodEdit, (from) => from);
-  const interval = newInterval?.value ?? intervalNow;
-  const method = newMethod?.value ?? methodNow;
+  const interval = intervalEdit?.value ?? intervalNow;
+  const method = methodEdit?.value ?? methodNow;
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // a value that lives on the bill page is shown as it is now, and never sent from here
   const onBillPage = (name: FieldName) => fromBill && name === 'contractMdiKw';
   const shownText = (name: FieldName) =>
-    (onBillPage(name) ? undefined : edit(name)?.value) ?? show(data[name]);
+    (onBillPage(name) ? undefined : typed[name]?.value) ?? show(data[name]);
   const parsed = FIELDS.map((f) => ({ f, ...parse(shownText(f.name), f) }));
   // only the changed fields are sent, so the audit log names exactly what changed
   const changes: SiteSettingsUpdate = {
     ...Object.fromEntries(
       parsed
         .filter((p) => {
-          const e = onBillPage(p.f.name) ? undefined : edit(p.f.name);
+          const e = onBillPage(p.f.name) ? undefined : typed[p.f.name];
           return e && !p.error && p.value !== e.from;
         })
         .map((p) => [p.f.name, p.value]),
     ),
-    ...(newInterval ? { demandIntervalMin: newInterval.value } : {}),
-    ...(newMethod ? { demandMethod: newMethod.value } : {}),
+    ...(intervalEdit && interval !== intervalEdit.from ? { demandIntervalMin: interval } : {}),
+    ...(methodEdit && method !== methodEdit.from ? { demandMethod: method } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
-  const tolerance = edit('energyGuardTolerance');
+  const tolerance = typed.energyGuardTolerance;
   if (changes.energyGuardTolerance !== undefined && tolerance)
     changes.energyGuardToleranceWas = tolerance.from;
   // the server refuses these too; here each is shown under the box that was changed
@@ -155,12 +159,31 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       setMsg({ ok: true, text: 'Settings saved.' });
     },
     // only a 4xx says that nothing was saved
-    onError: (e) =>
+    onError: (e) => {
+      // what was put back to the stored value while the save ran is no change
+      setTyped((t) =>
+        Object.fromEntries(
+          FIELDS.flatMap(({ name }) => {
+            const e = t[name];
+            return e && e.value !== show(data[name]) ? [[name, e]] : [];
+          }),
+        ),
+      );
+      setIntervalEdit((c) => (c?.value === intervalNow ? undefined : c));
+      setMethodEdit((c) => (c?.value === methodNow ? undefined : c));
       setMsg({
         ok: false,
         text: e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER,
-      }),
+      });
+    },
   });
+  const type = (name: FieldName, value: string) =>
+    setTyped((t) => {
+      const next = nextEdit(t[name], value, stored(name), show(data[name]), m.isPending);
+      const rest = { ...t };
+      delete rest[name];
+      return next ? { ...rest, [name]: next } : rest;
+    });
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setMsg(null);
@@ -242,12 +265,10 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             className="q-input"
             value={interval}
             disabled={!!demandReason}
-            onChange={(e) =>
-              setIntervalEdit({
-                value: Number(e.target.value) as DemandIntervalMin,
-                from: intervalEdit?.from ?? intervalNow,
-              })
-            }
+            onChange={(e) => {
+              const v = Number(e.target.value) as DemandIntervalMin;
+              setIntervalEdit(nextEdit(intervalEdit, v, intervalNow, intervalNow, m.isPending));
+            }}
           >
             {DEMAND_INTERVALS.map((i) => (
               <option key={i} value={i}>
@@ -264,12 +285,10 @@ function SettingsForm({ data }: { data: SiteSettings }) {
             className="q-input"
             value={method}
             disabled={!!demandReason}
-            onChange={(e) =>
-              setMethodEdit({
-                value: e.target.value as DemandMethod,
-                from: methodEdit?.from ?? methodNow,
-              })
-            }
+            onChange={(e) => {
+              const v = e.target.value as DemandMethod;
+              setMethodEdit(nextEdit(methodEdit, v, methodNow, methodNow, m.isPending));
+            }}
           >
             {DEMAND_METHODS.map((x) => (
               <option key={x} value={x}>

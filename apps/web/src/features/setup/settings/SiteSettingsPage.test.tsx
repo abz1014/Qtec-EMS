@@ -343,6 +343,66 @@ describe('SiteSettingsPage', () => {
     expect(puts(calls)[1]).toEqual({ emissionFactorKgPerKwh: 0.45 });
   });
 
+  it('a value typed back and then reloaded away can be entered again', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    fireEvent.change(emission, { target: { value: '0.5' } });
+    fireEvent.change(emission, { target: { value: '0.45' } });
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    expect(emission).toHaveValue('0.55');
+    fireEvent.change(emission, { target: { value: '0.45' } });
+    expect(emission).toHaveValue('0.45');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]).toEqual({ emissionFactorKgPerKwh: 0.45 });
+  });
+
+  it('the tolerance is sent as changed from the value the person last saw', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.change(tol, { target: { value: '' } });
+    await reload(qc, { energyGuardTolerance: 3 });
+    expect(tol).toHaveValue('3');
+    fireEvent.change(tol, { target: { value: '2' } });
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]).toEqual({ energyGuardTolerance: 2, energyGuardToleranceWas: 3 });
+  });
+
+  it('a choice made back and then reloaded away can be chosen again', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const interval = await screen.findByLabelText('Demand interval');
+    fireEvent.change(interval, { target: { value: '15' } });
+    fireEvent.change(interval, { target: { value: '30' } });
+    await reload(qc, { demandIntervalMin: 15 });
+    expect(interval).toHaveValue('15');
+    fireEvent.change(interval, { target: { value: '30' } });
+    expect(interval).toHaveValue('30');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]).toEqual({ demandIntervalMin: 30 });
+  });
+
+  it('typing through the old value goes on working when a reload lands in between', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const emission = await screen.findByLabelText(EMISSION);
+    const type = (value: string) => fireEvent.change(emission, { target: { value } });
+    type('0.4');
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    // 0.45 was stored when the typing began; it is only a step on the way to 0.451
+    type('0.45');
+    expect(emission).toHaveValue('0.45');
+    type('0.451');
+    save();
+    await waitFor(() => expect(puts(calls)).toHaveLength(1));
+    expect(puts(calls)[0]).toEqual({ emissionFactorKgPerKwh: 0.451 });
+  });
+
   it('offers no tolerance where there is no guard (SQL Server)', async () => {
     const { qc } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
