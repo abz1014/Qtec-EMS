@@ -7,7 +7,6 @@ import {
   coverageShare,
   CostQuerySchema,
   isTariffConfigured,
-  NO_ENERGY_RATES_MESSAGE,
   periodNeedsSubHourData,
   retiredForWindow,
   TariffDocSchema,
@@ -17,8 +16,9 @@ import {
   type PeriodCut,
   type MissingReason,
   type TariffDoc,
+  type TariffSlice,
 } from '@qtech-ems/contracts';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
@@ -35,6 +35,8 @@ import { computeCost, monthSegments, type CostHour, type MonthPeaks } from './co
 import { resolveCostDevices } from './cost.sources';
 
 export const COST_ENERGY_TAG = 'e_act_del';
+export const ONE_STEP_SAVE_GONE =
+  'This page is out of date: reload it. Rates are now saved with a start date, by an administrator, in Setup > Tariff.';
 const HOUR_MS = 3_600_000;
 
 /** The part of an hour bucket the cost cares about (the fields of an energy bucket it reads). */
@@ -168,23 +170,17 @@ export class CostService {
   }
 
   /**
-   * Legacy single-tariff save: validate (400 with the zod path), then store and audit `tariff_update` with the old and
-   * new rates. On PostgreSQL the rates also go to version 1, all in one transaction (see TariffVersionsService); with
-   * two or more versions it is refused (409): an admin adds or edits a version instead (C-3, OD-06).
+   * The old one-step save, SQL Server only (no versions there). PostgreSQL answers 410: rates are saved as versions
+   * with a start date, by an administrator (owner answers 148, 153). Validate (400 with the zod path), then store
+   * and audit `tariff_update` with the old and new rates.
    */
   async setTariff(body: unknown, req: AuthedRequest): Promise<TariffDoc> {
+    if (this.versions.supported) throw new GoneException(ONE_STEP_SAVE_GONE);
     const parsed = TariffDocSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '),
       );
-    }
-    if (this.versions.supported) {
-      // answer 149; SQL Server is frozen and saves as before
-      if (!isTariffConfigured(parsed.data)) {
-        throw new BadRequestException(NO_ENERGY_RATES_MESSAGE);
-      }
-      return this.versions.legacySave(parsed.data, req);
     }
     const before = await this.settings.get('tariff_doc');
     const stored = await this.settings.set('tariff_doc', parsed.data, req, null);
@@ -198,24 +194,37 @@ export class CostService {
   }
 
   async cost(q: CostQueryParsed): Promise<CostResponse> {
-    const versions = await this.versions.slices();
+    const [response] = await this.costWith(q, [await this.versions.slices()]);
+    return response!;
+  }
+
+  /**
+   * The cost of one period under each of several sets of versions, from one read of the readings (the tariff change
+   * preview prices a month with the old and with the new versions).
+   */
+  async costWith(q: CostQueryParsed, sets: TariffSlice[][]): Promise<CostResponse[]> {
     const from = q.from.getTime();
     const to = q.to.getTime();
     // the versions that price part of the period (the first one when the period is before every start)
-    const used = versions.filter(
-      (v, k) => v.from < to && (k + 1 >= versions.length || versions[k + 1]!.from > from),
+    const usedOf = sets.map((versions) =>
+      versions.filter(
+        (v, k) => v.from < to && (k + 1 >= versions.length || versions[k + 1]!.from > from),
+      ),
     );
+    const used = usedOf.flat();
     if (!used.some((v) => isTariffConfigured(v.tariff))) {
-      return computeCost({
-        tariff: (used[0] ?? versions[0]!).tariff,
-        versions,
-        from,
-        to,
-        grain: q.grain,
-        hours: [],
-        hasEnergy: false,
-        peaks: new Map(),
-      });
+      return sets.map((versions, i) =>
+        computeCost({
+          tariff: (usedOf[i]![0] ?? versions[0]!).tariff,
+          versions,
+          from,
+          to,
+          grain: q.grain,
+          hours: [],
+          hasEnergy: false,
+          peaks: new Map(),
+        }),
+      );
     }
 
     const warnings: string[] = [];
@@ -320,27 +329,30 @@ export class CostService {
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
       ? new Map()
       : await this.monthPeaks(sel.deviceIds, from, to, warnings);
-    const cost = computeCost({
-      tariff: used[0]!.tariff,
-      versions,
-      from,
-      to,
-      grain: q.grain,
-      hours,
-      hasEnergy,
-      peaks,
-      warnings,
-      meterCount: sel.deviceIds.length,
-      ...(q.grain === 'day' ? await this.productionCut(siteId, from, to) : {}),
+    const dayCut = q.grain === 'day' ? await this.productionCut(siteId, from, to) : {};
+    return sets.map((versions, i) => {
+      const cost = computeCost({
+        tariff: (usedOf[i]![0] ?? versions[0]!).tariff,
+        versions,
+        from,
+        to,
+        grain: q.grain,
+        hours,
+        hasEnergy,
+        peaks,
+        warnings,
+        meterCount: sel.deviceIds.length,
+        ...dayCut,
+      });
+      return afterDate
+        ? {
+            ...cost,
+            warnings: cost.warnings.filter(
+              (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
+            ),
+          }
+        : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
     });
-    return afterDate
-      ? {
-          ...cost,
-          warnings: cost.warnings.filter(
-            (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
-          ),
-        }
-      : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
   }
 
   /**
