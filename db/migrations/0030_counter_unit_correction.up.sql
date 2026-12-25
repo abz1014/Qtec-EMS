@@ -91,11 +91,13 @@ DECLARE
   v_big    record;
   v_counted timestamptz;
   v_reset  boolean;              -- that jump would become a counter reset
+  v_zone   text;                 -- the site's time zone, for the times in the messages
 BEGIN
   SELECT t.id, t.device_id, t.meta INTO v_tag FROM tag t WHERE t.id = p_tag AND t.is_counter;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'tag % is not a counter', p_tag USING ERRCODE = 'invalid_parameter_value';
   END IF;
+  SELECT s.timezone INTO v_zone FROM device d JOIN site s ON s.id = d.site_id WHERE d.id = v_tag.device_id;
   IF EXISTS (SELECT 1 FROM ems_unit_correction c WHERE c.tag_id = p_tag AND c.completed_at IS NULL) THEN
     RAISE EXCEPTION 'an earlier correction of this counter is not finished; run the command again'
       USING ERRCODE = 'unique_violation';
@@ -122,8 +124,8 @@ BEGIN
 
   v_switch := ems_unit_switch_time(p_tag, v_new / v_old);
   IF v_switch IS NOT NULL THEN
-    RAISE EXCEPTION 'the stored values already jump by this factor at %: part of the history is in another unit, so it cannot all be multiplied',
-      to_char(v_switch AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
+    RAISE EXCEPTION 'the stored values already jump by this factor at %: part of the history is in another unit, so it cannot all be multiplied. Nothing was changed. Call the developer.',
+      to_char(v_switch AT TIME ZONE v_zone, 'YYYY-MM-DD HH24:MI:SS') USING ERRCODE = 'check_violation';
   END IF;
 
   -- values are numeric(20,0)
@@ -131,8 +133,8 @@ BEGIN
    WHERE r.tag_id = p_tag AND round(r.value * v_new / v_old) >= 1e20
    ORDER BY r.time LIMIT 1;
   IF FOUND THEN
-    RAISE EXCEPTION 'the reading at % (value %) is too large to be stored after multiplying; nothing was changed',
-      to_char(v_big.time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), v_big.value
+    RAISE EXCEPTION 'the reading at % (value %) is too large to be stored after multiplying. Nothing was changed. Call the developer.',
+      to_char(v_big.time AT TIME ZONE v_zone, 'YYYY-MM-DD HH24:MI:SS'), v_big.value
       USING ERRCODE = 'numeric_value_out_of_range';
   END IF;
 
@@ -165,8 +167,8 @@ BEGIN
                  * greatest(extract(epoch FROM (h.cur_time - h.prev_time)), 60), false)
    ORDER BY h.prev_time LIMIT 1;
   IF FOUND THEN
-    RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it %; this counter cannot be corrected by this command',
-      to_char(v_counted AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+    RAISE EXCEPTION 'the jump at % was reviewed as "meter replaced", but with the corrected values it %; this counter cannot be corrected by this command. Nothing was changed. Call the developer.',
+      to_char(v_counted AT TIME ZONE v_zone, 'YYYY-MM-DD HH24:MI:SS'),
       CASE WHEN v_reset THEN 'would become a counter reset' ELSE 'is below the limit and would be counted' END
       USING ERRCODE = 'check_violation';
   END IF;
@@ -362,7 +364,8 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM energy_held h
                     WHERE h.tag_id = p_tag AND h.prev_time = v_replaced[i] AND h.cur_time = v_replaced_to[i]) THEN
       RAISE EXCEPTION 'Nothing was changed: the jump at % reviewed as "meter replaced" did not stay held when it was computed again. Call the developer.',
-        to_char(v_replaced[i] AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') USING ERRCODE = 'check_violation';
+        to_char(v_replaced[i] AT TIME ZONE (SELECT z.timezone FROM device d JOIN site z ON z.id = d.site_id
+                                              WHERE d.id = v_tag.device_id), 'YYYY-MM-DD HH24:MI:SS') USING ERRCODE = 'check_violation';
     END IF;
   END LOOP;
 

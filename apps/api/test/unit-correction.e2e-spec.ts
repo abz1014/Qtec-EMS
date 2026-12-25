@@ -4,6 +4,8 @@
  * the database's decompression limit is set to 1, so the correction works only if it lifts the limit for its own
  * transaction. "Held" is what the collector's config sync writes: tag.meta.pending_unit and pending_factor.
  */
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { AUDIT_ACTION_LABELS } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { PgUnitCorrectionRepository } from '../src/app-db/pg-unit-correction.repositories';
@@ -30,6 +32,11 @@ const OLD: [number, number][] = [
 // the collector's counter insert: nothing is stored for a held counter
 const COLLECTOR_INSERT = `INSERT INTO counter_reading (time, tag_id, value, quality)
   SELECT $1, id, $3, 0 FROM tag WHERE id = $2 AND NOT meta ? 'pending_unit'`;
+
+/** The migrations up to 0030, so "down 1" removes 0030 whatever comes after it. */
+const upTo0030 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
+  (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 30,
+).length;
 
 describe('one-off correction of a counter stored in the wrong unit (F-5)', () => {
   let fixture: Fixture;
@@ -144,7 +151,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
   ];
 
   beforeEach(async () => {
-    fixture = await createFixture(adminDsn);
+    fixture = await createFixture(adminDsn, { migrateTo: upTo0030 });
     c = await connect();
     await c.query(
       `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
@@ -205,6 +212,10 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     expect(r.out).toContain(
       'Check on the display of THIS meter (Meter 10): it must show about 1,231 kWh. If it does not, stop.',
     );
+    expect(r.out).toContain(
+      'Other meters with the same template are held too; check each one separately.',
+    );
+    expect(r.out.indexOf('held jumps:')).toBeGreaterThan(r.out.indexOf('831 kWh -> 831000 Wh'));
     expect(r.out).toContain('Take a backup');
     expect(r.out).toMatch(
       /\n {2}--apply --confirm-meter mtr-10 --confirm-factor 1000 --reason "<why>"$/,
@@ -212,6 +223,26 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     expect(r.out).not.toContain('counter reset');
     expect(await dump(tag)).toBe(before);
     expect(await audits()).toEqual([]);
+  });
+
+  it('tells a counter that was never corrected to fix the template', async () => {
+    const r = await cli(['--meter', 'mtr-11', '--counter', 'e_import']);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(
+      'there is nothing to correct. Fix the unit or scale in the meter template and start the collector first.',
+    );
+    expect(r.out).not.toContain('already corrected');
+  });
+
+  it('a counter held again after a correction: call the developer', async () => {
+    const text = 'already corrected once and the collector holds it again. Call the developer';
+    expect((await cli(BASE)).out).not.toContain(text);
+    expect((await cli(REAL)).code).toBe(0);
+    await hold(tag, 'Wh', '1');
+    const r = await cli(BASE);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(text);
+    expect(r.out).not.toContain('Nothing to do');
   });
 
   it('a real run needs the confirmation of meter and factor, and a reason', async () => {
@@ -246,7 +277,10 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     const after = await dump(tag);
     const again = await cli(REAL);
     expect(again.code).toBe(1);
-    expect(again.out).toContain('corrected before');
+    expect(again.out).toContain(
+      'Nothing to do: this counter was already corrected and the collector saves it again. Do not change the meter template. If the kWh on the meter page is wrong, call the developer.',
+    );
+    expect(again.out).not.toContain('Fix the unit');
     await expect(correct(tag, 1000)).rejects.toThrow(/not held/);
     expect(await dump(tag)).toBe(after);
     expect(await audits()).toHaveLength(1);
@@ -594,7 +628,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     ]);
     await hold(id, 'Wh', '1000');
     await expect(correct(id, 1000)).rejects.toThrow(
-      /reading at 2026-03-02T00:01:00Z \(value 100000000000000000\) is too large/,
+      /reading at 2026-03-02 05:01:00 \(value 100000000000000000\) is too large/,
     );
     expect(await readings(id)).toEqual([5, 1e17]);
   });
@@ -768,6 +802,52 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       expect((await cli(BASE)).out).not.toContain('counter rollover');
     });
 
+    it('lists a rollover whose values do not look like a change of unit', async () => {
+      const id = await counter('mtr-10', 'e_long', 'kWh', { rollover_modulus: '1000000' });
+      // a change of unit during a long gap: the reading after it is not about 1000 times smaller
+      await insert(id, [
+        [M(0), 730_000],
+        [M(1), 731_000],
+        [10 * DAY, 2100],
+      ]);
+      await hold(id, 'Wh', '1000');
+      const r = await cli(['--meter', 'mtr-10', '--counter', 'e_long']);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(
+        'counter rollover at 2026-03-12 05:00:00: 731000 -> 2100. Check that the unit was the same before and after',
+      );
+    });
+
+    it.each<[string, object, number]>([
+      ['reset', {}, 10],
+      ['rollover', { rollover_modulus: '1000000' }, 900_000],
+    ])('lists the first 5 counter %ss and counts the rest', async (what, meta, high) => {
+      const id = await counter('mtr-10', 'e_many', 'kWh', meta);
+      // seven times high, then low again
+      await insert(
+        id,
+        Array.from({ length: 14 }, (_, i): [number, number] => [M(i), i % 2 ? 5 : high]),
+      );
+      await hold(id, 'Wh', '1000');
+      const r = await cli(['--meter', 'mtr-10', '--counter', 'e_many']);
+      expect(r.out.match(new RegExp(`counter ${what} at`, 'g'))).toHaveLength(5);
+      expect(r.out).toContain(
+        `... and 2 more counter ${what}s. Call the developer before you go on.`,
+      );
+    });
+
+    it('prints the site time in a refusal, and what to do', async () => {
+      const up = await held('e_up', '1000', [730, 731, 732_000]);
+      const big = await held('e_big', '1000', [5, 1e17]);
+      const end = 'Nothing was changed. Call the developer.';
+      await expect(correct(up, 1000)).rejects.toThrow(
+        `jump by this factor at 2026-03-02 05:02:00: part of the history is in another unit, so it cannot all be multiplied. ${end}`,
+      );
+      await expect(correct(big, 1000)).rejects.toThrow(
+        `the reading at 2026-03-02 05:01:00 (value 100000000000000000) is too large to be stored after multiplying. ${end}`,
+      );
+    });
+
     it('a late reading waiting for another counter does not refuse this one', async () => {
       await late(other, M(2), 880);
       const queued = await rows(`SELECT tag_id FROM ems_late_range WHERE kind = 'counter'`);
@@ -807,7 +887,12 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       // 1000 times too big: 6000 kWh in a minute now, 6 kWh after the correction
       const big = await replaced('e_replaced', { counter_factor: '1000' }, [1_000_000, 7_000_000]);
       await hold(big, 'Wh', '1');
-      await both(big, 'e_replaced', '0.001', /reviewed as "meter replaced".*would be counted.*/);
+      await both(
+        big,
+        'e_replaced',
+        '0.001',
+        /the jump at 2026-03-02 05:00:00 was reviewed as "meter replaced".*would be counted.*Nothing was changed\. Call the developer\./,
+      );
       // a rollover of 200 kWh; without a rollover size in the new setting it is a reset and not held
       const roll = await replaced(
         'e_replroll',
@@ -1120,7 +1205,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
       );
       const before = await dump(id);
       await expect(correct(id, 0.001)).rejects.toThrow(
-        /^Nothing was changed: .*did not stay held.*Call the developer\.$/,
+        /^Nothing was changed: the jump at 2026-03-02 05:0\d:00 reviewed .*did not stay held.*Call the developer\.$/,
       );
       expect(await dump(id)).toBe(before);
     });

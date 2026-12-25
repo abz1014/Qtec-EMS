@@ -46,6 +46,19 @@ export interface SampleReading {
 const LOCAL = (column: string, zone: string) =>
   `to_char(${column} AT TIME ZONE ${zone}, 'YYYY-MM-DD HH24:MI:SS')`;
 
+/** The good readings of tag $1 that are lower than the one before. */
+const STEPS_DOWN = `FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
+                      CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
+                           THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
+                 FROM counter_reading r JOIN tag t ON t.id = r.tag_id
+                WHERE r.tag_id = $1 AND r.quality = 0 AND r.value IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                   WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
+                                     AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
+        WHERE s.value < s.prev`;
+/** The collector's rollover rule (ems_compute_energy_tag). */
+const IS_ROLLOVER = `coalesce(s.prev < s.modulus AND s.value < s.modulus AND s.prev - s.value > s.modulus / 2, false)`;
+
 const CORRECTION = `SELECT id, factor::text, t_from, t_to, completed_at FROM ems_unit_correction`;
 
 export class PgUnitCorrectionRepository {
@@ -94,31 +107,16 @@ export class PgUnitCorrectionRepository {
     return r.rows[0];
   }
 
-  /**
-   * Rollovers that also look like a downward change of unit by `factor`: ems_unit_switch_time lets them pass, so a
-   * person has to look at them.
-   */
-  async rolloverJumps(
+  /** Every counter rollover, for a person to check: a change of unit can hide in one. In the site's time zone. */
+  async rollovers(
     tagId: number,
     zone: string,
-    factor: number,
   ): Promise<{ time: string; before: string; after: string }[]> {
     const r = await this.db.query<{ time: string; before: string; after: string }>(
       `SELECT ${LOCAL('s.time', '$2')} AS time, s.prev::text AS before, s.value::text AS after
-         FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
-                      CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
-                           THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
-                 FROM counter_reading r JOIN tag t ON t.id = r.tag_id
-                WHERE r.tag_id = $1 AND r.quality = 0 AND r.value IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
-                                   WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
-                                     AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
-        WHERE ($3::numeric >= 100 OR $3::numeric <= 0.01)
-          AND s.value >= 100 AND s.prev / nullif(s.value * $3::numeric, 0) BETWEEN 0.5 AND 2
-          AND s.value < s.prev AND s.prev < s.modulus AND s.value < s.modulus
-          AND s.prev - s.value > s.modulus / 2
+         ${STEPS_DOWN} AND ${IS_ROLLOVER}
         ORDER BY s.time`,
-      [tagId, zone, factor],
+      [tagId, zone],
     );
     return r.rows;
   }
@@ -127,16 +125,7 @@ export class PgUnitCorrectionRepository {
   async resets(tagId: number, zone: string): Promise<string[]> {
     const r = await this.db.query<{ time: string }>(
       `SELECT ${LOCAL('s.time', '$2')} AS time
-         FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
-                      CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
-                           THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
-                 FROM counter_reading r JOIN tag t ON t.id = r.tag_id
-                WHERE r.tag_id = $1 AND r.quality = 0 AND r.value IS NOT NULL
-                  AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
-                                   WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
-                                     AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
-        WHERE s.value < s.prev
-          AND NOT coalesce(s.prev < s.modulus AND s.value < s.modulus AND s.prev - s.value > s.modulus / 2, false)
+         ${STEPS_DOWN} AND NOT ${IS_ROLLOVER}
         ORDER BY s.time`,
       [tagId, zone],
     );

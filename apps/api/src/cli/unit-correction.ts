@@ -99,9 +99,9 @@ export async function correctUnitCommand(
     }
     if (!tag.pending_unit || !tag.pending_factor) {
       io.err(
-        `Refused: the collector does not hold this counter, so there is nothing to correct${
-          last ? ' (it was corrected before)' : ''
-        }. Fix the unit or scale in the meter template and start the collector first.`,
+        last
+          ? 'Nothing to do: this counter was already corrected and the collector saves it again. Do not change the meter template. If the kWh on the meter page is wrong, call the developer.'
+          : 'Refused: the collector does not hold this counter, so there is nothing to correct. Fix the unit or scale in the meter template and start the collector first.',
       );
       return 1;
     }
@@ -113,12 +113,15 @@ export async function correctUnitCommand(
       io.err(`--confirm-factor must be ${factor}`);
       return 2;
     }
-    if (!apply) return await dryRun(db, tag, meter, key, factor, io);
+    // a finished correction and held again: multiplying a second time may undo the first
+    const again = last ? HELD_AGAIN : undefined;
+    if (!apply) return await dryRun(db, tag, meter, key, factor, io, again);
 
     if (!sameFactor(confirmed, factor)) {
       io.err(`--confirm-factor must be ${factor}`);
       return 2;
     }
+    if (again) io.out(again);
     const osUser = (env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40);
     io.out('correcting the stored values (one transaction) ...');
     writing = true;
@@ -145,6 +148,16 @@ export async function correctUnitCommand(
   } finally {
     await db?.close().catch(() => undefined);
   }
+}
+
+const HELD_AGAIN =
+  'This counter was already corrected once and the collector holds it again. Call the developer before you go on.';
+/** The first few of a long list; a person cannot check hundreds. */
+const LISTED = 5;
+function list(lines: string[], what: string, io: CliIo): void {
+  for (const line of lines.slice(0, LISTED)) io.out(line);
+  if (lines.length > LISTED)
+    io.out(`... and ${lines.length - LISTED} more ${what}. Call the developer before you go on.`);
 }
 
 const sameFactor = (a: number, b: number) => Math.abs(a - b) <= b * 1e-9;
@@ -207,15 +220,13 @@ async function dryRun(
   key: string,
   factor: number,
   io: CliIo,
+  warning: string | undefined,
 ): Promise<number> {
   const n = await db.preview(tag.id, tag.timezone);
   const range = n.first && n.last ? `, from ${n.first} to ${n.last}` : '';
   io.out(`times are in the site's time zone (${tag.timezone})`);
   io.out(
     `${n.readings} readings, ${n.energy} energy rows, ${n.unallocated} unallocated gaps${range}`,
-  );
-  io.out(
-    `held jumps: ${n.jumps} (judged again by the corrected values); reviews: ${n.reviews} (the same decision is kept)`,
   );
   const rows = [...(await db.sample(tag, 'first')), ...(await db.sample(tag, 'last'))];
   const unit = tag.unit ?? '(no unit)';
@@ -229,12 +240,24 @@ async function dryRun(
       `  ${r.time}  ${r.value} ${unit} -> ${r.after} ${tag.pending_unit} (= ${number(r.kilo)} ${kilo})`,
     );
   }
-  for (const time of await db.resets(tag.id, tag.timezone))
-    io.out(`counter reset at ${time}: check that the unit was the same before and after`);
-  for (const r of await db.rolloverJumps(tag.id, tag.timezone, factor))
-    io.out(
-      `counter rollover at ${r.time}: ${r.before} -> ${r.after}. Check that the unit was the same before and after; if you are not sure, stop and call the developer.`,
-    );
+  io.out(
+    `held jumps: ${n.jumps} (judged again by the corrected values); reviews: ${n.reviews} (the same decision is kept)`,
+  );
+  list(
+    (await db.resets(tag.id, tag.timezone)).map(
+      (time) => `counter reset at ${time}: check that the unit was the same before and after`,
+    ),
+    'counter resets',
+    io,
+  );
+  list(
+    (await db.rollovers(tag.id, tag.timezone)).map(
+      (r) =>
+        `counter rollover at ${r.time}: ${r.before} -> ${r.after}. Check that the unit was the same before and after; if you are not sure, stop and call the developer.`,
+    ),
+    'counter rollovers',
+    io,
+  );
   // the same database function as the real run; a refusal is thrown and ends the dry run here
   await db.check(tag.id, null);
   const latest = rows.at(-1);
@@ -243,6 +266,7 @@ async function dryRun(
       `Check on the display of THIS meter (${tag.name}): it must show about ${number(latest.kilo)} ${kilo}. If it does not, stop. Other meters with the same template are held too; check each one separately.`,
     );
   }
+  if (warning) io.out(warning);
   io.out('These checks run again at the real run, because new readings may arrive in between.');
   io.out(
     'Dry run: nothing changed. Take a backup, then run the same command again with these words at the end:',
