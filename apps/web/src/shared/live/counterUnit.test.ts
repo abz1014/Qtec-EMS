@@ -52,7 +52,9 @@ describe('unit of a live counter', () => {
     const store = createLiveStore();
     const values = { e_act_del: { v: 1_020_000, q: 0 as const, t: t1, u: 'Wh' } };
     store.getState().applySnapshot({ devices: [{ id: 'a', online: true, values }] });
-    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(1020);
+    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(
+      1020,
+    );
   });
 
   it('polling fallback: the /overview unit travels with the value', () => {
@@ -69,7 +71,9 @@ describe('unit of a live counter', () => {
         },
       ],
     });
-    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(1020);
+    expect(counterToK(mergeReadings(latest, store.getState().devices['a'])['e_act_del'])).toBe(
+      1020,
+    );
   });
 
   it('a value without a unit keeps the fetched one', () => {
