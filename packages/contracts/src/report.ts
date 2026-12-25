@@ -73,6 +73,11 @@ export const EnergyUsageReportDocSchema = /* @__PURE__ */ z.object({
   emissionFactorKgPerKwh: /* @__PURE__ */ z.number().finite().positive().nullable().optional(),
   sources: /* @__PURE__ */ z.array(ReportSourceSchema).min(1).max(200),
   buckets: /* @__PURE__ */ z.array(ReportBucketSchema).max(2000),
+  /**
+   * Set when, at generation, no selected source measured part of another (nesting pruned, no shared meter), so the
+   * source totals may be added. Absent in older documents: then a run of several sources gets no grand total.
+   */
+  sourcesDisjoint: /* @__PURE__ */ z.boolean().optional(),
   /** Plain-language data-quality notes (empty when not requested). */
   notes: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(500)).max(500),
   /**
