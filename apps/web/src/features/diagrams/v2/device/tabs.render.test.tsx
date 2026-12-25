@@ -183,6 +183,11 @@ describe('Setup tab: wiring', () => {
     expect(screen.getByText('Wiring')).toBeTruthy();
     expect(screen.getByText('4-wire')).toBeTruthy();
   });
+  it('names which level each tolerance is (N-12)', () => {
+    setup(settings(null));
+    expect(screen.getByText('Voltage alarm tolerance')).toBeTruthy();
+    expect(screen.getByText('Frequency warning tolerance')).toBeTruthy();
+  });
   it('shows no Wiring row on SQL Server', () => {
     setup({ ...settings(null), wiringSupported: false });
     expect(screen.queryByText('Wiring')).toBeNull();

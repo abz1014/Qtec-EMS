@@ -77,6 +77,21 @@ describe('Power Factor template', () => {
     await expect(run([], { options: { threshold: 2 } })).rejects.toBeInstanceOf(ReportError);
   });
 
+  it("the site's PF minimum replaces 0.90; an option typed for the report still wins", async () => {
+    const site = (options: ReportParams['options']) =>
+      powerFactorTemplate().build(
+        fakePorts({
+          active: TWO.active,
+          reactive: TWO.reactive,
+          settings: { contractMdiKw: null, emissionFactorKgPerKwh: null, pfAlarmMin: 0.7 },
+        }),
+        params({ template: 'power_factor', sources: [], options }),
+        new AbortController().signal,
+      );
+    expect(kpi(await site({}), 'Periods below 0.70').value).toBe('0');
+    expect(kpi(await site({ threshold: 0.75 }), 'Periods below 0.75').value).toBe('1');
+  });
+
   it('an empty selection reads the site total meter once', async () => {
     const m = await run([]);
     // day 1: 1000 kWh, 400 kvarh

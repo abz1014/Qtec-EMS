@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { QuantityTrendOptionsSchema } from '@qtech-ems/contracts';
 import { NO_SOURCES } from '@/features/dashboards/gadgets/data';
 import { readPresetColors, type PresetColors } from '@/design/charts/presets';
+import { useSiteSettings } from '@/shared/api/queries';
+import { useHierarchy } from '@/shared/hierarchy';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { NOT_MEASURED } from '@/shared/metrics/thd';
@@ -72,6 +74,7 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
   const quantity = opts?.quantity ?? 'v_unbalance';
   const period = useResolvedPeriod(doc, preset, 'last_7d');
   const hier = useSiteHierarchy();
+  const siteLimits = useSiteSettings(useHierarchy().data?.siteId).data;
   const { names, query: devicesQ } = useDeviceNames();
   const live = useLiveOverview(5_000);
   const isThd = quantity === 'thd';
@@ -115,10 +118,11 @@ export function QuantityTrendBody({ doc, period: preset, sources }: V2GadgetProp
         q.data,
         label.map((n) => (single ? title : `${title} ${n}`)),
         opts?.limit,
+        siteLimits,
       ),
       notMeasured: [],
     };
-  }, [q.data, isThd, quantity, opts?.limit, ids, names]);
+  }, [q.data, isThd, quantity, opts?.limit, siteLimits, ids, names]);
 
   useBodyCsv(
     model?.q

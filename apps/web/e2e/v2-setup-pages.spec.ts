@@ -4,9 +4,9 @@ import { freezeMockupClock } from './support/clock';
 import { settle } from './support/watch';
 
 /**
- * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Site settings, Alarm rules, Users and My account. Each has
+ * Group (b) setup pages in the v2 setup frame (X4.5a, X4.5b): Hierarchy, Limits and targets, Alarm rules, Users and My account. Each has
  * no legacy sub-navigation, shows the v2 setup breadcrumb, keeps its h1, passes axe at the two reference sizes
- * and never scrolls the page sideways. Hierarchy, Site settings, Alarm rules and My account also run as an engineer and a
+ * and never scrolls the page sideways. Hierarchy, Limits and targets, Alarm rules and My account also run as an engineer and a
  * viewer, so the read-only states are axe-checked; Users and Security need an administrator (the Security page is covered in depth by v2-setup-security.spec.ts).
  */
 test.use({ ui: 'v2' });
@@ -14,7 +14,7 @@ test.use({ ui: 'v2' });
 type Role = 'admin' | 'engineer' | 'viewer';
 const PAGES: [path: string, heading: string, crumb: string, roles: Role[]][] = [
   ['/setup/hierarchy', 'Hierarchy', 'Hierarchy', ['admin', 'engineer', 'viewer']],
-  ['/setup/settings', 'Site settings', 'Site settings', ['admin', 'engineer', 'viewer']],
+  ['/setup/settings', 'Limits and targets', 'Limits and targets', ['admin', 'engineer', 'viewer']],
   ['/setup/alarms', 'Alarm rules', 'Alarm rules', ['admin', 'engineer', 'viewer']],
   ['/setup/users', 'Users', 'Users', ['admin']],
   ['/setup/security', 'Security', 'Security', ['admin']],

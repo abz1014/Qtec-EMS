@@ -200,6 +200,7 @@ function AlarmRulesCard() {
     rules.data?.rules ?? [],
     s.data?.contractMdiKw,
     demandDocRules(all.data?.rules),
+    s.data,
   );
   const cls = (p: string) => (p === 'High' ? 'bad' : p === 'Medium' ? 'warn' : '');
   return (

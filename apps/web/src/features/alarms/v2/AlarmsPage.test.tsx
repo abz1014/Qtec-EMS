@@ -780,6 +780,27 @@ describe('drawer mini trend', () => {
       'After a restart, from the stored history',
     );
   });
+  it('a warning that passed the alarm limit does not read "returned to normal"', async () => {
+    store.push(
+      alarm({
+        id: 'w1',
+        state: 'cleared',
+        clearedAt: '2026-12-03T07:20:00Z',
+        startedAt: '2026-12-03T07:00:00Z',
+        ackState: 'rtn_unacked',
+        detail: { message: 'Voltage high (warning)', clearReason: 'raised_to_alarm' },
+      }),
+    );
+    boot('operator', '/alarms/history');
+    await waitFor(() => expect(rowOf('w1')).not.toBeNull());
+    expect(rowOf('w1')).toHaveTextContent('Ended: see the (alarm) entry');
+    expect(rowOf('c1')).not.toHaveTextContent('see the (alarm) entry');
+    fireEvent.click(screen.getByRole('button', { name: 'Voltage high (warning)' }));
+    const dlg = screen.getByRole('dialog');
+    const text = 'Warning ended: the value passed the alarm limit, see the (alarm) entry';
+    await waitFor(() => expect(within(dlg).getAllByText(text)).toHaveLength(2));
+    expect(dlg).not.toHaveTextContent('Returned to normal');
+  });
   it('an ordinary alarm has no catch-up line', async () => {
     store.push(
       alarm({

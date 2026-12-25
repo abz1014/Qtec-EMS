@@ -187,11 +187,16 @@ export type ReportDataPorts = ScopePorts & {
   ): Promise<PortStatEntry[][][]>;
   /** `GET /cost` with grain total; empty `nodeIds` is the site total. */
   cost(q: { nodeIds: string[]; from: Date; to: Date }, signal: AbortSignal): Promise<CostResponse>;
-  /** Site settings: contract MDI and emission factor (null = not set). */
+  /** Site settings: contract MDI, emission factor, PF minimum and MDI warning level (null = not set). */
   siteSettings(
     siteId: string,
     signal: AbortSignal,
-  ): Promise<{ contractMdiKw: number | null; emissionFactorKgPerKwh: number | null }>;
+  ): Promise<{
+    contractMdiKw: number | null;
+    emissionFactorKgPerKwh: number | null;
+    pfAlarmMin?: number | null;
+    mdiAlarmPct?: number | null;
+  }>;
   /** `DataHealthService.summary` for the site: every device that has analog tags. `to` is never in the future. */
   availability(
     q: { siteId: string; from: Date; to: Date },
