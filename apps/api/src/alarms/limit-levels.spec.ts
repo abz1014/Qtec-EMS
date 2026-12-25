@@ -3,6 +3,7 @@
  * three sources of a limit; a limit changed under an open alarm; a missing reading; two sites; user rules.
  */
 import {
+  LIMIT_DEFAULTS,
   LIMIT_NAMES,
   defaultAlarmRules,
   type AlarmKind,
@@ -676,5 +677,178 @@ describe('review round: user rules, pending warnings and hysteresis', () => {
     );
     r.set('v_an', 230);
     expect(r.events).toEqual([]);
+  });
+});
+
+describe('review round: a built-in rule that falls back to the average', () => {
+  const v = build('voltage_ln');
+  const at = v.type === 'threshold' ? v.levels.hihi!.setpoint : 0;
+  const user = (id: string, over: object = {}): EngineRule =>
+    ({
+      id,
+      name: 'My volts',
+      enabled: true,
+      category: 'power_quality',
+      priority: 'medium',
+      siteId: 's1',
+      deviceIds: ['m1'],
+      delayOnS: 0,
+      delayOffS: 0,
+      type: 'threshold',
+      tagKey: 'v_an',
+      phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+      levels: { hi: { setpoint: at, priority: 'medium' } },
+      ...over,
+    }) as EngineRule;
+  const phases = ['v_an', 'v_bn', 'v_cn'].map((t, i) =>
+    user(`u${i}`, { tagKey: t, phaseTagKeys: undefined }),
+  );
+  const onAverage = user('avg', { tagKey: 'v_ln_avg', phaseTagKeys: undefined });
+  const open = (r: Run) =>
+    r.core
+      .snapshots()
+      .filter((s) => s.state === 'active_unacked')
+      .map((s) => `${s.ruleId}:${s.level}`)
+      .sort();
+  const all = (r: Run, value: number, q = 0) => {
+    for (const t of ['v_an', 'v_bn', 'v_cn']) r.set(t, value, q);
+    return r;
+  };
+
+  it.each([
+    ['one rule on all three phases', [user('u1')]],
+    ['three single-phase rules', phases],
+  ])('a meter that sends only the average still alarms beside %s', (_n, users) => {
+    const r = new Run(muteDuplicates([v, ...users])).set('v_ln_avg', 270).wait(60);
+    expect(open(r)).toEqual([`${v.id}:hihi`]);
+  });
+
+  it.each([
+    ['one rule on all three phases', [user('u1')]],
+    ['three single-phase rules', phases],
+  ])('bad phases with a good average still alarm beside %s', (_n, users) => {
+    const r = all(new Run(muteDuplicates([v, ...users])), 270, 1);
+    r.set('v_ln_avg', 270).wait(60);
+    expect(open(r)).toEqual([`${v.id}:hihi`]);
+  });
+
+  it('when the phases come back the user rule takes over, one alarm again', () => {
+    const r = new Run(muteDuplicates([v, user('u1')])).set('v_ln_avg', 270).wait(60);
+    all(r, 270).wait(1);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+
+  it('a user rule on the average itself replaces the fallback, not the phases', () => {
+    const only = new Run(muteDuplicates([v, onAverage])).set('v_ln_avg', 270).wait(1);
+    expect(open(only)).toEqual(['avg:hi']);
+    const withPhases = all(new Run(muteDuplicates([v, onAverage])).set('v_ln_avg', 270), 270);
+    expect(open(withPhases)).toEqual(['avg:hi', `${v.id}:hihi`].sort());
+  });
+
+  it('voltage THD falls back the same way', () => {
+    const settings = { priority: 'low', delayOnS: 0, delayOffS: 0, deadbandPct: 0.5 } as const;
+    const [thd] = buildPqRules('s1', ['m1'], UNSET, {
+      v_unbalance: null,
+      i_unbalance: null,
+      thd_v: settings,
+    });
+    const mine = user('t', {
+      tagKey: 'thd_v_an',
+      phaseTagKeys: ['thd_v_an', 'thd_v_bn', 'thd_v_cn'],
+      levels: { hi: { setpoint: LIMIT_DEFAULTS.thdVAlarmPct, priority: 'low' } },
+    });
+    const r = new Run(muteDuplicates([thd!, mine])).set('thd_v_ll', 20).wait(1);
+    expect(open(r)).toEqual([`${thd!.id}:hihi`]);
+  });
+
+  it('a straight jump past a user rule with the same delay writes no short warning', () => {
+    const slow = build('voltage_ln', UNSET, {}, {}, { delays: true });
+    const { delayOnS, delayOffS } = slow;
+    const r = new Run(muteDuplicates([slow, user('u1', { delayOnS, delayOffS })]));
+    all(r, 230).set('v_ln_avg', 230);
+    all(r, 260).set('v_ln_avg', 260).wait(delayOnS);
+    all(r, 260).wait(1);
+    expect(r.events).toEqual(['pickup hi']);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+});
+
+describe('review round: user rules are decided before the built-in ones', () => {
+  const slow = build('voltage_ln', UNSET, {}, {}, { delays: true });
+  const hi = slow.type === 'threshold' ? slow.levels.hihi!.setpoint : 0;
+  const { delayOnS, delayOffS } = slow;
+  const mine = (over: object = {}): EngineRule =>
+    ({
+      id: 'u1',
+      name: 'My volts',
+      enabled: true,
+      category: 'power_quality',
+      priority: 'medium',
+      siteId: 's1',
+      deviceIds: ['m1'],
+      delayOnS,
+      delayOffS,
+      type: 'threshold',
+      tagKey: 'v_ln_avg',
+      phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+      levels: { hi: { setpoint: hi, priority: 'medium' } },
+      ...over,
+    }) as EngineRule;
+  const volts = (r: Run, v: number) =>
+    r.set('v_an', v).set('v_bn', v).set('v_cn', v).set('v_ln_avg', v);
+
+  it('when the delay ends on a new reading', () => {
+    const r = new Run(muteDuplicates([slow, mine()]));
+    volts(r, 260);
+    r.now += delayOnS * 1000;
+    volts(r, 260);
+    expect(r.events).toEqual(['pickup hi']);
+  });
+
+  it('when both wait from a rule change, and the delay ends on a tick', () => {
+    const r = new Run([]);
+    volts(r, 230).rules(muteDuplicates([slow, mine()]));
+    r.now += 1000;
+    volts(r, 230);
+    r.rules([]).rules(muteDuplicates([slow, mine()]));
+    volts(r, 260).wait(delayOnS);
+    expect(r.events).toEqual(['pickup hi']);
+  });
+
+  it('when the value was in the warning zone just before it jumped', () => {
+    const r = new Run(muteDuplicates([slow, mine()]));
+    volts(r, 245);
+    r.now += 500;
+    volts(r, 260).wait(delayOnS);
+    expect(r.events).toEqual(['pickup hi']);
+  });
+
+  it('a user rule on the average made while the built-in alarm is open takes over', () => {
+    const avg = mine({ id: 'avg', phaseTagKeys: undefined });
+    const r = new Run(muteDuplicates([slow])).set('v_ln_avg', 270).wait(delayOnS);
+    r.rules(muteDuplicates([slow, avg]))
+      .set('v_ln_avg', 270)
+      .wait(delayOnS)
+      .wait(delayOffS)
+      .wait(1);
+    expect(r.core.snapshots().filter((s) => s.state === 'active_unacked')).toMatchObject([
+      { ruleId: 'avg' },
+    ]);
+  });
+});
+
+describe('review round: another demand reading', () => {
+  it('a user rule on the demand peak does not silence the built-in demand rule', () => {
+    const base = { ...build('demand_mdi'), id: 'seeded' } as EngineRule;
+    const peak = {
+      ...base,
+      id: 'u2',
+      twoLevel: undefined,
+      tagKey: 'p_dmd_peak',
+      warnPct: 90,
+      highPct: undefined,
+    } as EngineRule;
+    const [first] = muteDuplicates([base, peak]);
+    expect(first!.muted).toBeUndefined();
   });
 });

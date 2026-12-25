@@ -165,6 +165,10 @@ const levelDir = (level: string): 'lo' | 'hi' | '' =>
 /** Note of the dropout transition of an alarm whose rule (or whose meter's rule) went away: the condition did not end. */
 export const RULE_REMOVED_NOTE = 'rule removed';
 
+/** A two-level rule looks at the user rules' alarms, so those are decided first (no 0 s warning beside them). */
+const userRulesFirst = (units: Iterable<Unit>): Unit[] =>
+  [...units].sort((a, b) => Number(!!a.rule.twoLevel) - Number(!!b.rule.twoLevel));
+
 export class AlarmEngineCore {
   private settings: EngineSettings;
   private readonly correlator: Correlator;
@@ -367,7 +371,7 @@ export class AlarmEngineCore {
       const any = tags.get('@any');
       if (any) for (const u of any) touched.add(u);
     }
-    for (const u of touched) this.evalUnit(u, now, out);
+    for (const u of userRulesFirst(touched)) this.evalUnit(u, now, out);
     return this.finish(out);
   }
 
@@ -477,7 +481,7 @@ export class AlarmEngineCore {
     }
     const todo = new Set<Unit>(this.timeUnits);
     for (const u of this.attention) todo.add(u);
-    for (const u of todo) this.evalUnit(u, now, out);
+    for (const u of userRulesFirst(todo)) this.evalUnit(u, now, out);
     for (const inst of [...this.shelved]) {
       if (inst.shelvedUntil !== null && inst.shelvedUntil <= now) {
         inst.shelvedUntil = null;
@@ -846,12 +850,18 @@ export class AlarmEngineCore {
       for (const c of conds) this.step(u, c, now, out);
       return;
     }
-    const muted = r.muted?.get(u.deviceId);
+    // no phase was good, so the value is that of `tagKey`: only rules that read it report the same thing
+    const mutedFor = (c: Condition) =>
+      (r.type === 'threshold' && r.phaseTagKeys?.length && c.tagKey === r.tagKey
+        ? r.mutedFallback
+        : r.muted
+      )?.get(u.deviceId);
     const active = (inst: Inst | undefined): boolean => !!inst && isActiveState(inst.state);
-    /** A user rule that reports this level has its own alarm on. */
-    const reported = (level: string): boolean =>
-      muted?.get(level)?.some((key) => active(this.insts.get(key))) ?? false;
     for (const c of [...conds].sort((a, b) => Number(isWarning(a)) - Number(isWarning(b)))) {
+      const muted = mutedFor(c);
+      /** A user rule that reports this level has its own alarm on. */
+      const reported = (level: string): boolean =>
+        muted?.get(level)?.some((key) => active(this.insts.get(key))) ?? false;
       const upper = ALARM_LEVEL_OF[c.level];
       if (upper && (active(u.insts.get(upper)) || reported(upper))) {
         const inst = u.insts.get(c.level);
@@ -880,9 +890,12 @@ export class AlarmEngineCore {
   /** Evaluates again the two-level units that leave a level of theirs to this unit. */
   private evalWaiting(u: Unit, now: number, out: EngineOutput): void {
     for (const rule of this.rules.values()) {
-      const levels = rule.muted?.get(u.deviceId);
-      if (![...(levels?.values() ?? [])].some((ks) => ks.some((k) => k.startsWith(`${u.id}|`))))
-        continue;
+      const waits = [rule.muted, rule.mutedFallback].some((m) =>
+        [...(m?.get(u.deviceId)?.values() ?? [])].some((ks) =>
+          ks.some((k) => k.startsWith(`${u.id}|`)),
+        ),
+      );
+      if (!waits) continue;
       const waiting = this.units.get(`${rule.id}|${u.deviceId}`);
       if (waiting) this.evalUnit(waiting, now, out);
     }

@@ -193,18 +193,18 @@ export function muteDuplicates(rules: readonly EngineRule[]): EngineRule[] {
         taken.set(at, [...(taken.get(at) ?? []), { rule: r, level: x.level }]);
       }
   }
-  return rules.map((r) => {
-    if (!r.twoLevel) return r;
+  /** meter -> level -> the alarms of the users that `pick` accepts for it. */
+  const leftTo = (
+    r: EngineRule,
+    pick: (users: EngineRule[]) => readonly EngineRule[],
+  ): Map<string, Map<string, string[]>> => {
     const muted = new Map<string, Map<string, string[]>>();
     const own = reports(r);
     for (const dev of r.deviceIds) {
       const levels = new Map<string, string[]>();
       for (const x of own) {
         const users = taken.get(`${dev}|${x.key}`) ?? [];
-        const same = covers(
-          r,
-          users.map((u) => u.rule),
-        );
+        const same = pick(users.map((u) => u.rule));
         const keys = users
           .filter((u) => same.includes(u.rule))
           .map((u) => `${u.rule.id}|${dev}|${u.level}`);
@@ -212,7 +212,17 @@ export function muteDuplicates(rules: readonly EngineRule[]): EngineRule[] {
       }
       if (levels.size > 0) muted.set(dev, levels);
     }
-    return muted.size > 0 ? { ...r, muted } : r;
+    return muted;
+  };
+  return rules.map((r) => {
+    if (!r.twoLevel) return r;
+    const muted = leftTo(r, (users) => covers(r, users));
+    // while no phase is good the rule reads `tagKey`; so does a user rule with the same one
+    const fallback =
+      r.type === 'threshold' && r.phaseTagKeys?.length
+        ? leftTo(r, (users) => users.filter((u) => u.type === 'threshold' && u.tagKey === r.tagKey))
+        : new Map<string, Map<string, string[]>>();
+    return muted.size > 0 || fallback.size > 0 ? { ...r, muted, mutedFallback: fallback } : r;
   });
 }
 

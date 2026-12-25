@@ -43,6 +43,9 @@ export interface Deadband {
   pct?: number;
 }
 
+/** meter -> level -> the user alarms (engine instance keys) a built-in level is left to. */
+export type MutedLevels = ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
+
 export interface RuleBase {
   id: string;
   name: string;
@@ -66,7 +69,9 @@ export interface RuleBase {
   /** Alarm text per level (the rule name where a level has none). */
   levelNames?: Readonly<Record<string, string>>;
   /** Per device, the levels a user's own rule already reports at the very same limit. */
-  muted?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
+  muted?: MutedLevels;
+  /** The same, for a threshold rule with phases while it reads `tagKey` because no phase is good. */
+  mutedFallback?: MutedLevels;
 }
 
 export interface ThresholdRule extends RuleBase {
