@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { AppDbService } from './app-db.service';
 import {
   REPORT_ERROR_MAX_CHARS,
@@ -28,13 +29,13 @@ interface RunRow {
   file_size: number | null;
 }
 
-/** Every column except file_bytes, plus the requester's display name. */
 /**
  * Report runs deleted by one statement of the clean-up. A file is up to 20 MiB and one statement must end within the
- * server's limit of 10 s: 50 files in one took 20 s on the test machine, 5 are about a fifth of that limit.
+ * server's limit of 10 s: 50 files in one took 20 s on the test machine; 5 take up to about a third of that limit.
  */
 const PURGE_STEP = 5;
 
+/** Every column except file_bytes, plus the requester's display name. */
 const RUN_COLS = `r.id, r.site_id, r.template, r.format, r.status, r.params, r.error, r.requested_by,
   u.display_name AS requested_by_name, r.requested_at, r.started_at, r.finished_at, r.file_name, r.file_size`;
 const RUN_FROM = 'FROM report_run r LEFT JOIN app_user u ON u.id = r.requested_by';
@@ -65,6 +66,8 @@ function beforeSql(page: ReportPage, params: unknown[]): string {
 
 /** PostgreSQL report runs. */
 export class PgReportRunRepository extends ReportRunRepository {
+  private readonly logger = new Logger(PgReportRunRepository.name);
+
   constructor(private readonly db: AppDbService) {
     super();
   }
@@ -187,10 +190,16 @@ export class PgReportRunRepository extends ReportRunRepository {
       } catch (err) {
         if (want > 1) {
           step = 1; // a slow disk may still manage one file at a time
+          this.logger.warn(`report clean-up goes on one file at a time: ${(err as Error).message}`);
           continue;
         }
         // what is gone stays gone and is reported; the next night goes on, and fails here if it still cannot
-        if (gone > 0) return gone;
+        if (gone > 0) {
+          this.logger.warn(
+            `report clean-up stopped after ${gone} files: ${(err as Error).message}`,
+          );
+          return gone;
+        }
         throw err;
       }
       gone += n;

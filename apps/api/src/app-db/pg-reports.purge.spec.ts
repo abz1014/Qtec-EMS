@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { SystemSettingsService } from '../settings/system-settings.service';
 import { ReportRetentionTarget } from '../maintenance/retention.targets';
 import type { AppDbService } from './app-db.service';
@@ -41,14 +42,37 @@ describe('the nightly clean-up of report files', () => {
   });
 
   it('a step that fails: what went is reported, and the next night goes on', async () => {
-    let limit = 24;
-    const db = database(20, () => (db.left > 10 ? limit : 0));
+    let healthy = false;
+    const db = database(20, () => (healthy || db.left > 10 ? 24 : 0));
     expect((await cleanUp(db)).counts).toEqual({ runs: 10 });
     expect(db.left).toBe(10);
     // still failing and nothing to report: the job logs it
     await expect(cleanUp(db)).rejects.toThrow('statement timeout');
-    limit = 24;
-    const healthy = database(db.left, () => limit);
-    expect((await cleanUp(healthy)).counts).toEqual({ runs: 10 });
+    healthy = true;
+    expect((await cleanUp(db)).counts).toEqual({ runs: 10 });
+    expect(db.left).toBe(0);
+  });
+
+  it('a later batch that fails at once: the earlier batches are still reported', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    // the 51st file can never be deleted
+    const db = database(120, () => Math.max(0, db.left - 70));
+    expect((await cleanUp(db)).counts).toEqual({ runs: 50 });
+    expect(db.left).toBe(70);
+    expect(warn).toHaveBeenCalledWith(
+      'report clean-up stopped after 50 files: canceling statement due to statement timeout',
+    );
+    warn.mockRestore();
+  });
+
+  it('says what went wrong when it goes on one file at a time, and when it stops early', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const db = database(20, () => (db.left > 10 ? 24 : 0));
+    await cleanUp(db);
+    expect(warn.mock.calls.map((c) => c[0])).toEqual([
+      'report clean-up goes on one file at a time: canceling statement due to statement timeout',
+      'report clean-up stopped after 10 files: canceling statement due to statement timeout',
+    ]);
+    warn.mockRestore();
   });
 });
