@@ -5,4 +5,5 @@ export const productionCalendarRoutes: Record<string, RouteAccess> = {
   "POST /settings/site/:siteId/production-calendar": "calendar.manage",
   "PUT /settings/site/:siteId/production-calendar/:id": "calendar.manage",
   "DELETE /settings/site/:siteId/production-calendar/:id": "calendar.manage",
+  "PUT /settings/site/:siteId/week-start": "calendar.manage",
 };

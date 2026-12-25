@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
-import type { LibraryItemSummary } from '@qtech-ems/contracts';
+import { reportMidnightNote, type LibraryItemSummary } from '@qtech-ems/contracts';
+import { useCalendarCut } from '@/shared/api/queries';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import { toCsv } from '@/features/dashboards/gadgets/csv';
@@ -243,6 +244,7 @@ function RunBody({
   const nav = useNavigate();
   const { siteId, site } = useActiveSite();
   const hier = useHierarchy(siteId);
+  const calendar = useCalendarCut();
   const cost = useStoredRunCost(run.kind === 'energy' ? run.doc : null);
   const meters = useMemo(
     () => hier.data?.nodes.filter((n) => n.kind === 'meter' && !n.isTotal).map((n) => n.name) ?? [],
@@ -277,6 +279,15 @@ function RunBody({
         siteName: energy ? energy.siteName : (site?.name ?? ''),
         generatedText: `Generated ${dateTimeText(Date.parse(run.doc.generatedAt))} (Pakistan Time)`,
         sourcesText: energy ? energy.sources.map((s) => s.label).join(', ') : legacy!.sourcesText,
+        periodNote: energy
+          ? reportMidnightNote(
+              energy.period.preset,
+              Date.parse(energy.period.from),
+              Date.parse(energy.period.to),
+              calendar,
+              Date.now(),
+            )
+          : null,
         periodText: `${rangeText(
           Date.parse(energy ? energy.period.from : legacy!.from),
           Date.parse(energy ? energy.period.to : legacy!.to),

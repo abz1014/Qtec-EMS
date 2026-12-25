@@ -7,7 +7,7 @@ paths:
         `ProductionCalendarResponse` (`@qtech-ems/contracts`): the site's time zone, the rules oldest first and the
         production day running now. A rule is the day start (`HH:MM`, site time) and the shifts (name, start, length
         in minutes) from a production-day label (`effectiveFrom`, a date; null on the first rule = from the
-        beginning). A rule stays in force until the next starts. The production day is labelled by the date it
+        beginning) and the site's week-start day `weekStartDay` (1 = Monday, the default, to 7 = Sunday). A rule stays in force until the next starts. The production day is labelled by the date it
         starts, runs from the day start to the next one (default 06:00, shifts A 06-14, B 14-22, C 22-06) and its
         shifts are cut in the site time zone. `state` is `past`, `current` or `future`; only `future` rules can be
         changed. A site with no stored rule (and every site on SQL Server, `editable: false`) gets the default.
@@ -22,7 +22,8 @@ paths:
       description: |
         Body `{ effectiveFrom, dayStart, shifts }`. `effectiveFrom` (`YYYY-MM-DD`) must be after today's production
         day, so a day that has started is never rewritten. The shifts must start at the day start, follow each other
-        without a gap and add up to exactly 24 hours; start and length are multiples of 15 minutes; names are unique.
+        without a gap and add up to exactly 24 hours; the day start and every shift start are whole hours (a stored
+        half-hour rule is still read); names are unique.
         409 when another rule starts on the same date. Audited as `production_calendar_create`. 501 on SQL Server.
       parameters:
         - { name: siteId, in: path, required: true, schema: { type: string } }
@@ -76,3 +77,22 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '501': { $ref: '#/components/responses/Error' }
+  /settings/site/{siteId}/week-start:
+    put:
+      summary: Set the day the week starts on (admin)
+      description: |
+        Body `{ weekStartDay }`, 1 = Monday to 7 = Sunday (default 1). Stored as a site setting (`week_start_day`,
+        no date: it applies to every week shown from now on). Audited as `settings_update` with the old and new day.
+      parameters:
+        - { name: siteId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: The stored weekStartDay }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }

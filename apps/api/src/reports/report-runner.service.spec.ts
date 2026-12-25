@@ -3,6 +3,8 @@ import {
   REPORT_MAX_FILE_BYTES,
   type ReportParams,
 } from '@qtech-ems/contracts';
+import ExcelJS from 'exceljs';
+import { xlsxRenderer } from './render/xlsx';
 import { bigModel, mockupModel } from './report.fixtures';
 import {
   REPORT_GENERIC_FAILURE_TEXT,
@@ -662,5 +664,24 @@ describe('ReportRunner.reconcile (stale runs)', () => {
     g.open();
     await runner.idle();
     expect(runs.rows.get(id)!.status).toBe('done');
+  });
+});
+
+describe('ReportRunner: the stored file says that its days run from midnight (F-1d)', () => {
+  it('writes the line into a Last 30 Days workbook', async () => {
+    const { runs, runner, submit } = setup(undefined, {
+      renderers: { xlsx: xlsxRenderer },
+      ports: {
+        now: () => Date.now(),
+        productionCut: async () => ({ rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' }),
+      } as never,
+    });
+    const id = await submit('u1', 'xlsx', params({ period: 'last_30d' }));
+    await runner.idle();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(runs.rows.get(id)!.file!.bytes as unknown as ExcelJS.Buffer);
+    const cells: unknown[] = [];
+    wb.getWorksheet('Report')!.eachRow((r) => cells.push(r.getCell(2).value));
+    expect(cells.join(' ')).toContain('Days in this report run from midnight to midnight.');
   });
 });

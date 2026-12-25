@@ -19,8 +19,12 @@
 import { z } from "zod";
 
 export const PRODUCTION_DAY_MINUTES = 24 * 60;
-/** Day start, shift starts and shift lengths are multiples of this many minutes (15-minute data covers them). */
-export const CALENDAR_STEP_MINUTES = 15;
+/**
+ * Day start, shift starts and shift lengths are multiples of this many minutes: whole hours, because the energy and
+ * cost figures are read from hourly roll-ups (owner answer C6). The check runs when a rule is SAVED; a stored
+ * half-hour rule is still read and keeps working.
+ */
+export const CALENDAR_STEP_MINUTES = 60;
 export const MAX_SHIFTS = 12;
 export const MIN_SHIFT_NAME = 1;
 export const MAX_SHIFT_NAME = 20;
@@ -67,9 +71,7 @@ export function calendarRuleProblems(
   const ds = timeToMinutes(dayStart);
   if (!Number.isFinite(ds)) return ["The day start must be a time (HH:MM)."];
   if (ds % CALENDAR_STEP_MINUTES !== 0) {
-    out.push(
-      `The day start must be a multiple of ${CALENDAR_STEP_MINUTES} minutes.`,
-    );
+    out.push("The day start must be a whole hour (for example 06:00).");
   }
   if (shifts.length === 0) return [...out, "There must be at least one shift."];
   if (shifts.length > MAX_SHIFTS)
@@ -88,7 +90,7 @@ export function calendarRuleProblems(
       s.lengthMinutes % CALENDAR_STEP_MINUTES !== 0
     ) {
       out.push(
-        `Shift "${s.name}": start and length must be multiples of ${CALENDAR_STEP_MINUTES} minutes.`,
+        `Shift "${s.name}": it must start on a whole hour and last a whole number of hours.`,
       );
     }
     const expected =
@@ -160,6 +162,43 @@ export interface CalendarRuleRecord extends CalendarRule {
   updatedBy: string | null;
 }
 
+/** True when a rule has a day or shift start that is not on the hour (possible only for rules saved before C6). */
+export function hasPartHourStart(rules: readonly CalendarRule[]): boolean {
+  return rules.some((r) =>
+    [r.dayStart, ...r.shifts.map((s) => s.start)].some(
+      (t) => !t.endsWith(":00"),
+    ),
+  );
+}
+
+/** Site setting key (app.site_setting) of the week-start day, stored as `{"v": 1..7}` (1 = Monday). */
+export const SETTING_WEEK_START_DAY = "week_start_day";
+export const DEFAULT_WEEK_START_DAY = 1;
+/** Names of the week-start day, in the order of its value: 1 (Monday) to 7 (Sunday). */
+export const WEEKDAY_NAMES = [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+  "Sunday",
+] as const;
+
+/** The stored week-start day, or Monday when it was never set or is not 1 to 7. */
+export function weekStartDayOf(value: unknown): number {
+  const v = (value as { v?: unknown } | null | undefined)?.v;
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 7
+    ? v
+    : DEFAULT_WEEK_START_DAY;
+}
+
+/** Body of `PUT /settings/site/:siteId/week-start`: 1 = Monday to 7 = Sunday. */
+export const WeekStartUpdateSchema = /* @__PURE__ */ z
+  .object({ weekStartDay: /* @__PURE__ */ z.number().int().min(1).max(7) })
+  .strict();
+export type WeekStartUpdate = z.infer<typeof WeekStartUpdateSchema>;
+
 /** Answer of `GET /settings/site/:siteId/production-calendar`. */
 export interface ProductionCalendarResponse {
   siteId: string;
@@ -175,6 +214,8 @@ export interface ProductionCalendarResponse {
     dayStart: string;
     shift: string | null;
   };
+  /** The day the week starts on, 1 = Monday (default) to 7 = Sunday. */
+  weekStartDay: number;
   /** False on SQL Server: only the default rule exists and it cannot be changed. */
   editable: boolean;
 }

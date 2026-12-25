@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException, NotImplementedException } from '@nestjs/common';
-import { HierarchyRepository } from '../app-db/app.repositories';
+import { HierarchyRepository, SettingsRepository } from '../app-db/app.repositories';
 import {
   UnsupportedProductionCalendarRepository,
   type ProductionCalendarRepository,
@@ -28,12 +28,20 @@ function make(opts: { tz?: string; supported?: boolean; rows?: unknown[] } = {})
           remove: jest.fn(async () => undefined),
         } as unknown as ProductionCalendarRepository);
   const audit = { record: jest.fn() };
+  const stored = new Map<string, unknown>();
+  const settings = {
+    get: jest.fn(async (_s: string, k: string) =>
+      stored.has(k) ? { value: stored.get(k) } : null,
+    ),
+    put: jest.fn(async (_s: string, k: string, v: unknown) => void stored.set(k, v)),
+  };
   const svc = new ProductionCalendarService(
     repo,
     sites as unknown as HierarchyRepository,
     audit as unknown as AuditService,
+    settings as unknown as SettingsRepository,
   );
-  return { svc, sites, repo, audit };
+  return { svc, sites, repo, audit, settings };
 }
 
 describe('ProductionCalendarService', () => {
@@ -163,6 +171,50 @@ describe('ProductionCalendarService', () => {
       await svc.create('s1', body, req, EARLY).catch(() => undefined); // the stub list has no new row to show back
       expect((repo as unknown as { insert: jest.Mock }).insert).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('keeps the week start as a site setting, Monday until one is saved (C1)', async () => {
+    const { svc, settings, audit } = make();
+    const req = { user: { username: 'a' } } as unknown as AuthedRequest;
+    expect((await svc.get('s1', NOW)).weekStartDay).toBe(1);
+    await expect(svc.setWeekStart('s1', { weekStartDay: 7 }, req)).resolves.toEqual({
+      weekStartDay: 7,
+    });
+    expect(settings.put).toHaveBeenCalledWith('s1', 'week_start_day', { v: 7 });
+    expect((await svc.get('s1', NOW)).weekStartDay).toBe(7);
+    expect(audit.record).toHaveBeenCalledWith(
+      req,
+      expect.objectContaining({ detail: { weekStartDay: 'Sunday', before: 'Monday' } }),
+    );
+    for (const bad of [0, 8, 1.5, '2', undefined])
+      await expect(svc.setWeekStart('s1', { weekStartDay: bad }, req)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    await expect(svc.setWeekStart('nope', { weekStartDay: 1 }, req)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(settings.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a new rule with a half-hour day start, and still reads a stored one (C6)', async () => {
+    const at = new Date('2026-12-01T00:00:00Z');
+    const half = {
+      id: 'base',
+      siteId: 's1',
+      effectiveFrom: null,
+      dayStart: '06:30',
+      shifts: [{ name: 'A', start: '06:30', lengthMinutes: 1440 }],
+      createdAt: at,
+      createdBy: 'a',
+      updatedAt: at,
+      updatedBy: 'a',
+    };
+    const { svc, repo } = make({ rows: [half] });
+    expect((await svc.get('s1', NOW)).today.dayStart).toBe('06:30');
+    const req = { user: { username: 'a' } } as unknown as AuthedRequest;
+    const body = { effectiveFrom: '2026-12-20', dayStart: '06:30', shifts: half.shifts };
+    await expect(svc.create('s1', body, req, NOW)).rejects.toThrow(/whole hour/);
+    expect((repo as unknown as { insert: jest.Mock }).insert).not.toHaveBeenCalled();
   });
 
   it('parses only real dates', () => {
