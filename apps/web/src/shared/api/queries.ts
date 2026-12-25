@@ -360,6 +360,15 @@ export function hourReadFrom(from: string): string {
 export const balanceRefetchMs = (long: boolean) =>
   long ? LONG_ENERGY_REFETCH_MS + OPEN_ENERGY_REFETCH_MS : OPEN_ENERGY_REFETCH_MS;
 
+/**
+ * `refetchInterval` of an energy read: its usual interval, but a failed read is tried again after a minute, so a
+ * short network failure does not leave a long card on the error until its next 5-minute read.
+ */
+export const orRetry =
+  (usual: number | false) =>
+  (query: { state: { status: string } }): number | false =>
+    query.state.status === 'error' ? OPEN_ENERGY_REFETCH_MS : usual;
+
 /** GET /nodes/:id/energy-balance. */
 export function useEnergyBalance(p: BalanceParams | null, opts: { long?: boolean } = {}) {
   return useQuery({
@@ -370,7 +379,9 @@ export function useEnergyBalance(p: BalanceParams | null, opts: { long?: boolean
     },
     enabled: p !== null,
     // `long` is judged on the whole period: the request stops near now, which is short early in the month
-    refetchInterval: balanceRefetchMs(opts.long ?? (p !== null && isLongRange(p.from, p.to))),
+    refetchInterval: orRetry(
+      balanceRefetchMs(opts.long ?? (p !== null && isLongRange(p.from, p.to))),
+    ),
   });
 }
 

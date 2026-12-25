@@ -53,6 +53,8 @@ export function useGadgetEnergy(
   tagKey: string,
   range: { from: string; to: string } | null,
   grain: 'hour' | 'day' | 'month',
+  /** `long`: the whole period is "This month" or longer, although the request may stop short of it. */
+  opts: { long?: boolean } = {},
 ) {
   const cut = usePeriodCut();
   // The range comes from a period preset. A day-grain range cut on the production day (F-1b) has production days
@@ -60,14 +62,17 @@ export function useGadgetEnergy(
   // The hour grain and the guard for a half-hour day start use the same rule, so every grain is passed the cut.
   const production =
     range !== null && windowOnProductionDay(cut, Date.parse(range.from), Date.parse(range.to));
-  return useEnergy({
-    deviceIds: range ? ids : [],
-    tagKey,
-    from: range?.from ?? '',
-    to: range?.to ?? '',
-    grain,
-    cut: production ? cut : null,
-  });
+  return useEnergy(
+    {
+      deviceIds: range ? ids : [],
+      tagKey,
+      from: range?.from ?? '',
+      to: range?.to ?? '',
+      grain,
+      cut: production ? cut : null,
+    },
+    opts,
+  );
 }
 
 /** What one row, bar or line of a gadget stands for: a source (node or device) and the devices behind it. */

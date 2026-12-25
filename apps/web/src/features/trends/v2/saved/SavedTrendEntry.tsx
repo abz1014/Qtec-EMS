@@ -11,7 +11,13 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { parseV2Route } from '@/app/shell/librarySpec';
 import { api, ApiError } from '@/shared/api/client';
-import { usePeriodCut, useTodayLabel, isLongRange, openRefetchMs } from '@/shared/api/queries';
+import {
+  usePeriodCut,
+  useTodayLabel,
+  isLongRange,
+  openRefetchMs,
+  orRetry,
+} from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
@@ -152,10 +158,11 @@ function SavedTrendView({ id, name, doc }: { id: string; name: string; doc: Tren
       prodDays,
     ] as const,
     enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval:
+    refetchInterval: orRetry(
       live && !zoomed
         ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
         : false,
+    ),
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {

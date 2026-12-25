@@ -3,13 +3,17 @@ import { act, render, renderHook } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolvePeriod, type HierarchyResponse } from '@qtech-ems/contracts';
+import { DEFAULT_CALENDAR_RULE, resolvePeriod, type HierarchyResponse } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { Gadget } from '@/features/dashboards/gadgets/Gadget';
+import { useHeatmapDetail } from '@/features/dashboards/detail/views/heatmapDetail';
 import { useBalanceDetail } from '@/features/dashboards/detail/views/balanceDetail';
 import type { DetailCtx } from '@/features/dashboards/detail/types';
-import { EnergyBalanceBody } from '@/features/dashboards/v2/gadgets/operations/BalanceBodies';
+import {
+  BalanceByAreaBody,
+  EnergyBalanceBody,
+} from '@/features/dashboards/v2/gadgets/operations/BalanceBodies';
 import { HeatmapBody } from '@/features/dashboards/v2/gadgets/plant/HeatmapBody';
 import { RankingBody } from '@/features/dashboards/v2/gadgets/plant/RankingBody';
 import { TREE, nodeEnergy } from '@/features/dashboards/v2/gadgets/plant/testData';
@@ -68,9 +72,16 @@ function start(at: string) {
   calls = stubApi({
     '/sites': () => [{ id: 'site', name: 'Site' }],
     '/hierarchy': () => hier,
-    '/devices': () => [],
+    '/devices': () => [
+      { id: 'inc', name: 'Main', template: 't', unit_id: 1, connection: 'c', enabled: true },
+    ],
     '/energy/nodes': () => nodeEnergy(TREE, { inc: 1000 }),
-    [`/nodes/${TREE[0]!.id}/energy-balance`]: () => balance,
+    [`/nodes/${TREE[0]!.id}/energy-balance`]: () => ({
+      ...balance,
+      incomer: { nodeId: TREE[0]!.id, name: 'Plant', deviceIds: ['inc'] },
+      children: [{ nodeId: 'areaA', name: 'Area A', kind: 'children_sum', deviceIds: ['a1'] }],
+    }),
+    '/nodes/areaA/energy-balance': () => balance,
   });
 }
 afterEach(() => {
@@ -177,6 +188,49 @@ describe.each(DAYS)('"This month" is read every 5 minutes on %s (C8)', (_label, 
     );
     const view = render(el());
     fiveMinutely(await readsIn11Minutes(bal, () => view.rerender(el())));
+  });
+
+  it('old dashboard heat map, opened large (card and detail view)', async () => {
+    start(at);
+    const gadget = gadgetDoc({ type: 'heatmap', period: 'this_month' });
+    const ctx = () =>
+      ({
+        ctx: {
+          gadget,
+          siteId: 'site',
+          measurement: 'e_act_del',
+          deviceIds: null,
+          groups: [],
+        },
+        // the card and the detail view cut the month on the same production day, so they share one read
+        period: resolvePeriod('this_month', Date.now(), 'none', {
+          rules: [DEFAULT_CALENDAR_RULE],
+          timeZone: 'Asia/Karachi',
+        }),
+      }) as unknown as DetailCtx;
+    const qc = client();
+    const card = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <Gadget gadget={gadget} now={Date.now()} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(card());
+    const hook = renderHook(() => useHeatmapDetail(ctx()), { wrapper: wrap(qc) });
+    fiveMinutely(
+      await readsIn11Minutes(energy, () => {
+        view.rerender(card());
+        hook.rerender();
+      }),
+    );
+  });
+
+  it('balance by area: each area balance', async () => {
+    start(at);
+    page(body('energy_balance', BalanceByAreaBody, 'this_month'));
+    const area = (u: URL) => u.pathname.endsWith('/nodes/areaA/energy-balance');
+    fiveMinutely(await readsIn11Minutes(area));
   });
 
   it('balance detail view', async () => {

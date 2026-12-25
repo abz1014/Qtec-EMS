@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { DeviceSettings } from '@qtech-ems/contracts';
 import { api, request } from '@/shared/api/client';
-import { isLongRange, openRefetchMs } from '@/shared/api/queries';
+import { isLongRange, openRefetchMs, orRetry } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import type { Trend } from '@/shared/api/types';
 
@@ -87,7 +87,7 @@ export function useDeviceEnergy(
     },
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: openRefetchMs(long),
+    refetchInterval: orRetry(openRefetchMs(long)),
   });
 }
 

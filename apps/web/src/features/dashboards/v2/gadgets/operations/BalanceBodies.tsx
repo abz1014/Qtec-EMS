@@ -18,6 +18,7 @@ import {
   isLongRange,
   openPeriodEnd,
   balanceRefetchMs,
+  orRetry,
 } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
@@ -212,7 +213,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         api.energyBalance(c.nodeId, { ...base, from: hourReadFrom(base.from) }, signal),
       enabled: c.kind !== 'meter',
-      refetchInterval: balanceRefetchMs(long),
+      refetchInterval: orRetry(balanceRefetchMs(long)),
     })),
   });
   const table = useMemo(() => {

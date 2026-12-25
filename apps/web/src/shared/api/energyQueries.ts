@@ -12,7 +12,7 @@ import {
   type PeriodCut,
 } from '@qtech-ems/contracts';
 import { api } from './client';
-import { energyRefetchMs, hourReadFrom, isLongRange, toEnergy } from './queries';
+import { energyRefetchMs, hourReadFrom, isLongRange, orRetry, toEnergy } from './queries';
 import type { EnergyGrain, NodeEnergy } from './types';
 
 // Energy reads on the production day (F-1b). In a module of its own so the entry chunk, which loads
@@ -221,15 +221,19 @@ export function useNodeEnergy(
     select,
     enabled: p !== null && !blocked,
     placeholderData: keepPreviousData,
-    refetchInterval:
+    refetchInterval: orRetry(
       p === null
         ? false
         : energyRefetchMs(p.to, opts.refetchMs, Date.now(), opts.long ?? isLongRange(p.from, p.to)),
+    ),
   });
 }
 
 /** Device-only view of the same service, as bucket series. Keeps the previous chart on screen while a new range loads. */
-export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } = {}) {
+export function useEnergy(
+  p: EnergyParams,
+  opts: { refetchMs?: number | false; long?: boolean } = {},
+) {
   const ids = [...p.deviceIds].sort();
   const days = readsProductionDays(p);
   const monthly = readsMonthByMonth(p);
@@ -266,6 +270,8 @@ export function useEnergy(p: EnergyParams, opts: { refetchMs?: number | false } 
     select: toEnergy as (d: NodeEnergy) => ReturnType<typeof toEnergy>,
     enabled: ids.length > 0 && !blocked,
     placeholderData: keepPreviousData,
-    refetchInterval: energyRefetchMs(p.to, opts.refetchMs, Date.now(), isLongRange(p.from, p.to)),
+    refetchInterval: orRetry(
+      energyRefetchMs(p.to, opts.refetchMs, Date.now(), opts.long ?? isLongRange(p.from, p.to)),
+    ),
   });
 }

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -116,5 +116,82 @@ describe('trend charts ask for production days (F-1e)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Plot' }));
     await asksForProductionDays();
+  });
+});
+
+const panel = (range: 'last_7d' | 'this_month') => (
+  <ChartPanel
+    entities={[{ key: 'device:m1', name: 'M1', kind: 'device', id: 'm1', deviceId: 'm1' }]}
+    notes={[]}
+    pending={false}
+    preset={undefined}
+    tags={['e_act_del']}
+    tagUnits={new Map([['e_act_del', 'Wh']])}
+    wiring={new Map()}
+    health={null}
+    range={range}
+    win={null}
+    mark={null}
+    band={null}
+    editing={null}
+    title="New trend"
+    trendId="new"
+    onRange={() => {}}
+  />
+);
+
+/** Each chart opened on "This month" on the 3rd, when the part up to now is under a week. */
+const CHARTS: ReadonlyArray<readonly [string, () => void]> = [
+  ['EnergyByMeter', () => show(<EnergyByMeter />, '/trends?preset=month')],
+  ['ChartPanel', () => show(panel('this_month'))],
+  [
+    'SavedTrendEntry',
+    () => {
+      const doc = builderToDoc({ sel: ['m1'], qty: 'kwh', period: 'this_month', win: null });
+      // the builder stores a kWh trend as not live (never re-read); a live one follows its period
+      h.item.data = { id: 't1', name: 'Saved', kind: 'trend', doc: { ...doc!, live: true } };
+      show(<SavedTrendEntry />, '/trends/my/t1');
+    },
+  ],
+  [
+    'TrendBuilder',
+    () => {
+      show(<TrendBuilder />, '/trends/new?meters=m1&qty=kwh');
+      fireEvent.change(screen.getByRole('combobox', { name: 'Period' }), {
+        target: { value: 'this_month' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Plot' }));
+    },
+  ],
+];
+
+const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const clockFromThe3rd = () => {
+  vi.useRealTimers();
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-03T05:00:30Z')); // 10:00:30 PKT
+};
+
+describe.each(CHARTS)('%s on "This month" (C8)', (_name, open) => {
+  it('is read every 5 minutes', async () => {
+    clockFromThe3rd();
+    open();
+    await tick(2_000);
+    const first = h.energy.mock.calls.length;
+    expect(first).toBeGreaterThan(0);
+    for (let i = 0; i < 11; i++) await tick(60_000);
+    expect(h.energy.mock.calls.length - first).toBe(2);
+  });
+
+  it('reads again after a minute when a read failed', async () => {
+    clockFromThe3rd();
+    h.energy.mockImplementationOnce(() => Promise.reject(new Error('Failed to fetch')));
+    open();
+    await tick(2_000);
+    const first = h.energy.mock.calls.length;
+    await tick(61_000);
+    expect(h.energy.mock.calls.length).toBe(first + 1);
+    await tick(4 * 60_000);
+    expect(h.energy.mock.calls.length).toBe(first + 1);
   });
 });

@@ -6,7 +6,13 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/shared/api/client';
-import { isLongRange, openRefetchMs, usePeriodCut, useTodayLabel } from '@/shared/api/queries';
+import {
+  isLongRange,
+  openRefetchMs,
+  orRetry,
+  usePeriodCut,
+  useTodayLabel,
+} from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
@@ -203,10 +209,11 @@ export function TrendBuilder() {
       prodDays,
     ] as const,
     enabled: ids.length > 0 && isKwh && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval:
+    refetchInterval: orRetry(
       range.live && !zoomed
         ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
         : false,
+    ),
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {

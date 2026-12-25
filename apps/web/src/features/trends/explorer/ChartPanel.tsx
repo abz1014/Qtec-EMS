@@ -11,6 +11,7 @@ import {
   useTodayLabel,
   isLongRange,
   openRefetchMs,
+  orRetry,
 } from '@/shared/api/queries';
 import {
   productionRangeBlocked,
@@ -154,10 +155,11 @@ export function ChartPanel(p: ChartPanelProps) {
       energyTags.length > 0 &&
       energyIds.length > 0 &&
       !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval:
+    refetchInterval: orRetry(
       range.live && !zoomed
         ? openRefetchMs(p.range === 'this_month' || isLongRange(range.from, range.to))
         : false,
+    ),
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {

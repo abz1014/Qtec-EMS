@@ -6,7 +6,13 @@ import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { startsProductionDay } from '@qtech-ems/contracts';
 import { CoverageNote } from '@/shared/ui';
 import { api } from '@/shared/api/client';
-import { usePeriodCut, useTodayLabel, isLongRange, openRefetchMs } from '@/shared/api/queries';
+import {
+  usePeriodCut,
+  useTodayLabel,
+  isLongRange,
+  openRefetchMs,
+  orRetry,
+} from '@/shared/api/queries';
 import {
   productionRangeBlocked,
   readsProductionDays,
@@ -110,9 +116,11 @@ export function EnergyByMeter({
   const q = useQuery({
     queryKey: ['trends-v2-energy', ids.join(','), range.from, range.to, grain, prodDays] as const,
     enabled: ids.length > 0 && !productionRangeBlocked(cut, range.from, range.to),
-    refetchInterval: range.live
-      ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
-      : false,
+    refetchInterval: orRetry(
+      range.live
+        ? openRefetchMs(range.id === 'this_month' || isLongRange(range.from, range.to))
+        : false,
+    ),
     queryFn: ({ signal }) =>
       api.nodeEnergy(
         {

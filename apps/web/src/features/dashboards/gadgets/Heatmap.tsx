@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isLongRange, openPeriodEnd } from '@/shared/api/queries';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { EChart, buildHeatmapOption, useChartPalette, useReducedMotion } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
@@ -42,12 +43,13 @@ function useHeatmap(ctx: GadgetContext<Options>): GadgetResult<HeatmapData> {
   const ids = devices.map((d) => d.id);
   const { period } = ctx;
   const from = period.current.from;
-  const to = Math.min(period.current.to, period.now);
+  const to = openPeriodEnd(from, period.current.to, period.now);
   const energy = useGadgetEnergy(
     ids,
     ctx.measurement,
     { from: toSiteIso(from), to: toSiteIso(to) },
     'hour',
+    { long: isLongRange(from, period.current.to) },
   );
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, energy]);
