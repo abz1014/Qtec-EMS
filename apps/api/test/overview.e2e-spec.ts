@@ -191,6 +191,28 @@ describe('overview / latest / static web e2e', () => {
     });
   });
 
+  it('F-17b: a meter whose newest rows failed keeps its stored last-seen time', async () => {
+    const at = new Date(anchor.getTime() - 10 * 86_400_000).toISOString();
+    const db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    try {
+      await db.query(`INSERT INTO device_last_good (device_id, last_good_at) VALUES ('ov-2', $1)`, [
+        at,
+      ]);
+      const o = (await get('/api/v1/overview')).json();
+      const d = o.devices.find((x: { id: string }) => x.id === 'ov-2');
+      expect(d).toMatchObject({ online: false, last_seen: at, today_kwh: null });
+      const t = (await get('/api/v1/topology?siteId=s1')).json();
+      const td = t.connections
+        .flatMap((c: { devices: { id: string }[] }) => c.devices)
+        .find((x: { id: string }) => x.id === 'ov-2');
+      expect(td).toMatchObject({ online: false, lastSeen: at });
+    } finally {
+      await db.query(`DELETE FROM device_last_good WHERE device_id = 'ov-2'`);
+      await db.end();
+    }
+  });
+
   it('serves the web app at / with SPA fallback, never for /api', async () => {
     const root = await get('/');
     expect(root.statusCode).toBe(200);
