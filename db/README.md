@@ -44,6 +44,7 @@ PostgreSQL + TimescaleDB schema for Q-Tech EMS.
 | 0025 | `0025_supply_type` | PostgreSQL only (SQL Server frozen at 15): `app.hierarchy_node.supply_type` (utility, generator or solar; supply nodes only, existing supplies become utility): only incomers under a utility supply feed billing demand (F-2) |
 | 0026 | `0026_device_last_good` | PostgreSQL only (SQL Server frozen at 15): `device_last_good` (one row per meter: minute of its newest good analog reading), written by the collector after each stored batch, only forward; filled once from the last 30 days of `sample_1m`; `down` drops the table |
 | 0029 | `0029_energy_guard` | PostgreSQL only: (1) the 5-minute and daily energy jobs lift the TimescaleDB decompression limit for their own transaction (large sites); (2) Max kW guard (C-1): `energy_held`, `energy_guard_limit`, `energy_guard_review`, `energy_guard_setting`, view `energy_held_open`, `ems_energy_review()`, read access to `ems_late_range` and `ems_recount_log` for `ems_app_rw`, device settings `max_kw`, `ct_primary_a`, `line_voltage_v`, and a new body of `ems_compute_energy_tag`. `down` restores the 0021 body; it drops the held list, the limit history and the three device settings, and keeps the reviews |
+| 0030 | `0030_counter_unit_correction` | PostgreSQL only: one-off correction of a counter saved in the wrong unit (F-5): `ems_correct_counter_unit()` multiplies the history of a counter the collector holds and releases it, `ems_finish_unit_correction()` writes the audit entry, `ems_unit_switch_time()`, log `ems_unit_correction` (kept by `down`); used by the admin command `counters correct-unit` (see below) |
 
 **Migration numbering.** `0010_hierarchy_diagram` (PG) / `0011_hierarchy_diagram` (SQL Server) took the next numbers, so the later Plan B migrations shift by one: B3.2 took PG 0011 / MSSQL 0012 (`0011_app_device_setting` / `0012_app_device_setting`), B2.6w took PG 0013 / MSSQL 0013 (`0013_w5_demand_backup`), so B4.4 is PG 0014 / MSSQL 0014 and B5.2 is PG 0015 / MSSQL 0015 (check the numbers on main before taking one) (PG 0012 is `0012_energy_grain_clip`). Do not reuse the old numbers.
 
@@ -80,6 +81,37 @@ Migration numbers: the database keeps one version number. A migration with a low
 0029 also replaces the late-data job (rejected readings are skipped; the recount ends on a whole minute) and lets `ems_app_rw` read `energy_zero_stretch` and `energy_unallocated`.
 
 Large sites: the energy jobs lift the decompression limit for their own transaction. The manual all-meters `ems_recompute_energy_range` (without a tag) is not covered.
+
+## Correcting a meter saved in the wrong unit (F-5)
+
+PM5500 sites: nothing to do.
+
+Use this when a counter does not count in Wh, or its history was saved in the wrong unit or scale (for example kWh saved as if it were Wh). The collector **holds** such a counter: it logs an error naming the meter and counter, saves nothing for it, and waits for this correction. The command (`counters correct-unit`, database version 0030) multiplies that one counter's history, then releases it; saving starts again without a restart. Other counters and meters are not touched. Reports already saved as files do not change. PostgreSQL only.
+
+The upgrade itself is in [../docs/runbooks/upgrading-the-software.md](../docs/runbooks/upgrading-the-software.md) ("Meters that do not count in Wh").
+
+1. **Take a backup first** (`scripts/backup.ps1`, [../docs/backup-restore.md](../docs/backup-restore.md)). A wrong correction is repaired from this backup, by the developer.
+2. After the upgrade, and before running the correction, reload every open EMS page and wall screen (F5). An old page shows 1,000 times too much otherwise.
+3. Check the unit and scale in the meter's template and start the collector (after an upgrade from an older collector the template is already right). Look in Alarms > System Events for "is not being saved": that counter is held. Run the correction soon: nothing is saved for this counter while it is held (the counter is cumulative, so the total is kept; after more than 7 days the energy of the gap is not put into any day, and is not priced).
+4. Open PowerShell as Administrator. No password is needed. Run the dry run (it changes nothing):
+
+   ```powershell
+   C:\ProgramData\QtecEMS\bin\ems-cli.ps1 counters correct-unit --meter mtr-10 --counter e_act_del
+   ```
+
+   The dry run makes the same checks as the real run and writes nothing. If it ends with a refusal instead of the words to add, do not go on. "A recount of this counter is waiting": try again in 15 minutes. "An earlier correction of this counter is not finished": go to step 7. Any other refusal: call the developer. The checks run again at the real run, because new readings may arrive in between.
+
+   On a developer PC, in `apps/api`: `node dist/cli.js counters correct-unit ...`. If it says "Use the database owner login", stop and call the developer.
+5. Stand at the meter (check the name and number on it) and compare its display with the last "after" value, for example 1,334,635,000 Wh = 1,334,635 kWh. A little more on the display is normal. If it differs by 10, 100 or 1,000 times, stop and call the developer. Do this for every meter: all meters with the same template are held, also one that did not need the change. If the dry run lists a counter reset, check that the unit was the same before and after. It may also list "counter rollover at <site time>: <before> -> <after>. Check that the unit was the same before and after; if you are not sure, stop and call the developer." The dry run lists every rollover, because the display check cannot see a change of unit there: the last value is right although the older part would become wrong. Of more than 5 resets or rollovers only the first 5 are listed: then call the developer before you go on. If the dry run says the counter "was already corrected once and the collector holds it again", call the developer before you go on.
+6. Run the same command again with the words the dry run printed at the end (`--apply --confirm-meter ... --confirm-factor ... --reason "<why>"`). It takes about 20 to 30 seconds for one meter with a year of data (up to 90 seconds on a busy PC). A collector that starts or reconnects in that time waits until the correction ends (15 to 30 seconds). Do not close the window; wait for "done: ... audit entry written".
+7. If it stops half way (power cut, lost connection), or says to run it again, run the same command again. It finishes what is left and never multiplies twice.
+8. Check: System Events shows no new "is not being saved" for this counter; the meter page shows about the kWh on the meter's display; last month's energy looks right; Setup > Audit shows "Stored meter unit corrected". If anything is wrong, stop the collector and call the developer.
+
+The command refuses: a counter the collector does not hold (so a second run is refused); a confirmation that is not the factor the collector asked for; a history that already jumps by the factor, up or down (part of it is in another unit; checked for factors of 100 or more and 0.01 or less; a rollover by the counter's rollover size is not such a jump (for factors of 100 or more)); a "meter replaced" jump that would be counted, or would become a counter reset, after the correction; a counter whose recount is waiting (a late reading or a review not yet counted). The recount job runs every 15 minutes, also with the collector stopped: try again after 15 minutes. After a long outage it can take a few hours; if it is still waiting the next day, call the developer. The jump check cannot see a change from a reading under 100 (for example 80, 90, 91000): step 5 and your knowledge of the meter are the check.
+
+Max kW guard: the limits (kW) are not changed. Held jumps, and intervals that are above the limit only in the corrected unit, are judged again, so each is either in the totals or in the held list. Reviews are kept: each is written again for the corrected values, with the same person and time (the old record stays).
+
+Compressed history is handled in one transaction (the 100000-row limit is lifted for it only); the rows touched stay uncompressed until the next run of the compression job, so keep free disk space (about 250 MB for one counter with a year of one-minute data).
 
 ## Decision (T26): golang-migrate format and state, applied by our scripts
 
