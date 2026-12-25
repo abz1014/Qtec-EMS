@@ -16,6 +16,7 @@ import {
   type TariffVersion,
 } from '@qtech-ems/contracts';
 import type { AuthedRequest } from '../auth/auth.guard';
+import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { COST_ENERGY_TAG, CostService } from './cost.service';
@@ -60,7 +61,8 @@ export class TariffChangeService {
   stageMs = STAGE_MS;
   /**
    * Months already priced, so a staged preview goes on where it stopped and the save does not read them again. The
-   * key holds the change, the stored versions and the month's energy up to `asOf`: new readings price it again.
+   * key holds the change, the stored versions, the meter tree and the month's energy up to `asOf`: new readings or
+   * another tree price it again.
    */
   private readonly priced = new Map<string, { at: number; change: TariffMonthChange }>();
 
@@ -68,6 +70,7 @@ export class TariffChangeService {
     private readonly versions: TariffVersionsService,
     private readonly cost: CostService,
     private readonly energy: NodeEnergyService,
+    private readonly hierarchy: HierarchyService,
   ) {}
 
   async preview(body: unknown): Promise<TariffChangePreview> {
@@ -218,6 +221,10 @@ export class TariffChangeService {
       plan.from?.getTime() ?? null,
       plan.tariff,
       plan.state,
+      // which meters are added up
+      starts.length > 0
+        ? await this.hierarchy.get(await this.hierarchy.resolveSite(undefined))
+        : null,
     ]);
     for (const [k, v] of this.priced) if (now - v.at > KEEP_MS) this.priced.delete(k);
     const keyOf = (m: number) =>

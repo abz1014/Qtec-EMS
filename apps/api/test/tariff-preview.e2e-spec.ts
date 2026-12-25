@@ -347,6 +347,38 @@ describe('tariff change preview e2e (PostgreSQL)', () => {
     expect((await versions()).versions).toHaveLength(1);
   });
 
+  it('a change of the meter tree after a preview is seen: nothing kept is reused', async () => {
+    const change = { effectiveFrom: '2026-10-16', tariff: { ...B, peakRatePerKwh: 33 } };
+    const before = await preview({ action: 'create', ...change });
+    const tree = async (nodes: unknown[]) => {
+      const now = await send('GET', '/hierarchy?siteId=s1');
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/hierarchy',
+        headers: {
+          [CSRF_HEADER]: CSRF_VALUE,
+          'content-type': 'application/json',
+          'if-match': String(now.body.revision),
+        },
+        payload: JSON.stringify({ siteId: 's1', nodes }),
+      });
+      expect(res.statusCode).toBe(200);
+    };
+    const full = (await send('GET', '/hierarchy?siteId=s1')).body.nodes as unknown[];
+    await tree(full.slice(0, 1));
+    try {
+      const after = await preview({ action: 'create', ...change });
+      expect(month(after.months, '2026-11').new.energy).toBeNull();
+      const stale = await send('POST', '/cost/tariff/versions', {
+        ...change,
+        confirm: before.confirm,
+      });
+      expect(stale.status).toBe(409);
+    } finally {
+      await tree(full);
+    }
+  });
+
   it('two administrators at once: one saves, the other gets 409 in plain words and can check again', async () => {
     const { revision } = await versions();
     const save = async (effectiveFrom: string) => {
