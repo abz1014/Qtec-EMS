@@ -50,3 +50,17 @@ describe('mock alarms', () => {
     expect(volt().filter((a) => a.state === 'active')).toHaveLength(0);
   });
 });
+
+describe('mock alarms: the two levels (N-12)', () => {
+  it('has a warning ended by the alarm limit and the alarm that followed it', () => {
+    resetMockAlarms();
+    const levels = mockAlarms()
+      .filter((a) => String(a.detail['message']).match(/\((warning|alarm)\)$/))
+      .map((a) => [a.detail['message'], a.detail['clearReason'] ?? null])
+      .sort();
+    expect(levels).toEqual([
+      ['Voltage L-N high (alarm)', null],
+      ['Voltage L-N high (warning)', 'raised_to_alarm'],
+    ]);
+  });
+});

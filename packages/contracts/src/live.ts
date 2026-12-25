@@ -6,6 +6,8 @@ export interface LiveValue {
   v: number | null;
   q: Quality;
   t: string;
+  /** Unit of `v`, sent for energy counters only: it can change while a page is open (unit correction, F-5). */
+  u?: string;
 }
 
 export interface LiveSnapshot {
@@ -17,6 +19,7 @@ export interface LiveUpdate {
   v: number | null;
   q: Quality;
   t: string;
+  u?: string;
 }
 export interface LiveDeviceState {
   device_id: string;

@@ -38,6 +38,12 @@ backup() { rm -rf "$work/bk"; "$scripts/backup.sh" -d "$(dsn "$src")" -o "$work/
 # the state an old --no-owner restore leaves: objects belong to the administrator, the jobs still to the application
 # (changing a table's owner also moves its policy jobs, so they are put back)
 old_way() { q "$1" -v app="$admin" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1 && q "$1" -c "UPDATE _timescaledb_config.bgw_job SET owner = '$app'::regrole WHERE id >= 1000"; }
+# the rights other logins and groups hold on functions, procedures and tables (0033, 0034 and earlier change some)
+rights() { q "$1" -c "SELECT p.oid::regprocedure::text || ' ' || coalesce(p.proacl::text, '-') || ' ' || p.prosecdef
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('public', 'app')
+     AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+  UNION ALL SELECT c.oid::regclass::text || ' ' || coalesce(c.relacl::text, '-') || ' false' FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'app') ORDER BY 1"; }
 # what the collector, the next upgrade and the job scheduler do, as the application login
 works_as_app() { # <db>
   q "$1" -c "SET ROLE $app" -c "INSERT INTO counter_reading (time, tag_id, value, quality) VALUES (now(), 1, 2, 0)" >"$work/out" 2>&1 || fail "$1: the application login cannot save a reading"
@@ -68,6 +74,7 @@ echo "2. a dump from the unchanged backup.sh restores ready to start"
 backup
 restore "$dump" "$dst" || fail "restore failed"
 said "ready to start the services" || fail "the restore did not say it is ready"
+[ "$(rights "$dst")" = "$(rights "$src")" ] || fail "rights on functions or tables differ from the source"
 works_as_app "$dst"
 
 echo "3. a copy made the old way (everything owned by the administrator) is reported, then repaired"

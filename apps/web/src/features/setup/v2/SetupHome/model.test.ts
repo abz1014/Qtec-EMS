@@ -93,6 +93,25 @@ describe('ruleRows', () => {
     clearDelayS: 10,
     updatedAt: '',
   });
+  it('names both levels of a rule with every value empty (N-12)', () => {
+    const text = (kind: AlarmRule['kind'], params = {}) =>
+      ruleRows([rule(kind, params)], 1000)[0]!.condition;
+    expect(text('voltage_ln', { nominalV: null, tolPct: null })).toBe(
+      'Outside 90 % to 110 % of nominal (warning outside 94 % to 106 %)',
+    );
+    expect(text('frequency')).toBe('Outside 49 to 51 Hz (warning outside 49.5 to 50.5 Hz)');
+    expect(text('power_factor')).toBe('Below 0.9 for 5 min (warning below 0.92)');
+    expect(text('demand_mdi')).toBe(
+      'Above 90 % of 1,000 kW (900 kW) (warning above 85 %; the alarm is High)',
+    );
+  });
+  it('a demand rule with only "Alarm at" typed also warns at the site alarm value', () => {
+    const doc = { id: 'd', type: 'demand_mdi', priority: 'medium', doc: { highPct: 95 } };
+    const rows = demandDocRules([{ ...doc, scopeNodeId: null } as never]);
+    expect(ruleRows([], 1000, rows)[0]!.condition).toBe(
+      'Above 95 % of 1,000 kW (950 kW) (warning above 90 %; the alarm is High)',
+    );
+  });
   it('words each condition and keeps the kind order', () => {
     const rows = ruleRows(
       [rule('comm_loss'), rule('demand_mdi', { pct: 90 }), rule('voltage_ln', { tolPct: 10 })],
@@ -105,6 +124,10 @@ describe('ruleRows', () => {
   });
   it('says so when the contract MDI is not set', () => {
     expect(ruleRows([rule('demand_mdi')], null)[0]!.condition).toContain('not set');
+    // a rule that leaves its value empty reads the site's "Limits and targets"
+    expect(ruleRows([rule('demand_mdi')], 1000, [], { mdiAlarmPct: 80 })[0]!.condition).toContain(
+      'Above 80 %',
+    );
   });
   it('lists the site-wide demand document rule between power factor and comm loss (B2.6w)', () => {
     const doc = (over: Record<string, unknown> = {}) =>
@@ -155,6 +178,19 @@ describe('usersForCard', () => {
 });
 
 describe('tileModels', () => {
+  it('says on the bill tile that SQL Server has no such page', () => {
+    const t = tileModels({
+      supplyNames: [],
+      tariff: undefined,
+      weather: undefined,
+      loaded: { supply: true, tariff: true, weather: true },
+      billsUnavailable: true,
+    });
+    expect(t.find((x) => x.id === 'bill')!.value).toBe(
+      'This page is not available on this installation (SQL Server).',
+    );
+  });
+
   const base = {
     supplyNames: [],
     tariff: EMPTY_TARIFF,
@@ -165,6 +201,7 @@ describe('tileModels', () => {
     const t = tileModels(base);
     expect(t.map((x) => x.id)).toEqual([
       'supply',
+      'bill',
       'tariff',
       'production',
       'weather',

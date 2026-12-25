@@ -26,6 +26,14 @@ export const NON_METERED_KINDS = ["supply", "transformer"] as const;
 export const isNonMeteredKind = (kind: HierarchyKind): boolean =>
   (NON_METERED_KINDS as readonly string[]).includes(kind);
 
+/**
+ * Where a supply gets its power from (F-2, owner answer A3). Only incomers under a `utility` supply count for
+ * billing demand. A supply without a stored type reads as utility.
+ */
+export const SUPPLY_TYPES = ["utility", "generator", "solar"] as const;
+export type SupplyType = (typeof SUPPLY_TYPES)[number];
+export const DEFAULT_SUPPLY_TYPE: SupplyType = "utility";
+
 /** Load icon of a node on the one-line diagram. Presentation only; any node kind may carry one. */
 export const HIERARCHY_ICONS = [
   "motor",
@@ -78,6 +86,8 @@ export const HierarchyNodeInputSchema = /* @__PURE__ */ z.object({
   ratingKv: /* @__PURE__ */ z.number().finite().positive().max(HIERARCHY_RATING_MAX).optional(),
   /** Rated power in kVA; only on `transformer`. */
   ratingKva: /* @__PURE__ */ z.number().finite().positive().max(HIERARCHY_RATING_MAX).optional(),
+  /** Only on `supply`: utility (default), generator or solar. */
+  supplyType: /* @__PURE__ */ z.enum(SUPPLY_TYPES).optional(),
 });
 export type HierarchyNodeInput = z.input<typeof HierarchyNodeInputSchema>;
 
@@ -100,6 +110,8 @@ export interface HierarchyNode {
   icon?: HierarchyIcon;
   ratingKv?: number;
   ratingKva?: number;
+  /** Supply nodes only; absent reads as utility. */
+  supplyType?: SupplyType;
   /** e.g. `/site1/prod/f3/` */
   path: string;
   depth: number;
@@ -128,6 +140,8 @@ export interface HierarchyResponse {
   unassigned: HierarchyDeviceRef[];
   /** Placed devices that are disabled ("Retired" badge); counted only for time before their `retiredAt`, never when it is unknown (OD-05, replacing the 2026-12-04 rule). */
   retired: HierarchyRetiredDevice[];
+  /** Disabled devices not placed in the tree: they stay uncounted, and Setup warns (owner answer 88). */
+  retiredUnplaced?: (HierarchyDeviceRef & { retiredAt?: string | null })[];
 }
 
 /** GET /hierarchy/revisions */
@@ -162,6 +176,8 @@ export const HIERARCHY_ISSUE_CODES = [
   "path_too_long",
   /** ratingKv/ratingKva on a kind that does not take it. */
   "rating_not_allowed",
+  /** supplyType on a node that is not a supply. */
+  "supply_type_not_allowed",
 ] as const;
 export type HierarchyIssueCode = (typeof HIERARCHY_ISSUE_CODES)[number];
 
@@ -337,6 +353,15 @@ export function validateHierarchy(
       );
   }
 
+  for (const n of nodes) {
+    if (n.supplyType !== undefined && n.kind !== "supply")
+      add(
+        "supply_type_not_allowed",
+        `supplyType is not allowed on a ${n.kind}`,
+        n.id,
+      );
+  }
+
   // Path length, only when the structure is sound enough to walk.
   if (issues.every((i) => i.code !== "cycle" && i.code !== "parent_missing")) {
     for (const n of nodes) {
@@ -394,6 +419,7 @@ export function layoutHierarchy(
         ...(n.icon !== undefined ? { icon: n.icon } : {}),
         ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
         ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
+        ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
         path,
         depth,
       });

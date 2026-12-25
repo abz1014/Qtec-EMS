@@ -1,10 +1,15 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { LIMIT_NAMES } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const DEMAND_DEFAULT = { demandIntervalMin: 30, demandMethod: 'fixed' };
+/** A site where none of the "Limits and targets" numbers was entered. */
+const NO_LIMITS = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null]));
 
 describe('site settings e2e', () => {
   let fixture: Fixture;
@@ -40,7 +45,13 @@ describe('site settings e2e', () => {
   it('returns nulls for settings that were never set', async () => {
     const r = await get('/settings/site/s1');
     expect(r.status).toBe(200);
-    expect(r.body).toEqual({ siteId: 's1', contractMdiKw: null, emissionFactorKgPerKwh: null });
+    expect(r.body).toEqual({
+      ...NO_LIMITS,
+      ...DEMAND_DEFAULT,
+      siteId: 's1',
+      contractMdiKw: null,
+      emissionFactorKgPerKwh: null,
+    });
   });
 
   it('reads the stored values and ignores anything that is not a positive number', async () => {
@@ -48,14 +59,25 @@ describe('site settings e2e', () => {
     await c.connect();
     try {
       await c.query(
-        `INSERT INTO app.site_setting (site_id, key, value) VALUES
-           ('s1', 'contract_mdi_kw', '{"v": 1500}'), ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+        `INSERT INTO app.site_setting (site_id, key, value)
+         VALUES ('s1', 'emission_factor_kg_per_kwh', '{"v": 0}')`,
+      );
+      // the contract MDI is the site's sanctioned load
+      await c.query(
+        `INSERT INTO app.sanctioned_load (id, connection_id, kw)
+         SELECT gen_random_uuid(), id, 1500 FROM app.utility_connection WHERE site_id = 's1'`,
       );
     } finally {
       await c.end();
     }
     const r = await get('/settings/site/s1');
-    expect(r.body).toEqual({ siteId: 's1', contractMdiKw: 1500, emissionFactorKgPerKwh: null });
+    expect(r.body).toEqual({
+      ...NO_LIMITS,
+      ...DEMAND_DEFAULT,
+      siteId: 's1',
+      contractMdiKw: 1500,
+      emissionFactorKgPerKwh: null,
+    });
   });
 
   it('404 for an unknown site', async () => {
@@ -69,11 +91,24 @@ describe('site settings e2e', () => {
       await c.query(`DELETE FROM app.site_setting WHERE site_id = 's1'`);
       const a = await call('PUT', '/settings/site/s1', { contractMdiKw: 1800 });
       expect(a.status).toBe(200);
-      expect(a.body).toEqual({ siteId: 's1', contractMdiKw: 1800, emissionFactorKgPerKwh: null });
+      expect(a.body).toEqual({
+        ...NO_LIMITS,
+        ...DEMAND_DEFAULT,
+        siteId: 's1',
+        contractMdiKw: 1800,
+        emissionFactorKgPerKwh: null,
+      });
       const b = await call('PUT', '/settings/site/s1', { emissionFactorKgPerKwh: 0.45 });
-      expect(b.body).toEqual({ siteId: 's1', contractMdiKw: 1800, emissionFactorKgPerKwh: 0.45 });
+      expect(b.body).toEqual({
+        ...NO_LIMITS,
+        ...DEMAND_DEFAULT,
+        siteId: 's1',
+        contractMdiKw: 1800,
+        emissionFactorKgPerKwh: 0.45,
+      });
+      // the alarm engine writes its own alarm_* rows here at any moment; every other row must be one that was sent
       const rows = await c.query(
-        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT IN ('alarm_engine_alive', 'alarm_catchup_pending') ORDER BY key`,
+        `SELECT key, value FROM app.site_setting WHERE site_id = 's1' AND key NOT LIKE 'alarm\\_%' ORDER BY key`,
       );
       expect(rows.rows).toEqual([
         { key: 'contract_mdi_kw', value: { v: 1800 } },
@@ -81,9 +116,11 @@ describe('site settings e2e', () => {
       ]);
       const cleared = await call('PUT', '/settings/site/s1', { contractMdiKw: null });
       expect(cleared.body).toEqual({
+        ...NO_LIMITS,
         siteId: 's1',
         contractMdiKw: null,
         emissionFactorKgPerKwh: 0.45,
+        ...DEMAND_DEFAULT,
       });
       expect((await get('/settings/site/s1')).body.contractMdiKw).toBeNull();
       const audit = await c.query(
@@ -93,6 +130,27 @@ describe('site settings e2e', () => {
     } finally {
       await c.end();
     }
+  });
+
+  it('every limit is stored, audited and cleared under its own key', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(`DELETE FROM app.site_setting WHERE site_id = 's1'`);
+      const set = await call('PUT', '/settings/site/s1', { pfAlarmMin: 0.95, vlnNominalV: 240 });
+      expect(set.body).toMatchObject({ ...NO_LIMITS, pfAlarmMin: 0.95, vlnNominalV: 240 });
+      const cleared = await call('PUT', '/settings/site/s1', { pfAlarmMin: null });
+      expect(cleared.body).toMatchObject({ pfAlarmMin: null, vlnNominalV: 240 });
+      const audit = await c.query(
+        `SELECT detail FROM app.audit_event WHERE action = 'settings_update' AND detail ? 'pfAlarmMin'
+          ORDER BY id`,
+      );
+      expect(audit.rows.map((r) => r.detail.pfAlarmMin)).toEqual([0.95, null]);
+    } finally {
+      await c.end();
+    }
+    expect((await call('PUT', '/settings/site/s1', { pfAlarmMin: 1.2 })).status).toBe(400);
+    expect((await call('PUT', '/settings/site/s1', { voltageAlarmPct: 60 })).status).toBe(400);
   });
 
   it('PUT rejects bad values and unknown keys; 404 for an unknown site', async () => {

@@ -1,7 +1,18 @@
+import { verify as argon2Verify } from '@node-rs/argon2';
 import { LoginLimiter } from './login-limiter';
 import { PasswordService } from './password.service';
-import { hashToken } from './auth.service';
+import { AuthService, hashToken } from './auth.service';
 import { PERMISSIONS, ROUTE_ACCESS, minimumRoleFor, roleAtLeast } from '@qtech-ems/contracts';
+
+/** CPU time (all threads of this process) and duration of one call, in ms. */
+async function cost(f: () => Promise<unknown>): Promise<{ cpu: number; wall: number }> {
+  const c0 = process.cpuUsage();
+  const t0 = performance.now();
+  await f();
+  const wall = performance.now() - t0;
+  const c = process.cpuUsage(c0);
+  return { cpu: (c.user + c.system) / 1000, wall };
+}
 
 describe('LoginLimiter', () => {
   it('blocks after the max failures and forgets them after the window', () => {
@@ -34,12 +45,77 @@ describe('PasswordService', () => {
     expect(await svc.verify(legacy, 'legacy password')).toBe(true);
   });
 
+  // The wall clock of one call failed on a busy PC. Two load-independent measures instead: the CPU time the check
+  // itself takes (argon2 with 1 lane: the same as its duration on an idle PC), and, for waiting that costs no CPU,
+  // its duration next to the bare library call on the same hash. The minimum of 5 drops interruptions.
   it('verifies in well under the 300 ms login budget', async () => {
     const h = await svc.hash('timing check');
     await svc.verify(h, 'timing check'); // warm up
-    const t0 = Date.now();
-    await svc.verify(h, 'timing check');
-    expect(Date.now() - t0).toBeLessThan(300);
+    const cpu: number[] = [];
+    const wall: number[] = [];
+    const bare: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      bare.push((await cost(() => argon2Verify(h, 'timing check'))).wall);
+      const c = await cost(() => svc.verify(h, 'timing check'));
+      cpu.push(c.cpu);
+      wall.push(c.wall);
+    }
+    expect(Math.min(...cpu)).toBeLessThan(300);
+    expect(Math.min(...wall)).toBeLessThan(Math.min(...bare) * 1.5 + 50);
+  });
+});
+
+/** An unknown or locked account must cost as much as a wrong password, or the answer time names the accounts. */
+describe('AuthService.login timing', () => {
+  const passwords = new PasswordService();
+
+  it('unknown and locked accounts cost as much CPU and time as a wrong password', async () => {
+    const user = {
+      id: 'u1',
+      username: 'known',
+      passwordHash: await passwords.hash('the right password'),
+      lockedUntil: null as Date | null,
+    };
+    const users = {
+      findByUsername: async (name: string) =>
+        name === 'known'
+          ? user
+          : name === 'locked'
+            ? { ...user, lockedUntil: new Date(Date.now() + 60_000) }
+            : null,
+      recordFailure: async () => 1,
+    };
+    const store = { listLoginFailures: async () => [], addLoginFailure: async () => undefined };
+    const auth = new AuthService(
+      users as never,
+      {} as never,
+      passwords,
+      {} as never,
+      { get: async () => 5 } as never,
+      {} as never,
+      store as never,
+    );
+    const login = async (name: string) => {
+      const r = await auth.login(name, 'a wrong password', name, null);
+      expect(r.ok).toBe(false);
+    };
+    await login('nobody'); // warm up: the first one also makes the dummy hash
+    const total = { known: 0, nobody: 0, locked: 0 };
+    const fastest = { known: Infinity, nobody: Infinity, locked: Infinity };
+    for (let i = 0; i < 5; i++)
+      for (const name of ['known', 'nobody', 'locked'] as const) {
+        const c = await cost(() => login(name));
+        total[name] += c.cpu;
+        fastest[name] = Math.min(fastest[name], c.wall);
+      }
+
+    for (const other of [total.nobody, total.locked]) {
+      expect(other / total.known).toBeGreaterThan(0.5);
+      expect(other / total.known).toBeLessThan(2);
+    }
+    // waiting costs no CPU: compare the real times too
+    const times = Object.values(fastest);
+    expect(Math.max(...times)).toBeLessThan(Math.min(...times) * 1.5 + 50);
   });
 });
 

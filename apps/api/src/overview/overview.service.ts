@@ -8,7 +8,12 @@ import {
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
 import { APP_CONFIG } from '../db/db.service';
-import { EnergyRecord, HistoryRepository, LatestRecord } from '../history/history.repository';
+import {
+  EnergyRecord,
+  HistoryRepository,
+  LatestRecord,
+  lastSeenMs,
+} from '../history/history.repository';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 
 /** How far back "latest" looks for a row per tag. */
@@ -78,13 +83,13 @@ export class OverviewService {
 
   async overview(now: Date = new Date()): Promise<OverviewDto> {
     const devices = await this.repo.listDevices();
-    const [rows, today] = await Promise.all([
+    const ids = devices.map((d) => d.id);
+    const [rows, today, lastGoodRows] = await Promise.all([
       this.repo.latest(null, LATEST_LOOKBACK_DAYS),
-      this.todayEnergy(
-        devices.map((d) => d.id),
-        now,
-      ),
+      this.todayEnergy(ids, now),
+      this.repo.lastGoodReadings(ids),
     ]);
+    const stored = new Map(lastGoodRows.map((r) => [r.device_id, r]));
     const byDevice = new Map<string, LatestRecord[]>();
     for (const r of rows) {
       const list = byDevice.get(r.device_id) ?? [];
@@ -106,14 +111,15 @@ export class OverviewService {
           };
           if (r.quality === 0) lastGood = Math.max(lastGood, r.time.getTime());
         }
-        // A meter with no good reading has never connected: it measures nothing, so it reports no energy
-        // (whatever a stray ems_energy row says) and the web shows it as "not measured".
+        // A meter with no current good value reports no energy (whatever a stray ems_energy row says). This
+        // looks at the current rows only, never at the stored last-good time.
         const t = lastGood > 0 ? today.get(d.id) : undefined;
+        const seen = lastSeenMs(lastGood, stored.get(d.id));
         return {
           id: d.id,
           name: d.name,
           online: lastGood > 0 && now.getTime() - lastGood <= this.thresholdMs,
-          last_seen: lastGood > 0 ? new Date(lastGood).toISOString() : null,
+          last_seen: seen > 0 ? new Date(seen).toISOString() : null,
           values,
           today_kwh: t?.kwh ?? null,
           today_complete: t?.complete ?? false,

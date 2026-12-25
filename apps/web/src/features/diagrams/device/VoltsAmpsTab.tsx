@@ -19,10 +19,13 @@ import {
   dayExtremes,
   deviationText,
   pfStatus,
+  refSourceText,
+  type RefSource,
   phaseRows,
   rangeStatus,
   type Limits,
 } from './limits';
+import { DEFAULT_NOT_SET_TEXT } from '@qtech-ems/contracts';
 import {
   TREND_RANGES,
   TREND_TAGS,
@@ -67,8 +70,7 @@ function useDayExtremes(id: string, readings: Readings) {
   );
 }
 
-const ref = (text: string, source: 'device' | 'default') =>
-  source === 'default' ? `${text} (default)` : text;
+const ref = (text: string, source: RefSource) => `${text}${refSourceText(source)}`;
 
 export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps) {
   const palette = useChartPalette();
@@ -178,8 +180,10 @@ export function VoltsAmpsTab({ id, readings: r, limits: lim, offline }: TabProps
                     Limits: L-N {fmtNumber(lnLo, 1)}–{fmtNumber(lnHi, 1)} V · L-L{' '}
                     {fmtNumber(llLo, 1)}–{fmtNumber(llHi, 1)} V ({tolText}
                     {lim.vTolPct.source === 'default' || lim.vln.source === 'default'
-                      ? ', default: set by meter template when available'
-                      : ', from device'}
+                      ? `, ${DEFAULT_NOT_SET_TEXT}`
+                      : lim.vTolPct.source === 'site' || lim.vln.source === 'site'
+                        ? ', set for this site'
+                        : ', from device'}
                     )
                   </td>
                 </tr>

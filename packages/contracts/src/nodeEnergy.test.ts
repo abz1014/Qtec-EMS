@@ -315,3 +315,13 @@ describe("a second live Total under one parent is a duplicate, never a contribut
     expect(b.children.map((c) => c.nodeId)).toEqual(["m"]);
   });
 });
+
+describe("coverage at the 95% line (answer 18)", () => {
+  const nodes = [n("s", null, "site"), n("m", "s", "meter", "D")];
+  const lowOf = (coverage: number) =>
+    planNodeEnergy(nodes, () => ({ total: 1, complete: true, coverage })).get("s")!.coverage.low ?? [];
+  it("exactly 95% is not low; just under is", () => {
+    expect(lowOf(0.95)).toEqual([]);
+    expect(lowOf(0.9499)).toEqual(["m"]);
+  });
+});

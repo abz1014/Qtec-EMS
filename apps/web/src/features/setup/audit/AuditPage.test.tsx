@@ -61,6 +61,18 @@ describe('AuditPage', () => {
     expect(btn).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('words a settings change with the old and the new value', async () => {
+    wrap(backend('admin').qc, <AuditPage />);
+    const table = await screen.findByRole('table');
+    const row = within(table).getAllByRole('row', { name: /site site1/ });
+    for (const r of row) {
+      const b = within(r).queryByRole('button');
+      if (b) fireEvent.click(b);
+    }
+    expect(screen.getAllByText(/Voltage warning: not set -> 5 %/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Contract maximum demand: 1000 kW -> 1100 kW/)[0]).toBeVisible();
+  });
+
   it('says so when the search hides every loaded row but more pages exist', async () => {
     wrap(backend('admin').qc, <AuditPage />);
     await screen.findByRole('table');

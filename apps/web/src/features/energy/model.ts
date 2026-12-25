@@ -6,7 +6,11 @@ import {
   estimatedEnergyNote,
   gapStats,
   productionBucketStarts,
+  productionMonthBucketStarts,
   productionDayAt,
+  addLabelDays,
+  periodNeedsSubHourData,
+  productionDayByLabel,
   resolvePeriod,
   type PeriodCut,
 } from '@qtech-ems/contracts';
@@ -110,12 +114,14 @@ export interface Range {
   to: number;
   /** Set when the range is cut on the production day (F-1b): a "day" bucket then starts at the day start. */
   cut?: PeriodCut;
+  /** With `cut`: a "month" bucket is a production month too (reports, F-1c). Other screens keep midnight months. */
+  cutMonths?: boolean;
 }
 
 /**
- * Range for a preset, relative to `now`. `custom` takes inclusive site dates (as epoch of midnight). With the
- * site's calendar (`cut`), today, yesterday and this month are cut on the production day (F-1b); this month runs
- * from the production month start to the end of the running production day. Last 7 and 30 days stay on midnights.
+ * Range for a preset, relative to `now`. With the site's calendar (`cut`), every preset is cut on the production
+ * day (F-1b, owner answer C3); this month runs from the production month start to the end of the running
+ * production day. A half-hour day start keeps the last 7 and 30 days on midnights (hourly data cannot split it).
  */
 export function presetRange(
   key: Exclude<PresetKey, 'custom'>,
@@ -127,6 +133,10 @@ export function presetRange(
     const r = resolvePeriod(key === 'month' ? 'this_month' : key, now, 'none', cut);
     const to = key === 'month' ? productionDayAt(cut.rules, cut.timeZone, now).end : r.current.to;
     return { from: r.current.from, to, cut };
+  }
+  if (cut && (key === '7d' || key === '30d')) {
+    const r = resolvePeriod(key === '7d' ? 'last_7d' : 'last_30d', now, 'none', cut);
+    if (r.cut) return { from: r.current.from, to: r.current.to, cut };
   }
   switch (key) {
     case 'today':
@@ -142,11 +152,21 @@ export function presetRange(
   }
 }
 
-/** Custom range from two inclusive site-date inputs; null when invalid. */
-export function customRange(fromDate: string, toDate: string): Range | null {
+/**
+ * Custom range from two inclusive site-date inputs; null when invalid. With the calendar it runs from the day start
+ * of the first date to the day start after the last (owner answer C3). `cut` is set on the range only while its day
+ * buckets can be added up from hours (62 days); a longer range keeps midnight day bars inside the same window.
+ */
+export function customRange(fromDate: string, toDate: string, cut?: PeriodCut): Range | null {
   const a = fromDateInput(fromDate);
   const b = fromDateInput(toDate);
   if (a === null || b === null || b < a) return null;
+  if (cut) {
+    const from = productionDayByLabel(cut.rules, cut.timeZone, fromDate).start;
+    const to = productionDayByLabel(cut.rules, cut.timeZone, addLabelDays(toDate, 1)).start;
+    if (!periodNeedsSubHourData(cut, from, to))
+      return to - from <= MAX_HOUR_SPAN_DAYS * DAY ? { from, to, cut } : { from, to };
+  }
   return { from: a, to: b + DAY };
 }
 
@@ -182,6 +202,8 @@ export function nextBucket(ms: number, grain: EnergyGrain): number {
 export function bucketStarts(range: Range, grain: EnergyGrain): number[] {
   if (range.cut && grain === 'day')
     return productionBucketStarts(range.from, range.to, 'day', range.cut);
+  if (range.cut && range.cutMonths && grain === 'month')
+    return productionMonthBucketStarts(range.cut, range.from, range.to);
   const out: number[] = [];
   for (let t = floorToGrain(range.from, grain); t < range.to; t = nextBucket(t, grain)) out.push(t);
   return out;

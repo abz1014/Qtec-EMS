@@ -430,6 +430,27 @@ describe('Plant Summary gadgets render with node sources', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
+  it.each([
+    [1, /Set the sanctioned load in Setup › Utility connection \(bill\)/],
+    [2, /Set the contract maximum demand in Setup › Limits and targets/],
+  ])('demand: with %i utility connection(s) names where the figure is typed', async (n, words) => {
+    stubApi({
+      ...routes,
+      '/sites': () => [{ id: 's', name: 'Site', timezone: 'Asia/Karachi' }],
+      '/billing/sites/s': () => ({ connections: Array.from({ length: n }, () => ({})) }),
+    });
+    renderGadget(
+      gadgetDoc({
+        type: 'demand_mdi',
+        title: 'Peak',
+        sources: [{ kind: 'node', id: 's' }],
+        period: 'this_month',
+        options: { contractMdiKw: null },
+      }),
+    );
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
   it('demand: with an MDI it shows the gauge and the share', async () => {
     stubApi(routes);
     renderGadget(
@@ -616,11 +637,135 @@ describe('B-2: energy_balance with a meter that has no data', () => {
       }),
     });
     renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
-    expect(
-      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
-    ).toBeVisible();
+    expect(await screen.findByText('data from 2 of 3 meters (Feeder C: comm lost)')).toBeVisible();
     expect(screen.getByText('100 kWh')).toBeInTheDocument();
     expect(screen.getByText('60 kWh')).toBeInTheDocument();
-    expect(document.body.textContent).toMatch(/not available: a meter is missing/);
+    expect(document.body.textContent).toMatch(/not available: incomplete data/);
+  });
+  it('F-10: a meter at 93% (low only) also gives the dash and the "incomplete data" note, with the sums shown', async () => {
+    const h = testHierarchy();
+    stubApi({
+      '/hierarchy': () => h,
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [{ nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] }],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'partial',
+        },
+        coverage: {
+          expected: 2,
+          withData: 2,
+          missing: [],
+          low: [{ id: 'a', name: 'A', reason: null, pct: 0.93 }],
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(await screen.findByText('incomplete data (A: 93% of period)')).toBeVisible();
+    expect(screen.getByText('100 kWh')).toBeInTheDocument();
+    expect(document.body.textContent).toMatch(/not available: incomplete data/);
+  });
+});
+
+describe('toBalanceData: estimated part (owner answer, 2026-12-18, part 2)', () => {
+  it('carries the estimated kWh and share from the summary, null when the API sends none', () => {
+    const base = {
+      siteId: 's',
+      nodeId: 'n',
+      tagKey: 'e_act_del',
+      grain: 'day',
+      from: '',
+      to: '',
+      incomer: null,
+      children: [],
+      series: [],
+      warnings: [],
+      summary: {
+        incomerKwh: 100,
+        childrenKwh: 90,
+        residualKwh: 10,
+        residualPct: 10,
+        coveredBuckets: 1,
+        totalBuckets: 1,
+        quality: 'good',
+      },
+    } as unknown as Parameters<typeof toBalanceData>[0];
+    expect(toBalanceData(base)).toMatchObject({
+      incomerEstimatedKwh: null,
+      childrenEstimatedKwh: null,
+      estimatedPct: null,
+    });
+    const withEst = {
+      ...base,
+      summary: {
+        ...base.summary,
+        incomerEstimatedKwh: 12,
+        childrenEstimatedKwh: 3,
+        estimatedPct: 12,
+      },
+    };
+    expect(toBalanceData(withEst)).toMatchObject({
+      incomerEstimatedKwh: 12,
+      childrenEstimatedKwh: 3,
+      estimatedPct: 12,
+    });
+  });
+});
+
+describe('classic Energy balance: estimated energy (owner answer, 2026-12-18, part 2)', () => {
+  const show = async (estimatedPct: number) => {
+    stubApi({
+      '/hierarchy': () => testHierarchy(),
+      '/nodes/s/energy-balance': () => ({
+        siteId: 's',
+        nodeId: 's',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'i', name: 'Main', kind: 'meter', deviceIds: ['m'] },
+        children: [{ nodeId: 'a', name: 'A', kind: 'meter', deviceIds: ['a'] }],
+        series: [],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 90,
+          residualKwh: 10,
+          residualPct: 10,
+          incomerEstimatedKwh: 12,
+          childrenEstimatedKwh: 0,
+          estimatedPct,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'good',
+        },
+        warnings: [],
+      }),
+    });
+    renderGadget(gadgetDoc({ type: 'energy_balance', sources: [{ kind: 'node', id: 's' }] }));
+    expect(await screen.findByText(/\(12 kWh estimated\)/)).toBeInTheDocument();
+  };
+
+  it('marks the estimated kWh and notes the loss % above 5%', async () => {
+    await show(12);
+    expect(screen.getByTestId('balance-estimated-note')).toHaveTextContent('12%');
+  });
+
+  it('no note at 5%', async () => {
+    await show(5);
+    expect(screen.queryByTestId('balance-estimated-note')).toBeNull();
   });
 });

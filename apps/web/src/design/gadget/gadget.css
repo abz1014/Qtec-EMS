@@ -216,3 +216,22 @@ body.no-scroll {
     padding-left: 12px;
   }
 }
+
+/*
+ * A held-energy note takes room in its card. The rows of that dashboard then grow with their cards, so that no
+ * chart is squeezed flat or leaves its card.
+ */
+.ems-grid:has(.held-note) {
+  grid-template-rows: none !important;
+  grid-auto-rows: minmax(min-content, 1fr) !important;
+}
+.ems-grid:has(.held-note) > .ems-cell {
+  min-height: calc(var(--ems-row-min, 250px) * var(--ems-span, 1));
+}
+.ems-cell:has(.held-note) > .gadget {
+  flex: 1 0 auto;
+  min-height: auto;
+}
+.gadget > .held-note + .g-body {
+  flex: 1 0 150px;
+}

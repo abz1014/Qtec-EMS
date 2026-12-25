@@ -111,7 +111,13 @@ export abstract class SettingsRepository {
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
-  abstract put(siteId: string, key: string, value: unknown): Promise<SettingRecord>;
+  /** `by` is recorded where the value is kept with its author (the contract MDI on PostgreSQL). */
+  abstract put(
+    siteId: string,
+    key: string,
+    value: unknown,
+    by?: string | null,
+  ): Promise<SettingRecord>;
 }
 
 export interface AuditEvent {
@@ -218,6 +224,12 @@ export abstract class HierarchyRepository {
     retiredAt: Date | null,
     setBy: string | null,
   ): Promise<DeviceRetirementResult>;
+  /**
+   * The newest good reading of a meter (analog or counter), suggested as its retirement date (owner answer 8).
+   * Null = none found,
+   * 'not_found' = no such device. PostgreSQL only.
+   */
+  abstract lastGoodReading(deviceId: string): Promise<Date | null | 'not_found'>;
   abstract getCurrent(siteId: string): Promise<HierarchyState>;
   /**
    * Atomically replaces the site's node rows and appends a revision, but only when

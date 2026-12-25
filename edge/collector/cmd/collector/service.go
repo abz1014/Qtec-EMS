@@ -14,6 +14,7 @@ import (
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/app"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/winsvc"
 )
 
 // Service identity and recovery settings.
@@ -164,6 +165,13 @@ func runServiceCommand(opts options, stdout io.Writer) error {
 	if err := service.Control(svc, opts.command); err != nil {
 		return err
 	}
+	if opts.command == "install" {
+		if dir := certsDir(); dir != "" {
+			if err := ensureCertsDir(dir, true); err != nil {
+				_, _ = fmt.Fprintf(stdout, "WARNING: certificates folder %s: %v\n", dir, err)
+			}
+		}
+	}
 	_, _ = fmt.Fprintf(stdout, "%s: %s ok\n", serviceName, opts.command)
 	return nil
 }
@@ -179,8 +187,9 @@ func statusText(s service.Status) string {
 	}
 }
 
-// runCollector loads the config, sets up logging and blocks in svc.Run until
-// the service is stopped (SCM) or Ctrl+C is pressed (interactive).
+// runCollector loads the config, sets up logging and blocks until the service
+// is stopped (SCM: stop, shutdown or pre-shutdown) or Ctrl+C is pressed
+// (interactive).
 func runCollector(configPath string) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
@@ -192,6 +201,22 @@ func runCollector(configPath string) error {
 	for _, w := range cfg.Warnings {
 		log.Warn("config warning", "warning", w)
 	}
+	// an upgraded site never runs "install" again: the service makes the folder
+	if dir := certsDir(); dir != "" && !interactive {
+		if err := ensureCertsDir(dir, false); err != nil {
+			log.Warn("certificates folder", "dir", dir, "err", err)
+		}
+	}
+	// host name lookups run on the side: they must never hold up the start
+	go func() {
+		shared, notes := cfg.CheckSharedAddresses(context.Background(), nil, config.AddressLookupTimeout)
+		for _, w := range shared {
+			log.Warn("config warning", "warning", w)
+		}
+		for _, n := range notes {
+			log.Info("config note", "note", n)
+		}
+	}()
 
 	prg := newProgram(cfg, log)
 	svc, err := service.New(prg, serviceConfig(configPath))
@@ -203,7 +228,7 @@ func runCollector(configPath string) error {
 			prg.svcLog = sl
 		}
 	}
-	if err := svc.Run(); err != nil {
+	if err := winsvc.Run(svc, serviceName, prg, stopWait); err != nil {
 		log.Error("service run failed", "err", err)
 		return err
 	}

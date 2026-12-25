@@ -1,6 +1,7 @@
 import type { EventItem } from '@qtech-ems/contracts';
 import type { AlarmV2Dto } from './contract';
 import { fmtDateTime } from './model';
+import { isHousekeeping, isPartialOffline, kindMeta } from '@/features/events/model';
 
 export interface SystemEvent {
   /** Epoch ms. */
@@ -17,8 +18,11 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
   service_start: ['Service', 'svc', 'Collector service started'],
   service_stop: ['Service', 'svc', 'Collector service stopped'],
   config_changed: ['Configuration', 'cfg', 'Configuration changed'],
+  config_error: ['Configuration', 'fail', 'Meter configuration error'],
   block_split: ['Data', 'ok', 'Read block split'],
   data_gap: ['Data', 'ok', 'Data gap repaired'],
+  partial_read: ['Data', '', 'Partial read'],
+  partial_read_restored: ['Data', 'ok', 'All registers reading'],
   user_session: ['User session', '', 'User session'],
   report_generated: ['Report', '', 'Report generated'],
   backup: ['Backup', 'ok', 'Backup completed'],
@@ -28,12 +32,11 @@ const KIND_CAT: Record<string, [string, SystemEvent['dot'], string]> = {
 export function eventsFromFeed(items: readonly EventItem[]): SystemEvent[] {
   return items
     .filter((e) => e.kind !== 'comm_fail' && e.kind !== 'comm_restored')
+    .filter((e) => !isHousekeeping(e))
     .map((e) => {
-      const [cat, dot, base] = KIND_CAT[e.kind] ?? [
-        'System',
-        '' as const,
-        e.kind.replace(/_/g, ' '),
-      ];
+      const [cat, dot, base]: [string, SystemEvent['dot'], string] = isPartialOffline(e)
+        ? ['Data', '', kindMeta(e.kind, e.detail).label]
+        : (KIND_CAT[e.kind] ?? ['System', '', e.kind.replace(/_/g, ' ')]);
       const msg = e.detail?.['message'];
       const text =
         typeof msg === 'string' && msg ? msg : e.deviceId ? `${base} (${e.deviceId})` : base;

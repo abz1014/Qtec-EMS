@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../api/client';
 import { useAlarmHistory } from '../api/queries';
-import { useLiveConnection } from './useLive';
+import { ALARM_SETTLE_MS, useLiveConnection } from './useLive';
 
 const hold = vi.hoisted(() => ({
   onFrame: undefined as ((k: 'alarm' | 'incident', f: never) => void) | undefined,
@@ -79,5 +79,42 @@ describe('alarm history when its card remounts', () => {
     await act(() => new Promise((r) => setTimeout(r, 0)));
     expect(signals.filter((s) => s?.aborted)).toHaveLength(0);
     expect(signals).toHaveLength(1);
+  });
+});
+
+// The message leaves the engine before the row is stored: a list read at once can miss rows that nothing reads again.
+describe('forty alarms at once', () => {
+  it('the list ends on the stored rows, when they are raised and when they end', async () => {
+    vi.useFakeTimers();
+    try {
+      const rows = new Set<number>();
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+      );
+      renderHook(
+        () => {
+          useLiveConnection();
+          useQuery({ queryKey: ['alarms', 'v2', 'list'], queryFn: async () => [...rows] });
+        },
+        { wrapper },
+      );
+      const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      const listed = () => qc.getQueryData<number[]>(['alarms', 'v2', 'list'])!.length;
+      /** Forty messages now; the database has stored them half a second later. */
+      const burst = async (store: (i: number) => void) => {
+        for (let i = 0; i < 40; i++) act(() => hold.onFrame!('alarm', {} as never));
+        await advance(500);
+        for (let i = 0; i < 40; i++) store(i);
+        await advance(ALARM_SETTLE_MS);
+      };
+      await advance(0);
+      await burst((i) => rows.add(i));
+      expect(listed()).toBe(40);
+      await burst((i) => rows.delete(i));
+      expect(listed()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

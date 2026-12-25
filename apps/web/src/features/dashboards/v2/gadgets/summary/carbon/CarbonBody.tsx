@@ -62,7 +62,7 @@ const LEAF = (
   </svg>
 );
 
-/** Green KPIs: carbon emissions of the period = energy x the site emission factor (Setup, Site settings). */
+/** Green KPIs: carbon emissions of the period = energy x the site emission factor (Setup, Limits and targets). */
 export function CarbonBody({ doc, period: preset, sources }: V2GadgetProps) {
   const period = useResolvedPeriod(doc, preset, 'this_year');
   const { siteId } = useActiveSite();
@@ -111,7 +111,7 @@ export function CarbonBody({ doc, period: preset, sources }: V2GadgetProps) {
   if (factor === null || factor === undefined)
     return (
       <SumState kind="empty" message="Emission factor not set">
-        <Link to="/setup/settings">Open Site settings</Link>
+        <Link to="/setup/settings">Open Limits and targets</Link>
       </SumState>
     );
   if (ids.length === 0) return <SumState kind="empty" message={NO_SOURCES} />;

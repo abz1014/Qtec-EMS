@@ -496,7 +496,7 @@ describe('CarbonBody', () => {
       />,
     );
     expect(screen.getByText('Emission factor not set')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open Site settings' }).getAttribute('href')).toBe(
+    expect(screen.getByRole('link', { name: 'Open Limits and targets' }).getAttribute('href')).toBe(
       '/setup/settings',
     );
   });
@@ -604,7 +604,8 @@ describe('PeriodCompareBody table (X3Q-P2R-02)', () => {
 
   it('keeps no-data days as null (a dash in the table) and a partial today as its value', async () => {
     const today = siteMidnight(2026, 11, 3);
-    const buckets = [-6, -5, -4, -3, -2, -1, 0].map((d) => today + d * DAY);
+    // day buckets start at the day start (C3)
+    const buckets = [-6, -5, -4, -3, -2, -1, 0].map((d) => today + d * DAY + 6 * 3_600_000);
     q.energy.data = energy('d1', buckets, [10, 20, 30, null, null, null, 1.4]);
     wrap(
       <PeriodCompareBody

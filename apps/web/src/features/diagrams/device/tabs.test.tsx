@@ -186,7 +186,7 @@ describe('Power Quality trends', () => {
     expect(thd.tagName).toBe('P');
     expect(thd).toHaveTextContent(/Not measured by this meter's template/);
     expect(
-      within(screen.getByTestId('pq-freq')).getByText(/Band 49\.50 to 50\.50 Hz/),
+      within(screen.getByTestId('pq-freq')).getByText(/Warning band 49\.50 to 50\.50 Hz/),
     ).toBeVisible();
     expect(within(screen.getByTestId('pq-pf')).getByText(/Minimum 0\.90/)).toBeVisible();
   });
@@ -207,7 +207,28 @@ describe('Energy & Demand tab', () => {
     renderTab('energy');
     const panel = await screen.findByRole('region', { name: 'Demand profile' });
     await waitFor(() => expect(within(panel).getByText('MDI not configured')).toBeVisible());
+    expect(within(panel).getByText(/Set it in Setup › Limits and targets/)).toBeVisible();
     expect(within(panel).getByText(/Peak 1-min kW/)).toBeVisible();
+  });
+});
+
+describe('the demand panel on a site with one utility connection', () => {
+  it('sends the reader to the bill page for the figure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        stub({
+          '/api/v1/sites': () => json([{ id: 's', name: 'Site', timezone: 'Asia/Karachi' }]),
+          '/api/v1/billing/sites/s': () => json({ connections: [{}] }),
+          '/api/v1/devices/d1/tags/p_total/trend': () =>
+            json({ ...trendPts(40, (i) => 100 + i), unit: 'kW', tagKey: 'p_total' }),
+        }),
+      ),
+    );
+    renderTab('energy');
+    expect(
+      await screen.findByText(/Set the sanctioned load in Setup › Utility connection \(bill\)/),
+    ).toBeInTheDocument();
   });
 });
 

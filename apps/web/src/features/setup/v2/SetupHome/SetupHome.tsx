@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
+import { ApiError } from '@/shared/api/client';
+import { useHeldCount } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
   useAlarmRules,
@@ -22,6 +24,7 @@ import {
   usersForCard,
   type TileModel,
 } from './model';
+import { useBilling } from '../bill/useBilling';
 import { useKpiEntryCount, useTariffDoc, useUserList, useWeatherLocation } from './useSetupHome';
 import '../setupV2.css';
 import './setupHome.css';
@@ -86,7 +89,7 @@ function HierarchyCard() {
   return (
     <Card
       title="Hierarchy"
-      sub="Site tree. Retired meters are flagged and never counted."
+      sub="Site tree. Retired meters are flagged and counted only up to their retirement date."
       extra="set-tall"
     >
       {h.isError ? (
@@ -200,6 +203,7 @@ function AlarmRulesCard() {
     rules.data?.rules ?? [],
     s.data?.contractMdiKw,
     demandDocRules(all.data?.rules),
+    s.data,
   );
   const cls = (p: string) => (p === 'High' ? 'bad' : p === 'Medium' ? 'warn' : '');
   return (
@@ -315,6 +319,7 @@ function Tiles() {
   const weather = useWeatherLocation();
   const kpi = useKpiEntryCount();
   const calendar = useProductionCalendar();
+  const billing = useBilling(siteId);
   const supplyNames = useMemo(
     () =>
       (h.data?.nodes ?? [])
@@ -328,6 +333,8 @@ function Tiles() {
     weather: weather.data?.location,
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
     kpiEntries: kpi.data,
+    bills: billing.data?.connections,
+    billsUnavailable: billing.error instanceof ApiError && billing.error.status === 409,
     productionDay: calendar.data
       ? {
           dayStart: calendar.data.today.dayStart,
@@ -344,8 +351,28 @@ function Tiles() {
         {tiles.map((t) => (
           <Tile key={t.id} t={t} />
         ))}
+        <HeldTile />
       </div>
     </section>
+  );
+}
+
+/** The way to the held readings (C-1), with the number that wait. */
+function HeldTile() {
+  const waiting = useHeldCount();
+  // not on SQL Server, which has no guard
+  if (waiting === undefined) return null;
+  return (
+    <Tile
+      t={{
+        id: 'held',
+        title: 'Held energy readings',
+        value: waiting === 0 ? 'Nothing waiting' : `${waiting} waiting for review`,
+        description: 'Counter jumps that are not counted until someone decides.',
+        state: waiting === 0 ? 'ready' : 'not_set',
+        to: '/setup/held-energy',
+      }}
+    />
   );
 }
 
