@@ -570,6 +570,8 @@ try {
         Log "rehearsal ($mode) in $RunFolder"
         Set-Step 'start of the run'
         Start-Sim
+        # a short test compares whole hours that begin before the first mark, so the meters stay still from the start
+        if ($MinutesPerDay -ne 1440) { Set-SimLoad '0' }
         # everything must be healthy before the first drill
         $ready = $false
         for ($i = 0; $i -lt 60 -and -not $ready; $i++) {

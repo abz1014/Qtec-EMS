@@ -270,6 +270,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		case now := <-tk.C:
 			sim.Tick(now.Sub(last))
 			last = now
+			// the server keeps every request for tests; nobody reads them here, and a week of polling
+			// would fill the memory
+			srv.ResetRequests()
 		case <-st.C:
 			logf(out, "status\n%s", sim.Status())
 		case line := <-lines:
