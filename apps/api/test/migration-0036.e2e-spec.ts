@@ -229,6 +229,56 @@ describe('migration 0036 meter replacement', () => {
     }
   });
 
+  it('keeps the parts of a chain in time order, in either order of saving', async () => {
+    await insert();
+    // b started 10:50, so it cannot end before that
+    const early = { old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 };
+    await refused(early, 'meter_replacement_chain_order');
+    await insert({ ...early, old_end_at: T2, new_start_at: T2 });
+    await c.query('DELETE FROM app.meter_replacement');
+    await insert({ old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 });
+    await refused({}, 'meter_replacement_chain_order');
+  });
+
+  it('refuses a chain that closes on itself, also after an undo is taken back', async () => {
+    await insert();
+    const back = { old_device_id: 'b', new_device_id: 'a', old_end_at: T2, new_start_at: T2 };
+    await refused(back, 'meter_replacement_loop');
+    await insert({ ...back, new_device_id: 'c' });
+    await refused({ ...back, old_device_id: 'c' }, 'meter_replacement_loop');
+    await c.query('DELETE FROM app.meter_replacement');
+    await insert();
+    await undo();
+    await insert(back);
+    await expect(
+      c.query(
+        `UPDATE app.meter_replacement SET undone_at = NULL, undone_by = NULL WHERE old_device_id = 'a'`,
+      ),
+    ).rejects.toMatchObject({ constraint: 'meter_replacement_loop' });
+  });
+
+  it('two writers at once cannot close a loop', async () => {
+    const other = new Client({ connectionString: fixture.dsn });
+    await other.connect();
+    try {
+      await c.query('BEGIN');
+      await insert();
+      const second = other.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'n1', 'b', 'a', $1, $1)`,
+        [T2],
+      );
+      const outcome = expect(second).rejects.toMatchObject({
+        constraint: 'meter_replacement_loop',
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.query('COMMIT');
+      await outcome;
+    } finally {
+      await other.end();
+    }
+  });
+
   it('the application role reads, adds and undoes, and changes or deletes nothing else', async () => {
     const [r] = (
       await c.query(
