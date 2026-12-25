@@ -112,10 +112,17 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   ).filter((w) => !pairs.some((e) => e.warn === w.warn));
 
   const m = useMutation({
-    mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
-    onSuccess: (res) => {
+    // `sent`: the tolerance box as it was when Save was pressed
+    mutationFn: ({ body }: { body: SiteSettingsUpdate; sent: string }) =>
+      api.putSiteSettings(data.siteId, body),
+    onSuccess: (res, { sent }) => {
       setOpened(res.energyGuardTolerance);
-      setText((t) => ({ ...t, energyGuardTolerance: show(res.energyGuardTolerance) }));
+      // something typed while the save ran stays
+      setText((t) =>
+        t.energyGuardTolerance === sent
+          ? { ...t, energyGuardTolerance: show(res.energyGuardTolerance) }
+          : t,
+      );
       qc.setQueryData(settingsKey(data.siteId), res);
       setMsg({ ok: true, text: 'Settings saved.' });
     },
@@ -130,7 +137,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     e.preventDefault();
     setMsg(null);
     if (demandReason || invalid || !dirty) return;
-    m.mutate(changes);
+    m.mutate({ body: changes, sent: text.energyGuardTolerance });
   };
   // without the limits permission only the demand calculation can have changed
   const saveReason =

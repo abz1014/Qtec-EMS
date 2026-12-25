@@ -272,6 +272,24 @@ describe('SiteSettingsPage', () => {
     });
   });
 
+  it('keeps what is typed in the tolerance box while a save runs', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    // before the answer is back
+    fireEvent.change(tol, { target: { value: '4' } });
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(tol).toHaveValue('4');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PUT')[1]!.body).toEqual({
+      energyGuardTolerance: 4,
+      energyGuardToleranceWas: 2,
+    });
+  });
+
   it('offers no tolerance where there is no guard (SQL Server)', async () => {
     const { qc } = backend('admin');
     wrap(qc, <SiteSettingsPage />);

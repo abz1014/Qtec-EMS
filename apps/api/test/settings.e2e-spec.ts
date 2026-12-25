@@ -213,6 +213,12 @@ describe('site settings e2e', () => {
       // from a stored "cleared" value, and two saves at the very same time: exactly one passes
       const both = await Promise.all([save(4, null), save(5, null)]);
       expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      // a value of 0 or below, written past the API, reads as "not set": a save from null replaces it
+      await c.query(
+        `UPDATE app.site_setting SET value = '{"v": -2}' WHERE key = 'energy_guard_tolerance'`,
+      );
+      expect((await get('/settings/site/s1')).body.energyGuardTolerance).toBeNull();
+      expect((await save(2, null)).status).toBe(200);
       // each of the two fields needs the other
       for (const half of [{ energyGuardTolerance: 2 }, { energyGuardToleranceWas: 2 }])
         expect((await call('PUT', '/settings/site/s1', half)).status).toBe(400);
