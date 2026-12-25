@@ -19,6 +19,8 @@ export type ConnectionValues = Pick<ConnectionRow, 'name' | 'billingDay' | 'dema
 /** The writes and reads of one change; all of them run in one transaction, one change per site at a time. */
 export interface BillingTx {
   list(): Promise<ConnectionRow[]>;
+  /** Meters that belong to another site than this one. */
+  otherSiteDevices(): Promise<Set<string>>;
   /** Which connection (of any site) each of these meters is assigned to. */
   assignments(deviceIds: readonly string[]): Promise<Map<string, string>>;
   insertConnection(id: string, values: ConnectionValues, by: string | null): Promise<void>;
@@ -39,6 +41,8 @@ export interface BillingTx {
 export abstract class BillingRepository {
   /** The site's connections, by name. */
   abstract list(siteId: string): Promise<ConnectionRow[]>;
+  /** Meters that belong to another site than this one. */
+  abstract otherSiteDevices(siteId: string): Promise<Set<string>>;
   abstract change<T>(siteId: string, fn: (tx: BillingTx) => Promise<T>): Promise<T>;
 }
 
@@ -50,6 +54,9 @@ export class UnsupportedBillingRepository extends BillingRepository {
     );
   }
   async list(): Promise<ConnectionRow[]> {
+    return this.no();
+  }
+  async otherSiteDevices(): Promise<Set<string>> {
     return this.no();
   }
   async change<T>(): Promise<T> {

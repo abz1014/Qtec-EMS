@@ -613,4 +613,51 @@ describe('utility connections e2e (PostgreSQL)', () => {
     // a refused change leaves no row: only the successful creates (the second feed and "B")
     expect(of('utility_connection_create')).toHaveLength(2);
   });
+
+  it('a meter moved to another site: refused with its name, reported, and can be taken off', async () => {
+    const id = (await main()).id;
+    const url = `${URL}/connections/${id}/incomers`;
+    const save = async (deviceIds: string[]) =>
+      call('admin', 'PUT', url, { revision: await rev(id), deviceIds });
+    await db.query('DELETE FROM app.utility_incomer');
+    expect((await save(['grid-a', 'grid-b'])).status).toBe(200);
+    // the collector's site file now names another site for Grid A
+    await db.query(`UPDATE public.device SET site_id = 's2' WHERE id = 'grid-a'`);
+    try {
+      const refused = await save(['grid-a', 'grid-b']);
+      expect([refused.status, refused.body.message]).toEqual([
+        400,
+        'Grid A now belongs to another site. Take it off this connection.',
+      ]);
+      let s = await state();
+      expect(s.warnings).toContain(
+        '"Utility connection": Grid A now belongs to another site. Take it off this connection.',
+      );
+      // still in this site's tree, so still counted until it is taken out
+      expect(s.warnings.join(' ')).not.toContain('not in this site');
+      expect(s.incomers.find((i) => i.deviceId === 'grid-a')!.assignable).toBe(false);
+
+      expect((await save(['grid-b'])).status).toBe(200);
+      s = await state();
+      expect(s.warnings).toContain(
+        "Grid A now belongs to another site but is still in this site's hierarchy. Remove it from the hierarchy.",
+      );
+      expect(s.warnings.join(' ')).not.toContain('Grid A is not assigned');
+
+      // out of the tree but still assigned: in this site's bills no longer
+      await db.query(
+        `INSERT INTO app.utility_incomer (device_id, connection_id) VALUES ('grid-old', $1)
+         ON CONFLICT (device_id) DO UPDATE SET connection_id = EXCLUDED.connection_id`,
+        [id],
+      );
+      await db.query(`UPDATE public.device SET site_id = 's2' WHERE id = 'grid-old'`);
+      await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1' AND id = 'm-grid-old'`);
+      s = await state();
+      expect(s.warnings).toContain("Old incomer is not in this site's bills.");
+      expect(s.warnings.join(' ')).not.toContain('so no bill includes it');
+      expect((await save(['grid-b'])).status).toBe(200);
+    } finally {
+      await db.query(`UPDATE public.device SET site_id = 's1' WHERE id IN ('grid-a', 'grid-old')`);
+    }
+  });
 });

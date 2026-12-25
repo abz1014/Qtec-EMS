@@ -96,6 +96,25 @@ const siteDate = (ms: number, tz: string) => {
 
 const SUPPLY_WORDS = { generator: 'a generator', solar: 'a solar', utility: 'a utility' } as const;
 
+const movedText = (names: string[]) =>
+  names.length === 1
+    ? `${names[0]} now belongs to another site. Take it off this connection.`
+    : `${names.join(', ')} now belong to another site. Take them off this connection.`;
+
+/** A refusal of the database that the checks here could not prevent, as a 4xx; anything else unchanged. */
+function refusal(err: unknown): unknown {
+  const { constraint } = (err ?? {}) as { constraint?: string };
+  if (constraint === 'utility_connection_name_uq') {
+    return new ConflictException('Another utility connection of this site has this name.');
+  }
+  if (constraint === 'utility_incomer_same_site') {
+    return new BadRequestException(
+      'A meter now belongs to another site. Reload the page and take it off this connection.',
+    );
+  }
+  return err;
+}
+
 /** The stored values of a connection, as the audit log keeps them. */
 const snapshot = (c: ConnectionRow) => ({
   name: c.name,
@@ -181,6 +200,8 @@ export class BillingService {
     const rows = await this.repo.list(siteId);
     const { found, counted, retired, name } = await this.incomersOf(siteId);
     const shape = rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds }));
+    // meters whose row names another site now (the collector's site file changed)
+    const elsewhere = await this.repo.otherSiteDevices(siteId);
     const today = siteDate(at, timeZone);
     const running = new Set<string>();
     const unmetered = new Set<string>();
@@ -214,7 +235,7 @@ export class BillingService {
     const only = rows.length === 1 ? rows[0]!.id : null;
     const incomers: BillingIncomer[] = found.map((i) => ({
       ...i,
-      assignable: i.supplyType === 'utility',
+      assignable: i.supplyType === 'utility' && !elsewhere.has(i.deviceId),
       connectionId: i.supplyType === 'utility' ? (assignedTo.get(i.deviceId) ?? only) : null,
     }));
     for (const c of rows) {
@@ -223,16 +244,23 @@ export class BillingService {
           `"${c.name}" is set to add each meter's own maximum demand. This is saved but changes no figure yet.`,
         );
       }
+      const moved = c.deviceIds.filter((d) => elsewhere.has(d));
+      if (moved.length > 0) warnings.push(`"${c.name}": ${movedText(moved.map(name))}`);
       for (const d of c.deviceIds) {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType === 'utility') continue;
-        warnings.push(
-          i
-            ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
-                'so no bill includes it.'
-            : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
-                'so no bill includes it.',
-        );
+        // the other site's bills may well include a moved meter
+        if (!i && elsewhere.has(d)) {
+          warnings.push(`${name(d)} is not in this site's bills.`);
+        } else {
+          warnings.push(
+            i
+              ? `${name(d)} is assigned to "${c.name}" but is on ${SUPPLY_WORDS[i.supplyType]} supply, ` +
+                  'so no bill includes it.'
+              : `${name(d)} is assigned to "${c.name}" but is not an incoming meter of this site, ` +
+                  'so no bill includes it.',
+          );
+        }
         if (!i) {
           incomers.push({
             deviceId: d,
@@ -244,7 +272,18 @@ export class BillingService {
         }
       }
     }
-    const unassignedDeviceIds = unassignedIncomerDeviceIds([...running].sort(), shape);
+    const assigned = new Set(rows.flatMap((c) => c.deviceIds));
+    for (const i of found) {
+      if (elsewhere.has(i.deviceId) && !assigned.has(i.deviceId)) {
+        warnings.push(
+          `${name(i.deviceId)} now belongs to another site but is still in this site's hierarchy. ` +
+            'Remove it from the hierarchy.',
+        );
+      }
+    }
+    const unassignedDeviceIds = unassignedIncomerDeviceIds([...running].sort(), shape).filter(
+      (d) => !elsewhere.has(d),
+    );
     for (const d of unassignedDeviceIds) {
       warnings.push(`${name(d)} is not assigned to any connection, so no bill includes it.`);
     }
@@ -283,7 +322,9 @@ export class BillingService {
     fn: (tx: BillingTx) => Promise<Omit<AuditInput, 'targetType'>>,
   ): Promise<Change> {
     await this.zoneOf(siteId);
-    const audit = await this.repo.change(siteId, fn);
+    const audit = await this.repo.change(siteId, fn).catch((err: unknown) => {
+      throw refusal(err);
+    });
     return {
       audit: { ...audit, targetType: 'utility_connection', detail: { siteId, ...audit.detail } },
       result: await this.get(siteId),
@@ -368,6 +409,11 @@ export class BillingService {
       const rows = await tx.list();
       const c = this.connection(rows, id);
       this.current(c, input.revision);
+      const elsewhere = await tx.otherSiteDevices();
+      const moved = input.deviceIds.filter(
+        (d) => elsewhere.has(d) && (c.deviceIds.includes(d) || found.some((x) => x.deviceId === d)),
+      );
+      if (moved.length > 0) throw new BadRequestException(movedText(moved.map(name)));
       for (const d of input.deviceIds) {
         const i = found.find((x) => x.deviceId === d);
         if (i && i.supplyType !== 'utility') {

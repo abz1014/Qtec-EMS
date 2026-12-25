@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   UnsupportedBillingRepository,
   type BillingRepository,
@@ -57,6 +57,7 @@ describe('the meters of the running bill', () => {
   });
   const service = new BillingService(
     {
+      otherSiteDevices: async () => new Set<string>(),
       list: async () => [
         {
           id: 'c1',
@@ -97,6 +98,7 @@ describe('what the warnings and today are read from', () => {
   const service = (billDates: string[], isTotal = true) =>
     new BillingService(
       {
+        otherSiteDevices: async () => new Set<string>(),
         list: async () => [
           {
             id: 'c1',
@@ -145,5 +147,36 @@ describe('what the warnings and today are read from', () => {
   it('names a place with meters but no Total meter', async () => {
     const s = await service([], false).get('s1', at);
     expect(s.warnings).toContain('"Feed" has meters but no Total meter, so no bill includes them.');
+  });
+});
+
+/** What the database refuses after the service's own checks passed (a race, or a name only it finds equal). */
+describe('a refusal of the database', () => {
+  const service = (error: object) =>
+    new BillingService(
+      {
+        change: async () => {
+          throw Object.assign(new Error('refused'), error);
+        },
+      } as unknown as BillingRepository,
+      {
+        listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
+      } as unknown as HierarchyRepository,
+      {} as HistoryRepository,
+    );
+
+  it.each([
+    [{ code: '23505', constraint: 'utility_connection_name_uq' }, ConflictException, 'this name'],
+    [
+      { code: '23514', constraint: 'utility_incomer_same_site' },
+      BadRequestException,
+      'another site',
+    ],
+  ])('%j is not a 500', async (error, type, text) => {
+    const err = await service(error)
+      .createConnection('s1', { name: 'Grid' }, 'a')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(type);
+    expect((err as Error).message).toContain(text);
   });
 });

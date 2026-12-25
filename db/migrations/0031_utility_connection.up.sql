@@ -40,7 +40,7 @@ BEGIN
   IF (SELECT site_id FROM public.device WHERE id = NEW.device_id)
      <> (SELECT site_id FROM app.utility_connection WHERE id = NEW.connection_id) THEN
     RAISE EXCEPTION 'meter % belongs to another site than the connection', NEW.device_id
-      USING ERRCODE = 'check_violation';
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'utility_incomer_same_site';
   END IF;
   RETURN NEW;
 END;

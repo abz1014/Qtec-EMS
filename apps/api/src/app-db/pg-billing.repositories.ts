@@ -17,6 +17,9 @@ const LIST = `SELECT c.id, c.site_id, c.name, c.billing_day, c.demand_combinatio
   FROM utility_connection c WHERE c.site_id = $1
  ORDER BY c.created_at, c.name, c.id`;
 
+const OTHER_SITE = 'SELECT id FROM public.device WHERE site_id <> $1';
+const ids = (rows: { id: string }[]) => new Set(rows.map((r) => r.id));
+
 interface Row {
   id: string;
   site_id: string;
@@ -43,6 +46,7 @@ const toRow = (r: Row): ConnectionRow => ({
 
 const bind = (tx: AppTx, siteId: string): BillingTx => ({
   list: async () => (await tx.query<Row>(LIST, [siteId])).map(toRow),
+  otherSiteDevices: async () => ids(await tx.query<{ id: string }>(OTHER_SITE, [siteId])),
   async assignments(deviceIds) {
     const rows = await tx.query<{ device_id: string; connection_id: string }>(
       'SELECT device_id, connection_id FROM utility_incomer WHERE device_id = ANY($1::text[])',
@@ -127,6 +131,10 @@ export class PgBillingRepository extends BillingRepository {
 
   async list(siteId: string): Promise<ConnectionRow[]> {
     return (await this.db.query<Row>(LIST, [siteId])).map(toRow);
+  }
+
+  async otherSiteDevices(siteId: string): Promise<Set<string>> {
+    return ids(await this.db.query<{ id: string }>(OTHER_SITE, [siteId]));
   }
 
   change<T>(siteId: string, fn: (tx: BillingTx) => Promise<T>): Promise<T> {
