@@ -57,6 +57,8 @@ export interface RuleBase {
   deviceIds: readonly string[];
   delayOnS: number;
   delayOffS: number;
+  /** Replay copies only: whether the rule's own delays are set (the replay's `delayOnS` can be 0 for a set delay). */
+  delayed?: { on: boolean; off: boolean };
   /** Built-in rule (priority and enabled are the only editable parts). */
   builtIn?: boolean;
   /**
@@ -190,6 +192,9 @@ export interface ValueDelta {
   q: number;
   /** Sample time (ms); defaults to the batch time. */
   t?: number;
+  /** Catch-up only: lowest and highest good reading of the minute `v` is the average of. */
+  min?: number | null;
+  max?: number | null;
 }
 
 export interface EngineEvent {
@@ -205,6 +210,9 @@ export interface TagSample {
   v: number | null;
   q: number;
   t: number;
+  /** Set by the catch-up replay only (see `ValueDelta`). */
+  min?: number | null;
+  max?: number | null;
 }
 export interface DeviceCache {
   online: boolean | null;
