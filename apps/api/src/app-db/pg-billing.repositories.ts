@@ -1,9 +1,7 @@
 import type { DemandCombination, SanctionedLoad } from '@qtech-ems/contracts';
 import { AppDbService, type AppTx } from './app-db.service';
 import { BillingRepository, type BillingTx, type ConnectionRow } from './billing.repositories';
-
-/** One lock per site for every change, so two people saving at once take turns. */
-const LOCK = `SELECT pg_advisory_xact_lock(hashtextextended('utility_billing:' || $1, 0))`;
+import { BILLING_LOCK, onlyConnection, storeContractMdi } from './pg-contract-mdi';
 
 /** One statement, so the connections and what hangs on them are one snapshot. */
 const LIST = `SELECT c.id, c.site_id, c.name, c.billing_day, c.demand_combination, c.revision,
@@ -55,6 +53,9 @@ const bind = (tx: AppTx, siteId: string): BillingTx => ({
     return new Map(rows.map((r) => [r.device_id, r.connection_id]));
   },
   async insertConnection(id, v, by) {
+    // a second connection ends the single figure: the settings keep the one in force now, so no alarm moves
+    const only = await onlyConnection(tx, siteId);
+    if (only) await storeContractMdi(tx, siteId, { v: only.kw });
     await tx.execute(
       `INSERT INTO utility_connection (id, site_id, name, billing_day, demand_combination, created_by, updated_by)
        VALUES ($1, $2, $3, $4, $5, $6, $6)`,
@@ -139,7 +140,7 @@ export class PgBillingRepository extends BillingRepository {
 
   change<T>(siteId: string, fn: (tx: BillingTx) => Promise<T>): Promise<T> {
     return this.db.transaction(async (tx) => {
-      await tx.query(LOCK, [siteId]);
+      await tx.query(BILLING_LOCK, [siteId]);
       return fn(bind(tx, siteId));
     });
   }
