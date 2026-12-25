@@ -94,6 +94,35 @@ export class PgUnitCorrectionRepository {
     return r.rows[0];
   }
 
+  /**
+   * Rollovers that also look like a downward change of unit by `factor`: ems_unit_switch_time lets them pass, so a
+   * person has to look at them.
+   */
+  async rolloverJumps(
+    tagId: number,
+    zone: string,
+    factor: number,
+  ): Promise<{ time: string; before: string; after: string }[]> {
+    const r = await this.db.query<{ time: string; before: string; after: string }>(
+      `SELECT ${LOCAL('s.time', '$2')} AS time, s.prev::text AS before, s.value::text AS after
+         FROM (SELECT r.time, r.value, lag(r.value) OVER (ORDER BY r.time) AS prev,
+                      CASE WHEN t.meta->>'rollover_modulus' ~ '^[0-9]{1,20}$'
+                           THEN (t.meta->>'rollover_modulus')::numeric END AS modulus
+                 FROM counter_reading r JOIN tag t ON t.id = r.tag_id
+                WHERE r.tag_id = $1 AND r.quality = 0 AND r.value IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM energy_guard_review v
+                                   WHERE v.decision = 'reject' AND v.tag_id = r.tag_id
+                                     AND v.rejected_time = r.time AND v.rejected_value = r.value)) s
+        WHERE ($3::numeric >= 100 OR $3::numeric <= 0.01)
+          AND s.value >= 100 AND s.prev / nullif(s.value * $3::numeric, 0) BETWEEN 0.5 AND 2
+          AND s.value < s.prev AND s.prev < s.modulus AND s.value < s.modulus
+          AND s.prev - s.value > s.modulus / 2
+        ORDER BY s.time`,
+      [tagId, zone, factor],
+    );
+    return r.rows;
+  }
+
   /** Good readings lower than the one before (a rollover is not one), in the site's time zone. */
   async resets(tagId: number, zone: string): Promise<string[]> {
     const r = await this.db.query<{ time: string }>(

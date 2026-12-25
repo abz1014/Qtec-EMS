@@ -116,7 +116,7 @@ BEGIN
 
   -- a late reading or a review that the late-data job has not yet counted: the held list may not be up to date
   IF EXISTS (SELECT 1 FROM ems_late_range q WHERE q.kind = 'counter' AND q.tag_id = p_tag) THEN
-    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; try again in 15 minutes.'
+    RAISE EXCEPTION 'A recount of this counter is waiting. Nothing was changed; try again in 15 minutes. After a long outage it can take a few hours.'
       USING ERRCODE = 'object_not_in_prerequisite_state';
   END IF;
 

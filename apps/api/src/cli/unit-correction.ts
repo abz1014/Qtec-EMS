@@ -231,6 +231,10 @@ async function dryRun(
   }
   for (const time of await db.resets(tag.id, tag.timezone))
     io.out(`counter reset at ${time}: check that the unit was the same before and after`);
+  for (const r of await db.rolloverJumps(tag.id, tag.timezone, factor))
+    io.out(
+      `counter rollover at ${r.time}: ${r.before} -> ${r.after}. Check that the unit was the same before and after; if you are not sure, stop and call the developer.`,
+    );
   // the same database function as the real run; a refusal is thrown and ends the dry run here
   await db.check(tag.id, null);
   const latest = rows.at(-1);

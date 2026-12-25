@@ -742,10 +742,39 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
         tag,
         'e_import',
         '1000',
-        /A recount of this counter is waiting\. Nothing was changed; try again in 15 minutes\./,
+        /A recount of this counter is waiting\. Nothing was changed; try again in 15 minutes\. After a long outage it can take a few hours\./,
       );
       await recounted();
       expect((await cli(BASE)).code).toBe(0);
+    });
+
+    it('lists a rollover that also looks like a change of unit, for a person to check', async () => {
+      const id = await counter('mtr-10', 'e_hide', 'kWh', { rollover_modulus: '1000000' });
+      // the unit fell by 1000 in the middle, but by the rollover size it is a rollover
+      await insert(id, [
+        [M(0), 730_000],
+        [M(1), 731_000],
+        [M(2), 732],
+        [M(3), 733],
+      ]);
+      await hold(id, 'Wh', '1000');
+      const r = await cli(['--meter', 'mtr-10', '--counter', 'e_hide']);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(
+        'counter rollover at 2026-03-02 05:02:00: 731000 -> 732. Check that the unit was the same before and after; if you are not sure, stop and call the developer.',
+      );
+      expect(r.out).not.toContain('counter reset');
+      // a counter without such a jump has no such line
+      expect((await cli(BASE)).out).not.toContain('counter rollover');
+    });
+
+    it('a late reading waiting for another counter does not refuse this one', async () => {
+      await late(other, M(2), 880);
+      const queued = await rows(`SELECT tag_id FROM ems_late_range WHERE kind = 'counter'`);
+      expect(queued).toEqual([{ tag_id: other }]);
+      expect((await cli(BASE)).code).toBe(0);
+      expect((await cli(REAL)).code).toBe(0);
+      await expectCorrected();
     });
 
     it('a wrong factor', async () => {
