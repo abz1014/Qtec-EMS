@@ -234,6 +234,124 @@ func TestShiftRecountTwoSites(t *testing.T) {
 	}
 }
 
+// One run stops at the meter-day limit (answers 46 and 47); the oldest notes go first, a long window is resumed.
+func TestShiftRecountRunCap(t *testing.T) {
+	e := newEnv(t)
+	a, b, c := e.tag("a", `{}`), e.tag("b", `{}`), e.tag("c", `{}`)
+	ref := e.tag("ref", `{}`)
+	end := e.recentShift()
+	from := end.Add(-60 * time.Hour) // a three-day window for meter a
+	e.block(ref, from, 0, 3600)
+	e.block(a, from, 0, 0)
+	e.block(a, from, 3600, 3600)
+	e.exec(`DELETE FROM ems_shift_late`)
+	e.compute(from, end.Add(time.Hour))
+	e.block(a, from, 1, 3599)
+	e.notedAt(end.Add(-time.Hour))
+	for i, tag := range []int{c, b} { // newer notes: c is older than b
+		e.exec(`INSERT INTO ems_shift_late(tag_id, t_from, t_to, noted_at) VALUES ($1, $2, $2, $3)`,
+			tag, end.Add(-time.Hour), end.Add(time.Duration(i)*time.Minute))
+	}
+	e.exec(`DELETE FROM ems_recount_log`)
+	run := func() { e.exec(`CALL ems_shift_recount($1, p_max_days => 2)`, end.Add(5*time.Minute)) }
+	days := func() (n int) {
+		return e.count(`SELECT coalesce(sum(ceil(extract(epoch FROM t_to - t_from) / 86400)), 0) FROM ems_recount_log`)
+	}
+	run()
+	if d := days(); d != 2 {
+		t.Fatalf("first run counted %d meter-days, limit 2", d)
+	}
+	if n := e.count(`SELECT count(*) FROM ems_shift_late WHERE tag_id = $1 AND resume_from IS NOT NULL`, a); n != 1 {
+		t.Fatal("the rest of the long window is not queued")
+	}
+	run()
+	if d := days(); d != 4 {
+		t.Fatalf("after the second run %d meter-days, want 4", d)
+	}
+	if e.count(`SELECT count(*) FROM ems_shift_late WHERE tag_id IN ($1, $2)`, a, c) != 0 ||
+		e.count(`SELECT count(*) FROM ems_shift_late WHERE tag_id = $1`, b) != 1 {
+		t.Fatal("not oldest first")
+	}
+	run()
+	if n := e.count(`SELECT count(*) FROM ems_shift_late`); n != 0 {
+		t.Fatalf("%d notes left: a meter late in the order was starved", n)
+	}
+	if got, want := e.md5Rows(q1m, a), e.md5Rows(q1m, ref); got != want || got == "" {
+		t.Fatalf("resumed recount %s != reference %s", got, want)
+	}
+}
+
+// Only the middle of a gap arrives late: the recount starts at the reading before it, not at the late row.
+func TestShiftRecountMiddleOfAGap(t *testing.T) {
+	e := newEnv(t)
+	e.spreadOn()
+	a := e.tag("a", `{}`)
+	ref := e.tag("ref", `{}`)
+	end := e.recentShift()
+	from := end.Add(-4 * time.Hour)
+	// the counter runs faster from minute 100 on, so a spread gap differs from the real minutes
+	ins := func(tag, first, last int) {
+		e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
+		        SELECT $1::timestamptz + m * interval '1 minute', $2, 1000 + 5*m + 20*greatest(0, m - 100), 0
+		          FROM generate_series($3::int, $4::int) m`, from, tag, first, last)
+	}
+	ins(ref, 0, 29) // the gap starts in the hour before the late rows
+	ins(ref, 100, 140)
+	ins(ref, 180, 240)
+	ins(a, 0, 29)
+	ins(a, 180, 240)
+	e.exec(`DELETE FROM ems_shift_late`)
+	e.compute(from, end.Add(time.Hour))
+	e.refreshRollups(from, end) // the hourly rollup is already materialised
+	ins(a, 100, 140)
+	e.notedAt(end)
+	e.shiftRun(end.Add(5 * time.Minute))
+	if got, want := e.md5Rows(q1m, a), e.md5Rows(q1m, ref); got != want || got == "" {
+		t.Fatalf("energy_1m %s != reference %s", got, want)
+	}
+	// the materialised rows alone (no real-time union): the run itself must have refreshed the earlier hour
+	e.exec(`ALTER MATERIALIZED VIEW energy_1h SET (timescaledb.materialized_only = true)`)
+	if got, want := e.md5Rows(q1h, a), e.md5Rows(q1h, ref); got != want || got == "" {
+		t.Fatalf("energy_1h %s != reference %s", got, want)
+	}
+}
+
+// A note of a removed meter tag is dropped, so the queue can be empty again.
+func TestShiftRecountDropsOrphanNotes(t *testing.T) {
+	e := newEnv(t)
+	now := time.Now()
+	e.exec(`INSERT INTO ems_shift_late(tag_id, t_from, t_to) VALUES (999999, $1, $1)`, now)
+	e.shiftRun(now)
+	if n := e.count(`SELECT count(*) FROM ems_shift_late`); n != 0 {
+		t.Fatalf("%d orphan notes left", n)
+	}
+}
+
+// The day before a change to an earlier start is shorter: the shifts that would start after its end are dropped.
+func TestShiftEndsOnAShortenedDay(t *testing.T) {
+	e := newEnv(t)
+	e.rule("s1", nil, "18:00", `[{"name":"A","start":"18:00","lengthMinutes":480},{"name":"B","start":"02:00","lengthMinutes":480},{"name":"C","start":"10:00","lengthMinutes":480}]`)
+	e.rule("s1", "2026-12-20", "00:00", `[{"name":"D","start":"00:00","lengthMinutes":1440}]`)
+	e.lastEnd("s1", kt(2026, 12, 19, 23, 0), kt(2026, 12, 19, 18, 0))
+	e.lastEnd("s1", kt(2026, 12, 20, 2, 30), kt(2026, 12, 20, 0, 0))
+	e.lastEnd("s1", kt(2026, 12, 20, 10, 30), kt(2026, 12, 20, 0, 0))
+}
+
+// Lord Howe Island changes its clocks by 30 minutes; an unknown zone name falls back to Asia/Karachi.
+func TestShiftEndsOddZones(t *testing.T) {
+	e := newEnv(t)
+	e.site("lh", "Australia/Lord_Howe")
+	u := func(m time.Month, d, h, min int) time.Time { return time.Date(2027, m, d, h, min, 0, 0, time.UTC) }
+	e.rule("lh", nil, "01:45", `[{"name":"A","start":"01:45","lengthMinutes":1440}]`)
+	e.lastEnd("lh", u(4, 3, 14, 45), u(4, 3, 14, 45)) // 01:45 happens twice: the first one
+	e.rule("lh", "2027-09-01", "02:15", `[{"name":"A","start":"02:15","lengthMinutes":1440}]`)
+	e.lastEnd("lh", u(10, 2, 15, 45), u(10, 2, 15, 45)) // 02:15 is skipped: 02:45
+	e.lastEnd("lh", u(10, 2, 15, 44), u(10, 1, 15, 45))
+
+	e.site("odd", "Not/AZone")
+	e.lastEnd("odd", kt(2026, 12, 10, 14, 1), kt(2026, 12, 10, 14, 0))
+}
+
 // What is noted: not on-time, bad or very old readings. With nothing noted the job is quick.
 func TestShiftNotesAndIdleRun(t *testing.T) {
 	e := newEnv(t)
@@ -297,10 +415,15 @@ func TestShiftRecountRunTime(t *testing.T) {
 			e.exec(`INSERT INTO counter_reading(time, tag_id, value, quality)
 			        SELECT $1::timestamptz + m * interval '1 minute', t.id, 1000 + 5*m, 0 FROM tag t, generate_series(0, 480) m`, from)
 			e.notedAt(end)
-			start := time.Now()
-			e.shiftRun(end.Add(5 * time.Minute))
-			d := time.Since(start)
-			t.Logf("%d meters, 8 h late each: %s", meters, d)
+			total := time.Duration(0)
+			for run := 1; e.count(`SELECT count(*) FROM ems_shift_late`) > 0 && run <= 5; run++ {
+				start := time.Now()
+				e.shiftRun(end.Add(5 * time.Minute))
+				d := time.Since(start)
+				total += d
+				t.Logf("%d meters, 8 h late each: run %d took %s", meters, run, d)
+			}
+			t.Logf("%d meters: all runs %s", meters, total)
 			if n := e.count(`SELECT count(*) FROM ems_recount_log WHERE energy_after = 2400`); n != meters {
 				t.Fatalf("%d meters counted, want %d", n, meters)
 			}

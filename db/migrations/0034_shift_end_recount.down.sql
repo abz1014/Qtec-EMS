@@ -5,6 +5,6 @@ SELECT delete_job(job_id) FROM timescaledb_information.jobs WHERE proc_name = 'e
 DROP TRIGGER IF EXISTS ems_note_shift_late ON counter_reading;
 DROP FUNCTION IF EXISTS ems_note_shift_late();
 DROP PROCEDURE IF EXISTS ems_shift_recount_job(integer, jsonb);
-DROP PROCEDURE IF EXISTS ems_shift_recount(timestamptz, interval);
+DROP PROCEDURE IF EXISTS ems_shift_recount(timestamptz, interval, integer);
 DROP FUNCTION IF EXISTS ems_last_shift_end(text, timestamptz);
 DROP FUNCTION IF EXISTS ems_wall_instant(timestamp, text);

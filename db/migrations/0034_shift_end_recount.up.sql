@@ -16,6 +16,8 @@
 -- rules as packages/contracts/src/productionCalendar.ts. A note is taken at the first shift end of its site that is
 -- after its reading, 5 minutes after that end; a note made later than that waits for the next shift end. There is no
 -- run state: a handled note is deleted, so nothing is counted twice and a missed run is caught up.
+-- One run recounts at most 100 meter-days (answers 46 and 47, job config {"max_days": n}); the oldest notes go first
+-- and the rest continues in the next run, a long window from resume_from.
 --
 -- The queue ems_shift_late is kept by the down file, like ems_late_range (answer 66).
 
@@ -25,6 +27,7 @@ CREATE TABLE IF NOT EXISTS ems_shift_late (
   t_from   timestamptz NOT NULL,             -- oldest late row of the insert statement
   t_to     timestamptz NOT NULL,             -- newest late row of the insert statement
   noted_at timestamptz NOT NULL DEFAULT now(),
+  resume_from timestamptz,                    -- set by the job: the recount of this window continues here
   CHECK (t_from <= t_to)
 );
 COMMENT ON TABLE ems_shift_late IS
@@ -112,12 +115,16 @@ END $$;
 -- Recounts the noted meters of every site whose last shift end (p_delay or more before p_at) is after their late
 -- readings. One meter at a time through ems_recompute_energy_range, which commits after each day, so the other energy
 -- jobs are never held for long. Must be CALLed outside an explicit transaction block.
-CREATE PROCEDURE ems_shift_recount(p_at timestamptz, p_delay interval DEFAULT INTERVAL '5 minutes')
+CREATE PROCEDURE ems_shift_recount(p_at timestamptz, p_delay interval DEFAULT INTERVAL '5 minutes',
+                                   p_max_days integer DEFAULT 100)
 LANGUAGE plpgsql AS $$
 DECLARE
   w      record;
   v_from timestamptz;
   v_to   timestamptz;
+  v_stop timestamptz;
+  v_days integer;
+  v_left integer := p_max_days;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM ems_shift_late) THEN
     RETURN;                                        -- the usual case
@@ -126,28 +133,43 @@ BEGIN
   IF NOT pg_try_advisory_lock(297650028546) THEN
     RETURN;
   END IF;
+  -- a note of a removed meter tag can never be counted and would keep the queue from ever being empty
+  DELETE FROM ems_shift_late l WHERE NOT EXISTS (SELECT 1 FROM tag t WHERE t.id = l.tag_id);
+  COMMIT;
   FOR w IN
     WITH ends AS MATERIALIZED (
       SELECT s.id AS site_id, ems_last_shift_end(s.id, p_at - p_delay) AS shift_end FROM site s)
-    SELECT l.tag_id, array_agg(l.id) AS ids, min(l.t_from) AS t_from, max(l.t_to) AS t_to
+    SELECT l.tag_id, array_agg(l.id) AS ids, min(l.t_from) AS t_from, max(l.t_to) AS t_to,
+           min(l.noted_at) AS noted_at, max(l.resume_from) AS resume_from,
+           min(l.t_from) FILTER (WHERE l.resume_from IS NULL) AS fresh_from
       FROM ems_shift_late l
       JOIN tag t ON t.id = l.tag_id
       JOIN device d ON d.id = t.device_id
       JOIN ends e ON e.site_id = d.site_id
      WHERE l.t_from < e.shift_end AND l.noted_at <= e.shift_end + p_delay
      GROUP BY l.tag_id
-     ORDER BY l.tag_id
+     ORDER BY min(l.noted_at), l.tag_id        -- oldest first: a meter cut off by the cap is first next time
   LOOP
+    EXIT WHEN v_left <= 0;
     -- the same window as ems_late_data_job: from the good reading before the late rows to the one after them
+    -- a window cut by the cap goes on at resume_from, unless a later note reaches further back
     v_from := coalesce((SELECT max(c.time) FROM counter_reading c
                          WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
-                           AND c.time < time_bucket('1 minute', w.t_from)),
-                       time_bucket('1 minute', w.t_from));
+                           AND c.time < time_bucket('1 minute', w.fresh_from)),
+                       time_bucket('1 minute', w.fresh_from));
+    v_from := least(v_from, w.resume_from);        -- least ignores a NULL
     v_to := coalesce((SELECT min(c.time) FROM counter_reading c
                        WHERE c.tag_id = w.tag_id AND c.quality = 0 AND c.value IS NOT NULL
                          AND c.time > w.t_to), w.t_to) + INTERVAL '1 minute';
-    CALL ems_recompute_energy_range(v_from, v_to, w.tag_id);
+    v_days := least(v_left, greatest(1, ceil(extract(epoch FROM (v_to - v_from)) / 86400)::integer));
+    v_stop := least(v_to, time_bucket('1 minute', v_from) + v_days * INTERVAL '1 day');
+    CALL ems_recompute_energy_range(v_from, v_stop, w.tag_id);
     DELETE FROM ems_shift_late WHERE id = ANY (w.ids);
+    IF v_stop < v_to THEN
+      INSERT INTO ems_shift_late (tag_id, t_from, t_to, noted_at, resume_from)
+      VALUES (w.tag_id, w.t_from, w.t_to, w.noted_at, v_stop);
+    END IF;
+    v_left := v_left - v_days;
     COMMIT;
   END LOOP;
   PERFORM pg_advisory_unlock(297650028546);
@@ -156,7 +178,7 @@ END $$;
 CREATE PROCEDURE ems_shift_recount_job(job_id integer, config jsonb)
 LANGUAGE plpgsql AS $$
 BEGIN
-  CALL ems_shift_recount(now());
+  CALL ems_shift_recount(now(), p_max_days => coalesce((config ->> 'max_days')::integer, 100));
 END $$;
 
 -- every minute: the shift ends come from the calendar, so the job looks; with nothing noted it does nothing
