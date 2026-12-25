@@ -34,6 +34,8 @@ import {
   ackProblem,
   canShelveAlarm,
   alarmMessage,
+  alarmOnDevice,
+  failedText,
   csvRows,
   fmtShelveMinutes,
   dailyCounts,
@@ -55,8 +57,10 @@ import {
 } from './sourceParam';
 import { canSaveView } from './views/api';
 import { SaveViewButton } from './views/SaveViewButton';
+import { AlarmMessages } from './AlarmMessages';
 import './alarmsV2.css';
-import { useOneAtATime } from '@/shared/lib/useOneAtATime';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
+import { useOneAtATimeByKey } from '@/shared/lib/useOneAtATime';
 
 const MAX_BULK = 500;
 
@@ -190,9 +194,8 @@ export function AlarmListPage({
       open: open?.id ?? null,
     };
   });
-  const named = (a: AlarmV2Dto) => `${alarmMessage(a)} on ${a.deviceName ?? 'System'}`;
 
-  const once = useOneAtATime();
+  const [once, isRunning] = useOneAtATimeByKey();
   const submitAck = async (note: string) => {
     if (ackTarget === null) return;
     setAckError(null);
@@ -203,12 +206,10 @@ export function AlarmListPage({
       if (here()) closeAck();
     };
     // In its own window, or (when that is gone) in the message that stays, with the alarm named.
-    const fail = (message: string) => {
+    const fail = (message: string, lost?: string | null) => {
+      const what = target === 'all' ? 'the alarms' : alarmOnDevice(target);
       if (here()) setAckError(message);
-      else
-        setFailure(
-          `Could not acknowledge ${target === 'all' ? 'the alarms' : named(target)}. ${message}`,
-        );
+      else setFailure(failedText('acknowledge', what, message, lost));
     };
     if (target === 'all') {
       const ids = unacked.slice(0, MAX_BULK).map((a) => a.id);
@@ -219,7 +220,7 @@ export function AlarmListPage({
         setToast(`${r.acked} alarm${r.acked === 1 ? '' : 's'} acknowledged`);
         close();
       } catch (e) {
-        fail(e instanceof Error ? e.message : 'Could not acknowledge');
+        fail(e instanceof Error ? e.message : 'Could not acknowledge', lostAnswerText(e));
       }
       return;
     }
@@ -229,7 +230,7 @@ export function AlarmListPage({
       ...(note ? { note } : {}),
     });
     if (r.kind === 'ok') {
-      setToast(`Acknowledged ${named(target)}`);
+      setToast(`Acknowledged ${alarmOnDevice(target)}`);
       if (showing.current.open === target.id) setOpen(null);
       close();
     } else if (r.kind === 'conflict') {
@@ -239,7 +240,7 @@ export function AlarmListPage({
         const fresh = (await alarmsV2Api.detail(target.id)).alarm;
         if (isAcked(fresh)) {
           setToast(
-            `${named(fresh)} was already acknowledged by ${fresh.acknowledgedBy ?? 'someone else'}`,
+            `${alarmOnDevice(fresh)} was already acknowledged by ${fresh.acknowledgedBy ?? 'someone else'}`,
           );
           close();
         } else {
@@ -249,7 +250,7 @@ export function AlarmListPage({
       } catch {
         fail(ackProblem([{ id: target.id, outcome: 'conflict' }])!);
       }
-    } else fail(r.message);
+    } else fail(r.message, r.lost);
   };
 
   const closeShelve = () => {
@@ -277,7 +278,7 @@ export function AlarmListPage({
       note,
     });
     if (r.kind === 'ok') {
-      setToast(`Shelved ${named(target)} for ${fmtShelveMinutes(minutes)}`);
+      setToast(`Shelved ${alarmOnDevice(target)} for ${fmtShelveMinutes(minutes)}`);
       if (showing.current.open === target.id) setOpen(null);
       // focus moves to the list only from this alarm's own window, never out of another one
       if (here()) {
@@ -291,13 +292,15 @@ export function AlarmListPage({
       try {
         const fresh = (await alarmsV2Api.detail(target.id)).alarm;
         if (isShelved(fresh, now)) {
-          setToast(`${named(fresh)} was already shelved by ${fresh.shelvedBy ?? 'someone else'}`);
+          setToast(
+            `${alarmOnDevice(fresh)} was already shelved by ${fresh.shelvedBy ?? 'someone else'}`,
+          );
           close();
           return;
         }
         if (!canShelveAlarm(fresh)) {
           // Cleared and acknowledged meanwhile: a retry would only fail again.
-          setToast(`${named(fresh)} can no longer be shelved`);
+          setToast(`${alarmOnDevice(fresh)} can no longer be shelved`);
           close();
           return;
         }
@@ -307,7 +310,15 @@ export function AlarmListPage({
       }
     }
     if (here()) setShelveError(failureText(r));
-    else setFailure(`Could not shelve ${named(target)}. ${failureText(r)}`);
+    else
+      setFailure(
+        failedText(
+          'shelve',
+          alarmOnDevice(target),
+          failureText(r),
+          r.kind === 'error' ? r.lost : null,
+        ),
+      );
   };
 
   const unshelve = async (a: AlarmV2Dto) => {
@@ -315,11 +326,19 @@ export function AlarmListPage({
     setFailure(null);
     const r = await unshelveOne.mutateAsync({ id: a.id });
     if (r.kind === 'ok') {
-      setToast(`Unshelved ${named(a)}`);
+      setToast(`Unshelved ${alarmOnDevice(a)}`);
       if (showing.current.open === a.id) setOpen(null);
     } else if (showing.current.open === a.id)
       setUnshelveError({ id: a.id, message: failureText(r) });
-    else setFailure(failureText(r));
+    else
+      setFailure(
+        failedText(
+          'unshelve',
+          alarmOnDevice(a),
+          failureText(r),
+          r.kind === 'error' ? r.lost : null,
+        ),
+      );
   };
 
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
@@ -499,7 +518,7 @@ export function AlarmListPage({
               ? undefined
               : `${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`
           }
-          busy={ackOne.isPending || bulk.isPending}
+          busy={ackTarget === 'all' ? bulk.isPending : isRunning(`ack:${ackTarget.id}`)}
           error={ackError}
           onSubmit={(n) =>
             void once(() => submitAck(n), `ack:${ackTarget === 'all' ? 'all' : ackTarget.id}`)
@@ -510,25 +529,13 @@ export function AlarmListPage({
       {shelveTarget !== null && (
         <ShelveDialog
           label={`${alarmMessage(shelveTarget)} (${shelveTarget.deviceName ?? 'System'})`}
-          busy={shelveOne.isPending}
+          busy={isRunning(`shelve:${shelveTarget.id}`)}
           error={shelveError}
           onSubmit={(m, n) => void once(() => submitShelve(m, n), `shelve:${shelveTarget.id}`)}
           onClose={closeShelve}
         />
       )}
-      {toast && (
-        <div className="alarms-toast" role="status">
-          {toast}
-        </div>
-      )}
-      {failure && (
-        <div className="alarms-toast alarms-toast-stays" role="alert">
-          {failure}
-          <button type="button" onClick={() => setFailure(null)}>
-            Close
-          </button>
-        </div>
-      )}
+      <AlarmMessages toast={toast} failure={failure} onClose={() => setFailure(null)} />
     </div>
   );
 }

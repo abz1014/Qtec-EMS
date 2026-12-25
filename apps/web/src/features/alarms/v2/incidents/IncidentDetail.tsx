@@ -6,6 +6,7 @@ import { EChart } from '@/design/charts';
 import { useNow } from '../../useNow';
 import { AckDialog } from '../AckDialog';
 import { AlarmDrawer } from '../AlarmDrawer';
+import { AlarmMessages } from '../AlarmMessages';
 import { alarmsV2Api } from '../api';
 import type { AlarmV2Dto } from '../contract';
 import {
@@ -15,6 +16,8 @@ import {
   PRIORITY_LETTER,
   ackProblem,
   alarmMessage,
+  alarmOnDevice,
+  failedText,
   fmtDuration,
   fmtIsoDateTime,
   isAcked,
@@ -30,7 +33,7 @@ import {
   relStart,
   timelineHeight,
 } from './model';
-import { useOneAtATime } from '@/shared/lib/useOneAtATime';
+import { useOneAtATimeByKey } from '@/shared/lib/useOneAtATime';
 
 /** Timeline of one incident: one row per device, one bar per alarm; the table below carries the same data. */
 export function IncidentDetail({ id }: { id: string }) {
@@ -51,13 +54,19 @@ export function IncidentDetail({ id }: { id: string }) {
   };
   /** A failure whose window is gone: stays until it is closed. */
   const [failure, setFailure] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
   /** As on the list pages: an answer that comes late was sent for one alarm only. */
   const showing = useRef<{ ack: string | null; open: string | null }>({ ack: null, open: null });
   useLayoutEffect(() => {
     showing.current = { ack: ackTarget?.id ?? null, open: open?.id ?? null };
   });
   // Same single-alarm acknowledge as the list pages: a conflict re-reads the alarm and retries on its revision.
-  const once = useOneAtATime();
+  const [once, isRunning] = useOneAtATimeByKey();
   const submitAck = async (note: string) => {
     if (ackTarget === null) return;
     setAckError(null);
@@ -66,12 +75,9 @@ export function IncidentDetail({ id }: { id: string }) {
     const close = () => {
       if (here()) closeAck();
     };
-    const fail = (message: string) => {
+    const fail = (message: string, lost?: string) => {
       if (here()) setAckError(message);
-      else
-        setFailure(
-          `Could not acknowledge ${alarmMessage(target)} on ${target.deviceName ?? 'System'}. ${message}`,
-        );
+      else setFailure(failedText('acknowledge', alarmOnDevice(target), message, lost));
     };
     const r = await ackOne.mutateAsync({
       id: target.id,
@@ -81,12 +87,16 @@ export function IncidentDetail({ id }: { id: string }) {
     // The incident's alarm read is not under ['alarms']: refresh them so the drawer shows the new state.
     void qc.invalidateQueries({ queryKey: ['incidents', 'alarms'] });
     if (r.kind === 'ok') {
+      setToast(`Acknowledged ${alarmOnDevice(target)}`);
       if (showing.current.open === target.id) setOpen(null);
       close();
     } else if (r.kind === 'conflict') {
       try {
         const fresh = (await alarmsV2Api.detail(target.id)).alarm;
         if (isAcked(fresh)) {
+          setToast(
+            `${alarmOnDevice(fresh)} was already acknowledged by ${fresh.acknowledgedBy ?? 'someone else'}`,
+          );
           close();
         } else {
           if (here()) setAckTarget(fresh);
@@ -95,7 +105,7 @@ export function IncidentDetail({ id }: { id: string }) {
       } catch {
         fail(ackProblem([{ id: target.id, outcome: 'conflict' }])!);
       }
-    } else fail(r.message);
+    } else fail(r.message, r.lost);
   };
   const fromChart = useRef(false);
   const chartBox = useRef<HTMLDivElement>(null);
@@ -273,20 +283,13 @@ export function IncidentDetail({ id }: { id: string }) {
         <AckDialog
           count={1}
           label={`${alarmMessage(ackTarget)} (${ackTarget.deviceName ?? 'System'})`}
-          busy={ackOne.isPending}
+          busy={isRunning(`ack:${ackTarget.id}`)}
           error={ackError}
           onSubmit={(n) => void once(() => submitAck(n), `ack:${ackTarget.id}`)}
           onClose={closeAck}
         />
       )}
-      {failure && (
-        <div className="alarms-toast alarms-toast-stays" role="alert">
-          {failure}
-          <button type="button" onClick={() => setFailure(null)}>
-            Close
-          </button>
-        </div>
-      )}
+      <AlarmMessages toast={toast} failure={failure} onClose={() => setFailure(null)} />
       {!canAck && (
         <div id={NO_ACK_REASON_ID} className="sr-only">
           {NO_ACK_REASON}

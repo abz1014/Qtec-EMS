@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 /**
  * Runs a write only while no write of the same key is running, so a double click or a double Enter cannot send it
@@ -17,4 +17,31 @@ export function useOneAtATime() {
       running.current.delete(key);
     }
   }, []);
+}
+
+/** As `useOneAtATime`, and says which keys are running, for a button that belongs to one of them. */
+export function useOneAtATimeByKey() {
+  const once = useOneAtATime();
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+  const mark = useCallback((key: string, on: boolean) => {
+    setRunning((keys) => {
+      const next = new Set(keys);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const run = useCallback(
+    (write: () => Promise<unknown>, key: string) =>
+      once(async () => {
+        mark(key, true);
+        try {
+          await write();
+        } finally {
+          mark(key, false);
+        }
+      }, key),
+    [once, mark],
+  );
+  return [run, (key: string) => running.has(key)] as const;
 }

@@ -258,11 +258,56 @@ describe('a late answer on an incident changes only the window of its own alarm'
     );
     dlg = await open(1);
     await act(async () => settle());
-    if (status !== 200) expect(await screen.findByText(/on Unit 1\./)).toBeInTheDocument();
+    const words = {
+      200: /^Acknowledged .* on Unit 1$/,
+      409: /^Could not acknowledge .* on Unit 1\. /,
+      500: /^Acknowledge .* on Unit 1: The server did not answer/,
+    }[status]!;
+    expect(await screen.findByText(words)).toBeInTheDocument();
     expect(dlg).toBeInTheDocument();
     expect(dlg).toHaveTextContent('Unit 2');
     expect(within(dlg).queryByRole('alert')).toBeNull();
     // the drawer of the second alarm stays too
     expect(screen.getByRole('dialog', { name: /^Alarm / })).toHaveTextContent('Unit 2');
+  });
+});
+
+describe('a slow acknowledge on an incident leaves the other alarm free', () => {
+  it('sends the second, and keeps the first busy', async () => {
+    vi.spyOn(incidentsApi, 'get').mockResolvedValue({
+      ...inc(1, { alarmCount: 2 }),
+      alarmIds: ['a1', 'a2'],
+    });
+    vi.spyOn(incidentsApi, 'alarms').mockResolvedValue({
+      items: [alarm({ id: 'a1', deviceName: 'Unit 1' }), alarm({ id: 'a2', deviceName: 'Unit 2' })],
+      nextCursor: null,
+    });
+    const ack = vi.spyOn(alarmsV2Api, 'ack').mockReturnValue(new Promise(() => {}));
+    wrap(<IncidentDetail id="inc-1" />);
+    await screen.findByRole('table');
+    const open = async (n: number) => {
+      fireEvent.click(document.querySelectorAll('.alarms-msgbtn')[n]!);
+      const drawer = await screen.findByRole('dialog', { name: /^Alarm / });
+      fireEvent.click(within(drawer).getByRole('button', { name: 'Acknowledge' }));
+      return screen.getByRole('dialog', { name: 'Acknowledge alarm' });
+    };
+    const leave = (dlg: HTMLElement) => {
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+      fireEvent.click(
+        within(screen.getByRole('dialog', { name: /^Alarm / })).getByRole('button', {
+          name: /Close/,
+        }),
+      );
+    };
+    for (const n of [0, 1]) {
+      const dlg = await open(n);
+      await act(async () => {
+        fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+      });
+      leave(dlg);
+    }
+    expect(ack.mock.calls.map((c) => c[0])).toEqual(['a1', 'a2']);
+    const dlg = await open(0);
+    expect(within(dlg).getByRole('button', { name: 'Acknowledging...' })).toBeDisabled();
   });
 });

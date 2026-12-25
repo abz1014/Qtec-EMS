@@ -1389,17 +1389,22 @@ describe('an answer that comes late changes only the window of its own alarm', (
     const dlg = await openOtherMeanwhile(kind);
     await act(async () => held!.answer!(409));
     const said = await screen.findByRole('alert');
-    expect(said).toHaveTextContent('on Extruder B2');
+    expect(said.textContent).toMatch(
+      new RegExp(`^Could not ${kind.toLowerCase()} .* on Extruder B2\\. `),
+    );
     expect(dlg).toBeInTheDocument();
     expect(dlg).toHaveTextContent(OTHER);
     expect(within(dlg).queryByRole('alert')).toBeNull();
   });
 
-  it.each(['Shelve', 'Acknowledge'] as const)('%s: an error of the first', async (kind) => {
+  it.each(['Shelve', 'Acknowledge'] as const)('%s: a lost answer of the first', async (kind) => {
     const dlg = await openOtherMeanwhile(kind);
     await act(async () => held!.answer!(500));
     const said = await screen.findByRole('alert');
-    expect(said).toHaveTextContent('on Extruder B2');
+    expect(said.textContent).toMatch(
+      new RegExp(`^${kind} .* on Extruder B2: The server did not answer`),
+    );
+    expect(said).not.toHaveTextContent('Could not');
     expect(within(dlg).queryByRole('alert')).toBeNull();
     expect(dlg).toHaveTextContent(OTHER);
   });
@@ -1414,5 +1419,75 @@ describe('an answer that comes late changes only the window of its own alarm', (
     );
     expect(dlg).toBeInTheDocument();
     expect(dlg).toHaveTextContent(OTHER);
+  });
+});
+
+describe('a slow answer for one alarm leaves the window of another free', () => {
+  const sent = (path: RegExp) => calls.filter((c) => c.method === 'POST' && path.test(c.path));
+
+  it.each([
+    ['Shelve', 'Shelve alarm', /\/shelve$/, 'Shelving...'],
+    ['Acknowledge', 'Acknowledge alarm', /\/ack$/, 'Acknowledging...'],
+  ])('%s', async (kind, name, path, running) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    slow = { method: 'POST', path };
+    const open = (id: string) => {
+      fireEvent.click(
+        kind === 'Shelve'
+          ? rowMenu(id, 'Shelve')
+          : within(rowOf(id)).getByRole('button', { name: /^Acknowledge/ }),
+      );
+      return screen.getByRole('dialog', { name });
+    };
+    const press = async (dlg: HTMLElement) => {
+      if (kind === 'Shelve')
+        fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+      await act(async () => {
+        fireEvent.click(within(dlg).getByRole('button', { name: kind }));
+      });
+    };
+    const cancel = (dlg: HTMLElement) =>
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    let dlg = open('a2');
+    await press(dlg);
+    cancel(dlg);
+    dlg = open('a1');
+    await press(dlg);
+    expect(sent(path).map((c) => c.path.split('/')[2])).toEqual(['a2', 'a1']);
+    cancel(dlg);
+    // the first is still unanswered: its window stays busy, and nothing is sent twice
+    dlg = open('a2');
+    const button = within(dlg).getByRole('button', { name: running });
+    expect(button).toBeDisabled();
+    await act(async () => {
+      fireEvent.submit(button.closest('form')!);
+    });
+    expect(sent(path)).toHaveLength(2);
+  });
+});
+
+describe('a failed unshelve from the row menu names the alarm', () => {
+  it.each([
+    [409, /^Could not unshelve .* on Extruder B2\. /],
+    [500, /^Unshelve .* on Extruder B2: The server did not answer/],
+  ])('%i', async (status, words) => {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    unshelveAnswer = { status, body: { statusCode: status, message: 'refused' } };
+    const item = rowMenu('a2', 'Unshelve');
+    await act(async () => {
+      fireEvent.click(item);
+    });
+    const said = await screen.findByRole('alert');
+    expect(said.textContent).toMatch(words);
+    // one column with the short message, so that the two never cover each other
+    expect(said.parentElement).toHaveClass('alarms-toasts');
   });
 });
