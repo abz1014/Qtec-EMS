@@ -1,0 +1,209 @@
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Client } from 'pg';
+import { Fixture, createFixture } from './db-fixture';
+
+/** Migration 0036 (F-11, R5-1): the links of replaced meters. Up, down, up and every rule. PostgreSQL only. */
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+const T1 = '2027-03-12T10:30:00Z';
+const T2 = '2027-03-12T10:50:00Z';
+
+describe('migration 0036 meter replacement', () => {
+  let fixture: Fixture;
+  let c: Client;
+
+  beforeAll(async () => {
+    // stop at 0036, so a later migration never changes what "down 1" removes
+    const upTo36 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
+      (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 36,
+    ).length;
+    fixture = await createFixture(adminDsn, { migrateTo: upTo36 });
+    c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    await c.query(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
+    await c.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+      SELECT x.id, x.site, x.id, 'generic', x.unit, 'tcp1', true
+        FROM (VALUES ('a', 's1', 1), ('b', 's1', 2), ('c', 's1', 3), ('d', 's1', 4), ('far', 's2', 5)) x(id, site, unit)`);
+  });
+  afterAll(async () => {
+    await c?.end();
+    await fixture?.drop();
+  });
+  beforeEach(async () => {
+    await c.query('DELETE FROM app.meter_replacement');
+  });
+
+  const insert = (over: Record<string, unknown> = {}) => {
+    const row: Record<string, unknown> = {
+      site_id: 's1',
+      node_id: 'n1',
+      old_device_id: 'a',
+      new_device_id: 'b',
+      old_end_at: T1,
+      new_start_at: T2,
+      ...over,
+    };
+    const cols = Object.keys(row);
+    return c.query(
+      `INSERT INTO app.meter_replacement (id, ${cols.join(', ')})
+       VALUES (gen_random_uuid(), ${cols.map((_, i) => `$${i + 1}`).join(', ')}) RETURNING id`,
+      Object.values(row),
+    );
+  };
+  const refused = (over: Record<string, unknown>, constraint: string) =>
+    expect(insert(over)).rejects.toMatchObject({ constraint });
+  const undo = () =>
+    c.query(`UPDATE app.meter_replacement SET undone_at = now(), undone_by = 'u1'`);
+
+  it('takes a full row, and touching times', async () => {
+    await insert({
+      old_final_kwh: 5004,
+      new_first_kwh: 0,
+      old_ct_ratio: '400/5',
+      old_pt_ratio: '1',
+      new_ct_ratio: '600/5',
+      new_pt_ratio: '1',
+      new_serial: 'SN-1',
+      note: 'changed outside peak hours',
+      created_by: 'u1',
+    });
+    await insert({ old_device_id: 'c', new_device_id: 'd', new_start_at: T1 });
+  });
+
+  it.each([
+    ['the same meter twice', { new_device_id: 'a' }, 'meter_replacement_two_meters_chk'],
+    [
+      'a new start before the old end',
+      { new_start_at: '2027-03-12T10:29:00Z' },
+      'meter_replacement_order_chk',
+    ],
+    [
+      'seconds in the old end',
+      { old_end_at: '2027-03-12T10:30:30Z' },
+      'meter_replacement_minute_chk',
+    ],
+    [
+      'a fraction in the new start',
+      { new_start_at: '2027-03-12T10:50:00.5Z' },
+      'meter_replacement_minute_chk',
+    ],
+    [
+      'no end at all',
+      { old_end_at: 'infinity', new_start_at: 'infinity' },
+      'meter_replacement_minute_chk',
+    ],
+    ['a negative old reading', { old_final_kwh: -1 }, 'meter_replacement_kwh_chk'],
+    ['a new reading that is no number', { new_first_kwh: 'NaN' }, 'meter_replacement_kwh_chk'],
+    ['an empty node', { node_id: '' }, 'meter_replacement_text_chk'],
+    ['an endless note', { note: 'x'.repeat(501) }, 'meter_replacement_text_chk'],
+    ['a name of who undid without a time', { undone_by: 'u1' }, 'meter_replacement_undone_chk'],
+    ['a new meter of another site', { new_device_id: 'far' }, 'meter_replacement_same_site'],
+    ['an old meter of another site', { old_device_id: 'far' }, 'meter_replacement_same_site'],
+    ['meters of another site than the link', { site_id: 's2' }, 'meter_replacement_same_site'],
+    [
+      'a meter that does not exist',
+      { new_device_id: 'nobody' },
+      'meter_replacement_new_device_id_fkey',
+    ],
+  ])('refuses %s', async (_name, over, constraint) => {
+    await refused(over, constraint);
+  });
+
+  it('lets a meter be old once and new once, among links that are not undone', async () => {
+    await insert();
+    await refused({ new_device_id: 'c' }, 'meter_replacement_old_uq');
+    await refused({ old_device_id: 'c' }, 'meter_replacement_new_uq');
+    await undo();
+    await insert({ new_device_id: 'c' });
+    await insert({ old_device_id: 'd', new_device_id: 'b' });
+  });
+
+  it('keeps the parts of a chain in time order, in either order of saving', async () => {
+    await insert();
+    // b started 10:50, so it cannot end before that
+    const early = { old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 };
+    await refused(early, 'meter_replacement_chain_order');
+    await insert({ ...early, old_end_at: T2, new_start_at: T2 });
+    await c.query('DELETE FROM app.meter_replacement');
+    await insert({ old_device_id: 'b', new_device_id: 'c', old_end_at: T1, new_start_at: T1 });
+    await refused({}, 'meter_replacement_chain_order');
+  });
+
+  it('refuses a chain that closes on itself, also after an undo is taken back', async () => {
+    await insert();
+    const back = { old_device_id: 'b', new_device_id: 'a', old_end_at: T2, new_start_at: T2 };
+    await refused(back, 'meter_replacement_loop');
+    await insert({ ...back, new_device_id: 'c' });
+    await refused({ ...back, old_device_id: 'c' }, 'meter_replacement_loop');
+    await c.query('DELETE FROM app.meter_replacement');
+    await insert();
+    await undo();
+    await insert(back);
+    await expect(
+      c.query(
+        `UPDATE app.meter_replacement SET undone_at = NULL, undone_by = NULL WHERE old_device_id = 'a'`,
+      ),
+    ).rejects.toMatchObject({ constraint: 'meter_replacement_loop' });
+  });
+
+  it('two writers at once cannot close a loop', async () => {
+    const other = new Client({ connectionString: fixture.dsn });
+    await other.connect();
+    try {
+      await c.query('BEGIN');
+      await insert();
+      const second = other.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'n1', 'b', 'a', $1, $1)`,
+        [T2],
+      );
+      const outcome = expect(second).rejects.toMatchObject({
+        constraint: 'meter_replacement_loop',
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      await c.query('COMMIT');
+      await outcome;
+    } finally {
+      await other.end();
+    }
+  });
+
+  it('the application role reads, adds and undoes, and cannot delete a row', async () => {
+    const [r] = (
+      await c.query(
+        `SELECT has_table_privilege('ems_app_rw', 'app.meter_replacement', 'SELECT') AS s,
+                has_table_privilege('ems_app_rw', 'app.meter_replacement', 'INSERT') AS i,
+                has_table_privilege('ems_app_rw', 'app.meter_replacement', 'UPDATE') AS u,
+                has_table_privilege('ems_app_rw', 'app.meter_replacement', 'DELETE') AS d`,
+      )
+    ).rows;
+    expect(r).toEqual({ s: true, i: true, u: true, d: false });
+    // the checks also work for that role
+    await c.query('BEGIN');
+    try {
+      await c.query('SET LOCAL ROLE ems_app_rw');
+      await insert();
+      await undo();
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  });
+
+  it('down drops the table and the check function, up works again', async () => {
+    const there = async () =>
+      (
+        await c.query(
+          `SELECT to_regclass('app.meter_replacement') IS NOT NULL AS t,
+                  to_regprocedure('app.meter_replacement_check()') IS NOT NULL AS f`,
+        )
+      ).rows[0];
+    await insert();
+    fixture.migrate('down', 1);
+    expect(await there()).toEqual({ t: false, f: false });
+    fixture.migrate('up', 1);
+    expect(await there()).toEqual({ t: true, f: true });
+    await insert();
+  });
+});
