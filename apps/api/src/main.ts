@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { existsSync } from 'node:fs';
 import { createApp, createLogger } from './app.factory';
 import { assertRemoteReady } from './auth/startup';
-import { installStdinShutdown } from './common/stdin-shutdown';
+import { guardStop, installStops } from './common/stop-guard';
 import { loadConfig, redactDsn } from './config';
 
 async function bootstrap(): Promise<void> {
@@ -39,15 +39,22 @@ async function bootstrap(): Promise<void> {
   }
   await app.listen(config.port, config.host);
   // Windows service host (D-1): closing our standard input means "stop"; same graceful path as SIGTERM.
-  installStdinShutdown(process.env, process.stdin, () => {
-    log.log('standard input closed: shutting down');
-    app
-      .close()
-      .then(() => process.exit(0))
-      .catch((err: Error) => {
-        logger.error(err.message, 'Shutdown');
-        process.exit(1);
-      });
+  installStops({
+    signals: process,
+    env: process.env,
+    stdin: process.stdin,
+    // a stop while the database does not answer ends after a few seconds
+    guard: () => void guardStop(config.databaseUrl, () => process.exit(0)),
+    close: () => {
+      log.log('standard input closed: shutting down');
+      app
+        .close()
+        .then(() => process.exit(0))
+        .catch((err: Error) => {
+          logger.error(err.message, 'Shutdown');
+          process.exit(1);
+        });
+    },
   });
   log.log(
     `listening on ${config.tlsCertFile ? 'https' : 'http'}://${config.host}:${config.port}/api/v1 (db ${redactDsn(config.databaseUrl)})`,
