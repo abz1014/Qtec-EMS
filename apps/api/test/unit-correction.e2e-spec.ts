@@ -1221,6 +1221,8 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
           energy_1m: `SELECT bucket, delta, status, prev_time, cur_time FROM energy_1m WHERE tag_id = ${id} ORDER BY 1`,
           energy_held: `SELECT * FROM energy_held WHERE tag_id = ${id} ORDER BY cur_time`,
           energy_guard_limit: `SELECT * FROM energy_guard_limit ORDER BY 1, 2`,
+          energy_guard_setting: `SELECT effective_from FROM energy_guard_setting`,
+          tag: `SELECT * FROM tag WHERE id = ${id}`,
           ems_late_range: `SELECT * FROM ems_late_range ORDER BY id`,
           ems_unit_correction: `SELECT * FROM ems_unit_correction ORDER BY id`,
           running: `SELECT application_name, state, left(query, 80) AS query FROM pg_stat_activity
