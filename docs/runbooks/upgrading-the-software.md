@@ -25,9 +25,9 @@ Before you start:
 **Meters that do not count in Wh (counter units, F-5).** PM5500 sites: nothing to do.
 
 1. The new collector and the unit correction command (`counters correct-unit`, migration 0030) must be in the same release. If the release has no such command, do not install it on a site with a kWh, MWh or scaled counter.
-2. Before the upgrade: the database must be running and the collector's buffer empty. Run the new build's `collector.exe validate` and check each "stored in ..., register x ..." line.
-3. After the start, look in Alarms > System Events for "is not being saved". Correct that counter at once (steps in [`db/README.md`](../../db/README.md)). Until then its energy is not saved. After more than 7 days the energy of the gap is not put into any day, and is not priced.
-4. After the upgrade, and before running the correction, reload every open EMS page and wall screen (F5). An old page shows 1,000 times too much otherwise.
+2. Before the upgrade: the database must be running and the collector's buffer empty. Run the new build's `collector.exe validate` and check each "stored in ..., register x ..." line. Check the buffer: `(curl.exe -s http://127.0.0.1:9108/metrics) -match '^ems_buffer_rows'`. Every line must end in a space and 0. If not, wait a minute with the database running and check again.
+3. After the upgrade, reload every open EMS page and wall screen (F5). An old page shows 1,000 times too much once the counter is corrected.
+4. Then look in Alarms > System Events for "is not being saved". Correct that counter at once (steps in [`db/README.md`](../../db/README.md)). Until then its energy is not saved. After more than 7 days the energy of the gap is not put into any day, and is not priced.
 5. Do not go back to the older collector on such a site. If it happens anyway, move the buffer aside first (below) and call the developer.
 6. If only the new collector was installed: leave it running, change nothing in the template or database, and ask for the correction release within 7 days.
 
@@ -35,9 +35,10 @@ Before you start:
 
 Only for a site with a kWh, MWh or scaled counter (PM5500 sites: nothing to do). This covers going back by hand and a restored database. The new collector may have left readings in its buffer already converted to Wh, and the old collector would take them for the meter's own unit. Example: 1,020 kWh in the buffer would be replayed as 1,020,000.
 
-1. Stop the collector. If `upgrade.ps1` went back by itself, stop it at once, before the database comes back.
+1. Stop the collector. If `upgrade.ps1` went back by itself, stop it at once, before the database comes back. `upgrade.ps1` starts the old collector by itself. If the database was running at that time, tell the developer: waiting readings may already have been sent.
 2. Move `data\buffer.db`, `buffer.db-wal` and `buffer.db-shm` (those that exist) to another folder. **Do not delete them.**
-3. Start the old collector only after that. The readings in the moved files that were not yet delivered are then missing from the EMS.
+3. Moving the buffer protects only the readings still waiting in it. If the unit correction has already run, or a kWh, MWh or scaled meter was first added with the new collector, the database must also be put back to the backup taken before the upgrade. Call the developer; do not start the old collector.
+4. Otherwise start the old collector. Readings in the moved files that were not yet delivered are then missing from the EMS.
 
 ## Fix
 
