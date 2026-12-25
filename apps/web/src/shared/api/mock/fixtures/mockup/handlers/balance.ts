@@ -85,6 +85,8 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       residualPct: residual !== null && inc !== null && inc > 0 ? (residual / inc) * 100 : null,
       byChild,
       quality,
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
     };
   });
   const covered = series.filter((b) => b.residualKwh !== null);
@@ -106,6 +108,9 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       incomerKwh: incSum,
       childrenKwh: sum((b) => b.childrenKwh),
       residualKwh: resSum,
+      incomerEstimatedKwh: 0,
+      childrenEstimatedKwh: 0,
+      estimatedPct: 0,
       residualPct:
         resSum !== null && incSum !== null && incSum > 0 ? (resSum / incSum) * 100 : null,
       coveredBuckets: covered.length,

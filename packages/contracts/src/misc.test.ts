@@ -43,6 +43,7 @@ import {
   trendsRoutes,
   weatherRoutes,
   productionCalendarRoutes,
+  energyGuardRoutes,
 } from "./routes";
 import { AUDIT_ACTIONS } from "./users";
 import { DEFAULT_BALANCE_TAG } from "./balance";
@@ -284,6 +285,9 @@ describe("reports", () => {
 describe("permissions and route registry", () => {
   it("adds the planned permissions at the planned roles", () => {
     expect(PERMISSIONS["alarms.shelve"]).toBe("operator");
+    expect(PERMISSIONS["energy.review"]).toBe("engineer");
+    expect(hasPermission("operator", "energy.review")).toBe(false);
+    expect(hasPermission("admin", "energy.review")).toBe(true);
     expect(PERMISSIONS["devices.settings.write"]).toBe("engineer");
     expect(PERMISSIONS["security.manage"]).toBe("admin");
     expect(PERMISSIONS["reports.run"]).toBe("viewer");
@@ -311,13 +315,14 @@ describe("permissions and route registry", () => {
         ...Object.keys(productionCalendarRoutes),
         ...Object.keys(topologyRoutes),
         ...Object.keys(securityRoutes),
+        ...Object.keys(energyGuardRoutes),
       ].sort(),
     );
     expect(ROUTE_ACCESS["GET /health"]).toBe("public");
     expect(ROUTE_ACCESS["PUT /hierarchy"]).toBe("hierarchy.write");
   });
   it("keeps the existing route set, with every access rule a known value", () => {
-    expect(Object.keys(CORE_ROUTES)).toHaveLength(46);
+    expect(Object.keys(CORE_ROUTES)).toHaveLength(47);
     for (const a of Object.values(ROUTE_ACCESS))
       expect(a === "public" || a === "authenticated" || a in PERMISSIONS).toBe(
         true,

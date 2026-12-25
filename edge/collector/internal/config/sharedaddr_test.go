@@ -81,3 +81,17 @@ func TestSharedAddressSlowLookupGivesUp(t *testing.T) {
 	assert.Empty(t, warnings)
 	assert.Len(t, notes, 2)
 }
+
+func TestSharedAddressOneEntryWithTwoEqualAnswers(t *testing.T) {
+	warnings, _ := check(t, fakeLookup(map[string][]string{
+		"gateway-a": {"192.0.2.10", "192.0.2.10"}, "gateway-b": {"192.0.2.11"},
+	}), tcpConn("a", "gateway-a", 502), tcpConn("b", "gateway-b", 502))
+	assert.Empty(t, warnings, "an entry is not compared with itself")
+}
+
+func TestSharedAddressRTUOverTCPIsCompared(t *testing.T) {
+	b := tcpConn("b", "192.0.2.10", 503)
+	b.Type = TypeModbusRTUOverTCP
+	warnings, _ := check(t, fakeLookup(nil), tcpConn("a", "192.0.2.10", 502), b)
+	require.Len(t, warnings, 1)
+}

@@ -26,7 +26,7 @@ Windows warns about low disk space, PostgreSQL stops or refuses writes, backups 
 ## Fix
 
 - Remove only things that are safe: old backup dumps (keep the newest, and keep each `.dump` together with its `.sha256`), and old rotated log files (`collector-<timestamp>.log` in the logs folder). Copy backups to another disk before deleting if you are unsure.
-- Do NOT delete files inside the PostgreSQL `data` folder by hand. Never delete `buffer.db` (or its `-wal` / `-shm` files). It holds readings not yet saved to the database and limits its own size.
+- Do NOT delete files inside the PostgreSQL `data` folder by hand. Never delete `buffer.db` (or its `-wal` / `-shm` files). It holds readings not yet saved to the database and limits its own size. The one exception is for moving, not deleting: [before an old collector starts](upgrading-the-software.md#before-an-old-collector-starts) on a site with a counter that does not count in Wh.
 - If PostgreSQL stopped because the disk was full, free space first, then `Start-Service postgresql-x64-17`.
 - Move the backup folder to a bigger or separate disk by changing `-Dir` in the scheduled task `QtecEMS-DB-Backup` (see [../backup-restore.md](../backup-restore.md)).
 - Adding a disk or changing the retention rules is a developer decision - ask the developer.

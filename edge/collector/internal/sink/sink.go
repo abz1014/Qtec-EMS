@@ -481,6 +481,9 @@ func (s *Sink) warnSkipped(res storage.WriteResult) {
 		s.log.Warn("sink: database skipped rows without tag/device rows",
 			"unknown_tags", res.UnknownTags, "unknown_event_devices", res.UnknownEventDevices)
 	}
+	if res.Held > 0 {
+		s.log.Warn("sink: readings of held counters were not stored; run the unit correction", "held_readings", res.Held)
+	}
 }
 
 // splitChunk takes up to n rows from b in the order samples, aggregates,

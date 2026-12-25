@@ -6,8 +6,12 @@
  * service adds up for a total, so the buckets of a period add up to the period total.
  */
 import type { EnergyBucket } from "./energy";
-import { type PeriodCut } from "./periods";
-import { productionDaysBetween } from "./productionCalendar";
+import type { PeriodCut } from "./periods";
+import {
+  productionDaysBetween,
+  productionMonthAt,
+  productionMonthByLabel,
+} from "./productionCalendar";
 
 const HOUR = 3_600_000;
 
@@ -32,6 +36,51 @@ export function rebucketManyToProductionDays(
   series: ReadonlyArray<readonly EnergyBucket[]>,
   cut: PeriodCut,
 ): EnergyBucket[][] {
+  return rebucketManyToProductionPeriods(series, cut, "day");
+}
+
+/** Start and end of the production month with label `YYYY-MM` after the given one. */
+const nextMonthLabel = (month: string): string => {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+
+/** The longest run of production months looked at (guards a runaway loop; about 50 years). */
+const MAX_MONTHS = 600;
+
+/**
+ * Production months that overlap [from, to), oldest first: a month runs from the 1st at the day start to the next
+ * 1st at the day start (reports, F-1c). The first one may start before `from`.
+ */
+export function productionMonthsBetween(
+  cut: PeriodCut,
+  from: number,
+  to: number,
+): Array<{ start: number; end: number }> {
+  if (!(to > from)) return [];
+  const out: Array<{ start: number; end: number }> = [];
+  let m = productionMonthAt(cut.rules, cut.timeZone, from);
+  for (;;) {
+    out.push({ start: m.start, end: m.end });
+    if (m.end >= to || out.length >= MAX_MONTHS) break;
+    m = productionMonthByLabel(cut.rules, cut.timeZone, nextMonthLabel(m.month));
+  }
+  return out;
+}
+
+/** The starts of the production months that overlap [from, to). */
+export const productionMonthBucketStarts = (cut: PeriodCut, from: number, to: number): number[] =>
+  productionMonthsBetween(cut, from, to).map((m) => m.start);
+
+/**
+ * Like `rebucketManyToProductionDays`, for a "day" or a "month" unit: a month bucket is a production month (the 1st at
+ * the day start to the next 1st at the day start).
+ */
+export function rebucketManyToProductionPeriods(
+  series: ReadonlyArray<readonly EnergyBucket[]>,
+  cut: PeriodCut,
+  unit: "day" | "month",
+): EnergyBucket[][] {
   let lo = Infinity;
   let hi = -Infinity;
   for (const hours of series)
@@ -42,7 +91,10 @@ export function rebucketManyToProductionDays(
       if (t > hi) hi = t;
     }
   if (!Number.isFinite(lo)) return series.map(() => []);
-  const days = productionDaysBetween(cut.rules, cut.timeZone, lo, hi + 1);
+  const days =
+    unit === "day"
+      ? productionDaysBetween(cut.rules, cut.timeZone, lo, hi + 1)
+      : productionMonthsBetween(cut, lo, hi + 1);
   const starts = days.map((d) => d.start);
   const dayIndex = (t: number): number => {
     let a = 0;
@@ -91,6 +143,33 @@ function buildDays(
         out.energyKwh = round(withEnergy.reduce((a, r) => a + (r.energyKwh as number), 0));
       return out;
     });
+}
+
+/**
+ * Add the calendar-month buckets the service returns for one production-month window into one bucket (the window
+ * starts and ends at the day start, so it holds part of two calendar months). `expectedRows` is how many calendar
+ * months the elapsed part of the window touches: a missing row means missing data, so the bucket is not complete.
+ */
+export function sumToBucket(
+  rows: readonly EnergyBucket[],
+  ts: number,
+  expectedRows: number,
+): EnergyBucket | null {
+  if (rows.length === 0) return null;
+  const withEnergy = rows.filter((r) => r.energy !== null);
+  const out: EnergyBucket = {
+    ts: new Date(ts).toISOString(),
+    energy: withEnergy.length ? String(round(withEnergy.reduce((a, r) => a + Number(r.energy), 0))) : null,
+    nOk: sum(rows, "nOk"),
+    nGap: sum(rows, "nGap"),
+    nReset: sum(rows, "nReset"),
+    minutes: sum(rows, "minutes"),
+    expectedMinutes: sum(rows, "expectedMinutes"),
+    complete: rows.length >= expectedRows && rows.every((r) => r.complete),
+  };
+  if (withEnergy.length && withEnergy.every((r) => r.energyKwh !== undefined))
+    out.energyKwh = round(withEnergy.reduce((a, r) => a + (r.energyKwh as number), 0));
+  return out;
 }
 
 const sum = (rows: readonly EnergyBucket[], k: "nOk" | "nGap" | "nReset" | "minutes" | "expectedMinutes") =>

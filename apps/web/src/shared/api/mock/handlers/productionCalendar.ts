@@ -3,7 +3,9 @@ import {
   calendarEditProblem,
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
+  DEFAULT_WEEK_START_DAY,
   SITE_TIMEZONE,
+  WeekStartUpdateSchema,
   productionDayAt,
   shiftAt,
   type CalendarRule,
@@ -18,6 +20,7 @@ interface Stored extends CalendarRule {
 const BASE: Stored = { id: 'mock-base', ...DEFAULT_CALENDAR_RULE };
 let rules: Stored[] = [BASE];
 let seq = 0;
+let weekStartDay = DEFAULT_WEEK_START_DAY;
 
 /** The rules and zone the mock site is cut with (the average's production days). */
 export const mockCalendarCut = () => ({ rules: rules as CalendarRule[], timeZone: SITE_TIMEZONE });
@@ -26,6 +29,7 @@ export const mockCalendarCut = () => ({ rules: rules as CalendarRule[], timeZone
 export function resetMockProductionCalendar(): void {
   rules = [BASE];
   seq = 0;
+  weekStartDay = DEFAULT_WEEK_START_DAY;
 }
 
 const bad = (message: string, status = 400) =>
@@ -56,6 +60,7 @@ function view(now: number): ProductionCalendarResponse {
       dayStart: day.dayStart,
       shift: shiftAt(rules, SITE_TIMEZONE, now).shift.name,
     },
+    weekStartDay,
     editable: true,
   };
 }
@@ -71,6 +76,12 @@ const READ_ONLY_STARTED = 'This rule has already started, so it is read-only';
  * that is taken.
  */
 export const productionCalendarHandler: MockHandler = ({ path, method, body }) => {
+  if (method === 'PUT' && /^\/settings\/site\/[^/]+\/week-start$/.test(path)) {
+    const p = WeekStartUpdateSchema.safeParse(body);
+    if (!p.success) return bad('weekStartDay must be a whole number from 1 (Monday) to 7 (Sunday)');
+    weekStartDay = p.data.weekStartDay;
+    return json({ weekStartDay });
+  }
   const m = /^\/settings\/site\/[^/]+\/production-calendar(?:\/([^/]+))?$/.exec(path);
   if (!m) return undefined;
   const id = m[1];

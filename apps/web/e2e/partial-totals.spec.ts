@@ -31,9 +31,9 @@ test('a meter without data is named next to the total and the unmetered figure i
 
   // visible text (not only a tooltip), so a screen reader reads it with the total
   const metered = table.getByRole('row', { name: /Metered total/ });
-  await expect(metered).toContainText('data from 1 of 2 meters (HVAC Plant: communication lost)');
+  await expect(metered).toContainText('data from 1 of 2 meters (HVAC Plant: comm lost)');
   const row = table.getByRole('row', { name: /Unmetered \/ loss/ });
-  await expect(row).toContainText('data from 2 of 3 meters (HVAC Plant: communication lost)');
+  await expect(row).toContainText('data from 2 of 3 meters (HVAC Plant: comm lost)');
   await expect(row).toContainText('—');
   await expect(row).not.toContainText(/\d\s*kWh/);
 });

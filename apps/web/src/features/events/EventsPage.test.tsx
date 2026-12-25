@@ -44,6 +44,19 @@ afterEach(() => vi.unstubAllGlobals());
 const eventCalls = () => calls.filter((u) => u.pathname.endsWith('/events'));
 
 describe('EventsPage', () => {
+  it('hides the all-clear the collector sends at its own start', async () => {
+    setup(() => ({
+      items: [
+        { ...mk(0, 'partial_read_restored'), detail: { start: true } },
+        mk(1, 'comm_fail', 'b'),
+      ],
+      nextCursor: null,
+    }));
+    const list = within(await screen.findByRole('list'));
+    expect(list.getByText('Communication lost')).toBeInTheDocument();
+    expect(list.queryByText('All registers reading')).not.toBeInTheDocument();
+  });
+
   it('lists events with kind labels, meter names and Karachi time', async () => {
     setup(() => ({
       items: [mk(0, 'comm_fail'), mk(1, 'comm_restored', 'b'), mk(2, 'service_start', null)],

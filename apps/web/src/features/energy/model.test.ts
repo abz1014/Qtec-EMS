@@ -242,9 +242,16 @@ describe('presets on the production day (F-1b)', () => {
     expect(toSiteIso(early.to)).toBe('2026-12-01T06:00:00+05:00');
   });
 
-  it('the rolling 7 and 30 days keep their midnight cuts', () => {
-    expect(presetRange('7d', NOW, cut)).toEqual(presetRange('7d', NOW));
-    expect(presetRange('30d', NOW, cut)).toEqual(presetRange('30d', NOW));
+  it('the rolling 7 and 30 days are production days ending with the running one (C3)', () => {
+    for (const [key, n] of [
+      ['7d', 7],
+      ['30d', 30],
+    ] as const) {
+      const r = presetRange(key, NOW, cut);
+      expect(toSiteIso(r.from)).toContain('T06:00:00+05:00');
+      expect(r.to).toBe(presetRange('today', NOW, cut).from + 86_400_000);
+      expect(r.to - r.from).toBe(n * 86_400_000);
+    }
   });
 
   it('day buckets of a production-day range start at the day start', () => {
@@ -255,5 +262,25 @@ describe('presets on the production day (F-1b)', () => {
     ]);
     // hours are unchanged
     expect(bucketStarts(presetRange('today', NOW, cut), 'hour')).toHaveLength(24);
+  });
+});
+
+describe('production-month buckets (reports, F-1c)', () => {
+  const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+  const range = {
+    from: Date.parse('2026-12-01T06:00:00+05:00'),
+    to: Date.parse('2026-12-04T06:00:00+05:00'),
+    cut,
+  };
+
+  it('a month bucket starts on the 1st at the day start only when the range asks for production months', () => {
+    expect(bucketStarts({ ...range, cutMonths: true }, 'month')).toEqual([range.from]);
+    // other screens keep midnight months: the first bucket is the midnight of the 1st
+    expect(bucketStarts(range, 'month')).toEqual([Date.parse('2026-12-01T00:00:00+05:00')]);
+  });
+
+  it('day buckets are production days', () => {
+    expect(bucketStarts(range, 'day')).toHaveLength(3);
+    expect(bucketStarts(range, 'day')[0]).toBe(range.from);
   });
 });

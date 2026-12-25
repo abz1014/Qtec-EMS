@@ -152,6 +152,11 @@ describe('Energy Usage cost snapshot (B5.6a)', () => {
       partial: false,
       computedAt: '2026-12-08T18:48:00+05:00',
     });
+    // a cost built on partial data is stored as partial (answer 200)
+    const sentence = 'The total is partial: data from 1 of 2 meters (B: comm lost).';
+    expect(
+      costSnapshot({ state: 'value', total: 10, note: '', partial: sentence }, at),
+    ).toMatchObject({ totalPkr: 10, partial: true });
     expect(costSnapshot({ state: 'unset' }, at)?.totalPkr).toBeNull();
     expect(costSnapshot({ state: 'loading' }, at)).toBeUndefined();
     expect(costSnapshot({ state: 'na' }, at)).toBeUndefined();

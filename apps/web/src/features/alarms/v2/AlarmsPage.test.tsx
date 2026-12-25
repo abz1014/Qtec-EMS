@@ -1017,6 +1017,35 @@ describe('system events', () => {
 });
 
 describe('the data-gap record and its line alarm (F-12b)', () => {
+  it('a closed record says a meter was not back when it closed', async () => {
+    store.push(
+      alarm({
+        id: 'gap2',
+        kind: 'system',
+        ruleType: 'system',
+        category: 'system_health',
+        priority: 'low',
+        state: 'cleared',
+        clearedAt: '2026-12-03T07:20:00Z',
+        ackState: 'normal',
+        acknowledgedAt: '2026-12-03T07:20:00Z',
+        ruleName: 'Data gap after line outage: 1 meter, 12 min',
+        detail: {
+          ruleName: 'Data gap after line outage: 1 meter, 12 min',
+          meters: [{ deviceId: 'm2', name: 'Chiller 2', minutes: null }],
+        },
+      }),
+    );
+    boot('operator', '/alarms/history');
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Data gap after line outage: 1 meter, 12 min' }),
+    );
+    const dlg = await screen.findByRole('dialog');
+    expect(within(dlg).getByRole('list', { name: 'Data gap per meter' })).toHaveTextContent(
+      'Chiller 2: not back when this record closed',
+    );
+  });
+
   it('the drawer lists each meter with its own gap and moves between the two alarms', async () => {
     const system = { kind: 'system', ruleType: 'system', category: 'system_health' } as const;
     store.push(
@@ -1050,11 +1079,30 @@ describe('the data-gap record and its line alarm (F-12b)', () => {
     const list = within(dlg).getByRole('list', { name: 'Data gap per meter' });
     expect(list).toHaveTextContent('Chiller 1: 12 min');
     expect(list).toHaveTextContent('Chiller 2: not back yet');
+    expect(
+      within(dlg).getByText(
+        "The title gives the length of the line outage; the list gives each meter's own time. The list shows every meter of the line.",
+      ),
+    ).toBeVisible();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
     expect(await within(dlg).findByRole('heading', { name: 'Line or gateway down' })).toBeVisible();
     fireEvent.click(within(dlg).getByRole('button', { name: 'Show the data gap record' }));
     expect(
       await within(dlg).findByRole('heading', { name: /^Data gap after line outage/ }),
     ).toBeVisible();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Show the line or gateway alarm' }));
+    await within(dlg).findByRole('heading', { name: 'Line or gateway down' });
+    // back on the line alarm: Acknowledge acts on the alarm the drawer shows, not on the row it was opened from
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Acknowledge alarm' })).getByRole('button', {
+        name: 'Acknowledge',
+      }),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'POST').map((c) => c.path)).toEqual([
+        '/alarms/line1/ack',
+      ]),
+    );
   });
 });

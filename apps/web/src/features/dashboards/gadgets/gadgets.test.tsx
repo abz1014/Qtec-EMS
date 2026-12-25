@@ -97,7 +97,9 @@ describe('KPI gadget', () => {
     });
     renderGadget(gadgetDoc({ type: 'kpi' }));
     expect(await screen.findByText('30.0')).toBeInTheDocument();
-    expect(screen.getByText('data from 1 of 2 meters (b: no data in period)')).toBeInTheDocument();
+    expect(
+      screen.getByText('data from 1 of 2 meters (b: online, no power reading - check setup)'),
+    ).toBeInTheDocument();
   });
 
   it('no-data path: nothing displayable shows a dash and the reason, never 0', async () => {
@@ -562,7 +564,13 @@ describe('Device status gadget', () => {
     expect(body[2]).toHaveTextContent('Online');
     expect(body[2]).toHaveTextContent('120 kWh');
     expect(body[2]).toHaveTextContent('100%');
-    expect(screen.getByText('1 of 3 online')).toBeInTheDocument();
+    expect(screen.getByText('Meters online 1/3')).toBeInTheDocument();
+  });
+
+  it('the Meters online tile words the count the same way (D5)', async () => {
+    stubApi(routes);
+    renderGadget(gadgetDoc({ type: 'fleet_health' }));
+    expect(await screen.findByText('Meters online 1/3')).toBeInTheDocument();
   });
 
   it('still renders when data health is unavailable', async () => {

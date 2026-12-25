@@ -76,6 +76,11 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       nominalVoltageV: null,
       ratedKva: null,
       wiring: null,
+      maxKw: null,
+      ctPrimaryA: null,
+      lineVoltageV: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: 'default',
       updatedAt: null,
       updatedBy: null,
     });
@@ -168,6 +173,89 @@ describe('device settings e2e (GET/PUT /devices/:id/settings)', () => {
       nominalVoltageV: 230,
       ratedKva: 250.5,
     });
+  });
+
+  /** The limit in force for the guard: the newest energy_guard_limit row (migration 0029). */
+  const dbLimit = async (deviceId: string) => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const r = await c.query(
+        `SELECT max_kw, source FROM public.energy_guard_limit
+          WHERE device_id = $1 ORDER BY effective_from DESC LIMIT 1`,
+        [deviceId],
+      );
+      return { kw: Number(r.rows[0].max_kw), source: r.rows[0].source as string };
+    } finally {
+      await c.end();
+    }
+  };
+
+  // Needs migration 0029 (max_kw, ct_primary_a, line_voltage_v in the key check).
+  it('Max kW, CT primary, line voltage: rights, stored keys, effective limit, audit, clearing', async () => {
+    const url = '/devices/mtr-12/settings';
+    // a meter of its own, so the rows and audit entries of the other tests stay as they expect
+    const add = new Client({ connectionString: fixture.dsn });
+    await add.connect();
+    await add.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('mtr-12', 's1', 'Meter 12', 'generic', 13, 'tcp1', true)`,
+    );
+    await add.end();
+    expect(await dbLimit('mtr-12')).toEqual({ kw: 5000, source: 'default' });
+    for (const role of ['viewer', 'operator']) {
+      expect((await call('PUT', url, role, { maxKw: 90 })).statusCode).toBe(403);
+    }
+    const a = await call('PUT', url, 'engineer', { ctPrimaryA: 800, lineVoltageV: 400 });
+    expect(a.statusCode).toBe(200);
+    expect(a.json()).toMatchObject({ maxKw: null, maxKwSource: 'derived' });
+    expect(Math.round(a.json().effectiveMaxKw)).toBe(554);
+    // the database derives the same limit from the same CT and voltage
+    expect((await dbLimit('mtr-12')).source).toBe('derived');
+    expect((await dbLimit('mtr-12')).kw).toBeCloseTo(a.json().effectiveMaxKw, 9);
+    const b = await call('PUT', url, 'admin', { maxKw: 600 });
+    expect(await dbLimit('mtr-12')).toEqual({ kw: 600, source: 'entered' });
+    expect(b.json()).toMatchObject({ maxKw: 600, effectiveMaxKw: 600, maxKwSource: 'entered' });
+    for (const bad of [
+      { maxKw: 0 },
+      { maxKw: 100001 },
+      { ctPrimaryA: -1 },
+      { lineVoltageV: '400' },
+    ]) {
+      expect((await call('PUT', url, 'engineer', bad)).statusCode).toBe(400);
+    }
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      const rows = await c.query(
+        `SELECT key, value FROM app.device_setting WHERE device_id = 'mtr-12' ORDER BY key`,
+      );
+      expect(rows.rows).toEqual([
+        { key: 'ct_primary_a', value: { v: 800 } },
+        { key: 'line_voltage_v', value: { v: 400 } },
+        { key: 'max_kw', value: { v: 600 } },
+      ]);
+      const audit = await c.query(
+        `SELECT actor_name, detail FROM app.audit_event
+          WHERE action = 'device_settings_update' AND target_id = 'mtr-12' ORDER BY actor_name`,
+      );
+      expect(audit.rows).toEqual([
+        { actor_name: 'u-admin', detail: { max_kw: 600 } },
+        { actor_name: 'u-engineer', detail: { ct_primary_a: 800, line_voltage_v: 400 } },
+      ]);
+    } finally {
+      await c.end();
+    }
+    const d = await call('PUT', url, 'engineer', { maxKw: null });
+    expect(d.json()).toMatchObject({ maxKw: null, maxKwSource: 'derived' });
+    expect((await dbLimit('mtr-12')).kw).toBeCloseTo(d.json().effectiveMaxKw, 9);
+    // the audit log says who cleared it, too
+    const log = await call('GET', '/audit?action=device_settings_update&targetId=mtr-12', 'admin');
+    expect(log.statusCode).toBe(200);
+    const events = log.json().events as { actorName: string; detail: Record<string, unknown> }[];
+    expect(events.filter((e) => e.detail.max_kw === null).map((e) => e.actorName)).toEqual([
+      'u-engineer',
+    ]);
   });
 
   it('PUT writes a device_settings_update audit row naming the changed keys', async () => {

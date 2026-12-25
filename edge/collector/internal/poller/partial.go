@@ -1,6 +1,9 @@
 package poller
 
 import (
+	"slices"
+	"time"
+
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/quality"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/registry"
@@ -11,6 +14,10 @@ import (
 // partial read (owner answer G2: more than 10).
 const PartialReadAfterCycles = 10
 
+// PartialRepeatAfter is the least time between two partial_read events of an
+// open warning (its list of failing blocks can change far more often).
+const PartialRepeatAfter = 10 * time.Minute
+
 // partialRead follows the register blocks of one meter. It belongs to the
 // worker goroutine.
 type partialRead struct {
@@ -18,6 +25,8 @@ type partialRead struct {
 	others   map[string]bool // block -> another block has answered during that run
 	answered map[string]bool // block -> has answered since the collector started
 	reported bool            // partial_read sent, not yet restored
+	said     []any           // the blocks that partial_read named
+	saidAt   time.Time       // when partial_read was last sent
 	allSeen  bool            // the "every block answers" report has been sent
 }
 
@@ -44,9 +53,13 @@ func partialEvent(kind, device string, detail map[string]any) model.Event {
 // Call it after the device state has been updated for this read.
 func (w *Worker) partialEvents(dev *registry.Device, blk *registry.Block, failed bool) []model.Event {
 	p := w.partial[dev.ID]
-	if st := w.states[dev.ID]; st.State() == quality.StateOffline || st.Failing() {
+	switch st := w.states[dev.ID]; {
+	case st.State() == quality.StateOffline:
 		// nothing answers: that is the meter or the line, not one register group
 		return p.stop(dev.ID)
+	case st.Failing():
+		// one missed read of the first block: says nothing either way
+		return nil
 	}
 	if failed {
 		p.fails[blk.Name]++
@@ -60,8 +73,11 @@ func (w *Worker) partialEvents(dev *registry.Device, blk *registry.Block, failed
 	}
 	bad := p.bad(dev)
 	switch {
-	case len(bad) > 0 && !p.reported:
-		p.reported = true
+	case len(bad) > 0 && (!p.reported || (blk == dev.Blocks[0] && !slices.Equal(bad, p.said) &&
+		time.Since(p.saidAt) >= PartialRepeatAfter)):
+		// said again when the failing blocks change, so that the text stays true
+		// (at the start of a cycle: one event for all blocks that changed in it)
+		p.reported, p.said, p.saidAt = true, bad, time.Now()
 		w.log.Warn("partial read: some register blocks keep failing; check the register map or template",
 			"device", dev.ID, "blocks", bad)
 		return []model.Event{partialEvent(model.EventPartialRead, dev.ID, map[string]any{"blocks": bad})}
@@ -70,8 +86,7 @@ func (w *Worker) partialEvents(dev *registry.Device, blk *registry.Block, failed
 		p.allSeen = true
 		w.log.Info("partial read ended: every register block answers", "device", dev.ID)
 		return []model.Event{partialEvent(model.EventPartialReadRestored, dev.ID, nil)}
-	case !p.allSeen && !p.reported && len(p.fails) == 0 && len(p.answered) == len(dev.Blocks) &&
-		len(dev.Blocks) > 1:
+	case !p.allSeen && !p.reported && len(p.fails) == 0 && len(p.answered) == len(dev.Blocks):
 		// ends a warning the previous run left open (the usual case: the template was fixed)
 		p.allSeen = true
 		return []model.Event{partialEvent(model.EventPartialReadRestored, dev.ID, map[string]any{"start": true})}
