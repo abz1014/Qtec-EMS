@@ -212,3 +212,43 @@ for (const [name, path] of [
     });
   }
 }
+
+const REPORT_LINE = /held for review when this report was made \(Main Incomer\)/;
+
+for (const [width, height] of SIZES) {
+  test(`a report says which readings it leaves out, and a saved run keeps it, at ${width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/reports/energy-usage');
+    await page.getByRole('button', { name: 'Generate report' }).click();
+    const report = page.getByRole('article');
+    await expect(report.getByRole('listitem').filter({ hasText: REPORT_LINE })).toBeVisible();
+    await noViolations(page, '.rep-notes');
+    await page.screenshot({ path: info.outputPath(`report-${width}.png`), fullPage: true });
+    await page.emulateMedia({ media: 'print' });
+    await expect(report.getByText(REPORT_LINE)).toBeVisible();
+    await page.emulateMedia({ media: 'screen' });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText('Saved to Saved Reports.')).toBeVisible();
+    await page.getByRole('link', { name: 'SAVED REPORTS' }).click();
+    await page
+      .getByRole('row', { name: /Energy Usage/ })
+      .first()
+      .click();
+    await expect(page.getByRole('article').getByText(REPORT_LINE)).toBeVisible();
+
+    // the hand check of the line on a decision: tick a meter that has one waiting
+    await page.goto('/reports/energy-usage');
+    await page.getByRole('checkbox', { name: 'Compressor Room' }).check();
+    await page.getByRole('button', { name: 'Generate report' }).click();
+    await expect(
+      report
+        .getByRole('listitem')
+        .filter({ hasText: '1 decision on a held reading was not in the totals yet' }),
+    ).toBeVisible();
+    await expect(
+      report.getByRole('listitem').filter({ hasText: /this report was made \(Compressor Room\)/ }),
+    ).toBeVisible();
+  });
+}
