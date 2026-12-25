@@ -2,6 +2,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
+import { saveVersion } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -324,10 +325,23 @@ describe('golden numbers (E-1)', () => {
       },
       { 'if-match': '0' },
     );
-    await send('POST', '/cost/tariff/versions', { tariff: RATES_A });
-    await send('POST', '/cost/tariff/versions', { tariff: RATES_B, effectiveFrom: '2026-11-21' });
+    // saved as the page saves them: a past month with data is confirmed from its preview
+    const addRates = async (change: { tariff: unknown; effectiveFrom?: string }) => {
+      const res = await saveVersion(async (method, url, body) => {
+        const r = await app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+        });
+        return { status: r.statusCode, body: r.json() };
+      }, change);
+      if (res.status >= 300) throw new Error(`rates: ${res.status} ${res.body.message}`);
+    };
+    await addRates({ tariff: RATES_A });
+    await addRates({ tariff: RATES_B, effectiveFrom: '2026-11-21' });
     // 19: from January 2027 there are two peak windows a day
-    await send('POST', '/cost/tariff/versions', {
+    await addRates({
       tariff: {
         ...RATES_B,
         peakWindows: [

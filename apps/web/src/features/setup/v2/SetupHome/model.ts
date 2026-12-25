@@ -13,6 +13,7 @@ import {
   type LimitName,
   type SiteLimits,
 } from '@qtech-ems/contracts';
+import { billWords, NOT_ON_SQL_SERVER } from '../bill/model';
 
 const NUM = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 3 });
 /** `en-PK` grouping, e.g. 1,100. */
@@ -242,7 +243,8 @@ export function usersForCard<T extends Pick<UserDto, 'disabled' | 'lockedUntil'>
 export type TileState = 'ready' | 'not_set' | 'preview';
 
 export interface TileModel {
-  id: 'supply' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi' | 'held';
+  id:
+    'supply' | 'bill' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi' | 'held';
   title: string;
   /** Route the tile opens; null for a preview tile. */
   to: string | null;
@@ -264,6 +266,10 @@ export interface TileInputs {
   loaded: { supply: boolean; tariff: boolean; weather: boolean };
   /** How many KPI input entries are stored; undefined while loading (B5.7a). */
   kpiEntries?: number;
+  /** The utility connections of the site (F-4); undefined while loading or where they are not available. */
+  bills?: readonly { currentBill: { startDate: string; lastDate: string } }[];
+  /** SQL Server: there are no utility connections. */
+  billsUnavailable?: boolean;
   /** The running rule of the production calendar (F-1); undefined while loading. */
   productionDay?: { dayStart: string; shifts: number };
 }
@@ -298,6 +304,20 @@ export function tileModels(i: TileInputs): TileModel[] {
       value: supplyValue,
       description: 'The utility supply and transformer feeding the site, in the hierarchy editor.',
       state: st(i.supplyNames.length > 0, i.loaded.supply),
+    },
+    {
+      id: 'bill',
+      title: 'Utility connection (bill)',
+      to: '/setup/utility-connection',
+      value: i.billsUnavailable
+        ? NOT_ON_SQL_SERVER
+        : !i.bills
+          ? dash
+          : i.bills.length === 1
+            ? `This bill: ${billWords(i.bills[0]!.currentBill)}`
+            : `${i.bills.length} connections`,
+      description: 'Main meters, bill dates and sanctioned load of each electricity bill.',
+      state: 'ready',
     },
     {
       id: 'tariff',

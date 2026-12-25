@@ -1,0 +1,150 @@
+/* Setup > Utility connection (F-4). Cards and type come from the K2 setup styles; tokens only. */
+.ems-v2 .k2-page > * + * {
+  margin-top: 8px;
+}
+.ems-v2 .bill-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ems-v2 .bill-name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.ems-v2 .bill-now {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--brand-bg);
+  border-radius: var(--r-sm);
+}
+.ems-v2 .bill-facts {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 10px 0;
+  font-size: 13px;
+}
+.ems-v2 .bill-facts dt {
+  color: var(--muted);
+}
+.ems-v2 .bill-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ems-v2 .bill-rows {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.ems-v2 .bill-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.ems-v2 .bill-rows li > .bill-form,
+.ems-v2 .bill-rows li > .bill-wide,
+.ems-v2 .bill-rows li > .bill-confirm {
+  flex-basis: 100%;
+}
+.ems-v2 .bill-acts,
+.ems-v2 .bill-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ems-v2 .bill-form,
+.ems-v2 .bill-confirm {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-solid);
+  border-radius: var(--r-sm);
+}
+.ems-v2 .bill-confirm p {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.ems-v2 .bill-preview {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--ink);
+}
+.ems-v2 .bill-preview p,
+.ems-v2 .bill-preview ul {
+  margin: 0;
+}
+.ems-v2 .bill-meters {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+}
+.ems-v2 .bill-meters legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 600;
+}
+.ems-v2 .bill-meters label {
+  display: flex;
+  gap: 8px;
+  /* a box or a radio button is 13 px: the row height keeps them 24 px apart (axe target-size) */
+  min-height: 24px;
+  align-items: center;
+}
+.ems-v2 .bill-meters input {
+  accent-color: var(--brand-dark);
+}
+.ems-v2 .bill-demand {
+  margin-top: 8px;
+}
+.ems-v2 .bill-value,
+.ems-v2 .bill-unset {
+  margin: 0;
+  font-size: 13px;
+}
+.ems-v2 .bill-value {
+  font-weight: 600;
+}
+.ems-v2 .k2-page .bill-warn {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  list-style: none;
+  font-size: 13px;
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-radius: var(--r-sm);
+}
+.ems-v2 .k2-page a {
+  color: var(--brand-dark);
+  text-decoration: underline;
+}
+.ems-v2 .bill-remove {
+  margin-top: 14px;
+}
+.ems-v2 .bill-add {
+  margin: 8px 0;
+}
+@media (max-width: 639px) {
+  .ems-v2 .bill-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .ems-v2 .bill-facts dd {
+    margin-bottom: 6px;
+  }
+}

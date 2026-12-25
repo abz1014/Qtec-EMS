@@ -26,7 +26,8 @@ export function settingsChanges(detail: unknown): string | null {
   const d = detail as Record<string, unknown> | null;
   const was = d?.['previous'] as Record<string, unknown> | undefined;
   if (!was || typeof was !== 'object') return null;
-  const keys = Object.keys(d!).filter((k) => k !== 'previous');
+  // `via` says who wrote it (the admin command); it is not a setting
+  const keys = Object.keys(d!).filter((k) => k !== 'previous' && k !== 'via');
   if (keys.length === 0 || keys.some((k) => !(k in SETTING) || !(k in was))) return null;
   return keys
     .map((k) => {
