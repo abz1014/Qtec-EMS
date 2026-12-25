@@ -1218,4 +1218,34 @@ describe('alarm catch-up after a stop (e2e)', () => {
       ruleId = first;
     }
   });
+
+  it.each([
+    [200, true],
+    [31, false],
+  ])(
+    'a warning raised at -%i while the live feed was down, stop at -30: end approximate %s (F-9b)',
+    async (raisedAt, approximate) => {
+      const first = ruleId;
+      try {
+        await store(span(320, 300, 248));
+        await setAlive(B - 330 * M);
+        await start();
+        await host.flush();
+        await stop();
+        const found = await pg.query(
+          `SELECT rule_id FROM app.alarm WHERE level = 'hi' AND detail->>'ruleName' LIKE 'Phase voltage%'`,
+        );
+        ruleId = found.rows[0].rule_id;
+        const id = await openIncident();
+        // the stored minutes have the raise; the live engine never saw it
+        await store([...span(299, raisedAt + 1, 248), ...span(raisedAt, 1, 270)]);
+        await setAliveRaw(B - 30 * M);
+        await start();
+        await host.flush();
+        expect((await incident(id)).approximate).toBe(approximate);
+      } finally {
+        ruleId = first;
+      }
+    },
+  );
 });

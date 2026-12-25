@@ -1728,8 +1728,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const { key, ruleId } = c.instance;
           const { kind, note, at } = c.transition;
           if (kind === 'pickup') ended.delete(key);
-          else if (kind === 'dropout' && note !== LEVEL_RAISED_NOTE && note !== RULE_REMOVED_NOTE)
-            ended.set(key, { at, ruleId });
+          else if (kind === 'dropout' && note !== RULE_REMOVED_NOTE) ended.set(key, { at, ruleId });
         }
       },
     );
