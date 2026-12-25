@@ -14,8 +14,8 @@ const node = (
 ) => ({ id, parentId, kind, name: `Name ${id}`, ...extra });
 
 /**
- * A retired incomer (F-11). Its last reading is at 01:29, the last minute of the 01:00 half hour. 1 kWh a minute
- * (60 kW) until 01:00, then 2 kWh a minute (120 kW), so the peak is in that half hour.
+ * A retired incomer (F-11). Its last reading is at 01:30, the end of the 01:00 half hour. A minute's energy is the
+ * step from its reading to the next one: 1 kWh a minute (60 kW) until 00:59, then 2 kWh a minute (120 kW).
  */
 describe('a retirement at the last reading keeps the last half hour (F-11) e2e', () => {
   let fixture: Fixture;
@@ -32,7 +32,7 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
       );
       await c.query(
         `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
-         VALUES ('d-old', 's1', 'Old incomer', 'generic', 60, 'tcp1', false)`,
+         VALUES ('d-old', 's1', 'Old incomer', 'generic', 60, 'tcp1', true)`,
       );
       await c.query(
         `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
@@ -42,18 +42,23 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
         `INSERT INTO counter_reading (time, tag_id, value, quality)
          SELECT TIMESTAMPTZ '2025-03-10T00:00:00Z' + i * INTERVAL '1 minute', t.id,
                 1000 * i + 1000 * greatest(0, i - 59), 0
-           FROM generate_series(0, 89) AS i
+           FROM generate_series(0, 90) AS i
            CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'd-old' AND key = 'e_act_del') t`,
       );
       await c.query(
         `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
          SELECT TIMESTAMPTZ '2025-03-10T00:00:00Z' + i * INTERVAL '1 minute', t.id, 100, 99, 101, 6, 6, 0
-           FROM generate_series(0, 89) AS i
+           FROM generate_series(0, 90) AS i
            CROSS JOIN LATERAL (SELECT id FROM tag WHERE device_id = 'd-old' AND key = 'p_total') t`,
       );
       await c.query(
         `SELECT ems_compute_energy('2025-03-09T00:00:00Z'::timestamptz, '2025-03-11T00:00:00Z'::timestamptz)`,
       );
+      for (const cagg of ['energy_1h', 'energy_1d']) {
+        await c.query(
+          `CALL refresh_continuous_aggregate('${cagg}', '2025-03-01T00:00:00Z'::timestamptz, '2025-03-25T00:00:00Z'::timestamptz)`,
+        );
+      }
     } finally {
       await c.end();
     }
@@ -72,11 +77,17 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
         nodes: [
           node('plant', null, 'site'),
           node('grid', 'plant', 'supply', { supplyType: 'utility' }),
-          node('inc', 'grid', 'meter', { deviceId: 'd-old', isTotal: true }),
+          node('tx', 'grid', 'transformer'),
+          node('inc', 'tx', 'meter', { deviceId: 'd-old', isTotal: true }),
         ],
       }),
     });
     expect(put.statusCode).toBe(200);
+    // placed while it was live, then taken out of the collector's site file
+    const off = new Client({ connectionString: fixture.dsn });
+    await off.connect();
+    await off.query(`UPDATE device SET enabled = false WHERE id = 'd-old'`);
+    await off.end();
   });
 
   afterAll(async () => {
@@ -102,20 +113,25 @@ describe('a retirement at the last reading keeps the last half hour (F-11) e2e',
   };
   const demand = () => get('/demand?from=2025-03-10T00:00:00Z&to=2025-03-10T03:00:00Z');
 
-  it('a date at the last reading is stored as the end of that minute, and its half hour counts', async () => {
+  it('a date exactly at the last reading keeps the last half hour, in demand and in energy', async () => {
     const last = (await get('/devices/d-old/retirement')).lastGoodAt as string;
-    expect(last).toBe('2025-03-10T01:29:00.000Z');
-    expect(await retire(last)).toBe('2025-03-10T01:30:00.000Z');
+    expect(last).toBe('2025-03-10T01:30:00.000Z');
+    expect(await retire(last)).toBe(last);
     expect((await demand()).peak).toMatchObject({
       kw: 120,
       start: '2025-03-10T01:00:00.000Z',
       end: '2025-03-10T01:30:00.000Z',
     });
+    const day = await get(
+      '/energy/nodes?tagKey=e_act_del&grain=day&from=2025-03-10T00:00:00Z&to=2025-03-11T00:00:00Z',
+    );
+    // every step the meter counted: 90 minutes of 1 kWh and 31 of them with 1 kWh more
+    expect(day.nodes.find((n: { nodeId: string }) => n.nodeId === 'inc').total).toBe(121);
   });
 
-  it('a date in any other minute is stored as typed', async () => {
-    expect(await retire('2025-03-10T01:28:00.000Z')).toBe('2025-03-10T01:28:00.000Z');
-    expect((await demand()).peak.kw).toBe(60);
+  it('a date before the last reading does not have that half hour', async () => {
+    await retire('2025-03-10T01:29:00.000Z');
+    expect((await demand()).peak.kw).toBe(62);
   });
 
   it('a retired incomer stays on the running bill until its date, and not after it', async () => {

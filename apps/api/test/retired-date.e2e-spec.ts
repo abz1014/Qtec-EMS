@@ -450,10 +450,10 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         // none of these is a good reading of the meter: all readings bad, a time not yet come, a counter
         await c.query(
           `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
-           SELECT b, t.id, 1, 1, 1, g, 6, 0
-             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 'p_total', 0),
-                          (date_trunc('minute', now()) + INTERVAL '2 hours', 'p_total', 6),
-                          (TIMESTAMPTZ '2025-03-17T00:00:00Z', 'e_act_del', 6)) AS v(b, k, g)
+           SELECT b, t.id, v.x, v.x, v.x, g, 6, 0
+             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 'p_total', 0, NULL::float8),
+                          (date_trunc('minute', now()) + INTERVAL '2 hours', 'p_total', 6, 1),
+                          (TIMESTAMPTZ '2025-03-17T00:00:00Z', 'e_act_del', 6, 1)) AS v(b, k, g, x)
              JOIN tag t ON t.device_id = 'g-ret' AND t.key = v.k`,
         );
         expect(await at('g-ret')).toBe('2025-03-14T23:59:00.000Z');
