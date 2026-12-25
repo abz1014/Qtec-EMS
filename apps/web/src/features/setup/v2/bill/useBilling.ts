@@ -54,6 +54,10 @@ export const NOT_CONFIRMED =
   'The server did not confirm the save. It may or may not have been saved. ' +
   'Reload the page and check before you save again.';
 
+const NOT_CONFIRMED_DELETE =
+  'The server did not confirm the delete. It may or may not have been deleted. ' +
+  'Reload the page and check before you try again.';
+
 export interface Failed {
   connectionId?: string;
   /** The revision that was sent; absent for bill dates and a new connection. */
@@ -77,10 +81,11 @@ export function useWriteProblem(siteId: string) {
       void qc.invalidateQueries({ queryKey: ['site-settings', siteId] });
       return qc.refetchQueries({ queryKey: billingKey(siteId) });
     };
+    const notConfirmed = failed.deleting ? NOT_CONFIRMED_DELETE : NOT_CONFIRMED;
     // no answer at all, or one from something in between
     if (!(e instanceof ApiError) || [502, 503, 504].includes(e.status)) {
       void refresh();
-      return NOT_CONFIRMED;
+      return notConfirmed;
     }
     if (e.status === 403) {
       return failed.dates
@@ -89,7 +94,7 @@ export function useWriteProblem(siteId: string) {
     }
     if (e.status === 500) {
       await refresh();
-      return e.body?.message?.includes('was saved') ? e.body.message : NOT_CONFIRMED;
+      return e.body?.message?.includes('was saved') ? e.body.message : notConfirmed;
     }
     if (e.status !== 409 && e.status !== 404) return errorText(e);
     await refresh();

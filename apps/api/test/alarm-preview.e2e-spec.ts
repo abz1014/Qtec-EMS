@@ -293,6 +293,20 @@ describe('POST /alarms/rules/preview (B2.6a2)', () => {
       expect(JSON.stringify(res.body)).toContain('Set the sanctioned load in Setup');
     });
 
+    it('with two connections names the site setting, which has no bill page field', async () => {
+      const billing = app.get(BillingService);
+      await (
+        await billing.createConnection('s1', { name: 'Second bill', billingDay: null }, null)
+      ).show();
+      const second = (await billing.get('s1')).connections.find((c) => c.name === 'Second bill')!;
+      const res = await eng(demand());
+      await (await billing.deleteConnection('s1', second.id, String(second.revision))).show();
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain(
+        'Set the contract maximum demand in Setup › Limits and targets',
+      );
+    });
+
     it('counts warn and high pick-ups of the pinned meter as a share of the MDI', async () => {
       // the value exists only as the sanctioned load: the preview must read it
       const billing = app.get(BillingService);

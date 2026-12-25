@@ -204,12 +204,19 @@ export function BillPage() {
         </p>
         <p className="k2-note">
           Bill dates, billing day and meters are not used for cost yet.{' '}
-          {(q.data?.connections.length ?? 0) > 1
-            ? 'With several connections, gauges, reports and demand alarms do not use the sanctioned loads.'
-            : 'The sanctioned load is used by gauges, reports and demand alarms.'}
+          {q.data &&
+            (q.data.connections.length > 1
+              ? 'With several connections, gauges, reports and demand alarms do not use the sanctioned loads.'
+              : 'The sanctioned load is used by gauges, reports and demand alarms.')}
         </p>
       </section>
-      {q.isError ? (
+      {/* a re-read that fails keeps the cards, with their open forms and messages */}
+      {q.isError && q.data && (
+        <p role="status" className="bill-warn">
+          The settings could not be read again, so what is shown may be old.
+        </p>
+      )}
+      {q.isError && !q.data ? (
         q.error instanceof ApiError && q.error.status === 409 ? (
           <p role="alert" className="bill-warn">
             {NOT_ON_SQL_SERVER}

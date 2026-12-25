@@ -684,3 +684,71 @@ describe('what the page says', () => {
     expect(await now()).toBeInTheDocument();
   });
 });
+
+describe('when the server cannot be reached', () => {
+  const OLD = 'The settings could not be read again, so what is shown may be old.';
+  /** Every billing call fails after `down()`. */
+  const flaky = (answer: (method: string) => Response | undefined) => {
+    let isDown = false;
+    const { qc } = backend('admin', (method, path) =>
+      isDown && path.startsWith('/billing/') ? answer(method) : undefined,
+    );
+    return { qc, down: () => (isDown = true) };
+  };
+
+  it('keeps the form, what was typed and the message when every call fails', async () => {
+    const { qc, down } = flaky(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    wrap(qc, <BillPage />);
+    await press('Edit name and billing day of Utility connection');
+    type('Name', 'Mine');
+    down();
+    save();
+    expect(await screen.findByText(/did not confirm the save/)).toBeInTheDocument();
+    expect(await screen.findByText(OLD)).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toHaveValue('Mine');
+  });
+
+  it('the same after a 409 whose re-read fails', async () => {
+    const { qc, down } = flaky(
+      (method) =>
+        new Response(
+          JSON.stringify({ message: method === 'PUT' ? 'Somebody was first' : 'Down' }),
+          { status: method === 'PUT' ? 409 : 500 },
+        ),
+    );
+    wrap(qc, <BillPage />);
+    await press('Edit name and billing day of Utility connection');
+    type('Name', 'Mine');
+    down();
+    save();
+    expect(await screen.findByText(OLD)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Somebody was first');
+    expect(screen.getByLabelText('Name')).toHaveValue('Mine');
+  });
+
+  it('does not speak of a save when a delete got no answer', async () => {
+    const { qc, down } = flaky(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    wrap(qc, <BillPage />);
+    await press(/^Delete sanctioned load 750/);
+    down();
+    await press('Yes, delete');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('did not confirm the delete');
+    expect(alert).not.toHaveTextContent(/save/);
+  });
+
+  it('says nothing about the sanctioned load before the settings are read', async () => {
+    const { qc } = backend('admin', (_m, path) =>
+      path.startsWith('/billing/')
+        ? new Response(JSON.stringify({ message: 'SQL Server' }), { status: 409 })
+        : undefined,
+    );
+    wrap(qc, <BillPage />);
+    await screen.findByRole('alert');
+    expect(screen.queryByText(/The sanctioned load is used/)).toBeNull();
+  });
+});

@@ -614,13 +614,15 @@ export class BillingService {
 
   private freeDate(c: ConnectionRow, date: string) {
     if (c.billDates.includes(date)) {
-      throw new ConflictException(`The bill date ${date} is already entered.`);
+      throw new ConflictException(`The bill date ${dayWords(date)} is already entered.`);
     }
   }
 
   private hasDate(c: ConnectionRow, date: string) {
     if (!c.billDates.includes(date)) {
-      throw new NotFoundException(`The bill date ${date} is no longer there. Reload the page.`);
+      throw new NotFoundException(
+        `The bill date ${dayWords(date)} is no longer there. Reload the page.`,
+      );
     }
   }
 

@@ -102,7 +102,9 @@
 .ems-v2 .bill-meters label {
   display: flex;
   gap: 8px;
-  align-items: flex-start;
+  /* a box or a radio button is 13 px: the row height keeps them 24 px apart (axe target-size) */
+  min-height: 24px;
+  align-items: center;
 }
 .ems-v2 .bill-meters input {
   accent-color: var(--brand-dark);

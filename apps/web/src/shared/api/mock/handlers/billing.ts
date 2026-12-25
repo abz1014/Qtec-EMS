@@ -305,7 +305,7 @@ const freeStart = (c: Row, startDate: string | null, own?: string) => {
     );
 };
 const freeDate = (c: Row, date: string) => {
-  if (c.billDates.includes(date)) refuse(409, `The bill date ${date} is already entered.`);
+  if (c.billDates.includes(date)) refuse(409, `The bill date ${dayWords(date)} is already entered.`);
 };
 const sortLoads = (c: Row) =>
   c.sanctionedLoads.sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
@@ -314,7 +314,7 @@ const loadOf = (c: Row, id: string) =>
   refuse(404, 'This sanctioned load no longer exists. Reload the page.');
 const hasDate = (c: Row, date: string) => {
   if (!c.billDates.includes(date))
-    refuse(404, `The bill date ${date} is no longer there. Reload the page.`);
+    refuse(404, `The bill date ${dayWords(date)} is no longer there. Reload the page.`);
 };
 
 const ROUTE =

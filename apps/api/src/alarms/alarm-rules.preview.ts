@@ -402,8 +402,11 @@ export class AlarmRulePreviewService {
   private async noContractFigure(site: string): Promise<string> {
     // SQL Server has no connections: its repository refuses
     const connections = await this.billing.list(site).catch(() => []);
-    return connections.length === 1
-      ? 'Set the sanctioned load in Setup › Utility connection (bill) to preview a demand rule.'
+    if (connections.length === 1) {
+      return 'Set the sanctioned load in Setup › Utility connection (bill) to preview a demand rule.';
+    }
+    return connections.length > 1
+      ? 'Set the contract maximum demand in Setup › Limits and targets to preview a demand rule.'
       : 'Preview needs the contract MDI (kW) of the site: set it in the site settings';
   }
 

@@ -77,6 +77,49 @@ for (const [width, height] of SIZES) {
   }
 }
 
+for (const [width, height] of [SIZES[0], SIZES[2]]) {
+  test(`two main meters: the choices are big enough to press at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    // a page that does not read the bill settings, so they are first read after the change below
+    await page.goto('/account?ui=v2&mockRole=admin');
+    await expect(title(page)).toBeVisible();
+    // a second main meter, saved through the mock API of this page
+    await page.evaluate(async () => {
+      const h = await (await fetch('/api/v1/hierarchy')).json();
+      const grid = h.nodes.find((n: { kind: string }) => n.kind === 'supply');
+      const meter = h.nodes.find((n: { isTotal: boolean }) => n.isTotal);
+      const tx = h.nodes.find((n: { kind: string }) => n.kind === 'transformer');
+      const free = h.unassigned[0];
+      const nodes = [
+        ...h.nodes,
+        { ...grid, id: 'grid-2', name: 'Second supply' },
+        { ...tx, id: 'tx-2', parentId: 'grid-2', name: 'Second transformer' },
+        { ...meter, id: 'main-2', parentId: 'tx-2', name: free.name, deviceId: free.id },
+      ];
+      const res = await fetch('/api/v1/hierarchy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'If-Match': String(h.revision) },
+        body: JSON.stringify({ siteId: h.siteId, nodes }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+    });
+    await page.evaluate((to) => {
+      history.pushState({}, '', to);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, PAGE);
+    await page.getByRole('button', { name: /^Edit name and billing day/ }).click();
+    await expect(page.getByRole('radio')).toHaveCount(2);
+    await clean(page);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('button', { name: 'Add another utility connection' }).click();
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Second bill');
+    await page.getByRole('textbox', { name: 'Name', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Choose meters for Second bill' }).click();
+    await expect(page.getByRole('checkbox')).toHaveCount(2);
+    await clean(page);
+  });
+}
+
 test('Setup home opens the page', async ({ page }) => {
   await page.goto('/setup?ui=v2');
   await page

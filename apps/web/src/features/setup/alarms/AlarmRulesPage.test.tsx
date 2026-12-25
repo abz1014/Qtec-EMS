@@ -12,7 +12,44 @@ const off = (el: HTMLElement) =>
 const putSite = (body: object) =>
   fetch('/api/v1/settings/site/site1', { method: 'PUT', body: JSON.stringify(body) });
 
+const demandRule = {
+  id: 'r-demand',
+  siteId: 'site1',
+  kind: 'demand_mdi',
+  scopeNodeId: null,
+  enabled: true,
+  priority: 'medium',
+  params: {},
+  updatedAt: '2026-12-01T00:00:00Z',
+  revision: 1,
+};
+
 describe('AlarmRulesPage', () => {
+  it.each([
+    [1, 'change it in Setup › Utility connection (bill).', /Set the sanctioned load in Setup/],
+    [2, 'change it under Limits and targets.', /Needs the contract maximum demand under Limits/],
+  ])(
+    'with %i utility connection(s) says where the contract figure is typed',
+    async (n, top, hint) => {
+      const { qc } = backend('engineer', (method, path) =>
+        method === 'GET' && path === '/alarms/rules'
+          ? new Response(JSON.stringify({ rules: [demandRule] }), { status: 200 })
+          : undefined,
+      );
+      if (n === 2) {
+        await fetch('/api/v1/billing/sites/site1/connections', {
+          method: 'POST',
+          body: JSON.stringify({ name: 'Second bill', billingDay: null }),
+        });
+      }
+      wrap(qc, <AlarmRulesPage />);
+      await waitFor(() => expect(document.body).toHaveTextContent(top));
+      const card = await screen.findByRole('region', { name: /Demand.*rule, Whole site/i });
+      const box = card.querySelector('input[inputmode="decimal"]')!;
+      await waitFor(() => expect(box).toHaveAccessibleDescription(hint));
+    },
+  );
+
   it('gives the warning first and the alarm second on a two-level rule', async () => {
     const { qc } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);

@@ -500,7 +500,7 @@ describe('utility connections e2e (PostgreSQL)', () => {
     ).toMatchObject({ connection: 'Utility connection', after: { date: '2027-11-05' } });
     await call('engineer', 'DELETE', `${date}/2027-11-05`);
     const gone = await call('engineer', 'DELETE', `${date}/2027-11-05`);
-    expect(gone.body.message).toBe('The bill date 2027-11-05 is no longer there. Reload the page.');
+    expect(gone.body.message).toBe('The bill date 5 November 2027 is no longer there. Reload the page.');
   });
 
   it('of two people saving at once, one wins and one is told', async () => {
