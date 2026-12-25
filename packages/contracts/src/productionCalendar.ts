@@ -125,6 +125,14 @@ export const CalendarRuleInputSchema = /* @__PURE__ */ z
       .string()
       .regex(CALENDAR_TIME_RE, "dayStart must be HH:MM"),
     shifts: /* @__PURE__ */ z.array(ShiftDefSchema).min(1).max(MAX_SHIFTS),
+    /** Change only: the rule as the person saw it. Sent: saved only while the rule is still this, else 409. */
+    was: /* @__PURE__ */ z
+      .object({
+        effectiveFrom: /* @__PURE__ */ z.string(),
+        dayStart: /* @__PURE__ */ z.string(),
+        shifts: /* @__PURE__ */ z.array(ShiftDefSchema).max(MAX_SHIFTS),
+      })
+      .optional(),
   })
   .superRefine((v, ctx) => {
     for (const message of calendarRuleProblems(v.dayStart, v.shifts)) {

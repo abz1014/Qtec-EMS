@@ -133,12 +133,41 @@ export const productionCalendarHandler: MockHandler = ({ path, method, body }) =
       now,
     );
     if (problem) return bad(problem);
+    const was = input.was;
+    if (
+      old &&
+      was &&
+      (old.effectiveFrom !== was.effectiveFrom ||
+        old.dayStart !== was.dayStart ||
+        JSON.stringify(old.shifts) !== JSON.stringify(was.shifts))
+    )
+      return bad(
+        'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+        409,
+      );
     if (rules.some((r) => r.id !== id && r.effectiveFrom === input.effectiveFrom))
       return bad('Another rule of this site already starts on that date.', 409);
     const changed =
       method === 'POST'
-        ? [...rules, { id: `mock-${++seq}`, ...input }]
-        : rules.map((x) => (x.id === id ? { id: x.id, ...input } : x));
+        ? [
+            ...rules,
+            {
+              id: `mock-${++seq}`,
+              effectiveFrom: input.effectiveFrom,
+              dayStart: input.dayStart,
+              shifts: input.shifts,
+            },
+          ]
+        : rules.map((x) =>
+            x.id === id
+              ? {
+                  id: x.id,
+                  effectiveFrom: input.effectiveFrom,
+                  dayStart: input.dayStart,
+                  shifts: input.shifts,
+                }
+              : x,
+          );
     // oldest first with the base rule (no date) on top, as the API lists them
     rules = changed.sort((a, b) => (a.effectiveFrom ?? '').localeCompare(b.effectiveFrom ?? ''));
     const out = view(now).rules.find((r) => r.effectiveFrom === input.effectiveFrom)!;

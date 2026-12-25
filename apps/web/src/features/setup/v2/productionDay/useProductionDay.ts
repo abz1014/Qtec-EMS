@@ -25,6 +25,8 @@ export function useCalendarMutations(siteId: string) {
     mutationFn: (v: CalendarRuleInput & { id: string }) =>
       request<CalendarRuleRecord>(`${base}/${v.id}`, undefined, jsonInit('PUT', v)),
     onSuccess: done,
+    // the table shows what is stored now
+    onError: done,
   });
   const remove = useMutation({
     mutationFn: (id: string) => request<void>(`${base}/${id}`, undefined, jsonInit('DELETE')),

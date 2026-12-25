@@ -15,6 +15,22 @@ export interface CalendarRuleRow {
   updatedBy: string | null;
 }
 
+/** A rule as the person saw it when they started to change it. */
+export interface CalendarRuleWas {
+  effectiveFrom: string;
+  dayStart: string;
+  shifts: ShiftDef[];
+}
+
+/** Thrown by `update` (inside its transaction) when the rule is not what `was` says; nothing is stored. */
+export class CalendarRuleChanged extends Error {
+  constructor() {
+    super(
+      'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+    );
+  }
+}
+
 /** Two rules of a site cannot start on the same date. */
 export class CalendarStartTaken extends Error {
   constructor() {
@@ -32,7 +48,10 @@ export abstract class ProductionCalendarRepository {
    * transaction. Throws `CalendarStartTaken` on a duplicate start.
    */
   abstract insert(rule: CalendarRuleRow, base: CalendarRuleRow): Promise<void>;
-  /** Returns false when the id does not exist for the site. Throws `CalendarStartTaken` on a duplicate start. */
+  /**
+   * Returns false when the id does not exist for the site. Throws `CalendarStartTaken` on a duplicate start and,
+   * when `was` is given, `CalendarRuleChanged` when the stored rule is something else.
+   */
   abstract update(
     siteId: string,
     id: string,
@@ -41,6 +60,7 @@ export abstract class ProductionCalendarRepository {
     shifts: ShiftDef[],
     updatedAt: Date,
     updatedBy: string | null,
+    was?: CalendarRuleWas,
   ): Promise<boolean>;
   /** Returns false when the id does not exist for the site. */
   abstract remove(siteId: string, id: string): Promise<boolean>;

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { addLabelDays } from '@qtech-ems/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../../testBackend';
@@ -23,6 +23,41 @@ describe('ProductionDayPage', () => {
     expect(within(table).getByText('In force now')).toBeInTheDocument();
     // the first rule has no Edit or Delete
     expect(within(table).queryByRole('button', { name: /Edit rule/ })).toBeNull();
+  });
+
+  it('an edit window opened before someone else saved the rule is refused', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <ProductionDayPage />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Change day start or shifts from a date' }),
+    );
+    const from = addLabelDays(new Date().toISOString().slice(0, 10), 20);
+    fireEvent.change(screen.getByLabelText(/Applies from/), { target: { value: from } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
+    await screen.findByText('Change added.');
+    const post = calls.find((c) => c.method === 'POST')!;
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit rule 2' }));
+
+    const url = `/api/v1${post.path}`;
+    const list = (await (await fetch(url)).json()) as { rules: { id: string }[] };
+    const body = post.body as { shifts: { name: string }[] };
+    const shifts = body.shifts.map((s) => ({ ...s, name: `X ${s.name}` }));
+    await fetch(`${url}/${list.rules[1]!.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ ...body, shifts }),
+    });
+    // also when this page has reloaded in the meantime
+    await act(() => qc.refetchQueries({ queryKey: ['production-calendar'] }));
+
+    fireEvent.change(screen.getByLabelText(/Day starts at/), { target: { value: '07:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save change' }));
+    expect(
+      await screen.findByText(
+        'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+      ),
+    ).toBeInTheDocument();
+    const table = screen.getByRole('table', { name: 'Production calendar rules' });
+    expect(await within(table).findByText(/X A 06:00/)).toBeInTheDocument();
   });
 
   it('an engineer can read but not change', async () => {

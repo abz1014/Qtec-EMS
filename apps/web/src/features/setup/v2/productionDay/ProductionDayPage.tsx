@@ -1,5 +1,6 @@
 import {
   addLabelDays,
+  type CalendarRuleInput,
   type CalendarRuleRecord,
   type ProductionCalendarResponse,
   WEEKDAY_NAMES,
@@ -267,7 +268,9 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
       ? null
       : permissionReason('calendar.manage');
   const { add, edit, remove } = useCalendarMutations(cal.siteId);
-  const [mode, setMode] = useState<'add' | { id: string } | null>(null);
+  const [mode, setMode] = useState<'add' | { id: string; was: CalendarRuleInput['was'] } | null>(
+    null,
+  );
   const [confirm, setConfirm] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -354,7 +357,15 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                         data-focus-key={`edit-${r.id}`}
                         disabledReason={reason ?? undefined}
                         onClick={() => {
-                          setMode({ id: r.id });
+                          setMode({
+                            id: r.id,
+                            // the rule as the window shows it; a later reload does not move this
+                            was: {
+                              effectiveFrom: r.effectiveFrom!,
+                              dayStart: r.dayStart,
+                              shifts: r.shifts,
+                            },
+                          });
                           setMsg(null);
                           setProblem(null);
                         }}
@@ -467,10 +478,16 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           ctx={ctxFor(editing.effectiveFrom)}
           submitLabel="Save change"
           onSave={(f) =>
-            edit.mutateAsync({ id: editing.id, ...toInput(f) }).then(() => {
-              setMsg('Change saved.');
-              setMode(null);
-            })
+            edit
+              .mutateAsync({
+                id: editing.id,
+                ...toInput(f),
+                was: typeof mode === 'object' ? mode?.was : undefined,
+              })
+              .then(() => {
+                setMsg('Change saved.');
+                setMode(null);
+              })
           }
           onCancel={() => {
             setMode(null);

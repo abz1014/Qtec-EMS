@@ -27,6 +27,7 @@ import {
 } from '@qtech-ems/contracts';
 import { HierarchyRepository, SettingsRepository } from '../app-db/app.repositories';
 import {
+  CalendarRuleChanged,
   CalendarStartTaken,
   ProductionCalendarRepository,
   type CalendarRuleRow,
@@ -351,18 +352,23 @@ export class ProductionCalendarService {
         input.shifts,
         new Date(now),
         req.user?.username ?? null,
+        input.was,
       );
       if (!ok) throw new NotFoundException(`production calendar rule "${id}" not found`);
     } catch (e) {
-      if (e instanceof CalendarStartTaken) throw new ConflictException(e.message);
+      if (e instanceof CalendarStartTaken || e instanceof CalendarRuleChanged) {
+        throw new ConflictException(e.message);
+      }
       throw e;
     }
     this.forget();
+    // a checked change replaced exactly what it was made from; `before` was read ahead of the transaction
+    const old = input.was ?? before;
     await this.record(req, 'production_calendar_update', siteId, id, {
       before: {
-        effectiveFrom: before.effectiveFrom,
-        dayStart: before.dayStart,
-        shifts: before.shifts,
+        effectiveFrom: old.effectiveFrom,
+        dayStart: old.dayStart,
+        shifts: old.shifts,
       },
       after: { effectiveFrom: input.effectiveFrom, dayStart: input.dayStart, shifts: input.shifts },
     });
