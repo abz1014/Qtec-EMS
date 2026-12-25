@@ -1,4 +1,5 @@
-import { Client } from 'pg';
+import type { Client } from 'pg';
+import { ownClient } from '../db/pg-client';
 
 /**
  * Database side of `counters correct-unit` (migration 0030, F-5). PostgreSQL only. It uses a plain client on
@@ -65,7 +66,7 @@ export class PgUnitCorrectionRepository {
   private constructor(private readonly db: Client) {}
 
   static async connect(connectionString: string): Promise<PgUnitCorrectionRepository> {
-    const db = new Client({ connectionString, application_name: 'qtech-ems-correction' });
+    const db = ownClient({ connectionString, application_name: 'qtech-ems-correction' });
     await db.connect();
     return new PgUnitCorrectionRepository(db);
   }
