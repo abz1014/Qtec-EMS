@@ -399,6 +399,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private meta = new Map<string, Meta>();
   private idToKey = new Map<string, string>();
+  /** Ids that were a stored row's already, and the row their alarm got instead (until it ends). */
+  private readonly takenAs = new Map<string, string>();
   /** Rows the database stored under another id than the one the engine asked for (asked -> stored). */
   private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
@@ -2985,7 +2987,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           `pickup ${key}`,
           async () => {
             const res = await this.instances.pickup(input);
-            if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
+            // stored as a row of its own because the id was a stored row's: the writes of this alarm follow it up
+            // to its end, the key's meta stays with the stored row
+            if (res.alarm.id !== id && res.kind === 'opened') this.takenAs.set(id, res.alarm.id);
+            else if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
             if (carry) await this.instances.shelve(res.alarm.id, carry);
             if (prev && this.rowOf(prev) !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
@@ -3045,6 +3050,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             last,
             ...(clearReason ? [clearReason] : []),
           );
+          this.takenAs.delete(id);
         });
         break;
       }
@@ -3165,7 +3171,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** The row of the occurrence queued as `id`: never the row of a newer occurrence of the same key. */
   private rowOf(id: string): string {
-    return this.storedAs.get(id) ?? id;
+    return this.takenAs.get(id) ?? this.storedAs.get(id) ?? id;
   }
 
   private remapId(key: string, from: string, to: string): void {

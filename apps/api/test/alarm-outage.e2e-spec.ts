@@ -456,6 +456,72 @@ describe('alarm writes while the database is away (e2e)', () => {
     },
   );
 
+  it('a replay that meets the id of a stored row keeps that row and stores the rest', async () => {
+    const M = 60 * SEC;
+    await fresh();
+    await pg.query('DELETE FROM sample_1m');
+    const tag = (await pg.query(`SELECT id FROM tag WHERE device_id = 'mtr-10' AND key = 'v_an'`))
+      .rows[0].id;
+    const from = Math.floor(Date.now() / M) * M - 30 * M;
+    // over the limit in minutes 3-4 and 10-11; the live engine only ever saw the second time
+    for (let m = 0; m < 20; m++) {
+      const v = (m >= 3 && m < 5) || (m >= 10 && m < 12) ? 215 : 200;
+      await pg.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         VALUES (to_timestamp($1::bigint / 1000.0), $2, $3, $3, $3, 12, 12, 0)`,
+        [from + m * M, tag, v],
+      );
+    }
+    for (const [minute, v] of [
+      [10, 215],
+      [12, 200],
+    ] as const) {
+      now = from + minute * M + 35 * SEC;
+      await value(v);
+    }
+    await host.flush();
+    const rows = async () =>
+      (
+        await pg.query(
+          `SELECT id, started_at, cleared_at, state, last_value FROM app.alarm
+            WHERE rule_id = $1 ORDER BY started_at`,
+          [ruleIds[0]],
+        )
+      ).rows as Any[];
+    const [live] = await rows();
+    await stop();
+    // as after a kill: the sign of life is from before both
+    await pg.query(`UPDATE app.site_setting SET value = $2::jsonb WHERE key = $1`, [
+      HEARTBEAT_KEY,
+      JSON.stringify({ v: from }),
+    ]);
+    const began = Date.now();
+    await start();
+    expect(Date.now() - began).toBeLessThan(20_000);
+    expect(host.lastCatchUp).toBeDefined();
+    const after = await rows();
+    expect(after.map((r) => Math.floor((r.started_at.getTime() - from) / M))).toEqual([3, 10]);
+    expect(after[1]).toEqual(live);
+    expect(after[0].state).toBe('cleared');
+    const pending = await pg.query(
+      `SELECT value FROM app.site_setting WHERE key = 'alarm_catchup_pending'`,
+    );
+    expect(pending.rows[0]?.value.windows ?? []).toEqual([]);
+
+    // the same question to the store itself: the id of the cleared row, in its own minute and in another
+    const repo = (host as Any).instances;
+    const stored = await repo.get(live.id);
+    const again = { ...stored, id: live.id, at: new Date(stored.startedAt.getTime() + 1000) };
+    again.value = stored.lastValue;
+    again.setpoint = 210;
+    expect(await repo.pickup(again)).toMatchObject({ kind: 'existing', alarm: { id: live.id } });
+    expect(await rows()).toEqual(after);
+    const other = await repo.pickup({ ...again, at: new Date(from + 15 * M) });
+    expect(other.kind).toBe('opened');
+    expect(other.alarm.id).not.toBe(live.id);
+    expect((await rows())[1]).toEqual(live);
+  });
+
   it('a stop while it is away leaves the last sign of life where it was', async () => {
     await fresh();
     const alive = async () =>
