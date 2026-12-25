@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
+import { useHeldCount } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
   useAlarmRules,
@@ -345,8 +346,28 @@ function Tiles() {
         {tiles.map((t) => (
           <Tile key={t.id} t={t} />
         ))}
+        <HeldTile />
       </div>
     </section>
+  );
+}
+
+/** The way to the held readings (C-1), with the number that wait. */
+function HeldTile() {
+  const waiting = useHeldCount();
+  // not on SQL Server, which has no guard
+  if (waiting === undefined) return null;
+  return (
+    <Tile
+      t={{
+        id: 'held',
+        title: 'Held energy readings',
+        value: waiting === 0 ? 'Nothing waiting' : `${waiting} waiting for review`,
+        description: 'Counter jumps that are not counted until someone decides.',
+        state: waiting === 0 ? 'ready' : 'not_set',
+        to: '/setup/held-energy',
+      }}
+    />
   );
 }
 
