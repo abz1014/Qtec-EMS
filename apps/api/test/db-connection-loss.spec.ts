@@ -1,10 +1,13 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 import { AppDbService } from '../src/app-db/app-db.service';
+import { PgUnitCorrectionRepository } from '../src/app-db/pg-unit-correction.repositories';
+import { correctUnitCommand } from '../src/cli/unit-correction';
 import { AllExceptionsFilter } from '../src/common/all-exceptions.filter';
 import { guardStop, installStops } from '../src/common/stop-guard';
-import { checkOut, ownClient } from '../src/db/pg-client';
+import { DbService } from '../src/db/db.service';
+import { checkOut, ownClient, QUERY_TIMEOUT_MS } from '../src/db/pg-client';
 import { PreviewDb } from '../src/db/preview-db';
 import { cancelBackend, withQuerySignal } from '../src/db/query-cancel';
 import { fakePg, type FakePg } from './fake-pg';
@@ -254,7 +257,56 @@ describe('what the user is told', () => {
     new Error('Connection terminated unexpectedly'),
     new Error('Client has encountered a connection error and is not queryable'),
     Object.assign(new Error('getaddrinfo EAI_AGAIN db'), { code: 'EAI_AGAIN' }),
+    ...['EPIPE', 'EHOSTUNREACH', 'ECONNREFUSED', '08006', '57P01', '53300'].map((code) =>
+      Object.assign(new Error(`failed with ${code}`), { code }),
+    ),
   ])('503 for %s', (error) => {
     expect(answer(error)).toMatchObject({ statusCode: 503, message: 'Database unavailable' });
+  });
+
+  it('an error with another code is not read by its text', () => {
+    const typed = new Error('invalid input syntax for type integer: "Connection terminated"');
+    expect(answer(Object.assign(typed, { code: '22P02' }))).toMatchObject({ statusCode: 500 });
+  });
+});
+
+describe('the unit correction command', () => {
+  it('holds a client that survives a break between two statements', async () => {
+    const server = await fakePg();
+    const db = await PgUnitCorrectionRepository.connect(server.url);
+    await db.readOnly();
+    server.drop();
+    await sleep(100);
+    expect(await within(db.readOnly(), 2000)).toMatch(/not queryable/);
+    await db.close();
+    await server.close();
+  });
+
+  it('says to run it again when the line broke', async () => {
+    const connect = jest
+      .spyOn(PgUnitCorrectionRepository, 'connect')
+      .mockRejectedValue(new Error('Connection terminated unexpectedly'));
+    const said: string[] = [];
+    const io = { out: () => undefined, err: (l: string) => said.push(l) };
+    const flags = new Map([
+      ['meter', 'm'],
+      ['counter', 'e'],
+    ]);
+    const env = { DATABASE_URL: 'postgres://u:p@127.0.0.1:1/db' };
+    expect(await correctUnitCommand(flags, false, env, io as never)).toBe(1);
+    expect(said).toEqual(['Connection terminated unexpectedly', 'Run the same command again.']);
+    connect.mockRestore();
+  });
+});
+
+describe('the time limit of a statement', () => {
+  it('is longer than the server limit of every pool, which must end a statement first', async () => {
+    expect(QUERY_TIMEOUT_MS).toBeGreaterThan(10_000);
+    const config = { databaseUrl: 'postgres://u:p@127.0.0.1:1/db' } as never;
+    for (const db of [new AppDbService(config), new DbService(config)]) {
+      const { options } = (db as unknown as { pool: Pool & { options: PoolConfig } }).pool;
+      expect(options.query_timeout).toBeGreaterThan(options.statement_timeout as number);
+      await db.onModuleDestroy();
+    }
   });
 });
