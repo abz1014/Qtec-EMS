@@ -61,7 +61,7 @@ export class SettingsController {
     const before = await this.settings.getSite(id);
     const bad = limitPairErrors(before, parsed.data as Partial<SiteLimits>);
     if (bad.length > 0) throw new BadRequestException(bad.map((e) => e.text).join(' '));
-    const res = await this.settings.updateSite(id, parsed.data);
+    const res = await this.settings.updateSite(id, parsed.data, req.user?.username ?? null);
     const was = Object.fromEntries(
       Object.keys(parsed.data).map((k) => [k, before[k as keyof SiteSettings] ?? null]),
     );

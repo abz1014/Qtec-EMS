@@ -31,6 +31,8 @@ export type DemandCombination = (typeof DEMAND_COMBINATIONS)[number];
 
 /** Owner answer 6 (provisional): warn when a bill is longer than about this many days. */
 export const LONG_BILL_DAYS = 40;
+/** Owner answer of 2026-12-25 (provisional): warn when a bill is shorter than this many days. */
+export const SHORT_BILL_DAYS = 20;
 
 /** One sanctioned load value. `startDate` null = from the beginning. It holds until the next one starts. */
 export interface SanctionedLoad {

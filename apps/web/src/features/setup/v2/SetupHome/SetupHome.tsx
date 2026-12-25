@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
+import { ApiError } from '@/shared/api/client';
 import { useHeldCount } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
@@ -23,6 +24,7 @@ import {
   usersForCard,
   type TileModel,
 } from './model';
+import { useBilling } from '../bill/useBilling';
 import { useKpiEntryCount, useTariffDoc, useUserList, useWeatherLocation } from './useSetupHome';
 import '../setupV2.css';
 import './setupHome.css';
@@ -317,6 +319,7 @@ function Tiles() {
   const weather = useWeatherLocation();
   const kpi = useKpiEntryCount();
   const calendar = useProductionCalendar();
+  const billing = useBilling(siteId);
   const supplyNames = useMemo(
     () =>
       (h.data?.nodes ?? [])
@@ -330,6 +333,8 @@ function Tiles() {
     weather: weather.data?.location,
     loaded: { supply: !!h.data, tariff: !tariff.isLoading, weather: !weather.isLoading },
     kpiEntries: kpi.data,
+    bills: billing.data?.connections,
+    billsUnavailable: billing.error instanceof ApiError && billing.error.status === 409,
     productionDay: calendar.data
       ? {
           dayStart: calendar.data.today.dayStart,

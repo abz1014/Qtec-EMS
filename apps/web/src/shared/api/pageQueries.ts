@@ -2,6 +2,7 @@
  * The queries of single pages and cards. They are apart from `./queries`, which the shell loads on every page: what
  * stays there is part of the first download. `./queries` re-exports everything here, so import from there.
  */
+// use imports from ./queries only inside functions
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
