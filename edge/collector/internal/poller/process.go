@@ -61,10 +61,14 @@ func (w *Worker) processRead(dev *registry.Device, blk *registry.Block, data Blo
 		good := res.Quality == model.QualityGood
 		anyGood = anyGood || good
 
-		w.cache.Set(dev.ID, tr.Key, live.Entry{
+		e := live.Entry{
 			Value: res.Float, Int: res.Int, Lead: res.Lead,
 			Quality: res.Quality, Time: data.Time, Interval: interval,
-		})
+		}
+		if tr.Counter {
+			e.Unit = tr.Unit
+		}
+		w.cache.Set(dev.ID, tr.Key, e)
 		if tr.LeadTag != "" {
 			var lead *float64
 			if good && res.Lead != nil {

@@ -5,6 +5,7 @@ import {
   toSiteIso,
   type GadgetDoc,
   type ResolvedPeriod,
+  SUB_HOUR_DAY_START_MESSAGE,
 } from '@qtech-ems/contracts';
 import { PresetChart, readPresetColors, type HeatmapOpts } from '@/design/charts/presets';
 import { useTrend } from '@/shared/api/queries';
@@ -105,7 +106,7 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
   const period = useResolvedPeriod(doc, preset, 'last_30d');
   const { picks, waiting } = usePicks(props);
   const h = useHierarchy();
-  const { query, node, energy, to } = usePlantEnergy(period, 'hour');
+  const { query, node, energy, to, blocked } = usePlantEnergy(period, 'hour');
   const { from: pFrom, to: pTo } = period.current;
   const now = period.now;
   const days = useMemo(() => heatDays(pFrom, pTo, now), [pFrom, pTo, now]);
@@ -168,6 +169,7 @@ function EnergyHeat({ props, view }: { props: V2GadgetProps; view: 'energy' | 'b
   );
   useGadgetCsv(csv);
 
+  if (blocked) return <PlantState kind="empty" message={SUB_HOUR_DAY_START_MESSAGE} />;
   if (waiting || query.isPending || h.isPending) return <PlantState kind="loading" />;
   if (query.isError)
     return (

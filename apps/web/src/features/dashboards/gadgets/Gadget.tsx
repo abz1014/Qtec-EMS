@@ -1,5 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useIsFetching } from '@tanstack/react-query';
+import { createContext, useContext, useMemo, useState } from 'react';
 import {
   SITE_TIMEZONE,
   resolvePeriod,
@@ -44,25 +43,6 @@ export const GadgetDetailHost = createContext<{ open: (gadgetId: string) => void
 export const GadgetPeriodHost = createContext<{
   setPeriod: (gadgetId: string, preset: PeriodPreset) => void;
 } | null>(null);
-
-/**
- * When the card's data last refreshed: the first time it is ready, then whenever a fetch settles or the
- * dashboard's own refresh tick moves. Queries are shared, so this is the dashboard's refresh, not one card's.
- */
-function useUpdatedAt(ready: boolean, now: number): number | null {
-  const fetching = useIsFetching();
-  const prev = useRef(fetching);
-  const [at, setAt] = useState<number | null>(null);
-  useEffect(() => {
-    const settled = prev.current > 0 && fetching === 0;
-    prev.current = fetching;
-    if (ready && (at === null || settled)) setAt(Date.now());
-  }, [ready, fetching, at]);
-  useEffect(() => {
-    if (ready) setAt(Date.now());
-  }, [now, ready]);
-  return ready ? at : null;
-}
 
 function Unavailable({ gadget }: { gadget: GadgetDoc }) {
   return (
@@ -124,7 +104,7 @@ function GadgetBody({
     : fmtRange(period.current.from, Math.min(period.now, period.current.to));
   const Bodyview = def.View;
   const ready = result.state === 'ready';
-  const updatedAt = useUpdatedAt(ready, now);
+  const updatedAt = result.state === 'ready' ? result.updatedAt : null;
 
   return (
     <GadgetFrame

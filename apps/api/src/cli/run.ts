@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  MDI_MAX_KW,
   NewPasswordSchema,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH_FLOOR,
@@ -33,6 +34,7 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { SettingsService } from '../settings/settings.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
 import { commissioningCommand } from './commissioning';
+import { correctUnitCommand } from './unit-correction';
 
 export interface CliIo {
   out(line: string): void;
@@ -51,6 +53,7 @@ export const USAGE = `Q-Tech EMS admin CLI (reads DATABASE_URL; DB_ENGINE=mssql 
   settings set --site <siteId> [--emission-factor <kgCO2e per kWh>] [--contract-mdi <kW>]
   alarms retire-w5-demand [--revert]
   commissioning render <report.json> [--pdf <file>] [--xlsx <file>] [--force]
+  counters correct-unit --meter <deviceId> --counter <key> [--apply ...]
 
 hierarchy import replaces the site's hierarchy with the document in the file (the file's siteId
 is overridden by --site). Without --revision it replaces whatever revision is current. The
@@ -62,6 +65,10 @@ that was off becomes active, and a disabled document is enabled only to carry an
 already alarming. The engine picks up the converted rule within 5 minutes (REBUILD_MS), with no restart. It is audited as "alarm_rule_migrate" and safe to run again. With --revert (run it before
 "apply-migrations down 1") a setpoint edited after the conversion is copied back into the backup; alarms of a
 merged rule that were closed with "rule removed" stay closed.
+
+counters correct-unit corrects, once, the history of a counter the collector holds because its unit or scale
+changed, and releases the counter. It is a dry run unless --apply is given with --confirm-meter, --confirm-factor
+and --reason. It needs the database owner login (PostgreSQL only). Take a backup first; see db/README.md.
 
 The password is read from an interactive prompt, or from the first line of the file named by
 EMS_ADMIN_PASSWORD_FILE. It is never accepted on the command line.`;
@@ -143,13 +150,17 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     return 2;
   }
   if (argv[0] === 'commissioning') return commissioningCommand(argv.slice(1), io);
-  const { positional, flags } = parseFlags(argv);
+  // --apply takes no value, so it is taken out before the flags are paired with theirs
+  const { positional, flags } = parseFlags(argv.filter((a) => a !== '--apply'));
   const [group, action, username] = positional;
   if (group === 'hierarchy' && action === 'import') {
     return importHierarchy(positional[2], flags, env, io);
   }
   if (group === 'settings' && action === 'set') {
     return setSettings(flags, env, io);
+  }
+  if (group === 'counters' && action === 'correct-unit') {
+    return correctUnitCommand(flags, argv.includes('--apply'), env, io);
   }
   if (group === 'alarms' && action === 'retire-w5-demand') {
     return retireDemand(flags, env, io);
@@ -360,6 +371,10 @@ async function setSettings(
     );
     return 2;
   }
+  if (mdi !== undefined && mdi > MDI_MAX_KW) {
+    io.err(`--contract-mdi must be at most ${MDI_MAX_KW} kW`);
+    return 2;
+  }
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl) {
     io.err('DATABASE_URL is required');
@@ -377,11 +392,33 @@ async function setSettings(
     repos.settings,
     new HierarchyService(repos.hierarchy, repos.audit),
   );
+  const actor = `cli:${(env.USERNAME ?? env.USER ?? 'unknown').slice(0, 40)}`;
   try {
-    const saved = await service.updateSite(siteId, {
+    const patch = {
       ...(ef !== undefined && { emissionFactorKgPerKwh: ef }),
       ...(mdi !== undefined && { contractMdiKw: mdi }),
-    });
+    };
+    const before = await service.getSite(siteId);
+    const saved = await service.updateSite(siteId, patch, actor);
+    try {
+      await repos.audit.record({
+        action: 'settings_update',
+        actorId: null,
+        actorName: actor,
+        targetType: 'site',
+        targetId: saved.siteId,
+        detail: {
+          ...patch,
+          previous: Object.fromEntries(
+            Object.keys(patch).map((k) => [k, before[k as keyof typeof patch]]),
+          ),
+          via: 'cli',
+        },
+        ip: null,
+      });
+    } catch {
+      /* the audit table may be unreachable; the change itself already succeeded */
+    }
     io.out(
       `site "${saved.siteId}": emission factor ${saved.emissionFactorKgPerKwh ?? 'not set'} kgCO2e/kWh, contract MDI ${saved.contractMdiKw ?? 'not set'} kW`,
     );

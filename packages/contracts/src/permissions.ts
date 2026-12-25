@@ -19,6 +19,8 @@ import {
   costRoutes,
   weatherRoutes,
   productionCalendarRoutes,
+  billingRoutes,
+  energyGuardRoutes,
 } from "./routes";
 
 export const ROLES = ["viewer", "operator", "engineer", "admin"] as const;
@@ -39,8 +41,10 @@ export const PERMISSIONS = {
   "library.write.shared": "engineer",
   /** Save the hierarchy. */
   "hierarchy.write": "engineer",
-  /** Change site settings (contract MDI, emission factor). */
+  /** Change site inputs: tariff settings, weather location, KPI inputs. */
   "settings.write": "engineer",
+  /** Change "Limits and targets" (contract MDI, emission factor, the limits readings are compared against). */
+  "limits.write": "admin",
   /** Acknowledge alarms. */
   "alarms.ack": "operator",
   /** Create/edit/delete alarm rules. */
@@ -63,6 +67,12 @@ export const PERMISSIONS = {
   "tariff.manage": "admin",
   /** Add, edit and delete production calendar rules: the day start and the shifts (F-1). */
   "calendar.manage": "admin",
+  /** Utility connections, their incomers, billing day and sanctioned load (F-4). */
+  "billing.manage": "admin",
+  /** Enter, move and delete bill dates (F-4, owner answer N-3). */
+  "billing.dates.write": "engineer",
+  /** Accept or reject a held energy reading (owner 2026-12-24). */
+  "energy.review": "engineer",
   /** Read the audit log. */
   "audit.read": "admin",
 } as const satisfies Record<string, Role>;
@@ -103,6 +113,8 @@ export const ROUTE_ACCESS: Record<string, RouteAccess> = {
   ...costRoutes,
   ...weatherRoutes,
   ...productionCalendarRoutes,
+  ...billingRoutes,
+  ...energyGuardRoutes,
 };
 
 /** Minimum role for a route access rule ('public' -> null: no session needed). */

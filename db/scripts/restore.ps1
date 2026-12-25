@@ -47,7 +47,8 @@ $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the 
 try {
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
-    $env:PGPASSWORD = ((Get-Content -LiteralPath $PasswordFile -TotalCount 1) -as [string]).Trim()
+    $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
+    if (-not $env:PGPASSWORD) { throw "password file is empty: $PasswordFile. Put the password of the login on its first line." }
 }
 
 function Invoke-Psql([string]$dsn, [string]$sql) {
@@ -56,7 +57,7 @@ function Invoke-Psql([string]$dsn, [string]$sql) {
     $ErrorActionPreference = 'Continue'
     $env:PGOPTIONS = ((@($prevOpts, '-c client_min_messages=warning') | Where-Object { $_ }) -join ' ')
     try {
-        $all = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $dsn -c $sql 2>&1)
+        $all = @(& $psql -w -X -q -At -v ON_ERROR_STOP=1 -d $dsn -c $sql 2>&1)
         $rc = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prevEap

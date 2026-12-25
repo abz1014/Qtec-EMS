@@ -1,19 +1,49 @@
 import { useMemo } from 'react';
 import { useQueries } from '@tanstack/react-query';
-import { toSiteIso, type EnergyBalance } from '@qtech-ems/contracts';
+import {
+  offMidnightDayStart,
+  startOfSiteDay,
+  balanceEstimatedNote,
+  estimatedPart,
+  isIncomplete,
+  toSiteIso,
+  type EnergyBalance,
+} from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
-import { useEnergyBalance } from '@/shared/api/queries';
+import {
+  hourReadFrom,
+  useEnergyBalance,
+  usePeriodCut,
+  isLongRange,
+  openPeriodEnd,
+  balanceRefetchMs,
+  orRetry,
+} from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import { CoverageNote, MissingDash } from '@/shared/ui';
-import type { V2GadgetProps } from '../registry';
+import { BALANCE_MIDNIGHT_PRESETS, type V2GadgetProps } from '../registry';
 import { Fill } from './chart';
 import { areaRow, buildBalance, type AreaRow } from './model';
 import { OpsState, foldState, useBodyCsv, useResolvedPeriod, useSiteHierarchy } from './shared';
 import './operations.css';
 
 const TAG = 'e_act_del';
+
+/** Why this card's days differ from the others': the whole card at midnight, or only its day bars. */
+const MidnightNote = ({ start, barsOnly }: { start: string; barsOnly?: boolean }) => (
+  <div className="op-cov op-midnight">
+    {barsOnly
+      ? `The total runs from ${start} to ${start}. The bars are cut at midnight, so the first and last bars are part days.`
+      : `Days on this card run from midnight to midnight. Most other cards count days from ${start}, so totals can differ a little.`}
+  </div>
+);
+/** "(12 kWh estimated)" next to a kWh figure; nothing when none of it is estimated. */
+function EstimatedMark({ kwh }: { kwh: number | null }) {
+  const t = estimatedPart(kwh, (v) => fmtNumber(v, 0));
+  return t ? <small className="op-est"> ({t})</small> : null;
+}
 
 /** The node a balance gadget reads: its first node source, else the site root (empty selection = site). */
 function useBalanceNode(doc: V2GadgetProps['doc']) {
@@ -23,11 +53,25 @@ function useBalanceNode(doc: V2GadgetProps['doc']) {
 }
 
 function useRange(doc: V2GadgetProps['doc'], preset: V2GadgetProps['period']) {
-  const period = useResolvedPeriod(doc, preset, 'last_30d');
+  // The balance service cuts its day and month bars at midnight: the rolling and yearly ranges stay midnight to
+  // midnight, so no bar is a part day (follow-up: production-day balance buckets).
+  const midnight = BALANCE_MIDNIGHT_PRESETS.includes(preset ?? doc.period ?? 'last_30d');
+  const cut = usePeriodCut();
+  // said on the card only when the other cards' days do not start at midnight
+  const start = offMidnightDayStart(cut, Date.now());
+  const period = useResolvedPeriod(doc, preset, 'last_30d', !midnight);
   return {
     period,
+    start,
+    midnightNote: midnight && start !== null,
+    // "This week" / "This month" start at the day start while the service still cuts the day bars at midnight
+    partDayBars:
+      !midnight &&
+      period.grain !== 'hour' &&
+      startOfSiteDay(period.current.from) !== period.current.from,
     from: toSiteIso(period.current.from),
-    to: toSiteIso(Math.min(period.current.to, period.now)),
+    to: toSiteIso(openPeriodEnd(period.current.from, period.current.to, period.now)),
+    long: isLongRange(period.current.from, period.current.to),
   };
 }
 
@@ -37,11 +81,12 @@ const kwhCell = (v: number | null) => fmtNumber(v, 0);
 export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to } = useRange(doc, preset);
+  const { period, from, to, long, start, midnightNote, partDayBars } = useRange(doc, preset);
   const q = useEnergyBalance(
     node
       ? { nodeId: node, ...(siteId ? { siteId } : {}), tagKey: TAG, from, to, grain: period.grain }
       : null,
+    { long },
   );
   const model = useMemo(() => (q.data?.incomer ? buildBalance(q.data) : null), [q.data]);
   useBodyCsv(
@@ -55,7 +100,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
               l,
               inc === null ? null : Math.round(inc),
               ch === null ? null : Math.round(ch),
-              inc === null || ch === null ? null : Math.round(inc - ch),
+              inc === null || ch === null || isIncomplete(model.coverage)
+                ? null
+                : Math.round(inc - ch),
               model.lossPct[i] ?? null,
             ];
           }),
@@ -97,8 +144,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   return (
     <div className="op-bal">
       <div className="op-total">
-        {model.incomerName} {kwhCell(model.incomerKwh)} kWh − areas {kwhCell(model.childrenKwh)} kWh
-        ={' '}
+        {model.incomerName} {kwhCell(model.incomerKwh)} kWh
+        <EstimatedMark kwh={model.incomerEstimatedKwh} /> − areas {kwhCell(model.childrenKwh)} kWh
+        <EstimatedMark kwh={model.childrenEstimatedKwh} /> ={' '}
         <b>
           {loss === null ? (
             <>
@@ -109,6 +157,19 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
           )}
         </b>
         <CoverageNote coverage={model.coverage} className="op-cov" />
+        {midnightNote && <MidnightNote start={start!} />}
+        {partDayBars && <MidnightNote start={start ?? '00:00'} barsOnly />}
+        {balanceEstimatedNote({
+          estimatedPct: model.estimatedPct,
+          residualPct: model.lossPctTotal,
+        }) && (
+          <p className="op-cov" data-testid="balance-estimated-note">
+            {balanceEstimatedNote({
+              estimatedPct: model.estimatedPct,
+              residualPct: model.lossPctTotal,
+            })}
+          </p>
+        )}
       </div>
       <div className="op-bal-chart">
         <Fill
@@ -135,7 +196,7 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
   const { hier, node } = useBalanceNode(doc);
   const { siteId } = useActiveSite();
-  const { period, from, to } = useRange(doc, preset);
+  const { period, from, to, long, start, midnightNote } = useRange(doc, preset);
   const base = {
     ...(siteId ? { siteId } : {}),
     tagKey: TAG,
@@ -143,14 +204,16 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     to,
     grain: period.grain,
   } as const;
-  const top = useEnergyBalance(node ? { nodeId: node, ...base } : null);
+  const top = useEnergyBalance(node ? { nodeId: node, ...base } : null, { long });
   const kids = useMemo(() => (top.data?.children ?? []).map((c, i) => ({ c, i })), [top.data]);
   const subs = useQueries({
     queries: kids.map(({ c }) => ({
       queryKey: ['energy-balance', { nodeId: c.nodeId, ...base }] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) => api.energyBalance(c.nodeId, base, signal),
+      // the same hours as the top meter: see `useEnergyBalance`
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.energyBalance(c.nodeId, { ...base, from: hourReadFrom(base.from) }, signal),
       enabled: c.kind !== 'meter',
-      refetchInterval: 60_000,
+      refetchInterval: orRetry(balanceRefetchMs(long)),
     })),
   });
   const table = useMemo(() => {
@@ -168,6 +231,8 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
       rows,
       incomer: inc,
       children: top.data.summary.childrenKwh,
+      childrenEstimated: top.data.summary.childrenEstimatedKwh ?? null,
+      incomerEstimated: top.data.summary.incomerEstimatedKwh ?? null,
       loss: top.data.summary.residualKwh,
       name: top.data.incomer?.name ?? 'Incomer',
       coverage: top.data.coverage ?? null,
@@ -229,6 +294,7 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     v !== null && table.incomer ? (100 * v) / table.incomer : null;
   return (
     <div className="op-st-wrap" tabIndex={0} role="region" aria-label="Balance by area">
+      {midnightNote && <MidnightNote start={start!} />}
       <table className="op-tbl">
         <thead>
           <tr>
@@ -258,8 +324,14 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
                 <CoverageNote coverage={r.coverage} className="op-cov" />
               </td>
               <td className="op-n">{r.meters}</td>
-              <td className="op-n">{kwhCell(r.sumKwh)}</td>
-              <td className="op-n">{kwhCell(r.areaKwh)}</td>
+              <td className="op-n">
+                {kwhCell(r.sumKwh)}
+                <EstimatedMark kwh={r.sumEstimatedKwh ?? null} />
+              </td>
+              <td className="op-n">
+                {kwhCell(r.areaKwh)}
+                <EstimatedMark kwh={r.areaEstimatedKwh ?? null} />
+              </td>
               <td className="op-n">{fmtNumber(r.diffKwh, 1)}</td>
               <td className="op-n">{fmtNumber(r.share, 1)}</td>
             </tr>
@@ -268,7 +340,10 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>Sum of areas</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.children)}</td>
+            <td className="op-n">
+              {kwhCell(table.children)}
+              <EstimatedMark kwh={table.childrenEstimated} />
+            </td>
             <td />
             <td className="op-n">{fmtNumber(pct(table.children), 1)}</td>
           </tr>
@@ -287,12 +362,21 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
             <td>{table.name}</td>
             <td />
             <td />
-            <td className="op-n">{kwhCell(table.incomer)}</td>
+            <td className="op-n">
+              {kwhCell(table.incomer)}
+              <EstimatedMark kwh={table.incomerEstimated} />
+            </td>
             <td />
             <td className="op-n">{table.incomer === null ? '—' : fmtNumber(100, 1)}</td>
           </tr>
         </tbody>
       </table>
+      {(table.childrenEstimated ?? 0) > 0 && (
+        <p className="op-cov">
+          Estimated energy of a single meter is not marked on its own row; it is included in the
+          sum.
+        </p>
+      )}
     </div>
   );
 }

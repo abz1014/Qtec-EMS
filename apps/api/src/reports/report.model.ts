@@ -1,4 +1,5 @@
 import type {
+  PeriodCut,
   ReportFormat,
   ReportModel,
   ReportParams,
@@ -39,6 +40,11 @@ export class ReportRateLimitError extends Error {
 export interface ReportPorts {
   /** Epoch ms; the clock the templates and the runner share (tests fake it). */
   now(): number;
+  /**
+   * The production calendar of the site as the period cut (F-1c): reports cut their days and months on it. Optional:
+   * without it a report is cut at site midnight, as before (tests that fake the ports need not provide it).
+   */
+  productionCut?(siteId: string | undefined, signal: AbortSignal): Promise<PeriodCut>;
 }
 
 /** Who asked, for the model's `generatedBy`. */

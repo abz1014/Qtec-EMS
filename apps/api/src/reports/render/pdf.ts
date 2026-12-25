@@ -110,6 +110,8 @@ interface Table {
   rows: Cell[][];
   totalRow?: Cell[];
   shareCol?: number;
+  /** Filled in by hand: one page, tall rows, wide empty columns. */
+  writeIn?: boolean;
 }
 
 /** Rows to measure for column `i`: at most about 70, whatever the row count. One cheap pass, no text formatting. */
@@ -168,6 +170,8 @@ export async function columnWidths(
           : cellTextDp(c, decimalsFor(t.headers, all[r] ?? [], i));
       w = Math.max(w, doc.widthOfString(text));
     }
+    // A column left empty for handwriting needs room.
+    if (t.writeIn && all.every((r) => !r[i])) w = Math.max(w, 160);
     want.push(Math.min(Math.max(w + 10, 36), 260));
   }
   const sum = want.reduce((a, b) => a + b, 0);
@@ -247,6 +251,12 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   doc.font(B).fontSize(18).fillColor(INK);
   oneLine(doc, model.title, left, y, contentW);
   y += 24;
+  if (model.banner) {
+    doc.font(B).fontSize(10).fillColor(INK);
+    const h = doc.heightOfString(model.banner, { width: contentW });
+    doc.text(model.banner, left, y, { width: contentW });
+    y += h + 4;
+  }
   if (model.subtitle) {
     doc.font(R).fontSize(9.5).fillColor(MUTED);
     const h = doc.heightOfString(model.subtitle, { width: contentW });
@@ -277,6 +287,12 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       rowH = Math.max(rowH, h);
     }
     y += Math.max(rowH, 11) + 3;
+    // the line under the period, under the row that holds it
+    if (i === 2 && model.meta.periodNote) {
+      doc.font(R).fontSize(7.5).fillColor(MUTED);
+      doc.text(model.meta.periodNote, left, y - 2, { width: contentW });
+      y += doc.heightOfString(model.meta.periodNote, { width: contentW }) + 1;
+    }
   }
   y += 4;
 
@@ -351,6 +367,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
   throwIfAborted(opts.signal);
 
   const drawTable = async (t: Table, title?: string): Promise<void> => {
+    const rowH = t.writeIn ? ROW_H * 2 : ROW_H;
     const widths = await columnWidths(doc, t, contentW, yieldToLoop);
     // A column is right-aligned when any of its cells is a finite number (not just the first rows).
     const numeric = t.headers.map((_, i) =>
@@ -371,7 +388,7 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       y += ROW_H + 2;
     };
     const line = (cells: Cell[], bold: boolean, shade: boolean): void => {
-      if (shade) doc.rect(left, y, contentW, ROW_H).fillColor(BAND).fill();
+      if (shade) doc.rect(left, y, contentW, rowH).fillColor(BAND).fill();
       let x = left;
       t.headers.forEach((_, i) => {
         const w = widths[i] as number;
@@ -388,23 +405,25 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
         x += w;
       });
       doc
-        .moveTo(left, y + ROW_H)
-        .lineTo(left + contentW, y + ROW_H)
+        .moveTo(left, y + rowH)
+        .lineTo(left + contentW, y + rowH)
         .lineWidth(0.4)
         .strokeColor(RULE)
         .stroke();
-      y += ROW_H;
+      y += rowH;
     };
+    // A sign-off is never split over two pages.
+    if (t.writeIn) ensure((title ? 18 : 0) + ROW_H + 2 + t.rows.length * rowH);
     if (title) {
-      ensure(ROW_H * 3 + 20);
+      if (!t.writeIn) ensure(ROW_H * 3 + 20);
       doc.font(B).fontSize(11).fillColor(INK);
       oneLine(doc, title, left, y, contentW);
       y += 18;
     }
-    ensure(ROW_H * 3 + 2);
+    if (!t.writeIn) ensure(ROW_H * 3 + 2);
     head();
     for (let r = 0; r < t.rows.length; r++) {
-      if (y + ROW_H > pageBottom) {
+      if (y + rowH > pageBottom) {
         newPage();
         head(); // the header repeats on every page
       }

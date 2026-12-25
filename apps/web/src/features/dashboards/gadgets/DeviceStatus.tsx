@@ -7,11 +7,12 @@ import {
   useTodayLabel,
   withTodayEnergy,
 } from '@/shared/api/queries';
+import { metersOnlineText } from '@/shared/live/metersOnline';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtAgo, fmtOfflineLabel } from '@/shared/lib/time';
 import { meterStateOf } from '@/shared/live/meterState';
 import { useLiveOverview } from '@/shared/live/useMeterState';
-import { NO_SOURCES, lifecycle } from './data';
+import { NO_SOURCES, lifecycle, readAt } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({ maxRows: z.number().int().min(1).max(100).default(12) });
@@ -105,6 +106,7 @@ function useDeviceStatus(
   return {
     state: 'ready',
     data: { ...d, total: d.rows.length + d.hiddenRows, todayLabel: todayText },
+    updatedAt: readAt(overview),
   };
 }
 
@@ -163,7 +165,7 @@ function View({
         </tbody>
       </table>
       <p className="gx-note">
-        {data.onlineCount} of {data.total} online
+        {metersOnlineText(data.onlineCount, data.total)}
         {data.hiddenRows > 0 ? ` · +${data.hiddenRows} more not shown` : ''}
       </p>
     </div>

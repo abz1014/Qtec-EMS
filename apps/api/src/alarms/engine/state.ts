@@ -43,6 +43,9 @@ export interface Deadband {
   pct?: number;
 }
 
+/** meter -> level -> the user alarms (engine instance keys) a built-in level is left to. */
+export type MutedLevels = ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
+
 export interface RuleBase {
   id: string;
   name: string;
@@ -54,8 +57,23 @@ export interface RuleBase {
   deviceIds: readonly string[];
   delayOnS: number;
   delayOffS: number;
+  /** Replay copies only: whether the rule's own delays are set (the replay's `delayOnS` can be 0 for a set delay). */
+  delayed?: { on: boolean; off: boolean };
   /** Built-in rule (priority and enabled are the only editable parts). */
   builtIn?: boolean;
+  /**
+   * N-12: a warning (`lo`/`hi`/`warn`) and an alarm (`lolo`/`hihi`/`high`) level of one limit. Only one of the
+   * two is ever active: while the alarm level is on, the warning is not.
+   */
+  twoLevel?: boolean;
+  /** An active alarm of a level the rule no longer has is ended (a limit or the rule changed under it). */
+  sweepLevels?: boolean;
+  /** Alarm text per level (the rule name where a level has none). */
+  levelNames?: Readonly<Record<string, string>>;
+  /** Per device, the levels a user's own rule already reports at the very same limit. */
+  muted?: MutedLevels;
+  /** The same, for a threshold rule with phases while it reads `tagKey` because no phase is good. */
+  mutedFallback?: MutedLevels;
 }
 
 export interface ThresholdRule extends RuleBase {
@@ -104,7 +122,9 @@ export type SystemCheck =
   | 'rule_unresolved'
   | 'demand_peak_reset'
   | 'line_down'
-  | 'line_gap';
+  | 'line_gap'
+  | 'partial_read'
+  | 'energy_held';
 export interface SystemRule extends RuleBase {
   type: 'system';
   check: SystemCheck;
@@ -125,7 +145,10 @@ export interface DemandMdiRule extends RuleBase {
 }
 export interface PfRule extends RuleBase {
   type: 'pf_min';
+  /** The alarm level when `twoLevel` (level `lolo`), else the only limit (level `on`). */
   min: number;
+  /** `twoLevel` only: the warning level (level `lo`); above `min`. */
+  warnMin?: number;
   lagOnly: boolean;
   minLoadKw?: number;
   deadband?: Deadband;
@@ -154,6 +177,8 @@ export type EngineRule =
 export interface DeviceInfo {
   /** Contract maximum demand in kW (hierarchy `contract_mdi_kw`). */
   contractMdiKw?: number | null;
+  /** The site's MDI warning level (%), for a demand rule without its own; null = built-in. */
+  mdiAlarmPct?: number | null;
   ratedCurrentA?: number | null;
   /** Multiply `p_*` readings by this to get kW. */
   kwFactor?: number;
@@ -167,6 +192,9 @@ export interface ValueDelta {
   q: number;
   /** Sample time (ms); defaults to the batch time. */
   t?: number;
+  /** Catch-up only: lowest and highest good reading of the minute `v` is the average of. */
+  min?: number | null;
+  max?: number | null;
 }
 
 export interface EngineEvent {
@@ -182,6 +210,9 @@ export interface TagSample {
   v: number | null;
   q: number;
   t: number;
+  /** Set by the catch-up replay only (see `ValueDelta`). */
+  min?: number | null;
+  max?: number | null;
 }
 export interface DeviceCache {
   online: boolean | null;
@@ -249,6 +280,8 @@ export interface InstanceSnapshot {
   /** Only the most severe active level of a rule+device is highlighted. */
   highlighted: boolean;
   incidentId: string | null;
+  /** Facts a built-in check keeps with its alarm (the data-gap record: its meters and their gaps). */
+  extra?: Record<string, unknown>;
 }
 
 export interface TransitionInfo {

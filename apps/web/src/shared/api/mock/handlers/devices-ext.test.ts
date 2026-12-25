@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as engine from '../engine';
-import { deviceExtHandler, resetMockDeviceSettings } from './devices-ext';
+import {
+  MOCK_RETIRED,
+  deviceExtHandler,
+  mockRetiredAt,
+  resetMockDeviceSettings,
+  resetMockRetirement,
+} from './devices-ext';
 
 const call = (path: string, method = 'GET', body?: unknown) =>
   deviceExtHandler({ path, method, body, url: new URL(`http://x${path}`), headers: new Headers() });
@@ -23,6 +29,11 @@ describe('mock device settings handler', () => {
       nominalVoltageV: null,
       ratedKva: null,
       wiring: null,
+      maxKw: null,
+      ctPrimaryA: null,
+      lineVoltageV: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: 'default',
       updatedAt: null,
       updatedBy: null,
     });
@@ -48,11 +59,38 @@ describe('mock device settings handler', () => {
     });
   });
 
+  it('keeps the three guard settings and answers with the limit they give', async () => {
+    const a = await call(`/devices/${id}/settings`, 'PUT', {
+      ctPrimaryA: 800,
+      lineVoltageV: 400,
+    })!.json();
+    expect(a).toMatchObject({ ctPrimaryA: 800, maxKwSource: 'derived' });
+    expect(Math.round(a.effectiveMaxKw)).toBe(554);
+    const b = await call(`/devices/${id}/settings`, 'PUT', { maxKw: 90 })!.json();
+    expect(b).toMatchObject({ maxKw: 90, effectiveMaxKw: 90, maxKwSource: 'entered' });
+  });
+
   it('PUT answers 400 for empty, non-positive, unknown or non-numeric bodies and keeps the data', async () => {
     await call(`/devices/${id}/settings`, 'PUT', { ratedKva: 5 });
     for (const bad of [{}, { ratedKva: 0 }, { ratedKva: '5' }, { colour: 'red' }, undefined]) {
       expect(call(`/devices/${id}/settings`, 'PUT', bad)!.status).toBe(400);
     }
     expect((await call(`/devices/${id}/settings`)!.json()).ratedKva).toBe(5);
+  });
+});
+
+describe('mock retirement handler (C-4)', () => {
+  beforeEach(() => resetMockRetirement());
+
+  it('keeps what was saved and refuses a date in the future', async () => {
+    const path = `/devices/${MOCK_RETIRED.placed.id}/retirement`;
+    expect((await call(path)!.json()).lastGoodAt).toMatch(/T05:15:00\.000Z$/);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBeNull();
+    const retiredAt = '2025-03-12T00:00:00.000Z';
+    expect(call(path, 'PUT', { retiredAt })!.status).toBe(200);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
+    const future = new Date(Date.now() + 86_400_000).toISOString();
+    expect(call(path, 'PUT', { retiredAt: future })!.status).toBe(400);
+    expect(mockRetiredAt(MOCK_RETIRED.placed.id)).toBe(retiredAt);
   });
 });

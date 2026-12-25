@@ -2,6 +2,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -124,8 +125,10 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
   });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const get = async (url: string): Promise<{ status: number; body: any }> => {
+  const get = async (url: string, status = 200): Promise<{ status: number; body: any }> => {
     const res = await app.inject({ method: 'GET', url: `/api/v1${url}` });
+    // a wrong route or a refused query must not pass as an answer
+    expect({ url, status: res.statusCode }).toEqual({ url, status });
     return { status: res.statusCode, body: res.json() };
   };
   const nodeTotals = async (win: string): Promise<Record<string, number | null>> => {
@@ -145,6 +148,15 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
     expect(t['area1']).toBe(10 * 2 * DAY_KWH);
     // plant = live + retired-with-date (5 days) + area1; the retired meter without a date adds nothing
     expect(t['plant']).toBe(10 * DAY_KWH + 5 * DAY_KWH + 10 * 2 * DAY_KWH);
+  });
+
+  it('retired in the middle of a month: the month keeps the energy up to that moment, nothing after', async () => {
+    const r = await get(
+      '/energy/nodes?tagKey=e_act_del&grain=month&from=2025-03-01T00:00:00Z&to=2025-04-01T00:00:00Z',
+    );
+    expect(r.status).toBe(200);
+    const meter = r.body.nodes.find((n: { nodeId: string }) => n.nodeId === 'n-ret');
+    expect(meter.total).toBe(5 * DAY_KWH);
   });
 
   it('a report entirely before the retirement counts the meter fully', async () => {
@@ -205,21 +217,24 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
     });
 
     it('cost of the meter node: the energy of the pieces adds up to the whole', async () => {
-      const t = await app.inject({
-        method: 'PUT',
-        url: '/api/v1/cost/tariff',
-        headers: { 'content-type': 'application/json' },
-        payload: JSON.stringify({
-          schemaVersion: 1,
-          currency: 'PKR',
-          peakWindows: [{ startHour: 18, endHour: 22 }],
-          peakRatePerKwh: 41,
-          offPeakRatePerKwh: 32,
-          mdiRatePerKw: 1250,
-          fixedChargePerMonth: 150000,
-        }),
+      const send: Send = async (method, url, body) => {
+        const res = await app.inject({
+          method,
+          url: `/api/v1${url}`,
+          headers: body === undefined ? {} : { 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+        });
+        return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+      };
+      await setRates(send, {
+        schemaVersion: 1,
+        currency: 'PKR',
+        peakWindows: [{ startHour: 18, endHour: 22 }],
+        peakRatePerKwh: 41,
+        offPeakRatePerKwh: 32,
+        mdiRatePerKw: 1250,
+        fixedChargePerMonth: 150000,
       });
-      expect(t.statusCode).toBe(200);
       const kwh = async (k: keyof typeof P) => {
         const [f, to] = P[k];
         const r = await get(`/cost?from=${f}&to=${to}&nodeIds=n-ret`);
@@ -415,6 +430,81 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
       expect((await put('g-ret', {})).status).toBe(400);
     });
 
+    it('refuses a date in the future (400) and writes nothing (answer 87)', async () => {
+      const before = (await get('/hierarchy')).body.retired;
+      const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+      expect((await put('g-ret', { retiredAt: tomorrow })).status).toBe(400);
+      expect((await get('/hierarchy')).body.retired).toEqual(before);
+    });
+
+    it('suggests the last good reading, read from history, then from the stored value', async () => {
+      const at = async (id: string) => (await get(`/devices/${id}/retirement`)).body.lastGoodAt;
+      // g-ret still sends its counter after its date: the newest good counter minute is later than the analog one
+      expect(await at('g-ret')).toBe('2025-03-20T00:00:00.000Z');
+      expect((await get('/devices/nope/retirement', 404)).status).toBe(404);
+      const c = new Client({ connectionString: fixture.dsn });
+      await c.connect();
+      try {
+        // g-sug: its counter stops at noon on the 14th, its analog values run to 23:59
+        await c.query(
+          `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+           VALUES ('g-sug', 's1', 'Suggest', 'generic', 92, 'tcp1', false)`,
+        );
+        await c.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter)
+           VALUES ('g-sug', 'e_act_del', 'Wh', true), ('g-sug', 'p_total', 'W', false)`,
+        );
+        await c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T23:59:00Z', id, 100, 99, 101, 6, 6, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'p_total'`,
+        );
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T12:00:00Z', id, 1000, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'e_act_del'`,
+        );
+        expect(await at('g-sug')).toBe('2025-03-14T23:59:00.000Z'); // no stored row: the history search
+        // none of these is a good reading of the meter: all analog values bad, a time not yet come,
+        // an analog row on the counter tag, a counter reading of bad quality, without a value, or not yet come
+        await c.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT b, t.id, v.x, v.x, v.x, g, 6, 0
+             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 'p_total', 0, NULL::float8),
+                          (date_trunc('minute', now()) + INTERVAL '2 hours', 'p_total', 6, 1),
+                          (TIMESTAMPTZ '2025-03-16T00:01:00Z', 'e_act_del', 6, 1)) AS r(b, k, g, av)
+             CROSS JOIN LATERAL (SELECT r.av AS x) v
+             JOIN tag t ON t.device_id = 'g-sug' AND t.key = r.k`,
+        );
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT r.t, t.id, r.v, r.q
+             FROM (VALUES (TIMESTAMPTZ '2025-03-16T00:00:00Z', 2000::numeric, 3),
+                          (TIMESTAMPTZ '2025-03-16T00:01:00Z', NULL::numeric, 0),
+                          (date_trunc('minute', now()) + INTERVAL '2 hours', 3000::numeric, 0)) AS r(t, v, q)
+             JOIN tag t ON t.device_id = 'g-sug' AND t.key = 'e_act_del'`,
+        );
+        expect(await at('g-sug')).toBe('2025-03-14T23:59:00.000Z');
+        // the stored value of migration 0026 (F-17) takes the place of the analog search
+        await c.query(`INSERT INTO device_last_good VALUES ('g-sug', '2025-03-14T13:00:00Z')`);
+        expect(await at('g-sug')).toBe('2025-03-14T13:00:00.000Z');
+        // and a later counter reading still wins over it, rounded down to the minute
+        await c.query(
+          `INSERT INTO counter_reading (time, tag_id, value, quality)
+           SELECT TIMESTAMPTZ '2025-03-14T13:01:42Z', id, 1100, 0
+             FROM tag WHERE device_id = 'g-sug' AND key = 'e_act_del'`,
+        );
+        expect(await at('g-sug')).toBe('2025-03-14T13:01:00.000Z');
+      } finally {
+        await c.end();
+      }
+    });
+
+    it('refuses a date only a few minutes ahead as well', async () => {
+      const soon = new Date(Date.now() + 5 * 60_000).toISOString();
+      expect((await put('g-nodate', { retiredAt: soon })).status).toBe(400);
+    });
+
     it('writes an audit row', async () => {
       const c = new Client({ connectionString: fixture.dsn });
       await c.connect();
@@ -435,6 +525,65 @@ describe('retired meters count until their retirement date (C-4, OD-05) e2e', ()
         await c.end();
       }
     });
+  });
+
+  it('off and on again keeps the record; totals are those of a live meter, as before (answer 93)', async () => {
+    const url = `/energy/nodes?tagKey=e_act_del&${ALL}`;
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    const sql = (q: string) => c.query(q);
+    const history = async () =>
+      (
+        await sql(
+          `SELECT retired_at FROM app.device_retirement_history WHERE device_id = 'g-ret' ORDER BY id`,
+        )
+      ).rows.map((r) => (r.retired_at as Date).toISOString());
+    try {
+      // while retired the meter has five of its ten days
+      expect((await nodeTotals(ALL))['n-ret']).toBe(5 * DAY_KWH);
+      await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
+      const live = (await get(url)).body;
+      expect((await nodeTotals(ALL))['n-ret']).toBe(10 * DAY_KWH);
+      expect((await nodeTotals(ALL))['n-live']).toBe(10 * DAY_KWH);
+      // the kept record changes nothing: the same answer with the record taken away
+      await sql(`CREATE TEMP TABLE keep AS SELECT * FROM app.device_retirement_history`);
+      await sql(`DELETE FROM app.device_retirement_history`);
+      expect((await get(url)).body).toEqual(live);
+      await sql(`INSERT INTO app.device_retirement_history SELECT * FROM keep`);
+      expect((await get(url)).body).toEqual(live);
+      const first = await history();
+      expect(first.length).toBeGreaterThan(0);
+      // retired a second time, with another date, then back on: both records stay
+      await sql(`UPDATE device SET enabled = false WHERE id = 'g-ret'`);
+      await sql(`SELECT * FROM app.device_retirement_set('g-ret', '2025-03-17T00:00:00Z', 'u1')`);
+      await sql(`UPDATE device SET enabled = true WHERE id = 'g-ret'`);
+      expect(await history()).toEqual([...first, '2025-03-17T00:00:00.000Z']);
+      expect((await get(url)).body).toEqual(live);
+    } finally {
+      await c.end();
+    }
+  });
+
+  it('lists a retired meter that is not placed in the tree (answer 88)', async () => {
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('g-loose', 's1', 'Loose', 'generic', 91, 'tcp1', false)`,
+      );
+    } finally {
+      await c.end();
+    }
+    const h = (await get('/hierarchy')).body;
+    expect(h.retiredUnplaced).toContainEqual({
+      id: 'g-loose',
+      name: 'Loose',
+      enabled: false,
+      retiredAt: null,
+    });
+    expect(h.retiredUnplaced.map((d: { id: string }) => d.id)).not.toContain('g-nodate');
+    expect(h.unassigned.map((d: { id: string }) => d.id)).not.toContain('g-loose');
   });
 
   it('turning a meter back on clears its date (so a later retirement starts without one)', async () => {

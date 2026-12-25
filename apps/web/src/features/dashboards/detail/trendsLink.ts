@@ -1,3 +1,4 @@
+import { productionDayAt } from '@qtech-ems/contracts';
 import { toDateInput, type DetailPeriod } from './detailPeriod';
 
 const ENERGY_TAGS = ['e_act_del', 'e_act_rec', 'e_react_del'];
@@ -27,10 +28,16 @@ export function trendsHref(
     case 'last_30d':
       q.set('preset', '30d');
       break;
-    default:
+    default: {
       q.set('preset', 'custom');
-      q.set('from', toDateInput(period.current.from));
-      q.set('to', toDateInput(period.current.to - 1));
+      // a window cut on the production day is named by the date each production day starts
+      const date = (ms: number) =>
+        period.cut
+          ? productionDayAt(period.cut.rules, period.cut.timeZone, ms).label
+          : toDateInput(ms);
+      q.set('from', date(period.current.from));
+      q.set('to', date(period.current.to - 1));
+    }
   }
   return `/trends/energy?${q.toString()}`;
 }

@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -159,8 +160,10 @@ type Sink struct {
 
 	flushMu sync.Mutex // serialises flushes (run loop and Close)
 
-	stateMu     sync.Mutex // guards lastAttempt
+	stateMu     sync.Mutex // guards lastAttempt, insecureMsg, insecureLog
 	lastAttempt time.Time
+	insecureMsg string
+	insecureLog time.Time
 	up          atomic.Bool
 	bufOK       atomic.Bool
 
@@ -479,6 +482,9 @@ func (s *Sink) warnSkipped(res storage.WriteResult) {
 		s.log.Warn("sink: database skipped rows without tag/device rows",
 			"unknown_tags", res.UnknownTags, "unknown_event_devices", res.UnknownEventDevices)
 	}
+	if res.Held > 0 {
+		s.log.Warn("sink: readings of held counters were not stored; run the unit correction", "held_readings", res.Held)
+	}
 }
 
 // splitChunk takes up to n rows from b in the order samples, aggregates,
@@ -515,13 +521,20 @@ func (s *Sink) ensureUp(ctx context.Context, force bool) bool {
 	s.stateMu.Unlock()
 
 	if err := s.st.Ping(ctx); err != nil {
-		s.log.Debug("sink: database not reachable", "err", err)
+		if !s.logInsecure(err) {
+			s.log.Debug("sink: database not reachable", "err", err)
+		}
 		return false
 	}
 	if err := s.st.Sync(ctx, s.spec); err != nil {
-		s.log.Warn("sink: config sync failed", "err", err)
+		if !s.logInsecure(err) {
+			s.log.Warn("sink: config sync failed", "err", err)
+		}
 		return false
 	}
+	s.stateMu.Lock()
+	s.insecureMsg = ""
+	s.stateMu.Unlock()
 	s.addCounter(func(c *Stats) { c.Syncs++ })
 	s.up.Store(true)
 	metrics.DBUp.Set(1)
@@ -529,6 +542,31 @@ func (s *Sink) ensureUp(ctx context.Context, force bool) bool {
 	select {
 	case s.bfWake <- struct{}{}:
 	default:
+	}
+	return true
+}
+
+// insecureLogEvery is how often an unchanged certificate problem is repeated.
+const insecureLogEvery = 10 * time.Minute
+
+// logInsecure logs a certificate or secure-connection problem at error level:
+// when it starts, when it changes and then every insecureLogEvery. It reports
+// false for any other error.
+func (s *Sink) logInsecure(err error) bool {
+	if !errors.Is(err, storage.ErrSecureConnection) {
+		return false
+	}
+	// Go puts the time of the attempt into the text of an expired certificate:
+	// cut it off, or every retry looks like a new problem.
+	key, _, _ := strings.Cut(err.Error(), ": current time")
+	s.stateMu.Lock()
+	again := key != s.insecureMsg || time.Since(s.insecureLog) >= insecureLogEvery
+	if again {
+		s.insecureMsg, s.insecureLog = key, time.Now()
+	}
+	s.stateMu.Unlock()
+	if again {
+		s.log.Error("sink: DATABASE CERTIFICATE OR SECURE CONNECTION PROBLEM; meters are still read and readings are kept in the local buffer until it is fixed", "err", err)
 	}
 	return true
 }

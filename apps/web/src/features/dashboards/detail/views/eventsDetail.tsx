@@ -7,6 +7,7 @@ import {
   SEVERITY_STYLE,
   describeEvent,
   flattenPages,
+  isHousekeeping,
   kindMeta,
   type Severity,
 } from '@/features/events/model';
@@ -68,9 +69,10 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
 
   const names = new Map((devices.data ?? []).map((x) => [x.id, x.name]));
   const to = Math.min(period.current.to, period.now + 1);
-  const inPeriod = eventsInPeriod(all, period.current.from, to, ctx.deviceIds);
+  const real = all.filter((e) => !isHousekeeping(e));
+  const inPeriod = eventsInPeriod(real, period.current.from, to, ctx.deviceIds);
   const rows = inPeriod.map((e) => {
-    const m = kindMeta(e.kind);
+    const m = kindMeta(e.kind, e.detail);
     return {
       e,
       t: Date.parse(e.time),
@@ -99,16 +101,19 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
   const devIds = [...new Set(rows.flatMap((r) => (r.e.deviceId ? [r.e.deviceId] : [])))];
   const affected = new Set(shown.flatMap((r) => (r.e.deviceId ? [r.e.deviceId] : []))).size;
 
+  // "Last 24 h" starts inside an hour and its hour bars start at the first whole one: the events of the part
+  // hour before it get a bar of their own
+  const first = period.buckets[0];
+  const partHour = period.grain === 'hour' && first !== undefined && first > period.current.from;
+  const bars = partHour ? [first - 3_600_000, ...period.buckets] : period.buckets;
+  const step = period.grain === 'hour' ? 3_600_000 : 86_400_000;
   const idx = (t: number) =>
     Math.min(
-      period.buckets.length - 1,
-      Math.max(
-        0,
-        Math.floor((t - period.current.from) / (period.grain === 'hour' ? 3_600_000 : 86_400_000)),
-      ),
+      bars.length - 1,
+      Math.max(0, Math.floor((t - (bars[0] ?? period.current.from)) / step)),
     );
   const counts = SEVERITIES.map((s) => {
-    const arr = Array<number>(period.buckets.length).fill(0);
+    const arr = Array<number>(bars.length).fill(0);
     for (const r of shown) if (r.sev === s) arr[idx(r.t)]! += 1;
     return arr;
   });
@@ -119,9 +124,7 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
     info: palette.info,
     idle: palette.nd,
   };
-  const cats = period.buckets.map((t) =>
-    period.grain === 'hour' ? hhmm(t) : dayLabel(t).slice(4),
-  );
+  const cats = bars.map((t) => (period.grain === 'hour' ? hhmm(t) : dayLabel(t).slice(4)));
   const option = buildBarOption({
     categories: cats,
     series: SEVERITIES.flatMap((s, i) =>

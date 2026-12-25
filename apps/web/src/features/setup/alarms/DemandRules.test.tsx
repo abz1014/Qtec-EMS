@@ -392,6 +392,24 @@ describe('demand source on the alarm rules page', () => {
     expect(await screen.findByText(/turn it off to avoid duplicate alarms/)).toBeInTheDocument();
   });
 
+  it('says what empty and filled demand boxes do, and that the alarm level is High', async () => {
+    const { qc } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    await waitFor(() =>
+      expect(c).toHaveTextContent(
+        'Both empty: warns at 85 %, alarms at 90 % (Limits and targets). Only "Warn at" filled: no alarm level. Only "Alarm at" filled: also warns at 90 %.',
+      ),
+    );
+    expect(c).not.toHaveTextContent('Empty: automatic');
+    const priority = within(c).getByLabelText('Priority');
+    expect(priority).toHaveAccessibleDescription('The alarm level is always High.');
+    fireEvent.change(within(c).getByLabelText(/^Warn at/), { target: { value: '80' } });
+    expect(priority).toHaveAccessibleDescription('The alarm level is always High.');
+    fireEvent.change(within(c).getByLabelText(/^Alarm at/), { target: { value: '' } });
+    expect(c).not.toHaveTextContent('The alarm level is always High.');
+  });
+
   it('tells the user a level clears 2 points below its setting', async () => {
     const { qc } = backend('engineer');
     wrap(qc, <AlarmRulesPage />);

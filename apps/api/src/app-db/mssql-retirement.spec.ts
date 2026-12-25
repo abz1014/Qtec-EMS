@@ -9,4 +9,9 @@ describe('MssqlHierarchyRepository retirement dates (C-4, OD-05)', () => {
     expect((err as NotImplementedException).getStatus()).toBe(501);
     expect((err as Error).message).toMatch(/SQL Server/);
   });
+
+  it('answers the same for the suggested date', async () => {
+    const repo = Object.create(MssqlHierarchyRepository.prototype) as MssqlHierarchyRepository;
+    await expect(repo.lastGoodReading()).rejects.toBeInstanceOf(NotImplementedException);
+  });
 });

@@ -1201,7 +1201,9 @@
       ]
     },
     "subTables": [],
-    "notes": []
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period)."
+    ]
   },
   "demand_mdi/node-prod": {
     "title": "Demand / MDI",
@@ -1263,6 +1265,7 @@
     },
     "subTables": [],
     "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
       "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
     ]
   },
@@ -1326,6 +1329,7 @@
     },
     "subTables": [],
     "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
       "Some selected meters are already included in a parent total and were counted once.",
       "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
     ]
@@ -1390,6 +1394,7 @@
     },
     "subTables": [],
     "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
       "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
     ]
   },
@@ -1452,7 +1457,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Old pump: retired meter, showing its own history (not counted in any total)."
+    ]
   },
   "demand_mdi/retired-in-mix": {
     "title": "Demand / MDI",
@@ -1513,7 +1521,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Old pump: Retired meter: not counted in totals."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Old pump: Retired meter: not counted in totals."
+    ]
   },
   "demand_mdi/unassigned-alone": {
     "title": "Demand / MDI",
@@ -1574,7 +1585,9 @@
       ]
     },
     "subTables": [],
-    "notes": []
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period)."
+    ]
   },
   "demand_mdi/unassigned-in-mix": {
     "title": "Demand / MDI",
@@ -1636,6 +1649,7 @@
     },
     "subTables": [],
     "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
       "With several meters the peak is the sum of the meter peaks. The meters may peak at different times, so it can be higher than the real combined peak."
     ]
   },
@@ -1698,7 +1712,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Old pump: retired meter, showing its own history (not counted in any total)."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Old pump: retired meter, showing its own history (not counted in any total)."
+    ]
   },
   "demand_mdi/unknown-node": {
     "error": "A selected node no longer exists."
@@ -1765,7 +1782,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Scrapped meter: retired meter, showing its own history (not counted in any total)."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Scrapped meter: retired meter, showing its own history (not counted in any total)."
+    ]
   },
   "demand_mdi/unplaced-retired-in-mix": {
     "title": "Demand / MDI",
@@ -1826,7 +1846,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Scrapped meter: Retired meter: not counted in totals."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Scrapped meter: Retired meter: not counted in totals."
+    ]
   },
   "demand_mdi/site-with-unplaced-retired-empty": {
     "title": "Demand / MDI",
@@ -1891,7 +1914,9 @@
       ]
     },
     "subTables": [],
-    "notes": []
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period)."
+    ]
   },
   "demand_mdi/retired-only-area": {
     "title": "Demand / MDI",
@@ -1948,7 +1973,11 @@
       "rows": []
     },
     "subTables": [],
-    "notes": ["Annex: no meters below it, so it has no data.", "The selection has no active meter."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Annex: no meters below it, so it has no data.",
+      "The selection has no active meter."
+    ]
   },
   "demand_mdi/retired-only-area-in-mix": {
     "title": "Demand / MDI",
@@ -2009,7 +2038,10 @@
       ]
     },
     "subTables": [],
-    "notes": ["Annex: no meters below it, so it has no data."]
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period).",
+      "Annex: no meters below it, so it has no data."
+    ]
   },
   "demand_mdi/this-month-preset": {
     "title": "Demand / MDI",
@@ -2074,7 +2106,9 @@
       ]
     },
     "subTables": [],
-    "notes": []
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period)."
+    ]
   },
   "demand_mdi/hourly-one-day": {
     "title": "Demand / MDI",
@@ -2188,7 +2222,9 @@
       ]
     },
     "subTables": [],
-    "notes": []
+    "notes": [
+      "Days are cut at midnight. A month is the calendar month from the 1st at 00:00 (the billing period)."
+    ]
   },
   "demand_mdi/custom-bad-range": {
     "error": "Choose a valid start and end for the custom range."
@@ -3137,9 +3173,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3192,9 +3228,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3242,9 +3278,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3292,9 +3328,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "2",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "2/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3342,9 +3378,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3392,9 +3428,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3442,9 +3478,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "1/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3489,9 +3525,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3538,9 +3574,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 2"
+        "label": "Meters online",
+        "value": "1/2",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3590,9 +3626,9 @@
         "note": "0 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "0/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3646,9 +3682,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "0",
-        "unit": "of 0"
+        "label": "Meters online",
+        "value": "0/0",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3693,9 +3729,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "1",
-        "unit": "of 1"
+        "label": "Meters online",
+        "value": "1/1",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3740,9 +3776,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",
@@ -3795,9 +3831,9 @@
         "note": "1 retired excluded"
       },
       {
-        "label": "Online now",
-        "value": "3",
-        "unit": "of 5"
+        "label": "Meters online",
+        "value": "3/5",
+        "unit": ""
       },
       {
         "label": "Offline now",

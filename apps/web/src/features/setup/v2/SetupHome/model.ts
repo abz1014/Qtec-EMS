@@ -1,5 +1,4 @@
 import {
-  ALARM_FALLBACKS,
   ALARM_KINDS,
   isTariffConfigured,
   type AlarmKind,
@@ -10,7 +9,11 @@ import {
   type TariffDoc,
   type UserDto,
   type WeatherLocation,
+  resolveLimit,
+  type LimitName,
+  type SiteLimits,
 } from '@qtech-ems/contracts';
+import { billWords, NOT_ON_SQL_SERVER } from '../bill/model';
 
 const NUM = new Intl.NumberFormat('en-PK', { maximumFractionDigits: 3 });
 /** `en-PK` grouping, e.g. 1,100. */
@@ -109,6 +112,11 @@ const RULE_LABEL: Record<AlarmKind, string> = {
   comm_loss: 'Communication loss',
 };
 
+const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+
+/** A demand rule document read as a W5 row, with what a W5 row cannot hold. */
+type DemandRow = AlarmRule & { highPct?: number; alarmPriority?: string };
+
 /** "30 s" / "5 min" / "1 h". */
 export function delayText(s: number): string {
   if (s < 60) return `${s} s`;
@@ -116,42 +124,68 @@ export function delayText(s: number): string {
   return `${Math.round((s / 3600) * 10) / 10} h`;
 }
 
-export function ruleCondition(r: AlarmRule, contractMdiKw: number | null | undefined): string {
+export function ruleCondition(
+  r: AlarmRule,
+  contractMdiKw: number | null | undefined,
+  site?: Partial<SiteLimits>,
+): string {
   const p = r.params;
+  // N-12: a rule with every value empty warns at the first limit and alarms at the second
+  const two = Object.values(p).every((v) => v === null || v === undefined);
+  const of = (n: LimitName) => resolveLimit(n, site).value;
   switch (r.kind) {
     case 'voltage_ln': {
-      const tol = p.tolPct ?? ALARM_FALLBACKS.tolPct;
-      return `Outside ${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} % of nominal`;
+      const band = (tol: number) => `${fmtNum(100 - tol)} % to ${fmtNum(100 + tol)} %`;
+      const tol = p.tolPct ?? of('voltageAlarmPct');
+      const warn = two && of('voltageWarnPct') < tol;
+      return `Outside ${band(tol)} of nominal${warn ? ` (warning outside ${band(of('voltageWarnPct'))})` : ''}`;
     }
     case 'frequency': {
-      const nom = p.nominalHz ?? ALARM_FALLBACKS.nominalHz;
-      const tol = p.tolHz ?? ALARM_FALLBACKS.tolHz;
-      return `Outside ${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
+      const nom = p.nominalHz ?? of('freqNominalHz');
+      const band = (tol: number) => `${fmtNum(nom - tol)} to ${fmtNum(nom + tol)} Hz`;
+      if (!two) return `Outside ${band(p.tolHz ?? of('freqWarnHz'))}`;
+      const warn = of('freqWarnHz') < of('freqAlarmHz');
+      return `Outside ${band(of('freqAlarmHz'))}${warn ? ` (warning outside ${band(of('freqWarnHz'))})` : ''}`;
     }
-    case 'power_factor':
-      return `Below ${fmtNum(p.min ?? ALARM_FALLBACKS.pfMin)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}`;
+    case 'power_factor': {
+      const min = p.min ?? of('pfAlarmMin');
+      const warn = two && of('pfWarnMin') > min;
+      return `Below ${fmtNum(min)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}${warn ? ` (warning below ${fmtNum(of('pfWarnMin'))})` : ''}`;
+    }
     case 'demand_mdi': {
-      const pct = p.pct ?? ALARM_FALLBACKS.mdiPct;
+      // a demand rule document with only "Alarm at" also warns, at the site's alarm value
+      const doc = r as DemandRow;
+      const own = doc.highPct;
+      const pct = own ?? p.pct ?? of('mdiAlarmPct');
+      const at = own === undefined ? of('mdiWarnPct') : of('mdiAlarmPct');
+      const warn = two && at < pct;
+      const note = warn
+        ? ` (warning above ${fmtNum(at)} %; the alarm is ${PRIORITY_TEXT[doc.alarmPriority ?? 'high']})`
+        : '';
       return contractMdiKw
-        ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)`
-        : `Above ${fmtNum(pct)} % of the contract MDI (not set)`;
+        ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)${note}`
+        : `Above ${fmtNum(pct)} % of the contract MDI (not set)${note}`;
     }
     default:
       return `No reply for ${delayText(r.raiseDelayS)}`;
   }
 }
 
-const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
-
 /**
  * The site-wide demand rule documents (B2.6w: the demand rule is no longer a W5 rule), shaped like a W5 demand rule
  * so the card reads them the same way. A rule on a part of the plant is not listed here.
  */
-export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): AlarmRule[] {
+export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): DemandRow[] {
   return (docs ?? [])
     .filter((d) => d.type === 'demand_mdi' && !d.legacy && !d.builtIn && d.scopeNodeId === null)
     .map((d) => {
-      const doc = d.doc as { warnPct?: unknown; delayOnS?: unknown; delayOffS?: unknown };
+      const doc = d.doc as {
+        warnPct?: unknown;
+        highPct?: unknown;
+        highPriority?: unknown;
+        delayOnS?: unknown;
+        delayOffS?: unknown;
+      };
       const num = (v: unknown, fallback: number) => (typeof v === 'number' ? v : fallback);
       return {
         id: d.id,
@@ -161,6 +195,10 @@ export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): Ala
         enabled: d.enabled,
         priority: d.priority as AlarmRule['priority'],
         params: { pct: typeof doc.warnPct === 'number' ? doc.warnPct : null },
+        ...(typeof doc.warnPct !== 'number' && typeof doc.highPct === 'number'
+          ? { highPct: doc.highPct }
+          : {}),
+        ...(typeof doc.highPriority === 'string' ? { alarmPriority: doc.highPriority } : {}),
         raiseDelayS: num(doc.delayOnS, 5),
         clearDelayS: num(doc.delayOffS, 30),
         updatedAt: d.updatedAt ?? '',
@@ -173,6 +211,7 @@ export function ruleRows(
   rules: readonly AlarmRule[],
   contractMdiKw: number | null | undefined,
   demandDocs: readonly AlarmRule[] = [],
+  site?: Partial<SiteLimits>,
 ): RuleRow[] {
   const order = (k: AlarmKind) => ALARM_KINDS.indexOf(k);
   return [...rules, ...demandDocs]
@@ -180,7 +219,7 @@ export function ruleRows(
     .map((r) => ({
       id: r.id,
       rule: RULE_LABEL[r.kind],
-      condition: ruleCondition(r, contractMdiKw),
+      condition: ruleCondition(r, contractMdiKw, site),
       priority: PRIORITY_TEXT[r.priority] ?? r.priority,
       enabled: r.enabled,
     }));
@@ -204,7 +243,8 @@ export function usersForCard<T extends Pick<UserDto, 'disabled' | 'lockedUntil'>
 export type TileState = 'ready' | 'not_set' | 'preview';
 
 export interface TileModel {
-  id: 'supply' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi';
+  id:
+    'supply' | 'bill' | 'tariff' | 'production' | 'weather' | 'audit' | 'security' | 'kpi' | 'held';
   title: string;
   /** Route the tile opens; null for a preview tile. */
   to: string | null;
@@ -226,6 +266,10 @@ export interface TileInputs {
   loaded: { supply: boolean; tariff: boolean; weather: boolean };
   /** How many KPI input entries are stored; undefined while loading (B5.7a). */
   kpiEntries?: number;
+  /** The utility connections of the site (F-4); undefined while loading or where they are not available. */
+  bills?: readonly { currentBill: { startDate: string; lastDate: string } }[];
+  /** SQL Server: there are no utility connections. */
+  billsUnavailable?: boolean;
   /** The running rule of the production calendar (F-1); undefined while loading. */
   productionDay?: { dayStart: string; shifts: number };
 }
@@ -260,6 +304,20 @@ export function tileModels(i: TileInputs): TileModel[] {
       value: supplyValue,
       description: 'The utility supply and transformer feeding the site, in the hierarchy editor.',
       state: st(i.supplyNames.length > 0, i.loaded.supply),
+    },
+    {
+      id: 'bill',
+      title: 'Utility connection (bill)',
+      to: '/setup/utility-connection',
+      value: i.billsUnavailable
+        ? NOT_ON_SQL_SERVER
+        : !i.bills
+          ? dash
+          : i.bills.length === 1
+            ? `This bill: ${billWords(i.bills[0]!.currentBill)}`
+            : `${i.bills.length} connections`,
+      description: 'Main meters, bill dates and sanctioned load of each electricity bill.',
+      state: 'ready',
     },
     {
       id: 'tariff',

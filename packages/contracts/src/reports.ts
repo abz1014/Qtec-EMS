@@ -7,7 +7,8 @@
  */
 import { z } from "zod";
 import { PeriodPresetSchema } from "./periodSchemas";
-import { bucketStarts, resolvePeriod, type PeriodGrain } from "./periods";
+import { bucketStarts, type PeriodCut, type PeriodGrain } from "./periods";
+import { reportBucketStarts, reportRawRange } from "./reportPeriod";
 
 export const REPORT_TEMPLATE_IDS = [
   "energy_usage",
@@ -71,8 +72,8 @@ export const ReportParamsBaseSchema = /* @__PURE__ */ z.object({
       .array(/* @__PURE__ */ z.object({ kind: /* @__PURE__ */ z.enum(["device", "node"]), id: /* @__PURE__ */ z.string().min(1).max(64) }))
       .max(200)
       .default([]),
-    /** A preset, or "custom" with `from`/`to`. */
-    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("custom")]),
+    /** A preset, "last_week" (reports only: the Monday-based week before this one), or "custom" with `from`/`to`. */
+    period: /* @__PURE__ */ z.union([PeriodPresetSchema, /* @__PURE__ */ z.literal("last_week"), /* @__PURE__ */ z.literal("custom")]),
     /** Custom range, site ISO (+05:00); `to` is exclusive. Required, and only read, when period is "custom". */
     from: OffsetIso.optional(),
     to: OffsetIso.optional(),
@@ -117,22 +118,17 @@ export function reportRollup(
  * the bucket count. An empty source list counts as one source (the site total). A preset resolves against `now`.
  */
 export function estimateReportRows(
-  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources">,
-  opts: { now?: number; perSource?: boolean } = {},
+  params: Pick<ReportParams, "period" | "from" | "to" | "rollup" | "sources"> & { template?: ReportTemplateId },
+  opts: { now?: number; perSource?: boolean; cut?: PeriodCut | null } = {},
 ): number {
-  let from: number;
-  let to: number;
-  if (params.period === "custom") {
-    from = Date.parse(params.from ?? "");
-    to = Date.parse(params.to ?? "");
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
-  } else {
-    const c = resolvePeriod(params.period, opts.now ?? Date.now()).current;
-    from = c.from;
-    to = c.to;
-  }
-  const grain: PeriodGrain = reportRollup(from, to, params.rollup).rollup;
-  const buckets = bucketStarts(from, to, grain).length;
+  const w = reportRawRange({ template: "energy_usage", ...params }, opts.now ?? Date.now(), opts.cut);
+  if (params.period === "custom" && (!Number.isFinite(w.from) || !Number.isFinite(w.to) || w.to <= w.from)) return 0;
+  const grain: PeriodGrain = reportRollup(w.from, w.to, params.rollup).rollup;
+  // legacy count: the buckets from `from` to the end of the period, unclamped (a guard on size, not the report itself)
+  const starts = w.production
+    ? reportBucketStarts(w.from, w.to, grain, w.production).starts
+    : bucketStarts(w.from, w.to, grain);
+  const buckets = starts.length;
   return opts.perSource === false ? buckets : buckets * Math.max(1, params.sources.length);
 }
 
@@ -180,6 +176,8 @@ const Cell = /* @__PURE__ */ z.union([z.string().max(1000), z.number().finite(),
 const Table = /* @__PURE__ */ z.object({
   headers: /* @__PURE__ */ z.array(/* @__PURE__ */ z.string().max(200)).max(60),
   rows: /* @__PURE__ */ z.array(/* @__PURE__ */ z.array(Cell).max(60)).max(REPORT_MAX_RUN_ROWS),
+  /** Filled in by hand: the files keep the table on one page, with tall rows and wide empty columns. */
+  writeIn: /* @__PURE__ */ z.boolean().optional(),
 });
 
 /** Chart of a report document (mirrors the web `ReportChart`). */
@@ -218,6 +216,8 @@ export type ReportChart = z.infer<typeof ReportChartSchema>;
  */
 export const ReportModelSchema = /* @__PURE__ */ z.object({
   title: /* @__PURE__ */ z.string().max(200),
+  /** One line shown above the subtitle, such as why a commissioning report is incomplete. */
+  banner: /* @__PURE__ */ z.string().max(500).optional(),
   subtitle: /* @__PURE__ */ z.string().max(500),
   generatedAt: /* @__PURE__ */ z.string().min(10).max(40),
   generatedBy: /* @__PURE__ */ z.string().max(200),
@@ -225,12 +225,14 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
     siteName: /* @__PURE__ */ z.string().max(200),
     sourcesText: /* @__PURE__ */ z.string().max(1000),
     periodText: /* @__PURE__ */ z.string().max(200),
+    /** A line printed under the period (days from midnight while the dashboards count from the day start). */
+    periodNote: /* @__PURE__ */ z.string().max(200).optional(),
     rollupText: /* @__PURE__ */ z.string().max(100),
   }),
   /** Labels of the meta lines when "Site", "Sources", "Period" and "Rollup" do not fit the report (commissioning). */
   metaLabels: /* @__PURE__ */ z
     .object({
-      site: /* @__PURE__ */ z.string().max(40).optional(),
+      site: /* @__PURE__ */ z.string().max(40),
       sources: /* @__PURE__ */ z.string().max(40),
       period: /* @__PURE__ */ z.string().max(40),
       rollup: /* @__PURE__ */ z.string().max(40),

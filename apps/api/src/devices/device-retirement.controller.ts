@@ -3,6 +3,7 @@ import {
   Body,
   ConflictException,
   Controller,
+  Get,
   NotFoundException,
   Param,
   Put,
@@ -29,6 +30,17 @@ export class DeviceRetirementController {
     private readonly dataHealth: DataHealthService,
   ) {}
 
+  /** The time of the last good reading, suggested as the retirement date (owner answer 8). Writes nothing. */
+  @Get(':id/retirement')
+  @Requires('devices.retirement.write')
+  async suggestion(
+    @Param('id', DeviceIdPipe) id: string,
+  ): Promise<{ deviceId: string; lastGoodAt: string | null }> {
+    const at = await this.repo.lastGoodReading(id);
+    if (at === 'not_found') throw new NotFoundException(`device "${id}" not found`);
+    return { deviceId: id, lastGoodAt: at === null ? null : at.toISOString() };
+  }
+
   /** `retiredAt` an ISO instant sets the date, null clears it (the meter is then never counted). */
   @Put(':id/retirement')
   @Requires('devices.retirement.write')
@@ -40,6 +52,10 @@ export class DeviceRetirementController {
     const parsed = DeviceRetirementUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const at = parsed.data.retiredAt === null ? null : new Date(parsed.data.retiredAt);
+    if (at !== null && at.getTime() > Date.now()) {
+      // owner answer 87
+      throw new BadRequestException('a retirement date cannot be in the future');
+    }
     const res = await this.repo.setDeviceRetirement(id, at, req.user?.id ?? null);
     if (res.status === 'not_found') throw new NotFoundException(`device "${id}" not found`);
     if (res.status === 'not_retired') {

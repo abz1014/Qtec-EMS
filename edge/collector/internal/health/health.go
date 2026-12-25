@@ -179,6 +179,7 @@ type liveTag struct {
 	Quality string   `json:"quality"`
 	Time    string   `json:"time"`
 	AgeMS   int64    `json:"age_ms"`
+	Unit    string   `json:"unit,omitempty"` // counters only
 }
 
 type liveDevice struct {
@@ -212,6 +213,7 @@ func (s *Server) buildBody(now time.Time) liveBody {
 				Quality: e.Quality.String(),
 				Time:    e.Time.UTC().Format(time.RFC3339Nano),
 				AgeMS:   now.Sub(e.Time).Milliseconds(),
+				Unit:    e.Unit,
 			}
 			if e.Value != nil && (math.IsNaN(*e.Value) || math.IsInf(*e.Value, 0)) {
 				t.Value = nil

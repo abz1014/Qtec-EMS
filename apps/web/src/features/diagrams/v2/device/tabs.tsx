@@ -16,6 +16,8 @@ import {
   useSiteSettings,
   useTodayLabel,
 } from '@/shared/api/queries';
+import { useSingleConnection } from '@/features/setup/v2/bill/useBilling';
+import { deviceLimits, refSourceText, type Ref } from '../../device/limits';
 import type { Device, DeviceTag } from '@/shared/api/types';
 import { useHierarchy } from '@/shared/hierarchy';
 import { EM_DASH, fmtNumber } from '@/shared/lib/format';
@@ -405,9 +407,9 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   const hasTag = (k: string) => tags.some((t) => t.key === k);
 
   const kwhT = useDeviceEnergy(id, 'e_act_del', tFrom, tTo, energyOk);
-  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo, energyOk);
+  const kwhM = useDeviceEnergy(id, 'e_act_del', mFrom, mTo, energyOk, true);
   const kvT = useDeviceEnergy(id, 'e_react_del', tFrom, tTo, energyOk);
-  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo, energyOk);
+  const kvM = useDeviceEnergy(id, 'e_react_del', mFrom, mTo, energyOk, true);
   const totalKwh = counterToK(r['e_act_del']);
   const totalKvarh = counterToK(r['e_react_del']);
   const recKwh = counterToK(r['e_act_rec']);
@@ -420,6 +422,8 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
   const hierarchy = useHierarchy();
   const settings = useSiteSettings(hierarchy.data?.siteId);
   const mdi = settings.data?.contractMdiKw ?? null;
+  // with one utility connection the figure is typed on the bill page
+  const single = useSingleConnection();
 
   const trend = useRangeTrend(id, 'p_total', tFrom, toSiteIso(Math.min(now, today.to)), 1500);
   const demand = useMemo(
@@ -482,7 +486,11 @@ export function EnergyDemandTab({ id, name, readings: r, isTotal, tags }: TabPro
         <Tile
           label={isTotal ? 'Today peak vs contract MDI' : 'Today peak, share of contract MDI'}
           value={dash(share(peakKw), 1, '%')}
-          sub={mdi === null ? 'Contract MDI not set' : `contract MDI ${fmtNumber(mdi, 0)} kW`}
+          sub={
+            mdi === null
+              ? `Not set: Setup › ${single ? 'Utility connection (bill)' : 'Limits and targets'}`
+              : `contract MDI ${fmtNumber(mdi, 0)} kW`
+          }
         />
         <Tile
           label={isTotal ? 'Month peak vs contract MDI' : 'Month peak, share of contract MDI'}
@@ -649,6 +657,19 @@ export function SetupTab({
       : [['Wiring', settings?.wiring === 3 ? '3-wire' : '4-wire'] as [string, string]]),
     ['THD', state === 'none' ? NOT_MEASURED : 'Reported by the meter'],
   ];
+  const hierarchy = useHierarchy();
+  const limits = deviceLimits(tags, useSiteSettings(hierarchy.data?.siteId).data);
+  const ref = (x: Ref, unit: string) => `${x.value}${unit}${refSourceText(x.source)}`;
+  rows.push(
+    ['Nominal phase voltage', ref(limits.vln, ' V')],
+    ['Nominal line voltage', ref(limits.vll, ' V')],
+    ['Voltage alarm tolerance', ref(limits.vTolPct, ' %')],
+    ['Voltage unbalance limit', ref(limits.vUnbalanceMax, ' %')],
+    ['Nominal frequency', ref(limits.freqNominal, ' Hz')],
+    ['Frequency warning tolerance', ref(limits.freqTol, ' Hz')],
+    ['Current unbalance limit', ref(limits.iUnbalanceMax, ' %')],
+    ['Minimum power factor', ref(limits.pfMin, '')],
+  );
   return (
     <>
       <div className="dv-note dv-ro">
