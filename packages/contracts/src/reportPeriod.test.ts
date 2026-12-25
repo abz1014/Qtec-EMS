@@ -5,6 +5,7 @@ import { DEFAULT_CALENDAR_RULE } from "./productionCalendar";
 import { SITE_OFFSET_MS } from "./periods";
 import {
   REPORT_MIDNIGHT_TEMPLATES,
+  reportMidnightNote,
   reportBucketStarts,
   reportPeriodWindow,
   reportRangeText,
@@ -142,5 +143,51 @@ describe("the 62-day limit of a production-day window", () => {
     const w = window(from + 62 * 86_400_000 + 3_600_000);
     expect(w.production).toBeNull();
     expect(w.tooLongForProduction).toBe(true);
+  });
+});
+
+describe("reports and the screens (F-1d)", () => {
+  it("the report week stays Monday when the site's week starts on another day", () => {
+    for (const weekStartDay of [1, 3, 6, 7]) {
+      const c = { ...cut, weekStartDay };
+      expect(reportRawRange(p(), now, c).from).toBe(pkt(11, 30, 6));
+      expect(reportRawRange(p({ period: "last_week" }), now, c).from).toBe(pkt(11, 23, 6));
+    }
+  });
+
+  it.each([
+    ["today_over_yesterday", pkt(12, 3, 6)],
+    ["week_over_week", pkt(11, 30, 6)],
+    ["this_week_over_last", pkt(11, 30, 6)],
+  ])("%s follows the production day, as its screen does", (period, from) => {
+    expect(reportRawRange(p({ period }), now, cut).from).toBe(from);
+  });
+
+  const NOTE =
+    "Days in this report run from midnight to midnight. Dashboards count days from 06:00, so totals can differ a little.";
+
+  it.each(["last_7d", "last_30d", "this_year"])("%s says its days run from midnight", (preset) => {
+    const w = reportPeriodWindow(p({ period: preset }), now, cut);
+    expect(reportMidnightNote(preset, w.from, w.to, cut, now)).toBe(NOTE);
+  });
+
+  it("a custom range of dates says it too; a production-day range and other presets do not", () => {
+    expect(reportMidnightNote("custom", pkt(12, 1), pkt(12, 3), cut, now)).toBe(NOTE);
+    expect(reportMidnightNote("custom", pkt(12, 1, 6), pkt(12, 3, 6), cut, now)).toBeNull();
+    expect(reportMidnightNote("this_week", pkt(11, 30), pkt(12, 4), cut, now)).toBeNull();
+  });
+
+  it("there is no line on a site whose day starts at 00:00", () => {
+    const flat = {
+      rules: [
+        {
+          effectiveFrom: null,
+          dayStart: "00:00",
+          shifts: [{ name: "A", start: "00:00", lengthMinutes: 1440 }],
+        },
+      ],
+      timeZone: "Asia/Karachi",
+    };
+    expect(reportMidnightNote("last_30d", pkt(11, 4), pkt(12, 4), flat, now)).toBeNull();
   });
 });

@@ -1,11 +1,15 @@
 import {
+  buildCoverage,
+  coverageNote,
   bucketStarts,
   EMPTY_TARIFF,
   isPeakHour,
   isTariffConfigured,
   siteMidnight,
   siteParts,
+  productionBucketStarts,
   startOfSiteDay,
+  windowOnProductionDay,
   startOfSiteMonth,
   TariffDocSchema,
   TariffVersionInputSchema,
@@ -16,6 +20,9 @@ import {
   type TariffDoc,
   type TariffVersion,
 } from '@qtech-ems/contracts';
+import { mockCalendarCut } from './productionCalendar';
+import * as engine from '../engine';
+import { mockHierarchy } from './hierarchy';
 import { json, type MockHandler } from './types';
 
 const HOUR = 3_600_000;
@@ -188,11 +195,12 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
   }
   const buckets: CostBucket[] = [];
   if (grain !== 'total') {
-    const starts = bucketStarts(
-      grain === 'day' ? startOfSiteDay(from) : startOfSiteMonth(from),
-      to,
-      grain,
-    );
+    // as the API: a window that starts on a production day start has production-day buckets
+    const cut = mockCalendarCut();
+    const starts =
+      grain === 'day' && windowOnProductionDay(cut, from, to)
+        ? productionBucketStarts(from, to, 'day', cut)
+        : bucketStarts(grain === 'day' ? startOfSiteDay(from) : startOfSiteMonth(from), to, grain);
     starts.forEach((b0, i) => {
       const b1 =
         starts[i + 1] ??
@@ -219,6 +227,26 @@ export function mockCost(from: number, to: number, grain: 'day' | 'month' | 'tot
     buckets,
     warnings,
   };
+}
+
+/** As the API's partial-cost sentence: the meters of the selection (empty = all) that are offline in the mock. */
+function offlineNote(nodeIds: string | null): string | null {
+  const nodes = mockHierarchy().nodes;
+  const wanted = new Set(nodeIds ? nodeIds.split(',') : []);
+  const selected = (id: string | null): boolean => {
+    const n = nodes.find((x) => x.id === id);
+    return !!n && (wanted.has(n.id) || selected(n.parentId));
+  };
+  return coverageNote(
+    buildCoverage(
+      nodes
+        .filter((n) => n.deviceId && (wanted.size === 0 || selected(n.id)))
+        .map((n) => {
+          const lost = engine.offlineSinceOf(n.deviceId!) !== null;
+          return { name: n.name, hasData: !lost, reason: lost ? 'communication_lost' : null };
+        }),
+    ),
+  );
 }
 
 /** Real-mode mock handler for /cost (owner: K1). `configured: false` until a tariff is stored in the session. */
@@ -267,7 +295,17 @@ export const costHandler: MockHandler = ({ path, method, body, url, headers }) =
         400,
       );
     }
-    return json(mockCost(from, to, grain as 'day' | 'month' | 'total'));
+    const cost = mockCost(from, to, grain as 'day' | 'month' | 'total');
+    const note = cost.configured ? offlineNote(url.searchParams.get('nodeIds')) : null;
+    return json(
+      note
+        ? {
+            ...cost,
+            incomplete: true,
+            warnings: [...cost.warnings, `The total is partial: ${note}.`],
+          }
+        : cost,
+    );
   }
   return undefined;
 };

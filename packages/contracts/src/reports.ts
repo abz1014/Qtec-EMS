@@ -223,6 +223,8 @@ export const ReportModelSchema = /* @__PURE__ */ z.object({
     siteName: /* @__PURE__ */ z.string().max(200),
     sourcesText: /* @__PURE__ */ z.string().max(1000),
     periodText: /* @__PURE__ */ z.string().max(200),
+    /** A line printed under the period (days from midnight while the dashboards count from the day start). */
+    periodNote: /* @__PURE__ */ z.string().max(200).optional(),
     rollupText: /* @__PURE__ */ z.string().max(100),
   }),
   /** Labels of the meta lines when "Site", "Sources", "Period" and "Rollup" do not fit the report (commissioning). */

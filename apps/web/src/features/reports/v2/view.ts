@@ -39,6 +39,11 @@ export interface ReportView {
   /** Index of a percentage column: the cells stay numbers (CSV) and show through shareText on screen. */
   shareCol?: number;
   sub?: { title: string; headers: string[]; rows: Cell[][] };
+  /**
+   * Set when the table has one column per source: it is then shown as several tables of at most this many source
+   * columns, each with the first column, so that no column is cut off on paper.
+   */
+  columnsPerTable?: number;
   /** Further sub-tables of a server model, shown after `sub`. */
   moreSubs?: { title: string; headers: string[]; rows: Cell[][] }[];
   /** Plain-language data-quality notes (retired meters, gaps); empty when everything is complete. */
@@ -55,6 +60,8 @@ export interface ReportMeta {
   generatedText: string;
   sourcesText: string;
   periodText: string;
+  /** A line under the period: see `reportMidnightNote`. */
+  periodNote?: string | null;
   rollupText: string;
 }
 
@@ -114,7 +121,8 @@ export const kwhText = (v: number | null, dp = 0): string =>
 
 /** What the Energy cost tile shows. */
 export type CostTile =
-  | { state: 'value'; total: number; note: string }
+  /** `partial`: the cost service's sentence when the cost is built on partial data (answer 200). */
+  | { state: 'value'; total: number; note: string; partial?: string }
   | { state: 'unset' }
   /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
@@ -127,10 +135,29 @@ const sumOrNull = (xs: (number | null)[]): number | null => {
   return some.length ? some.reduce((a, b) => a + b, 0) : null;
 };
 
+/** Source columns that fit one A4 landscape page width with wrapped headings. */
+export const SOURCE_COLUMNS = 10;
+
+/** Splits a table with one column per source into tables of at most `per` source columns (first column repeated). */
+export function splitColumns(
+  headers: string[],
+  rows: Cell[][],
+  per: number | undefined,
+): { headers: string[]; rows: Cell[][] }[] {
+  if (!per || headers.length - 1 <= per) return [{ headers, rows }];
+  const parts: { headers: string[]; rows: Cell[][] }[] = [];
+  for (let from = 1; from < headers.length; from += per) {
+    const pick = <T>(r: T[]) => [r[0]!, ...r.slice(from, from + per)];
+    parts.push({ headers: pick(headers), rows: rows.map(pick) });
+  }
+  return parts;
+}
+
 /**
  * Display model of a saved or generated Energy Usage document. Totals are the energy service's own numbers
  * (`sources[].total`, one per selected source; an ancestor wins so sources never overlap); the per-period
  * column only adds the sources' bucket values. Retired meters never reach the document (the resolver drops them).
+ * A saved run whose sources may overlap passes `noTotal`: then nothing adds the sources (see `savedTotalBlock`).
  */
 export function energyView(
   doc: EnergyUsageReportDoc,
@@ -138,6 +165,8 @@ export function energyView(
   factorKgPerKwh: number | null | undefined,
   /** True when the ticked sources overlapped; they were pruned (ancestor wins), so the total is right and a note says so. */
   overlap = false,
+  /** Why the sources must not be added (a saved run); each source then stands alone and there is no grand total. */
+  noTotal?: string,
 ): ReportView {
   const grain = doc.rollup;
   const from = Date.parse(doc.period.from);
@@ -178,7 +207,12 @@ export function energyView(
       n: peak?.label ?? '',
     },
     cost.state === 'value'
-      ? { l: 'Energy cost', v: kwhText(cost.total), u: 'PKR', n: cost.note }
+      ? {
+          l: 'Energy cost',
+          v: kwhText(cost.total),
+          u: 'PKR',
+          n: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+        }
       : {
           l: 'Energy cost',
           v: cost.state === 'loading' ? '…' : '—',
@@ -219,13 +253,53 @@ export function energyView(
     ]),
     shareCol: 2,
     totalRow: ['Total', total === null ? null : Math.round(total), sharePct(total, total)],
-    notes: overlap
-      ? [
-          ...doc.notes,
-          'Some selected meters are already included in a parent total and were counted once.',
-        ]
-      : doc.notes,
+    notes: withCostNote(
+      cost,
+      overlap
+        ? [
+            ...doc.notes,
+            'Some selected meters are already included in a parent total and were counted once.',
+          ]
+        : doc.notes,
+    ),
   };
+  if (noTotal) {
+    const last = doc.buckets.reduce((m, b, i) => (b.values.some((v) => v !== null) ? i : m), -1);
+    const rows = doc.buckets.slice(0, last + 1).map((b) => ({
+      label: bucketText(Date.parse(b.ts), grain, { multiDay, multiYear }),
+      values: b.values,
+    }));
+    const dash = (l: string, u: string, n = ''): ReportKpi => ({ l, v: '—', u, n });
+    view.kpis = [
+      dash('Total energy', 'kWh', noTotal),
+      dash(avg.label, 'kWh'),
+      dash(`Highest ${unitWord}`, 'kWh'),
+      kpis[3]!, // cost: the cost service counts a nested meter once
+      dash('Carbon', 'tCO2e'),
+    ];
+    view.chart = {
+      kind: 'bar',
+      categories: rows.map((r) => r.label),
+      series: doc.sources.map((s, k) => ({
+        name: s.label,
+        data: rows.map((r) => r.values[k] ?? null),
+      })),
+      yName: 'kWh',
+      unit: 'kWh',
+    };
+    view.headers = ['Period', ...doc.sources.map((s) => `${s.label} (kWh)`)];
+    view.rows = rows.map((r) => [
+      r.label,
+      ...doc.sources.map((_, k) => {
+        const v = r.values[k] ?? null;
+        return v === null ? null : Math.round(v);
+      }),
+    ]);
+    delete view.shareCol;
+    delete view.totalRow;
+    view.columnsPerTable = SOURCE_COLUMNS;
+    view.notes = [...view.notes, noTotal];
+  }
   if (doc.sources.length > 1)
     view.sub = {
       title: 'By source',
@@ -274,6 +348,11 @@ export function modelMeta(m: ReportModel, title: string, preview: boolean): Repo
     generatedText: `Generated ${dateTimeText(Date.parse(m.generatedAt))} (Pakistan Time)`,
     sourcesText: m.meta.sourcesText,
     periodText: m.meta.periodText,
+    periodNote: m.meta.periodNote ?? null,
     rollupText: m.meta.rollupText,
   };
 }
+
+/** A cost built on partial data says so in the report's notes too. */
+const withCostNote = (cost: CostTile, notes: string[]): string[] =>
+  cost.state === 'value' && cost.partial ? [...notes, cost.partial] : notes;

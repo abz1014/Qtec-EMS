@@ -1,5 +1,7 @@
 import {
   buildCoverage,
+  coverageShare,
+  isIncomplete,
   DEFAULT_BALANCE_TAG,
   planBalance,
   type BalanceBucket,
@@ -57,6 +59,12 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
   const stamps = [...new Set(e.tags.flatMap((t) => t.series.map((b) => b.ts)))].sort();
   const kwh = (dev: string, ts: string) => perDevice.get(dev)?.get(ts)?.energyKwh ?? null;
 
+  const estOf = (dev: string, ts: string) => {
+    const b = perDevice.get(dev)?.get(ts);
+    return b && b.minutes > 0 ? (b.energyKwh ?? 0) * Math.min(1, b.nGap / b.minutes) : 0;
+  };
+  const estSum = (devs: string[], ts: string) => devs.reduce((a, d) => a + estOf(d, ts), 0);
+
   const series: BalanceBucket[] = stamps.map((ts) => {
     const incParts = incomer ? incomer.deviceIds.map((d) => kwh(d, ts)) : [];
     const inc =
@@ -79,6 +87,11 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       residualKwh: residual,
       residualPct: residual !== null && inc !== null && inc > 0 ? (residual / inc) * 100 : null,
       byChild,
+      incomerEstimatedKwh: inc === null ? 0 : estSum(incomer!.deviceIds, ts),
+      childrenEstimatedKwh: children.reduce(
+        (a, c, i) => (byChild[i] === null ? a : a + estSum(c.deviceIds, ts)),
+        0,
+      ),
       quality:
         residual === null ? 'missing' : present.length < children.length ? 'partial' : 'good',
     };
@@ -97,24 +110,45 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
     ...children.filter((c) => c.kind !== 'unmeasured'),
   ])
     for (const d of s.deviceIds)
-      if (!meters.has(d)) meters.set(d, s.deviceIds.length === 1 ? s.name : (names.get(d) ?? d));
+      if (!meters.has(d))
+        meters.set(d, h.nodes.find((n) => n.deviceId === d)?.name ?? names.get(d) ?? d);
   const hasData = (d: string) => (perDevice.get(d)?.size ?? 0) > 0;
+  // the share of the period per meter, by the same rule as the API
+  const shareOf = (d: string) =>
+    coverageShare([...(perDevice.get(d)?.values() ?? [])], {
+      from: Date.parse(e.from),
+      to: Date.parse(e.to),
+      now: Date.now(),
+    });
   const coverage =
     meters.size === 0
       ? null
       : buildCoverage(
-          [...meters].map(([d, name]) => ({
-            name,
-            hasData: hasData(d),
-            reason: engine.offlineSinceOf(d) !== null ? 'communication_lost' : 'no_data',
-          })),
+          [...meters].map(([d, name]) => {
+            const pct = hasData(d) ? shareOf(d) : null;
+            const lost = engine.offlineSinceOf(d) !== null;
+            return {
+              id: d,
+              name,
+              hasData: hasData(d),
+              reason: lost ? 'communication_lost' : hasData(d) ? null : 'no_data',
+              ...(pct !== null ? { pct } : {}),
+            };
+          }),
         );
-  const partial = !!coverage && coverage.missing.length > 0;
+  // the one rule (F-10): a missing OR partly covered meter blocks the remainder, as the API does
+  const partial = isIncomplete(coverage);
   // like the API: when any meter has no data in the period, the sums are those of the meters with data over the
   // whole period and the remainder is a dash; the buckets keep their own residual
   const incSum = partial ? all((b) => b.incomerKwh) : sum((b) => b.incomerKwh);
   const kidSum = partial ? all((b) => b.childrenKwh) : sum((b) => b.childrenKwh);
   const resSum = partial ? null : sum((b) => b.residualKwh);
+  const est = (f: (b: BalanceBucket) => number | undefined) =>
+    (partial ? series : covered).reduce((a, b) => a + (f(b) ?? 0), 0);
+  const incEst = est((b) => b.incomerEstimatedKwh);
+  const kidEst = est((b) => b.childrenEstimatedKwh);
+  const [basis, estimated] =
+    (incSum ?? 0) >= (kidSum ?? 0) ? [incSum ?? 0, incEst] : [kidSum ?? 0, kidEst];
   const balance: EnergyBalance = {
     siteId: h.siteId,
     nodeId,
@@ -131,6 +165,9 @@ export const balanceHandler: MockHandler = ({ path, url }) => {
       residualKwh: resSum,
       residualPct:
         resSum !== null && incSum !== null && incSum > 0 ? (resSum / incSum) * 100 : null,
+      incomerEstimatedKwh: incEst,
+      childrenEstimatedKwh: kidEst,
+      estimatedPct: basis > 0 ? (100 * estimated) / basis : null,
       coveredBuckets: covered.length,
       totalBuckets: series.length,
       quality:

@@ -207,3 +207,20 @@ describe('xlsx renderer', () => {
     ).rejects.toBe(stop);
   });
 });
+
+describe('xlsx renderer: the line about midnight days (F-1d)', () => {
+  it('writes meta.periodNote on the row under Period, and no row without it', async () => {
+    const m = mockupModel();
+    const rows = async (model: typeof m) => {
+      const ws = (await read(await renderXlsx(model))).getWorksheet('Report') as ExcelJS.Worksheet;
+      const out: unknown[][] = [];
+      ws.eachRow({ includeEmpty: true }, (r) => out.push([r.getCell(1).value, r.getCell(2).value]));
+      return out;
+    };
+    const plain = await rows(m);
+    const noted = await rows({ ...m, meta: { ...m.meta, periodNote: 'Midnight days.' } });
+    const at = noted.findIndex((r) => r[1] === 'Midnight days.');
+    expect(noted[at - 1]![1]).toBe(m.meta.periodText);
+    expect(noted.length).toBe(plain.length + 1);
+  });
+});

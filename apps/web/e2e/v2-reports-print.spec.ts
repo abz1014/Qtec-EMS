@@ -68,6 +68,17 @@ test('prints the v2 energy usage report on A4 without clipping', async ({ page }
   expect(text).toMatch(A4_BOX);
 });
 
+// A report longer than one page prints on as many pages as it needs: a fixed-height wrapper once cut it after page 1.
+test('a report longer than one page is printed to its end, not cut after the first page', async ({
+  page,
+}) => {
+  await generate(page);
+  await page.emulateMedia({ media: 'print' });
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true });
+  const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+  expect(pages).toBeGreaterThanOrEqual(2);
+});
+
 // X4.0: the A4 landscape page comes from the v2 stylesheet itself, not from the v1 reports.css that
 // ReportView.tsx used to pull in. A4_BOX above accepts either orientation, so landscape is checked here.
 test('the v2 report sets A4 landscape itself and does not load the v1 reports.css', async ({

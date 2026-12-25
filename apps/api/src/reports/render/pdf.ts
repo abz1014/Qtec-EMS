@@ -283,6 +283,12 @@ export async function renderPdf(model: ReportModel, opts: PdfRenderOptions = {})
       rowH = Math.max(rowH, h);
     }
     y += Math.max(rowH, 11) + 3;
+    // the line under the period, under the row that holds it
+    if (i === 2 && model.meta.periodNote) {
+      doc.font(R).fontSize(7.5).fillColor(MUTED);
+      doc.text(model.meta.periodNote, left, y - 2, { width: contentW });
+      y += doc.heightOfString(model.meta.periodNote, { width: contentW }) + 1;
+    }
   }
   y += 4;
 

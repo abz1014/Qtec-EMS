@@ -23,6 +23,11 @@ describe('mock device settings handler', () => {
       nominalVoltageV: null,
       ratedKva: null,
       wiring: null,
+      maxKw: null,
+      ctPrimaryA: null,
+      lineVoltageV: null,
+      effectiveMaxKw: 5000,
+      maxKwSource: 'default',
       updatedAt: null,
       updatedBy: null,
     });
@@ -46,6 +51,17 @@ describe('mock device settings handler', () => {
       nominalVoltageV: 230,
       ratedKva: 630,
     });
+  });
+
+  it('keeps the three guard settings and answers with the limit they give', async () => {
+    const a = await call(`/devices/${id}/settings`, 'PUT', {
+      ctPrimaryA: 800,
+      lineVoltageV: 400,
+    })!.json();
+    expect(a).toMatchObject({ ctPrimaryA: 800, maxKwSource: 'derived' });
+    expect(Math.round(a.effectiveMaxKw)).toBe(554);
+    const b = await call(`/devices/${id}/settings`, 'PUT', { maxKw: 90 })!.json();
+    expect(b).toMatchObject({ maxKw: 90, effectiveMaxKw: 90, maxKwSource: 'entered' });
   });
 
   it('PUT answers 400 for empty, non-positive, unknown or non-numeric bodies and keeps the data', async () => {

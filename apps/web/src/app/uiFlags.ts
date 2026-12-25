@@ -105,8 +105,8 @@ export function tabOfPath(pathname: string): UiTab | null {
 
 export function isV2Tab(tab: UiTab | null, search?: string): boolean {
   if (!tab) return false;
-  // What's New has no legacy screen, so it always lives in the redesign shell.
-  if (tab === 'whats-new') return true;
+  // What's New and Reports have no legacy screen, so they always live in the redesign shell.
+  if (tab === 'whats-new' || tab === 'reports') return true;
   const o = uiOverride(search);
   if (o) return o === 'v2';
   return UI_V2[tab];

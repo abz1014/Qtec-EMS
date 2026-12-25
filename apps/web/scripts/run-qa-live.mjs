@@ -68,6 +68,8 @@ const password = fs
   .trim();
 const dsnFor = (db) =>
   `postgres://postgres:${encodeURIComponent(password)}@127.0.0.1:${PG_PORT}/${db}`;
+// For command-line arguments (visible in the process list): no password, the child reads PGPASSWORD.
+const argDsnFor = (db) => `postgres://postgres@127.0.0.1:${PG_PORT}/${db}`;
 
 function freePort(start) {
   return new Promise((resolve, reject) => {
@@ -247,11 +249,11 @@ async function main() {
       '-File',
       path.join(repo, 'db', 'scripts', 'apply-migrations.ps1'),
       '-Dsn',
-      dsn,
+      argDsnFor(dbName),
       '-Direction',
       'up',
     ],
-    { encoding: 'utf8' },
+    { encoding: 'utf8', env: { ...process.env, PGPASSWORD: password } },
   );
   if (mig.status !== 0)
     throw new Error(

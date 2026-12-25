@@ -81,11 +81,15 @@ export function useReportCost(
     if (na) return { state: 'na' };
     if (pending) return { state: 'loading' };
     if (isError || !data) return { state: 'error' };
+    const partial = data.warnings
+      ?.find((w) => w.startsWith('The total is partial:'))
+      ?.replace('The total is', 'The energy cost is');
+    const flag = partial ? { partial } : {};
     if (data.configured && data.totals.total !== null)
-      return { state: 'value', total: data.totals.total, note: '' };
+      return { state: 'value', total: data.totals.total, note: '', ...flag };
     const sample = data.sample?.totals.total;
     if (!data.configured && sample != null)
-      return { state: 'value', total: sample, note: 'example tariff' };
+      return { state: 'value', total: sample, note: 'example tariff', ...flag };
     return { state: 'unset' };
   }, [na, pending, data, isError]);
 }
@@ -218,6 +222,10 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
+    // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
+    // the run: a saved run is judged on this, never on today's plant tree.
+    const read = sources.flatMap((s) => s.deviceIds);
+    if (new Set(read).size === read.length) built.sourcesDisjoint = true;
     if (run.selection.length === 0 && built.sources[0]) {
       const s = sources[0]!;
       const meter = s.mode === 'total' ? hier.index.deviceNames.get(s.deviceIds[0]!) : undefined;
@@ -275,7 +283,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
 export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
   if (tile.state === 'value' && tile.note === 'example tariff') return undefined;
   if (tile.state === 'value')
-    return { totalPkr: tile.total, partial: false, computedAt: toSiteIso(now) };
+    return { totalPkr: tile.total, partial: !!tile.partial, computedAt: toSiteIso(now) };
   if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };
   return undefined;
 }
