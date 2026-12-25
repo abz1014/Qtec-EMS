@@ -481,3 +481,200 @@ describe('unbalance and voltage THD', () => {
     expect(new Run(rules()).set('freq', 50).wait(60).on()).toEqual([]);
   });
 });
+
+describe('review round: user rules, pending warnings and hysteresis', () => {
+  const v = build('voltage_ln');
+  const limit = (level: 'hihi' | 'lolo', r: EngineRule = v): number =>
+    r.type === 'threshold' ? r.levels[level]!.setpoint : 0;
+  const user = (over: object = {}): EngineRule =>
+    ({
+      id: 'u1',
+      name: 'My volts',
+      enabled: true,
+      category: 'power_quality',
+      priority: 'medium',
+      siteId: 's1',
+      deviceIds: ['m1'],
+      delayOnS: 0,
+      delayOffS: 0,
+      type: 'threshold',
+      tagKey: 'v_ln_avg',
+      phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+      levels: { hi: { setpoint: limit('hihi'), priority: 'medium' } },
+      deadband: { abs: 2 },
+      ...over,
+    }) as EngineRule;
+  const open = (r: Run) =>
+    r.core
+      .snapshots()
+      .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+      .map((s) => `${s.ruleId}:${s.level}`)
+      .sort();
+  const warning = `${v.id}:hi`;
+  const builtIn = `${v.id}:hihi`;
+
+  it('the warning comes back after the user rule that reported the alarm is removed', () => {
+    const r = new Run(muteDuplicates([v, user()])).set('v_an', 260);
+    r.rules(muteDuplicates([v]));
+    r.set('v_an', 230).wait(30);
+    r.set('v_an', 248).wait(600);
+    expect(open(r)).toEqual([warning]);
+  });
+
+  it('the warning stays on until the slow user alarm itself is on', () => {
+    const r = new Run(muteDuplicates([v, user({ delayOnS: 300 })])).set('v_an', 270);
+    expect(open(r)).toEqual([warning]);
+    r.wait(299);
+    expect(open(r)).toEqual([warning]);
+    r.wait(2);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+
+  it('one spike past a slow user rule does not end the warning', () => {
+    const r = new Run(muteDuplicates([v, user({ delayOnS: 300 })])).set('v_an', 245);
+    r.set('v_an', 254).wait(1).set('v_an', 245).wait(1);
+    expect(open(r)).toEqual([warning]);
+    expect(r.events).toEqual(['pickup hi']);
+  });
+
+  it('an open built-in alarm stays until the alarm of a newly added slow rule is on', () => {
+    const r = new Run([v]).set('v_an', 260);
+    r.rules(muteDuplicates([v, user({ delayOnS: 300 })]));
+    r.set('v_an', 260).wait(100);
+    expect(open(r)).toEqual([builtIn]);
+    r.set('v_an', 260, 1); // a bad reading is not a normal one
+    expect(open(r)).toEqual([builtIn]);
+    r.set('v_an', 260).wait(301);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+
+  it('a bad reading ends neither of two alarms that were both open', () => {
+    const r = new Run(muteDuplicates([v, user()]));
+    const row = { deviceId: 'm1', state: 'active_unacked' as const };
+    r.core.restore(
+      [
+        { ...row, ruleId: v.id, level: 'hihi' },
+        { ...row, ruleId: 'u1', level: 'hi' },
+      ],
+      r.now,
+    );
+    r.set('v_an', 260, 1);
+    expect(open(r)).toEqual(['u1:hi', builtIn].sort());
+  });
+
+  it('inside the hysteresis band of the user alarm no warning appears next to it', () => {
+    const r = new Run(muteDuplicates([v, user()])).set('v_an', 260);
+    r.set('v_an', limit('hihi') - 1).wait(60);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+
+  it('a user rule on one phase leaves the other phases to the built-in alarm', () => {
+    const one = user({ tagKey: 'v_an', phaseTagKeys: undefined });
+    const r = new Run(muteDuplicates([v, one])).set('v_an', 230).set('v_bn', 280);
+    expect(open(r)).toEqual([builtIn]);
+  });
+
+  it('three user rules that together read every phase are not doubled', () => {
+    const phases = ['v_an', 'v_bn', 'v_cn'].map((t, i) =>
+      user({ id: `u${i}`, tagKey: t, phaseTagKeys: undefined }),
+    );
+    const r = new Run(muteDuplicates([v, ...phases])).set('v_bn', 280);
+    expect(open(r)).toEqual(['u1:hi']);
+  });
+
+  const pf = build('power_factor');
+  const mine = (over: object): EngineRule =>
+    ({
+      ...user(),
+      type: 'pf_min',
+      min: pf.type === 'pf_min' ? pf.min : 0,
+      lagOnly: true,
+      ...over,
+    }) as EngineRule;
+
+  it.each([
+    ['a minimum load', { minLoadKw: 100 }],
+    ['another lagging setting', { lagOnly: false }],
+  ])('a user PF rule with %s does not silence the built-in one', (_n, over) => {
+    const r = new Run(muteDuplicates([pf, mine(over)])).set('p_total', 50).set('pf_total', 0.5);
+    expect(open(r)).toContain(`${pf.id}:lolo`);
+  });
+
+  it('a user PF rule that measures the same is the only one', () => {
+    const r = new Run(muteDuplicates([pf, mine({})])).set('pf_total', 0.5);
+    expect(open(r)).toEqual(['u1:on']);
+  });
+
+  it('an acknowledged alarm still blocks the warning', () => {
+    const r = new Run([v]).set('v_an', 260);
+    r.core.ack(`${v.id}|m1|hihi`, r.now);
+    r.set('v_an', 260).wait(1);
+    expect(r.on()).toEqual(['hihi']);
+  });
+
+  it('a warning that was pending when the alarm took over waits its full delay again', () => {
+    const slow = build('voltage_ln', UNSET, {}, {}, { delays: true });
+    const { delayOnS: on, delayOffS: off } = slow;
+    expect(on).toBeGreaterThan(1);
+    const r = new Run([slow]).set('v_an', 260).wait(on);
+    expect(r.on()).toEqual(['hihi']);
+    r.set('v_an', 245).wait(off + 1);
+    expect(r.on()).toEqual([]);
+    r.wait(on);
+    expect(r.on()).toEqual(['hi']);
+  });
+
+  it('the frequency alarm holds inside its hysteresis', () => {
+    const hz = build('frequency');
+    const r = new Run([hz]).set('freq', limit('hihi', hz) + EPS);
+    r.set('freq', limit('hihi', hz) - 0.02).wait(60);
+    expect(r.on()).toEqual(['hihi']);
+  });
+
+  it('a low voltage warning looser than its alarm is left out', () => {
+    const tight = build('voltage_ln', site({ voltageAlarmPct: 5 }));
+    expect(tight.type === 'threshold' && Object.keys(tight.levels).sort()).toEqual([
+      'hihi',
+      'lolo',
+    ]);
+  });
+
+  it('a demand warning equal to its alarm is left out, also while evaluating', () => {
+    const same = build('demand_mdi', site({ mdiWarnPct: 95, mdiAlarmPct: 95 }));
+    expect(same.type === 'demand_mdi' && same.warnPct).toBeUndefined();
+    const kw = { m1: { contractMdiKw: 1000, mdiAlarmPct: 90 } };
+    expect(raised(same, 'p_dmd_present', 920, kw)).toBe('');
+  });
+
+  it('a user demand rule over other incomers silences nothing', () => {
+    const base = { ...build('demand_mdi'), id: 'seeded' } as EngineRule;
+    const all = { ...base, sumDeviceIds: ['m1', 'm2'] } as EngineRule;
+    const part = {
+      ...base,
+      id: 'u2',
+      twoLevel: undefined,
+      warnPct: 90,
+      highPct: undefined,
+    } as EngineRule;
+    const [first] = muteDuplicates([all, part]);
+    expect(first!.muted).toBeUndefined();
+  });
+
+  it('the sweep leaves a held-back alarm alone', () => {
+    const r = new Run([v]);
+    r.core.restore(
+      [
+        {
+          ruleId: v.id,
+          deviceId: 'm1',
+          level: 'on',
+          state: 'active_unacked',
+          suppressed: true,
+        },
+      ],
+      r.now,
+    );
+    r.set('v_an', 230);
+    expect(r.events).toEqual([]);
+  });
+});

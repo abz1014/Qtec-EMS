@@ -80,8 +80,6 @@ interface Unit {
   /** In the current rule scope. */
   live: boolean;
   insts: Map<string, Inst>;
-  /** Alarm levels another (user) rule reports while the value is past them (see `RuleBase.muted`). */
-  covered?: Set<string>;
   /** State of a state-type system check (upstream down, paused, write failures, chattering). */
   sys: { active: boolean; value: number | null } | null;
   /** Alarm text instead of the rule name (the reason of a rule_unresolved notice). */
@@ -822,8 +820,11 @@ export class AlarmEngineCore {
       default:
         conds = [];
     }
+    const was = this.activeLevels(u);
     this.stepLevels(u, conds, now, out);
     this.touchAttention(u);
+    // a built-in level may wait for this rule's alarm: look at it again when that starts or ends
+    if (!r.twoLevel && this.activeLevels(u) !== was) this.evalWaiting(u, now, out);
   }
 
   /**
@@ -846,10 +847,13 @@ export class AlarmEngineCore {
       return;
     }
     const muted = r.muted?.get(u.deviceId);
+    const active = (inst: Inst | undefined): boolean => !!inst && isActiveState(inst.state);
+    /** A user rule that reports this level has its own alarm on. */
+    const reported = (level: string): boolean =>
+      muted?.get(level)?.some((key) => active(this.insts.get(key))) ?? false;
     for (const c of [...conds].sort((a, b) => Number(isWarning(a)) - Number(isWarning(b)))) {
       const upper = ALARM_LEVEL_OF[c.level];
-      const top = upper ? u.insts.get(upper) : undefined;
-      if ((top && isActiveState(top.state)) || (upper && u.covered?.has(upper))) {
+      if (upper && (active(u.insts.get(upper)) || reported(upper))) {
         const inst = u.insts.get(c.level);
         if (!inst || inst.suppressed) continue;
         inst.onSince = null;
@@ -857,14 +861,30 @@ export class AlarmEngineCore {
         else this.gc(inst);
         continue;
       }
-      if (!muted?.has(c.level)) {
-        this.step(u, c, now, out);
+      // a level a user rule reports starts nothing here; one already open ends when the user's alarm is on
+      const quiet =
+        muted?.has(c.level) &&
+        c.status !== 'unknown' &&
+        (reported(c.level) || !active(u.insts.get(c.level)));
+      this.step(u, quiet ? { ...c, status: 'ok' } : c, now, out);
+    }
+  }
+
+  private activeLevels(u: Unit): string {
+    return [...u.insts.values()]
+      .filter((i) => isActiveState(i.state))
+      .map((i) => i.level)
+      .join();
+  }
+
+  /** Evaluates again the two-level units that leave a level of theirs to this unit. */
+  private evalWaiting(u: Unit, now: number, out: EngineOutput): void {
+    for (const rule of this.rules.values()) {
+      const levels = rule.muted?.get(u.deviceId);
+      if (![...(levels?.values() ?? [])].some((ks) => ks.some((k) => k.startsWith(`${u.id}|`))))
         continue;
-      }
-      // a user rule reports this limit: remember that the value is past it (hysteresis as for an alarm)
-      if (c.status === 'violating') (u.covered ??= new Set()).add(c.level);
-      else if (c.status === 'ok') u.covered?.delete(c.level);
-      this.step(u, c.status === 'unknown' ? c : { ...c, status: 'ok' }, now, out);
+      const waiting = this.units.get(`${rule.id}|${u.deviceId}`);
+      if (waiting) this.evalUnit(waiting, now, out);
     }
   }
 

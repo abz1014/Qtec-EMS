@@ -944,8 +944,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         } else devices = this.resolver.scopeDevices(dir, doc.scope);
         let eng = sumDemand(docToEngineRule(r, doc, devices));
         // N-12: a demand rule without its own percentages follows the site's two levels
-        if (eng.type === 'demand_mdi' && eng.warnPct === undefined && eng.highPct === undefined)
-          eng = demandLevels(eng, siteLimits);
+        // every demand rule ends the levels it no longer has (a warning typed into it drops the alarm level)
+        if (eng.type === 'demand_mdi')
+          eng =
+            eng.warnPct === undefined && eng.highPct === undefined
+              ? demandLevels(eng, siteLimits)
+              : { ...eng, sweepLevels: true };
         add(eng, {
           dbRuleId: r.id,
           kind: r.kind,

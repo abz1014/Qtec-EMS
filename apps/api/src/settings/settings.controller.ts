@@ -9,7 +9,13 @@ import {
   Put,
   Req,
 } from '@nestjs/common';
-import { SiteSettings, SiteSettingsUpdateSchema, hasPermission } from '@qtech-ems/contracts';
+import {
+  SiteLimits,
+  SiteSettings,
+  SiteSettingsUpdateSchema,
+  hasPermission,
+  limitPairErrors,
+} from '@qtech-ems/contracts';
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { AuditService } from '../auth/audit.service';
@@ -52,12 +58,19 @@ export class SettingsController {
     const checked = (this.config.auth ?? 'on') !== 'off';
     if (checked && limits.length > 0 && !hasPermission(req.user!.role, 'limits.write'))
       throw new ForbiddenException('Only administrators can change limits and targets');
+    const before = await this.settings.getSite(id);
+    const bad = limitPairErrors(before, parsed.data as Partial<SiteLimits>);
+    if (bad.length > 0) throw new BadRequestException(bad.map((e) => e.text).join(' '));
     const res = await this.settings.updateSite(id, parsed.data);
+    const was = Object.fromEntries(
+      Object.keys(parsed.data).map((k) => [k, before[k as keyof SiteSettings] ?? null]),
+    );
     await this.audit.record(req, {
       action: 'settings_update',
       targetType: 'site',
       targetId: res.siteId,
-      detail: { ...parsed.data },
+      // the new values under their own names, what they replaced under `previous`
+      detail: { ...parsed.data, previous: was },
     });
     return res;
   }

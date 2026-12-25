@@ -4,6 +4,7 @@ import {
   DEFAULT_NOT_SET_TEXT,
   DEMAND_INTERVALS,
   DEMAND_METHODS,
+  limitPairErrors,
   type DemandIntervalMin,
   type DemandMethod,
   type SiteSettings,
@@ -75,7 +76,11 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     ...(method !== methodNow ? { demandMethod: method } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
-  const invalid = parsed.some((p) => !!p.error);
+  // the server refuses these too; here each is shown under the box that was changed
+  const pairs = limitPairErrors(data, changes);
+  const pairError = (name: FieldName): string | undefined =>
+    pairs.find((e) => name === (e.warn in changes ? e.warn : e.alarm))?.text;
+  const invalid = parsed.some((p) => !!p.error) || pairs.length > 0;
 
   const m = useMutation({
     mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
@@ -119,7 +124,7 @@ function SettingsForm({ data }: { data: SiteSettings }) {
               key={f.name}
               label={f.label}
               hint={hintOf(f, text[f.name])}
-              error={parse(text[f.name], f).error}
+              error={parse(text[f.name], f).error ?? pairError(f.name)}
             >
               <TextInput
                 inputMode="decimal"

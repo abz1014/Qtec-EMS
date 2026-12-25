@@ -7,7 +7,8 @@
  *  - A warning level exists only while it is tighter than the alarm level.
  *  - Priority and delays are the rule's own. Both levels share them, except the demand alarm level, which has
  *    the engine's `high` default priority.
- *  - A user rule with the very same limit on a meter reports it; the built-in level stays quiet for that meter.
+ *  - A user rule with the very same limit and the same measurement on a meter reports it; the built-in level
+ *    starts nothing for that meter.
  */
 import {
   ALARM_HYSTERESIS,
@@ -18,6 +19,7 @@ import {
 } from '@qtech-ems/contracts';
 import type { DeviceRefs } from './device-refs';
 import { LEVEL_DIRECTION } from './engine/evaluate-threshold';
+import { MDI_DEFAULTS } from './engine/evaluate-mdi';
 import { tagFamily } from './engine/derived';
 import type {
   DemandMdiRule,
@@ -146,8 +148,9 @@ function reports(r: EngineRule): { level: string; key: string }[] {
     ];
   }
   if (r.type === 'demand_mdi') {
-    // a summed demand is the same measurement only over the same incomers
-    const family = `demand:${[...(r.sumDeviceIds ?? r.deviceIds)].sort().join(',')}`;
+    // a summed demand is the same measurement only over the same incomers and the same demand reading
+    const sources = [...(r.sumDeviceIds ?? r.deviceIds)].sort().join(',');
+    const family = `demand:${r.tagKey ?? MDI_DEFAULTS.tagKey}:${sources}`;
     return [
       ...(r.warnPct === undefined ? [] : [{ level: 'warn', key: key(family, 'high', r.warnPct) }]),
       ...(r.highPct === undefined ? [] : [{ level: 'high', key: key(family, 'high', r.highPct) }]),
@@ -156,20 +159,58 @@ function reports(r: EngineRule): { level: string; key: string }[] {
   return [];
 }
 
-/** Marks, per meter, the built-in levels that an enabled user rule already reports at the very same limit. */
+/** The readings a threshold rule looks at (the engine takes the phases, when the rule names them). */
+const readTags = (r: EngineRule): readonly string[] =>
+  r.type !== 'threshold' ? [] : r.phaseTagKeys?.length ? r.phaseTagKeys : [r.tagKey];
+
+/**
+ * Whether the user rules that have the built-in level's limit on a meter measure all the same: every tag or
+ * phase it reads, and for a power factor no minimum load and the same lagging setting. Anything less and the
+ * built-in level reports the whole family itself.
+ */
+function covers(builtIn: EngineRule, users: readonly EngineRule[]): EngineRule[] {
+  const same =
+    builtIn.type !== 'pf_min'
+      ? users
+      : users.filter(
+          (u) => u.type === 'pf_min' && u.lagOnly === builtIn.lagOnly && !(u.minLoadKw! > 0),
+        );
+  const read = new Set(same.flatMap(readTags));
+  return same.length > 0 && readTags(builtIn).every((t) => read.has(t)) ? [...same] : [];
+}
+
+/**
+ * Marks, per meter, the built-in levels that enabled user rules already report at the very same limit, with the
+ * user's alarms (engine instance keys) the built-in level then leaves it to.
+ */
 export function muteDuplicates(rules: readonly EngineRule[]): EngineRule[] {
-  const taken = new Set<string>();
+  const taken = new Map<string, { rule: EngineRule; level: string }[]>();
   for (const r of rules) {
     if (r.twoLevel || r.builtIn || !r.enabled) continue;
-    for (const dev of r.deviceIds) for (const x of reports(r)) taken.add(`${dev}|${x.key}`);
+    for (const dev of r.deviceIds)
+      for (const x of reports(r)) {
+        const at = `${dev}|${x.key}`;
+        taken.set(at, [...(taken.get(at) ?? []), { rule: r, level: x.level }]);
+      }
   }
   return rules.map((r) => {
     if (!r.twoLevel) return r;
-    const muted = new Map<string, Set<string>>();
+    const muted = new Map<string, Map<string, string[]>>();
     const own = reports(r);
     for (const dev of r.deviceIds) {
-      const levels = own.filter((x) => taken.has(`${dev}|${x.key}`)).map((x) => x.level);
-      if (levels.length > 0) muted.set(dev, new Set(levels));
+      const levels = new Map<string, string[]>();
+      for (const x of own) {
+        const users = taken.get(`${dev}|${x.key}`) ?? [];
+        const same = covers(
+          r,
+          users.map((u) => u.rule),
+        );
+        const keys = users
+          .filter((u) => same.includes(u.rule))
+          .map((u) => `${u.rule.id}|${dev}|${u.level}`);
+        if (keys.length > 0) levels.set(x.level, keys);
+      }
+      if (levels.size > 0) muted.set(dev, levels);
     }
     return muted.size > 0 ? { ...r, muted } : r;
   });

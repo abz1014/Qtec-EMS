@@ -78,6 +78,20 @@ describe('SiteSettingsPage', () => {
     ]);
   });
 
+  it.each([
+    ['Demand warning', '95', 'maximum demand warning (95 %) must be lower'],
+    ['Power factor warning', '0.88', 'power factor warning (0.88) must be higher'],
+  ])('refuses a %s that is not milder than its alarm', async (label, value, text) => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const box = await screen.findByLabelText(new RegExp(`^${label}`));
+    fireEvent.change(box, { target: { value } });
+    expect(screen.getByText(new RegExp(text.replace(/[().]/g, '\\$&')))).toBeInTheDocument();
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
   it.each(['engineer', 'operator', 'viewer'] as const)(
     '%s reads the values and sees why they cannot edit',
     async (role) => {

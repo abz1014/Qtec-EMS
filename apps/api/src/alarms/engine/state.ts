@@ -66,7 +66,7 @@ export interface RuleBase {
   /** Alarm text per level (the rule name where a level has none). */
   levelNames?: Readonly<Record<string, string>>;
   /** Per device, the levels a user's own rule already reports at the very same limit. */
-  muted?: ReadonlyMap<string, ReadonlySet<string>>;
+  muted?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
 }
 
 export interface ThresholdRule extends RuleBase {

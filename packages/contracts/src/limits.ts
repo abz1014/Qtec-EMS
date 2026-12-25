@@ -97,3 +97,53 @@ export function resolveLimit(
   if (s !== null && s !== undefined) return { value: s, source: "site" };
   return { value: LIMIT_DEFAULTS[name], source: "default" };
 }
+
+/** Each warning with its alarm. The warning is the milder of the two: below a high limit, above a low one. */
+export const LIMIT_PAIRS: readonly {
+  warn: LimitName;
+  alarm: LimitName;
+  side: "high" | "low";
+  what: string;
+  unit: string;
+}[] = [
+  { warn: "voltageWarnPct", alarm: "voltageAlarmPct", side: "high", what: "voltage", unit: " %" },
+  { warn: "freqWarnHz", alarm: "freqAlarmHz", side: "high", what: "frequency", unit: " Hz" },
+  { warn: "thdVWarnPct", alarm: "thdVAlarmPct", side: "high", what: "voltage THD", unit: " %" },
+  { warn: "pfWarnMin", alarm: "pfAlarmMin", side: "low", what: "power factor", unit: "" },
+  { warn: "mdiWarnPct", alarm: "mdiAlarmPct", side: "high", what: "maximum demand", unit: " %" },
+];
+
+export interface LimitPairError {
+  warn: LimitName;
+  alarm: LimitName;
+  text: string;
+}
+
+/**
+ * The warnings a save would leave without effect: a warning that was entered and is not milder than its alarm (the
+ * entered one, else the default). Only pairs with a changed value are looked at, so an old pair blocks nothing else.
+ */
+export function limitPairErrors(
+  stored: Partial<SiteLimits>,
+  patch: Partial<SiteLimits>,
+): LimitPairError[] {
+  const after = (n: LimitName) => (patch[n] !== undefined ? patch[n] : stored[n]) ?? null;
+  return LIMIT_PAIRS.flatMap(({ warn, alarm, side, what, unit }) => {
+    const changed = [warn, alarm].some(
+      (n) => patch[n] !== undefined && patch[n] !== (stored[n] ?? null),
+    );
+    const w = after(warn);
+    if (!changed || w === null) return [];
+    const a = after(alarm);
+    const limit = a ?? LIMIT_DEFAULTS[alarm];
+    if (side === "high" ? w < limit : w > limit) return [];
+    const must = side === "high" ? "lower" : "higher";
+    return [
+      {
+        warn,
+        alarm,
+        text: `The ${what} warning (${w}${unit}) must be ${must} than the ${what} alarm (${limit}${unit}${a === null ? ", the default" : ""}).`,
+      },
+    ];
+  });
+}

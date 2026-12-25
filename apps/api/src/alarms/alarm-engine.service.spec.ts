@@ -3816,6 +3816,90 @@ describe('N-12 two alarm levels in the engine host', () => {
     await f.host.onModuleDestroy();
   });
 
+  describe('beside other rules', () => {
+    const node = (id: string, parentId: string | null, kind: string, over: object) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      sortOrder: 0,
+      deviceId: null,
+      isTotal: false,
+      tariffTag: null,
+      ...over,
+    });
+    const incomer = [
+      node('site', null, 'site', { path: '/site/' }),
+      node('i1', 'site', 'meter', { deviceId: 'm1', isTotal: true, path: '/site/i1/' }),
+    ];
+    const demandId = '33333333-3333-4333-8333-333333333333';
+    const demand = (over: Record<string, unknown> = {}) =>
+      ruleRec({
+        id: demandId,
+        kind: 'demand_mdi',
+        name: 'Demand',
+        doc: {
+          schemaVersion: 1,
+          id: demandId,
+          type: 'demand_mdi',
+          name: 'Demand',
+          enabled: true,
+          priority: 'medium',
+          scope: { kind: 'all' },
+          delayOnS: 0,
+          delayOffS: 0,
+          ...over,
+        },
+      });
+    const levels = (f: Fixture, ruleId: string) =>
+      f.host.engine
+        .snapshots()
+        .filter((s) => s.ruleId === ruleId)
+        .filter((s) => s.state === 'active_unacked' || s.state === 'active_acked')
+        .map((s) => s.level);
+
+    it("a demand rule without percentages follows the site's two levels", async () => {
+      const f = await make({
+        rules: [demand()],
+        nodes: incomer,
+        contractMdiKw: 1000,
+        limits: { mdi_warning_pct: 70, mdi_alarm_pct: 80 },
+      });
+      await step(f, 'm1', 'p_dmd_present', 750);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a warning typed into the demand rule ends the alarm level it no longer has', async () => {
+      const f = await make({ rules: [demand()], nodes: incomer, contractMdiKw: 1000 });
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['high']);
+      f.setRules([demand({ warnPct: 80 })]);
+      await f.host.requestRebuild();
+      await step(f, 'm1', 'p_dmd_present', 950);
+      expect(levels(f, demandId)).toEqual(['warn']);
+      await f.host.onModuleDestroy();
+    });
+
+    it("a user's rule at the built-in limit reports it alone", async () => {
+      const mine = ruleRec(
+        { id: demandId },
+        {
+          id: demandId,
+          tagKey: 'v_ln_avg',
+          phaseTagKeys: ['v_an', 'v_bn', 'v_cn'],
+          levels: { hi: { setpoint: 253, priority: 'high' } },
+        },
+      );
+      const f = await make({ rules: [volts, mine] });
+      await step(f, 'm1', 'v_an', 260);
+      await step(f, 'm1', 'v_an', 260);
+      expect(levels(f, demandId)).toEqual(['hi']);
+      expect(on(f)).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
   it('a warning that becomes an alarm is stored as such', async () => {
     const f = await make({ rules: [volts] });
     await step(f, 'm1', 'v_an', 245);
