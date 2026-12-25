@@ -4,7 +4,7 @@ import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import type { AppDbService, AppTx } from '../src/app-db/app-db.service';
 import { UserRepository } from '../src/app-db/app.repositories';
-import { PgEnergyReviewRepository } from '../src/app-db/pg-energy-review.repositories';
+import { PgEnergyReviewRepository, SavedReview } from '../src/app-db/pg-energy-review.repositories';
 import { PasswordService } from '../src/auth/password.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -16,8 +16,8 @@ const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
 const MINUTE = 60_000;
 
 /**
- * Every meter has no Max kW, so the limit is the 5000 kW fallback x 1.5: 125 kWh in one minute. The counters are
- * in Wh. The readings are one minute apart and lie 3 hours back, after a guard start the test moves 1 day back.
+ * Meters have no Max kW, so the limit is the 5000 kW fallback x 1.5: 125 kWh (kvarh) in one minute. The counters
+ * are in Wh (VARh for one). The readings are one minute apart and lie 3 hours back, after a guard start the test moves 1 day back.
  */
 describe('energy guard e2e (held readings and their review)', () => {
   let fixture: Fixture;
@@ -37,16 +37,16 @@ describe('energy guard e2e (held readings and their review)', () => {
     });
 
   /** Adds a meter with one counter and its readings, and computes its energy. */
-  async function meter(id: string, values: number[], site = 's1'): Promise<void> {
+  async function meter(id: string, values: number[], site = 's1', unit = 'Wh'): Promise<void> {
     await db.query(
       `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
        VALUES ($1, $2, $1, 'generic', 20, 'tcp1', true)`,
       [id, site],
     );
     const r = await db.query<{ id: number }>(
-      `INSERT INTO tag (device_id, key, unit, is_counter, meta) VALUES ($1, 'e_import', 'Wh', true, '{}')
+      `INSERT INTO tag (device_id, key, unit, is_counter, meta) VALUES ($1, 'e_import', $2, true, '{}')
        RETURNING id`,
-      [id],
+      [id, unit],
     );
     tags[id] = r.rows[0].id;
     for (const [i, v] of values.entries()) {
@@ -82,8 +82,29 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(items).toHaveLength(1);
     return items[0];
   };
-  const decide = (item: string, role: string, body: unknown) =>
-    call('POST', `/energy-guard/held/${item}/review`, role, body);
+  /** A decision, with the counter values the user was shown in `item`. */
+  const decide = (item: HeldEnergy, role: string, body: object) =>
+    call('POST', `/energy-guard/held/${item.id}/review`, role, {
+      previousValue: item.previous.value,
+      currentValue: item.current.value,
+      ...body,
+    });
+  /**
+   * Runs `during` while another session holds the lock of the energy calculation. The lock is let go after 8 s in
+   * any case, so a decision that waits or retries for ever fails the test instead of hanging the run.
+   */
+  const whileLockHeld = async (during: () => Promise<void>): Promise<void> => {
+    await db.query('BEGIN');
+    let letGo: NodeJS.Timeout | undefined;
+    try {
+      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
+      letGo = setTimeout(() => void db.query('ROLLBACK'), 8000);
+      await during();
+    } finally {
+      clearTimeout(letGo);
+      await db.query('ROLLBACK');
+    }
+  };
 
   beforeAll(async () => {
     fixture = await createFixture(adminDsn);
@@ -105,6 +126,8 @@ describe('energy guard e2e (held readings and their review)', () => {
     await meter('busy', [1000, 2000, 500_000, 501_000]);
     await meter('old', [1000, 2000, 500_000, 501_000]);
     await meter('far', [1000, 2000, 500_000, 501_000], 's2');
+    await meter('hag', [1000, 2000, 900_000, 500_000, 501_000]);
+    await meter('var', [1000, 2000, 500_000, 501_000], 's1', 'VARh');
     // retired after its readings were taken
     await db.query(`UPDATE device SET enabled = false WHERE id = 'old'`);
     await db.query(
@@ -126,18 +149,19 @@ describe('energy guard e2e (held readings and their review)', () => {
     await app.getHttpAdapter().getInstance().ready();
     const users = app.get(UserRepository);
     const hash = await app.get(PasswordService).hash(PW);
-    for (const role of ['viewer', 'operator', 'engineer', 'admin'] as const) {
-      await users.create({ username: `u-${role}`, displayName: role, role, passwordHash: hash });
+    for (const name of ['viewer', 'operator', 'engineer', 'admin', 'admin2'] as const) {
+      const role = name === 'admin2' ? 'admin' : name;
+      await users.create({ username: `u-${name}`, displayName: name, role, passwordHash: hash });
       const res = await app.inject({
         method: 'POST',
         url: '/api/v1/auth/login',
         headers: CSRF,
-        payload: { username: `u-${role}`, password: PW },
+        payload: { username: `u-${name}`, password: PW },
       });
       const cookie = ([] as string[])
         .concat(res.headers['set-cookie'] as string[])
         .find((x) => x?.startsWith(`${SESSION_COOKIE}=`));
-      tokens[role] = (cookie as string).split(';')[0].slice(SESSION_COOKIE.length + 1);
+      tokens[name] = (cookie as string).split(';')[0].slice(SESSION_COOKIE.length + 1);
     }
   });
 
@@ -149,15 +173,15 @@ describe('energy guard e2e (held readings and their review)', () => {
 
   it('lists the open jumps of both sites, filtered and paged', async () => {
     const all = await call('GET', '/energy-guard/held?pageSize=3', 'viewer');
-    expect(all.json()).toMatchObject({ total: 8, page: 1, pageSize: 3 });
+    expect(all.json()).toMatchObject({ total: 10, page: 1, pageSize: 3 });
     expect(all.json().items).toHaveLength(3);
-    const p3 = await call('GET', '/energy-guard/held?pageSize=3&page=3', 'viewer');
-    expect(p3.json().items).toHaveLength(2);
+    const p4 = await call('GET', '/energy-guard/held?pageSize=3&page=4', 'viewer');
+    expect(p4.json().items).toHaveLength(1);
 
     expect((await held('siteId=s2')).map((x) => [x.siteName, x.deviceId])).toEqual([
       ['Second site', 'far'],
     ]);
-    expect(await held('siteId=s1&pageSize=100')).toHaveLength(7);
+    expect(await held('siteId=s1&pageSize=100')).toHaveLength(9);
     expect(await held('siteId=nowhere')).toEqual([]);
     // from/to filter the later reading: 'acc' jumps at minute 2, 'low' at minute 1
     expect((await held(`to=${at(2)}`)).map((x) => x.deviceId)).toEqual(['low']);
@@ -168,12 +192,20 @@ describe('energy guard e2e (held readings and their review)', () => {
       unit: 'Wh',
       previous: { time: at(1), value: 2000 },
       current: { time: at(2), value: 500_000 },
-      jumpKwh: 498,
-      limitKw: 5000,
+      jump: 498,
+      jumpUnit: 'kWh',
+      limit: 5000,
+      limitUnit: 'kW',
       tolerance: 1.5,
-      allowedKwh: 125,
+      allowed: 125,
       limitSource: 'default',
       review: null,
+    });
+    expect(await openOf('var')).toMatchObject({
+      unit: 'VARh',
+      jump: 498,
+      jumpUnit: 'kvarh',
+      limitUnit: 'kvar',
     });
     expect(await openOf('old')).toMatchObject({ deviceEnabled: false });
     expect((await openOf('old')).retiredAt).not.toBeNull();
@@ -202,7 +234,11 @@ describe('energy guard e2e (held readings and their review)', () => {
       [501_000, null],
       [502_000, null],
     ]);
-    expect((await call('GET', '/energy-guard/held/1.2.3', 'viewer')).statusCode).toBe(404);
+    const gone = await call('GET', '/energy-guard/held/1.2.3', 'viewer');
+    expect(gone.statusCode).toBe(404);
+    expect(gone.json().message).toBe(
+      'This reading is no longer waiting for review. It may have changed; reload the list.',
+    );
     expect((await call('GET', '/energy-guard/held/abc', 'viewer')).statusCode).toBe(400);
   });
 
@@ -210,7 +246,7 @@ describe('energy guard e2e (held readings and their review)', () => {
     const item = await openOf('acc');
     const ok = { decision: 'accept', note: 'checked' };
     for (const role of ['viewer', 'operator']) {
-      expect((await decide(item.id, role, ok)).statusCode).toBe(403);
+      expect((await decide(item, role, ok)).statusCode).toBe(403);
     }
     for (const body of [
       { decision: 'accept', note: '' },
@@ -221,10 +257,19 @@ describe('energy guard e2e (held readings and their review)', () => {
       { decision: 'reject', note: 'n' },
       { decision: 'accept', wrongReading: 'current', note: 'n' },
       { ...ok, reviewedBy: 'someone else' },
+      { decision: 'meter_replaced', note: 'new meter' },
     ]) {
-      expect((await decide(item.id, 'engineer', body)).statusCode).toBe(400);
+      const r = await decide(item, 'engineer', body);
+      expect(r.statusCode).toBe(400);
+      // plain sentences, no field paths or checker text
+      expect(r.json().message).not.toMatch(/Invalid|expected|^[a-zA-Z]+: /);
     }
-    expect((await decide('1.2.3', 'engineer', ok)).statusCode).toBe(404);
+    const replaced = await decide(item, 'admin', { decision: 'meter_replaced', note: 'n' });
+    expect(replaced.json().message).toContain('Meter replacement cannot be recorded here yet');
+    expect((await decide(item, 'engineer', { decision: 'accept' })).json().message).toBe(
+      'Write a note of 1 to 500 characters.',
+    );
+    expect((await decide({ ...item, id: '1.2.3' }, 'engineer', ok)).statusCode).toBe(404);
     expect((await db.query('SELECT 1 FROM energy_guard_review')).rowCount).toBe(0);
   });
 
@@ -232,7 +277,7 @@ describe('energy guard e2e (held readings and their review)', () => {
     const item = await openOf('acc');
     expect(await total('acc')).toBe(3000);
     const others = await total('rep');
-    const r = await decide(item.id, 'engineer', { decision: 'accept', note: ' large motor test ' });
+    const r = await decide(item, 'engineer', { decision: 'accept', note: ' large motor test ' });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({
       id: item.id,
@@ -240,31 +285,49 @@ describe('energy guard e2e (held readings and their review)', () => {
       review: {
         decision: 'accept',
         wrongReading: null,
-        reviewedBy: 'u-engineer',
+        reviewedBy: 'engineer',
         note: 'large motor test',
         totals: { status: 'pending' },
+        heldAgainId: null,
       },
     });
-    // the next start of the recount job, which the test put a day ahead
-    const by = Date.parse(r.json().review.totals.expectedBy);
-    expect(by - Date.now()).toBeGreaterThan(20 * 60 * MINUTE);
+    // counted from the time of the decision
+    const review = r.json().review;
+    expect(Date.parse(review.totals.expectedBy) - Date.parse(review.reviewedAt)).toBe(15 * MINUTE);
     expect(await total('acc')).toBe(3000);
+
+    // The 5-minute calculation drops the held row and counts the minutes, but leaves the hourly rows: the totals
+    // are not all right until the queued recount has run.
+    await db.query('SELECT ems_compute_energy($1::timestamptz, now())', [at(-1)]);
+    expect(await total('acc')).toBe(501_000);
+    expect(
+      (await db.query('SELECT 1 FROM energy_held WHERE tag_id = $1', [tags.acc])).rowCount,
+    ).toBe(0);
+    const between = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(between.json().review.totals.status).toBe('pending');
+    expect(between.json()).toMatchObject({ limitSource: 'default', heldAt: item.heldAt });
 
     await recount();
     expect(await total('acc')).toBe(501_000);
     expect(await total('rep')).toBe(others);
     const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
     expect(done.json().review.totals).toEqual({ status: 'updated', expectedBy: null });
+    expect(item.heldAt).not.toBeNull();
+    expect(done.json()).toMatchObject({ limitSource: 'default', heldAt: item.heldAt });
     expect(await held('deviceId=acc')).toEqual([]);
     expect((await held('status=reviewed&deviceId=acc')).map((x) => x.id)).toEqual([item.id]);
 
     // a second decision, after the held row is gone: 409 with who decided
-    const again = await decide(item.id, 'admin', { decision: 'meter_replaced', note: 'late' });
+    const again = await decide(item, 'admin', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'late',
+    });
     expect(again.statusCode).toBe(409);
-    expect(again.json().message).toContain('Already reviewed by u-engineer (accept)');
+    expect(again.json().message).toBe('Already accepted by engineer.');
     expect(again.json().details.review).toMatchObject({
       decision: 'accept',
-      reviewedBy: 'u-engineer',
+      reviewedBy: 'engineer',
     });
 
     const audit = await db.query(
@@ -277,7 +340,13 @@ describe('energy guard e2e (held readings and their review)', () => {
         detail: expect.objectContaining({
           decision: 'accept',
           note: 'large motor test',
-          jumpKwh: 498,
+          jump: 498,
+          jumpUnit: 'kWh',
+          previousValue: 2000,
+          currentValue: 500_000,
+          unit: 'Wh',
+          limit: 5000,
+          limitUnit: 'kW',
         }),
       },
     ]);
@@ -286,17 +355,20 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('reject the later reading: energy is counted between the good readings around it', async () => {
     const item = await openOf('rej');
     expect(await total('rej')).toBe(2000);
-    const r = await decide(item.id, 'admin', {
+    const r = await decide(item, 'admin', {
       decision: 'reject',
       wrongReading: 'current',
       note: 'spike',
     });
     expect(r.statusCode).toBe(200);
-    expect(r.json().review).toMatchObject({ wrongReading: 'current', reviewedBy: 'u-admin' });
+    expect(r.json().review).toMatchObject({ wrongReading: 'current', reviewedBy: 'admin' });
     await recount();
     expect(await total('rej')).toBe(3000);
     const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
-    expect(done.json().review.totals.status).toBe('updated');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'updated' },
+      heldAgainId: null,
+    });
     expect(
       done
         .json()
@@ -308,7 +380,7 @@ describe('energy guard e2e (held readings and their review)', () => {
   it('reject the earlier reading', async () => {
     const item = await openOf('low');
     expect(await total('low')).toBe(2000);
-    const r = await decide(item.id, 'engineer', {
+    const r = await decide(item, 'engineer', {
       decision: 'reject',
       wrongReading: 'previous',
       note: 'bad first value',
@@ -320,26 +392,69 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect(await held('deviceId=low')).toEqual([]);
   });
 
-  it('meter replaced: recorded, no total changes', async () => {
+  it('a stored meter replacement stays readable and changes no total', async () => {
     const item = await openOf('rep');
     const before = await total('rep');
-    const r = await decide(item.id, 'engineer', { decision: 'meter_replaced', note: 'new meter' });
-    expect(r.statusCode).toBe(200);
-    expect(r.json().review.totals).toEqual({ status: 'unchanged', expectedBy: null });
+    // stored by the database function; the API refuses to record one (tested above)
+    await db.query(
+      `SELECT ems_energy_review(tag_id, prev_time, 'meter_replaced', NULL, 'installer', 'new meter')
+         FROM energy_held WHERE tag_id = $1`,
+      [tags.rep],
+    );
+    const r = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(r.json().review).toMatchObject({
+      decision: 'meter_replaced',
+      totals: { status: 'unchanged', expectedBy: null },
+    });
     await recount();
     await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.rep, at(-1)]);
     expect(await total('rep')).toBe(before);
     expect(await held('deviceId=rep')).toEqual([]);
   });
 
+  it('a rejection whose stretch is still too large says it was held again', async () => {
+    const item = await openOf('hag');
+    const r = await decide(item, 'engineer', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'spike',
+    });
+    expect(r.statusCode).toBe(200);
+    await recount();
+    const again = await openOf('hag');
+    expect(again).toMatchObject({ previous: { value: 2000 }, current: { value: 500_000 } });
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'updated' },
+      heldAgainId: again.id,
+      heldAgainOpen: true,
+    });
+    expect((await decide(again, 'engineer', { decision: 'accept', note: 'n' })).statusCode).toBe(
+      200,
+    );
+    const later = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(later.json().review).toMatchObject({ heldAgainId: again.id, heldAgainOpen: false });
+  });
+
+  it('a reactive counter keeps its units after the recount', async () => {
+    const item = await openOf('var');
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'n' })).statusCode).toBe(
+      200,
+    );
+    await recount();
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json()).toMatchObject({ jump: 498, jumpUnit: 'kvarh', limitUnit: 'kvar' });
+    expect(await total('var')).toBe(500_000);
+  });
+
   it('two decisions at once: one wins, the other is told who decided', async () => {
     const item = await openOf('two');
     const [a, b] = await Promise.all([
-      decide(item.id, 'engineer', { decision: 'accept', note: 'a' }),
-      decide(item.id, 'admin', { decision: 'reject', wrongReading: 'current', note: 'b' }),
+      decide(item, 'admin2', { decision: 'accept', note: 'a' }),
+      decide(item, 'admin', { decision: 'reject', wrongReading: 'current', note: 'b' }),
     ]);
     expect([a.statusCode, b.statusCode].sort()).toEqual([200, 409]);
-    const winner = a.statusCode === 200 ? 'u-engineer' : 'u-admin';
+    const winner = a.statusCode === 200 ? 'admin2' : 'admin';
     const loser = a.statusCode === 200 ? b : a;
     expect(loser.json().details.review.reviewedBy).toBe(winner);
     expect(
@@ -349,37 +464,401 @@ describe('energy guard e2e (held readings and their review)', () => {
 
   it('a retired meter is reviewed like any other', async () => {
     const item = await openOf('old');
-    expect(
-      (await decide(item.id, 'engineer', { decision: 'accept', note: 'real' })).statusCode,
-    ).toBe(200);
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
     await recount();
     expect(await total('old')).toBe(500_000);
   });
 
   it('503 and nothing saved while the energy calculation holds its lock', async () => {
     const item = await openOf('busy');
-    await db.query('BEGIN');
-    try {
-      await db.query('SELECT pg_advisory_xact_lock(297650028545)');
-      const r = await decide(item.id, 'engineer', { decision: 'accept', note: 'n' });
+    await whileLockHeld(async () => {
+      const r = await decide(item, 'engineer', { decision: 'accept', note: 'n' });
       expect(r.statusCode).toBe(503);
-      expect(r.json().message).toContain('Nothing was saved');
-    } finally {
-      await db.query('ROLLBACK');
-    }
+      expect(r.json().message).toBe(
+        'The energy figures are being updated. Nothing was saved; try again in a minute.',
+      );
+    });
     expect((await openOf('busy')).review).toBeNull();
+  });
+
+  it('a changed value after an accept is open again; the record keeps the old unit', async () => {
+    const [done] = await held('status=reviewed&deviceId=acc');
+    await db.query('UPDATE counter_reading SET value = 600000 WHERE tag_id = $1 AND time = $2', [
+      tags.acc,
+      at(2),
+    ]);
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.acc, at(-1)]);
+    const open = await openOf('acc');
+    expect(open).toMatchObject({ id: done.id, status: 'open', current: { value: 600_000 } });
+    const got = await call('GET', `/energy-guard/held/${done.id}`, 'viewer');
+    expect(got.json()).toMatchObject({ status: 'open', review: null });
+    // the user still has the old values on the screen: nothing is saved
+    const stale = await decide(done, 'engineer', { decision: 'accept', note: 'n' });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().message).toBe(
+      'The counter readings have changed since you opened this. Nothing was saved; reload the list.',
+    );
+    expect(
+      (await db.query('SELECT 1 FROM energy_guard_review WHERE tag_id = $1', [tags.acc])).rowCount,
+    ).toBe(1);
+    // one wrong value is enough, also when the other one is right
+    const half = await decide(open, 'engineer', {
+      decision: 'accept',
+      note: 'n',
+      previousValue: 1,
+    });
+    expect(half.statusCode).toBe(409);
+    expect(half.json().message).toContain('counter readings have changed');
+    expect((await openOf('acc')).review).toBeNull();
+    // a unit corrected later does not change what was reviewed
+    await db.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [tags.acc]);
+    const [old] = await held('status=reviewed&deviceId=acc');
+    expect(old.review).toMatchObject({ totals: { status: 'held_again' }, heldAgainId: open.id });
+    expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', jump: 498, limitSource: 'default' });
+    await db.query(`UPDATE tag SET unit = 'Wh' WHERE id = $1`, [tags.acc]);
+  });
+
+  it('waiting decisions leave the connections free for everyone else', async () => {
+    const item = await openOf('busy');
+    await whileLockHeld(async () => {
+      const waiting = [1, 2, 3, 4, 5, 6].map(() =>
+        decide(item, 'engineer', { decision: 'accept', note: 'n' }).then((r) => r),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const started = Date.now();
+      expect((await call('GET', '/devices', 'viewer')).statusCode).toBe(200);
+      const signIn = await app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        headers: CSRF,
+        payload: { username: 'u-operator', password: PW },
+      });
+      expect(signIn.statusCode).toBe(200);
+      expect(Date.now() - started).toBeLessThan(1500);
+      for (const r of await Promise.all(waiting)) {
+        expect(r.statusCode).toBe(503);
+        expect(r.json().message).toContain('Nothing was saved');
+      }
+    });
   });
 
   it('the log lists the decisions newest first, per site and time', async () => {
     const r = await call('GET', '/energy-guard/reviews', 'viewer');
     const items = r.json().items as HeldEnergy[];
-    expect(items.map((x) => x.deviceId)).toEqual(['old', 'two', 'rep', 'low', 'rej', 'acc']);
+    expect(items.map((x) => x.deviceId)).toEqual([
+      'old',
+      'two',
+      'var',
+      'hag',
+      'hag',
+      'rep',
+      'low',
+      'rej',
+      'acc',
+    ]);
     expect(items.every((x) => x.review?.note && x.review.reviewedBy && x.review.reviewedAt)).toBe(
       true,
     );
     expect((await call('GET', '/energy-guard/reviews?siteId=s2', 'viewer')).json().total).toBe(0);
     const since = items[1].review!.reviewedAt;
-    expect((await call('GET', `/energy-guard/reviews?to=${since}`, 'viewer')).json().total).toBe(4);
+    expect((await call('GET', `/energy-guard/reviews?to=${since}`, 'viewer')).json().total).toBe(7);
+  });
+
+  it('a record without unit and limit source falls back to the tag unit and says no source', async () => {
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       VALUES ($1, 'busy', 'accept', $2, 1, $3, 2, 498, 5000, 1.5, 'old', 'old record')`,
+      [tags.busy, at(-20), at(-19)],
+    );
+    const [old] = await held('status=reviewed&deviceId=busy');
+    expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', limitSource: null, heldAt: null });
+  });
+
+  it('an accept is not "updated" when a later reading in the same minute holds the jump again', async () => {
+    await meter('min', [1000, 2000, 500_000, 501_000]);
+    const item = await openOf('min');
+    expect((await decide(item, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    await recount();
+    expect(await total('min')).toBe(500_000);
+    const later = new Date(Date.parse(at(2)) + 30_000).toISOString();
+    await db.query(
+      'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, 500500, 0)',
+      [later, tags.min],
+    );
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.min, at(-1)]);
+    expect(await total('min')).toBe(1500);
+    const again = await openOf('min');
+    expect(again).toMatchObject({ current: { time: later, value: 500_500 } });
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'held_again', expectedBy: null },
+      heldAgainId: again.id,
+    });
+  });
+
+  it('a reject names the jump it closed; that one says why on GET and on POST', async () => {
+    await meter('nbr', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=nbr');
+    const rejected = await decide(first, 'admin', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'spike',
+    });
+    expect(rejected.statusCode).toBe(200);
+    expect(rejected.json().alsoClosed).toEqual([second.id]);
+    expect(await held('deviceId=nbr')).toEqual([]);
+    for (const r of [
+      await call('GET', `/energy-guard/held/${second.id}`, 'viewer'),
+      await decide(second, 'engineer', { decision: 'accept', note: 'n' }),
+    ]) {
+      expect(r.statusCode).toBe(409);
+      expect(r.json()).toMatchObject({
+        message: 'One of its two readings was rejected by admin.',
+        details: { reviewedId: first.id, review: { reviewedBy: 'admin', decision: 'reject' } },
+      });
+    }
+  });
+
+  it('two held jumps in a row: with only the first accepted, it is not "held again"', async () => {
+    await meter('row', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=row');
+    expect((await decide(first, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    await recount();
+    const done = (await call('GET', `/energy-guard/held/${first.id}`, 'viewer')).json();
+    expect(done.review).toMatchObject({ totals: { status: 'updated' }, heldAgainId: null });
+    expect((await openOf('row')).id).toBe(second.id);
+  });
+
+  it('after a unit correction every reading has its unit, the copy is the one shown, and rejected stays right', async () => {
+    const [before] = await held('status=reviewed&deviceId=low');
+    // what the unit correction (F-5) does: the readings are multiplied, the tag gets the unit, the decision is copied
+    await db.query('UPDATE counter_reading SET value = value * 1000 WHERE tag_id = $1', [tags.low]);
+    await db.query(`UPDATE tag SET unit = 'VARh' WHERE id = $1`, [tags.low]);
+    const readings = async () =>
+      (await call('GET', `/energy-guard/held/${before.id}`, 'viewer')).json();
+    // no copy yet: the record is in the old unit, the readings say theirs, and the changed value is not "rejected"
+    const uncopied = await readings();
+    expect(uncopied).toMatchObject({ unit: 'Wh', previous: { value: 5000 } });
+    expect(uncopied.readings[0]).toMatchObject({ value: 5_000_000, unit: 'VARh', rejected: false });
+
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, rejected_time, rejected_value, reviewed_by,
+                                        reviewed_at, note, held_at, unit, limit_source)
+       SELECT tag_id, device_id, decision, prev_time, prev_value * 1000, cur_time, cur_value * 1000,
+              jump_kwh * 1000, limit_kw, tolerance, rejected_time, rejected_value * 1000, reviewed_by,
+              reviewed_at, 'carried over: ' || note, held_at, 'VARh', limit_source
+         FROM energy_guard_review WHERE tag_id = $1`,
+      [tags.low],
+    );
+    const copied = await readings();
+    expect(copied).toMatchObject({ unit: 'VARh', previous: { value: 5_000_000 } });
+    expect(copied.review.note).toContain('carried over');
+    expect(copied.readings[0]).toMatchObject({ value: 5_000_000, unit: 'VARh', rejected: true });
+    const rows = await held('status=reviewed&deviceId=low');
+    expect(rows.map((x) => x.id)).toEqual([before.id, before.id]);
+    expect(new Set(rows.map((x) => x.review!.id)).size).toBe(2);
+  });
+
+  it('keeps both readings of the jump with more than 50 readings between them', async () => {
+    await meter('gap', [1000]);
+    // 60 bad-minute readings cannot exist in one calculation pair, so the record is written directly
+    for (let i = 1; i <= 60; i++) {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [new Date(Date.parse(at(0)) + i * 1000).toISOString(), tags.gap, 1000 + i],
+      );
+    }
+    const end = new Date(Date.parse(at(0)) + 61_000).toISOString();
+    await db.query(
+      'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, 900000, 0)',
+      [end, tags.gap],
+    );
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       VALUES ($1, 'gap', 'accept', $2, 1000, $3, 900000, 899, 5000, 1.5, 'u', 'n')`,
+      [tags.gap, at(0), end],
+    );
+    const [row] = await held('status=reviewed&deviceId=gap');
+    const r = await call('GET', `/energy-guard/held/${row.id}`, 'viewer');
+    const list = r.json().readings as { value: number; role: string | null }[];
+    expect(list.filter((x) => x.role).map((x) => [x.role, x.value])).toEqual([
+      ['previous', 1000],
+      ['current', 900_000],
+    ]);
+    expect(list).toHaveLength(50);
+  });
+
+  it('a saved decision has its audit entry even when it cannot be read back', async () => {
+    await meter('lost', [1000, 2000, 500_000, 501_000]);
+    const item = await openOf('lost');
+    const spy = jest
+      .spyOn(app.get(PgEnergyReviewRepository), 'byReviewId')
+      .mockRejectedValueOnce(new Error('connection lost'));
+    const r = await decide(item, 'engineer', { decision: 'accept', note: 'n' });
+    spy.mockRestore();
+    expect(r.statusCode).toBe(500);
+    expect(r.json().message).toBe(
+      'Your decision was saved, but it could not be shown. Reload the page.',
+    );
+    const count = async (sql: string) => (await db.query(sql)).rowCount;
+    expect(await count(`SELECT 1 FROM energy_guard_review WHERE device_id = 'lost'`)).toBe(1);
+    expect(
+      await count(
+        `SELECT 1 FROM app.audit_event WHERE action = 'energy_held_review' AND target_id = 'lost'`,
+      ),
+    ).toBe(1);
+  });
+
+  it('a kVAh meter has its limit in kVA; the list says which site', async () => {
+    await meter('vah', [1000, 2000, 500_000, 501_000], 's2', 'VAh');
+    expect(await openOf('vah')).toMatchObject({
+      siteId: 's2',
+      siteName: 'Second site',
+      unit: 'VAh',
+      jumpUnit: 'kVAh',
+      limitUnit: 'kVA',
+    });
+  });
+
+  it('after two rejections in a row the first one points to the stretch that still waits', async () => {
+    await meter('rr', [1000, 2000, 900_000, 500_000, 501_000]);
+    const first = await openOf('rr');
+    const reject = { decision: 'reject', wrongReading: 'current', note: 'spike' };
+    expect((await decide(first, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const second = await openOf('rr');
+    expect((await decide(second, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const third = await openOf('rr');
+    expect(third).toMatchObject({ previous: { value: 2000 }, current: { value: 501_000 } });
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: third.id, heldAgainOpen: true });
+  });
+
+  it('after two accepts in a row the first one points to the jump that still waits', async () => {
+    await meter('aa', [1000, 2000, 500_000]);
+    const accept = { decision: 'accept', note: 'real' };
+    const late = async (seconds: number, value: number) => {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [new Date(Date.parse(at(2)) + seconds * 1000).toISOString(), tags.aa, value],
+      );
+      await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [
+        tags.aa,
+        at(-1),
+      ]);
+      return openOf('aa');
+    };
+    const first = await openOf('aa');
+    expect((await decide(first, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    const second = await late(30, 500_500);
+    expect((await decide(second, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    const third = await late(45, 500_900);
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({
+      totals: { status: 'held_again' },
+      heldAgainId: third.id,
+      heldAgainOpen: true,
+    });
+  });
+
+  it('keeps the microseconds of the readings, so the rejection finds them', async () => {
+    await meter('micro', []);
+    const times = ['123456', '123457', '123458'].map((f, i) => at(i).replace('000Z', `${f}Z`));
+    for (const [i, v] of [1000, 2000, 500_000].entries()) {
+      await db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [times[i], tags.micro, v],
+      );
+    }
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [
+      tags.micro,
+      at(-1),
+    ]);
+    const item = await openOf('micro');
+    expect(item.id).toMatch(/123457\.\d+123458$/);
+    const r = await decide(item, 'engineer', {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'spike',
+    });
+    expect(r.statusCode).toBe(200);
+    const done = await call('GET', `/energy-guard/held/${item.id}`, 'viewer');
+    expect(done.json().readings.map((x: { rejected: boolean }) => x.rejected)).toEqual([
+      false,
+      false,
+      true,
+    ]);
+  });
+
+  it('a reject does not list a jump that was already accepted as closed by it', async () => {
+    await meter('mix', [1000, 900_000, 1_800_000]);
+    const [second, first] = await held('deviceId=mix');
+    expect((await decide(first, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    const r = await decide(second, 'admin', {
+      decision: 'reject',
+      wrongReading: 'previous',
+      note: 'spike',
+    });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().alsoClosed).toEqual([]);
+  });
+
+  it('an accept points to the jump that still waits, not to an earlier decided one', async () => {
+    await meter('order', [1000]);
+    const insert = async (minute: number, value: number) =>
+      db.query(
+        'INSERT INTO counter_reading (time, tag_id, value, quality) VALUES ($1, $2, $3, 0)',
+        [at(minute), tags.order, value],
+      );
+    const calculate = () =>
+      db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.order, at(-1)]);
+    const accept = { decision: 'accept', note: 'real' };
+    await insert(10, 5_000_000);
+    await calculate();
+    const first = await openOf('order');
+    expect((await decide(first, 'engineer', accept)).statusCode).toBe(200);
+    await recount();
+    await insert(2, 2000);
+    await insert(3, 900_000);
+    await insert(5, 901_000);
+    await insert(6, 4_900_000);
+    await calculate();
+    const [later, earlier] = await held('deviceId=order');
+    expect((await decide(earlier, 'engineer', accept)).statusCode).toBe(200);
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: later.id, heldAgainOpen: true });
+  });
+
+  it('after two rejections and an accept the first one points to the accepted stretch', async () => {
+    await meter('chain', [1000, 2000, 900_000, 500_000, 501_000]);
+    const first = await openOf('chain');
+    const reject = { decision: 'reject', wrongReading: 'current', note: 'spike' };
+    expect((await decide(first, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const second = await openOf('chain');
+    expect((await decide(second, 'engineer', reject)).statusCode).toBe(200);
+    await recount();
+    const third = await openOf('chain');
+    expect((await decide(third, 'engineer', { decision: 'accept', note: 'real' })).statusCode).toBe(
+      200,
+    );
+    await recount();
+    const done = await call('GET', `/energy-guard/held/${first.id}`, 'viewer');
+    expect(done.json().review).toMatchObject({ heldAgainId: third.id, heldAgainOpen: false });
   });
 
   it('works with the rights of the API role (ems_app_rw) only', async () => {
@@ -410,10 +889,22 @@ describe('energy guard e2e (held readings and their review)', () => {
       const { rows } = await repo.list('open', 'cur_time', { deviceId: 'far' }, 10, 0);
       const key = { tagId: rows[0].tag_id, prevUs: rows[0].prev_us, curUs: rows[0].cur_us };
       expect(await repo.readings(key, 10)).toHaveLength(4);
-      expect(await repo.nextRecount()).toBeInstanceOf(Date);
-      expect(await repo.review(key, 'accept', null, 'limited', 'n')).toBe('done');
-      expect((await repo.find(key))?.reviewed_by).toBe('limited');
-      expect(await repo.review(key, 'accept', null, 'limited', 'n')).toBe('already');
+      const request = {
+        decision: 'accept' as const,
+        wrongReading: null,
+        by: 'limited',
+        note: 'n',
+        previousValue: Number(rows[0].prev_value),
+        currentValue: Number(rows[0].cur_value),
+      };
+      const saved = (await repo.review(key, request)) as SavedReview;
+      expect(await repo.byReviewId(saved.reviewId)).toMatchObject({ reviewed_by: 'limited' });
+      expect(await repo.find(key)).toMatchObject({
+        reviewed_by: 'limited',
+        recount_waiting: true,
+        limit_source: 'default',
+      });
+      expect(await repo.review(key, request)).toBe('not_held');
       expect((await repo.decidedBy(key))?.reviewed_by).toBe('limited');
     } finally {
       await c.end();

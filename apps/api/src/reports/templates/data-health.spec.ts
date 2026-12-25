@@ -72,7 +72,7 @@ describe('Data Health template', () => {
     const m = await run(makePorts());
     expect(m.kpis).toEqual([
       { label: 'Meters in scope', value: '5', unit: '', note: '1 retired excluded' },
-      { label: 'Online now', value: '3', unit: 'of 5' },
+      { label: 'Meters online', value: '3/5', unit: '' },
       { label: 'Offline now', value: '2', unit: '' },
       { label: 'Average availability', value: '83.7', unit: '%' },
     ]);
@@ -138,7 +138,7 @@ describe('Data Health template', () => {
       params({ sources: [{ kind: 'node', id: 'a1' }] }),
     );
     expect(m.table.rows[0]).toEqual(['Press 1', 'Production', null, null, null, 80]);
-    expect(m.kpis[1]).toMatchObject({ value: '0', unit: 'of 2' });
+    expect(m.kpis[1]).toMatchObject({ value: '0/2', unit: '' });
     expect(m.kpis[2]).toMatchObject({ value: '0' });
     expect(m.notes).toContain('2 meters have no live status and are shown as unknown.');
   });

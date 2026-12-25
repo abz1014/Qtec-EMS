@@ -35,6 +35,14 @@ const (
 	EventLineDown = "line_down"
 	// EventLineRestored is emitted once when a meter on a down line answers again.
 	EventLineRestored = "line_restored"
+	// EventPartialRead is emitted when some register blocks of a meter have
+	// failed for more than 10 cycles in a row while others answer: a register
+	// map or template problem, not communication. The detail lists the blocks.
+	EventPartialRead = "partial_read"
+	// EventPartialReadRestored is emitted when those blocks read again (or the
+	// meter goes offline). With detail "start": true it only says that every
+	// block of the meter has answered since the collector started.
+	EventPartialReadRestored = "partial_read_restored"
 	// EventWatchdogRestart is emitted when the stall watchdog restarts the collector.
 	EventWatchdogRestart = "watchdog_restart"
 )

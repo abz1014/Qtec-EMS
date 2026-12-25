@@ -1,6 +1,6 @@
 /** Pure data mapping of the operations gadgets. Missing data stays null and is never drawn or summed as 0. */
 import {
-  hasMissing,
+  isIncomplete,
   QUANTITY_KEYS,
   SITE_OFFSET_MS,
   phaseUnbalancePct,
@@ -14,6 +14,7 @@ import {
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
+import { isHousekeeping, kindMeta } from '@/features/events/model';
 import { isCountedAd3 } from '@/shared/alarms/counts';
 import { isThdReported } from '@/shared/metrics/thd';
 
@@ -401,6 +402,10 @@ export interface BalanceModel {
   childrenKwh: number | null;
   lossKwh: number | null;
   lossPctTotal: number | null;
+  /** The estimated (gap) part of the incomer and children kWh, and its share of the larger one (answer, 2026-12-18). */
+  incomerEstimatedKwh: number | null;
+  childrenEstimatedKwh: number | null;
+  estimatedPct: number | null;
   /** Meters behind the figures and which have no data (B-2); the loss is a dash when any is missing. */
   coverage: MeterCoverage | null;
 }
@@ -421,12 +426,18 @@ export function buildBalance(b: EnergyBalance): BalanceModel {
     labels: b.series.map(labelOf),
     incomer: b.series.map((x) => x.incomerKwh),
     children: b.series.map((x) => x.childrenKwh),
-    lossPct: b.series.map((x) => (x.residualPct === null ? null : +x.residualPct.toFixed(2))),
+    // an incomplete balance states no loss for the period, so not for its hours or days either (answers 18, 134)
+    lossPct: b.series.map((x) =>
+      x.residualPct === null || isIncomplete(b.coverage) ? null : +x.residualPct.toFixed(2),
+    ),
     incomerName: b.incomer?.name ?? 'Incomer',
     incomerKwh: s.incomerKwh,
     childrenKwh: s.childrenKwh,
     lossKwh: s.residualKwh,
     lossPctTotal: s.residualPct,
+    incomerEstimatedKwh: s.incomerEstimatedKwh ?? null,
+    childrenEstimatedKwh: s.childrenEstimatedKwh ?? null,
+    estimatedPct: s.estimatedPct ?? null,
     coverage: b.coverage ?? null,
   };
 }
@@ -441,6 +452,9 @@ export interface AreaRow {
   areaKwh: number | null;
   diffKwh: number | null;
   share: number | null;
+  /** The estimated (gap) part of the two kWh figures; a meter's own row has none (the API gives none per child). */
+  sumEstimatedKwh?: number;
+  areaEstimatedKwh?: number;
   /** Meters behind this area's figures and which have no data (B-2). */
   coverage: MeterCoverage | null;
 }
@@ -473,17 +487,22 @@ export function areaRow(
   const sum = bal.incomer ? bal.summary.childrenKwh : below;
   const area = bal.incomer ? bal.summary.incomerKwh : below;
   // a meter without data counts as nothing, so the difference would be inflated: a dash then (B-2)
-  const diff = hasMissing(bal.coverage)
+  const diff = isIncomplete(bal.coverage)
     ? null
     : area !== null && sum !== null
       ? Math.abs(area - sum) < 0.005
         ? 0
         : area - sum
       : null;
+  const belowEst = bal.series.reduce((a, b) => a + (b.childrenEstimatedKwh ?? 0), 0);
+  const sumEst = bal.incomer ? (bal.summary.childrenEstimatedKwh ?? 0) : belowEst;
+  const areaEst = bal.incomer ? (bal.summary.incomerEstimatedKwh ?? 0) : belowEst;
   return {
     id: child.nodeId,
     name: child.name,
     meters,
+    sumEstimatedKwh: sumEst,
+    areaEstimatedKwh: areaEst,
     sumKwh: sum,
     areaKwh: area,
     diffKwh: diff,
@@ -500,7 +519,7 @@ export interface HealthRow {
   /** null while the meter is collecting (under 10 minutes of history) or has had no data for 15 minutes: listed, not scored. */
   pct: number | null;
   /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
-  noData?: { since: string; message: string };
+  noData?: { since: string; message: string; overLookback?: boolean };
 }
 
 /**
@@ -511,7 +530,7 @@ export function healthRows(
   devices: readonly {
     id: string;
     pct: number | null;
-    noData?: { since: string; message: string };
+    noData?: { since: string; message: string; overLookback?: boolean };
   }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
@@ -521,7 +540,7 @@ export function healthRows(
       id: d.id,
       name: names.get(d.id)!,
       pct: d.pct,
-      ...(d.noData ? { noData: { since: d.noData.since, message: d.noData.message } } : {}),
+      ...(d.noData ? { noData: d.noData } : {}),
     }));
   const scored = rows
     .filter((r) => r.pct !== null)
@@ -581,7 +600,11 @@ export interface CommTimelineRow {
 const COMM_LOSS_TEXT = 'No response from meter (timeout)';
 
 /** Event feed items that are not communication entries: the communication alarms already carry those. */
-const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind);
+const isSystemEvent = (e: EventItem) => !/^comm/.test(e.kind) && !isHousekeeping(e);
+
+/** A feed event without its own message: the partial reads by their label, the rest by their kind. */
+const systemText = ({ kind, detail }: EventItem) =>
+  kind.startsWith('partial_read') ? kindMeta(kind, detail).label : kind.replace(/_/g, ' ');
 
 /**
  * Communication Events (mockup): the period's communication-loss alarms and system events (device-event feed)
@@ -625,7 +648,7 @@ export function commTimeline(
       active: false,
       durationMs: null,
       deviceId: e.deviceId,
-      text: typeof msg === 'string' && msg ? msg : e.kind.replace(/_/g, ' '),
+      text: typeof msg === 'string' && msg ? msg : systemText(e),
     });
   }
   return rows.sort((a, b) => b.at - a.at);

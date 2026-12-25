@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
-import { useOpenHeld, useReviewLog } from '@/shared/energyReview/queries';
+import { useOpenHeld } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
   useAlarmRules,
@@ -351,13 +351,12 @@ function Tiles() {
   );
 }
 
-/** Only there once a reading has been held, so a site without one looks as before (C-1). */
+/** The way to the held readings (C-1), with the number that wait. */
 function HeldTile() {
-  const { siteId } = useActiveSite();
-  const open = useOpenHeld({ siteId }, !!siteId);
-  const log = useReviewLog(siteId || undefined, 1);
-  const waiting = open.data?.length ?? 0;
-  if (waiting === 0 && !log.data?.total) return null;
+  const open = useOpenHeld();
+  // not on SQL Server, which has no guard
+  if (!open.data) return null;
+  const waiting = open.data.length;
   return (
     <Tile
       t={{

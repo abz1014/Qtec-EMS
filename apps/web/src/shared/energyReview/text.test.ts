@@ -1,36 +1,52 @@
 import type { HeldEnergy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
-import { allowedText, heldNoteText, maxPowerText, totalsText } from './text';
+import {
+  allowedText,
+  heldNoteText,
+  jumpSentence,
+  jumpTotalText,
+  limitText,
+  totalsText,
+} from './text';
 
 const held = (over: Record<string, unknown> = {}) =>
   ({
     deviceName: 'M1',
-    unit: 'kWh',
-    jumpKwh: 900,
-    allowedKwh: 125,
-    limitKw: 5000,
+    unit: 'Wh',
+    previous: { time: '2026-12-24T09:00:00Z', value: 2000 },
+    current: { time: '2026-12-24T09:01:00Z', value: 500_000 },
+    jump: 498,
+    allowed: 13.85,
+    jumpUnit: 'kWh',
+    limit: 554,
+    limitUnit: 'kW',
     review: null,
     ...over,
   }) as unknown as HeldEnergy;
-const decided = (status: string, expectedBy: string | null) =>
-  held({ review: { totals: { status, expectedBy } } });
+const decided = (status: string) => held({ review: { totals: { status, expectedBy: null } } });
+const reactive = held({ unit: 'kvarh', jump: 10, jumpUnit: 'kvarh', limitUnit: 'kvar' });
 
 describe('held energy wording', () => {
-  it('takes the unit from the counter and never adds kWh to kvarh', () => {
-    const reactive = held({ unit: 'kVARh', jumpKwh: 10 });
-    expect(allowedText(reactive)).toBe('125 kvarh');
-    expect(maxPowerText(reactive)).toBe('5,000 kvar');
-    expect(maxPowerText(held({ unit: 'kVAh' }))).toBe('5,000 kVA');
-    expect(allowedText(held({ unit: 'Wh' }))).toBe('125 kWh');
-    expect(heldNoteText([held(), reactive], [])).toContain('900 kWh and 10 kvarh');
+  it('says what happened with the amounts the API gives', () => {
+    expect(jumpSentence(held())).toBe(
+      'The counter jumped by 498 kWh in 1 minute. At most 13.85 kWh is possible with Max kW 554.',
+    );
   });
 
-  it('says "already include" only for updated, and says when the recount is late', () => {
-    const past = '2020-01-01T00:00:00Z';
-    expect(totalsText(decided('updated', null))).toBe('The totals already include this decision.');
-    expect(totalsText(decided('pending', past))).toMatch(/taking longer than expected/);
-    expect(totalsText(decided('late', null))).toMatch(/taking longer than expected/);
-    expect(totalsText(decided('pending', null))).toMatch(/normally right within about 15 minutes/);
-    expect(heldNoteText([], [decided('pending', past)])).toMatch(/taking longer than expected/);
+  it('keeps kvarh apart from kWh', () => {
+    expect(allowedText(reactive)).toBe('13.85 kvarh');
+    expect(limitText(reactive)).toBe('Max kvar 554');
+    expect(jumpTotalText([held(), reactive])).toBe('498 kWh and 10 kvarh');
+    expect(heldNoteText([held(), reactive], [])).toContain('498 kWh and 10 kvarh');
+  });
+
+  it('says "include" only for updated', () => {
+    expect(totalsText(decided('updated'))).toBe('The totals include this decision.');
+    expect(totalsText(decided('pending'))).toMatch(/within about 15 minutes/);
+    expect(totalsText(decided('late'))).toMatch(/taking longer than expected/);
+    expect(totalsText(decided('held_again'))).toMatch(/held again.*out of the totals/);
+    expect(totalsText(decided('unchanged'))).toMatch(/No total changes/);
+    expect(heldNoteText([], [decided('late')])).toMatch(/taking longer than expected/);
+    expect(heldNoteText([], [])).toBeNull();
   });
 });

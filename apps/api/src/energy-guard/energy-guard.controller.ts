@@ -10,10 +10,11 @@ import {
   Req,
 } from '@nestjs/common';
 import {
+  EnergyReviewRequest,
   EnergyReviewRequestSchema,
+  EnergyReviewResult,
   HELD_ENERGY_PAGE_SIZE,
   HELD_ENERGY_PAGE_SIZE_MAX,
-  HeldEnergy,
   HeldEnergyDetail,
   HeldEnergyPage,
 } from '@qtech-ems/contracts';
@@ -21,7 +22,6 @@ import { AuditService } from '../auth/audit.service';
 import { Requires } from '../auth/auth.decorators';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
-import { formatIssues } from '../common/zod';
 import { EnergyGuardService } from './energy-guard.service';
 
 function readFilter(query: Record<string, unknown>) {
@@ -42,6 +42,29 @@ function readFilter(query: Record<string, unknown>) {
   if (filter.from && filter.to && filter.from >= filter.to) q.fail('from must be earlier than to');
   q.done();
   return { filter, status, page, pageSize };
+}
+
+const PLAIN: Record<string, string> = {
+  decision: 'Choose accept or reject.',
+  wrongReading:
+    'For reject, say which reading was wrong: previous or current. Do not send it with accept.',
+  note: 'Write a note of 1 to 500 characters.',
+  previousValue: 'Send the two counter values you were shown, as numbers.',
+  currentValue: 'Send the two counter values you were shown, as numbers.',
+  other: 'Send only decision, wrongReading, note, previousValue and currentValue.',
+};
+
+/** The request, or a 400 in plain English. */
+function readRequest(body: unknown): EnergyReviewRequest {
+  if ((body as { decision?: unknown } | null)?.decision === 'meter_replaced') {
+    throw new BadRequestException(
+      'Meter replacement cannot be recorded here yet. Nothing was saved; the reading stays held.',
+    );
+  }
+  const parsed = EnergyReviewRequestSchema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const sentences = parsed.error.issues.map((i) => PLAIN[String(i.path[0])] ?? PLAIN.other);
+  throw new BadRequestException([...new Set(sentences)].join(' '));
 }
 
 /** Review of held energy readings. Read: data.read; decide: energy.review (engineer and admin). */
@@ -78,23 +101,31 @@ export class EnergyGuardController {
     @Param('id') id: string,
     @Body() body: unknown,
     @Req() req: AuthedRequest,
-  ): Promise<HeldEnergy> {
-    const parsed = EnergyReviewRequestSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    // the guard has put the user on the request; the name never comes from the body
-    const res = await this.guard.review(id, parsed.data, req.user!.username);
+  ): Promise<EnergyReviewResult> {
+    const request = readRequest(body);
+    // the guard has put the user on the request; the name never comes from the body (shown as alarms show it)
+    const by = req.user!.displayName || req.user!.username;
+    const { reviewId, before, alsoClosed } = await this.guard.review(id, request, by);
+    // first thing after the commit: nothing that can fail lies between the saved decision and its audit entry.
+    // Like every audited action, a failed audit write is logged and does not fail the request.
     await this.audit.record(req, {
       action: 'energy_held_review',
       targetType: 'device',
-      targetId: res.deviceId,
+      targetId: before.deviceId,
       detail: {
-        ...parsed.data,
-        reviewId: res.review!.id,
-        previousTime: res.previous.time,
-        currentTime: res.current.time,
-        jumpKwh: res.jumpKwh,
+        ...request,
+        reviewId,
+        previousTime: before.previous.time,
+        currentTime: before.current.time,
+        previousValue: before.previous.value,
+        currentValue: before.current.value,
+        unit: before.unit,
+        jump: before.jump,
+        jumpUnit: before.jumpUnit,
+        limit: before.limit,
+        limitUnit: before.limitUnit,
       },
     });
-    return res;
+    return this.guard.saved(reviewId, alsoClosed);
   }
 }

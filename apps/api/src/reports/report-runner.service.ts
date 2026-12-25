@@ -316,8 +316,10 @@ export class ReportRunner {
     const bytes = await renderer.render(model, { signal, yieldToLoop: this.yieldToLoop });
     throwIfAborted(signal);
     if (bytes.length > REPORT_MAX_FILE_BYTES) throw new ReportError(SIZE_CAP_TEXT);
+    // a preset period is named by the production day it starts on (F-1c); a custom range by its own start
+    const cut = await this.deps.ports.productionCut?.(params.siteId, signal);
     return {
-      fileName: reportFileName(params.template, reportPeriodStart(params, this.now()), format),
+      fileName: reportFileName(params.template, reportPeriodStart(params, this.now(), cut), format),
       fileSize: bytes.length,
       bytes,
     };

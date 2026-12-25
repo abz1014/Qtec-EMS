@@ -1,10 +1,25 @@
--- Run BEFORE upgrading to migration 0029 (it also works afterwards). Reads only, changes nothing.
---   psql -d <database> -f db/scripts/energy_guard_precheck.sql
--- After the upgrade a counter jump above Max kW x hours x 1.5 is held out of the totals. A meter with no Max kW
--- entered, and no CT primary and line voltage entered, gets 5000 kW. This lists every meter that has already had an
--- hour of more energy than its fallback limit allows in one hour. Enter Max kW for those meters right after the
--- upgrade. would_hold = the hour is also above limit x tolerance. An empty result means none was found; an hour can
--- hide a short peak, and energy older than the hourly rows is not looked at.
+-- Run BEFORE upgrading to migration 0029 (it also works afterwards). Needs database version 0021 or later.
+-- Reads only, changes nothing (it makes one temporary view, gone when psql ends). It can print many thousand lines, so
+-- send it to a file:
+--   psql -d <database> -f db/scripts/energy_guard_precheck.sql -o precheck.txt
+-- First comes a summary, one line for each counter; after it the full list, one line for each jump.
+-- Max kW can only be entered AFTER the upgrade (0029 adds the setting). So: run this, note the meters that really run
+-- high, upgrade, enter their Max kW straight away, then look at the view energy_held_open. A Max kW entered later does
+-- not release readings held before it.
+-- After the upgrade a counter jump above Max kW x hours between the two readings x 1.5 is held out of the totals. A
+-- meter with no Max kW, and no CT primary and line voltage, entered gets 5000 kW. This lists EVERY stored jump of a
+-- kWh, kvarh or kVAh counter that is above that limit, one line each, so that the meters that really run that high can
+-- be noted and bad readings can be seen. Readings from before the upgrade are never held.
+-- jump is in kWh, kvarh or kVAh (see unit). A gap already spread over its minutes is shown as one jump. An empty
+-- result means none was found. Looked at: the energy the database has worked out (energy_1m, energy_unallocated).
+\set ON_ERROR_STOP on
+DO $$
+BEGIN
+  IF to_regclass('energy_unallocated') IS NULL THEN
+    RAISE EXCEPTION 'This check needs database version 0021 or later. This database is older: the check cannot run on it.';
+  END IF;
+END $$;
+CREATE OR REPLACE TEMP VIEW ems_precheck_jumps AS
 WITH meter AS (
   SELECT d.id AS device_id, d.name,
          coalesce(
@@ -13,17 +28,41 @@ WITH meter AS (
               FROM app.device_setting v JOIN app.device_setting c ON c.device_id = v.device_id AND c.key = 'ct_primary_a'
              WHERE v.device_id = d.id AND v.key = 'line_voltage_v'),
            5000) AS limit_kw,
-         coalesce((SELECT (s.value ->> 'v')::numeric FROM app.site_setting s
+         -- as in 0029: a tolerance that is not a number above 0 counts as 1.5
+         coalesce((SELECT CASE WHEN jsonb_typeof(s.value -> 'v') = 'number' AND (s.value ->> 'v')::numeric > 0
+                               THEN (s.value ->> 'v')::numeric END
+                     FROM app.site_setting s
                     WHERE s.site_id = d.site_id AND s.key = 'energy_guard_tolerance'), 1.5) AS tolerance
     FROM device d
-), hourly AS (
-  SELECT t.device_id, t.key AS tag_key, h.bucket, ems_counter_to_kwh(t.unit, h.energy) AS kwh
-    FROM energy_1h h JOIN tag t ON t.id = h.tag_id
+), counter AS (
+  SELECT id AS tag_id, device_id, key AS tag_key,
+         CASE WHEN unit ~ '^k' THEN 1 WHEN unit ~ '^M' THEN 1000 ELSE 0.001 END AS factor,
+         CASE WHEN unit ~* 'varh$' THEN 'kvarh' WHEN unit ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END AS unit
+    FROM tag
+   WHERE is_counter AND unit ~ '^[kM]?(Wh|VAh|[Vv][Aa][Rr]h)$'
+), jumps AS (
+  SELECT tag_id, prev_time, cur_time, prev_value, cur_value, sum(delta) AS delta
+    FROM energy_1m
+   WHERE status IN (0, 1, 3) AND delta > 0
+   GROUP BY tag_id, prev_time, cur_time, prev_value, cur_value
+  UNION ALL
+  SELECT tag_id, prev_time, cur_time, prev_value, cur_value, delta FROM energy_unallocated
 )
-SELECT m.device_id, m.name, h.tag_key, round(m.limit_kw, 1) AS limit_kw,
-       round(max(h.kwh), 1) AS highest_hour_kwh, count(*) AS hours_above,
-       bool_or(h.kwh > m.limit_kw * m.tolerance) AS would_hold, max(h.bucket) AS last_hour_above
-  FROM meter m JOIN hourly h ON h.device_id = m.device_id
- WHERE h.kwh > m.limit_kw
- GROUP BY m.device_id, m.name, h.tag_key, m.limit_kw
- ORDER BY max(h.kwh) / m.limit_kw DESC;
+SELECT m.device_id, m.name, c.tag_key, j.prev_time, j.cur_time, j.prev_value, j.cur_value,
+       round(j.delta * c.factor, 1) AS jump, c.unit, round(m.limit_kw, 1) AS limit_kw,
+       round(m.limit_kw * m.tolerance * greatest(extract(epoch FROM (j.cur_time - j.prev_time)), 60) / 3600, 1) AS allowed
+  FROM jumps j
+  JOIN counter c ON c.tag_id = j.tag_id
+  JOIN meter m ON m.device_id = c.device_id
+ WHERE j.delta * c.factor * 3600 > m.limit_kw * m.tolerance * greatest(extract(epoch FROM (j.cur_time - j.prev_time)), 60)
+;
+
+\qecho 'Summary: one line for each counter with jumps above the limit'
+SELECT device_id, name, tag_key, unit, count(*) AS jumps, max(jump) AS largest_jump, min(prev_time) AS first_time,
+       max(cur_time) AS last_time
+  FROM ems_precheck_jumps
+ GROUP BY device_id, name, tag_key, unit
+ ORDER BY name, device_id, tag_key;
+
+\qecho 'Full list: one line for each jump'
+SELECT * FROM ems_precheck_jumps ORDER BY name, device_id, tag_key, prev_time;

@@ -22,6 +22,7 @@ package decode
 import (
 	"fmt"
 	"math"
+	"math/big"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/model"
 )
@@ -32,10 +33,15 @@ type TagSpec struct {
 	Scale float64  // 0 means 1
 	Min   *float64 // optional lower bound on the final value
 	Max   *float64 // optional upper bound on the final value
+	// Counter, when set, makes this an energy counter: the value is raw x
+	// Counter as an exact whole number (half rounds away from zero). Counter
+	// is scale x the unit factor. Min and Max still apply in the template unit.
+	Counter *big.Rat
 }
 
 // Result is the decoded value. Float and Int are nil unless Quality is good.
-// Int is set only for int64 (raw, unscaled, for counters); Lead only for pf4q.
+// Int is set for counters (spec.Counter: the stored whole number, equal to
+// Float) and for int64 (raw, unscaled); Lead only for pf4q.
 type Result struct {
 	Float   *float64
 	Int     *int64
@@ -130,9 +136,40 @@ func Decode(spec TagSpec, words []uint16, wo model.WordOrder) (Result, error) {
 	if (spec.Min != nil && f < *spec.Min) || (spec.Max != nil && f > *spec.Max) {
 		return bad(), nil
 	}
+	if spec.Counter != nil {
+		v, ok := Whole(signed(spec.Type, raw), spec.Counter)
+		if !ok {
+			return bad(), nil
+		}
+		res.Int = &v
+		f = float64(v)
+	}
 	res.Float = &f
 	res.Quality = model.QualityGood
 	return res, nil
+}
+
+// signed reads the raw bit pattern of an integer type as its value.
+func signed(t model.DataType, raw uint64) int64 {
+	switch t {
+	case model.Int16:
+		return int64(int16(raw))
+	case model.Int32:
+		return int64(int32(raw))
+	default: // uint16 and uint32 fit; int64 is its own bit pattern
+		return int64(raw)
+	}
+}
+
+// Whole returns v x m rounded to the nearest whole number, half away from
+// zero. ok is false when the result does not fit int64.
+func Whole(v int64, m *big.Rat) (int64, bool) {
+	num := new(big.Int).Mul(big.NewInt(v), m.Num())
+	q, r := new(big.Int).QuoRem(num, m.Denom(), new(big.Int))
+	if r.Abs(r).Lsh(r, 1).Cmp(m.Denom()) >= 0 {
+		q.Add(q, big.NewInt(int64(num.Sign())))
+	}
+	return q.Int64(), q.IsInt64()
 }
 
 // pf4q converts the Schneider four-quadrant encoding to a power factor.

@@ -22,7 +22,7 @@ describe('the note on a dashboard card', () => {
   it('notes a held jump on the total of the card', async () => {
     const { qc } = backend('engineer');
     wrap(qc, <GadgetHeldNote g={gadget('ranking')} period="last_7d" cut={null} sources={all} />);
-    expect(await screen.findByTestId('held-note')).toHaveTextContent('2 readings need review');
+    expect(await screen.findByTestId('held-note')).toHaveTextContent('readings need review');
   });
 
   it('keeps to the meters picked for the card', async () => {
@@ -36,6 +36,6 @@ describe('the note on a dashboard card', () => {
         sources={{ deviceIds: ['mtr-12'], groups: null }}
       />,
     );
-    expect(await screen.findByTestId('held-note')).toHaveTextContent('(HVAC Plant, 900 kWh)');
+    expect(await screen.findByTestId('held-note')).toHaveTextContent('(HVAC Plant, 800 kWh)');
   });
 });

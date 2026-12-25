@@ -299,14 +299,17 @@ SQL Server is frozen at version 15, so there is no twin.
 | Object | Rule |
 |---|---|
 | `app.device_setting` keys `max_kw`, `ct_primary_a`, `line_voltage_v` | per meter, `{"v": n}` with n > 0. Limit = `max_kw` if entered; else `sqrt(3) x line_voltage_v x ct_primary_a / 1000` when both are entered (line-to-line volts); else 5000 kW. `nominal_voltage_v` is never used |
-| `app.site_setting` key `energy_guard_tolerance` | `{"v": n}`; default 1.5 |
-| `energy_guard_limit` | limit per meter over time (`entered`, `derived`, `default`), written by triggers on the two settings tables and on `device`; a meter's first row holds from the beginning |
+| `app.site_setting` key `energy_guard_tolerance` | `{"v": n}`; default 1.5. A value in a wrong form (not a number, or not above 0) is taken as 1.5, without an error |
+| `energy_guard_limit` | limit per meter over time (`entered`, `derived`, `default`), written by triggers on the two settings tables (deferred to the commit, so it starts when the save commits) and on `device`; writers are serialised by advisory lock 297650028546; a meter's first row holds from the beginning. It records when a limit started, not who set it: the name is in the API's audit log, and a change made directly in SQL leaves no name |
 | `energy_guard_setting` | one row: the guard start; an interval ending before it is never judged |
-| `ems_compute_energy_tag` | held when `ems_counter_to_kwh(unit, delta) * 3600 > max_kw * tolerance * max(seconds between the readings, 60)`, with the limit in force at the end reading; before gap spreading and the 7-day rule; rollovers included; a zero jump, a reset and other units are not judged. A reading rejected by a review is ignored |
+| `ems_compute_energy_tag` | held when `ems_counter_to_kilo(unit, delta) * 3600 > max_kw * tolerance * max(seconds between the readings, 60)`, with the limit in force at the end reading; before gap spreading and the 7-day rule; rollovers included; a zero jump, a reset and units other than Wh, VARh, VAh (any k or M prefix) are not judged; the same limit number applies to kWh, kvarh and kVAh. A reading rejected by a review is ignored |
 | `energy_held` | one row per held interval (tag, previous and current reading, values, jump, limit used); nothing for it in `energy_1m`, `energy_unallocated` or `energy_zero_stretch` |
-| `energy_held_open` (view) | the review list: held rows with no review |
-| `energy_guard_review` | one row per review (`accept`, `reject`, `meter_replaced`), with who, when and note; updates and deletes refused; kept by `down` |
-| `ems_energy_review(tag, prev_time, decision, rejected_time, by, note)` | records a review and queues the recount in `ems_late_range`; returns `(review_id, recount_from, recount_to)`; errors `P0002` not held, `23505` already reviewed, `22023` bad argument, `23514` empty name or note. Rights are checked by the API |
+| `energy_held_open` (view) | the review list: held rows with no review; `jump_unit` (kWh, kvarh or kVAh) is the unit of `jump_kwh`, and `limit_kw` is in kW, kvar or kVA to match |
+| `energy_guard_review` | one row per review (`accept`, `reject`, `meter_replaced`), with who, when, note, `held_at` (when the jump was first held), `unit` (the counter's unit then, which the stored values are in; it can be corrected later) and `limit_source`; `unit` and `limit_source` are nullable; updates and deletes refused; kept by `down` |
+| `ems_energy_review(tag, prev_time, decision, rejected_time, by, note)` | records a review and queues the recount in `ems_late_range`; returns `(review_id, recount_from, recount_to)`; errors `P0002` not held, `23505` already reviewed, `22023` bad argument, `23514` empty name or note. Rights are checked by the API. It takes the energy lock, so it can wait behind the daily job (about 70 to 102 s with 200 to 300 meters). The API cancels a statement after 10 s; nothing is saved then, and the API has to say "busy, try again" |
+| `ems_late_range`, `ems_recount_log` | `ems_app_rw` may read them: a row in `ems_late_range` for the tag means its recount is still waiting |
+| `energy_zero_stretch`, `energy_unallocated` (0021) | `ems_app_rw` may read them (`ems_energy` and `ems_energy_unallocated` run with the caller's rights) |
+| `ems_late_data_job` | replaces 0020's: the good readings on either side of the late rows are looked for without rejected ones, and the window ends with a whole minute |
 | `ems_energy_recent_job`, `ems_energy_backfill_job` | set `timescaledb.max_tuples_decompressed_per_dml_transaction = 0` for their own transaction |
 
 ## 4. Retention defaults

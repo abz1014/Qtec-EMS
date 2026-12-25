@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 
@@ -24,6 +25,13 @@ func cmdValidate(path string, stdout, stderr io.Writer) int {
 	printPlan(stdout, cfg, reg)
 	for _, w := range cfg.Warnings {
 		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	shared, notes := cfg.CheckSharedAddresses(context.Background(), nil, config.AddressLookupTimeout)
+	for _, w := range shared {
+		_, _ = fmt.Fprintf(stdout, "WARNING: %s\n", w)
+	}
+	for _, n := range notes {
+		_, _ = fmt.Fprintf(stdout, "NOTE: %s\n", n)
 	}
 	return 0
 }
@@ -56,6 +64,12 @@ func printPlan(w io.Writer, cfg *config.Config, reg *registry.Registry) {
 			for _, b := range d.Blocks {
 				p("    block %-8s fc%d wire start %d count %d rate %s, %d tags\n",
 					b.Name, b.FC, b.WireStart, b.Count, b.Rate, len(b.Tags))
+				for _, tr := range b.Tags {
+					if tr.Spec.Counter != nil {
+						prec, _ := tr.Spec.Counter.FloatPrec()
+						p("      %s: stored in %s, register x %s\n", tr.Key, tr.Unit, tr.Spec.Counter.FloatString(prec))
+					}
+				}
 				if b.Rate == config.RateFast {
 					fastReq++
 				} else {

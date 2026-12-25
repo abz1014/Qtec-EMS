@@ -3,13 +3,17 @@
 package energy_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
@@ -130,20 +134,58 @@ func TestGuardExactLimitRealTimeAndOneMinuteFloor(t *testing.T) {
 	}
 }
 
+// The same limit number for kWh, kvarh and kVAh counters, in every prefix (13.85 in one minute at 554 kW). A unit
+// that is not energy is not judged.
 func TestGuardUnitsAndOtherCounters(t *testing.T) {
-	e := guardEnv(t, 554) // 13.85 kWh in one minute
-	wh, kwh, mwh := e.unitTag("wh", "Wh"), e.unitTag("kwh", "kWh"), e.unitTag("mwh", "MWh")
-	kvarh, none := e.unitTag("kvarh", "kVArh"), e.tag("none", `{}`)
-	for tg, d := range map[int]int64{wh: 14000, kwh: 14, mwh: 1, kvarh: 1000000, none: 1000000} {
-		e.seq(tg, guardDay, []int{0, 1}, []int64{100, 100 + d})
+	e := guardEnv(t, 554)
+	cases := []struct {
+		unit string
+		jump int64
+		held int
+	}{
+		{"Wh", 13850, 0}, {"Wh", 13851, 1}, {"kWh", 13, 0}, {"kWh", 14, 1}, {"MWh", 1, 1},
+		{"VARh", 13850, 0}, {"VARh", 13851, 1}, {"kVARh", 14, 1}, {"MVArh", 1, 1}, {"varh", 13851, 1},
+		{"VAh", 13850, 0}, {"VAh", 13851, 1}, {"kVAh", 14, 1}, {"MVAh", 1, 1},
+		{"m3", 1000000, 0}, {"", 1000000, 0},
 	}
-	ok := e.unitTag("ok", "kWh")
-	e.seq(ok, guardDay, []int{0, 1}, []int64{100, 113})
+	tags := make([]int, len(cases))
+	for i, c := range cases {
+		tags[i] = e.unitTag(fmt.Sprintf("c%d", i), c.unit)
+		e.seq(tags[i], guardDay, []int{0, 1}, []int64{100, 100 + c.jump})
+	}
 	e.compute(guardDay, guardDay.Add(time.Hour))
-	for name, c := range map[string][2]int{"Wh": {wh, 1}, "kWh": {kwh, 1}, "MWh": {mwh, 1}, "kVArh": {kvarh, 0}, "no unit": {none, 0}, "13 kWh": {ok, 0}} {
-		if e.held(c[0]) != c[1] {
-			t.Errorf("%s: held %d, want %d", name, e.held(c[0]), c[1])
+	for i, c := range cases {
+		if e.held(tags[i]) != c.held {
+			t.Errorf("%d %s: held %d, want %d", c.jump, c.unit, e.held(tags[i]), c.held)
 		}
+	}
+}
+
+// A reactive counter is held, reviewed and recounted like an active one.
+func TestGuardReactiveCounterReview(t *testing.T) {
+	e := guardEnv(t, 0)
+	tag := e.unitTag("kvarh", "VARh")
+	e.seq(tag, guardDay, []int{0, 1, 2}, []int64{1000000000, 0, 1000010000})
+	e.compute(guardDay, guardDay.Add(time.Hour))
+	if e.held(tag) != 1 || e.total(tag) != 0 {
+		t.Fatalf("held %d total %d", e.held(tag), e.total(tag))
+	}
+	// the API's role sees the unit, and whether the recount is still waiting, but cannot change the queue
+	e.exec(`SET ROLE ems_app_rw`)
+	var unit string
+	e.one(&unit, `SELECT jump_unit FROM energy_held_open WHERE tag_id = $1`, tag)
+	e.count(`SELECT count(*)::int FROM ems_late_range`)
+	e.count(`SELECT count(*)::int FROM ems_recount_log`)
+	if _, err := e.conn.Exec(e.ctx, `DELETE FROM ems_late_range`); sqlState(err) != "42501" {
+		t.Errorf("the app role may delete from the queue: %v", err)
+	}
+	e.exec(`RESET ROLE`)
+	if unit != "kvarh" {
+		t.Errorf("unit %q", unit)
+	}
+	e.review(tag, guardDay.Add(time.Minute), "reject", guardDay.Add(time.Minute))
+	if e.held(tag) != 0 || e.total(tag) != 10000 {
+		t.Fatalf("after reject: held %d total %d rows %s", e.held(tag), e.total(tag), show(e.rows(tag)))
 	}
 }
 
@@ -304,7 +346,7 @@ func TestGuardRejectMiddleReading(t *testing.T) {
 		t.Fatalf("rerun after the review differs:\n%s\n%s", e.state(), want)
 	}
 	var log string
-	e.one(&log, `SELECT decision || ' ' || reviewed_by || ' ' || note FROM energy_guard_review WHERE tag_id = $1 AND reviewed_at IS NOT NULL`, tag)
+	e.one(&log, `SELECT decision || ' ' || reviewed_by || ' ' || note FROM energy_guard_review WHERE tag_id = $1 AND reviewed_at IS NOT NULL AND held_at <= reviewed_at`, tag)
 	if log != "reject engineer one checked on site" {
 		t.Fatalf("log %q", log)
 	}
@@ -547,4 +589,99 @@ func diff(got, want string) (out string) {
 		}
 	}
 	return out
+}
+
+// The read-only check run before the upgrade lists every stored jump above the limit, not one line per meter.
+func TestGuardPrecheckListsEveryJumpAndChangesNothing(t *testing.T) {
+	e := newEnv(t) // readings before the guard started: booked as before
+	kwh, kvarh := e.unitTag("kwh", "kWh"), e.unitTag("kvarh", "VARh")
+	e.seq(kwh, guardDay, []int{0, 1, 2, 3}, []int64{100, 1000100, 1000101, 3000101})
+	e.seq(kvarh, guardDay, []int{0, 1}, []int64{0, 900000000})
+	e.compute(guardDay, guardDay.Add(time.Hour))
+	before := e.state()
+	var got string
+	e.exec(e.precheck())
+	e.one(&got, `SELECT string_agg(tag_key || ' ' || jump || ' ' || unit, ', ' ORDER BY tag_key, prev_time) FROM ems_precheck_jumps`)
+	if got != "kvarh 900000.0 kvarh, kwh 1000000.0 kWh, kwh 2000000.0 kWh" {
+		t.Fatalf("listed %q", got)
+	}
+	if e.state() != before {
+		t.Fatal("the check changed data")
+	}
+}
+
+// Saves that overlap in time: the limit ends as the settings say, and a later save is never hidden by an earlier
+// transaction. A save does not lock the meter's row, so the collector's config sync goes on.
+func TestGuardSavesAtTheSameTime(t *testing.T) {
+	e := guardEnv(t, 0)
+	connect := func() *pgx.Conn {
+		c, err := pgx.Connect(e.ctx, e.conn.Config().ConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close(context.Background()) })
+		return c
+	}
+	a, b := connect(), connect()
+	do := func(c *pgx.Conn, sql string) {
+		t.Helper()
+		if _, err := c.Exec(e.ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	set := func(key, v string) string {
+		return `INSERT INTO app.device_setting(device_id,key,value) VALUES ('d1','` + key + `','{"v": ` + v + `}')
+		        ON CONFLICT (device_id,key) DO UPDATE SET value = EXCLUDED.value`
+	}
+	check := func(what, want string) {
+		t.Helper()
+		if got := e.limitNow(); got != want {
+			t.Fatalf("%s: limit %q, want %q", what, got, want)
+		}
+	}
+	// two keys of one meter, neither transaction sees the other's row until it commits, commits together
+	for i := 0; i < 10; i++ {
+		e.exec(`DELETE FROM app.device_setting`)
+		do(a, `BEGIN`)
+		do(b, `BEGIN`)
+		do(a, set("ct_primary_a", "800"))
+		do(b, set("line_voltage_v", "400"))
+		var wg sync.WaitGroup
+		for _, c := range []*pgx.Conn{a, b} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.Exec(e.ctx, `COMMIT`); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		check("ct and voltage together", "554.256 1.5 derived")
+	}
+	// the transaction that started first saves last
+	do(a, `BEGIN`)
+	do(a, `SELECT 1`)
+	do(b, set("max_kw", "700"))
+	do(a, set("max_kw", "800"))
+	do(a, `COMMIT`)
+	check("older transaction saves last", "800.000 1.5 entered")
+	// the site tolerance and a meter setting at once
+	do(a, `BEGIN`)
+	do(b, `BEGIN`)
+	do(a, `INSERT INTO app.site_setting(site_id,key,value) VALUES ('s1','energy_guard_tolerance','{"v": 2}')`)
+	do(b, set("max_kw", "900"))
+	do(a, `COMMIT`)
+	do(b, `COMMIT`)
+	check("tolerance and max_kw", "900.000 2 entered")
+	// an open save holds no lock on the meter: the config sync can update it
+	do(a, `BEGIN`)
+	do(a, set("max_kw", "950"))
+	do(b, `SET lock_timeout = '2s'`)
+	do(b, `UPDATE device SET name = 'D1 synced' WHERE id = 'd1'`)
+	do(a, `COMMIT`)
+	check("after sync", "950.000 2 entered")
+	if n := e.count(`SELECT count(*)::int FROM (SELECT 1 FROM energy_guard_limit WHERE effective_from > now() + interval '1 minute') x`); n != 0 {
+		t.Fatalf("%d rows in the future", n)
+	}
 }

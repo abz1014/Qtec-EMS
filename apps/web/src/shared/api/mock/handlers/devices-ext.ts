@@ -1,6 +1,7 @@
 import {
   DeviceSettingsUpdateSchema,
   emptyDeviceSettings,
+  withKwLimit,
   type DeviceSettings,
   type DeviceSettingsUpdate,
 } from '@qtech-ems/contracts';
@@ -42,7 +43,14 @@ export function resetMockDeviceSettings(): void {
   storage()?.removeItem(KEY);
 }
 
-const NUMBER_FIELDS = ['ratedCurrentA', 'nominalVoltageV', 'ratedKva'] as const;
+const NUMBER_FIELDS = [
+  'ratedCurrentA',
+  'nominalVoltageV',
+  'ratedKva',
+  'maxKw',
+  'ctPrimaryA',
+  'lineVoltageV',
+] as const;
 
 /** Merge rule of the real API: omitted keys stay, null clears, a number sets. */
 function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettings {
@@ -52,6 +60,7 @@ function merge(prev: DeviceSettings, update: DeviceSettingsUpdate): DeviceSettin
     if (v !== undefined) next[f] = v;
   }
   if (update.wiring !== undefined) next.wiring = update.wiring;
+  Object.assign(next, withKwLimit(next));
   next.updatedAt = new Date().toISOString();
   next.updatedBy = 'mock';
   return next;
@@ -76,7 +85,8 @@ export const deviceExtHandler: MockHandler = ({ path, method, body }) => {
   if (method !== 'GET' && method !== 'PUT') return undefined;
   if (!engine.getDevice(id)) return notFound(`device "${id}" not found`);
   const all = load();
-  const current = all[id] ?? emptyDeviceSettings(id);
+  // A value saved in this browser session before a field existed still gets the field.
+  const current = { ...emptyDeviceSettings(id), ...all[id] };
   if (method === 'GET') return json(current);
   const parsed = DeviceSettingsUpdateSchema.safeParse(body);
   if (!parsed.success) {

@@ -27,6 +27,7 @@ const LibraryV2 = lazy(() => import('./LibraryV2').then((m) => ({ default: m.Lib
 import { bodyBackground, LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
+import { useOpenHeld } from '@/shared/energyReview/queries';
 
 function Clock() {
   const [now, setNow] = useState(() => Date.now());
@@ -81,6 +82,39 @@ function UserButton() {
       trigger={initials(me.user.displayName)}
       items={items}
     />
+  );
+}
+
+/** The gear: Setup, with the number of held energy readings that wait for review (C-1). */
+function SetupButton({ active }: { active: boolean }) {
+  const waiting = useOpenHeld().data?.length ?? 0;
+  // the name stays "Setup"; the number is its description
+  const note = waiting
+    ? `${waiting} held ${waiting === 1 ? 'reading' : 'readings'} waiting for review`
+    : '';
+  // the badge sits beside the link, not in it: text inside would have to be part of its name
+  return (
+    <span className="tb-counted">
+      <Link
+        to="/setup"
+        className={`tb-btn${active ? ' active' : ''}`}
+        title={note ? `Setup: ${note}` : 'Setup'}
+        aria-label="Setup"
+        aria-describedby={note ? 'tb-held' : undefined}
+      >
+        <Ico name="gear" />
+      </Link>
+      {note && (
+        <>
+          <span className="tb-count" aria-hidden="true">
+            {waiting > 99 ? '99+' : waiting}
+          </span>
+          <span id="tb-held" className="sr-only">
+            {note}
+          </span>
+        </>
+      )}
+    </span>
   );
 }
 
@@ -216,14 +250,7 @@ export function ShellV2() {
               Data health: {healthWord}
             </span>
             <Clock />
-            <Link
-              to="/setup"
-              className={`tb-btn${tab === 'setup' ? ' active' : ''}`}
-              title="Setup"
-              aria-label="Setup"
-            >
-              <Ico name="gear" />
-            </Link>
+            <SetupButton active={tab === 'setup'} />
             <UserButton />
           </div>
         </header>}

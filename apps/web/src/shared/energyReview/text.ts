@@ -17,38 +17,29 @@ const WHEN = new Intl.DateTimeFormat('en-GB', {
 /** `24 Dec 2026, 14:32:05` in site time. */
 export const whenText = (iso: string): string => WHEN.format(new Date(iso)).replace(/ at /, ', ');
 
-/** `14:45` in site time. */
-export const clockText = (iso: string): string => whenText(iso).slice(-8, -3);
-
 /** A number with the decimals it has, at most three. */
 export const numText = (v: number): string =>
   v.toLocaleString('en-US', { maximumFractionDigits: 3 });
 
-/*
- * The amounts of a held jump. The only place that reads the API's amount fields: MK-3 is renaming them to carry a
- * unit, because reactive (kvarh) and apparent (kVAh) energy will be held too.
- */
-export type EnergyUnit = 'kWh' | 'kvarh' | 'kVAh';
+/** A counter value or a change of it, with the counter's own unit. */
+export const counterText = (v: number, unit: string | null): string =>
+  unit ? `${numText(v)} ${unit}` : `${numText(v)} (unit not set)`;
 
-export function energyUnitOf(h: HeldEnergy): EnergyUnit {
-  const unit = h.unit?.toLowerCase() ?? '';
-  return unit.includes('varh') ? 'kvarh' : unit.includes('vah') ? 'kVAh' : 'kWh';
-}
+export type EnergyUnit = HeldEnergy['jumpUnit'];
 
-const POWER_UNIT = { kWh: 'kW', kvarh: 'kvar', kVAh: 'kVA' } as const;
-
+/** An amount of energy, in the unit the API gives with it. Never the counter's unit. */
 export const energyText = (v: number, unit: EnergyUnit): string =>
   `${numText(Math.round(v * 100) / 100)} ${unit}`;
 
-export const jumpText = (h: HeldEnergy): string => energyText(h.jumpKwh, energyUnitOf(h));
-export const allowedText = (h: HeldEnergy): string => energyText(h.allowedKwh, energyUnitOf(h));
-export const maxPowerText = (h: HeldEnergy): string =>
-  `${numText(h.limitKw)} ${POWER_UNIT[energyUnitOf(h)]}`;
+export const jumpText = (h: HeldEnergy): string => energyText(h.jump, h.jumpUnit);
+export const allowedText = (h: HeldEnergy): string => energyText(h.allowed, h.jumpUnit);
+/** "Max kW 554". */
+export const limitText = (h: HeldEnergy): string => `Max ${h.limitUnit} ${numText(h.limit)}`;
 
 /** The sum of several jumps, one figure per unit: kWh and kvarh are never added together. */
 export function jumpTotalText(items: readonly HeldEnergy[]): string {
   const sums = new Map<EnergyUnit, number>();
-  for (const h of items) sums.set(energyUnitOf(h), (sums.get(energyUnitOf(h)) ?? 0) + h.jumpKwh);
+  for (const h of items) sums.set(h.jumpUnit, (sums.get(h.jumpUnit) ?? 0) + h.jump);
   return [...sums].map(([unit, v]) => energyText(v, unit)).join(' and ');
 }
 
@@ -74,11 +65,10 @@ export const spanMs = (h: HeldEnergy): number =>
 /** Since when it waits for a decision. */
 export const waitingSince = (h: HeldEnergy): string => h.heldAt ?? h.current.time;
 
-/** The one sentence that says why the reading was held. */
+/** What happened, in one sentence. */
 export function jumpSentence(h: HeldEnergy): string {
-  const span = durationText(spanMs(h));
   const floor = spanMs(h) < 60_000 ? ' (counted as 1 minute)' : '';
-  return `The counter rose by ${jumpText(h)} in ${span}${floor}. This meter can use at most ${allowedText(h)} in that time.`;
+  return `The counter jumped by ${jumpText(h)} in ${durationText(spanMs(h))}${floor}. At most ${allowedText(h)} is possible with ${limitText(h)}.`;
 }
 
 /** Where the Max kW behind the limit comes from. */
@@ -91,37 +81,31 @@ export function limitSourceText(h: HeldEnergy): string {
     case 'default':
       return 'the default, because Max kW is not set for this meter';
     default:
-      return 'the limit in force at that time';
+      return 'where the limit came from is not recorded';
   }
 }
 
-export const limitText = (h: HeldEnergy): string =>
-  `Max ${maxPowerText(h)} x tolerance ${numText(h.tolerance)}: ${limitSourceText(h)}.`;
+export const toleranceText = (h: HeldEnergy): string =>
+  `${limitText(h)}: ${limitSourceText(h)}. The limit allows ${numText(h.tolerance)} times this.`;
 
-/**
- * The recount has not happened although it was due. The API will name this `late`; until then a pending decision
- * past its expected time counts.
- */
-export function recountLate(h: HeldEnergy, now = Date.now()): boolean {
-  const t = h.review?.totals;
-  if (!t) return false;
-  const status: string = t.status;
-  return (
-    status === 'late' || (status === 'pending' && !!t.expectedBy && Date.parse(t.expectedBy) < now)
-  );
-}
+export const UPDATE_TIME = 'Totals are normally updated within about 15 minutes.';
 
-/** Whether the totals show a decision. "Already include" only when the API says `updated`. */
+/** Whether the totals show a decision. "Include" only when the API says `updated`. */
 export function totalsText(h: HeldEnergy): string {
-  const t = h.review?.totals;
-  if (!t) return 'It is not counted in any total until someone decides.';
-  if (t.status === 'unchanged') return 'No total changes: this energy stays out of the totals.';
-  if (t.status === 'updated') return 'The totals already include this decision.';
-  if (recountLate(h))
-    return 'The recount is taking longer than expected. The totals are not right yet.';
-  return t.expectedBy
-    ? `Totals are normally right by about ${clockText(t.expectedBy)} (site time).`
-    : 'Totals are normally right within about 15 minutes.';
+  switch (h.review?.totals.status) {
+    case undefined:
+      return 'It is not counted in any total until someone decides.';
+    case 'pending':
+      return UPDATE_TIME;
+    case 'late':
+      return 'The recount is taking longer than expected. The totals are not right yet.';
+    case 'updated':
+      return 'The totals include this decision.';
+    case 'held_again':
+      return 'Accepted, but held again: this energy is out of the totals.';
+    case 'unchanged':
+      return 'No total changes: this energy stays out of the totals.';
+  }
 }
 
 export function decisionText(h: HeldEnergy): string {
@@ -135,12 +119,12 @@ export function decisionText(h: HeldEnergy): string {
 }
 
 /**
- * The note on a total: the held jumps it leaves out. A held jump must never look like zero use. Null when there is
- * nothing to say.
+ * The note on a total: the held jumps it leaves out. A held jump must never look like zero use. `waiting` are the
+ * decided jumps the totals do not show yet. Null when there is nothing to say.
  */
 export function heldNoteText(
   open: readonly HeldEnergy[],
-  pending: readonly HeldEnergy[],
+  waiting: readonly HeldEnergy[],
 ): string | null {
   const parts: string[] = [];
   if (open.length > 0) {
@@ -156,20 +140,13 @@ export function heldNoteText(
         : `${open.length} readings need review (${names}, ${total}). They are not counted.`,
     );
   }
-  if (pending.length > 0) {
-    const by = pending
-      .map((h) => h.review?.totals.expectedBy)
-      .filter((x): x is string => !!x)
-      .sort()
-      .at(-1);
+  if (waiting.length > 0) {
     const what =
-      pending.length === 1 ? '1 reviewed reading is' : `${pending.length} reviewed readings are`;
-    const when = pending.some((h) => recountLate(h))
-      ? '; the recount is taking longer than expected'
-      : by
-        ? `; totals are normally right by about ${clockText(by)}`
-        : '';
-    parts.push(`${what} not in the totals yet${when}.`);
+      waiting.length === 1 ? '1 reviewed reading is' : `${waiting.length} reviewed readings are`;
+    const when = waiting.some((h) => h.review?.totals.status === 'late')
+      ? 'The recount is taking longer than expected.'
+      : UPDATE_TIME;
+    parts.push(`${what} not in the totals yet. ${when}`);
   }
   return parts.length ? `Energy held for review: ${parts.join(' ')}` : null;
 }

@@ -20,9 +20,9 @@ const Q = 'fixture=mockup';
 
 // Shared windows (PKT, end exclusive). "WEEK" is Mon 30 Nov to Thu 03 Dec: the week to date at the frozen clock.
 const WEEK = { from: '2026-11-30T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
-// The same week on the production day (06:00 to 06:00): what the Plant Summary picker reads since F-1b. The Last 30 Days
-// gadget and the reports still cut days at midnight until the follow-up that moves the report roll-ups, so only the
-// Plant Summary is compared with this window.
+// The same week on the production day (06:00 to 06:00): what the Plant Summary picker and the Energy Usage report
+// ("This week") read since F-1b and F-1c. The Last 30 Days gadget still cuts days at midnight until its own follow-up
+// (answer C3), so it is compared with WEEK.
 const PRODUCTION_WEEK = { from: '2026-11-30T06:00:00+05:00', to: '2026-12-04T06:00:00+05:00' };
 const LAST7 = { from: '2026-11-27T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
 const LAST30 = { from: '2026-11-04T00:00:00+05:00', to: '2026-12-04T00:00:00+05:00' };
@@ -224,8 +224,9 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     expect(last30.slice(1).filter((r) => days.has(r[0]!))).toHaveLength(4);
 
     await page.goto(`/reports/energy-usage?${Q}`);
-    const report = await reportTotal(page, { custom: { from: '2026-11-30', to: '2026-12-03' } });
-    await expect(report.doc).toContainText('30 Nov 2026 to 03 Dec 2026');
+    // The report for the same week: the "This week" preset, cut on the production day like the Plant Summary (F-1c).
+    const report = await reportTotal(page, { preset: 'this_week' });
+    await expect(report.doc).toContainText('30 Nov 2026 06:00 to 04 Dec 2026 06:00');
 
     const siteId = (await plant(page)).site.id;
     const apiWeek = (await energyNodes(page, WEEK)).nodes.find((n) => n.nodeId === siteId)!.total!;
@@ -239,9 +240,22 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     // CSV days are whole kWh: n rounded values are off by at most 0.5 x n. The report prints one rounded figure: 0.5.
     expect(Math.abs(summaryWeek - apiProductionWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
     expect(Math.abs(last30Week - apiWeek)).toBeLessThanOrEqual(0.5 * weekRows.length);
-    expect(Math.abs(report.total - apiWeek)).toBeLessThanOrEqual(0.5);
-    // Plant Summary (production days) and Last 30 Days / the report (midnight days) differ until the reports follow
-    // (F-1b, "Things to confirm" 4): the two windows differ by the hours between midnight and 06:00 at each end.
+    expect(Math.abs(report.total - apiProductionWeek)).toBeLessThanOrEqual(0.5);
+    // The pages agree (answer C2): the Plant Summary "This week" and the Energy Usage report for the same week show the
+    // same kWh, to the whole kWh the CSV days are rounded to.
+    expect(Math.abs(summaryWeek - report.total)).toBeLessThanOrEqual(0.5 * weekRows.length);
+    // Day by day too, not only the week: each production day of the report is the same day of the Plant Summary.
+    const reportDays = (await report.doc.locator('table').first().locator('tbody tr').all()).slice(
+      0,
+      weekRows.length,
+    );
+    expect(reportDays).toHaveLength(weekRows.length);
+    for (const [i, row] of reportDays.entries()) {
+      const cells = await row.locator('td, th').allInnerTexts();
+      // one value rounded to the whole kWh on each side
+      expect(Math.abs(num(cells[1]!) - Number(weekRows[i]![2])), cells[0]).toBeLessThanOrEqual(1);
+    }
+    // The Last 30 Days gadget is on midnight days until the daily bars move (C3), so it is the other window.
     expect(summaryWeek).not.toBe(last30Week);
   });
 
@@ -357,10 +371,10 @@ test.describe('consistency (mockup fixture, frozen clock)', () => {
     for (const r of retired)
       await expect(svg.locator(`.dg-meter[data-device="${r.id}"]`)).toHaveCount(0);
 
-    // status table: names and the "N active meters" count
+    // status table: names and the "Meters online n/N" count
     await page.goto(`/dashboards/plant-energy/status?${Q}`);
     const content = page.locator('#content');
-    await expect(content).toContainText(`${live.length + 1} active meters`); // live meters plus the incomer
+    await expect(content).toContainText(`Meters online ${live.length}/${live.length + 1}`); // one meter is offline; the incomer counts
     for (const r of retired)
       await expect(content.getByRole('cell', { name: r.name })).toHaveCount(0);
 
