@@ -1,0 +1,17 @@
+/* The note on a total that leaves out held energy. --warn-text on --warn-bg is 5.3:1. */
+.held-note {
+  flex: none;
+  margin: 0 8px 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  overflow-wrap: anywhere;
+}
+.held-note a {
+  color: var(--warn-text);
+  font-weight: 700;
+  text-decoration: underline;
+}
