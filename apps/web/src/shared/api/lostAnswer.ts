@@ -1,18 +1,21 @@
 import { ApiError } from './client';
 
-/** What the write would have done. */
-export type Write = 'saved' | 'deleted' | 'changed';
-
 /**
- * The words for a save, delete or rename that failed without a clear refusal: no answer, 502, 503, 504, or a 500 that
- * does not say what happened. The change may be stored, so nothing here says it is not, and nothing is sent again.
- * Null for a refusal (400, 403, 404, 409, 422 and the like): the caller keeps its own words.
+ * The words for a write that failed without a clear answer: no answer at all, or a status from 500 on. The change may
+ * be stored, so nothing here says it is not, and nothing is sent again.
+ * Null where the answer is clear, and the caller keeps its own words: a refusal (below 500), 501, a 503 the API
+ * explains itself (the alarm queue is busy, a change stored late, ...), or a 500 that says the change was saved.
  */
-export function lostAnswerText(e: unknown, did: Write = 'saved'): string | null {
+export function lostAnswerText(e: unknown): string | null {
   const api = e instanceof ApiError ? e : null;
-  if (api && ![500, 502, 503, 504].includes(api.status)) return null;
-  // the server's own words for a change that is stored but could not be shown
-  if (api?.status === 500 && /was saved/i.test(api.message)) return null;
-  const who = api && /database unavailable/i.test(api.message) ? 'database' : 'server';
-  return `The ${who} did not answer. Your change may or may not have been ${did}. Reload the page and check before you try again.`;
+  const database = !!api && /database unavailable/i.test(api.message);
+  if (api) {
+    if (api.status < 500 || api.status === 501) return null;
+    // the API's own JSON answer (a proxy's error page has no body here)
+    if (api.status === 503 && api.body?.message && !database) return null;
+    // the server's own words for a change that is stored but could not be shown
+    if (api.status === 500 && /was saved/i.test(api.message)) return null;
+  }
+  const who = database ? 'database' : 'server';
+  return `The ${who} did not answer, so we do not know if this was done. Reload the page and check before you try again.`;
 }

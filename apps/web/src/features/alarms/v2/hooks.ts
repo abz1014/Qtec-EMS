@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { lostAnswerText, type Write } from '@/shared/api/lostAnswer';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { ApiError } from '@/shared/api/client';
 import { useAlarmListPoll, usePeriodCut } from '@/shared/api/queries';
 import { refreshQueries, useAlarmStore } from '@/shared/alarms';
@@ -115,10 +115,9 @@ export type ShelveOutcome =
 export function shelveFailure(
   e: unknown,
   fallback: string,
-  did: Write = 'saved',
 ): Exclude<ShelveOutcome, { kind: 'ok' }> {
   if (e instanceof ApiError && e.status === 409) return { kind: 'conflict' };
-  const message = lostAnswerText(e, did) ?? (e instanceof Error ? e.message : fallback);
+  const message = lostAnswerText(e) ?? (e instanceof Error ? e.message : fallback);
   return { kind: 'error', message };
 }
 
@@ -152,7 +151,7 @@ export function useUnshelveOne() {
         await alarmsV2Api.unshelve(v.id);
         return { kind: 'ok' };
       } catch (e) {
-        return shelveFailure(e, 'Could not unshelve', 'changed');
+        return shelveFailure(e, 'Could not unshelve');
       }
     },
     onSettled: () => refreshQueries(qc, ['alarms']),

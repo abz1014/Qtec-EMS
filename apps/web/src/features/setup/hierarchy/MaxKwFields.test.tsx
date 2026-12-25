@@ -373,7 +373,7 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     fireEvent.change(maxKw(), { target: { value: '90' } });
     save();
     expect((await screen.findByRole('alert')).textContent).toBe(
-      'The server did not answer. Your change may or may not have been saved. Reload the page and check before you try again.',
+      'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
     );
     expect(maxKw().value).toBe('90');
     expect(put).toHaveBeenCalledTimes(1);
@@ -386,5 +386,17 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     fireEvent.change(maxKw(), { target: { value: '90' } });
     save();
     expect((await screen.findByRole('alert')).textContent).toBe('Not saved: maxKw is too large');
+  });
+
+  it('a lost answer never stands under "Not saved yet"; the next edit brings it back', async () => {
+    put.mockRejectedValue(new ApiError(502, null, 'HTTP 502'));
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    save();
+    expect((await screen.findByRole('alert')).textContent).toContain('we do not know');
+    expect(screen.queryByText('Not saved yet')).toBeNull();
+    fireEvent.change(maxKw(), { target: { value: '91' } });
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
   });
 });

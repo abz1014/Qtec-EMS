@@ -148,7 +148,7 @@ describe('a save whose answer was lost', () => {
     mount('u-1', '/?edit=1');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('may or may not have been saved');
+    expect(screen.getByRole('alert')).toHaveTextContent('we do not know if this was done');
     expect(screen.queryByText('Ranked')).toBeNull();
     expect(lib.mutate).toHaveBeenCalledTimes(1);
   });

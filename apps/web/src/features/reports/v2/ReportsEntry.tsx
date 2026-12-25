@@ -219,7 +219,10 @@ function saveControls(
   return (
     <>
       {status && (
-        <span className="rep-msg" role="status">
+        <span
+          className={create.isError && mayStore && !tooBig ? 'rep-msg rep-msg-bad' : 'rep-msg'}
+          role={create.isError && mayStore && !tooBig ? 'alert' : 'status'}
+        >
           {status}
         </span>
       )}

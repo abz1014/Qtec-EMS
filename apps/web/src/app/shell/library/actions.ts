@@ -6,7 +6,7 @@ import {
   useRenameLibraryItem,
 } from '@/shared/library/useLibrary';
 import { api } from '@/shared/api/client';
-import { lostAnswerText, type Write } from '@/shared/api/lostAnswer';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import type { LibItem } from '../librarySpec';
 
 /** Callbacks the host can override; every one is optional (a missing one disables its menu entry). */
@@ -29,8 +29,6 @@ export const NO_ID_REASON = 'This item has no stored copy to change.';
 /** A copy that failed while its source was read: nothing was sent to be stored. */
 class NothingSent extends Error {}
 
-const DID: Record<string, Write> = { delete: 'deleted', rename: 'changed' };
-
 /** Human message for a failed write; a 409 means someone else changed or deleted the item. */
 export function writeError(err: unknown, verb: string): string {
   const c = conflictOf(err);
@@ -41,7 +39,7 @@ export function writeError(err: unknown, verb: string): string {
   }
   const refused = `Could not ${verb} this item.`;
   if (err instanceof NothingSent) return refused;
-  return lostAnswerText(err, DID[verb]) ?? refused;
+  return lostAnswerText(err) ?? refused;
 }
 
 /** Writes on stored items (rename with If-Match, duplicate, delete, copy). */

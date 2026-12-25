@@ -146,6 +146,8 @@ export function AlarmListPage({
   const [ackTarget, setAckTarget] = useState<AlarmV2Dto | 'all' | null>(null);
   const [ackError, setAckError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  /** A failed unshelve from the row menu: stays until it is closed. */
+  const [failure, setFailure] = useState<string | null>(null);
   const ackOne = useAckOne();
   const bulk = useBulkAck();
   const shelveOne = useShelveOne();
@@ -272,12 +274,13 @@ export function AlarmListPage({
 
   const unshelve = async (a: AlarmV2Dto) => {
     setUnshelveError(null);
+    setFailure(null);
     const r = await unshelveOne.mutateAsync({ id: a.id });
     if (r.kind === 'ok') {
       setToast(`Unshelved ${alarmMessage(a)}`);
       setOpen(null);
     } else if (open?.id === a.id) setUnshelveError({ id: a.id, message: failureText(r) });
-    else setToast(failureText(r));
+    else setFailure(failureText(r));
   };
 
   // Picked nodes become the devices below them (ancestor wins, retired meters resolve to none).
@@ -475,6 +478,14 @@ export function AlarmListPage({
       {toast && (
         <div className="alarms-toast" role="status">
           {toast}
+        </div>
+      )}
+      {failure && (
+        <div className="alarms-toast alarms-toast-stays" role="alert">
+          {failure}
+          <button type="button" onClick={() => setFailure(null)}>
+            Close
+          </button>
         </div>
       )}
     </div>

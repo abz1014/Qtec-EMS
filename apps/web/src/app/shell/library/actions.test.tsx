@@ -34,16 +34,14 @@ describe('duplicate keeps the kind of the item', () => {
 
 describe('a write whose answer was lost', () => {
   const lost = new TypeError('Failed to fetch');
-  it.each([
-    ['save', 'saved'],
-    ['copy', 'saved'],
-    ['delete', 'deleted'],
-    ['rename', 'changed'],
-  ])('%s does not claim that nothing happened', (verb, did) => {
-    expect(writeError(lost, verb)).toBe(
-      `The server did not answer. Your change may or may not have been ${did}. Reload the page and check before you try again.`,
-    );
-  });
+  it.each(['save', 'copy', 'delete', 'rename'])(
+    '%s does not claim that nothing happened',
+    (verb) => {
+      expect(writeError(lost, verb)).toBe(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      );
+    },
+  );
 
   it('a copy whose source could not be read has sent nothing', async () => {
     vi.spyOn(api, 'libraryItem').mockRejectedValue(lost);
