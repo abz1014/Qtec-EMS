@@ -22,12 +22,12 @@ export interface CalendarRuleWas {
   shifts: ShiftDef[];
 }
 
-/** Thrown by `update` (inside its transaction) when the rule is not what `was` says; nothing is stored. */
+/** Thrown by `update` and `remove` (inside the transaction) when the rule is not what `was` says. */
 export class CalendarRuleChanged extends Error {
-  constructor() {
-    super(
-      'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
-    );
+  constructor(
+    message = 'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+  ) {
+    super(message);
   }
 }
 
@@ -62,8 +62,11 @@ export abstract class ProductionCalendarRepository {
     updatedBy: string | null,
     was?: CalendarRuleWas,
   ): Promise<boolean>;
-  /** Returns false when the id does not exist for the site. */
-  abstract remove(siteId: string, id: string): Promise<boolean>;
+  /**
+   * Returns false when the id does not exist for the site. When `was` is given and the stored rule is something
+   * else, throws `CalendarRuleChanged`.
+   */
+  abstract remove(siteId: string, id: string, was?: CalendarRuleWas): Promise<boolean>;
 }
 
 /** SQL Server is frozen (OD-09): no stored calendar there, the built-in default is used. */

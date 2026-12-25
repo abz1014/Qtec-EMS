@@ -46,6 +46,11 @@ const sameShifts = (a: ShiftDef[], b: ShiftDef[]) =>
       s.name === b[i]!.name && s.start === b[i]!.start && s.lengthMinutes === b[i]!.lengthMinutes,
   );
 
+const same = (row: Row, was: CalendarRuleWas) =>
+  row.effective_from === was.effectiveFrom &&
+  row.day_start === was.dayStart &&
+  sameShifts(row.shifts, was.shifts);
+
 /** PostgreSQL production calendar (migration 0023). */
 export class PgProductionCalendarRepository extends ProductionCalendarRepository {
   readonly supported = true;
@@ -108,14 +113,7 @@ export class PgProductionCalendarRepository extends ProductionCalendarRepository
             `SELECT ${COLS} FROM production_calendar_rule WHERE site_id = $1 AND id = $2`,
             [siteId, id],
           );
-          if (
-            now &&
-            (now.effective_from !== was.effectiveFrom ||
-              now.day_start !== was.dayStart ||
-              !sameShifts(now.shifts, was.shifts))
-          ) {
-            throw new CalendarRuleChanged();
-          }
+          if (now && !same(now, was)) throw new CalendarRuleChanged();
         }
         const n = await tx.execute(
           `UPDATE production_calendar_rule
@@ -131,9 +129,20 @@ export class PgProductionCalendarRepository extends ProductionCalendarRepository
     }
   }
 
-  async remove(siteId: string, id: string): Promise<boolean> {
+  async remove(siteId: string, id: string, was?: CalendarRuleWas): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await tx.query(LOCK, [siteId]);
+      if (was) {
+        const [now] = await tx.query<Row>(
+          `SELECT ${COLS} FROM production_calendar_rule WHERE site_id = $1 AND id = $2`,
+          [siteId, id],
+        );
+        if (now && !same(now, was)) {
+          throw new CalendarRuleChanged(
+            'Someone changed this rule after you opened this page. Nothing was deleted. Check it and try again.',
+          );
+        }
+      }
       return (
         (await tx.execute(
           'DELETE FROM production_calendar_rule WHERE site_id = $1 AND id = $2 AND effective_from IS NOT NULL',

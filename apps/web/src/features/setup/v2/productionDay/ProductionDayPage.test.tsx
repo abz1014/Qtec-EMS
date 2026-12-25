@@ -25,7 +25,11 @@ describe('ProductionDayPage', () => {
     expect(within(table).queryByRole('button', { name: /Edit rule/ })).toBeNull();
   });
 
-  it('an edit window opened before someone else saved the rule is refused', async () => {
+  const CHANGED =
+    'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.';
+
+  /** A future rule is added; `change` saves it (or deletes it) behind the page's back. */
+  const twoPeople = async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, <ProductionDayPage />);
     fireEvent.click(
@@ -36,28 +40,102 @@ describe('ProductionDayPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add change' }));
     await screen.findByText('Change added.');
     const post = calls.find((c) => c.method === 'POST')!;
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit rule 2' }));
-
     const url = `/api/v1${post.path}`;
     const list = (await (await fetch(url)).json()) as { rules: { id: string }[] };
     const body = post.body as { shifts: { name: string }[] };
     const shifts = body.shifts.map((s) => ({ ...s, name: `X ${s.name}` }));
-    await fetch(`${url}/${list.rules[1]!.id}`, {
-      method: 'PUT',
-      body: JSON.stringify({ ...body, shifts }),
-    });
-    // also when this page has reloaded in the meantime
-    await act(() => qc.refetchQueries({ queryKey: ['production-calendar'] }));
-
+    const one = `${url}/${list.rules[1]!.id}`;
+    const table = screen.getByRole('table', { name: 'Production calendar rules' });
+    return {
+      calls,
+      table,
+      rename: () => fetch(one, { method: 'PUT', body: JSON.stringify({ ...body, shifts }) }),
+      drop: () => fetch(one, { method: 'DELETE' }),
+      reload: () => act(() => qc.refetchQueries({ queryKey: ['production-calendar'] })),
+      edit: async () => fireEvent.click(await screen.findByRole('button', { name: 'Edit rule 2' })),
+    };
+  };
+  const typeDayStart = () =>
     fireEvent.change(screen.getByLabelText(/Day starts at/), { target: { value: '07:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save change' }));
+  const saveChange = () => fireEvent.click(screen.getByRole('button', { name: 'Save change' }));
+
+  it('an edit window opened before someone else saved the rule is refused, also after a reload', async () => {
+    const page = await twoPeople();
+    await page.edit();
+    await page.rename();
+    await page.reload();
+    expect(await within(page.table).findByText(/X A 06:00/)).toBeInTheDocument();
+    typeDayStart();
+    saveChange();
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+  });
+
+  it('the refusal reloads the table, and Edit pressed again gives a fresh window', async () => {
+    const page = await twoPeople();
+    await page.edit();
+    await page.rename();
+    typeDayStart();
+    saveChange();
+    expect(await screen.findByText(CHANGED)).toBeInTheDocument();
+    expect(await within(page.table).findByText(/X A 06:00/)).toBeInTheDocument();
+    await page.edit();
+    expect(screen.getByLabelText('Shift 1 name')).toHaveValue('X A');
+    expect(screen.getByLabelText(/Day starts at/)).toHaveValue('06:00');
+    expect(screen.queryByText(CHANGED)).toBeNull();
+  });
+
+  it.each([
+    ['found on Save', false],
+    ['found by a reload', true],
+  ])('a rule someone else deleted closes the window and says so (%s)', async (_n, reloaded) => {
+    const page = await twoPeople();
+    await page.edit();
+    await page.drop();
+    if (reloaded) await page.reload();
+    else {
+      typeDayStart();
+      saveChange();
+    }
+    const said = await screen.findByText('Someone deleted this rule. Nothing was saved.');
+    await waitFor(() => expect(said).toHaveFocus());
+    // above the table
+    expect(
+      said.compareDocumentPosition(page.table) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save change' })).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Change day start or shifts from a date' }),
+    ).toBeInTheDocument();
+  });
+
+  it('deleting the rule that is open for editing does not blame someone else', async () => {
+    const page = await twoPeople();
+    await page.edit();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete rule 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete rule 2' }));
+    expect(await screen.findByText('Rule deleted.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit rule 2' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Save change' })).toBeNull();
+    expect(screen.queryByText(/Someone deleted/)).toBeNull();
+  });
+
+  it('a delete of a rule changed meanwhile is refused', async () => {
+    const page = await twoPeople();
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete rule 2' }));
+    await page.rename();
+    await page.reload();
+    expect(await within(page.table).findByText(/X A 06:00/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete rule 2' }));
     expect(
       await screen.findByText(
-        'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+        'Someone changed this rule after you opened this page. Nothing was deleted. Check it and try again.',
       ),
     ).toBeInTheDocument();
-    const table = screen.getByRole('table', { name: 'Production calendar rules' });
-    expect(await within(table).findByText(/X A 06:00/)).toBeInTheDocument();
+    expect(within(page.table).getByText(/X A 06:00/)).toBeInTheDocument();
+    // asked again, on what is shown now
+    fireEvent.click(screen.getByRole('button', { name: 'Delete rule 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm delete rule 2' }));
+    expect(await screen.findByText('Rule deleted.')).toBeInTheDocument();
   });
 
   it('an engineer can read but not change', async () => {

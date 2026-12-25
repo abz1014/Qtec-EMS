@@ -11,10 +11,11 @@ const jsonInit = (method: string, body?: unknown): RequestInit =>
 export function useCalendarMutations(siteId: string) {
   const qc = useQueryClient();
   const base = `/settings/site/${encodeURIComponent(siteId)}/production-calendar`;
+  // The result is told only once the table shows what is stored: Edit or Delete pressed then starts from that.
   const done = () => {
-    void qc.invalidateQueries({ queryKey: ['production-calendar'] });
     void qc.invalidateQueries({ queryKey: ['node-energy', 'today'] });
     void qc.invalidateQueries({ queryKey: ['overview'] });
+    return qc.invalidateQueries({ queryKey: ['production-calendar'] });
   };
   const add = useMutation({
     mutationFn: (v: CalendarRuleInput) =>
@@ -29,8 +30,10 @@ export function useCalendarMutations(siteId: string) {
     onError: done,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => request<void>(`${base}/${id}`, undefined, jsonInit('DELETE')),
+    mutationFn: ({ id, was }: { id: string; was: CalendarRuleInput['was'] }) =>
+      request<void>(`${base}/${id}`, undefined, jsonInit('DELETE', { was })),
     onSuccess: done,
+    onError: done,
   });
   return { add, edit, remove };
 }

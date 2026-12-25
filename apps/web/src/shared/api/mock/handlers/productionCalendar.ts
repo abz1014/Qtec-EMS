@@ -1,5 +1,6 @@
 import {
   CalendarRuleInputSchema,
+  type CalendarRuleInput,
   calendarEditProblem,
   calendarDateProblem,
   DEFAULT_CALENDAR_RULE,
@@ -24,6 +25,11 @@ let weekStartDay = DEFAULT_WEEK_START_DAY;
 
 /** The rules and zone the mock site is cut with (the average's production days). */
 export const mockCalendarCut = () => ({ rules: rules as CalendarRule[], timeZone: SITE_TIMEZONE });
+
+const sameRule = (r: Stored, was: NonNullable<CalendarRuleInput['was']>) =>
+  r.effectiveFrom === was.effectiveFrom &&
+  r.dayStart === was.dayStart &&
+  JSON.stringify(r.shifts) === JSON.stringify(was.shifts);
 
 /** Test hook: back to the default rule only. */
 export function resetMockProductionCalendar(): void {
@@ -100,6 +106,12 @@ export const productionCalendarHandler: MockHandler = ({ path, method, body }) =
     if (refused) return refused;
     const problem = calendarEditProblem(rules, { oldFrom: r!.effectiveFrom }, SITE_TIMEZONE, now);
     if (problem) return bad(problem);
+    const was = (body as { was?: CalendarRuleInput['was'] } | undefined)?.was;
+    if (was && !sameRule(r!, was))
+      return bad(
+        'Someone changed this rule after you opened this page. Nothing was deleted. Check it and try again.',
+        409,
+      );
     rules = rules.filter((x) => x.id !== id);
     return new Response(null, { status: 204 });
   }
@@ -134,13 +146,7 @@ export const productionCalendarHandler: MockHandler = ({ path, method, body }) =
     );
     if (problem) return bad(problem);
     const was = input.was;
-    if (
-      old &&
-      was &&
-      (old.effectiveFrom !== was.effectiveFrom ||
-        old.dayStart !== was.dayStart ||
-        JSON.stringify(old.shifts) !== JSON.stringify(was.shifts))
-    )
+    if (old && was && !sameRule(old, was))
       return bad(
         'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
         409,

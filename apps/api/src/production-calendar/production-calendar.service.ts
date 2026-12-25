@@ -8,6 +8,7 @@ import {
   NotImplementedException,
 } from '@nestjs/common';
 import {
+  CalendarRuleDeleteSchema,
   CalendarRuleInputSchema,
   calendarEditProblem,
   calendarDateProblem,
@@ -375,18 +376,36 @@ export class ProductionCalendarService {
     return this.one(siteId, id, now);
   }
 
-  async remove(siteId: string, id: string, req: AuthedRequest, now = Date.now()): Promise<void> {
+  async remove(
+    siteId: string,
+    id: string,
+    req: AuthedRequest,
+    now = Date.now(),
+    body?: unknown,
+  ): Promise<void> {
     await this.zoneOf(siteId);
     this.needWritable();
+    const p = CalendarRuleDeleteSchema.safeParse(body ?? {});
+    if (!p.success) throw new BadRequestException('was: not a calendar rule');
+    const { was } = p.data;
     const before = await this.mutable(siteId, id, now);
     await this.needFuture(siteId, undefined, now, before);
-    await this.repo.remove(siteId, id);
+    let removed: boolean;
+    try {
+      removed = await this.repo.remove(siteId, id, was);
+    } catch (e) {
+      if (e instanceof CalendarRuleChanged) throw new ConflictException(e.message);
+      throw e;
+    }
+    // someone else deleted it between the read above and the delete
+    if (!removed) throw new NotFoundException(`production calendar rule "${id}" not found`);
     this.forget();
+    const old = was ?? before;
     await this.record(req, 'production_calendar_delete', siteId, id, {
       before: {
-        effectiveFrom: before.effectiveFrom,
-        dayStart: before.dayStart,
-        shifts: before.shifts,
+        effectiveFrom: old.effectiveFrom,
+        dayStart: old.dayStart,
+        shifts: old.shifts,
       },
     });
   }
