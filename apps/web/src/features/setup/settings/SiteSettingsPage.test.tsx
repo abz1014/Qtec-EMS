@@ -155,6 +155,52 @@ describe('SiteSettingsPage', () => {
     expect(res.status).toBe(400);
   });
 
+  it('admin changes the energy guard tolerance within its bounds', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    expect(
+      screen.getByText(/Using 1.5 times Max kW \(default, not set for this site\)/),
+    ).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '0.5' } });
+    expect(screen.getByText('Must be at least 1')).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      energyGuardTolerance: 2,
+      energyGuardToleranceWas: null,
+    });
+  });
+
+  it('refuses a tolerance made from a value another admin has changed meanwhile', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    await fetch('/api/v1/settings/site/site1', {
+      method: 'PUT',
+      body: JSON.stringify({ energyGuardTolerance: 3, energyGuardToleranceWas: null }),
+    });
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Someone else changed the tolerance. Nothing was saved.',
+    );
+    expect(tol).toHaveValue('2');
+  });
+
+  it('says it may or may not have been saved when no answer comes back', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    fireEvent.change(tol, { target: { value: '2' } });
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('network')));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The database did not answer. Your change may or may not have been saved. Reload the page and check before you try again.',
+    );
+  });
+
   it.each(['engineer', 'operator', 'viewer'] as const)(
     '%s reads the values and sees why they cannot edit',
     async (role) => {

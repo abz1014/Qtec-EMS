@@ -1012,7 +1012,8 @@ paths:
       description: |
         `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0); `demandIntervalMin` (15 or 30,
         default 30) and `demandMethod` (`fixed` or `sliding`, default `fixed`) always have a value (F-2). Any
-        authenticated user may read. Type: `SiteSettings` in `@qtech-ems/contracts`.
+        authenticated user may read. `energyGuardTolerance` is null when never set (the guard then uses 1.5);
+        `energyGuardSupported: false` on SQL Server, which has no guard. Type: `SiteSettings` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path

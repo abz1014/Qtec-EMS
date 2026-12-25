@@ -108,10 +108,22 @@ export interface SettingRecord {
 }
 
 export abstract class SettingsRepository {
+  /** false where the database has no bad-reading guard to read its tolerance (SQL Server). */
+  abstract readonly supportsEnergyGuard: boolean;
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
   abstract put(siteId: string, key: string, value: unknown): Promise<SettingRecord>;
+  /**
+   * Stores {"v": next} only while the stored number is still `expected` (null: none, as `settingNumber` reads it);
+   * false when it is another one by now. One step, so two saves cannot both pass.
+   */
+  abstract replaceNumber(
+    siteId: string,
+    key: string,
+    expected: number | null,
+    next: number | null,
+  ): Promise<boolean>;
 }
 
 export interface AuditEvent {

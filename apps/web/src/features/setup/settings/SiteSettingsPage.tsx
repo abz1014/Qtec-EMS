@@ -16,11 +16,14 @@ import { useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
-import { api } from '@/shared/api/client';
+import { api, ApiError } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
 import { FIELDS, GROUPS, type FieldName, type LimitField } from './fields';
+
+const NO_ANSWER =
+  'The database did not answer. Your change may or may not have been saved. Reload the page and check before you try again.';
 
 const settingsKey = (siteId: string) => ['site-settings', siteId] as const;
 
@@ -47,6 +50,10 @@ function hintOf(f: LimitField, text: string): string | undefined {
   return [unset, f.hint].filter(Boolean).join(' ') || undefined;
 }
 
+/** SQL Server has no bad-reading guard, so its tolerance is not offered there. */
+const shown = (f: LimitField, data: SiteSettings) =>
+  f.name !== 'energyGuardTolerance' || data.energyGuardSupported !== false;
+
 function SettingsForm({ data }: { data: SiteSettings }) {
   const qc = useQueryClient();
   const reason = useDisabledReason('limits.write');
@@ -64,19 +71,29 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const [interval, setInterval] = useState<DemandIntervalMin>(intervalNow);
   const [method, setMethod] = useState<DemandMethod>(methodNow);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // The tolerance this page's box was filled from. The server refuses a change made from a value that is gone by
+  // then, so a reload in the background must not move it under something typed.
+  const [opened, setOpened] = useState(data.energyGuardTolerance);
+  if (data.energyGuardTolerance !== opened && text.energyGuardTolerance === show(opened)) {
+    setOpened(data.energyGuardTolerance);
+    setText((t) => ({ ...t, energyGuardTolerance: show(data.energyGuardTolerance) }));
+  }
+  const savedValue = (name: FieldName) =>
+    (name === 'energyGuardTolerance' ? opened : data[name]) ?? null;
 
   const parsed = FIELDS.map((f) => ({ f, ...parse(text[f.name], f) }));
   // only the changed fields are sent, so the audit log names exactly what changed
   const changes: SiteSettingsUpdate = {
     ...Object.fromEntries(
       parsed
-        .filter((p) => !p.error && p.value !== (data[p.f.name] ?? null))
+        .filter((p) => !p.error && p.value !== savedValue(p.f.name))
         .map((p) => [p.f.name, p.value]),
     ),
     ...(interval !== intervalNow ? { demandIntervalMin: interval } : {}),
     ...(method !== methodNow ? { demandMethod: method } : {}),
   };
   const dirty = Object.keys(changes).length > 0;
+  if (changes.energyGuardTolerance !== undefined) changes.energyGuardToleranceWas = opened;
   // the server refuses these too; here each is shown under the box that was changed
   const pairs = limitPairErrors(data, changes);
   const pairError = (name: FieldName): string | undefined =>
@@ -90,10 +107,17 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const m = useMutation({
     mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
     onSuccess: (res) => {
+      setOpened(res.energyGuardTolerance);
+      setText((t) => ({ ...t, energyGuardTolerance: show(res.energyGuardTolerance) }));
       qc.setQueryData(settingsKey(data.siteId), res);
       setMsg({ ok: true, text: 'Settings saved.' });
     },
-    onError: (e) => setMsg({ ok: false, text: errorText(e) }),
+    // only a 4xx says that nothing was saved
+    onError: (e) =>
+      setMsg({
+        ok: false,
+        text: e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER,
+      }),
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -126,22 +150,24 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       {GROUPS.map((g) => (
         <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">
           <legend className="mb-1 p-0 text-sm font-semibold">{g.title}</legend>
-          {g.fields.map((f) => (
-            <Field
-              key={f.name}
-              label={f.label}
-              hint={hintOf(f, text[f.name])}
-              error={parse(text[f.name], f).error ?? pairError(f.name)}
-            >
-              <TextInput
-                inputMode="decimal"
-                value={text[f.name]}
-                readOnly={!!reason}
-                onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
-                placeholder="Not set"
-              />
-            </Field>
-          ))}
+          {g.fields
+            .filter((f) => shown(f, data))
+            .map((f) => (
+              <Field
+                key={f.name}
+                label={f.label}
+                hint={hintOf(f, text[f.name])}
+                error={parse(text[f.name], f).error ?? pairError(f.name)}
+              >
+                <TextInput
+                  inputMode="decimal"
+                  value={text[f.name]}
+                  readOnly={!!reason}
+                  onChange={(e) => setText((t) => ({ ...t, [f.name]: e.target.value }))}
+                  placeholder="Not set"
+                />
+              </Field>
+            ))}
           {inactive
             .filter((w) => g.fields.some((f) => f.name === w.warn))
             .map((w) => (

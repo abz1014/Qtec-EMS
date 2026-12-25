@@ -303,6 +303,7 @@ export class MssqlSessionRepository implements SessionRepository {
 }
 
 export class MssqlSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = false;
   constructor(private readonly db: MssqlAppDb) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
@@ -345,6 +346,11 @@ export class MssqlSettingsRepository implements SettingsRepository {
       }
     }
     return (await this.get(siteId, key)) as SettingRecord;
+  }
+
+  /** Used only by the energy guard tolerance, which the service refuses here before it gets this far. */
+  replaceNumber(): Promise<boolean> {
+    return Promise.reject(new Error('not available on SQL Server'));
   }
 }
 

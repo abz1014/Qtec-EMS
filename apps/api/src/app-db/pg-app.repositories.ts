@@ -291,6 +291,7 @@ export class PgSessionRepository implements SessionRepository {
 }
 
 export class PgSettingsRepository implements SettingsRepository {
+  readonly supportsEnergyGuard = true;
   constructor(private readonly db: AppDbService) {}
 
   async get(siteId: string, key: string): Promise<SettingRecord | null> {
@@ -332,6 +333,30 @@ export class PgSettingsRepository implements SettingsRepository {
       }
     }
     return (await this.get(siteId, key)) as SettingRecord;
+  }
+
+  async replaceNumber(
+    siteId: string,
+    key: string,
+    expected: number | null,
+    next: number | null,
+  ): Promise<boolean> {
+    const json = JSON.stringify({ v: next });
+    const updated = await this.db.execute(
+      `UPDATE site_setting SET value = $3, updated_at = now()
+        WHERE site_id = $1 AND key = $2
+          AND (CASE WHEN jsonb_typeof(value -> 'v') = 'number' THEN
+                 CASE WHEN (value ->> 'v')::numeric > 0 THEN (value ->> 'v')::float8 END
+               END) IS NOT DISTINCT FROM $4::float8`,
+      [siteId, key, json, expected],
+    );
+    if (updated > 0) return true;
+    if (expected !== null) return false;
+    const inserted = await this.db.execute(
+      'INSERT INTO site_setting (site_id, key, value) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [siteId, key, json],
+    );
+    return inserted > 0;
   }
 }
 

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import {
   DEFAULT_DEMAND_SETUP,
   DEMAND_INTERVALS,
@@ -8,6 +8,7 @@ import {
   SETTING_DEMAND_INTERVAL_MIN,
   SETTING_DEMAND_METHOD,
   SETTING_EMISSION_FACTOR,
+  SETTING_ENERGY_GUARD_TOLERANCE,
   LIMIT_NAMES,
   LIMIT_SETTING_KEYS,
   settingNumber,
@@ -28,9 +29,10 @@ export class SettingsService {
   /** The site's settings; a value that was never set (or is not a positive number) is null. */
   async getSite(siteId: string): Promise<SiteSettings> {
     const site = await this.sites.resolveSite(siteId);
-    const [mdi, ef, dInt, dMeth, limits] = await Promise.all([
+    const [mdi, ef, tolerance, dInt, dMeth, limits] = await Promise.all([
       this.repo.get(site, SETTING_CONTRACT_MDI_KW),
       this.repo.get(site, SETTING_EMISSION_FACTOR),
+      this.repo.get(site, SETTING_ENERGY_GUARD_TOLERANCE),
       this.repo.get(site, SETTING_DEMAND_INTERVAL_MIN),
       this.repo.get(site, SETTING_DEMAND_METHOD),
       readSiteLimits(this.repo, site),
@@ -42,6 +44,8 @@ export class SettingsService {
       siteId: site,
       contractMdiKw: settingNumber(mdi?.value),
       emissionFactorKgPerKwh: settingNumber(ef?.value),
+      energyGuardTolerance: settingNumber(tolerance?.value),
+      ...(this.repo.supportsEnergyGuard ? {} : { energyGuardSupported: false as const }),
       demandIntervalMin: (DEMAND_INTERVALS as readonly number[]).includes(interval ?? 0)
         ? (interval as DemandSetup['intervalMin'])
         : DEFAULT_DEMAND_SETUP.intervalMin,
@@ -60,6 +64,21 @@ export class SettingsService {
   /** Stores the given keys as {"v": n} (null clears: stored as {"v": null}) and returns the result. */
   async updateSite(siteId: string, patch: SiteSettingsUpdate): Promise<SiteSettings> {
     const site = await this.sites.resolveSite(siteId);
+    if (patch.energyGuardTolerance !== undefined && !this.repo.supportsEnergyGuard)
+      throw new BadRequestException('The energy guard tolerance is not available on SQL Server');
+    // First, and as one step: when another admin changed it meanwhile, nothing of this request is stored.
+    if (patch.energyGuardTolerance !== undefined) {
+      const stored = await this.repo.replaceNumber(
+        site,
+        SETTING_ENERGY_GUARD_TOLERANCE,
+        patch.energyGuardToleranceWas ?? null,
+        patch.energyGuardTolerance,
+      );
+      if (!stored)
+        throw new ConflictException(
+          'Someone else changed the tolerance. Nothing was saved. Reload the page and check before you try again.',
+        );
+    }
     if (patch.contractMdiKw !== undefined)
       await this.repo.put(site, SETTING_CONTRACT_MDI_KW, { v: patch.contractMdiKw });
     if (patch.emissionFactorKgPerKwh !== undefined)

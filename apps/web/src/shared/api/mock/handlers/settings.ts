@@ -38,6 +38,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   if (siteId !== SITE) return notFound(`site "${siteId}" not found`);
   const now = (): SiteSettings => ({
     ...NOT_SET,
+    energyGuardTolerance: null,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
     emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
@@ -54,7 +55,16 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
       const message = bad.map((e) => e.text).join(' ');
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
-    edits = { ...edits, ...parsed.data };
+    const { energyGuardToleranceWas, ...patch } = parsed.data;
+    if (
+      patch.energyGuardTolerance !== undefined &&
+      energyGuardToleranceWas !== now().energyGuardTolerance
+    ) {
+      const message =
+        'Someone else changed the tolerance. Nothing was saved. Reload the page and check before you try again.';
+      return json({ statusCode: 409, error: 'Conflict', message }, 409);
+    }
+    edits = { ...edits, ...patch };
   } else if (method !== 'GET') return undefined;
   return json(now());
 };

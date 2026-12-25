@@ -55,7 +55,7 @@ WITH meter AS (
   SELECT tag_id, prev_time, cur_time, prev_value, cur_value, delta FROM energy_unallocated
 )
 SELECT m.device_id, m.name, c.tag_key, j.prev_time, j.cur_time, j.prev_value, j.cur_value,
-       round(j.delta * c.factor, 1) AS jump, c.unit, round(m.limit_kw, 1) AS limit_kw,
+       round(j.delta * c.factor, 1) AS jump, c.unit, round(m.limit_kw, 1) AS limit_kw, m.tolerance,
        round(m.limit_kw * m.tolerance * greatest(extract(epoch FROM (j.cur_time - j.prev_time)), 60) / 3600, 1) AS allowed
   FROM jumps j
   JOIN counter c ON c.tag_id = j.tag_id
