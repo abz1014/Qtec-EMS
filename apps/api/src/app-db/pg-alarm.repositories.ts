@@ -62,6 +62,7 @@ const PG: SqlDialect = {
   tsParam: (ph) => `${ph}::timestamptz`,
 };
 const ALARM_SELECT_COLS = alarmSelectCols(PG);
+const PG_INCIDENT_COLS = `${INCIDENT_SELECT_COLS}, end_approximate`;
 
 /** 23505 = unique_violation. */
 const isUniqueViolation = (err: unknown): boolean => (err as { code?: string }).code === '23505';
@@ -365,6 +366,55 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
       }
     }
     throw new DuplicateError('alarm pick-up kept racing');
+  }
+
+  async storeCleared(i: AlarmPickupInput, clearedAt: Date, clearReason?: string): Promise<void> {
+    const extreme = i.extremeValue === undefined ? i.value : i.extremeValue;
+    const detail = { ...i.detail, ...(clearReason ? { clearReason } : {}) };
+    await this.db.transaction(async (tx) => {
+      const rows = await tx.query<{ id: string }>(
+        `INSERT INTO alarm (id, site_id, rule_id, rule_revision, kind, level, category, device_id, tag_key,
+                            priority, state, started_at, last_pickup_at, cleared_at, peak_value, last_value,
+                            threshold, unit, direction, detail, extreme_value, extreme_at, extreme_phase, revision)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'cleared', $11, $11, $12, $13, $14, $15, $16, $17,
+                 $18::jsonb, $13, $19, $20, 1)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [
+          i.id,
+          i.siteId,
+          i.ruleId,
+          i.ruleRevision,
+          i.kind,
+          i.level,
+          i.category,
+          i.deviceId,
+          i.tagKey,
+          i.priority,
+          i.at,
+          clearedAt,
+          extreme,
+          i.value,
+          i.setpoint,
+          i.unit ?? '',
+          i.direction,
+          JSON.stringify(detail),
+          extreme === null ? null : i.at,
+          i.extremePhase ?? null,
+        ],
+      );
+      if (!rows[0]) return;
+      for (const [kind, at] of [
+        ['pickup', i.at],
+        ['dropout', clearedAt],
+      ] as const)
+        await insertTransition(tx, {
+          alarmId: rows[0].id,
+          siteId: i.siteId,
+          kind,
+          value: i.value,
+          at,
+        });
+    });
   }
 
   async dropout(
@@ -708,7 +758,7 @@ export class PgIncidentRepository implements IncidentRepository {
 
   private async getRecord(id: string): Promise<IncidentRecord | null> {
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE id = $1`,
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE id = $1`,
       [id],
     );
     return rows[0] ? toIncidentRecord(rows[0]) : null;
@@ -758,12 +808,28 @@ export class PgIncidentRepository implements IncidentRepository {
     return ok ? this.getRecord(incidentId) : null;
   }
 
-  async close(id: string, endedAt: Date): Promise<IncidentRecord | null> {
-    await this.db.execute(`UPDATE incident SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`, [
-      id,
-      endedAt,
-    ]);
+  async close(id: string, endedAt: Date, approximate = false): Promise<IncidentRecord | null> {
+    await this.db.execute(
+      `UPDATE incident SET ended_at = $2, end_approximate = $3 WHERE id = $1 AND ended_at IS NULL`,
+      [id, endedAt, approximate],
+    );
     return this.getRecord(id);
+  }
+
+  async correctEnd(id: string, endedAt: Date): Promise<void> {
+    await this.db.execute(
+      `UPDATE incident SET ended_at = $2, end_approximate = false WHERE id = $1 AND end_approximate`,
+      [id, endedAt],
+    );
+  }
+
+  async approximateEnds(siteId: string, since: Date): Promise<IncidentRecord[]> {
+    const rows = await this.db.query<IncidentRow>(
+      `SELECT ${PG_INCIDENT_COLS} FROM incident
+        WHERE site_id = $1 AND end_approximate AND ended_at >= $2 ORDER BY started_at, id`,
+      [siteId, since],
+    );
+    return rows.map(toIncidentRecord);
   }
 
   async find(id: string): Promise<IncidentRecord | null> {
@@ -782,7 +848,7 @@ export class PgIncidentRepository implements IncidentRepository {
 
   async listOpen(siteId: string): Promise<IncidentRecord[]> {
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE site_id = $1 AND ended_at IS NULL
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE site_id = $1 AND ended_at IS NULL
         ORDER BY started_at DESC, id DESC`,
       [siteId],
     );
@@ -807,7 +873,7 @@ export class PgIncidentRepository implements IncidentRepository {
     }
     const lim = add(limit + 1);
     const rows = await this.db.query<IncidentRow>(
-      `SELECT ${INCIDENT_SELECT_COLS} FROM incident WHERE ${where.join(' AND ')}
+      `SELECT ${PG_INCIDENT_COLS} FROM incident WHERE ${where.join(' AND ')}
         ORDER BY started_at DESC, id DESC LIMIT ${lim}`,
       params,
     );

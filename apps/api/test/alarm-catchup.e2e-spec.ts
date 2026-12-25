@@ -444,6 +444,225 @@ describe('alarm catch-up after a stop (e2e)', () => {
     expect(new Date(rows[0].started_at).getTime()).toBe(new Date(before[0].started_at).getTime());
   });
 
+  it('an alarm still on at the end of an old window is closed there, and a later one is its own record (F-9b)', async () => {
+    await store([...span(299, 251, 200), ...span(250, 240, 270), ...span(30, 1, 270)]);
+    await setAlive(B - 10 * M);
+    await pg.query(
+      `INSERT INTO app.site_setting (site_id, key, value) VALUES ('s1', 'alarm_catchup_pending', $1::jsonb)
+       ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ windows: [{ from: B - 299 * M, to: B - 240 * M }] })],
+    );
+    await start();
+    await host.flush();
+    const rows = await alarms();
+    expect(rows.map((r) => [new Date(r.started_at).getTime(), r.state])).toEqual([
+      [B - 250 * M, 'cleared'],
+      [B - 10 * M, 'active'],
+    ]);
+    expect(new Date(rows[0].cleared_at).getTime()).toBe(B - 240 * M);
+    expect(rows[0].detail.clearReason).toBe('end_not_known');
+    expect(rows[1].detail.clearReason).toBeUndefined();
+  });
+
+  /** Puts old windows on record, in minutes before B, as an earlier run that did not finish leaves them. */
+  const pending = (...windows: [from: number, to: number][]) =>
+    pg.query(
+      `INSERT INTO app.site_setting (site_id, key, value) VALUES ('s1', 'alarm_catchup_pending', $1::jsonb)
+       ON CONFLICT (site_id, key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ windows: windows.map(([f, t]) => ({ from: B - f * M, to: B - t * M })) })],
+    );
+  /** One run that ends with the alarm on since `from` minutes ago (values only in `from`..`to`). */
+  const openSince = async (from: number, to: number): Promise<void> => {
+    await store(span(from, to, 270));
+    await setAlive(B - (from + 10) * M);
+    await start();
+    await host.flush();
+    await stop();
+  };
+  /** Minutes before B of each row's start and end, its state and who acknowledged it. */
+  const history = async () =>
+    (
+      await pg.query(
+        `SELECT state, started_at, cleared_at, acknowledged_by, incident_id, detail
+           FROM app.alarm WHERE rule_id = $1 ORDER BY started_at`,
+        [ruleId],
+      )
+    ).rows.map((r: Body) => ({
+      from: (B - new Date(r.started_at).getTime()) / M,
+      to: r.cleared_at ? (B - new Date(r.cleared_at).getTime()) / M : null,
+      state: r.state as string,
+      by: r.acknowledged_by as string | null,
+      incident: r.incident_id as string | null,
+      reason: (r.detail?.clearReason ?? null) as string | null,
+    }));
+  const row = (from: number, to: number | null, by: string | null = null) => ({
+    from,
+    to,
+    state: to === null ? 'active' : 'cleared',
+    by,
+  });
+
+  it('an old occurrence of an alarm that is on now is stored as history, once (F-9b, answers 162 and 195)', async () => {
+    await openSince(30, 1);
+    await store([...span(299, 271, 200), ...span(270, 266, 270), ...span(265, 240, 200)]);
+    await setAliveRaw(B - 2 * M);
+    for (let run = 0; run < 2; run++) {
+      await pending([299, 240]);
+      await start();
+      await host.flush();
+      expect(await history()).toMatchObject([row(270, 265, 'system'), row(30, null)]);
+      await stop();
+    }
+    const [old] = await alarms();
+    expect(await transitions(old.id)).toEqual(['pickup', 'dropout', 'ack']);
+  });
+
+  it('three times on and off in one old window give three records; one still on at its end is skipped (F-9b)', async () => {
+    await openSince(30, 1);
+    await store([
+      ...span(299, 291, 200),
+      ...span(290, 289, 270),
+      ...span(288, 281, 200),
+      ...span(280, 279, 270),
+      ...span(278, 271, 200),
+      ...span(270, 269, 270),
+      ...span(268, 245, 200),
+      ...span(244, 240, 270),
+    ]);
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    await start();
+    await host.flush();
+    expect(await history()).toMatchObject([
+      row(290, 288, 'system'),
+      row(280, 278, 'system'),
+      row(270, 268, 'system'),
+      row(30, null),
+    ]);
+  });
+
+  it('two old outages one after the other: separate records, and a later alarm joins neither (F-9b)', async () => {
+    await store([
+      ...span(299, 251, 200),
+      ...span(250, 240, 270),
+      ...span(199, 171, 200),
+      ...span(170, 165, 270),
+      ...span(164, 140, 200),
+      ...span(30, 1, 270),
+    ]);
+    await setAlive(B - 40 * M);
+    await pending([299, 240], [199, 140]);
+    await start();
+    await host.flush();
+    const rows = await history();
+    expect(rows).toMatchObject([
+      { ...row(250, 240), reason: 'end_not_known' },
+      { ...row(170, 164), reason: null },
+      row(30, null),
+    ]);
+    expect(new Set(rows.map((r) => r.incident)).size).toBe(3);
+  });
+
+  it('an acknowledged alarm that ended and came back in an old window: real times, a new record (F-9b, answer 182)', async () => {
+    await openSince(320, 300);
+    await pg.query(
+      `UPDATE app.alarm SET acknowledged_at = now(), acknowledged_by = 'eng' WHERE rule_id = $1`,
+      [ruleId],
+    );
+    await store([...span(299, 281, 270), ...span(280, 251, 200), ...span(250, 240, 270)]);
+    await setAliveRaw(B - 2 * M);
+    for (let run = 0; run < 2; run++) {
+      await pending([299, 240]);
+      await start();
+      await host.flush();
+      expect(await history()).toMatchObject([row(320, 280, 'eng'), row(250, null)]);
+      expect(
+        host.engine.snapshots().find((s) => s.level === 'hi' && s.startedAt === B - 250 * M),
+      ).toMatchObject({ state: 'active_unacked' });
+      await stop();
+    }
+  });
+
+  it('an alarm that ended in an old window and did not come back is left as it was (F-9b, answer 182)', async () => {
+    await openSince(320, 300);
+    await store([...span(299, 281, 270), ...span(280, 240, 200)]);
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    await start();
+    await host.flush();
+    expect(await history()).toMatchObject([row(320, null)]);
+  });
+
+  /** An incident that was open at the stop, holding the alarm that was on. */
+  const openIncident = async (): Promise<string> => {
+    const id = '11111111-2222-4333-9444-555555555555';
+    await pg.query(
+      `INSERT INTO app.incident (id, site_id, signature, category, title, started_at, max_priority,
+                                 alarm_count, device_count)
+       SELECT $1, site_id, 'f9b', category, 'open at the stop', started_at, priority, 1, 1
+         FROM app.alarm WHERE rule_id = $2`,
+      [id, ruleId],
+    );
+    await pg.query(`UPDATE app.alarm SET incident_id = $1 WHERE rule_id = $2`, [id, ruleId]);
+    return id;
+  };
+  const incident = async (id: string) => {
+    const [r] = (
+      await pg.query(`SELECT ended_at, end_approximate FROM app.incident WHERE id = $1`, [id])
+    ).rows as Body[];
+    return {
+      ago: r.ended_at ? (B - new Date(r.ended_at).getTime()) / M : null,
+      approximate: r.end_approximate as boolean,
+    };
+  };
+
+  it('an incident open at the stop ends when the recheck says its alarm ended (F-9b, answer 196)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    await store([...span(299, 281, 270), ...span(280, 1, 200)]);
+    await setAliveRaw(B - 300 * M);
+    await start();
+    await host.flush();
+    expect(await incident(id)).toEqual({ ago: 280, approximate: false });
+    const res = await app!.inject({
+      method: 'GET',
+      url: '/api/v1/incidents?limit=50',
+      headers: { cookie: `${SESSION_COOKIE}=${engineerToken}` },
+    });
+    expect((JSON.parse(res.body) as Body).items.find((i: Body) => i.id === id)).toMatchObject({
+      endedAt: new Date(B - 280 * M).toISOString(),
+      endApproximate: false,
+    });
+  });
+
+  it('an end marked approximate is replaced by a later recheck, and only by a real end (F-9b, answer 201)', async () => {
+    await openSince(320, 300);
+    const id = await openIncident();
+    // no sign of life: nothing is rechecked, so the incident ends at this restart, marked
+    await setAlive(null);
+    await start();
+    await host.flush();
+    const first = await incident(id);
+    expect(first.approximate).toBe(true);
+    expect(first.ago!).toBeLessThan(1);
+    await stop();
+    // a recheck in which the alarm stays on changes nothing
+    await store(span(299, 281, 270));
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 281]);
+    await start();
+    await host.flush();
+    expect(await incident(id)).toEqual(first);
+    await stop();
+    // one that shows the end replaces it
+    await store(span(280, 240, 200));
+    await setAliveRaw(B - 2 * M);
+    await pending([299, 240]);
+    await start();
+    await host.flush();
+    expect(await incident(id)).toEqual({ ago: 280, approximate: false });
+  });
+
   it('a repeat run keeps a row the interrupted run left open: not cleared before its own start, no duplicate (review round 9)', async () => {
     await store([...span(60, 5, 200), ...span(4, 1, 270)]);
     await setAlive(B - 10 * M + 10_000);

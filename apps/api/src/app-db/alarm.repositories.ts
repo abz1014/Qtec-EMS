@@ -409,6 +409,12 @@ export abstract class AlarmInstanceRepository {
    */
   abstract pickup(input: AlarmPickupInput): Promise<AlarmPickupResult>;
   /**
+   * Stores an occurrence that is already over, found by a recheck while the same alarm is on now (owner answers 162
+   * and 195): the row is written cleared, so it never meets the open one. Repeatable by `input.id`. Left out by SQL
+   * Server (frozen), where such an occurrence is skipped.
+   */
+  storeCleared?(input: AlarmPickupInput, clearedAt: Date, clearReason?: string): Promise<void>;
+  /**
    * Active -> cleared with a `dropout` transition. null when the alarm is not active. `clearReason` is kept in
    * `detail.clearReason` when the clear is not the condition ending (`rule_removed`: its rule or meter went away).
    */
@@ -494,6 +500,8 @@ export interface IncidentRecord {
   title: string;
   startedAt: Date;
   endedAt: Date | null;
+  /** `endedAt` is not the real end (the service was stopped): PostgreSQL only. */
+  endApproximate?: boolean;
   maxPriority: AlarmDbPriority;
   alarmCount: number;
   deviceCount: number;
@@ -535,7 +543,12 @@ export abstract class IncidentRepository {
     title?: string,
   ): Promise<IncidentRecord | null>;
   /** Sets `ended_at` (idempotent: an already closed incident is returned unchanged). */
-  abstract close(id: string, endedAt: Date): Promise<IncidentRecord | null>;
+  abstract close(id: string, endedAt: Date, approximate?: boolean): Promise<IncidentRecord | null>;
+  // The next two are left out by SQL Server (frozen): without them an end is never marked or corrected.
+  /** Replaces an end marked approximate, and removes the mark; any other end stays. */
+  correctEnd?(id: string, endedAt: Date): Promise<void>;
+  /** Incidents of a site whose end is marked approximate and is not older than `since`. */
+  approximateEnds?(siteId: string, since: Date): Promise<IncidentRecord[]>;
   abstract get(id: string): Promise<IncidentDetailRecord | null>;
   /** The incident row only (no alarm ids); null when unknown. */
   abstract find(id: string): Promise<IncidentRecord | null>;
@@ -862,6 +875,8 @@ export interface IncidentRow {
   max_priority: AlarmDbPriority;
   alarm_count: number;
   device_count: number;
+  /** Selected by PostgreSQL only. */
+  end_approximate?: boolean;
 }
 
 export const toIncidentRecord = (r: IncidentRow): IncidentRecord => ({
@@ -872,6 +887,7 @@ export const toIncidentRecord = (r: IncidentRow): IncidentRecord => ({
   title: r.title,
   startedAt: r.started_at,
   endedAt: r.ended_at,
+  endApproximate: r.end_approximate === true,
   maxPriority: r.max_priority,
   alarmCount: Number(r.alarm_count),
   deviceCount: Number(r.device_count),
