@@ -6,6 +6,7 @@ import { errorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
 import { api } from '@/shared/api/client';
 import { childrenOf, fromDocNodes, type EditNode } from './tree';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 function ReadOnlyTree({ nodes }: { nodes: EditNode[] }) {
   const render = (parentId: string | null, depth: number): React.ReactNode =>
@@ -57,6 +58,7 @@ export function HistoryDialog({
     onSuccess: setViewing,
     onError: (e) => setErr(errorText(e)),
   });
+  const once = useOneAtATime();
   const restore = useMutation({
     mutationFn: async (rev: number) => {
       const d = await api.hierarchyRevision(rev, siteId);
@@ -124,7 +126,9 @@ export function HistoryDialog({
                           variant="primary"
                           aria-label={`Confirm restore of revision ${r.revision}`}
                           disabled={restore.isPending}
-                          onClick={() => restore.mutate(r.revision)}
+                          onClick={() =>
+                            void once(() => restore.mutateAsync(r.revision).catch(() => undefined))
+                          }
                         >
                           Confirm restore
                         </Button>
