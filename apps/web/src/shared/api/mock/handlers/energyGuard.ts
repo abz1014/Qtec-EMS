@@ -11,6 +11,7 @@ import {
   type HeldEnergyDetail,
   type HeldEnergyPage,
 } from '@qtech-ems/contracts';
+import { isFixtureMode } from '../fixtureMode';
 import { mockUser } from './auth';
 import { json, type MockHandler } from './types';
 
@@ -26,6 +27,8 @@ import { json, type MockHandler } from './types';
  *                    closes both.
  *   reviewed         a rejection (updated, held again), an accept that is held again, an accept whose recount is
  *                    late, a stored meter replacement from a record without limit source and hold time.
+ *
+ * Nothing is held in fixture mode, whose screens are compared with the reference shots.
  */
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -72,7 +75,7 @@ function held(s: Sample): Stored {
       deviceName: s.device[1],
       deviceEnabled: !s.retired,
       retiredAt: s.retired ? new Date(cur + HOUR).toISOString() : null,
-      tagKey: s.reactive ? 'er_import' : 'e_import',
+      tagKey: s.reactive ? 'e_react_del' : 'e_act_del',
       unit: s.reactive ? 'kvarh' : s.wh ? 'Wh' : 'kWh',
       previous: { time: new Date(prev).toISOString(), value: first },
       current: { time: new Date(cur).toISOString(), value: first + s.jump * (s.wh ? 1000 : 1) },
@@ -245,12 +248,11 @@ function detail(s: Stored): HeldEnergyDetail {
   return {
     ...item,
     readings: [
-      step(item.previous, -2),
-      step(item.previous, -1),
+      // up to 10 good readings on each side, as the API gives
+      ...Array.from({ length: 10 }, (_, k) => step(item.previous, k - 10)),
       { ...item.previous, unit: item.unit, role: 'previous', rejected: wrong === 'previous' },
       { ...item.current, unit: item.unit, role: 'current', rejected: wrong === 'current' },
-      step(item.current, 1),
-      step(item.current, 2),
+      ...Array.from({ length: 10 }, (_, k) => step(item.current, k + 1)),
     ],
   };
 }
@@ -292,7 +294,7 @@ function page(url: URL, status: string, by: (x: HeldEnergy) => string): Response
   ) {
     return fail(400, 'Check the filter: status, page, pageSize, from and to.');
   }
-  const all = store
+  const all = (isFixtureMode() ? [] : store)
     .filter((x) => !x.closedBy)
     .map(view)
     .filter(

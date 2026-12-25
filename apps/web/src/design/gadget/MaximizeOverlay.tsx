@@ -36,6 +36,8 @@ export interface MaximizeOverlayProps {
   periods: readonly PeriodPreset[];
   period: PeriodPreset | null;
   onPeriodChange: (p: PeriodPreset) => void;
+  /** A note on the figures, between the head and the chart. */
+  notice?: ReactNode;
   /** The gadget body at full size (chart area, 56 % of the modal). */
   children: ReactNode;
   /** Tabular data for the table under the chart; null shows "No tabular data". */
@@ -59,6 +61,7 @@ export function MaximizeOverlay({
   periods,
   period,
   onPeriodChange,
+  notice,
   children,
   csv,
   onDownload,
@@ -190,6 +193,7 @@ export function MaximizeOverlay({
             </button>
           </div>
         </div>
+        {notice}
         {detail ? (
           <div className="m-detail">{detail}</div>
         ) : (
