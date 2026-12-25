@@ -385,6 +385,33 @@ describe('demand source on the alarm rules page', () => {
     expect(screen.getByText('The rule changed')).toBeInTheDocument();
   });
 
+  it('says so when the newer version was saved under the same name', async () => {
+    const { qc } = backend('engineer', (method) =>
+      method !== 'PATCH'
+        ? undefined
+        : json(
+            {
+              statusCode: 409,
+              error: 'Conflict',
+              message: 'rule was changed by someone else (current revision 9); reload and retry',
+              details: { currentRevision: 9, savedByYou: true },
+            },
+            409,
+          ),
+    );
+    wrap(qc, <AlarmRulesPage />);
+    const c = await card();
+    fireEvent.change(within(c).getByRole('combobox', { name: 'Priority' }), {
+      target: { value: 'low' },
+    });
+    fireEvent.click(within(c).getByRole('button', { name: /Save demand rule/ }));
+    expect(
+      await screen.findByText(
+        'A newer version was saved under your name. Your change may already be stored. Review the differences.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('hints at duplicate alarms while the W5 site demand rule is on', async () => {
     const { qc } = backend('engineer');
     withW5Demand();

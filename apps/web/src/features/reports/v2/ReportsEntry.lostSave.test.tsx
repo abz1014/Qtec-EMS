@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '@/features/setup/testBackend';
 import { ReportsEntry } from './ReportsEntry';
@@ -31,6 +31,29 @@ describe('saving a report whose answer was lost', () => {
     expect(screen.getByRole('alert')).toHaveClass('rep-msg', 'rep-msg-bad');
     expect(await screen.findByRole('button', { name: 'Save' })).toBeEnabled();
     expect(calls.filter((c) => c.method === 'POST' && c.path === '/library/items')).toHaveLength(1);
+  });
+
+  it.each([
+    ['saved', 200, 'Saved to Saved Reports.'],
+    ['refused', 403, 'This run could not be saved.'],
+  ])('keyboard focus stays by the Save button when the save is %s', async (_n, status, said) => {
+    const { qc } = backend('engineer', (method, path) =>
+      status === 403 && method === 'POST' && path === '/library/items'
+        ? new Response('{"statusCode":403,"message":"Forbidden"}', { status })
+        : undefined,
+    );
+    wrap(qc, <ReportsEntry />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate report' }));
+    const save = await screen.findByRole('button', { name: 'Save' });
+    save.focus();
+    fireEvent.click(save);
+    const message = await screen.findByText(said);
+    // saved: the button stays off, so the message; refused: the button, to press again
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        status === 200 ? message : screen.getByRole('button', { name: 'Save' }),
+      ),
+    );
   });
 
   it('keeps its own words when the save is refused with 403', async () => {

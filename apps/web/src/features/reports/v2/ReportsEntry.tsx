@@ -172,11 +172,13 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },
-        save: saveControls(
-          mayStore,
-          { ...create, isPending: create.isPending || (wanted && !costKnown) },
-          () => (costKnown ? save() : setWanted(true)),
-          tooBig,
+        save: (
+          <SaveControls
+            mayStore={mayStore}
+            create={{ ...create, isPending: create.isPending || (wanted && !costKnown) }}
+            save={() => (costKnown ? save() : setWanted(true))}
+            tooBig={tooBig}
+          />
         ),
         onCsv: () => downloadText(reportFileName(doc), reportCsv(doc)),
         files: fileControls(dl),
@@ -199,12 +201,26 @@ function fileControls(dl: ReturnType<typeof useReportDownload>) {
 }
 
 /** Save button and its status line, shared by every template. */
-function saveControls(
-  mayStore: boolean,
-  create: { isError: boolean; error: unknown; isSuccess: boolean; isPending: boolean },
-  save: () => void,
+function SaveControls({
+  mayStore,
+  create,
+  save,
   tooBig = false,
-) {
+}: {
+  mayStore: boolean;
+  create: { isError: boolean; error: unknown; isSuccess: boolean; isPending: boolean };
+  save: () => void;
+  tooBig?: boolean;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const message = useRef<HTMLSpanElement>(null);
+  // the button is off while the save runs, which drops keyboard focus to the top of the page: take it back
+  const done = create.isError || create.isSuccess;
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!done || (at !== document.body && at !== button.current)) return;
+    (button.current?.disabled ? message.current : button.current)?.focus();
+  }, [done]);
   const status = !mayStore
     ? 'Not saved: your role cannot save reports.'
     : tooBig
@@ -220,6 +236,8 @@ function saveControls(
     <>
       {status && (
         <span
+          ref={message}
+          tabIndex={-1}
           className={create.isError && mayStore && !tooBig ? 'rep-msg rep-msg-bad' : 'rep-msg'}
           role={create.isError && mayStore && !tooBig ? 'alert' : 'status'}
         >
@@ -227,6 +245,7 @@ function saveControls(
         </span>
       )}
       <button
+        ref={button}
         type="button"
         className="btn-ghost"
         disabled={!mayStore || create.isPending || create.isSuccess}
@@ -314,7 +333,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
       view={view}
       toolbar={{
         back: { label: 'Back to parameters', onClick: onBack },
-        save: saveControls(mayStore, create, save, tooBig),
+        save: <SaveControls mayStore={mayStore} create={create} save={save} tooBig={tooBig} />,
         onCsv: () =>
           downloadText(
             `${tpl.slug}-${toSiteIso(run.from).slice(0, 10)}.csv`,

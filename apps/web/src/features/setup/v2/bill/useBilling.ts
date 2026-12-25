@@ -1,7 +1,7 @@
 import type { UtilityBillingResponse } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorText } from '@/features/account/errors';
-import { ApiError, request } from '@/shared/api/client';
+import { ApiError, NoNetworkError, request } from '@/shared/api/client';
 import { useActiveSite } from '@/shared/site';
 
 export const billingKey = (siteId: string | undefined) => ['billing', siteId] as const;
@@ -82,6 +82,7 @@ export function useWriteProblem(siteId: string) {
       return qc.refetchQueries({ queryKey: billingKey(siteId) });
     };
     const notConfirmed = failed.deleting ? NOT_CONFIRMED_DELETE : NOT_CONFIRMED;
+    if (e instanceof NoNetworkError) return e.message;
     // no answer at all, or one from something in between
     if (!(e instanceof ApiError) || [502, 503, 504].includes(e.status)) {
       void refresh();

@@ -101,7 +101,9 @@ export function useAckOne() {
         return { kind: 'ok' };
       } catch (e) {
         if (conflictRevision(e) !== null) return { kind: 'conflict' };
-        return { kind: 'error', message: e instanceof Error ? e.message : 'Could not acknowledge' };
+        const message =
+          lostAnswerText(e) ?? (e instanceof Error ? e.message : 'Could not acknowledge');
+        return { kind: 'error', message };
       }
     },
     onSettled: () => refreshQueries(qc, ['alarms']),

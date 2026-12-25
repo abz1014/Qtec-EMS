@@ -15,6 +15,7 @@ import {
   Query,
   Req,
   Res,
+  ConflictException,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
@@ -163,7 +164,9 @@ export class AlarmRulesController {
     if (isDocBody(body)) {
       const parsed = AlarmRuleDocSchema.safeParse(body);
       if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-      const rule = await this.rules.replaceDoc(ruleIdParam(id), parsed.data, expected);
+      const rule = await this.sayWhose(req, id, () =>
+        this.rules.replaceDoc(ruleIdParam(id), parsed.data, expected),
+      );
       await this.audit.record(req, {
         action: 'alarm_rule_update',
         targetType: 'alarm_rule',
@@ -181,7 +184,9 @@ export class AlarmRulesController {
     }
     const parsed = AlarmRuleUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const rule = await this.rules.updateW5(ruleIdParam(id), parsed.data, expected);
+    const rule = await this.sayWhose(req, id, () =>
+      this.rules.updateW5(ruleIdParam(id), parsed.data, expected),
+    );
     await this.audit.record(req, {
       action: 'alarm_rule_update',
       targetType: 'alarm_rule',
@@ -204,12 +209,9 @@ export class AlarmRulesController {
     const parsed = AlarmRulePatchSchema.safeParse(body ?? {});
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const actor = { username: (req.user ?? DEV_USER).username };
-    const { rule, before } = await this.rules.patch(
-      ruleIdParam(id),
-      parsed.data,
-      optionalIfMatch(ifMatch),
-      actor,
-      this.siteOf(q),
+    const expected = optionalIfMatch(ifMatch);
+    const { rule, before } = await this.sayWhose(req, id, () =>
+      this.rules.patch(ruleIdParam(id), parsed.data, expected, actor, this.siteOf(q)),
     );
     const onlyEnabled = parsed.data.priority === undefined && parsed.data.source === undefined;
     const action = onlyEnabled
@@ -246,7 +248,8 @@ export class AlarmRulesController {
     @Headers('if-match') ifMatch: string | undefined,
     @Req() req: AuthedRequest,
   ) {
-    const rule = await this.rules.remove(ruleIdParam(id), optionalIfMatch(ifMatch));
+    const expected = optionalIfMatch(ifMatch);
+    const rule = await this.sayWhose(req, id, () => this.rules.remove(ruleIdParam(id), expected));
     await this.audit.record(req, {
       action: 'alarm_rule_delete',
       targetType: 'alarm_rule',
@@ -255,4 +258,21 @@ export class AlarmRulesController {
     });
     return { ok: true };
   }
+
+  /**
+   * A save the browser sent twice gets a revision conflict although the stored version is the caller's own. The 409
+   * then says so (`savedByYou`), from the newest audit row of the rule: every rule write is audited.
+   */
+  private async sayWhose<T>(req: AuthedRequest, id: string, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (e) {
+      if (!(e instanceof ConflictException) || !req.user) throw e;
+      const body = e.getResponse() as { details?: { currentRevision?: number } };
+      if (body.details?.currentRevision === undefined) throw e;
+      if ((await this.audit.lastActor('alarm_rule', id)) !== req.user.username) throw e;
+      throw new ConflictException({ ...body, details: { ...body.details, savedByYou: true } });
+    }
+  }
+
 }

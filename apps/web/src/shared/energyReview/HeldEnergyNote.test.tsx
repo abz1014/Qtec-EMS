@@ -64,6 +64,26 @@ describe('the sentence a CSV gets (C-1)', () => {
   });
 });
 
+describe('a check for held readings that gets no answer (C-1)', () => {
+  it('warns on screen and in the CSV like a server fault', async () => {
+    const { qc } = backend('engineer');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    const said: Array<string | null> = [];
+    wrap(qc, <HeldEnergyNote deviceIds={['m1']} onText={(t) => said.push(t)} />);
+    expect(await screen.findByTestId('held-note')).toHaveTextContent(
+      'Could not check for held energy readings, so this total may leave energy out.',
+    );
+    expect(said.at(-1)).toBe(
+      'Could not check for held energy readings when this file was made, so this total may leave energy out.',
+    );
+  });
+});
+
 describe('the note with many meters (C-1)', () => {
   const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 

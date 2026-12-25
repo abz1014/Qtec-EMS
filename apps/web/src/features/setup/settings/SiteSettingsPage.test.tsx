@@ -32,6 +32,23 @@ describe('SiteSettingsPage', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ emissionFactorKgPerKwh: 0.5 });
   });
 
+  it('a save whose answer was lost does not say it failed', async () => {
+    const { qc } = backend('admin', (method) =>
+      method === 'PUT' ? new Response('<html>', { status: 502 }) : undefined,
+    );
+    wrap(qc, <SiteSettingsPage />);
+    fireEvent.change(await screen.findByLabelText('Emission factor (kg CO2 per kWh)'), {
+      target: { value: '0.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(
+      await screen.findByText(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('HTTP 502')).toBeNull();
+  });
+
   it('admin edits MDI and emission factor and saves them', async () => {
     const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);

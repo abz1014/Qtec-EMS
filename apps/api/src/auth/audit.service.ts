@@ -22,6 +22,16 @@ export class AuditService {
 
   constructor(private readonly repo: AuditRepository) {}
 
+  /** Whose name is on the newest audit row of a target; undefined when there is none or it cannot be read. */
+  async lastActor(targetType: string, targetId: string): Promise<string | undefined> {
+    try {
+      const [last] = await this.repo.list({ targetType, targetId, limit: 1 });
+      return last?.actorName ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async record(req: AuthedRequest | null, e: AuditInput): Promise<void> {
     const actor = e.actor === undefined ? (req?.user ?? null) : e.actor;
     try {

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useAuth } from '@/app/auth';
 import { useAlarmCounts } from '@/shared/alarms';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { PresetChart } from '@/design/charts/presets';
 import { downloadCsv, toCsv } from '@/features/dashboards/gadgets/csv';
 import { useNow } from '../useNow';
@@ -164,6 +165,12 @@ export function AlarmListPage({
     setRefocusId(null);
   }, [refocusId, items]);
 
+  // the message of a failed unshelve takes keyboard focus: the row menu it came from is gone
+  const closeFailure = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (failure) closeFailure.current?.focus();
+  }, [failure]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
@@ -188,7 +195,9 @@ export function AlarmListPage({
         setToast(`${r.acked} alarm${r.acked === 1 ? '' : 's'} acknowledged`);
         closeAck();
       } catch (e) {
-        setAckError(e instanceof Error ? e.message : 'Could not acknowledge');
+        setAckError(
+          lostAnswerText(e) ?? (e instanceof Error ? e.message : 'Could not acknowledge'),
+        );
       }
       return;
     }
@@ -483,7 +492,14 @@ export function AlarmListPage({
       {failure && (
         <div className="alarms-toast alarms-toast-stays" role="alert">
           {failure}
-          <button type="button" onClick={() => setFailure(null)}>
+          <button
+            ref={closeFailure}
+            type="button"
+            onClick={() => {
+              setFailure(null);
+              scrollRef.current?.focus();
+            }}
+          >
             Close
           </button>
         </div>

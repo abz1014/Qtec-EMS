@@ -348,6 +348,32 @@ describe('acknowledge', () => {
     expect(screen.queryByRole('dialog', { name: 'Acknowledge alarm' })).toBeNull();
   });
 
+  it.each([['Acknowledge'], ['Acknowledge all shown']])(
+    '%s with no network says nothing was sent, not the browser words',
+    async (which) => {
+      boot('operator', '/alarms/active');
+      await screen.findByText('3 alarms');
+      fireEvent.click(
+        which === 'Acknowledge'
+          ? within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ })
+          : screen.getByRole('button', { name: which }),
+      );
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw new TypeError('Failed to fetch');
+        }),
+      );
+      const dlg = screen.getByRole('dialog');
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+      expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+        'No network connection. Nothing was sent. Try again when the connection is back.',
+      );
+      vi.restoreAllMocks();
+    },
+  );
+
   it('"Acknowledge all shown" acknowledges every unacknowledged row in one call', async () => {
     boot('operator', '/alarms/active');
     await screen.findByText('3 alarms');
@@ -642,8 +668,12 @@ describe('shelve (B2.6b)', () => {
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(shown);
-    fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
+    // keyboard focus is on the message's button, and goes to the list when it is closed
+    const close = within(alert).getByRole('button', { name: 'Close' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toHaveClass('alarms-scroll');
   });
 
   it('"Save view" with a lost answer says it may have happened and keeps the dialog', async () => {
