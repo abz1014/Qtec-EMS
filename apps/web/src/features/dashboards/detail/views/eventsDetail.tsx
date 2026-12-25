@@ -72,7 +72,7 @@ export function useEventsDetail(d: DetailCtx): DetailResult {
   const real = all.filter((e) => !isHousekeeping(e));
   const inPeriod = eventsInPeriod(real, period.current.from, to, ctx.deviceIds);
   const rows = inPeriod.map((e) => {
-    const m = kindMeta(e.kind);
+    const m = kindMeta(e.kind, e.detail);
     return {
       e,
       t: Date.parse(e.time),
