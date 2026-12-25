@@ -72,6 +72,8 @@ $$;
 -- The last shift end of a site at or before p_at. A production day with label L starts at the day start of the rule in
 -- force on L; its shifts that would start at or after the next day's start are dropped (the day before a calendar
 -- change is shorter or longer than 24 h). Every start of a day or shift is also the end of the shift before it.
+-- A stored rule with an unusable shift time would stop the recount of every site: that site then gets the default
+-- shifts, with a warning in the database log.
 CREATE FUNCTION ems_last_shift_end(p_site text, p_at timestamptz) RETURNS timestamptz
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
@@ -82,6 +84,7 @@ DECLARE
   v_shift jsonb;
   v_end   timestamptz;
   v_best  timestamptz;
+  v_default boolean;
 BEGIN
   SELECT s.timezone INTO v_tz FROM site s WHERE s.id = p_site;
   BEGIN
@@ -89,33 +92,46 @@ BEGIN
   EXCEPTION WHEN invalid_parameter_value THEN
     v_tz := 'Asia/Karachi';                        -- the API's fall-back for an unknown zone name
   END;
-  FOR i IN REVERSE 2 .. 0 LOOP
-    v_label := (p_at AT TIME ZONE v_tz)::date - i;
-    SELECT r.day_start, r.shifts INTO v_day, v_shift
-      FROM app.production_calendar_rule r
-     WHERE r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label)
-     ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
-    IF NOT FOUND THEN                              -- the built-in default: 06:00, 14:00, 22:00
-      v_day := '06:00';
-      v_shift := '[{"start":"06:00"},{"start":"14:00"},{"start":"22:00"}]';
-    END IF;
-    SELECT r.day_start INTO v_next
-      FROM app.production_calendar_rule r
-     WHERE r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label + 1)
-     ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
-    v_end := ems_wall_instant((v_label + 1) + coalesce(v_next, '06:00')::time, v_tz);
-    SELECT greatest(v_best, max(b.t)) INTO v_best
-      FROM (SELECT ems_wall_instant(v_label + v_day::time
-                     + make_interval(mins => (((extract(epoch FROM (x ->> 'start')::time - v_day::time)::integer / 60)
-                                               + 1440) % 1440)), v_tz) AS t
-              FROM jsonb_array_elements(v_shift) x) b
-     WHERE b.t < v_end AND b.t <= p_at;
+  FOR v_try IN 1 .. 2 LOOP
+    v_default := v_try = 2;
+    v_best := NULL;
+    BEGIN
+      FOR i IN REVERSE 2 .. 0 LOOP
+        v_label := (p_at AT TIME ZONE v_tz)::date - i;
+        SELECT r.day_start, r.shifts INTO v_day, v_shift
+          FROM app.production_calendar_rule r
+         WHERE NOT v_default AND r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label)
+         ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
+        IF NOT FOUND THEN                              -- the built-in default: 06:00, 14:00, 22:00
+          v_day := '06:00';
+          v_shift := '[{"start":"06:00"},{"start":"14:00"},{"start":"22:00"}]';
+        END IF;
+        IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_shift) x WHERE x ->> 'start' IS NULL) THEN
+          RAISE data_exception USING MESSAGE = 'a shift has no start time';
+        END IF;
+        SELECT r.day_start INTO v_next
+          FROM app.production_calendar_rule r
+         WHERE NOT v_default AND r.site_id = p_site AND (r.effective_from IS NULL OR r.effective_from <= v_label + 1)
+         ORDER BY r.effective_from DESC NULLS LAST LIMIT 1;
+        v_end := ems_wall_instant((v_label + 1) + coalesce(v_next, '06:00')::time, v_tz);
+        SELECT greatest(v_best, max(b.t)) INTO v_best
+          FROM (SELECT ems_wall_instant(v_label + v_day::time
+                         + make_interval(mins => (((extract(epoch FROM (x ->> 'start')::time - v_day::time)::integer / 60)
+                                                   + 1440) % 1440)), v_tz) AS t
+                  FROM jsonb_array_elements(v_shift) x) b
+         WHERE b.t < v_end AND b.t <= p_at;
+      END LOOP;
+      RETURN v_best;
+    EXCEPTION WHEN data_exception THEN
+      RAISE WARNING 'site %: its shift calendar cannot be read (%); the default shifts are used', p_site, SQLERRM;
+    END;
   END LOOP;
   RETURN v_best;
 END $$;
 
 -- A unit correction is refused while a recount of the counter is waiting (0030 looks at ems_late_range only): the
 -- held list must be up to date. The check of 0030 stays as it is, under a new name; this one adds the queue above.
+-- A later change to the rules of the check replaces ems_check_counter_unit_0030 (0034 does), never this wrapper.
 ALTER FUNCTION ems_check_counter_unit(integer, numeric) RENAME TO ems_check_counter_unit_0030;
 CREATE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
 RETURNS void
@@ -164,7 +180,7 @@ BEGIN
     WITH ends AS MATERIALIZED (
       SELECT s.id AS site_id, ems_last_shift_end(s.id, p_at - p_delay) AS shift_end FROM site s)
     SELECT l.tag_id, array_agg(l.id) AS ids, min(l.t_from) AS t_from, max(l.t_to) AS t_to,
-           min(l.noted_at) AS noted_at, max(l.resume_from) AS resume_from,
+           min(l.noted_at) AS noted_at, min(l.resume_from) AS resume_from,
            min(l.t_from) FILTER (WHERE l.resume_from IS NULL) AS fresh_from
       FROM ems_shift_late l
       JOIN tag t ON t.id = l.tag_id
