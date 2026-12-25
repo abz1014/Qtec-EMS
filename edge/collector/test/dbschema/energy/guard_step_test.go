@@ -1,12 +1,15 @@
 // Tests for db/migrations/0034 (plan item C-1): the Max kW guard never holds a jump of one register step of a
-// whole-number counter. None of them depends on migration 0033.
+// whole-number counter. 0034 needs 0033, which renamed the unit check it replaces.
 package energy_test
 
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/testutil/pgtest"
 )
 
 const stepDown, stepUp = "0034_counter_step_guard.down.sql", "0034_counter_step_guard.up.sql"
@@ -214,7 +217,7 @@ func TestStepUpDownUpOnFilledDatabase(t *testing.T) {
 // "meter replaced" is accepted by the check and stays held after the correction.
 func TestStepUnitCorrectionAgreesWithTheGuard(t *testing.T) {
 	e := guardEnv(t, 30)
-	for _, fn := range []string{"ems_compute_energy_tag", "ems_check_counter_unit"} {
+	for _, fn := range []string{"ems_compute_energy_tag", "ems_check_counter_unit_0030"} {
 		if e.count(`SELECT count(*)::int FROM pg_proc WHERE proname = $1 AND prosrc LIKE '%ems_guard_holds(%'`, fn) != 1 {
 			t.Errorf("%s does not use ems_guard_holds", fn)
 		}
@@ -255,6 +258,74 @@ func TestStepPrecheck(t *testing.T) {
 	if got != "c1,c3,c4,c5" {
 		t.Errorf("listed %q, want c1,c3,c4,c5", got)
 	}
+}
+
+// A unit correction is refused while late readings of a shift wait (0033), before 0034, with it and after its down.
+// 0034 leaves the owner and the grants of both checks as they were.
+func TestStepKeepsTheShiftWaitRefusal(t *testing.T) {
+	e := guardEnv(t, 30)
+	tag := e.stepTag("kwh", "kWh", `{"type": "int64", "pending_unit": "Wh", "pending_factor": "1000"}`)
+	e.exec(`INSERT INTO ems_shift_late (tag_id, t_from, t_to) VALUES ($1, now() - interval '3 hours', now() - interval '2 hours')`, tag)
+	rights := func() (s string) {
+		e.one(&s, `SELECT string_agg(concat_ws(' ', proname, proowner::regrole, proacl), '; ' ORDER BY proname)
+		             FROM pg_proc WHERE proname IN ('ems_check_counter_unit', 'ems_check_counter_unit_0030')`)
+		return s
+	}
+	refused := func(what string) {
+		t.Helper()
+		_, err := e.conn.Exec(e.ctx, `SELECT ems_check_counter_unit($1, 1000)`, tag)
+		if sqlState(err) != "55000" || !strings.Contains(err.Error(), "once the shift of the late readings has ended") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	e.exec(e.migrationSQL(stepDown))
+	before := rights()
+	refused("before 0034")
+	for _, f := range []string{stepUp, stepDown} {
+		e.exec(e.migrationSQL(f))
+		refused("after " + f)
+		if got := rights(); got != before {
+			t.Errorf("after %s: owner or grants %q, were %q", f, got, before)
+		}
+	}
+}
+
+// Without 0033 neither file of 0034 changes anything.
+func TestStepNeedsMigration0033(t *testing.T) {
+	e := newEnv(t)
+	pgtest.DownFrom(e.ctx, t, e.conn, 33)
+	for _, f := range []string{stepUp, stepDown} {
+		_, err := e.conn.Exec(e.ctx, e.migrationSQL(f))
+		if err == nil || !strings.Contains(err.Error(), "migration 0033 (shift-end recount) is not applied") {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	if n := e.count(`SELECT count(*)::int FROM pg_proc WHERE proname IN
+	  ('ems_counter_step', 'ems_guard_holds', 'ems_check_counter_unit_0030')`); n != 0 {
+		t.Errorf("%d functions created", n)
+	}
+}
+
+// The shift-end recount (0033) judges late readings by the same rule: their steps are counted, and a jump that was
+// held already stays on the list.
+func TestStepShiftRecount(t *testing.T) {
+	e := guardEnv(t, 30)
+	tag := e.stepTag("kwh", "Wh", kWhMeter)
+	from := e.recentShift().Add(-4 * time.Hour)
+	e.exec(e.migrationSQL(stepDown))
+	e.seq(tag, from, []int{0, 10, 11}, []int64{1000000, 1000000, 1001000})
+	e.compute(from, from.Add(time.Hour))
+	e.check("before 0034", tag, 0, 1)
+	e.exec(e.migrationSQL(stepUp))
+	e.exec(`DELETE FROM ems_shift_late`)
+	e.exec(`INSERT INTO counter_reading(time,tag_id,value,quality)
+	  SELECT $1::timestamptz + m * interval '1 minute', $2, v, 0
+	    FROM (VALUES (5, 1000000), (20, 1001000), (21, 1002000)) x(m, v)`, from, tag)
+	e.shiftRun(time.Now())
+	if n := e.count(`SELECT count(*)::int FROM ems_shift_late`); n != 0 {
+		t.Fatalf("%d notes left", n)
+	}
+	e.check("after the shift recount", tag, 1000, 1)
 }
 
 // Time of the 5-minute job's 2-hour window over 200 meters, with and without 0034. Run with EMS_BENCH=1.

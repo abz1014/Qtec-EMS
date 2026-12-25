@@ -33,9 +33,9 @@ const OLD: [number, number][] = [
 const COLLECTOR_INSERT = `INSERT INTO counter_reading (time, tag_id, value, quality)
   SELECT $1, id, $3, 0 FROM tag WHERE id = $2 AND NOT meta ? 'pending_unit'`;
 
-/** The migrations up to 0030, so "down 1" removes 0030 whatever comes after it. */
-const upTo0030 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
-  (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) <= 30,
+/** Every migration from 0030 on: "down" by this many removes 0030 whatever was added after it. */
+const from0030 = readdirSync(resolve(__dirname, '..', '..', '..', 'db', 'migrations')).filter(
+  (f) => f.endsWith('.up.sql') && Number(f.slice(0, 4)) >= 30,
 ).length;
 
 describe('one-off correction of a counter stored in the wrong unit (F-5)', () => {
@@ -151,7 +151,7 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
   ];
 
   beforeEach(async () => {
-    fixture = await createFixture(adminDsn, { migrateTo: upTo0030 });
+    fixture = await createFixture(adminDsn);
     c = await connect();
     await c.query(
       `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
@@ -1231,11 +1231,11 @@ describe('one-off correction of a counter stored in the wrong unit (F-5)', () =>
     const fn = async () =>
       (await rows(`SELECT to_regproc('ems_correct_counter_unit') IS NOT NULL AS x`))[0].x;
     await c.end();
-    fixture.migrate('down', 1);
+    fixture.migrate('down', from0030);
     c = await connect();
     expect(await fn()).toBe(false);
     expect(await rows('SELECT tag_id FROM ems_unit_correction')).toEqual([{ tag_id: tag }]);
-    fixture.migrate('up', 1);
+    fixture.migrate('up', from0030);
     expect(await fn()).toBe(true);
     await expect(correct(tag, 1000)).rejects.toThrow(/not held/);
   });

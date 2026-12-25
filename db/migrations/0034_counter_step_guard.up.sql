@@ -3,6 +3,15 @@
 -- every step held. PostgreSQL only (SQL Server is frozen). Changes functions only: no row is written, and jumps that
 -- are held already stay on the list.
 
+-- The unit check this file replaces is the one migration 0033 renamed; 0033's wrapper ems_check_counter_unit (it
+-- refuses a correction while late readings of a shift wait) is left as it is. Without 0033 nothing is changed.
+DO $$
+BEGIN
+  IF to_regprocedure('ems_check_counter_unit_0030(integer, numeric)') IS NULL THEN
+    RAISE EXCEPTION '0034_counter_step_guard up: ems_check_counter_unit_0030 is missing, so migration 0033 (shift-end recount) is not applied. Nothing was changed.';
+  END IF;
+END $$;
+
 -- One register step in the stored unit: tag.meta counter_factor (1 when absent; never less than 1 stored unit, rounded
 -- up because stored values are whole numbers). Only a whole-number register has such a step: the collector writes the
 -- register type in tag.meta 'type'. A float register, or a tag with no type, has no step (0).
@@ -318,7 +327,7 @@ BEGIN
   RETURN v_n;
 END $$;
 
-CREATE OR REPLACE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
+CREATE OR REPLACE FUNCTION ems_check_counter_unit_0030(p_tag integer, p_factor numeric DEFAULT NULL)
 RETURNS void
 LANGUAGE plpgsql STABLE AS $$
 DECLARE

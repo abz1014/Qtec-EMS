@@ -1,7 +1,16 @@
 -- 0034_counter_step_guard.down.sql : reverse of 0034_counter_step_guard.up.sql. Gives back ems_compute_energy_tag of
--- 0029 and ems_check_counter_unit of 0030. No row is written. Energy already counted under the one-step rule stays in
+-- 0029 and ems_check_counter_unit_0030 (the check of 0030 under the name 0033 gave it). No row is written. Energy already counted under the one-step rule stays in
 -- the totals until its interval is computed again (the 5-minute job: the last 2 hours; late data: that meter and day);
 -- then the old rule holds it and lists it for review. A jump listed that way stays listed after a new "up".
+
+-- The unit check this file replaces is the one migration 0033 renamed; 0033's wrapper ems_check_counter_unit (it
+-- refuses a correction while late readings of a shift wait) is left as it is. Without 0033 nothing is changed.
+DO $$
+BEGIN
+  IF to_regprocedure('ems_check_counter_unit_0030(integer, numeric)') IS NULL THEN
+    RAISE EXCEPTION '0034_counter_step_guard down: ems_check_counter_unit_0030 is missing, so migration 0033 (shift-end recount) is not applied. Nothing was changed.';
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION ems_compute_energy_tag(p_tag integer, p_from timestamptz, p_to timestamptz)
 RETURNS integer
@@ -290,7 +299,7 @@ BEGIN
   RETURN v_n;
 END $$;
 
-CREATE OR REPLACE FUNCTION ems_check_counter_unit(p_tag integer, p_factor numeric DEFAULT NULL)
+CREATE OR REPLACE FUNCTION ems_check_counter_unit_0030(p_tag integer, p_factor numeric DEFAULT NULL)
 RETURNS void
 LANGUAGE plpgsql STABLE AS $$
 DECLARE
