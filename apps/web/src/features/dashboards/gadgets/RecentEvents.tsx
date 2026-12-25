@@ -4,7 +4,7 @@ import { kindMeta, flattenPages, isHousekeeping, type Severity } from '@/feature
 import { useDevices, useEvents } from '@/shared/api/queries';
 import type { EventItem } from '@/shared/api/types';
 import { fmtAgo, fmtSince } from '@/shared/lib/time';
-import { NO_SOURCES, lifecycle } from './data';
+import { NO_SOURCES, lifecycle, readAt } from './data';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({ limit: z.number().int().min(1).max(50).default(8) });
@@ -80,7 +80,7 @@ function useRecentEvents(ctx: GadgetContext<Options>): GadgetResult<RecentEvents
     ctx.options.limit,
   );
   if (data.rows.length === 0) return { state: 'empty', reason: 'No events recorded yet.' };
-  return { state: 'ready', data };
+  return { state: 'ready', data, updatedAt: readAt(q) };
 }
 
 function View({ data }: { data: RecentEventsData; ctx: GadgetContext<Options> }) {

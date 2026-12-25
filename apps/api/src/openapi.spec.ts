@@ -64,7 +64,7 @@ describe('openapi.yaml', () => {
     }
   });
 
-  it('GET /energy/nodes lists its six parameters (a long description must not swallow them)', () => {
+  it('GET /energy/nodes lists its seven parameters (a long description must not swallow them)', () => {
     const params = doc.paths['/energy/nodes'].get.parameters as Array<{
       name?: string;
       $ref?: string;
@@ -76,6 +76,7 @@ describe('openapi.yaml', () => {
       '#/components/parameters/From',
       '#/components/parameters/To',
       'grain',
+      'dayCut',
     ]);
   });
 });
