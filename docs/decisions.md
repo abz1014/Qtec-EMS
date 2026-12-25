@@ -402,7 +402,6 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-18 | Trends explorer layout (T-1) withdrawn from the Trends page; old simple chart view restored; new layout to be chosen from mockups | owner rejected the layout as unusable | owner |
 | 2026-12-24 | Held jump, reject: the wrong reading is ignored, energy is counted between the good readings before and after it | keeps the good energy and drops only the bad reading | owner |
 | 2026-12-24 | A later change of Max kW or tolerance does not check earlier readings again; it counts from the moment it is saved; jumps already held stay in the review list | a settings change must not rewrite past totals | owner |
-| 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged with who, when and a note | billing decisions need a record | owner |
 | 2026-12-24 | The review API does not recount at once: it leaves the queued recount of 0029 (normally within about 15 minutes) and says whether it has finished | the API login (ems_app_rw) may not write energy | worker (job MK-3); to be confirmed by the owner |
 | 2026-12-24 | Engineers and admins may accept or reject a held jump; every decision is logged | billing decisions need a record | owner |
 | 2026-12-25 | Held jump review as built: a stretch that is still above the limit after a reject is held again; a note is needed; a review cannot be changed afterwards | not part of the owner's answers | worker, to be confirmed by the owner |

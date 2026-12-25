@@ -88,8 +88,12 @@ const OPEN = `SELECT ${columns('h')}, h.jump_unit, h.limit_source, h.held_at, ${
     NULL::timestamptz AS reviewed_at, NULL::text AS note, false AS recount_waiting, NULL::text AS held_again_id
   FROM public.energy_held_open h ${METER_JOIN('h')}`;
 
-/** The unit of jump_kwh, as energy_held_open derives it (the review record has only the tag). */
-const JUMP_UNIT = `CASE WHEN t.unit ~* 'varh$' THEN 'kvarh' WHEN t.unit ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END`;
+/**
+ * The counter's unit when the jump was reviewed (a unit can be corrected later); the tag's unit only for a record
+ * without one. The second expression is the unit of jump_kwh, derived from it as energy_held_open does.
+ */
+const REVIEW_UNIT = `coalesce(v.unit, t.unit)`;
+const JUMP_UNIT = `CASE WHEN ${REVIEW_UNIT} ~* 'varh$' THEN 'kvarh' WHEN ${REVIEW_UNIT} ~* 'vah$' THEN 'kVAh' ELSE 'kWh' END`;
 
 /** A later jump of the same tag that spans a rejected one: the stretch between the good readings. */
 const spanning = (
@@ -103,11 +107,8 @@ const spanning = (
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
  * daily rollups are refreshed, while the 5-minute calculation can drop the held row long before that.
  */
-const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit,
-    (SELECT g.source FROM public.energy_guard_limit g
-      WHERE g.device_id = d.id AND g.effective_from <= v.cur_time
-      ORDER BY g.effective_from DESC LIMIT 1) AS limit_source,
-    v.held_at, ${METER},
+const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_source, v.held_at,
+    ${METER.replace('t.unit', `${REVIEW_UNIT} AS unit`)},
     v.id AS review_id, v.decision, ${us('v.rejected_time')} AS rejected_us, v.reviewed_by, v.reviewed_at, v.note,
     (h.tag_id IS NOT NULL OR EXISTS (SELECT 1 FROM public.ems_late_range l
        WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
@@ -163,7 +164,7 @@ export class PgEnergyReviewRepository {
     const open = await this.db.query<HeldRow>(`${OPEN} WHERE ${keyMatch('h')}`, params(key));
     if (open[0]) return open[0];
     const done = await this.db.query<HeldRow>(
-      `${REVIEWED} WHERE ${keyMatch('v')} ORDER BY v.id LIMIT 1`,
+      `${REVIEWED} WHERE ${keyMatch('v')} ORDER BY v.id DESC LIMIT 1`,
       params(key),
     );
     return done[0] ?? null;
@@ -176,7 +177,7 @@ export class PgEnergyReviewRepository {
   async decidedBy(key: HeldKey): Promise<HeldRow | null> {
     const rows = await this.db.query<HeldRow>(
       `${REVIEWED} WHERE (${keyMatch('v')}) OR (v.tag_id = $1 AND v.decision = 'reject'
-         AND ${us('v.rejected_time')} IN ($2::bigint, $3::bigint)) ORDER BY v.id LIMIT 1`,
+         AND ${us('v.rejected_time')} IN ($2::bigint, $3::bigint)) ORDER BY v.id DESC LIMIT 1`,
       params(key),
     );
     return rows[0] ?? null;

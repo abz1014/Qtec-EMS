@@ -447,6 +447,24 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect((await openOf('busy')).review).toBeNull();
   });
 
+  it('a changed value after an accept is open again; the record keeps the old unit', async () => {
+    const [done] = await held('status=reviewed&deviceId=acc');
+    await db.query('UPDATE counter_reading SET value = 600000 WHERE tag_id = $1 AND time = $2', [
+      tags.acc,
+      at(2),
+    ]);
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [tags.acc, at(-1)]);
+    const open = await openOf('acc');
+    expect(open).toMatchObject({ id: done.id, status: 'open', current: { value: 600_000 } });
+    const got = await call('GET', `/energy-guard/held/${done.id}`, 'viewer');
+    expect(got.json()).toMatchObject({ status: 'open', review: null });
+    // a unit corrected later does not change what was reviewed
+    await db.query(`UPDATE tag SET unit = 'kWh' WHERE id = $1`, [tags.acc]);
+    const [old] = await held('status=reviewed&deviceId=acc');
+    expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', jump: 498, limitSource: 'default' });
+    await db.query(`UPDATE tag SET unit = 'Wh' WHERE id = $1`, [tags.acc]);
+  });
+
   it('the log lists the decisions newest first, per site and time', async () => {
     const r = await call('GET', '/energy-guard/reviews', 'viewer');
     const items = r.json().items as HeldEnergy[];
@@ -466,6 +484,17 @@ describe('energy guard e2e (held readings and their review)', () => {
     expect((await call('GET', '/energy-guard/reviews?siteId=s2', 'viewer')).json().total).toBe(0);
     const since = items[1].review!.reviewedAt;
     expect((await call('GET', `/energy-guard/reviews?to=${since}`, 'viewer')).json().total).toBe(6);
+  });
+
+  it('a record without unit and limit source falls back to the tag unit and says no source', async () => {
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time, cur_value,
+                                        jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       VALUES ($1, 'busy', 'accept', $2, 1, $3, 2, 498, 5000, 1.5, 'old', 'old record')`,
+      [tags.busy, at(-20), at(-19)],
+    );
+    const [old] = await held('status=reviewed&deviceId=busy');
+    expect(old).toMatchObject({ unit: 'Wh', jumpUnit: 'kWh', limitSource: null, heldAt: null });
   });
 
   it('works with the rights of the API role (ems_app_rw) only', async () => {
