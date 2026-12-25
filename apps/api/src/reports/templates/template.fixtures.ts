@@ -267,7 +267,7 @@ export interface FakePortsOpts {
   reactive?: Counters;
   /** sample_1m per device; stats read the maximum of the samples in [from, to). */
   samples?: Record<string, DemandSample[]>;
-  settings?: { contractMdiKw: number | null; emissionFactorKgPerKwh: number | null };
+  settings?: Awaited<ReturnType<ReportDataPorts['siteSettings']>>;
   cost?: Pick<CostResponse['totals'], 'total'> & { configured: boolean };
   now?: number;
   /** The energy answers to use as they are (the golden), instead of building them from counters. */

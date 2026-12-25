@@ -4,12 +4,14 @@ import {
   ALARM_PRIORITIES_V2,
   type AlarmPriorityV2,
   type AlarmRulePatch,
+  resolveLimit,
   type AlarmRuleV2Dto,
 } from '@qtech-ems/contracts';
 import { Button, Field, Panel, Select, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { refreshQueries } from '@/shared/alarms';
 import { ApiError, api } from '@/shared/api/client';
+import { useSiteSettings } from '@/shared/api/queries';
 import type { HierarchyIndex } from '@/shared/hierarchy';
 import {
   DemandSourceField,
@@ -97,6 +99,9 @@ function DemandRuleCard({
   readOnly: string | null;
 }) {
   const qc = useQueryClient();
+  const site = useSiteSettings(rule.siteId).data;
+  const siteWarn = resolveLimit('mdiWarnPct', site).value;
+  const siteAlarm = resolveLimit('mdiAlarmPct', site).value;
   const initialSource = fromDocSource(rule.doc);
   const [name, setName] = useState(rule.name);
   const [enabled, setEnabled] = useState(rule.enabled);
@@ -113,6 +118,10 @@ function DemandRuleCard({
   const warnN = parsePct(warn);
   const highN = parsePct(high);
   const nameOk = name.trim().length > 0;
+  // "Priority" is the warning's; the alarm level has its own, High unless the document says otherwise
+  const hasAlarmLevel = high.trim() !== '' || warn.trim() === '';
+  const alarmPriority =
+    PRIORITY_LABEL[(rule.doc['highPriority'] as AlarmPriorityV2 | undefined) ?? 'high'];
   const docDirty =
     name.trim() !== rule.name ||
     warnN !== (rule.doc['warnPct'] as number | undefined) ||
@@ -223,7 +232,10 @@ function DemandRuleCard({
               }}
             />
           </Field>
-          <Field label="Priority">
+          <Field
+            label="Priority"
+            hint={hasAlarmLevel ? `The alarm level is always ${alarmPriority}.` : undefined}
+          >
             <Select
               value={priority}
               disabled={!!readOnly}
@@ -241,7 +253,6 @@ function DemandRuleCard({
           </Field>
           <Field
             label="Warn at (% of contract MDI)"
-            hint="Empty: automatic."
             error={warnN === null ? 'Whole or decimal number, 1 to 1000' : undefined}
           >
             <TextInput
@@ -257,7 +268,7 @@ function DemandRuleCard({
           </Field>
           <Field
             label="Alarm at (% of contract MDI)"
-            hint={`Empty: automatic. ${DEMAND_CLEAR_TEXT}`}
+            hint={DEMAND_CLEAR_TEXT}
             error={highN === null ? 'Whole or decimal number, 1 to 1000' : undefined}
           >
             <TextInput
@@ -272,6 +283,14 @@ function DemandRuleCard({
             />
           </Field>
         </div>
+        <p className="m-0 text-sm text-muted">
+          Both empty:{' '}
+          {siteWarn < siteAlarm
+            ? `warns at ${siteWarn} %, alarms at ${siteAlarm} %`
+            : `alarms at ${siteAlarm} %, no warning`}{' '}
+          (Limits and targets). Only &quot;Warn at&quot; filled: no alarm level. Only &quot;Alarm
+          at&quot; filled: also warns at {siteAlarm} %.
+        </p>
         <DemandSourceField
           value={source}
           onChange={(v) => {

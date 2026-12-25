@@ -206,12 +206,14 @@ func holdChangedCounters(ctx context.Context, tx pgx.Tx, d storage.DeviceSpec) (
 	if len(want) == 0 {
 		return nil, nil
 	}
+	// FOR UPDATE: a unit correction (F-5) changes the same rows. The read waits for it
+	// and sees the corrected unit, instead of marking the counter held from a stale row.
 	// Only rows that differ are looked up in the history.
 	rows, err := tx.Query(ctx, `
 SELECT id, key, COALESCE(unit, ''), COALESCE(meta->>'counter_factor', '1'),
        COALESCE(meta->>'pending_unit', ''), COALESCE(meta->>'pending_factor', ''),
        COALESCE(meta->>'pending_rollover_modulus', '')
-FROM tag WHERE device_id = $1 AND is_counter`, d.ID)
+FROM tag WHERE device_id = $1 AND is_counter FOR UPDATE`, d.ID)
 	if err != nil {
 		return nil, err
 	}

@@ -32,7 +32,7 @@ export const ROUTES: AppRoute[] = [
   { name: 'alarms-events', path: '/alarms/events', heading: 'Events' },
   { name: 'saved-reports', path: '/saved-reports', heading: 'Saved Reports' },
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
-  { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
+  { name: 'setup-settings', path: '/setup/settings', heading: 'Limits and targets' },
   { name: 'setup-alarms', path: '/setup/alarms', heading: 'Alarm rules' },
   // Wave-2 setup pages (R1b audit, K2 tariff and weather).
   { name: 'setup-audit', path: '/setup/audit', heading: 'Audit log', minRole: 'admin' },
@@ -83,7 +83,7 @@ export const V2_ROUTES: AppRoute[] = [
   { name: 'setup-kpi-inputs', path: '/setup/kpi-inputs', heading: 'KPI inputs' },
   // Legacy content inside the v2 shell (no v2 page yet).
   { name: 'setup-hierarchy', path: '/setup/hierarchy', heading: 'Hierarchy' },
-  { name: 'setup-settings', path: '/setup/settings', heading: 'Site settings' },
+  { name: 'setup-settings', path: '/setup/settings', heading: 'Limits and targets' },
   { name: 'setup-alarms', path: '/setup/alarms', heading: 'Alarm rules' },
   { name: 'setup-users', path: '/setup/users', heading: 'Users', minRole: 'admin' },
   { name: 'account', path: '/account', heading: 'My account' },

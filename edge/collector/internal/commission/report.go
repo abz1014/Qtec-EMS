@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
@@ -21,6 +22,7 @@ type Facts struct {
 	Platform        string
 	DeviceID        string
 	DeviceName      string
+	SiteName        string // the site config's site name, "" without a config
 	ConnID          string
 	ConnType        string
 	Endpoint        string // host:port, or serial settings
@@ -40,6 +42,57 @@ type Facts struct {
 	Feeder    string
 	Engineer  string
 	ClientRep string
+	// The sign-off roles, free text; a name is only accepted with its role (F6).
+	EngineerRole  string
+	ClientRepRole string
+}
+
+// identityWriteIns are the rows of the identity table that the engineer fills
+// in by hand when the template has no register for them.
+var identityWriteIns = []struct{ key, label string }{
+	{"serial_number", "Serial number"},
+	{"ct_primary", "CT primary"},
+	{"ct_secondary", "CT secondary"},
+	{"vt_primary", "VT/PT primary"},
+	{"vt_secondary", "VT/PT secondary"},
+	{"wiring_mode", "Wiring mode"},
+	{"", "Meter model (exact, from the label)"},
+	{"", "Firmware version"},
+}
+
+// MaxSignoffLength is the longest sign-off name or role the PDF and Excel
+// renderer accepts, counted as it counts (UTF-16 code units).
+const MaxSignoffLength = 200
+
+// SignoffProblem says what is wrong with the sign-off names and roles, or "".
+// A name needs a role and a role needs a name (owner F6); a report with no
+// sign-off at all is allowed (the table is then filled in by hand).
+func (f Facts) SignoffProblem() string {
+	for _, s := range []struct{ who, name, role string }{
+		{"engineer", f.Engineer, f.EngineerRole},
+		{"client-rep", f.ClientRep, f.ClientRepRole},
+	} {
+		n, r := strings.TrimSpace(s.name), strings.TrimSpace(s.role)
+		switch {
+		case len(utf16.Encode([]rune(s.name))) > MaxSignoffLength:
+			return fmt.Sprintf("the text of -%s is longer than %d characters", s.who, MaxSignoffLength)
+		case len(utf16.Encode([]rune(s.role))) > MaxSignoffLength:
+			return fmt.Sprintf("the text of -%s-role is longer than %d characters", s.who, MaxSignoffLength)
+		case n != "" && r == "":
+			return fmt.Sprintf("the sign-off name for -%s needs a role: add -%s-role TEXT", s.who, s.who)
+		case n == "" && r != "":
+			return fmt.Sprintf("the sign-off role for -%s needs a name: add -%s NAME", s.who, s.who)
+		}
+	}
+	return ""
+}
+
+// signoffRole is the text of the Role column: the role given, else the fixed label.
+func signoffRole(role, label string) string {
+	if strings.TrimSpace(role) != "" {
+		return label + ": " + strings.TrimSpace(role)
+	}
+	return label
 }
 
 // Sample is one read of one point.
@@ -278,6 +331,10 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	ew := &errWriter{w: w}
 	p := ew.printf
 	p("# Commissioning report: %s\n\n", cell(f.DeviceID))
+	vd := Judge(r)
+	if line := vd.MissingLine(); line != "" {
+		p("**%s**\n\n", cell(line))
+	}
 	p("Read-only: only Modbus read function codes 3 and 4 were sent. Nothing was written to the meter.\n\n")
 
 	p("## Connection facts\n\n| Item | Value |\n|---|---|\n")
@@ -286,6 +343,11 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	if f.DeviceName != "" {
 		dev += " (" + f.DeviceName + ")"
 	}
+	site := f.SiteName
+	if site == "" {
+		site = "____________" // no config read: write it in
+	}
+	row("Site", site)
 	row("Device", dev)
 	row("Template", fmt.Sprintf("%s (%s %s), word order %s, addressing %s", tpl.Template, tpl.Vendor, tpl.Model, tpl.WordOrder, tpl.Addressing))
 	row("Connection", fmt.Sprintf("%s: %s %s", f.ConnID, f.ConnType, f.Endpoint))
@@ -334,26 +396,38 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		p(" (%s)", cell(strings.Join(failedBlocks, "; ")))
 	}
 	p("\n")
+	if line := vd.NoValueLine(); line != "" {
+		p("- %s\n", cell(line))
+	}
 	if r.StoppedEarly {
 		p("- Stopped early after %d communication failures in a row (the meter is not answering). Last failure: %s\n", f.MaxCommFailures, cell(r.StopReason))
 	}
 	if len(failedBlocks) > 0 || !r.AllReadsOK() {
 		p("- Exit code of this command is 1 because at least one block or point read failed.\n")
 	}
-	vd := Judge(r)
-	p("- Result: **%s** (%d point(s) failed or impossible, %d check(s) not run)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	p("- Result: **%s** (%d point(s) failed or impossible, %d required check(s) not checked or not verified)\n", strings.ToUpper(string(vd.Overall)), vd.Failed, vd.NotChecked())
+	if vd.Overall == StatusIncomplete {
+		p("  - INCOMPLETE: nothing failed, but at least one required check was not checked or not verified (see the table below). It is not a pass.\n")
+	}
 	for _, why := range vd.Reasons {
 		p("  - %s\n", cell(why))
 	}
 
-	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass.\n\n| Check | Limit | Result | Detail |\n|---|---|---|---|\n")
+	p("\n## Pass/fail checks\n\nLimits are the owner's (answer 126); a check that needs a site input that was not given is not run, and is never counted as a pass. Optional checks (power quality) are shown but never change the result.\n\n| Check | Counts | Limit | Result | Detail |\n|---|---|---|---|---|\n")
 	for _, c := range vd.Checks {
-		p("| %s | %s | %s | %s |\n", cell(c.Name), cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
+		counts := "required"
+		if c.Optional {
+			counts = "optional"
+		}
+		p("| %s | %s | %s | %s | %s |\n", cell(c.Name), counts, cell(c.Limit), resultText(c.Result), cell(dash(c.Detail)))
 	}
 
-	if len(r.Identity) > 0 {
-		p("\n## Meter identity (serial number, CT/PT ratios, wiring mode)\n\nRead from the meter once. Compare each with the meter's screen.\n\n| Item | Register | Raw hex | Value | Unit | Read |\n|---|---|---|---|---|---|\n")
+	// Always printed: what has no register is written in by hand (answer 132).
+	{
+		p("\n## Meter identity (serial number, CT/PT ratios, wiring mode, model, firmware)\n\nCompare each value read with the meter's screen, and write in the others.\n\n| Item | Register | Raw hex | Value | Unit | Read | Written from the meter |\n|---|---|---|---|---|---|---|\n")
+		read := map[string]bool{}
 		for _, it := range r.Identity {
+			read[it.Tag.Key] = true
 			s := it.lastTried()
 			show := s
 			if g, ok := it.lastGood(); ok {
@@ -363,7 +437,12 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 			if show.Decoded != nil {
 				value = dash(show.Decoded.Text)
 			}
-			p("| %s | %d | %s | %s | %s | %s |\n", cell(it.Label), it.Tag.Addr, dash(hexWords(show.Words)), cell(value), cell(it.Tag.Unit), cell(s.Outcome.Code()))
+			p("| %s | %d | %s | %s | %s | %s |  |\n", cell(it.Label), it.Tag.Addr, dash(hexWords(show.Words)), cell(value), cell(it.Tag.Unit), cell(s.Outcome.Code()))
+		}
+		for _, w := range identityWriteIns {
+			if !read[w.key] {
+				p("| %s | - | - | - | - | - |  |\n", w.label)
+			}
 		}
 	}
 
@@ -402,10 +481,20 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 
 	p("\nA block that gets exception 02 is split by the collector while polling; the table shows the single request.\n")
 	p("\n## Not decided by this report\n\n")
-	p("- Whether CT/PT ratios and wiring mode in the meter are correct: compare them with the meter screen and the site drawing.\n")
+	p("- Whether the serial number, CT/PT ratios and wiring mode are correct is for the engineer to confirm against the meter screen and the site drawing.\n")
+	p("- Faults that can pass every check above, so look for them by hand:\n")
+	p("  - a kWh counter that stands still, has the wrong scale, or counts in 'received' instead of 'delivered' (compare it with the meter screen, twice, under load);\n")
+	p("  - all three CTs moved by one phase (the L1 CT on L2, and so on);\n")
+	p("  - a kW scale 1000 times too high;\n")
+	p("  - a total kW that does not fit the three phases;\n")
+	p("  - a current far above the CT primary;\n")
+	p("  - a very small kW, close to but not exactly zero;\n")
+	p("  - a wiring mode code that is not in the maker's list.\n")
+	p("- A 3-wire meter that gives no phase-to-neutral values can never reach PASS.\n")
 	p("- Whether the template's verify: true flags can be cleared. That is a sign-off decision.\n")
 	p("\n## Sign-off\n\n| Role | Name | Signature | Date |\n|---|---|---|---|\n")
-	p("| Engineer | %s |  |  |\n| Client representative | %s |  |  |\n", cell(f.Engineer), cell(f.ClientRep))
+	p("| %s | %s |  |  |\n| %s | %s |  |  |\n", cell(signoffRole(f.EngineerRole, "Engineer")), cell(f.Engineer),
+		cell(signoffRole(f.ClientRepRole, "Client representative")), cell(f.ClientRep))
 	return ew.err
 }
 
@@ -463,6 +552,13 @@ func (r *Report) AllReadsOK() bool {
 }
 
 // resultText is the word printed for a status ("NOT CHECKED", not "NOT_CHECKED").
+// The PDF and Excel files use the same words.
 func resultText(s Status) string {
+	switch s {
+	case StatusWarn:
+		return "WARNING"
+	case StatusImpossible:
+		return "IMPOSSIBLE VALUE"
+	}
 	return strings.ToUpper(strings.ReplaceAll(string(s), "_", " "))
 }
