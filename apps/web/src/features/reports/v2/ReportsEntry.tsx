@@ -23,6 +23,7 @@ import { ReportDocument } from './ReportDocument';
 import { clampToToday, effectiveRollup, periodName, rangeText, reportRange } from './periods';
 import { useServerReport } from './useServerReport';
 import { templateBySlug, type ReportTemplate } from './templates';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { costSnapshot, useEnergyReport, type RunParams } from './useEnergyReport';
 import {
   csvRows,
@@ -200,7 +201,7 @@ function fileControls(dl: ReturnType<typeof useReportDownload>) {
 /** Save button and its status line, shared by every template. */
 function saveControls(
   mayStore: boolean,
-  create: { isError: boolean; isSuccess: boolean; isPending: boolean },
+  create: { isError: boolean; error: unknown; isSuccess: boolean; isPending: boolean },
   save: () => void,
   tooBig = false,
 ) {
@@ -209,7 +210,7 @@ function saveControls(
     : tooBig
       ? REPORT_TOO_LARGE_TO_SAVE
       : create.isError
-        ? 'This run could not be saved.'
+        ? (lostAnswerText(create.error) ?? 'This run could not be saved.')
         : create.isSuccess
           ? 'Saved to Saved Reports.'
           : create.isPending
@@ -218,7 +219,10 @@ function saveControls(
   return (
     <>
       {status && (
-        <span className="rep-msg" role="status">
+        <span
+          className={create.isError && mayStore && !tooBig ? 'rep-msg rep-msg-bad' : 'rep-msg'}
+          role={create.isError && mayStore && !tooBig ? 'alert' : 'status'}
+        >
           {status}
         </span>
       )}

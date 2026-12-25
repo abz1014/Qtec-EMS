@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/shared/api/client';
-import { useLibraryWrites } from './actions';
+import { useLibraryWrites, writeError } from './actions';
 
 const wrap = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
@@ -30,4 +30,27 @@ describe('duplicate keeps the kind of the item', () => {
       });
     });
   }
+});
+
+describe('a write whose answer was lost', () => {
+  const lost = new TypeError('Failed to fetch');
+  it.each(['save', 'copy', 'delete', 'rename'])(
+    '%s does not claim that nothing happened',
+    (verb) => {
+      expect(writeError(lost, verb)).toBe(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      );
+    },
+  );
+
+  it('a copy whose source could not be read has sent nothing', async () => {
+    vi.spyOn(api, 'libraryItem').mockRejectedValue(lost);
+    const create = vi.spyOn(api, 'createLibraryItem');
+    const { result } = renderHook(() => useLibraryWrites(), { wrapper: wrap });
+    const e = await result.current
+      .copyItem({ id: 'x', name: 'A', apiId: 'x' }, 'Copy of A')
+      .catch((x: unknown) => x);
+    expect(writeError(e, 'copy')).toBe('Could not copy this item.');
+    expect(create).not.toHaveBeenCalled();
+  });
 });
