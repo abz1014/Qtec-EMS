@@ -36,7 +36,7 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
   ```
 
 - Do not restart or delete anything in the collector. It reconnects and sends the buffered rows by itself (retry every 10 s by default).
-- If PostgreSQL will not start because of a settings change (for example `postgresql.conf`), `docs/admin-steps-2a.md` ("Undo") describes putting back the saved `postgresql.conf.bak-<timestamp>`.
+- If PostgreSQL will not start because of a settings change (for example `postgresql.conf`): copy the newest saved `postgresql.conf.bak-<timestamp>` in the PostgreSQL data folder over `postgresql.conf`, then start the service. If there is no saved copy, ask the developer.
 - If data is damaged or lost, go to [restoring-from-backup.md](restoring-from-backup.md). Do not do that on your own without the developer.
 
 ## When to escalate
