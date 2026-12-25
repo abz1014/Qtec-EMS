@@ -238,6 +238,15 @@ export function fmtValueVsLimit(
 }
 
 /** Message: the API's `detail.message` when it sends one, else built from the rule and direction. */
+export const RAISED_TEXT = 'Warning ended: the value passed the alarm limit, see the (alarm) entry';
+export const RAISED_SHORT = 'Ended: see the (alarm) entry';
+/** The engine's note on the dropout of a warning that became an alarm (`LEVEL_RAISED_NOTE`). */
+export const RAISED_NOTE = 'raised to alarm level';
+
+/** A cleared warning whose value did not recover: it passed the alarm limit. */
+export const raisedToAlarm = (a: { state: string; detail?: Record<string, unknown> | null }) =>
+  a.state !== 'active' && a.detail?.['clearReason'] === 'raised_to_alarm';
+
 export function alarmMessage(a: AlarmV2Dto): string {
   const m = a.detail?.['message'];
   if (typeof m === 'string' && m) return m;

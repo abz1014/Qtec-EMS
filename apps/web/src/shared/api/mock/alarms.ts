@@ -114,6 +114,29 @@ function init(): void {
       tagKey: 'freq',
       detail: { nominal: 50, tolHz: 0.5 },
     }),
+    // N-12: a warning that passed the alarm limit, and the alarm that followed it
+    ...(['warning', 'alarm'] as const).map((level) => {
+      const start = now - 3 * day + (level === 'alarm' ? 6 * MIN : 0);
+      return make({
+        kind: 'voltage_ln',
+        priority: 'high',
+        deviceId: 'mtr-11',
+        startedAt: iso(start),
+        clearedAt: iso(level === 'alarm' ? start + 9 * MIN : now - 3 * day + 6 * MIN),
+        state: 'cleared',
+        direction: 'high',
+        peakValue: level === 'alarm' ? 256.2 : 252.8,
+        lastValue: level === 'alarm' ? 231.4 : 254.1,
+        threshold: level === 'alarm' ? 253 : 243.8,
+        tagKey: 'v_an',
+        detail: {
+          message: `Voltage L-N high (${level})`,
+          ...(level === 'warning' ? { clearReason: 'raised_to_alarm' } : {}),
+        },
+        acknowledgedAt: iso(now - 3 * day + 20 * MIN),
+        acknowledgedBy: 'operator',
+      });
+    }),
   );
   alarms.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }

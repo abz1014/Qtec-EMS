@@ -1,6 +1,7 @@
 import {
   LIMIT_NAMES,
   SiteSettingsUpdateSchema,
+  limitPairErrors,
   type SiteLimits,
   type SiteSettings,
 } from '@qtech-ems/contracts';
@@ -35,13 +36,7 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   if (!m) return undefined;
   const siteId = decodeURIComponent(m[1]!);
   if (siteId !== SITE) return notFound(`site "${siteId}" not found`);
-  if (method === 'PUT') {
-    const parsed = SiteSettingsUpdateSchema.safeParse(body);
-    if (!parsed.success)
-      return json({ statusCode: 400, error: 'Bad Request', message: parsed.error.message }, 400);
-    edits = { ...edits, ...parsed.data };
-  } else if (method !== 'GET') return undefined;
-  const settings: SiteSettings = {
+  const now = (): SiteSettings => ({
     ...NOT_SET,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
@@ -49,6 +44,17 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
     demandIntervalMin: 30,
     demandMethod: 'fixed',
     ...edits,
-  };
-  return json(settings);
+  });
+  if (method === 'PUT') {
+    const parsed = SiteSettingsUpdateSchema.safeParse(body);
+    if (!parsed.success)
+      return json({ statusCode: 400, error: 'Bad Request', message: parsed.error.message }, 400);
+    const bad = limitPairErrors(now(), parsed.data as Partial<SiteLimits>);
+    if (bad.length > 0) {
+      const message = bad.map((e) => e.text).join(' ');
+      return json({ statusCode: 400, error: 'Bad Request', message }, 400);
+    }
+    edits = { ...edits, ...parsed.data };
+  } else if (method !== 'GET') return undefined;
+  return json(now());
 };

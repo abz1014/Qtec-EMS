@@ -124,7 +124,7 @@ function limitsFor(s: ChartSpec, lim: Limits): { lines: Limit[]; text: string } 
           { value: lo, label: 'Min', digits: 2 },
           { value: hi, label: 'Max', digits: 2 },
         ],
-        text: `Band ${fmtNumber(lo, 2)} to ${fmtNumber(hi, 2)} Hz${src(lim.freqNominal)}`,
+        text: `Warning band ${fmtNumber(lo, 2)} to ${fmtNumber(hi, 2)} Hz${src(lim.freqNominal)}`,
       };
     }
   }

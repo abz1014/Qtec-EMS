@@ -101,7 +101,16 @@ describe('ruleRows', () => {
     );
     expect(text('frequency')).toBe('Outside 49 to 51 Hz (warning outside 49.5 to 50.5 Hz)');
     expect(text('power_factor')).toBe('Below 0.9 for 5 min (warning below 0.92)');
-    expect(text('demand_mdi')).toBe('Above 90 % of 1,000 kW (900 kW) (warning above 85 %)');
+    expect(text('demand_mdi')).toBe(
+      'Above 90 % of 1,000 kW (900 kW) (warning above 85 %; the alarm is High)',
+    );
+  });
+  it('a demand rule with only "Alarm at" typed also warns at the site alarm value', () => {
+    const doc = { id: 'd', type: 'demand_mdi', priority: 'medium', doc: { highPct: 95 } };
+    const rows = demandDocRules([{ ...doc, scopeNodeId: null } as never]);
+    expect(ruleRows([], 1000, rows)[0]!.condition).toBe(
+      'Above 95 % of 1,000 kW (950 kW) (warning above 90 %; the alarm is High)',
+    );
   });
   it('words each condition and keeps the kind order', () => {
     const rows = ruleRows(

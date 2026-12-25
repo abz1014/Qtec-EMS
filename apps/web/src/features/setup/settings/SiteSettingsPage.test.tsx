@@ -59,7 +59,7 @@ describe('SiteSettingsPage', () => {
   it('marks an empty limit as a default, saves a number, and clearing returns to the default', async () => {
     const { qc, calls } = backend('admin');
     wrap(qc, <SiteSettingsPage />);
-    const pf = await screen.findByLabelText('Power factor alarm: lowest allowed');
+    const pf = await screen.findByLabelText('Power factor alarm: lowest allowed, lagging');
     expect(screen.getByRole('heading', { name: 'Limits and targets' })).toBeInTheDocument();
     expect(pf).toHaveValue('');
     expect(screen.getByText('Using 0.9 (default, not set for this site).')).toBeInTheDocument();
@@ -90,6 +90,69 @@ describe('SiteSettingsPage', () => {
     expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+  });
+
+  it('says which warning is not active, and still lets the alarm be saved', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const alarm = await screen.findByLabelText('Voltage alarm: deviation from nominal (%)');
+    expect(screen.queryByText(/warning is active/)).toBeNull();
+    fireEvent.change(alarm, { target: { value: '5' } });
+    const line =
+      'No voltage warning is active: the warning (6 %, the default) is not lower than the alarm (5 %).';
+    expect(screen.getByText(line)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Power factor alarm: lowest allowed, lagging'), {
+      target: { value: '0.95' },
+    });
+    expect(screen.getByText(/No power factor warning .* not higher than/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      voltageAlarmPct: 5,
+      pfAlarmMin: 0.95,
+    });
+    expect(screen.getByText(line)).toBeInTheDocument();
+  });
+
+  it('shows the pair message under the box that was changed, the alarm box too', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const warn = await screen.findByLabelText(/^Voltage warning/);
+    const alarm = screen.getByLabelText('Voltage alarm: deviation from nominal (%)');
+    fireEvent.change(warn, { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    fireEvent.change(alarm, { target: { value: '5' } });
+    expect(alarm).toHaveAccessibleDescription(/warning \(7 %\) must be lower/);
+    expect(warn).not.toHaveAccessibleDescription(/must be lower/);
+    // the refused pair is not also called inactive
+    expect(screen.queryByText(/No voltage warning is active/)).toBeNull();
+  });
+
+  it('names the frequency warning and says which values raise nothing yet', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    expect(
+      await screen.findByLabelText('Frequency warning: deviation from nominal (Hz)'),
+    ).toHaveAccessibleDescription(/lower than the alarm value/);
+    expect(screen.getByLabelText(/^Power factor warning/)).toHaveAccessibleDescription(
+      /higher than the alarm value/,
+    );
+    expect(screen.getByLabelText(/^Voltage unbalance alarm level/)).toHaveAccessibleDescription(
+      /No alarm is raised from this value yet/,
+    );
+    expect(screen.getByText(/demand gauge on Site Now/)).toBeInTheDocument();
+  });
+
+  it('the mock refuses a warning that is not milder, like the server', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText('Demand interval');
+    const res = await fetch('/api/v1/settings/site/site1', {
+      method: 'PUT',
+      body: JSON.stringify({ voltageWarnPct: 12 }),
+    });
+    expect(res.status).toBe(400);
   });
 
   it.each(['engineer', 'operator', 'viewer'] as const)(

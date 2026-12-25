@@ -4,6 +4,7 @@ import {
   DEFAULT_NOT_SET_TEXT,
   DEMAND_INTERVALS,
   DEMAND_METHODS,
+  inactiveWarnings,
   limitPairErrors,
   type DemandIntervalMin,
   type DemandMethod,
@@ -81,6 +82,10 @@ function SettingsForm({ data }: { data: SiteSettings }) {
   const pairError = (name: FieldName): string | undefined =>
     pairs.find((e) => name === (e.warn in changes ? e.warn : e.alarm))?.text;
   const invalid = parsed.some((p) => !!p.error) || pairs.length > 0;
+  // the values that would be in use; a pair the save refuses is already marked on its box
+  const inactive = inactiveWarnings(
+    Object.fromEntries(parsed.map((p) => [p.f.name, p.error ? data[p.f.name] : p.value])),
+  ).filter((w) => !pairs.some((e) => e.warn === w.warn));
 
   const m = useMutation({
     mutationFn: (body: SiteSettingsUpdate) => api.putSiteSettings(data.siteId, body),
@@ -114,7 +119,9 @@ function SettingsForm({ data }: { data: SiteSettings }) {
       <p className="m-0 text-sm text-muted">
         Readings are compared against these numbers. A value that comes from the meter itself wins,
         and so does a number typed into an alarm rule. Otherwise the value here is used, and an
-        empty field means the built-in default. Alarms pick up a change within 5 minutes.
+        empty field means the built-in default. Alarms pick up a change within 5 minutes. The demand
+        gauge on Site Now (85 % and 90 %) and the voltage THD line on its chart (8 %) do not follow
+        the values here yet.
       </p>
       {GROUPS.map((g) => (
         <fieldset key={g.title} className="m-0 grid min-w-0 gap-3 border-0 p-0">
@@ -135,6 +142,13 @@ function SettingsForm({ data }: { data: SiteSettings }) {
               />
             </Field>
           ))}
+          {inactive
+            .filter((w) => g.fields.some((f) => f.name === w.warn))
+            .map((w) => (
+              <p key={w.warn} role="status" className="m-0 text-sm text-warn-text">
+                {w.text}
+              </p>
+            ))}
         </fieldset>
       ))}
       <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">

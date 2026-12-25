@@ -32,7 +32,8 @@ const limit = (name: LimitName, label: string, unit: string, hint?: string): Lim
   hint,
 });
 
-const WARNING = 'A warning is raised only while this is tighter than the alarm value.';
+const WARNING = 'A warning is raised only while this is lower than the alarm value.';
+const PF_WARNING = 'A warning is raised only while this is higher than the alarm value.';
 const NO_ALARM = 'No alarm is raised from this value yet: its priority and delay are not set.';
 
 /** The values of "Limits and targets", in the order and groups of the page. */
@@ -64,8 +65,8 @@ export const GROUPS: { title: string; fields: LimitField[] }[] = [
   {
     title: 'Power factor',
     fields: [
-      limit('pfWarnMin', 'Power factor warning: lowest allowed, lagging', '', WARNING),
-      limit('pfAlarmMin', 'Power factor alarm: lowest allowed', ''),
+      limit('pfWarnMin', 'Power factor warning: lowest allowed, lagging', '', PF_WARNING),
+      limit('pfAlarmMin', 'Power factor alarm: lowest allowed, lagging', ''),
     ],
   },
   {

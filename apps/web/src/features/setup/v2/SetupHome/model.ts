@@ -111,6 +111,11 @@ const RULE_LABEL: Record<AlarmKind, string> = {
   comm_loss: 'Communication loss',
 };
 
+const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+
+/** A demand rule document read as a W5 row, with what a W5 row cannot hold. */
+type DemandRow = AlarmRule & { highPct?: number; alarmPriority?: string };
+
 /** "30 s" / "5 min" / "1 h". */
 export function delayText(s: number): string {
   if (s < 60) return `${s} s`;
@@ -147,9 +152,15 @@ export function ruleCondition(
       return `Below ${fmtNum(min)}${r.raiseDelayS > 0 ? ` for ${delayText(r.raiseDelayS)}` : ''}${warn ? ` (warning below ${fmtNum(of('pfWarnMin'))})` : ''}`;
     }
     case 'demand_mdi': {
-      const pct = p.pct ?? of('mdiAlarmPct');
-      const warn = two && of('mdiWarnPct') < pct;
-      const note = warn ? ` (warning above ${fmtNum(of('mdiWarnPct'))} %)` : '';
+      // a demand rule document with only "Alarm at" also warns, at the site's alarm value
+      const doc = r as DemandRow;
+      const own = doc.highPct;
+      const pct = own ?? p.pct ?? of('mdiAlarmPct');
+      const at = own === undefined ? of('mdiWarnPct') : of('mdiAlarmPct');
+      const warn = two && at < pct;
+      const note = warn
+        ? ` (warning above ${fmtNum(at)} %; the alarm is ${PRIORITY_TEXT[doc.alarmPriority ?? 'high']})`
+        : '';
       return contractMdiKw
         ? `Above ${fmtNum(pct)} % of ${fmtNum(contractMdiKw)} kW (${fmtNum((pct / 100) * contractMdiKw)} kW)${note}`
         : `Above ${fmtNum(pct)} % of the contract MDI (not set)${note}`;
@@ -159,17 +170,21 @@ export function ruleCondition(
   }
 }
 
-const PRIORITY_TEXT: Record<string, string> = { high: 'High', medium: 'Medium', low: 'Low' };
-
 /**
  * The site-wide demand rule documents (B2.6w: the demand rule is no longer a W5 rule), shaped like a W5 demand rule
  * so the card reads them the same way. A rule on a part of the plant is not listed here.
  */
-export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): AlarmRule[] {
+export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): DemandRow[] {
   return (docs ?? [])
     .filter((d) => d.type === 'demand_mdi' && !d.legacy && !d.builtIn && d.scopeNodeId === null)
     .map((d) => {
-      const doc = d.doc as { warnPct?: unknown; delayOnS?: unknown; delayOffS?: unknown };
+      const doc = d.doc as {
+        warnPct?: unknown;
+        highPct?: unknown;
+        highPriority?: unknown;
+        delayOnS?: unknown;
+        delayOffS?: unknown;
+      };
       const num = (v: unknown, fallback: number) => (typeof v === 'number' ? v : fallback);
       return {
         id: d.id,
@@ -179,6 +194,10 @@ export function demandDocRules(docs: readonly AlarmRuleV2Dto[] | undefined): Ala
         enabled: d.enabled,
         priority: d.priority as AlarmRule['priority'],
         params: { pct: typeof doc.warnPct === 'number' ? doc.warnPct : null },
+        ...(typeof doc.warnPct !== 'number' && typeof doc.highPct === 'number'
+          ? { highPct: doc.highPct }
+          : {}),
+        ...(typeof doc.highPriority === 'string' ? { alarmPriority: doc.highPriority } : {}),
         raiseDelayS: num(doc.delayOnS, 5),
         clearDelayS: num(doc.delayOffS, 30),
         updatedAt: d.updatedAt ?? '',

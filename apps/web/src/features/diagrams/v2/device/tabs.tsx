@@ -656,10 +656,10 @@ export function SetupTab({
   rows.push(
     ['Nominal phase voltage', ref(limits.vln, ' V')],
     ['Nominal line voltage', ref(limits.vll, ' V')],
-    ['Voltage tolerance', ref(limits.vTolPct, ' %')],
+    ['Voltage alarm tolerance', ref(limits.vTolPct, ' %')],
     ['Voltage unbalance limit', ref(limits.vUnbalanceMax, ' %')],
     ['Nominal frequency', ref(limits.freqNominal, ' Hz')],
-    ['Frequency tolerance', ref(limits.freqTol, ' Hz')],
+    ['Frequency warning tolerance', ref(limits.freqTol, ' Hz')],
     ['Current unbalance limit', ref(limits.iUnbalanceMax, ' %')],
     ['Minimum power factor', ref(limits.pfMin, '')],
   );

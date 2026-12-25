@@ -251,8 +251,10 @@ export function buildQuantity(
         ? Math.round(values.reduce((a, b) => a + b, 0) / values.length)
         : LIMIT_DEFAULTS.freqNominalHz);
     const tol = limit ?? site?.freqWarnHz ?? LIMITS.hzTol;
-    lines.push(limitLine(`Upper limit ${nom + tol}`, n, nom + tol));
-    lines.push(limitLine(`Lower limit ${nom - tol}`, n, nom - tol));
+    // a tolerance typed into the gadget is the user's own line, not a level of the alarms
+    const level = limit === undefined || limit === null ? 'warning limit' : 'limit';
+    lines.push(limitLine(`Upper ${level} ${nom + tol}`, n, nom + tol));
+    lines.push(limitLine(`Lower ${level} ${nom - tol}`, n, nom - tol));
     return {
       categories,
       lines,

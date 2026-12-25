@@ -106,11 +106,41 @@ export const LIMIT_PAIRS: readonly {
   what: string;
   unit: string;
 }[] = [
-  { warn: "voltageWarnPct", alarm: "voltageAlarmPct", side: "high", what: "voltage", unit: " %" },
-  { warn: "freqWarnHz", alarm: "freqAlarmHz", side: "high", what: "frequency", unit: " Hz" },
-  { warn: "thdVWarnPct", alarm: "thdVAlarmPct", side: "high", what: "voltage THD", unit: " %" },
-  { warn: "pfWarnMin", alarm: "pfAlarmMin", side: "low", what: "power factor", unit: "" },
-  { warn: "mdiWarnPct", alarm: "mdiAlarmPct", side: "high", what: "maximum demand", unit: " %" },
+  {
+    warn: "voltageWarnPct",
+    alarm: "voltageAlarmPct",
+    side: "high",
+    what: "voltage",
+    unit: " %",
+  },
+  {
+    warn: "freqWarnHz",
+    alarm: "freqAlarmHz",
+    side: "high",
+    what: "frequency",
+    unit: " Hz",
+  },
+  {
+    warn: "thdVWarnPct",
+    alarm: "thdVAlarmPct",
+    side: "high",
+    what: "voltage THD",
+    unit: " %",
+  },
+  {
+    warn: "pfWarnMin",
+    alarm: "pfAlarmMin",
+    side: "low",
+    what: "power factor",
+    unit: "",
+  },
+  {
+    warn: "mdiWarnPct",
+    alarm: "mdiAlarmPct",
+    side: "high",
+    what: "maximum demand",
+    unit: " %",
+  },
 ];
 
 export interface LimitPairError {
@@ -127,7 +157,8 @@ export function limitPairErrors(
   stored: Partial<SiteLimits>,
   patch: Partial<SiteLimits>,
 ): LimitPairError[] {
-  const after = (n: LimitName) => (patch[n] !== undefined ? patch[n] : stored[n]) ?? null;
+  const after = (n: LimitName) =>
+    (patch[n] !== undefined ? patch[n] : stored[n]) ?? null;
   return LIMIT_PAIRS.flatMap(({ warn, alarm, side, what, unit }) => {
     const changed = [warn, alarm].some(
       (n) => patch[n] !== undefined && patch[n] !== (stored[n] ?? null),
@@ -146,4 +177,27 @@ export function limitPairErrors(
       },
     ];
   });
+}
+
+/**
+ * The warnings the values in use leave without effect (also an old stored pair, or an alarm set stricter than the
+ * default warning). Saving stays allowed; the screens say it. Voltage THD is left out: it raises no alarm yet.
+ */
+export function inactiveWarnings(site: Partial<SiteLimits>): LimitPairError[] {
+  return LIMIT_PAIRS.filter((p) => p.warn !== "thdVWarnPct").flatMap(
+    ({ warn, alarm, side, what, unit }) => {
+      const w = site[warn] ?? LIMIT_DEFAULTS[warn];
+      const a = site[alarm] ?? LIMIT_DEFAULTS[alarm];
+      if (side === "high" ? w < a : w > a) return [];
+      const dflt = (n: LimitName) => (site[n] == null ? ", the default" : "");
+      const must = side === "high" ? "lower" : "higher";
+      return [
+        {
+          warn,
+          alarm,
+          text: `No ${what} warning is active: the warning (${w}${unit}${dflt(warn)}) is not ${must} than the alarm (${a}${unit}${dflt(alarm)}).`,
+        },
+      ];
+    },
+  );
 }

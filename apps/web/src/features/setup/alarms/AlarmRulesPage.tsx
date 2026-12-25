@@ -61,12 +61,34 @@ const LEVEL_LIMITS: Partial<
   demand_mdi: { warn: 'mdiWarnPct', alarm: 'mdiAlarmPct', unit: '% of contract MDI' },
 };
 
+/** Power factor is a low limit: its warning is above the alarm. */
+const warns = (kind: AlarmKind, warn: number, alarm: number) =>
+  kind === 'power_factor' ? warn > alarm : warn < alarm;
+
+/** The frequency rule: typing either value leaves it one level, so each box says both numbers. */
+function frequencyHint(name: string, site: Partial<SiteLimits> | undefined): string {
+  const warn = resolveLimit('freqWarnHz', site).value;
+  const alarm = resolveLimit('freqAlarmHz', site).value;
+  const both = warns('frequency', warn, alarm)
+    ? `warns at ${warn} Hz and alarms at ${alarm} Hz`
+    : `alarms at ${alarm} Hz, no warning`;
+  const empty = `Both boxes empty: ${both} from nominal.`;
+  return name === 'tolHz'
+    ? `${empty} A value typed here: one alarm at that deviation only.`
+    : `${empty} A nominal typed here alone: one alarm at ${warn} Hz (or the meter template's value), and the ${alarm} Hz alarm is dropped.`;
+}
+
 function levelsHint(kind: AlarmKind, site: Partial<SiteLimits> | undefined): string | null {
   const l = LEVEL_LIMITS[kind];
   if (!l) return null;
   const warn = resolveLimit(l.warn, site).value;
   const alarm = resolveLimit(l.alarm, site).value;
-  return `With every value empty this rule warns at ${warn} and alarms at ${alarm} ${l.unit}. With a value typed in, it has that one level only.`;
+  const both = warns(kind, warn, alarm)
+    ? `warns at ${warn} and alarms at ${alarm} ${l.unit}`
+    : `alarms at ${alarm} ${l.unit}, no warning`;
+  // the demand card has no priority of its own for the alarm level
+  const high = kind === 'demand_mdi' ? ' The alarm level is always High.' : '';
+  return `With every value empty this rule ${both}. With a value typed in, it has that one level only.${high}`;
 }
 
 /** What an empty rule parameter means. */
@@ -264,7 +286,11 @@ function RuleCard({
               <Field
                 key={n}
                 label={`${ui.label}${ui.unit ? ` (${ui.unit})` : ''}`}
-                hint={paramHint(n, site)}
+                hint={
+                  rule.kind === 'frequency'
+                    ? `${paramHint(n, site)} ${frequencyHint(n, site)}`
+                    : paramHint(n, site)
+                }
               >
                 <TextInput
                   inputMode="decimal"
