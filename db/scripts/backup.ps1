@@ -107,7 +107,8 @@ if ($CopyOnly) {
 
     if ($PasswordFile) {
         if (-not (Test-Path -LiteralPath $PasswordFile)) { throw "password file not found: $PasswordFile" }
-        $env:PGPASSWORD = ((Get-Content -LiteralPath $PasswordFile -TotalCount 1) -as [string]).Trim()
+        $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
+        if (-not $env:PGPASSWORD) { throw "password file is empty: $PasswordFile. Put the password of the login on its first line." }
     }
 
     Confirm-Folder $Dir
@@ -116,7 +117,7 @@ if ($CopyOnly) {
     $ErrorActionPreference = 'Continue'
     $env:PGOPTIONS = ((@($prevOpts, '-c client_min_messages=warning') | Where-Object { $_ }) -join ' ')
     try {
-        $dbOut = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $Dsn -c 'SELECT current_database()' 2>&1)
+        $dbOut = @(& $psql -w -X -q -At -v ON_ERROR_STOP=1 -d $Dsn -c 'SELECT current_database()' 2>&1)
         $dbRc = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -136,7 +137,7 @@ if ($CopyOnly) {
     Write-Host "[backup] $masked -> $out"
     try {
         $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        & $pgdump -Fc -d $Dsn -f $part
+        & $pgdump -w -Fc -d $Dsn -f $part
         $rc = $LASTEXITCODE
         $ErrorActionPreference = $prev
         if ($rc -ne 0 -or -not (Test-Path -LiteralPath $part) -or (Get-Item -LiteralPath $part).Length -eq 0) { throw "pg_dump failed (exit $rc)" }

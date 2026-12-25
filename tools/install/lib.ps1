@@ -398,6 +398,9 @@ function Copy-Tree {
     # (/IM: same size and time but changed since; without it robocopy leaves such a file)
     if ($Force) { $a += '/IS', '/IT', '/IM' }
     $r = Invoke-Native 'robocopy.exe' $a
+    # an older robocopy may not know /IM (exit 16, nothing copied). Without that switch it has no "changed" class,
+    # and /IS takes those files too.
+    if ($r.Code -eq 16 -and $a -contains '/IM') { $r = Invoke-Native 'robocopy.exe' @($a | Where-Object { $_ -ne '/IM' }) }
     if ($r.Code -ge 8) { throw "robocopy $From -> $To failed (exit $($r.Code)): $($r.Out)" }
 }
 
@@ -995,10 +998,42 @@ function Get-NewerDatabaseProblem([string]$State, [string]$MigrationsDir) {
 }
 
 # Services that will not start with the PC, for the end of every summary ('' when none).
-function Get-ManualStartNote {
+function Get-ManualStartNote([string]$Root) {
     $m = @(foreach ($n in @($script:ApiService, $script:CollectorService)) { if ((Get-ServiceStartMode $n) -eq 'Manual') { $n } })
     if (-not $m.Count) { return '' }
-    return "STILL ON MANUAL START: $($m -join ', '). They do NOT start after a restart of the PC. Deal with what is reported above and run upgrade.ps1 (or install.ps1) again, or set them yourself: Set-Service <name> -StartupType Automatic."
+    $t = "STILL ON MANUAL START: $($m -join ', '). They do NOT start after a restart of the PC. Deal with what is reported above and run upgrade.ps1 (or install.ps1) again"
+    # with a marker on disk the program files may be a mix of two releases: only a run may set them to automatic
+    $f = if ($Root) { Join-Path $Root $script:UpgradeMarkerName }
+    if ($f -and ((Test-Path -LiteralPath $f) -or (Test-Path -LiteralPath "$f.tmp"))) { return "$t." }
+    return "$t, or set them yourself: Set-Service <name> -StartupType Automatic."
+}
+
+# The old collector takes readings the new one left in its buffer for the meter's own unit ('' when it cannot happen).
+function Get-OldCollectorWarning([bool]$NewCollectorRan) {
+    if (-not $NewCollectorRan -or -not (Get-ServiceStatusText $script:CollectorService)) { return '' }
+    return "THE OLD COLLECTOR runs on this PC again although the new one has already run. Only a site with a kWh, MWh or scaled counter (PM5500 sites: nothing to do): stop $($script:CollectorService) at once and follow docs\runbooks\upgrading-the-software.md, 'Before an old collector starts'."
+}
+
+# Dumps dated ahead of the PC clock in the backup folders ('' when none): nothing counts or removes them.
+function Get-FutureDumpNote([string[]]$Dirs) {
+    $found = @()
+    foreach ($d in @($Dirs | Where-Object { $_ })) {
+        try {
+            foreach ($f in @(Get-ChildItem -LiteralPath $d -File -ErrorAction Stop)) {
+                if ($f.Name -notmatch '-([0-9]{8}-[0-9]{6})\.dump$') { continue }
+                $at = [datetime]::ParseExact($Matches[1], 'yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+                if (($at - (Get-Date)).TotalHours -gt 2) { $found += $f.FullName }
+            }
+        } catch { continue }
+    }
+    if (-not $found.Count) { return '' }
+    return "$($found.Count) dump(s) dated in the future ($($found -join ', ')): not counted as the newest and never removed. Check the PC clock, then check or remove them by hand."
+}
+
+function Read-DbPasswordFile([string]$Path) {
+    $pw = "$(Get-Content -LiteralPath $Path -TotalCount 1)".Trim()
+    if (-not $pw) { throw "the password file is empty: $Path. Put the database password on its first line (ask the developer if it is not known), then run again." }
+    return $pw
 }
 
 # ------------------------------------------------- interrupted upgrade, way back
@@ -1012,46 +1047,64 @@ $script:ProgramDirs = @('bin', 'api', 'web', 'db', 'node')
 #   migrate : the new files are complete, the database is being changed ($Schema: its version before)
 #   start   : the database is done, only start and check are left
 #   done    : the upgrade is good; only setting the services back to automatic start is left
+#   restored: the old files are back; only setting the services back to automatic start is left
 #   back    : the old files are being put back
 #   failed  : the run stopped on purpose with the new files in place (it said so on screen)
 # $Manual: the services that started automatically before the run and were set to start by hand. $Release: the version
-# being installed. It is written to a temporary file, flushed and renamed, so a power cut leaves the old or the new one.
-function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs, [string]$Schema = '', [string]$Phase = '', [string[]]$Manual = @(), [string]$Release = '') {
+# being installed. ran: the new collector may have run on this PC. It is written to a temporary file, flushed and
+# renamed, so a power cut leaves the old or the new one. -Tries: a scanner can hold the file for a moment.
+function Set-UpgradeMarker([string]$Root, [string]$PrevDir, [string[]]$Dirs, [string]$Schema = '', [string]$Phase = '', [string[]]$Manual = @(), [string]$Release = '', [switch]$Ran, [int]$Tries = 1) {
     if (-not $Phase) { $Phase = if ($Schema) { 'migrate' } else { 'files' } }
     $o = [ordered]@{ previous = (Split-Path -Leaf $PrevDir); dirs = @($Dirs); phase = $Phase; manual = @($Manual); release = $Release }
     if ($Schema) { $o.schema = $Schema }
+    if ($Ran) { $o.ran = $true }
     $f = Join-Path $Root $script:UpgradeMarkerName
     $tmp = "$f.tmp"
     $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($o | ConvertTo-Json) + "`n")
-    $s = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try { $s.Write($bytes, 0, $bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
-    Set-AdminOwner $tmp   # previous\ is checked on the next run: a file owned by the user would count as tampering
-    if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+    for ($i = 1; ; $i++) {
+        try {
+            $s = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            try { $s.Write($bytes, 0, $bytes.Length); $s.Flush($true) } finally { $s.Dispose() }
+            Set-AdminOwner $tmp   # previous\ is checked on the next run: a file owned by the user would count as tampering
+            if ([IO.File]::Exists($f)) { [IO.File]::Replace($tmp, $f, [NullString]::Value) } else { [IO.File]::Move($tmp, $f) }
+            return
+        } catch {
+            if ($i -ge $Tries) { throw }
+            Write-Warn "could not write the upgrade marker (try $i of $Tries): $($_.Exception.Message)"
+            Start-Sleep -Seconds 1
+        }
+    }
 }
 
 # $null when there is none. Throws when it cannot be trusted to say which folders to move.
 function Get-UpgradeMarker([string]$Root) {
     $f = Join-Path $Root $script:UpgradeMarkerName
-    # left by a cut while the marker was written: the marker itself is the old or the new one
-    if (Test-Path -LiteralPath "$f.tmp") { Remove-Item -LiteralPath "$f.tmp" -Force -ErrorAction SilentlyContinue }
-    if (-not (Test-Path -LiteralPath $f)) { return $null }
-    $o = try { Get-Content -LiteralPath $f -Raw | ConvertFrom-Json } catch { $null }
+    $tmp = "$f.tmp"; $src = $f
+    if (Test-Path -LiteralPath $f) {
+        # left by a cut while the marker was written: the marker itself is the old or the new one
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    } elseif (Test-Path -LiteralPath $tmp) { $src = $tmp }   # cut between writing and renaming
+    else { return $null }
+    $o = try { Get-Content -LiteralPath $src -Raw | ConvertFrom-Json } catch { $null }
     function field($n) { if ($o -and $o.PSObject.Properties[$n]) { $o.$n } }
     $name = "$(field 'previous')"
     $dirs = @(field 'dirs' | Where-Object { $_ } | ForEach-Object { "$_" })
     $schema = "$(field 'schema')"
     $phase = "$(field 'phase')"; if (-not $phase) { $phase = if ($schema) { 'migrate' } else { 'files' } }
     if ($name -notmatch '^[0-9]{8}-[0-9]{6}$' -or @($dirs | Where-Object { $script:ProgramDirs -notcontains $_ }).Count -gt 0 -or ($schema -and $schema -notmatch '^[0-9]+/(t|f|true|false)$') -or
-        @('files', 'migrate', 'start', 'done', 'back', 'failed') -notcontains $phase) {
+        @('files', 'migrate', 'start', 'done', 'restored', 'back', 'failed') -notcontains $phase) {
+        # a half-written temporary file and no marker: nothing had been recorded, so nothing had been moved
+        if ($src -eq $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; return $null }
         throw "$f is empty or damaged. ONLY IF THE DATABASE WAS NOT CHANGED by that upgrade (otherwise ask the developer): put the folders of the newest previous\<time> back by hand (docs\ops\install.md, 'Interrupted upgrade'), then delete the file."
     }
-    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs; Schema = $schema; Migrating = [bool]$schema; Phase = $phase
+    if ($src -eq $tmp -and -not $WhatIfPreference) { Set-AdminOwner $tmp; [IO.File]::Move($tmp, $f) }
+    return [pscustomobject]@{ PrevDir = (Join-Path $Root "previous\$name"); Dirs = $dirs; Schema = $schema; Migrating = [bool]$schema; Phase = $phase; Ran = [bool](field 'ran')
         Manual = @(field 'manual' | Where-Object { $_ } | ForEach-Object { "$_" }); Release = "$(field 'release')" }
 }
 
 function Clear-UpgradeMarker([string]$Root) {
     $f = Join-Path $Root $script:UpgradeMarkerName
-    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+    foreach ($x in "$f.tmp", $f) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force } }
 }
 
 # One rename: all or nothing. Move-Item on a folder with an open file leaves it split between the two places.

@@ -611,7 +611,8 @@ GRANT ems_app_rw TO $uq;
     }
 } finally {
     $adminPw = $null; $dbPw = $null
-    if (-not $WhatIfPreference) { $t = Get-ManualStartNote; if ($t) { $results['Start by hand'] = $t } }
+    if (-not $WhatIfPreference) { $t = Get-ManualStartNote $InstallRoot; if ($t) { $results['Start by hand'] = $t } }
+    $t = Get-FutureDumpNote @($BackupDir, $BackupCopyTo); if ($t) { $results['Future dumps'] = $t }
     Write-Head 'Summary'
     foreach ($k in $results.Keys) { Write-Host ('  {0,-14} {1}' -f $k, $results[$k]) }
     foreach ($t in $backupNotes) { Write-Warn $t }
