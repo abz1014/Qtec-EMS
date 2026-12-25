@@ -1,11 +1,13 @@
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { BalanceByAreaBody, EnergyBalanceBody } from './BalanceBodies';
+import { buildBalance } from './model';
 
 // Wednesday 08 Dec 2026, 18:53 in Pakistan (X3Q-P1-14 / P1-20).
 const NOW = siteMidnight(2026, 11, 8) + (18 * 60 + 53) * 60_000;
@@ -206,10 +208,228 @@ describe('B-2: Incomer vs Sum of Children with a meter that has no data', () => 
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(
-      await screen.findByText('data from 2 of 3 meters (Feeder C: communication lost)'),
-    ).toBeVisible();
-    expect(document.body.textContent).toMatch(/loss\s*—not available: a meter is missing/);
+    expect(await screen.findByText('data from 2 of 3 meters (Feeder C: comm lost)')).toBeVisible();
+    expect(document.body.textContent).toMatch(/loss\s*—not available: incomplete data/);
     expect(screen.queryByText(/kWh loss/)).toBeNull();
+  });
+});
+
+describe('estimated energy on the balance (owner answer, 2026-12-18, part 2)', () => {
+  const run = async (estimatedPct: number, incEst: number, kidsEst: number) => {
+    calls = stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: { nodeId: 'lab-total', name: 'Lab total', kind: 'meter', deviceIds: ['m1'] },
+        children: [{ nodeId: 'a', name: 'Feeder A', kind: 'meter', deviceIds: ['m2'] }],
+        series: [
+          {
+            ts: new Date(NOW - 86_400_000).toISOString(),
+            incomerKwh: 100,
+            childrenKwh: 90,
+            residualKwh: 10,
+            residualPct: 10,
+            byChild: [90],
+            quality: 'good',
+          },
+        ],
+        summary: {
+          incomerKwh: 100,
+          childrenKwh: 90,
+          residualKwh: 10,
+          residualPct: 10,
+          incomerEstimatedKwh: incEst,
+          childrenEstimatedKwh: kidsEst,
+          estimatedPct,
+          coveredBuckets: 1,
+          totalBuckets: 1,
+          quality: 'good',
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'Balance',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <EnergyBalanceBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await screen.findByText(/kWh loss/);
+  };
+
+  it('marks the estimated part of the incomer and children, and notes the loss % above 5%', async () => {
+    await run(20, 20, 6);
+    expect(document.body.textContent).toMatch(/\(20 kWh estimated\)/);
+    expect(document.body.textContent).toMatch(/\(6 kWh estimated\)/);
+    expect(screen.getByTestId('balance-estimated-note')).toHaveTextContent(
+      /includes estimated energy \(20%/i,
+    );
+  });
+
+  it('no note at 5% or below, and no "estimated" mark when nothing is estimated', async () => {
+    await run(5, 0, 0);
+    expect(document.body.textContent).not.toMatch(/estimated/);
+    expect(screen.queryByTestId('balance-estimated-note')).toBeNull();
+  });
+});
+
+describe('F-10: an incomplete balance states no loss per day either', () => {
+  const bal = (coverage: unknown) =>
+    ({
+      grain: 'day',
+      incomer: null,
+      series: [
+        {
+          ts: '2026-12-07T01:00:00.000Z',
+          incomerKwh: 100,
+          childrenKwh: 60,
+          residualKwh: 40,
+          residualPct: 40,
+        },
+      ],
+      summary: { incomerKwh: 100, childrenKwh: 60, residualKwh: null, residualPct: null },
+      coverage,
+    }) as unknown as Parameters<typeof buildBalance>[0];
+
+  it('leaves the loss % line empty when a meter is missing or partly covered', () => {
+    const low = { expected: 2, withData: 2, missing: [], low: [{ name: 'A', reason: null }] };
+    expect(buildBalance(bal(low)).lossPct).toEqual([null]);
+    expect(buildBalance(bal({ expected: 2, withData: 2, missing: [] })).lossPct).toEqual([40]);
+  });
+});
+
+describe('F-10: the balance CSV of an incomplete period', () => {
+  it('leaves the loss kWh and % empty', async () => {
+    const meter = (id: string) => ({ nodeId: id, name: id, kind: 'meter', deviceIds: [id] });
+    stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: meter('m1'),
+        children: [meter('m2')],
+        series: [
+          {
+            ts: '2026-12-02T01:00:00.000Z',
+            incomerKwh: 100,
+            childrenKwh: 60,
+            residualKwh: 40,
+            residualPct: 40,
+            byChild: [60],
+          },
+        ],
+        summary: { incomerKwh: 100, childrenKwh: 60, residualKwh: null, residualPct: null },
+        coverage: {
+          expected: 2,
+          withData: 2,
+          missing: [],
+          low: [{ name: 'm2', reason: null }],
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      title: 'B',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    let csv: { rows: unknown[][] } | null = null;
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <GadgetCsvContext.Provider value={((_k: string, c: never) => (csv = c ?? csv)) as never}>
+            <EnergyBalanceBody
+              doc={doc}
+              period={doc.period ?? null}
+              maximized={false}
+              sources={resolveGadgetSources(doc.sources, hier)}
+            />
+          </GadgetCsvContext.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(csv?.rows).toHaveLength(1));
+    expect(csv!.rows[0]!.slice(1)).toEqual([100, 60, null, null]);
+  });
+});
+
+describe('Balance by Area: estimated energy', () => {
+  it('marks it on the sum and the incomer rows and says single meters are in the sum', async () => {
+    const meter = (id: string) => ({ nodeId: id, name: id, kind: 'meter', deviceIds: [id] });
+    stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: meter('m1'),
+        children: [meter('m2')],
+        series: [],
+        summary: {
+          incomerKwh: 1000,
+          childrenKwh: 900,
+          residualKwh: 100,
+          residualPct: 10,
+          incomerEstimatedKwh: 70,
+          childrenEstimatedKwh: 30,
+        },
+        warnings: [],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'balance_by_area',
+      title: 'B',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <BalanceByAreaBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('(30 kWh estimated)')).toBeInTheDocument();
+    expect(screen.getByText('(70 kWh estimated)')).toBeInTheDocument();
+    expect(screen.getByText(/single meter is not marked on its own row/)).toBeInTheDocument();
   });
 });
