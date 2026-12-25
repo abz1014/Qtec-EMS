@@ -1,0 +1,380 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_CALENDAR_RULE,
+  siteMidnight,
+  type EnergyReview,
+  type GadgetDoc,
+  type HeldEnergy,
+} from '@qtech-ems/contracts';
+import { GadgetHeldNote } from '@/features/dashboards/v2/frame/heldNote';
+import { AuthProvider } from '@/app/auth';
+import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
+import { HeldEnergyNote } from '@/shared/energyReview';
+import { SetupHome } from '../v2/SetupHome/SetupHome';
+import { backend, wrap, type Override } from '../testBackend';
+import { HeldEnergyPage } from './HeldEnergyPage';
+
+beforeEach(() => {
+  localStorage.clear();
+  resetMockEnergyGuard();
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const MIN = 60_000;
+// Thursday 10 Dec 2026, 12:00 in the site's time.
+const NOW = siteMidnight(2026, 11, 10) + 12 * HOUR;
+const iso = (t: number) => new Date(t).toISOString();
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+let serial = 0;
+/** A held jump whose later reading is at `end`. */
+function item(end: number, over: Partial<HeldEnergy> = {}): HeldEnergy {
+  serial += 1;
+  return {
+    id: `1.${serial}.${serial + 1}`,
+    status: 'open',
+    siteId: 'site1',
+    siteName: 'Demo Plant',
+    deviceId: 'mtr-1',
+    deviceName: `M${serial}`,
+    deviceEnabled: true,
+    retiredAt: null,
+    tagKey: 'e_act_del',
+    unit: 'kWh',
+    previous: { time: iso(end - MIN), value: 1 },
+    current: { time: iso(end), value: 101 },
+    jump: 100,
+    jumpUnit: 'kWh',
+    allowed: 1,
+    limit: 5,
+    limitUnit: 'kW',
+    tolerance: 1.5,
+    limitSource: 'entered',
+    heldAt: null,
+    review: null,
+    ...over,
+  };
+}
+
+const review = (at: number, status: EnergyReview['totals']['status']): EnergyReview => ({
+  id: `r${at}`,
+  decision: 'accept',
+  wrongReading: null,
+  reviewedBy: 'sara',
+  reviewedAt: iso(at),
+  note: 'x',
+  totals: { status, expectedBy: null },
+  heldAgainId: null,
+  heldAgainOpen: false,
+});
+
+/** The held and review lists, paged like the API; `asked` records what was requested. */
+function feed(open: (i: number) => HeldEnergy, total: number, reviews: HeldEnergy[] = []) {
+  const asked: URL[] = [];
+  const override: Override = (_m, path, _b, _h, url) => {
+    if (path !== '/energy-guard/held' && path !== '/energy-guard/reviews') return undefined;
+    asked.push(url);
+    const size = Number(url.searchParams.get('pageSize') ?? 50);
+    const page = Number(url.searchParams.get('page') ?? 1);
+    const from = url.searchParams.get('from');
+    const isLog = path.endsWith('reviews') || url.searchParams.get('status') === 'reviewed';
+    if (isLog) {
+      const rows = reviews.filter(
+        (r) => !from || Date.parse(r.review!.reviewedAt) >= Date.parse(from),
+      );
+      return json({ items: rows, total: rows.length, page, pageSize: size });
+    }
+    const first = (page - 1) * size;
+    const items = Array.from({ length: Math.max(0, Math.min(size, total - first)) }, (_, i) =>
+      open(first + i),
+    );
+    return json({ items, total, page, pageSize: size });
+  };
+  return { asked, override };
+}
+const list = (items: HeldEnergy[], reviews: HeldEnergy[] = []) =>
+  feed((i) => items[i]!, items.length, reviews);
+const open = (asked: URL[]) => asked.filter((u) => u.searchParams.get('status') === 'open');
+const settled = async (qc: { isFetching: () => number }) => {
+  await new Promise((r) => setTimeout(r, 50));
+  await waitFor(() => expect(qc.isFetching()).toBe(0), { timeout: 4000 });
+};
+
+/* ---------- the reading that looks wrong ---------- */
+
+/** The detail of a jump between readings `at` and `at + 1` of these counter values. */
+function detail(values: number[], at: number, rejected: number[] = []): Override {
+  return (method, path) => {
+    if (method !== 'GET' || !path.startsWith('/energy-guard/held/')) return undefined;
+    const readings = values.map((value, i) => ({
+      time: iso(NOW + i * MIN),
+      value,
+      unit: 'Wh',
+      role: i === at ? 'previous' : i === at + 1 ? 'current' : null,
+      rejected: rejected.includes(i),
+    }));
+    const pick = (i: number) => ({ time: readings[i]!.time, value: readings[i]!.value });
+    return json({
+      ...item(NOW, { unit: 'Wh', previous: pick(at), current: pick(at + 1) }),
+      readings,
+    });
+  };
+}
+async function marked(values: number[], at: number, rejected: number[] = []) {
+  const { qc } = backend('engineer', detail(values, at, rejected));
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/setup/held-energy?id=1.1.2']}>
+        <AuthProvider>
+          <HeldEnergyPage />
+        </AuthProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const table = await screen.findByRole('table', { name: 'Counter readings around the jump' });
+  return within(table)
+    .queryAllByRole('row')
+    .filter((r) => r.classList.contains('hr-odd'))
+    .map((r) => within(r).getAllByRole('cell')[1]!.textContent);
+}
+const COMPARE = /^It is not clear which reading is wrong/;
+const SPIKES = [1000, 900_000, 3000, 700_000, 5000];
+
+describe('the reading marked as wrong-looking', () => {
+  it('is the second spike, not the good reading between two spikes', async () => {
+    expect(await marked(SPIKES, 2)).toEqual(['700,000 Wh']);
+  });
+  it('is still the second spike after the first was rejected', async () => {
+    expect(await marked(SPIKES, 2, [1])).toEqual(['700,000 Wh']);
+  });
+  it('is the earlier reading when the counter dipped and came back', async () => {
+    expect(await marked([80, 90, 100, 0, 110], 3)).toEqual(['0 Wh']);
+  });
+  it('is neither when a higher second spike follows one not yet rejected', async () => {
+    expect(await marked([1000, 900_000, 3000, 950_000, 5000], 2)).toEqual([]);
+    expect(screen.getByText(COMPARE)).toBeInTheDocument();
+  });
+  it('is that higher spike once the first is rejected', async () => {
+    expect(await marked([1000, 900_000, 3000, 950_000, 5000], 2, [1])).toEqual(['950,000 Wh']);
+    expect(screen.queryByText(COMPARE)).toBeNull();
+  });
+});
+
+/* ---------- what a note counts ---------- */
+
+const note = () => screen.queryByTestId('held-note');
+const gadget = (type: GadgetDoc['type'], extra: Partial<GadgetDoc> = {}) =>
+  ({ id: 'g1', type, title: 'T', sources: [], ...extra }) as unknown as GadgetDoc;
+const cut = { rules: [DEFAULT_CALENDAR_RULE], timeZone: 'Asia/Karachi' };
+
+async function card(g: GadgetDoc, items: HeldEnergy[], period: 'today' | 'yesterday' | 'last_7d') {
+  const f = list(items);
+  const { qc } = backend('engineer', f.override);
+  const view = wrap(
+    qc,
+    <GadgetHeldNote
+      g={g}
+      period={g.type === 'period_compare' ? 'week_over_week' : period}
+      cut={cut}
+      now={NOW}
+      maximized
+      sources={{ deviceIds: null, groups: null }}
+    />,
+  );
+  await settled(qc);
+  return view;
+}
+
+describe('the counters a card uses', () => {
+  const kwh = item(NOW - HOUR, { deviceName: 'Active' });
+  const kvarh = item(NOW - HOUR, {
+    deviceName: 'Reactive',
+    tagKey: 'e_react_del',
+    jumpUnit: 'kvarh',
+    limitUnit: 'kvar',
+  });
+
+  it.each(['ranking', 'carbon', 'cost_total', 'energy_balance'] as const)(
+    'leaves held kvarh out of the %s card',
+    async (type) => {
+      await card(gadget(type), [kwh, kvarh], 'last_7d');
+      expect(note()).toHaveTextContent('1 reading needs review (Active)');
+      expect(note()).not.toHaveTextContent('Reactive');
+    },
+  );
+  it.each(['energy_pf_combo', 'kpi'] as const)('keeps it on the %s card', async (type) => {
+    await card(gadget(type), [kwh, kvarh], 'last_7d');
+    expect(note()).toHaveTextContent('2 readings need review');
+  });
+  it('keeps every counter on the meter page', async () => {
+    const f = list([kvarh]);
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <HeldEnergyNote deviceIds={['mtr-1']} />);
+    await settled(qc);
+    expect(note()).toHaveTextContent('100 kvarh');
+  });
+  it('gives a whole-site total the count and names, no sum', async () => {
+    await card(gadget('ranking'), [kwh, item(NOW - 2 * HOUR, { deviceName: 'Main' })], 'last_7d');
+    expect(note()).toHaveTextContent(
+      '2 readings need review (Active, Main). They are not counted.',
+    );
+    expect(note()).not.toHaveTextContent('kWh');
+  });
+});
+
+describe('the period of a note', () => {
+  // the production day starts at 06:00
+  const start = siteMidnight(2026, 11, 10) + 6 * HOUR;
+  const at = (name: string, end: number, from = end - MIN) =>
+    item(end, { deviceName: name, previous: { time: iso(from), value: 1 } });
+  const edge = [at('Five', start + 5000), at('Sharp', start)];
+
+  it('gives a jump ending in the minute of 06:00 to yesterday', async () => {
+    await card(gadget('ranking'), [...edge, at('Poll', start + 5000, start)], 'today');
+    expect(note()).toBeNull();
+  });
+  it('and yesterday names it', async () => {
+    await card(gadget('ranking'), [...edge, at('Poll', start + 5000, start)], 'yesterday');
+    expect(note()).toHaveTextContent('3 readings need review (Five, Sharp, Poll)');
+  });
+  it('leaves out a jump before 06:00 today (the production day, not midnight)', async () => {
+    await card(gadget('ranking'), [at('Night', start - 3 * HOUR)], 'today');
+    expect(note()).toBeNull();
+  });
+  it('leaves out a jump after the end of the period', async () => {
+    await card(gadget('ranking'), [at('Later', start + 2 * HOUR)], 'yesterday');
+    expect(note()).toBeNull();
+  });
+  it('covers the period a comparison card compares with', async () => {
+    await card(gadget('period_compare'), [at('Last week', NOW - 7 * DAY)], 'today');
+    expect(note()).toHaveTextContent('(Last week)');
+  });
+});
+
+/* ---------- load ---------- */
+
+const MANY = 30_249;
+const many = (i: number) =>
+  item(NOW - i * MIN, { id: `9.${i}.${i + 1}`, deviceName: `Meter ${i}` });
+
+describe('load with 30,249 held readings', () => {
+  it('the Setup tile asks for one row and uses the total', async () => {
+    const f = feed(many, MANY);
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <SetupHome />);
+    expect(await screen.findByText('30249 waiting for review')).toBeInTheDocument();
+    expect(f.asked.map((u) => u.searchParams.get('pageSize'))).toEqual(['1']);
+  });
+
+  it('a note sends its period start and stops after one page', async () => {
+    const f = feed(many, MANY);
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <HeldEnergyNote from={NOW - DAY} to={NOW} />);
+    await settled(qc);
+    expect(open(f.asked)).toHaveLength(1);
+    expect(open(f.asked)[0]!.searchParams.get('from')).toBe(iso(NOW - DAY));
+    expect(note()).toHaveTextContent('More than 1,000 held readings are waiting');
+  });
+
+  it('the Waiting tab reads only the page on screen, oldest first', async () => {
+    const f = feed(many, MANY);
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <HeldEnergyPage />);
+    const table = await screen.findByRole('table', {
+      name: 'Readings waiting for review, oldest first',
+    });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Meter 30248');
+    expect(within(table).getAllByRole('row')).toHaveLength(51);
+    expect(f.asked.length).toBeLessThanOrEqual(3);
+    expect(screen.getByText('Page 1 of 605')).toBeInTheDocument();
+  });
+
+  it('a note reads every page up to 1,000', async () => {
+    const f = feed(
+      (i) => item(NOW - HOUR, { deviceName: i === 449 ? 'Third page' : 'M', deviceId: 'mtr-1' }),
+      450,
+    );
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <HeldEnergyNote deviceIds={['mtr-1']} />);
+    await settled(qc);
+    expect(open(f.asked)).toHaveLength(3);
+    expect(note()).toHaveTextContent('450 readings need review (M, Third page');
+  });
+
+  it('keeps a decision that is still late after a month in the note', async () => {
+    const old = item(NOW - 40 * DAY, {
+      status: 'reviewed',
+      review: review(Date.now() - 30 * DAY, 'late'),
+    });
+    const { qc } = backend('engineer', list([], [old]).override);
+    wrap(qc, <HeldEnergyNote />);
+    await settled(qc);
+    expect(note()).toHaveTextContent('1 decision is not in the totals yet');
+  });
+});
+
+/* ---------- the page ---------- */
+
+describe('reviewed and checked', () => {
+  const again = (heldAgainOpen: boolean) =>
+    item(NOW, {
+      status: 'reviewed',
+      review: {
+        ...review(NOW, 'updated'),
+        decision: 'reject',
+        wrongReading: 'current',
+        heldAgainId: '1.7.8',
+        heldAgainOpen,
+      },
+    });
+  const log = async (heldAgainOpen: boolean) => {
+    const { qc } = backend('engineer', list([], [again(heldAgainOpen)]).override);
+    wrap(qc, <HeldEnergyPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
+    return screen.findByRole('table', { name: 'Decided readings, newest decision first' });
+  };
+
+  it('says a rejected jump is held again between the good readings', async () => {
+    expect(await log(true)).toHaveTextContent(
+      'The wrong reading is out. The energy between the good readings is held again.',
+    );
+  });
+
+  it('offers no link to a held-again reading that is closed', async () => {
+    const closed = again(false);
+    const override: Override = (m, path, b, h, url) =>
+      path.startsWith('/energy-guard/held/')
+        ? json({ ...closed, readings: [] })
+        : list([], [closed]).override(m, path, b, h, url);
+    const { qc } = backend('engineer', override);
+    wrap(qc, <HeldEnergyPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Decided' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^View / }));
+    expect(await screen.findByText('Decision')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Open the reading held again' })).toBeNull();
+  });
+
+  it('drops "may or may not have been saved" once the check has answered', async () => {
+    const { qc } = backend('engineer', (method) =>
+      method === 'POST' ? json({ message: 'Database unavailable' }, 503) : undefined,
+    );
+    wrap(qc, <HeldEnergyPage />);
+    const table = await screen.findByRole('table', {
+      name: 'Readings waiting for review, oldest first',
+    });
+    fireEvent.click(within(table).getAllByRole('button', { name: /^Review / })[0]!);
+    fireEvent.click(await screen.findByRole('radio', { name: /^Accept/ }));
+    fireEvent.change(screen.getByLabelText(/Why\? \(required\)/), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save decision' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, accept' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check whether it was saved' }));
+    expect(await screen.findByText(/it was not saved\. You can send it again/)).toBeVisible();
+    expect(screen.queryByText(/may or may not have been saved/)).toBeNull();
+  });
+});
