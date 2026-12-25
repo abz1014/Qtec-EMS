@@ -8,7 +8,10 @@
   -> pg_restore -Fc, keeping the owners (no -j: TimescaleDB restores must be single-process)
   -> timescaledb_post_restore() -> the database is given to the owner of schema app -> schema_migrations version must equal the highest db\migrations file (-SkipVersionCheck to skip, e.g.
   when restoring an older backup on purpose) -> check-ownership.sql, ending in "ready to start the services" or
-  "do not start the services" (exit code 1).
+  "do not start the services" (exit code 1). A pg_restore that ends early counts as a failure: the only accepted
+  non-zero end is exit code 1 after its closing line "errors ignored on restore".
+  -Target: small letters, digits and _, not starting with a digit, 63 characters at most; never postgres or a template.
+  -AdminDsn: after the ? only sslmode, sslrootcert, sslcert, sslkey, connect_timeout and application_name may follow.
   Expected, filtered pg_restore errors: 'extension "timescaledb" already exists' (step 3 created it) and its
   COMMENT ON EXTENSION. Anything else fails the restore.
   Password: PGPASSWORD, or -PasswordFile (first line), or inside the DSN.
@@ -19,7 +22,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Backup,
     [Parameter(Mandatory = $true)][string]$AdminDsn,
-    [Parameter(Mandatory = $true)][ValidatePattern('^[A-Za-z0-9_]+$')][string]$Target,
+    [Parameter(Mandatory = $true)][string]$Target,
     [switch]$Force,
     [string]$PasswordFile,
     [switch]$SkipVersionCheck,
@@ -41,6 +44,17 @@ $masked = $AdminDsn -replace '(://[^:/@]*):[^@]*@', '$1:****@' -replace '([?&]pa
 
 if (-not (Test-Path -LiteralPath $Backup)) { throw "dump not found: $Backup" }
 if ($AdminDsn -notmatch '^postgres(ql)?://') { throw 'AdminDsn must be a postgres:// URI' }
+# something like ?dbname=... (also %-encoded) would restore into another database than -Target
+foreach ($kv in @((($AdminDsn -split '\?', 2) + '')[1] -split '&' | Where-Object { $_ })) {
+    $key = ($kv -split '=', 2)[0]
+    if (@('sslmode', 'sslrootcert', 'sslcert', 'sslkey', 'connect_timeout', 'application_name') -cnotcontains $key) {
+        throw "AdminDsn may not carry '$key' after the ?. Nothing was restored."
+    }
+}
+# PostgreSQL cuts a name off at 63 characters and capitals get lost on the way: both would hit another database (-Force drops it)
+if ($Target -cnotmatch '^[a-z_][a-z0-9_]{0,62}$' -or @('postgres', 'template0', 'template1') -ccontains $Target) {
+    throw "'$Target' may not be the target: small letters, digits and _ only, not starting with a digit, 63 characters at most, and not a system database. Nothing was restored."
+}
 $tdsn = $AdminDsn -replace '^([a-z]+://[^/]*)/[^?]*', "`$1/$Target"
 if ($tdsn -notmatch "/$Target(\?|$)") { throw 'could not build target dsn (AdminDsn needs /dbname)' }
 
@@ -131,6 +145,10 @@ try {
         $bad | ForEach-Object { Write-Host $_ }
         throw "pg_restore reported unexpected errors (exit $rc)"
     }
+    # killed or crashed, pg_restore writes nothing: only its own closing line says it got to the end
+    if ($rc -ne 0 -and -not ($rc -eq 1 -and (Select-String -LiteralPath $errFile -Pattern 'errors ignored on restore' -Quiet))) {
+        throw "pg_restore ended early (exit $rc): the database is only half restored"
+    }
     if ($rc -ne 0) { Write-Host "[restore] pg_restore exit $rc, only expected extension errors seen" }
 }
 finally { Remove-Item -Force -ErrorAction SilentlyContinue $errFile }
@@ -144,13 +162,15 @@ Invoke-Psql $tdsn @'
 DO $$ DECLARE q text; BEGIN SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), pg_get_userbyid(nspowner)) INTO q FROM pg_namespace WHERE nspname = 'app'; IF q IS NOT NULL THEN EXECUTE q; END IF; END $$
 '@ | Out-Null
 
-if (-not $SkipVersionCheck) {
-    $want = (Get-ChildItem (Join-Path $PSScriptRoot '..\migrations') -Filter '*.up.sql' |
-        ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Measure-Object -Maximum).Maximum
-    $got = Invoke-Psql $tdsn "SELECT version::text || '/' || dirty::text FROM schema_migrations"
-    if ($got -ne "$want/false") { throw "schema_migrations is '$got', expected '$want/false'" }
-    Write-Host "[restore] schema_migrations version $want ok"
-}
+$want = (Get-ChildItem (Join-Path $PSScriptRoot '..\migrations') -Filter '*.up.sql' |
+    ForEach-Object { [int64]($_.Name -replace '_.*$', '') } | Measure-Object -Maximum).Maximum
+$got = Invoke-Psql $tdsn "SELECT version::text || '/' || dirty::text FROM schema_migrations"
+$misfit = ''
+if ($got -eq "$want/false") { Write-Host "[restore] schema_migrations version $want ok" }
+elseif (-not $SkipVersionCheck) { throw "schema_migrations is '$got', expected '$want/false'" }
+elseif ($got -like '*/true') { $misfit = "a migration stopped half way in this database (schema_migrations is '$got')" }
+elseif ([int64]($got -replace '/.*$', '') -gt $want) { $misfit = "this database is newer than the software (version $got, software $want)" }
+else { $misfit = "run the migrations first (version $got, software $want)" }
 Write-Host ('done in {0:N0} s (restore time, for the RTO figure in docs/backup-restore.md)' -f $sw.Elapsed.TotalSeconds)
 
 $report = @(& $psql -X -q -At -v ON_ERROR_STOP=1 -d $tdsn -f (Join-Path $PSScriptRoot 'check-ownership.sql'))
@@ -160,6 +180,10 @@ if ($checkRc -ne 0 -or $report.Count -eq 0 -or $report[0] -notlike 'OK:*') {
     Write-Host "[restore] RESULT: do not start the services on $Target. See docs\ops\restore-ownership.md." -ForegroundColor Red
     $why = if ($checkRc -ne 0 -or $report.Count -eq 0) { 'the ownership check could not run' } else { ($report | Select-Object -Skip 1 | ForEach-Object { $_.Trim(' -') }) -join '; ' }
     throw "do not start the services on ${Target}: $why"
+}
+if ($misfit) {
+    Write-Host "[restore] RESULT: do not start the services on ${Target}: $misfit." -ForegroundColor Red
+    throw "do not start the services on ${Target}: $misfit"
 }
 Write-Host "[restore] RESULT: ready to start the services on $Target." -ForegroundColor Green
 } finally {

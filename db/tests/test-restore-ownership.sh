@@ -25,16 +25,46 @@ cleanup() {
 }
 trap cleanup EXIT
 
-restore() { # <dump> <target>; output in $work/out, returns the script's exit code
+restore() { # <dump> <target> [force] [skipver] [admin-dsn]; output in $work/out, returns the script's exit code
+  local a="${5:-$ADMIN_DSN}" sh_opts=() ps_opts=()
+  [ -z "${3:-}" ] || { sh_opts+=(-f); ps_opts+=(-Force); }
+  [ -z "${4:-}" ] || { sh_opts+=(-S); ps_opts+=(-SkipVersionCheck); }
   if [ "${RESTORE:-sh}" = ps1 ]; then
     powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$scripts/restore.ps1")" -Backup "$(cygpath -w "$1")" \
-      -AdminDsn "$ADMIN_DSN" -Target "$2" >"$work/out" 2>&1
+      -AdminDsn "$a" -Target "$2" ${ps_opts[@]+"${ps_opts[@]}"} >"$work/out" 2>&1
   else
-    "$scripts/restore.sh" -b "$1" -a "$ADMIN_DSN" -t "$2" >"$work/out" 2>&1
+    "$scripts/restore.sh" -b "$1" -a "$a" -t "$2" ${sh_opts[@]+"${sh_opts[@]}"} >"$work/out" 2>&1
   fi
 }
 said() { tr -d '\r\n' < "$work/out" | grep -q -- "$1"; }
 backup() { rm -rf "$work/bk"; "$scripts/backup.sh" -d "$(dsn "$src")" -o "$work/bk" >"$work/out" 2>&1 || fail "backup"; dump="$(ls "$work"/bk/*.dump)"; }
+count() { q postgres -c "SELECT count(*) FROM pg_database WHERE datname = '$1'"; }
+# A pg_restore that stops early: it restores tables and rows but no keys or triggers, then ends the way FAKE says.
+# Reading the dump (the first option is not -Fc) goes to the real program.
+fake_pg_restore() {
+  local real; real="$(command -v "$(bin pg_restore)")"
+  mkdir -p "$work/fake" "$work/fakecmd"
+  printf '#!/usr/bin/env bash\nexec "%s" "$@"\n' "$(command -v "$(bin psql)")" > "$work/fake/psql"; chmod +x "$work/fake/psql"
+  cat > "$work/fake/pg_restore" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -Fc ] || exec "$real" "\$@"
+if [ "\$FAKE" = complete-with-errors ]; then "$real" "\$@"; echo "pg_restore: warning: errors ignored on restore: 1" >&2; exit 1; fi
+"$real" --section=pre-data --section=data "\$@"
+[ "\$FAKE" != killed ] || kill -9 \$\$
+exit "\$FAKE"
+EOF
+  chmod +x "$work/fake/pg_restore"
+  if [ "${RESTORE:-sh}" = ps1 ]; then
+    real="$(cygpath -w "$real")"
+    printf '%s\r\n' '@echo off' 'if "%~1"=="-Fc" goto restore' "\"$real\" %*" 'exit /b %errorlevel%' ':restore' \
+      'if not "%FAKE%"=="complete-with-errors" goto half' "\"$real\" %*" '1>&2 echo pg_restore: warning: errors ignored on restore: 1' 'exit /b 1' \
+      ':half' "\"$real\" --section=pre-data --section=data %*" 'if "%FAKE%"=="killed" exit /b -1' 'exit /b %FAKE%' > "$work/fakecmd/pg_restore.cmd"
+  fi
+}
+restore_with_fake() { # <how it ends> <dump> <target>
+  if [ "${RESTORE:-sh}" = ps1 ]; then FAKE="$1" PATH="$work/fakecmd:$PATH" restore "$2" "$3"
+  else FAKE="$1" PG_BIN="$work/fake" restore "$2" "$3"; fi
+}
 # the state an old --no-owner restore leaves: objects belong to the administrator, the jobs still to the application
 # (changing a table's owner also moves its policy jobs, so they are put back)
 old_way() { q "$1" -v app="$admin" -f "$scripts/repair-ownership.sql" >"$work/out" 2>&1 && q "$1" -c "UPDATE _timescaledb_config.bgw_job SET owner = '$app'::regrole WHERE id >= 1000"; }
@@ -76,6 +106,49 @@ restore "$dump" "$dst" || fail "restore failed"
 said "ready to start the services" || fail "the restore did not say it is ready"
 [ "$(rights "$dst")" = "$(rights "$src")" ] || fail "rights on functions or tables differ from the source"
 works_as_app "$dst"
+q postgres -c "DROP DATABASE $dst"
+
+echo "2b. a restore that stops half way is never ready"
+fake_pg_restore
+for how in 1 137 killed; do
+  if restore_with_fake "$how" "$dump" "$dst"; then fail "a half restore (pg_restore ends: $how) succeeded"; fi
+  said "ready to start the services" && fail "a half restore (pg_restore ends: $how) is called ready"
+  said "ended early" || fail "no message about the early end ($how)"
+  q postgres -c "DROP DATABASE $dst"
+done
+restore_with_fake complete-with-errors "$dump" "$dst" || fail "a complete restore with ignored errors was refused"
+said "ready to start the services" || fail "a complete restore with ignored errors is not ready"
+q postgres -c "DROP DATABASE $dst"
+
+echo "2c. names and addresses that would hit another database are refused"
+rows="$(q "$src" -c "SELECT count(*) FROM counter_reading")"
+for bad in "Bad_$dst" "1$dst" "e2t_$(printf 'a%.0s' $(seq 60))" postgres template1; do
+  if restore "$dump" "$bad"; then fail "target $bad was accepted"; fi
+  said "may not be the target" || fail "target $bad: not refused for its name"
+done
+sep='?'; case "$ADMIN_DSN" in *'?'*) sep='&';; esac
+for extra in "dbname=$src" "db%6Eame=$src" "host=example.invalid"; do
+  if restore "$dump" "$dst" "" "" "$ADMIN_DSN$sep$extra"; then fail "admin address with $extra was accepted"; fi
+  said "may not carry" || fail "admin address with $extra: not refused for it"
+done
+[ "$(count "$dst")" = 0 ] || fail "a database was created by a refused restore"
+[ "$(q "$src" -c "SELECT count(*) FROM counter_reading")" = "$rows" ] || fail "a refused restore wrote into the source"
+
+echo "2d. -SkipVersionCheck still says when the database and the software do not fit"
+latest="$(q "$src" -c "SELECT version FROM schema_migrations")"
+for v in "$((latest - 1))" 999; do
+  q "$src" -c "UPDATE schema_migrations SET version = $v"
+  backup
+  if restore "$dump" "$dst" "" skipver; then fail "version $v: the restore succeeded"; fi
+  said "ready to start the services" && fail "version $v is called ready"
+  if [ "$v" = 999 ]; then said "newer than the software" || fail "version $v: no 'newer' message"
+  else said "run the migrations first" || fail "version $v: no 'migrations first' message"; fi
+  q postgres -c "DROP DATABASE $dst"
+done
+q "$src" -c "UPDATE schema_migrations SET version = $latest"
+backup
+restore "$dump" "$dst" "" skipver || fail "same version with -SkipVersionCheck failed"
+said "ready to start the services" || fail "same version with -SkipVersionCheck is not ready"
 
 echo "3. a copy made the old way (everything owned by the administrator) is reported, then repaired"
 old_way "$dst" || fail "could not break the copy"

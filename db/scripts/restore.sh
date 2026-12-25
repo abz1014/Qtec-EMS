@@ -10,6 +10,10 @@
 #   6 SELECT timescaledb_post_restore(), then the database is given to the owner of schema app
 #   7 schema_migrations version == highest db/migrations file (skip with -S)
 #   8 check-ownership.sql: "ready to start the services" or "do not start the services" (exit code 1)
+# A pg_restore that ends early is a failure: the only accepted non-zero end is exit code 1 after its closing line
+# "errors ignored on restore". <target-db>: small letters, digits and _, not starting with a digit, 63 characters at
+# most, never postgres or a template. After the ? of <admin-dsn> only sslmode, sslrootcert, sslcert, sslkey,
+# connect_timeout and application_name may follow.
 # Expected, filtered errors (the extension already exists because step 3 created it):
 #   'extension "timescaledb" already exists' and the matching COMMENT ON EXTENSION. Anything else fails.
 # Password: PGPASSWORD, -p <file>, or inside the DSN. PG_BIN optional (dir of pg_restore/psql).
@@ -24,7 +28,10 @@ done
 if [ -z "$dump" ] || [ -z "$admin" ] || [ -z "$target" ]; then
   echo "usage: $0 -b <dump> -a <admin-dsn> -t <target-db> [-f] [-p <password-file>] [-S] [-C]" >&2; exit 2
 fi
-case "$target" in *[!A-Za-z0-9_]*|'') echo "target db name must match [A-Za-z0-9_]+" >&2; exit 2;; esac
+# PostgreSQL cuts a name off at 63 characters: the restore (with -f: the drop) would hit another database
+if ! (LC_ALL=C; [[ "$target" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]) || [[ "$target" =~ ^(postgres|template0|template1)$ ]]; then
+  echo "'$target' may not be the target: small letters, digits and _ only, not starting with a digit, 63 characters at most, and not a system database. Nothing was restored." >&2; exit 2
+fi
 [ -f "$dump" ] || { echo "dump not found: $dump" >&2; exit 1; }
 
 bin() { if [ -n "${PG_BIN:-}" ]; then echo "$PG_BIN/$1"; else echo "$1"; fi; }
@@ -37,6 +44,14 @@ mask() { sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1***
 
 # target DSN = admin DSN with the database replaced (URI form only: postgres://user@host:port/db?opts)
 case "$admin" in postgres://*|postgresql://*) ;; *) echo "admin dsn must be a postgres:// URI" >&2; exit 2;; esac
+# something like ?dbname=... (also %-encoded) would restore into another database than <target-db>
+case "$admin" in
+  *\?*) IFS='&' read -r -a extras <<< "${admin#*\?}"
+    for kv in ${extras[@]+"${extras[@]}"}; do
+      case "${kv%%=*}" in ''|sslmode|sslrootcert|sslcert|sslkey|connect_timeout|application_name) ;;
+        *) echo "admin dsn may not carry '${kv%%=*}' after the ?. Nothing was restored." >&2; exit 2;; esac
+    done;;
+esac
 tdsn="$(printf '%s' "$admin" | sed -E "s#^([a-z]+://[^/]*)/[^?]*#\1/$target#")"
 case "$tdsn" in *"/$target"|*"/$target?"*) ;; *) echo "could not build target dsn (admin dsn needs /dbname)" >&2; exit 2;; esac
 psqla() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$admin" "$@"; }
@@ -93,6 +108,10 @@ set -e
 # filter expected harmless errors; pg_restore prints "pg_restore: error: could not execute query: ERROR: ..." + context lines
 bad="$(grep -vE 'extension "timescaledb" already exists|^Command was: (CREATE EXTENSION|COMMENT ON EXTENSION)|^pg_restore: (error: could not execute query: ERROR:  extension "timescaledb" already exists|warning: errors ignored on restore)|^pg_restore: (while PROCESSING TOC|from TOC entry .*(EXTENSION|COMMENT))|^[[:space:]]*$' "$errs" || true)"
 if [ -n "$bad" ]; then echo "$bad" >&2; echo "pg_restore reported unexpected errors (rc=$rc)" >&2; exit 1; fi
+# killed or crashed, pg_restore writes nothing: only its own closing line says it got to the end
+if [ "$rc" -ne 0 ] && ! { [ "$rc" -eq 1 ] && grep -q 'errors ignored on restore' "$errs"; }; then
+  echo "pg_restore ended early (rc=$rc): the database is only half restored" >&2; exit 1
+fi
 if [ "$rc" -ne 0 ]; then echo "[restore] pg_restore rc=$rc, only expected extension errors seen"; fi
 
 psqlt -c "SELECT timescaledb_post_restore()" >/dev/null
@@ -103,17 +122,22 @@ psqlt <<'SQL'
 DO $$ DECLARE q text; BEGIN SELECT format('ALTER DATABASE %I OWNER TO %I', current_database(), pg_get_userbyid(nspowner)) INTO q FROM pg_namespace WHERE nspname = 'app'; IF q IS NOT NULL THEN EXECUTE q; END IF; END $$;
 SQL
 
-if [ "$skipver" = 0 ]; then
-  want="$(for f in "$here"/../migrations/*.up.sql; do b="$(basename "$f")"; echo $((10#${b%%_*})); done | sort -n | tail -n 1)"
-  got="$(psqlt -c "SELECT version::text || '/' || dirty::text FROM schema_migrations")"
-  [ "$got" = "$want/false" ] || { echo "schema_migrations is '$got', expected '$want/false'" >&2; exit 1; }
-  echo "[restore] schema_migrations version $want ok"
+want="$(for f in "$here"/../migrations/*.up.sql; do b="$(basename "$f")"; echo $((10#${b%%_*})); done | sort -n | tail -n 1)"
+got="$(psqlt -c "SELECT version::text || '/' || dirty::text FROM schema_migrations" | tr -d '\r')"
+misfit=""
+if [ "$got" = "$want/false" ]; then echo "[restore] schema_migrations version $want ok"
+elif [ "$skipver" = 0 ]; then echo "schema_migrations is '$got', expected '$want/false'" >&2; exit 1
+elif [ "${got#*/}" = true ]; then misfit="a migration stopped half way in this database (schema_migrations is '$got')"
+elif [ "${got%/*}" -gt "$want" ]; then misfit="this database is newer than the software (version $got, software $want)"
+else misfit="run the migrations first (version $got, software $want)"
 fi
 echo "done in $((SECONDS - start_s)) s (restore time, for the RTO figure in docs/backup-restore.md)"
 
 report="$(psqlt -f "$here/check-ownership.sql" | tr -d '\r')" || report="NOT OK: the ownership check could not run"
 printf '%s\n' "$report" | sed 's/^/[restore] /'
 case "$report" in
-  OK:*) echo "[restore] RESULT: ready to start the services on $target." ;;
+  OK:*)
+    [ -z "$misfit" ] || { echo "[restore] RESULT: do not start the services on $target: $misfit." >&2; exit 1; }
+    echo "[restore] RESULT: ready to start the services on $target." ;;
   *) echo "[restore] RESULT: do not start the services on $target (reasons above). See docs/ops/restore-ownership.md." >&2; exit 1 ;;
 esac
