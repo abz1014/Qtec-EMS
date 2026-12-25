@@ -42,7 +42,16 @@ func TestEnqueueDoesNotWaitForAStalledBufferAppend(t *testing.T) {
 	release := func() { once.Do(func() { close(sb.release) }) }
 	t.Cleanup(release) // runs before the cleanup of start, which waits for Run
 
-	r.s.Enqueue(model.Batch{Counters: counters(0, 10)})
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		r.s.Enqueue(model.Batch{Counters: counters(0, 10)})
+	}()
+	select {
+	case <-first:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first Enqueue did not return")
+	}
 	select {
 	case <-sb.started:
 	case <-time.After(30 * time.Second):

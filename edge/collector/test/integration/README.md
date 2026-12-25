@@ -8,7 +8,7 @@ End-to-end tests that run the real collector (`internal/app`) against
   database to simulate outages.
 
 Timing is fast: fast poll 200 ms, slow poll 1 s, sample interval 1 s, request
-timeout 150 ms with 1 retry.
+timeout 150 ms (test 10: 5 s) with 1 retry.
 
 ## Running
 
@@ -47,5 +47,5 @@ the rest run in parallel, each with its own database, simulators and proxy.
 | 7 | `TestStartWithDBDown` | start with the DB unreachable, then sync and backfill; older rows replayed, all 16 counters present |
 | 8 | `TestRestartWhileDBDown` | stop with a non-empty buffer, second instance on the same SQLite file replays; DB rows == rows enqueued by both instances |
 | 9 | `TestCounterResetEvent` | lowering `e_act_del` stores the raw lower value and emits one `counter_reset` (prev/new as strings) |
-| 10 | `TestTinyBufferEvictsSamplesFirst` | 1 MB buffer (the config minimum) overflowed by 16 devices at 200 ms sampling: only samples evicted, every enqueued counter row stored, every device still polled while the buffer is full, at most 300 Modbus requests on the line between two counter rows of a meter, `buffer_eviction` events account for every evicted row |
+| 10 | `TestTinyBufferEvictsSamplesFirst` | 1 MB buffer (the config minimum) overflowed by 16 devices at 200 ms sampling: only samples evicted, every enqueued counter row stored or still in the buffer, every device still polled while the buffer is full, at most 300 Modbus requests on the line between two counter rows of a meter, `buffer_eviction` events account for every evicted row |
 | 11 | every test (cleanup in `startSim`) | `WriteAttempts()==0` and only function codes 3/4 reached any simulator |

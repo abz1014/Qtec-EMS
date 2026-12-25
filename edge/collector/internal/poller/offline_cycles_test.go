@@ -163,8 +163,7 @@ func TestConnectionFailureCountsForEveryMeter(t *testing.T) {
 			attempts++
 		}
 	}
-	assert.Positive(t, attempts)
-	assert.LessOrEqual(t, attempts, 3)
+	assert.Equal(t, 3, attempts)
 
 	lr.setConnErr(false)
 	require.Eventually(t, func() bool { return len(h.sink.events(model.EventLineRestored, "")) == 2 },

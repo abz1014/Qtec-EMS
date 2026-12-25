@@ -282,11 +282,14 @@ func TestTinyBufferEvictsSamplesFirst(t *testing.T) {
 	// Far is measured in Modbus requests sent on the line in between, not in
 	// seconds, so it does not depend on the speed of the machine: a healthy run
 	// has about 100 to 120 of them, a meter left out for 20 s over 1000.
+	// Not caught here: the whole line stopped for 10 s, or every second reading
+	// lost before it is handed on to the sink.
 	const maxRequestsBetween = 300
 	var reqTimes []time.Time
 	for _, q := range sim.Requests() {
 		reqTimes = append(reqTimes, q.Time)
 	}
+	require.NotEmpty(t, reqTimes)
 	slices.SortFunc(reqTimes, time.Time.Compare)
 	requestsUpTo := func(at time.Time) int {
 		return sort.Search(len(reqTimes), func(i int) bool { return reqTimes[i].After(at) })
