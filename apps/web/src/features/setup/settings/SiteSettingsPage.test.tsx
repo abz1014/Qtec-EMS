@@ -607,6 +607,50 @@ describe('SiteSettingsPage', () => {
     expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
   });
 
+  it('the stored number typed after a reload is no change, and is not written back later', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    type(EMISSION, '0.4');
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    type(EMISSION, '0.55');
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+    await reload(qc, { emissionFactorKgPerKwh: 0.7 });
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.7');
+    type(TOLERANCE, '2');
+    save();
+    await waitFor(() =>
+      expect(puts(calls)).toEqual([{ energyGuardTolerance: 2, energyGuardToleranceWas: null }]),
+    );
+  });
+
+  /** A types 0.4, B saves 0.55, A's page reads it, A types the first number back on purpose. */
+  const typedBackOnPurpose = async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(EMISSION);
+    type(EMISSION, '0.4');
+    await reload(qc, { emissionFactorKgPerKwh: 0.55 });
+    type(EMISSION, '0.45');
+    return qc;
+  };
+
+  it('a number typed back on purpose stays through a read of another setting', async () => {
+    const qc = await typedBackOnPurpose();
+    await reload(qc, { demandIntervalMin: 15 });
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.45');
+  });
+
+  it('a number typed back on purpose stays when the save fails', async () => {
+    await typedBackOnPurpose();
+    serve((method) =>
+      method === 'PUT' ? Promise.resolve(new Response('{}', { status: 503 })) : null,
+    );
+    save();
+    expect(await screen.findByRole('alert')).toHaveTextContent('may or may not');
+    expect(screen.getByLabelText(EMISSION)).toHaveValue('0.45');
+  });
+
   it('forgets what was typed when the site is switched', async () => {
     const answer = (body: unknown) => new Response(JSON.stringify(body));
     const { qc, calls } = backend('admin', (method, path) => {
