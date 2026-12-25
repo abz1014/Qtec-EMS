@@ -36,6 +36,7 @@ import {
   type AlarmDbKind,
   type AlarmInstanceRecord,
   type AlarmPickupInput,
+  type AlarmPeak,
 } from '../app-db/alarm.repositories';
 import { DuplicateError, SettingsRepository } from '../app-db/app.repositories';
 import { AppConfig } from '../config';
@@ -47,6 +48,13 @@ import { dbErrorCode, isPermanentDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { HeldReadings } from './held-readings';
 import { CatchUpHistory } from './catchup-history';
+import {
+  endedAndCameBack,
+  incidentEnd,
+  MAX_MISSING_MIN,
+  recordedEnd,
+  SeenMinutes,
+} from './engine/outage';
 import { incidentSnapshotToDto, snapshotToDto, type DtoNames, type LiveMeta } from './alarm-mapper';
 import { NO_REFS, refsFromTags, withSiteLimits, type DeviceRefs } from './device-refs';
 import { readSiteLimits } from '../settings/site-limits';
@@ -69,6 +77,7 @@ import {
   planWindow,
   readPairs,
   replayWindow,
+  wholeMinutes,
   type CatchUpWindow,
 } from './engine/catchup';
 import {
@@ -76,6 +85,7 @@ import {
   COMM_HOLD_MS,
   LEVEL_RAISED_NOTE,
   RULE_REMOVED_NOTE,
+  END_NOT_KNOWN_NOTE,
 } from './engine/engine';
 import {
   PRIORITY_ORDER,
@@ -99,6 +109,17 @@ import { SystemHealthChecks } from './system-health.checks';
 
 /** `detail.clearReason` of a row closed at start-up for housekeeping (migrated, duplicate): not a recovery either. */
 const STARTUP_CLOSE = 'startup_close';
+
+/** A recheck cleared the row without seeing it end (`recordedEnd`). */
+const notSeen = (row: AlarmInstanceRecord): boolean =>
+  row.detail?.['endNotSeen'] === true && !row.detail['clearReason'];
+
+/** How a replayed occurrence really ended; `raised` = the alarm level took over. */
+interface EpisodeEnd {
+  instance: InstanceSnapshot;
+  at: number;
+  raised: boolean;
+}
 
 export const TICK_MS = 1000;
 export const TOUCH_MS = 5000;
@@ -359,6 +380,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
   private shelfInfo = new Map<string, { by: string; actorId: string | null; note: string }>();
+  /** Which stored minutes each window of this start had, by window start: an end after a hole is not real. */
+  private seenByWindow = new Map<number, SeenMinutes>();
+  /** The windows replayed by this start. */
+  private replayedWindows: PendingWindow[] = [];
+  /** The window being replayed has to stay on record: an older one could change what it says. */
+  private holdWindow = false;
+  private recheckFrom = 0;
   /** `<engine rule>|<device>` -> keys of its levels (highlight groups). */
   private groups = new Map<string, Set<string>>();
   private published = new Map<string, boolean>();
@@ -1269,7 +1297,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           this.deferredIncidentCloses.add(inc.id);
           continue;
         }
-        await this.incidents.close(inc.id, new Date(now));
+        // SQL Server cannot mark an end: it keeps the restart time, as before
+        if (!this.incidents.correctEnd) {
+          await this.incidents.close(inc.id, new Date(now));
+          continue;
+        }
+        // owner answers 196 and 201: the real end where the rows have it, else the restart, marked approximate
+        // (the recheck may still find it: `correctIncidentEnds`)
+        const ends: (number | null)[] = [];
+        for (const id of (await this.incidents.get(inc.id))?.alarmIds ?? []) {
+          const row = await this.instances.get(id);
+          ends.push(row ? recordedEnd(row, now) : null);
+        }
+        const end = incidentEnd(ends, now, inc.startedAt.getTime());
+        await this.incidents.close(inc.id, new Date(end.endedAt), end.approximate);
       }
     }
   }
@@ -1443,9 +1484,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         throw new Error('the catch-up windows could not be put on record');
     }
     // every window is tried; one that fails stays on record and does not hold the ones behind it
+    this.replayedWindows = [];
     for (const win of [...this.pendingWindows]) {
       let done = false;
       this.applyStarted = false;
+      this.holdWindow = false;
       for (let attempt = 1; attempt <= 3 && !this.stopped && !done; attempt++) {
         try {
           await this.catchUp(now, {
@@ -1472,6 +1515,18 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         );
         continue;
       }
+      // it waits for an older window that is still on record
+      if (this.holdWindow) continue;
+      this.replayedWindows.push(win);
+      try {
+        await this.correctIncidentEnds(this.replayedWindows, win);
+        // an end proven now waits for an older window: this one is needed again then
+        if (this.holdWindow) continue;
+      } catch (e) {
+        // the window stays on record, so the correction is tried again at the next start
+        this.log.error(`alarm catch-up: incident ends not corrected: ${(e as Error).message}`);
+        continue;
+      }
       this.pendingWindows.splice(this.pendingWindows.indexOf(win), 1);
       await this.savePending();
     }
@@ -1479,9 +1534,241 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.catchUpDone = true;
   }
 
+  /**
+   * Owner answers 196 and 201: an end marked approximate is replaced once the recorded minutes give the real end of
+   * every alarm of the incident. Only windows before that end (the restart that closed it) say anything about it.
+   */
+  private async correctIncidentEnds(
+    windows: readonly PendingWindow[],
+    current: PendingWindow,
+  ): Promise<void> {
+    const { incidents } = this;
+    if (!incidents.correctEnd || !incidents.approximateEnds || windows.length === 0) return;
+    const since = new Date(Math.min(...windows.map((w) => w.from)));
+    for (const siteId of this.dirs.keys()) {
+      for (const inc of await incidents.approximateEnds(siteId, since)) {
+        const restart = inc.endedAt!.getTime();
+        const before = windows.filter((w) => w.from < restart);
+        if (before.length === 0) continue;
+        const ends: (number | null)[] = [];
+        const open: AlarmInstanceRecord[] = [];
+        for (const id of (await incidents.get(inc.id))?.alarmIds ?? []) {
+          const row = await this.instances.get(id);
+          // on at the restart, cleared later by live readings, or cleared by a recheck that did not see it end:
+          // only the recorded minutes can say when it ended
+          if (row && (!row.clearedAt || row.clearedAt.getTime() > restart || notSeen(row)))
+            open.push(row);
+          else ends.push(row ? recordedEnd(row, restart) : null);
+        }
+        const found = await this.endsFromHistory(open, before);
+        for (const row of open) ends.push(found.get(row.id) ?? null);
+        const end = incidentEnd(ends, restart, inc.startedAt.getTime());
+        // a window still on record that begins before this end could hold an earlier one
+        if (end.approximate) continue;
+        const waiting = this.pendingWindows.filter((w) => w !== current && w.from < end.endedAt);
+        if (waiting.length > 0) {
+          // only an end found in this window or after it needs this window again
+          if (end.endedAt >= current.from && waiting.some((w) => w.from < current.from))
+            this.holdWindow = true;
+          continue;
+        }
+        await incidents.correctEnd(inc.id, new Date(end.endedAt));
+        // the incident's end is proven and exact now, so nothing reads these marks again
+        for (const row of open)
+          if (notSeen(row)) await this.instances.setDetail(row.id, { endNotSeen: false });
+      }
+    }
+  }
+
+  /**
+   * When each of these alarms ended according to the stored minutes: a core of its own, holding only them, replays
+   * the windows and writes nothing. So the answer does not depend on what the live readings did since.
+   */
+  private async endsFromHistory(
+    rows: readonly AlarmInstanceRecord[],
+    windows: readonly PendingWindow[],
+  ): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    const history = this.catchUpHistory;
+    if (!history || rows.length === 0) return out;
+    const { replayable } = partitionRules(this.engineRules.values());
+    const alarms = rows.flatMap((row) => {
+      const engineId = this.engineIdOfRow(row);
+      const rule = replayable.find((r) => r.id === engineId);
+      // a row raised under other settings cannot be followed with today's
+      return rule && this.sameRule(row, engineId!) ? [{ row, rule }] : [];
+    });
+    for (const win of [...windows].sort((a, b) => a.from - b.from)) {
+      // only alarms already on when the window begins (and not yet cleared then)
+      const here = alarms.filter(
+        (a) =>
+          a.row.startedAt.getTime() < win.from &&
+          !(a.row.clearedAt && a.row.clearedAt.getTime() <= win.from) &&
+          !out.has(a.row.id),
+      );
+      if (here.length === 0) continue;
+      // with the other levels of the same limit: a warning that was raised to alarm level did not end
+      const rules = replayable.flatMap((rule) => {
+        const devices = here
+          .filter((a) => baseRuleId(a.rule.id) === baseRuleId(rule.id))
+          .map((a) => a.row.deviceId);
+        return devices.length > 0 ? [{ ...rule, deviceIds: [...new Set(devices)] }] : [];
+      });
+      const core = new AlarmEngineCore({}, { newIncidentId: randomUUID });
+      core.setDeviceInfo(this.deviceInfo);
+      core.setRules(rules, win.from);
+      core.setDisabledDevices(this.retiredIds, win.from);
+      const ids = new Map<string, string>();
+      const snaps: Partial<InstanceSnapshot>[] = here.map(({ row, rule }) => {
+        const level = engineLevel(rule.type, row.level);
+        ids.set(`${rule.id}|${row.deviceId}|${level}`, row.id);
+        return {
+          ruleId: rule.id,
+          deviceId: row.deviceId,
+          level,
+          state: 'active_unacked' as const,
+          episode: 1,
+          occurrences: 1,
+          startedAt: row.startedAt.getTime(),
+          priority: row.priority,
+          setpoint: row.setpoint,
+          tagKey: row.tagKey,
+          direction: engineDirection(row.direction),
+        };
+      });
+      core.restore(snaps, win.from);
+      const pairs = readPairs(rules);
+      const seen = this.seenByWindow.get(win.from);
+      if (seen && !win.truncated) await this.markOffBefore(seen, rules, snaps, win.from);
+      await replayWindow(
+        core,
+        { fromMs: win.from, toMs: win.to },
+        pairs,
+        (from, to) => history.buckets(pairs, new Date(from), new Date(to)),
+        (output) => {
+          for (const c of output.commands) {
+            if (c.kind !== 'upsert' || c.transition?.kind !== 'dropout') continue;
+            const id = ids.get(c.instance.key);
+            if (id === undefined) continue;
+            ids.delete(c.instance.key);
+            // a level raised or a rule gone: the condition did not end
+            const { note } = c.transition;
+            if (note === LEVEL_RAISED_NOTE || note === RULE_REMOVED_NOTE) continue;
+            const { key, ruleId, deviceId } = c.instance;
+            if (seen && this.seenEnd(seen, key, ruleId, deviceId, c.transition.at))
+              out.set(id, c.transition.at);
+          }
+        },
+      );
+    }
+    return out;
+  }
+
+  /** The rule still has the settings the row was raised under: a changed limit would judge its old minutes anew. */
+  private sameRule(row: AlarmInstanceRecord, engineId: string): boolean {
+    const entry = this.ruleEntries.get(baseRuleId(engineId)) ?? this.ruleEntries.get(engineId);
+    return row.ruleRevision === entry?.revision;
+  }
+
+  /**
+   * The stored minutes show the alarm on up to its end: not a hole and then a normal value, and not an end at the
+   * window's start of an alarm the minutes before it already show as ended.
+   */
+  private seenEnd(
+    seen: SeenMinutes,
+    key: string,
+    ruleId: string,
+    deviceId: string,
+    at: number,
+  ): boolean {
+    const rule = this.engineRules.get(ruleId);
+    if (!rule || at <= (seen.offBefore.get(key) ?? -Infinity)) return false;
+    return seen.before(
+      readPairs([{ ...rule, deviceIds: [deviceId] }]),
+      at,
+      Math.max(1, wholeMinutes(rule.delayOffS) / 60),
+    );
+  }
+
+  /**
+   * Replays the few minutes before a window over the alarms that are on at its start (`snaps`, rules as a replay
+   * counts them). One that is off at the end of them, for more than the minutes a hole may hide, ended earlier.
+   */
+  private async markOffBefore(
+    seen: SeenMinutes,
+    rules: readonly EngineRule[],
+    snaps: readonly Partial<InstanceSnapshot>[],
+    from: number,
+  ): Promise<void> {
+    const history = this.catchUpHistory;
+    const on = snaps.filter((s) => rules.some((r) => r.id === s.ruleId));
+    if (!history || on.length === 0) return;
+    const used = rules.flatMap((rule) => {
+      const devices = on.filter((s) => baseRuleId(s.ruleId!) === baseRuleId(rule.id));
+      return devices.length > 0
+        ? [{ ...rule, deviceIds: [...new Set(devices.map((s) => s.deviceId!))] }]
+        : [];
+    });
+    /** Normal minutes that end an alarm of this rule. */
+    const needs = (ruleId: string): number =>
+      (used.find((r) => r.id === ruleId)?.delayOffS ?? 0) / 60 + 1;
+    const look = Math.max(...used.map((r) => needs(r.id))) + MAX_MISSING_MIN + 1;
+    const start = from - look * BUCKET_MS;
+    const core = new AlarmEngineCore({}, { newIncidentId: randomUUID });
+    core.setDeviceInfo(this.deviceInfo);
+    core.setRules(used, start);
+    core.setDisabledDevices(this.retiredIds, start);
+    core.restore(
+      on.filter((s) => (s.startedAt ?? 0) < start),
+      start,
+    );
+    const pairs = readPairs(used);
+    const ended = new Map<string, { at: number; ruleId: string }>();
+    await replayWindow(
+      core,
+      { fromMs: start, toMs: from },
+      pairs,
+      (a, b) => history.buckets(pairs, new Date(a), new Date(b)),
+      (out) => {
+        for (const c of out.commands) {
+          if (c.kind !== 'upsert' || !c.transition) continue;
+          const { key, ruleId } = c.instance;
+          const { kind, note, at } = c.transition;
+          if (kind === 'pickup') ended.delete(key);
+          else if (kind === 'dropout' && note !== RULE_REMOVED_NOTE) ended.set(key, { at, ruleId });
+        }
+      },
+    );
+    for (const [key, e] of ended) {
+      const delay = (needs(e.ruleId) - 1) * BUCKET_MS;
+      // normal since before the minutes a hole may hide: the end at the window's start is not the real one
+      if (e.at - delay < from - MAX_MISSING_MIN * BUCKET_MS) seen.offBefore.set(key, from + delay);
+    }
+  }
+
+  /**
+   * Closes an incident a recheck wrote: at the last real end of its alarms, else at `at` marked approximate (an
+   * alarm still on, its end not known, or a hole before it). SQL Server cannot mark: it closes at `at`, as before.
+   */
+  private async closeRecheckIncident(id: string, at: Date): Promise<void> {
+    if (!this.incidents.correctEnd) {
+      await this.incidents.close(id, at);
+      return;
+    }
+    const inc = await this.incidents.get(id);
+    if (!inc || inc.endedAt) return;
+    const ends: (number | null)[] = [];
+    for (const alarmId of inc.alarmIds) {
+      const row = await this.instances.get(alarmId);
+      ends.push(row ? recordedEnd(row, at.getTime()) : null);
+    }
+    const end = incidentEnd(ends, at.getTime(), inc.startedAt.getTime());
+    await this.incidents.close(id, new Date(end.endedAt), end.approximate);
+  }
+
   private async closeDeferredIncidents(now: number): Promise<void> {
     for (const id of [...this.deferredIncidentCloses]) {
-      await this.incidents.close(id, new Date(now));
+      await this.closeRecheckIncident(id, new Date(now));
       this.deferredIncidentCloses.delete(id);
     }
   }
@@ -1663,7 +1950,29 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // recorded window ending now, and it is still an old one)
     const newest = win.newest === true;
     const oldSuffix = `#old${win.fromMs}`;
-    const applied = (key: string): string => (newest ? key : `${key}${oldSuffix}`);
+    /**
+     * Owner answer 182, old windows only: an alarm on now that was on before the window is watched too. `split`
+     * holds the ones the data shows ended and came back; their real times go on the live record and a new one.
+     */
+    const watched = new Map(
+      newest
+        ? []
+        : this.engine
+            .snapshots()
+            .filter(
+              (s) => ids.has(s.ruleId) && isActiveState(s.state) && (s.startedAt ?? 0) < win.fromMs,
+            )
+            .map((s) => [s.key, s] as const),
+    );
+    if (watched.size > 0) core.restore([...watched.values()], win.fromMs);
+    const split = new Set<string>();
+    const applied = (key: string): string =>
+      newest || split.has(key) ? key : `${key}${oldSuffix}`;
+    /** The live engine still has the alarm the window began with. */
+    const stillOpen = (key: string): boolean => {
+      const live = this.engine.snapshot(key);
+      return !!live && isActiveState(live.state) && live.startedAt === watched.get(key)?.startedAt;
+    };
     if (newest)
       core.restore(
         // Only alarms that began before the window: one that began inside it was written by an earlier, interrupted
@@ -1687,6 +1996,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // phase 1: read and replay everything; apply nothing
       const stored = await this.storedStarts(win, !newest);
       const pairs = readPairs(replayable);
+      const seen = new SeenMinutes();
+      // the minutes just before the window: an end at its start is real only when they are there. A window cut to
+      // the newest 24 hours has none: what came before the cut was never looked at.
+      if (!win.truncated) {
+        const off = Math.max(1, ...replayable.map((r) => r.delayOffS / 60 + 1));
+        const since = win.fromMs - (off + MAX_MISSING_MIN) * 60_000;
+        seen.add(await history.buckets(pairs, new Date(since), new Date(win.fromMs)));
+      }
+      this.seenByWindow.set(win.fromMs, seen);
+      this.recheckFrom = win.fromMs;
+      if (!win.truncated) {
+        const on = this.engine
+          .snapshots()
+          .filter(
+            (s) => ids.has(s.ruleId) && isActiveState(s.state) && (s.startedAt ?? 0) < win.fromMs,
+          );
+        await this.markOffBefore(seen, replayable, on, win.fromMs);
+      }
       rows = (
         await replayWindow(
           core,
@@ -1694,11 +2021,64 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           pairs,
           async (from, to) => {
             if (this.stopped) throw new Error('the service is stopping');
-            return history.buckets(pairs, new Date(from), new Date(to));
+            const got = await history.buckets(pairs, new Date(from), new Date(to));
+            seen.add(got);
+            return got;
           },
           (out) => outputs.push(out),
         )
       ).rows;
+
+      /** When each split alarm really ended and came back, and the row it had. */
+      const splits = new Map<string, { oldId: string; endAt: number; returnAt: number }>();
+      for (const [key, before] of watched) {
+        const after = core.snapshot(key);
+        // ended and came back; otherwise the record stays as it is (today's behaviour)
+        if (!after || !endedAndCameBack(after, win.fromMs) || !stillOpen(key)) continue;
+        let endAt: number | undefined;
+        let returnAt: number | undefined;
+        for (const out of outputs)
+          for (const c of out.commands) {
+            if (c.kind !== 'upsert' || c.instance.key !== key || !c.transition) continue;
+            if (c.transition.kind === 'dropout') endAt ??= c.transition.at;
+            else if (c.transition.kind === 'pickup' && endAt !== undefined)
+              returnAt = c.transition.at;
+          }
+        const oldId = this.meta.get(key)?.id;
+        if (endAt === undefined || returnAt === undefined || !oldId) continue;
+        if (!this.seenEnd(seen, key, before.ruleId, before.deviceId, endAt)) continue;
+        const row = await this.instances.get(this.rowOf(oldId));
+        if (row && !this.sameRule(row, before.ruleId)) continue;
+        // an older window still on record could hold an earlier end: it goes first, this one waits for it
+        const started = before.startedAt ?? 0;
+        if (this.pendingWindows.some((w) => w.from < win.fromMs && w.to > started)) {
+          this.holdWindow = true;
+          continue;
+        }
+        // the new record stays shelved under the operator's own name and note
+        if (row?.shelvedUntil && !this.shelfInfo.has(key))
+          this.shelfInfo.set(key, {
+            by: row.shelvedBy ?? 'system',
+            actorId: null,
+            note: row.shelveNote ?? '',
+          });
+        split.add(key);
+        splits.set(key, { oldId: this.rowOf(oldId), endAt, returnAt });
+      }
+      // when each pick-up of the replay really ended (not by the end of the window)
+      const ends = new Map<EngineCommand, EpisodeEnd>();
+      const on = new Map<string, EngineCommand>();
+      for (const out of newest ? [] : outputs)
+        for (const c of out.commands) {
+          if (c.kind !== 'upsert' || !c.transition) continue;
+          if (c.transition.kind === 'pickup') on.set(c.instance.key, c);
+          if (c.transition.kind !== 'dropout') continue;
+          const pickup = on.get(c.instance.key);
+          on.delete(c.instance.key);
+          const { note, at } = c.transition;
+          if (pickup && note !== END_NOT_KNOWN_NOTE && note !== RULE_REMOVED_NOTE)
+            ends.set(pickup, { instance: c.instance, at, raised: note === LEVEL_RAISED_NOTE });
+        }
 
       // phase 2: apply
       this.applyStarted = true;
@@ -1716,6 +2096,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const isStored = (
         s: InstanceSnapshot,
         at: number,
+        startsOnly = false,
       ): { id: string | null; link: boolean; open: boolean } | null => {
         const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
         const k = `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
@@ -1723,7 +2104,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (near) return { id: near.id, link: !near.linked, open: near.open };
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
         // from rows an interrupted run had already cleared
-        if (stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to))
+        if (!startsOnly && stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to))
           return { id: null, link: false, open: false };
         return null;
       };
@@ -1745,6 +2126,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       const dupRow = new Map<string, string>();
       /** Keys of open stored rows that already have their incident: no incident command is applied for them. */
       const incidentSkip = new Set<string>();
+      /** Incidents whose open was held back with its member: the first member that is stored opens them. */
+      const heldOpen = new Set<string>();
       // never more waiting commands than a quarter of the queue ceiling
       const batch = Math.max(1, Math.min(CATCHUP_APPLY_BATCH, Math.floor(this.limits.hardCap / 4)));
       let sinceDrain = 0;
@@ -1760,27 +2143,40 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         for (const c of out.commands) {
           if (c.kind === 'incident') {
             const row = c.alarmKey ? dupRow.get(c.alarmKey) : undefined;
+            // a member that is not written (its record stays as it is) must not open an incident with nobody in it
+            if (
+              c.alarmKey &&
+              ((watched.has(c.alarmKey) && !split.has(c.alarmKey)) || (dup.has(c.alarmKey) && !row))
+            ) {
+              if (c.op === 'open') heldOpen.add(c.incident.id);
+              continue;
+            }
             if (c.alarmKey && dup.has(c.alarmKey)) {
               if (row)
                 links.push({
                   inc: { ...c.incident, id: incId(c.incident) },
                   row,
-                  open: c.op === 'open',
+                  open: c.op === 'open' || heldOpen.delete(c.incident.id),
                 });
               // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
             if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
+            const first = c.alarmKey !== undefined && heldOpen.delete(c.incident.id);
             commands.push({
               ...c,
+              ...(first ? { op: 'open' as const } : {}),
               incident: { ...c.incident, id: incId(c.incident) },
               ...(c.alarmKey ? { alarmKey: applied(c.alarmKey) } : {}),
             });
             continue;
           }
           const key = c.instance.key;
+          // watched and not ended-and-returned: nothing of it is written
+          if (watched.has(key) && !split.has(key)) continue;
           if (c.transition?.kind === 'pickup') {
-            const hit = isStored(c.instance, c.transition.at);
+            // a return of a split alarm lies inside the open row's own span: only an earlier run's row matches it
+            const hit = isStored(c.instance, c.transition.at, split.has(key));
             // (in an older window only a row no live alarm tracks: one the live engine holds is not touched)
             if (hit?.open && hit.id && (newest || !this.idToKey.has(hit.id))) {
               // the stored row is still open: only this pick-up is skipped; the rest of the episode (its clear, a
@@ -1806,10 +2202,23 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               else dupRow.delete(key);
               continue;
             }
-            // the database keeps one open row per alarm: an old occurrence cannot be added while it is open now
-            if (!newest && isActiveState(this.engine.snapshot(key)?.state ?? 'normal')) {
+            // The database keeps one open row per alarm. Owner answers 162 and 195: an old occurrence that was over
+            // by the end of the window is stored as history beside it; one still on then is skipped (answer 152).
+            if (
+              !newest &&
+              !split.has(key) &&
+              isActiveState(this.engine.snapshot(key)?.state ?? 'normal')
+            ) {
               dup.add(key);
               dupRow.delete(key);
+              const end = ends.get(c);
+              if (end && this.instances.storeCleared) {
+                const { ruleId, deviceId } = end.instance;
+                const unseen = !this.seenEnd(seen, key, ruleId, deviceId, end.at);
+                dupRow.set(key, this.storeHistory(applied(key), c, { ...end, unseen }));
+                raised += 1;
+                cleared += 1;
+              }
               continue;
             }
             dup.delete(key);
@@ -1880,23 +2289,25 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             if (this.engine.snapshot(snap.key) || snap.state !== 'normal')
               final.set(snap.key, snap);
         for (const key of dup) final.delete(key);
-        for (const [key, snap] of final)
-          if (snap.incidentId && incidentIds.has(snap.incidentId))
-            final.set(key, { ...snap, incidentId: incidentIds.get(snap.incidentId) as string });
-        // an operator acknowledged the row during the hand-over: the state we hand over says so too
-        for (const [key, snap] of final) {
-          if (!this.meta.get(key)?.ack) continue;
-          if (snap.state === 'active_unacked') final.set(key, { ...snap, state: 'active_acked' });
-          else if (snap.state === 'rtn_unacked') final.set(key, { ...snap, state: 'normal' });
+        this.handOver(final, incidentIds, now);
+      } else if (split.size > 0) {
+        // the alarm is on under its new start: the live engine continues that one
+        const final = new Map<string, Partial<InstanceSnapshot>>();
+        for (const key of split) {
+          const snap = incomplete ? last.get(key) : core.snapshot(key);
+          const live = this.engine.snapshot(key);
+          if (snap && (snap.startedAt ?? 0) >= win.fromMs && live && isActiveState(live.state))
+            final.set(key, await this.withLaterFacts(snap, splits.get(key)!));
         }
-        this.handle(this.engine.restore([...final.values()], now), true);
+        this.handOver(final, incidentIds, now);
       }
       if (incomplete) throw incomplete;
+      await this.moveToNewRows(splits);
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         const id = incidentIds.get(inc.id) ?? incId(inc);
         const endAt = new Date(newest ? now : win.toMs);
-        this.enqueue(`incident close ${id}`, () => this.incidents.close(id, endAt));
+        this.enqueue(`incident close ${id}`, () => this.closeRecheckIncident(id, endAt));
         this.deferredIncidentCloses.delete(id);
       }
     } finally {
@@ -1933,6 +2344,138 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         (skipNote ? `; not replayed: ${skipNote}` : ''),
     );
     return this.lastCatchUp;
+  }
+
+  /** An acknowledgement or a worse peak of the old row that came after the return is the running alarm's. */
+  private async withLaterFacts(
+    snap: Partial<InstanceSnapshot>,
+    split: { oldId: string; returnAt: number },
+  ): Promise<Partial<InstanceSnapshot>> {
+    const row = await this.instances.get(split.oldId);
+    if (!row) return snap;
+    let out = snap;
+    const acked = row.acknowledgedAt?.getTime();
+    if (acked !== undefined && acked >= split.returnAt && row.acknowledgedBy !== 'system') {
+      const m = snap.key ? this.meta.get(snap.key) : undefined;
+      if (m) m.ack = { at: acked, by: row.acknowledgedBy, note: row.ackNote };
+    }
+    const at = row.extremeAt?.getTime();
+    const value = row.extremeValue;
+    if (at !== undefined && at >= split.returnAt && value !== null) {
+      const now = out.extremeValue ?? null;
+      if (now === null || (out.direction === 'low' ? value < now : value > now))
+        out = { ...out, extremeValue: value, extremeAt: at, extremePhase: row.extremePhase };
+    }
+    return out;
+  }
+
+  /** The same move in the database, once both rows are written. */
+  private async moveToNewRows(
+    splits: ReadonlyMap<string, { oldId: string; endAt: number; returnAt: number }>,
+  ): Promise<void> {
+    if (!this.instances.moveSince || splits.size === 0) return;
+    await this.drainAll();
+    for (const [key, split] of splits) {
+      const newId = this.meta.get(key)?.id;
+      const row = await this.instances.get(split.oldId);
+      if (!newId || !row) continue;
+      // a worst value read after the first end is not the closed record's: it gets its own back
+      const peak = (row.extremeAt?.getTime() ?? 0) > split.endAt;
+      await this.instances.moveSince(
+        split.oldId,
+        this.rowOf(newId),
+        new Date(split.returnAt),
+        peak ? await this.peakUntil(row, split.endAt) : null,
+      );
+    }
+  }
+
+  /** The worst value of an alarm from its start to `endAt`, read again from the stored minutes. */
+  private async peakUntil(row: AlarmInstanceRecord, endAt: number): Promise<AlarmPeak | null> {
+    const history = this.catchUpHistory;
+    const engineId = this.engineIdOfRow(row);
+    const rule = partitionRules(this.engineRules.values()).replayable.find(
+      (r) => r.id === engineId,
+    );
+    if (!history || !rule) return null;
+    const rules = [{ ...rule, deviceIds: [row.deviceId] }];
+    const from = Math.floor(row.startedAt.getTime() / 60_000) * 60_000 - rule.delayOnS * 1000;
+    const core = new AlarmEngineCore({}, { newIncidentId: randomUUID });
+    core.setDeviceInfo(this.deviceInfo);
+    core.setRules(rules, from);
+    const pairs = readPairs(rules);
+    const key = `${rule.id}|${row.deviceId}|${engineLevel(rule.type, row.level)}`;
+    let peak: AlarmPeak | null = null;
+    let ended = false;
+    await replayWindow(
+      core,
+      { fromMs: from, toMs: endAt + 60_000 },
+      pairs,
+      (a, b) => history.buckets(pairs, new Date(a), new Date(b)),
+      (out) => {
+        for (const c of out.commands) {
+          if (ended || c.kind !== 'upsert' || c.instance.key !== key) continue;
+          const { extremeValue, extremeAt, extremePhase } = c.instance;
+          if (extremeValue !== null && extremeAt !== null)
+            peak = { value: extremeValue, at: new Date(extremeAt), phase: dbPhase(extremePhase) };
+          ended = c.transition?.kind === 'dropout';
+        }
+      },
+    );
+    return peak;
+  }
+
+  /** Gives the live engine the state a recheck ended in. */
+  private handOver(
+    final: Map<string, Partial<InstanceSnapshot>>,
+    incidentIds: ReadonlyMap<string, string>,
+    now: number,
+  ): void {
+    for (const [key, snap] of final)
+      if (snap.incidentId && incidentIds.has(snap.incidentId))
+        final.set(key, { ...snap, incidentId: incidentIds.get(snap.incidentId) as string });
+    // an operator acknowledged the row during the hand-over: the state we hand over says so too
+    for (const [key, snap] of final) {
+      if (!this.meta.get(key)?.ack) continue;
+      if (snap.state === 'active_unacked') final.set(key, { ...snap, state: 'active_acked' });
+      else if (snap.state === 'rtn_unacked') final.set(key, { ...snap, state: 'normal' });
+    }
+    this.handle(this.engine.restore([...final.values()], now), true);
+  }
+
+  /**
+   * Owner answers 162 and 195: an occurrence that is over, of an alarm that is on now. History only: written
+   * cleared and acknowledged by the system as superseded (the rule for any older occurrence), no message.
+   * Returns the row's id.
+   */
+  private storeHistory(
+    key: string,
+    pickup: EngineCommand & { kind: 'upsert' },
+    end: EpisodeEnd & { unseen: boolean },
+  ): string {
+    const at = pickup.transition!.at;
+    const m = this.newMeta({ ...pickup.instance, key });
+    // without the mark a kill here leaves a row the next run does not know as its own
+    if (this.catchUpMark) m.catchUpMark = this.catchUpMark;
+    const { extremeAt } = end.instance;
+    const input = {
+      ...this.pickupInput({ ...end.instance, key, lastValue: pickup.instance.lastValue }, m, at),
+      ...(extremeAt === null ? {} : { extremeAt: new Date(extremeAt) }),
+    };
+    if (end.unseen) input.detail = { ...input.detail, endNotSeen: true };
+    this.enqueue(`history ${key}`, async () => {
+      await this.instances.storeCleared!(
+        input,
+        new Date(end.at),
+        end.raised ? 'raised_to_alarm' : undefined,
+      );
+      await this.instances.ack(
+        m.id,
+        { by: 'system', actorId: null, note: 'superseded by a new pick-up', at: new Date(end.at) },
+        null,
+      );
+    });
+    return m.id;
   }
 
   // ------------------------------------------------------------------------------------------ meta
@@ -2401,9 +2944,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             ? 'rule_removed'
             : t.note === LEVEL_RAISED_NOTE
               ? 'raised_to_alarm'
-              : undefined;
+              : // owner answers 161, 169: still on when an old recheck ended (shown on screen with F9-c)
+                t.note === END_NOT_KNOWN_NOTE
+                ? 'end_not_known'
+                : undefined;
+        // a recheck that did not see the minutes before this end says so on the row (`recordedEnd`)
+        const seen = this.replaying ? this.seenByWindow.get(this.recheckFrom) : undefined;
+        const unseen = !!seen && !this.seenEnd(seen, s.key, s.ruleId, s.deviceId, t.at);
         this.enqueueState(id, 'dropout', `dropout ${key}`, async () => {
           const rid = this.rowOf(id);
+          // before the end itself: a row is never seen as ended without its mark
+          if (unseen) await this.instances.setDetail(rid, { endNotSeen: true });
           if (need)
             await this.instances.recordExtreme(
               rid,
@@ -2623,8 +3174,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (a) await this.incidents.attach(inc.id, a, inc.title);
       });
     } else {
+      const recheck = this.replaying;
       this.enqueue(`incident close ${inc.id}`, async () => {
-        await this.incidents.close(inc.id, new Date(inc.endedAt ?? this.now()));
+        const at = new Date(inc.endedAt ?? this.now());
+        if (recheck) await this.closeRecheckIncident(inc.id, at);
+        else await this.incidents.close(inc.id, at);
       });
     }
   }
