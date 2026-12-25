@@ -357,13 +357,13 @@ describe('Max kW settings of a meter', () => {
     await ready();
     clickNode('Main Incomer');
     fireEvent.change(await screen.findByLabelText('Max kW'), { target: { value: '90' } });
-    expect(screen.getByText('Unsaved Max kW settings')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved Max kW settings: Main Incomer')).toBeInTheDocument();
     const leave = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(leave);
     expect(leave.defaultPrevented).toBe(true);
     clickNode('Production');
     expect(screen.queryByLabelText('Max kW')).toBeNull();
-    expect(screen.getByText('Unsaved Max kW settings')).toBeInTheDocument();
+    expect(screen.getByText('Unsaved Max kW settings: Main Incomer')).toBeInTheDocument();
     clickNode('Main Incomer');
     expect(await screen.findByLabelText('Max kW')).toHaveValue('90');
     expect(screen.getByText('Not saved yet')).toBeInTheDocument();

@@ -177,7 +177,8 @@ export function HierarchyEditor({
   const dirty = signature(nodes) !== baseSig;
   /** Max kW values typed and not yet saved, per device: kept while other nodes are looked at. */
   const [kwDrafts, setKwDrafts] = useState<Record<string, MaxKwDrafts>>({});
-  const kwUnsaved = Object.values(kwDrafts).some((d) => Object.keys(d).length > 0);
+  const kwUnsavedIds = Object.keys(kwDrafts).filter((id) => Object.keys(kwDrafts[id]!).length > 0);
+  const kwUnsaved = kwUnsavedIds.length > 0;
 
   const adopt = useCallback((res: HierarchyResponse) => {
     const n = toEditNodes(res.nodes);
@@ -590,7 +591,8 @@ export function HierarchyEditor({
         )}
         {kwUnsaved && (
           <Pill tone="warn" shape>
-            Unsaved Max kW settings
+            Unsaved Max kW settings:{' '}
+            {kwUnsavedIds.map((id) => devices.get(id)?.name ?? id).join(', ')}
           </Pill>
         )}
         <div className="q-hed-actions ml-auto">

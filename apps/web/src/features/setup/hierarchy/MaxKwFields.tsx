@@ -137,7 +137,8 @@ export function MaxKwFields({
       qc.setQueryData(['device-settings', deviceId], res);
       setDrafts((d) => {
         const next = { ...d };
-        for (const k of saved) delete next[k];
+        // a box typed in again while the save was running keeps what was typed
+        for (const k of saved) if (d[k] === drafts[k]) delete next[k];
         return next;
       });
       setErrors((e) => {
@@ -219,7 +220,9 @@ export function MaxKwFields({
               setDone(null);
               setDrafts((d) => ({ ...d, [key]: text }));
             }}
-            onBlur={() => dropIfSaved(key)}
+            onBlur={() => {
+              if (!busy) dropIfSaved(key);
+            }}
           />
         </Field>
       ))}
@@ -240,7 +243,7 @@ export function MaxKwFields({
         )}
       </div>
       <p role="status" aria-live="polite" className="m-0 text-sm text-muted">
-        {done ?? (unsaved ? 'Not saved yet' : null)}
+        {unsaved ? 'Not saved yet' : done}
       </p>
       {error && (
         <p role="alert" className="m-0 text-sm text-bad-text">

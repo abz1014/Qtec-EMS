@@ -256,6 +256,59 @@ describe('MaxKwFields (Setup > Hierarchy, meter node)', () => {
     expect(maxKw().value).toBe('90');
   });
 
+  /** A save that answers only when the test says so. */
+  const heldSave = () => {
+    let answer: (v: unknown) => void = () => {};
+    put.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    return (g: Partial<Guard>) => answer(settings(g));
+  };
+  const saveButton = () =>
+    screen.getByRole('button', { name: 'Save Max kW settings' }) as HTMLButtonElement;
+
+  it('keeps a value typed while the save is running, and does not say saved', async () => {
+    const answer = heldSave();
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '600' } });
+    save();
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    fireEvent.change(maxKw(), { target: { value: '700' } });
+    answer({ maxKw: 600 });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(maxKw().value).toBe('700');
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    expect(screen.queryByText('Max kW settings of Meter One saved.')).toBeNull();
+  });
+
+  it('keeps the old value typed back and left during a save', async () => {
+    get.mockResolvedValue(settings({ maxKw: 90 }));
+    const answer = heldSave();
+    show();
+    await loaded();
+    fireEvent.change(maxKw(), { target: { value: '600' } });
+    save();
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    fireEvent.change(maxKw(), { target: { value: '90' } });
+    fireEvent.blur(maxKw());
+    answer({ maxKw: 600 });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    expect(maxKw().value).toBe('90');
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+  });
+
+  it('"Use ... kW" with an unsaved CT does not say saved', async () => {
+    get.mockResolvedValue(settings({ ctPrimaryA: 800, lineVoltageV: 400 }));
+    put.mockResolvedValue(settings({ maxKw: 554.3, ctPrimaryA: 800, lineVoltageV: 400 }));
+    show();
+    await loaded();
+    fireEvent.change(ct(), { target: { value: '1000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use 554.3 kW as Max kW' }));
+    await waitFor(() => expect(maxKw().value).toBe('554.3'));
+    expect(ct().value).toBe('1000');
+    expect(screen.getByText('Not saved yet')).toBeTruthy();
+    expect(screen.queryByText('Max kW settings of Meter One saved.')).toBeNull();
+  });
+
   it('sends only the values that changed', async () => {
     get.mockResolvedValue(settings({ maxKw: 90, ctPrimaryA: 800, lineVoltageV: 400 }));
     show();
