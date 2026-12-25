@@ -6,11 +6,12 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
+import { MOCK_RETIRED, mockRetiredAt, resetMockRetirement } from './devices-ext';
 import { json, notFound, type MockHandler } from './types';
 
 /** Demo names are examples only: the product is meter-agnostic and users build their own tree. */
 const DEMO_SITE = 'site1';
-const RETIRED = { id: 'mtr-9', name: 'Old Chiller' };
+const RETIRED = MOCK_RETIRED.placed;
 
 const DEMO_NODES: HierarchyDoc['nodes'] = [
   { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant', deviceId: null, isTotal: false },
@@ -105,6 +106,7 @@ let history: Rev[] = [
 
 /** Test helper: back to the seeded demo hierarchy at revision 1. */
 export function resetMockHierarchy(): void {
+  resetMockRetirement();
   doc = { siteId: DEMO_SITE, nodes: DEMO_NODES };
   revision = 1;
   history = [{ revision: 1, doc, createdBy: 'engineer', createdAt: '2026-01-05T09:30:00.000Z' }];
@@ -167,7 +169,22 @@ function respond(): HierarchyResponse {
     unassigned: devices.filter((d) => !placed.has(d.id)),
     retired: nodes
       .filter((n) => n.deviceId !== null && !known.has(n.deviceId))
-      .map((n) => ({ id: n.deviceId as string, name: n.name, enabled: false, nodeId: n.id })),
+      .map((n) => ({
+        id: n.deviceId as string,
+        name: n.name,
+        enabled: false,
+        nodeId: n.id,
+        retiredAt: mockRetiredAt(n.deviceId as string),
+      })),
+    retiredUnplaced: placed.has(MOCK_RETIRED.unplaced.id)
+      ? []
+      : [
+          {
+            ...MOCK_RETIRED.unplaced,
+            enabled: false,
+            retiredAt: mockRetiredAt(MOCK_RETIRED.unplaced.id),
+          },
+        ],
   };
 }
 

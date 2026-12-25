@@ -157,13 +157,38 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
   /devices/{id}/retirement:
+    get:
+      summary: The suggested retirement date of a meter (admin)
+      description: |
+        Owner answer 8: the time of the meter's last good reading, to the minute: the later of the last analog value
+        (the stored value of migration 0026 when there is one, else the newest minute with a good analog reading) and
+        the newest good kWh counter reading. A suggestion only: nothing is written. PostgreSQL only: the MSSQL engine
+        answers 501.
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: the last good reading, null when there is none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deviceId, lastGoodAt]
+                properties:
+                  deviceId: { type: string }
+                  lastGoodAt: { type: string, format: date-time, nullable: true }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '501': { $ref: '#/components/responses/Error' }
     put:
       summary: Set or clear the retirement date of a retired meter (admin)
       description: |
         Plan item C-4, owner decision OD-05. A retired meter (disabled by the collector sync) counts in totals only for
         time before its retirement date; a retired meter with no known date is never counted. `retiredAt` is an ISO
         instant (the instant itself is not counted), or `null` to clear it. 409 when the meter is not retired (a live
-        meter has no date; a meter that is turned back on loses its date). Audited as `device_retirement_update` (the new and the previous date). PostgreSQL only: the MSSQL engine
+        meter has no date; a meter that is turned back on has no current date, and the earlier one is kept as a record).
+        A date in the future is refused with 400. Audited as `device_retirement_update` (the new and the previous date). PostgreSQL only: the MSSQL engine
         answers 501.
         The date is also returned as `retired_at` by GET /devices and as `retiredAt` by GET /hierarchy (retired list).
       parameters:

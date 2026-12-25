@@ -35,6 +35,8 @@ const B = {
   peakRatePerKwh: 30,
   offPeakRatePerKwh: 12,
 };
+const NO_ENERGY_MESSAGE =
+  'Enter the energy rates: the off-peak rate, and the peak rate when there are peak hours';
 const FROM = '2026-11-10T00:00:00+05:00';
 const TO = '2026-11-11T00:00:00+05:00';
 const COST = `/cost?from=${encodeURIComponent(FROM)}&to=${encodeURIComponent(TO)}`;
@@ -179,6 +181,18 @@ describe('tariff versions e2e (PostgreSQL)', () => {
     }
   });
 
+  const NO_ENERGY = { ...A, peakRatePerKwh: null, offPeakRatePerKwh: null, mdiRatePerKw: 1250 };
+
+  it('rates with no energy rates are refused and nothing is stored (answer 149)', async () => {
+    const add = await call('admin', 'POST', '/cost/tariff/versions', { tariff: NO_ENERGY });
+    expect(add.status).toBe(400);
+    expect(add.body.message).toBe(NO_ENERGY_MESSAGE);
+    const old = await call('engineer', 'PUT', '/cost/tariff', NO_ENERGY);
+    expect(old.status).toBe(400);
+    expect(old.body.message).toBe(NO_ENERGY_MESSAGE);
+    expect((await call('viewer', 'GET', '/cost/tariff/versions')).body.versions).toEqual([]);
+  });
+
   it('the first version is from the beginning; the cost is version A alone (16800)', async () => {
     const r = await call('admin', 'POST', '/cost/tariff/versions', { tariff: A });
     expect(r.status).toBe(201);
@@ -211,6 +225,16 @@ describe('tariff versions e2e (PostgreSQL)', () => {
       before: { peakRatePerKwh: 21 },
       after: { peakRatePerKwh: 20 },
     });
+    expect(await total()).toBe(16800);
+  });
+
+  it('a saved version cannot be changed to one with no energy rates', async () => {
+    const r = await call('admin', 'PUT', `/cost/tariff/versions/${firstId}`, {
+      tariff: { ...A, peakRatePerKwh: null },
+    });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toBe(NO_ENERGY_MESSAGE);
+    expect((await call('viewer', 'GET', '/cost/tariff')).body).toEqual(A);
     expect(await total()).toBe(16800);
   });
 
