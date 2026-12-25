@@ -230,4 +230,41 @@ describe('the database line breaks under a running API', () => {
     expect(Date.now() - started).toBeLessThan(8000);
     await closing; // the real process has ended by now; here the statements give up by themselves
   }, 90_000);
+
+  it('no free connection on the server: a stop waits for the save that is running', async () => {
+    line.set('up');
+    const second = await createApp(
+      {
+        databaseUrl: line.dsn,
+        host: '127.0.0.1',
+        port: 0,
+        allowRemote: false,
+        auth: 'on',
+        liveUrl: undefined,
+      },
+      false,
+    );
+    await second.init();
+    await second.getHttpAdapter().getInstance().ready();
+    // the save waits for a lock that another session holds for 5 s
+    await db.query('CREATE TABLE stop_save (n int)');
+    await db.query('BEGIN');
+    await db.query('LOCK TABLE stop_save');
+    const save = second.get(AppDbService).transaction(async (tx) => {
+      await tx.query('INSERT INTO public.stop_save VALUES (1)');
+    });
+    const outcome = save.then(
+      () => 'stored',
+      (e: Error) => e.message,
+    );
+    await sleep(300);
+    line.set('full');
+    const release = setTimeout(() => void db.query('COMMIT'), 5000);
+    const exit = jest.fn();
+    await Promise.all([guardStop(line.dsn, exit), second.close()]);
+    clearTimeout(release);
+    expect(exit).not.toHaveBeenCalled(); // the process would have ended with the save unfinished
+    expect(await outcome).toBe('stored');
+    expect((await db.query('SELECT n FROM stop_save')).rowCount).toBe(1);
+  }, 90_000);
 });

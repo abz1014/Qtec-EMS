@@ -1,4 +1,6 @@
-import { ownClient } from '../db/pg-client';
+import type { Readable } from 'node:stream';
+import { isServerAnswer, ownClient } from '../db/pg-client';
+import { installStdinShutdown } from './stdin-shutdown';
 
 /**
  * A stop takes as long as it takes while the database answers: nothing is cut off. When it does not answer at the
@@ -21,9 +23,30 @@ export async function guardStop(
   try {
     await probe.connect();
     await probe.query('SELECT 1');
-  } catch {
+  } catch (e) {
+    // An error from the server is an answer ("too many clients", "starting up"): a running save may still be stored.
+    if (isServerAnswer(e)) return;
     setTimeout(exit, graceMs).unref();
   } finally {
     void probe.end().catch(() => undefined);
   }
+}
+
+/**
+ * Puts the guard next to every way the API is told to stop. Ctrl+C and SIGTERM are closed by Nest's own hooks; a
+ * closed standard input (the Windows service host) is closed by `close`. Ctrl+Break (SIGBREAK) has no listener on
+ * purpose: Nest does not close on it, and a listener of ours would keep the process running.
+ */
+export function installStops(stops: {
+  signals: NodeJS.EventEmitter;
+  env: NodeJS.ProcessEnv;
+  stdin: Readable;
+  guard: () => void;
+  close: () => void;
+}): void {
+  for (const signal of ['SIGINT', 'SIGTERM']) stops.signals.once(signal, stops.guard);
+  installStdinShutdown(stops.env, stops.stdin, () => {
+    stops.guard();
+    stops.close();
+  });
 }

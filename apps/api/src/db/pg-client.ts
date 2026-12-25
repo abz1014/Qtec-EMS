@@ -3,7 +3,7 @@
  * out of a pool, or made for one job, has no 'error' listener: a line that breaks between two statements then ends the
  * whole process. The listener here only keeps it up; the running statement, or the next one, tells the caller.
  */
-import { Client, type ClientConfig, type Pool, type PoolClient } from 'pg';
+import { Client, DatabaseError, type ClientConfig, type Pool, type PoolClient } from 'pg';
 
 /**
  * The longest the API waits for the answer to one statement of its pools. The server's `statement_timeout` is shorter,
@@ -41,4 +41,9 @@ export function ownClient(config: ClientConfig): Client {
 /** Whether the statement got no answer in time: the next one on this client would only wait behind it. */
 export function isUnanswered(e: unknown): boolean {
   return (e as Error | undefined)?.message === 'Query read timeout';
+}
+
+/** Whether the server itself sent this error: the line to it works, even if it refused what was asked. */
+export function isServerAnswer(e: unknown): boolean {
+  return e instanceof DatabaseError;
 }

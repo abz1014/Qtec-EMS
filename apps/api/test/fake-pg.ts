@@ -9,6 +9,7 @@ function message(type: string, body: Buffer): Buffer {
   return Buffer.concat([head, body]);
 }
 const READY = message('Z', Buffer.from('I'));
+const done = message('C', Buffer.from('SELECT 0\0'));
 
 export interface FakePg {
   url: string;
@@ -18,10 +19,17 @@ export interface FakePg {
   drop(): void;
   /** From now on nothing is answered, and new connections get no answer either: a silent line. */
   silence(): void;
+  /** Also answer ROLLBACK with an error. */
+  refuseRollback: boolean;
   close(): Promise<void>;
 }
 
-/** Answers every statement with no rows, except one that mentions `silent`: never. */
+/** An ErrorResponse: severity, SQLSTATE, message. */
+const refusal = message('E', Buffer.from('SERROR\0VERROR\0C23505\0Mrefused\0\0'));
+
+/**
+ * Answers every statement with no rows, except: `silent` in it, never; `refused` in it, an error.
+ */
 export async function fakePg(): Promise<FakePg> {
   const sockets = new Set<Socket>();
   const statements: string[] = [];
@@ -38,13 +46,15 @@ export async function fakePg(): Promise<FakePg> {
       } else if (data[0] === 'Q'.charCodeAt(0)) {
         const sql = data.subarray(5, data.indexOf(0, 5)).toString();
         statements.push(sql);
-        if (!sql.includes('silent'))
-          socket.write(Buffer.concat([message('C', Buffer.from('SELECT 0\0')), READY]));
+        if (sql.includes('silent')) return;
+        const no = sql.includes('refused') || (fake.refuseRollback && sql === 'ROLLBACK');
+        socket.write(Buffer.concat([no ? refusal : done, READY]));
       } else if (data[0] === 'X'.charCodeAt(0)) socket.end();
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return {
+  const fake: FakePg = {
+    refuseRollback: false,
     url: `postgres://u:p@127.0.0.1:${(server.address() as AddressInfo).port}/db`,
     statements,
     drop: () => {
@@ -59,4 +69,5 @@ export async function fakePg(): Promise<FakePg> {
       await new Promise<void>((r) => server.close(() => r()));
     },
   };
+  return fake;
 }

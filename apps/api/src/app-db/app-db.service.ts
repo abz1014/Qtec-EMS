@@ -60,19 +60,24 @@ export class AppDbService implements OnModuleDestroy {
         (await client.query<T>(text, params)).rows,
       execute: async (text, params = []) => (await client.query(text, params)).rowCount ?? 0,
     };
-    let failed: Error | undefined;
+    let broken = false;
     try {
       await client.query('BEGIN');
       const result = await fn(tx);
       await client.query('COMMIT');
       return result;
     } catch (err) {
-      failed = err as Error;
-      // the server rolls back by itself when the connection of an unanswered statement is dropped
-      if (!isUnanswered(err)) await client.query('ROLLBACK').catch(() => undefined);
+      // A refused save leaves a healthy connection, which goes back to the pool. It is dropped when the statement
+      // had no answer (the server then rolls back by itself) or when ROLLBACK fails, as on a broken connection.
+      broken =
+        isUnanswered(err) ||
+        (await client.query('ROLLBACK').then(
+          () => false,
+          () => true,
+        ));
       throw err;
     } finally {
-      release(failed);
+      release(broken);
     }
   }
 

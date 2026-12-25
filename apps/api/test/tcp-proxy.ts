@@ -4,21 +4,30 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 export interface LineProxy {
   /** The database's DSN, led through the proxy. */
   dsn: string;
-  /** `up`: passes everything. `cut`: ends every connection, refuses new ones. `silent`: passes nothing, ends nothing. */
-  set(state: 'up' | 'cut' | 'silent'): void;
+  /** `up`: passes everything. `cut`: ends every connection, refuses new ones. `silent`: passes nothing, ends nothing.
+   * `full`: open connections work, a new one is refused as by a server with no free connection (53300). */
+  set(state: 'up' | 'cut' | 'silent' | 'full'): void;
   close(): Promise<void>;
 }
+
+const fields = Buffer.from('SFATAL\0VFATAL\0C53300\0Msorry, too many clients already\0\0');
+const TOO_MANY = Buffer.concat([Buffer.from('E'), Buffer.alloc(4), fields]);
+TOO_MANY.writeInt32BE(fields.length + 4, 1);
 
 export async function lineProxy(databaseDsn: string): Promise<LineProxy> {
   const target = new URL(databaseDsn);
   const sockets = new Set<Socket>();
-  let state: 'up' | 'cut' | 'silent' = 'up';
+  let state: 'up' | 'cut' | 'silent' | 'full' = 'up';
   const cut = () => {
     for (const s of sockets) s.destroy();
     sockets.clear();
   };
   const server = createServer((client) => {
     if (state === 'cut') return void client.destroy();
+    if (state === 'full') {
+      client.on('error', () => undefined);
+      return void client.once('data', () => client.end(TOO_MANY));
+    }
     const db = connect(Number(target.port || 5432), target.hostname);
     for (const [from, to] of [
       [client, db],

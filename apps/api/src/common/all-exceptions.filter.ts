@@ -9,15 +9,22 @@ import {
 import { STATUS_CODES } from 'node:http';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-const CONNECTION_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND']);
+const CONNECTION_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+]);
+/** What `pg` says, without a code, when a connection was not made, was lost, or gave no answer in time. */
+const CONNECTION_LOST =
+  /timeout exceeded when trying to connect|Query read timeout|Connection terminated|not queryable/i;
 
 function isDbUnavailable(err: unknown): boolean {
   const e = err as { code?: unknown; message?: unknown };
   if (typeof e?.code === 'string' && (CONNECTION_CODES.has(e.code) || /^(08|57P0|53)/.test(e.code)))
     return true;
-  return (
-    typeof e?.message === 'string' && /timeout exceeded when trying to connect/i.test(e.message)
-  );
+  return typeof e?.message === 'string' && CONNECTION_LOST.test(e.message);
 }
 
 /** All errors become {statusCode, error, message}; stack traces are logged, never returned. */

@@ -28,7 +28,7 @@ export class QueryCancelled extends Error {
 }
 
 /** Cancels the running statement of a backend from a one-off connection (the pool may be fully busy). */
-async function cancelBackend(dsn: string, pid: number): Promise<void> {
+export async function cancelBackend(dsn: string, pid: number): Promise<void> {
   const c = ownClient({
     connectionString: dsn,
     connectionTimeoutMillis: 3000,

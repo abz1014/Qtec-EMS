@@ -1,9 +1,14 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { Pool } from 'pg';
 import { AppDbService } from '../src/app-db/app-db.service';
-import { guardStop } from '../src/common/stop-guard';
-import { ownClient } from '../src/db/pg-client';
+import { AllExceptionsFilter } from '../src/common/all-exceptions.filter';
+import { guardStop, installStops } from '../src/common/stop-guard';
+import { checkOut, ownClient } from '../src/db/pg-client';
 import { PreviewDb } from '../src/db/preview-db';
-import { withQuerySignal } from '../src/db/query-cancel';
+import { cancelBackend, withQuerySignal } from '../src/db/query-cancel';
 import { fakePg, type FakePg } from './fake-pg';
+import { lineProxy } from './tcp-proxy';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** The outcome of a promise, or `waiting` when it has none within `ms`. */
@@ -132,5 +137,124 @@ describe('a line that has gone silent', () => {
     await sleep(400);
     expect(exit).not.toHaveBeenCalled();
     await server.close();
+  });
+});
+
+describe('a refused save', () => {
+  let server: FakePg;
+  let db: AppDbService;
+  beforeEach(async () => {
+    server = await fakePg();
+    db = new AppDbService({ databaseUrl: server.url } as never);
+  });
+  afterEach(async () => {
+    await db.onModuleDestroy();
+    await server.close();
+  });
+
+  it('keeps its healthy connection', async () => {
+    const byServer = db.transaction((tx) => tx.query('SELECT refused'));
+    expect(await within(byServer, 2000)).toBe('refused');
+    expect(poolOf(db).idleCount).toBe(1);
+    const byCaller = db.transaction(() => Promise.reject(new Error('changed by someone else')));
+    expect(await within(byCaller, 2000)).toBe('changed by someone else');
+    expect(poolOf(db).totalCount).toBe(1);
+    expect(server.statements.filter((s) => s === 'ROLLBACK')).toHaveLength(2);
+  });
+
+  it('drops the connection when ROLLBACK fails; the caller gets the first error', async () => {
+    server.refuseRollback = true;
+    const run = db.transaction(() => Promise.reject(new Error('changed by someone else')));
+    expect(await within(run, 2000)).toBe('changed by someone else');
+    expect(poolOf(db).totalCount).toBe(0);
+  });
+});
+
+describe('the shared helpers', () => {
+  let server: FakePg;
+  beforeEach(async () => {
+    server = await fakePg();
+  });
+  afterEach(() => server.close());
+
+  it('take their listener off a returned connection', async () => {
+    const pool = new Pool({ connectionString: server.url, max: 1 });
+    const counts: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const { client, release } = await checkOut(pool);
+      counts.push(client.listenerCount('error'));
+      release();
+    }
+    expect(new Set(counts).size).toBe(1);
+    await pool.end();
+  });
+
+  it('give a cancel that gets no answer up after 3 s', async () => {
+    expect(await within(cancelBackend(server.url, 1), 5000)).toBe('done');
+    const job = new PreviewDb({ databaseUrl: server.url } as never).job();
+    const end = (job as unknown as { terminate(pid: number): Promise<void> }).terminate(1);
+    expect(await within(end, 5000)).toBe('done');
+  }, 15_000);
+
+  it('do not take a server that refuses the connection for a dead one', async () => {
+    const line = await lineProxy('postgres://u:p@127.0.0.1:1/db');
+    line.set('full');
+    const exit = jest.fn();
+    await guardStop(line.dsn, exit, { probeMs: 1000, graceMs: 100 });
+    await sleep(400);
+    expect(exit).not.toHaveBeenCalled();
+    await line.close();
+  });
+});
+
+describe('the ways the API is told to stop', () => {
+  const install = () => {
+    const signals = new EventEmitter();
+    const stdin = new PassThrough();
+    const guard = jest.fn();
+    const close = jest.fn();
+    installStops({ signals, env: { API_EXIT_ON_STDIN_CLOSE: '1' }, stdin, guard, close });
+    return { signals, stdin, guard, close };
+  };
+
+  it('leaves Ctrl+Break alone, which Nest does not close on', () => {
+    const { signals } = install();
+    expect(signals.listenerCount('SIGBREAK')).toBe(0);
+    expect(signals.listenerCount('SIGINT')).toBe(1);
+    expect(signals.listenerCount('SIGTERM')).toBe(1);
+  });
+
+  it('guards a stop by signal; Nest closes', () => {
+    const { signals, guard, close } = install();
+    signals.emit('SIGTERM');
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it('guards and closes when standard input closes', async () => {
+    const { stdin, guard, close } = install();
+    stdin.end();
+    await sleep(50);
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what the user is told', () => {
+  const answer = (error: Error) => {
+    const send = jest.fn();
+    const code = jest.fn(() => ({ send }));
+    const host = { switchToHttp: () => ({ getResponse: () => ({ code }) }) };
+    new AllExceptionsFilter().catch(error, host as never);
+    return send.mock.calls[0]![0] as { statusCode: number; message: string };
+  };
+
+  it.each([
+    new Error('Query read timeout'),
+    new Error('Connection terminated unexpectedly'),
+    new Error('Client has encountered a connection error and is not queryable'),
+    Object.assign(new Error('getaddrinfo EAI_AGAIN db'), { code: 'EAI_AGAIN' }),
+  ])('503 for %s', (error) => {
+    expect(answer(error)).toMatchObject({ statusCode: 503, message: 'Database unavailable' });
   });
 });
