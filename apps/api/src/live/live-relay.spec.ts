@@ -199,6 +199,21 @@ describe('LiveRelayService', () => {
     expect(relay.status()).toBe('down');
   });
 
+  it('keeps the counter unit in the snapshot a new or reconnecting page gets', () => {
+    relay = new LiveRelayService({} as never);
+    const e = { int_str: '1020000', quality: 'good', time: 'T1', unit: 'Wh' };
+    relay.onMessage(
+      'snapshot',
+      JSON.stringify({ devices: { 'mtr-10': { online: true, tags: { e_act_del: e } } } }),
+    );
+    expect(relay.snapshot().devices[0]!.values['e_act_del']).toEqual({
+      v: 1020000,
+      q: 0,
+      t: 'T1',
+      u: 'Wh',
+    });
+  });
+
   it('ignores malformed upstream data', () => {
     relay = new LiveRelayService({} as never);
     relay.onMessage('snapshot', '{not json');

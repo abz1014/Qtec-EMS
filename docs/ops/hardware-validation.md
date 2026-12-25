@@ -47,7 +47,7 @@ Read from `edge/collector/internal/config/types.go`, `edge/collector/internal/co
 - Offsets (value plus a constant). Only multiply is supported.
 - A power factor in any four-quadrant form other than the Schneider one. Other vendors' sign conventions are not coded (see Step C, check 9).
 
-Not confirmed in the repo: how a scale on an `int64` counter is stored. The decode code comment says the int64 value is kept raw and unscaled for counters. So an `int64` counter should already be in Wh (or VARh, VAh) in the meter. If the counter is in another unit, ask the developer before relying on it.
+Counters are saved as whole Wh, VARh or VAh: register value x `scale` x unit. The template `unit` of a counter must be Wh, kWh, MWh, VARh, kVARh, MVARh, VAh, kVAh or MVAh (the letter case of k and M matters); any other unit, or none, fails `validate`. Example: a register in steps of 0.1 kWh is `scale: 0.1`, `unit: kWh`; register 123456 is saved as 12,345,600 Wh.
 
 **If the meter needs any "not supported" item, stop here and ask the owner.** It needs new collector work and owner approval before anything is built.
 
@@ -58,7 +58,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 1. Set `template` (file/model name), `vendor`, `model`, `addressing`, `word_order`, `max_block`.
 2. List the `blocks`: one contiguous register range per block, with the function code (3 or 4), a `fast` or `slow` rate, and no more than 125 registers. Group live values as `fast`, counters, demand and THD as `slow` (as the PM5560 template does).
 3. Map each register to the EMS's standard tag key. A tag needs `key`, `block`, `addr` (the number printed in the vendor list), `type` and `unit`; add `scale`, `min`, `max`, `counter`, `verify: true` as needed. Keep `verify: true` on every tag until Step C passes.
-4. Run `collector.exe validate -config <path>` (a site config that names the template). It reports any mistake.
+4. Run `collector.exe validate -config <path>` (a site config that names the template). It reports any mistake. It prints one line per counter; check each against the meter's register list.
 
 **Standard tag keys** (the 43 register tags in `schneider_pm5500.yaml`, plus the computed `pf_total_lead`):
 
@@ -72,7 +72,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 
 **Keys the app relies on most** (from a search of `apps/api/src`; the counts include test files, so treat them as a guide):
 
-- `e_act_del` (active energy delivered): the single counter behind "kWh today", "kWh this month", energy by meter and cost (`COST_ENERGY_TAG` in `cost.service.ts`, `TODAY_ENERGY_TAG` in `overview.service.ts`). **Without it, no kWh and no cost.** It must be in Wh.
+- `e_act_del` (active energy delivered): the single counter behind "kWh today", "kWh this month", energy by meter and cost (`COST_ENERGY_TAG` in `cost.service.ts`, `TODAY_ENERGY_TAG` in `overview.service.ts`). **Without it, no kWh and no cost.** Its unit must be Wh, kWh or MWh; the EMS saves it in Wh.
 - `p_total` (kW total): live power, the most used tag by far.
 - `p_dmd_present` and `p_dmd_peak`: demand and MDI alarms.
 - `pf_total`: power factor.
@@ -82,7 +82,7 @@ A template is one YAML file per meter model in `edge/collector/templates/`. The 
 
 **Missing tags are fine.** If the meter does not have a register for a tag, leave the tag out. The app shows a dash and never turns a missing value into 0. (The EMS calculates N current and L-L voltage when the meter does not supply them and labels them "calculated".)
 
-**Units.** The template `unit` must be what the value is after `scale`. The shipped template stores power as kW and energy counters as Wh. If your meter reports W, use `scale: 0.001` and unit kW. If it reports kWh, the counter cannot simply be scaled (see the int64 note in Step A); ask the developer.
+**Units.** The template `unit` must be what the value is after `scale`. The shipped template stores power as kW and energy counters as Wh. If your meter reports W, use `scale: 0.001` and unit kW. For an energy counter, write the unit the meter counts in (for example `unit: kWh`) and a `scale` only if one register step is not one unit. Do not convert to Wh yourself. Run `collector.exe validate` and check the line it prints, for example `e_act_del: stored in Wh, register x 1000`. Changing the unit or scale of a counter that already has saved history stops that counter until the unit correction has run.
 
 ## Step C: Checks on real hardware
 
