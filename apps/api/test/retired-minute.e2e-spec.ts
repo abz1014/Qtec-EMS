@@ -4,6 +4,7 @@ import { createApp } from '../src/app.factory';
 import { DbService } from '../src/db/db.service';
 import { PgHistoryRepository } from '../src/history/pg-history.repository';
 import { Fixture, createFixture } from './db-fixture';
+import { setRates, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -207,10 +208,7 @@ describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
   it('both edges are exact: a start and an end inside an hour', async () => {
     const between = async (id: number, start: string, end: string) =>
       (
-        await repo.energyBetween([id], z('04:00'), z('14:00'), 'hour', {
-          start: z(start),
-          end: z(end),
-        })
+        await repo.readSpans([{ id, start: z(start), end: z(end) }], z('04:00'), z('14:00'), 'hour')
       ).map((r) => [r.ts.toISOString().slice(11, 16), Number(r.energy) / 1000, r.complete]);
     expect(await between(liveId, '09:40', '11:10')).toEqual([
       ['09:00', 20, true],
@@ -313,5 +311,143 @@ describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
     );
     expect(demand.intervals).toMatchObject({ total: 13, measured: 13 });
     expect(demand.lastFinished).toMatchObject({ kw: 60, end: z('10:30').toISOString() });
+  });
+
+  it.each(['10:15', '10:30', '10:31', '14:00'])(
+    'a period to %s with a date at 10:30 counts the cut hour up to the date and no further',
+    async (to) => {
+      await retire('m-cut', z('10:30'));
+      for (const grain of ['hour', 'day'] as const) {
+        const rows = await repo.energy([cutId], z('10:00'), z(to), grain);
+        expect(rows.map((r) => Number(r.energy) / 1000)).toEqual([30]);
+      }
+      const hours = await repo.dataHours([cutId], z('10:00'), z(to));
+      expect(hours.map((h) => h.minutes)).toEqual([to === '10:15' ? 15 : 30]);
+    },
+  );
+
+  it('cost: a period that ends in or at the cut minute is not called incomplete', async () => {
+    await retire('m-cut', z('10:30'));
+    const send: Send = async (method, url, body) => {
+      const res = await app.inject({
+        method,
+        url: `/api/v1${url}`,
+        headers: body === undefined ? {} : { 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+      });
+      return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+    };
+    await setRates(send, {
+      schemaVersion: 1,
+      currency: 'PKR',
+      peakWindows: [{ startHour: 18, endHour: 22 }],
+      peakRatePerKwh: 41,
+      offPeakRatePerKwh: 32,
+      mdiRatePerKw: null,
+      fixedChargePerMonth: null,
+    });
+    for (const to of ['10:30', '10:45']) {
+      const res = await send(
+        'GET',
+        `/cost?nodeIds=n-cut&from=${z('04:00').toISOString()}&to=${z(to).toISOString()}`,
+      );
+      expect(res.status).toBe(200);
+      const r = res.body as { offpeakKwh: number; peakKwh: number; warnings: string[] };
+      expect(r.offpeakKwh + r.peakKwh).toBe(390);
+      expect(r.warnings.join(' ')).not.toContain('incomplete');
+    }
+  });
+
+  it('data hours over many months, read in pieces, add up the same', async () => {
+    await retire('m-cut', z('10:30'));
+    const hours = await repo.dataHours(
+      [cutId],
+      new Date('2024-12-01T00:00:00Z'),
+      new Date('2025-07-01T00:00:00Z'),
+    );
+    expect(hours.reduce((a, h) => a + h.minutes, 0)).toBe(390);
+    expect(new Set(hours.map((h) => h.ts.getTime())).size).toBe(hours.length);
+  });
+
+  it('a counter rollover before the date is counted in the cut hour', async () => {
+    const id = await addMeter('m-roll');
+    await sql(`UPDATE tag SET meta = '{"rollover_modulus":"1000000"}' WHERE id = $1`, [id]);
+    await run(id, z('10:00'), 9, 990_000);
+    await run(id, z('10:10'), 50);
+    await compute(`id = ${id}`);
+    const [row] = await sql(`SELECT status FROM energy_1m WHERE tag_id = $1 AND bucket = $2`, [
+      id,
+      z('10:09').toISOString(),
+    ]);
+    expect(row).toMatchObject({ status: 3 });
+    await retire('m-roll', z('10:30'));
+    expect(await total(id)).toBe(30);
+  });
+
+  describe('200 different dates in one period', () => {
+    const ids: number[] = [];
+    const window = [z('04:00'), z('14:00')] as const;
+    /** minutes meter n counts from 05:00 on: 1 to 200 */
+    const minutes = (n: number) => 60 + n;
+
+    beforeAll(async () => {
+      for (let n = 1; n <= 200; n++) ids.push(await addMeter(`x-${n}`));
+      await sql(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT TIMESTAMPTZ '2025-03-10T04:00:00Z' + i * INTERVAL '1 minute', t.id, 1000 * i, 0
+           FROM tag t CROSS JOIN generate_series(0, 300) AS i WHERE t.device_id LIKE 'x-%'`,
+      );
+      await compute(`device_id LIKE 'x-%'`);
+      await sql(`UPDATE device SET enabled = false WHERE id LIKE 'x-%'`);
+      // a date of its own for every meter; meters 180 to 200 on whole and half hours among them
+      await sql(
+        `INSERT INTO app.device_retirement (device_id, retired_at)
+         SELECT id, TIMESTAMPTZ '2025-03-10T05:00:00Z' + substring(id from 3)::int * INTERVAL '1 minute'
+           FROM device WHERE id LIKE 'x-%'`,
+      );
+    }, 300_000);
+
+    /** Runs `f` and says how many queries of the repository were open at once, at most. */
+    const atOnce = async <T>(f: () => Promise<T>) => {
+      let open = 0;
+      let most = 0;
+      const query = db.query.bind(db);
+      const spy = jest.spyOn(db, 'query').mockImplementation(async (text, params) => {
+        most = Math.max(most, ++open);
+        try {
+          return await query(text, params);
+        } finally {
+          open--;
+        }
+      });
+      try {
+        return { value: await f(), most };
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it('energy answers with at most two connections, and a plain request beside it answers', async () => {
+      const { value, most } = await atOnce(() =>
+        Promise.all([repo.energy(ids, ...window, 'day'), repo.listDevices()]),
+      );
+      const [rows] = value;
+      expect(rows).toHaveLength(200);
+      const by = new Map(rows.map((r) => [r.tag_id, Number(r.energy) / 1000]));
+      expect(ids.map((id) => by.get(id))).toEqual(ids.map((_, i) => minutes(i + 1)));
+      expect(rows.every((r) => r.complete)).toBe(true);
+      // two for energy and one for the plain request
+      expect(most).toBeLessThanOrEqual(3);
+    });
+
+    it('data hours and the long gaps do not open a query per date', async () => {
+      const hours = await atOnce(() => repo.dataHours(ids, ...window));
+      expect(hours.most).toBeLessThanOrEqual(2);
+      // the meter retired last (08:20) has every minute before its date
+      expect(hours.value.reduce((a, h) => a + h.minutes, 0)).toBe(260);
+      const gaps = await atOnce(() => repo.unallocated(ids, ...window));
+      expect(gaps.value).toEqual([]);
+      expect(gaps.most).toBeLessThanOrEqual(2);
+    });
   });
 });

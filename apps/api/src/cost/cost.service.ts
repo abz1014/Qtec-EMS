@@ -273,6 +273,7 @@ export class CostService {
       q.from,
       q.to,
       warnings,
+      new Map(state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : []))),
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
@@ -376,7 +377,14 @@ export class CostService {
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
-  private async hourlyEnergy(deviceIds: string[], from: Date, to: Date, warnings: string[]) {
+  private async hourlyEnergy(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    warnings: string[],
+    /** retirement date by meter: the hour that holds it ends there */
+    retiredAt: ReadonlyMap<string, number>,
+  ) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
       for (const { s, e } of hourChunks(from.getTime(), to.getTime())) {
@@ -426,7 +434,7 @@ export class CostService {
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
-        const until = dv?.countedUntil ? Date.parse(dv.countedUntil) : undefined;
+        const until = dv && retiredAt.get(dv.deviceId);
         const state = costBucketState(b, from.getTime(), to.getTime(), Date.now(), until);
         if (!state.counted) continue;
         if (dv) {
