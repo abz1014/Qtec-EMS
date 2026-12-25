@@ -1,18 +1,31 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EnergyUsageReportDocSchema } from '@qtech-ems/contracts';
 import { reportCsv } from '@/features/reports/energy-usage/model';
 import { SavedReportsEntry } from './SavedReportsEntry';
+import { downloadText } from './export';
 import { savedTotalBlock } from './savedRuns';
 import { energyView } from './view';
 
 // jsdom has no canvas
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
-  EChart: () => <div data-testid="chart" />,
+  EChart: ({
+    option,
+  }: {
+    option: { legend: { show?: boolean }; series: { itemStyle: { color: string } }[] };
+  }) => {
+    legends.push(option.legend.show ?? true);
+    barColours.push(option.series.map((x) => x.itemStyle.color));
+    return <div data-testid="chart" />;
+  },
 }));
+
+vi.mock('./export', () => ({ downloadText: vi.fn() }));
+const legends: unknown[] = [];
+const barColours: string[][] = [];
 
 const json = (b: unknown) =>
   new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -64,7 +77,12 @@ function stored(
 const INCOMER = source('main', 'Main Incomer', 900);
 const FEEDERS = [source('f1', 'Feeder One', 500), source('f2', 'Feeder Two', 300)];
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+  legends.length = 0;
+  barColours.length = 0;
+});
 
 async function open(doc: unknown) {
   vi.stubGlobal(
@@ -233,6 +251,75 @@ describe('Saved run: never add a meter and the meters below it', () => {
       expect(headings).toEqual(many.map((s) => `${s.label} (kWh)`));
     },
   );
+
+  it.each([12, 20])('with %i sources every split table shows its own sources’ cells', async (n) => {
+    const many = Array.from({ length: n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    const cells = within(doc)
+      .getAllByRole('table')
+      .filter((t) => t.getAttribute('aria-label')!.includes('Energy Usage table'))
+      .map((t) =>
+        within(t)
+          .getAllByRole('cell')
+          .map((c) => c.textContent),
+      );
+    const figures = many.map((s) => String(s.total));
+    expect(cells).toEqual([
+      ['01 Dec', ...figures.slice(0, 10)],
+      ['01 Dec', ...figures.slice(10)],
+    ]);
+  });
+
+  it('Export CSV on the saved-report page downloads the run with the reason', async () => {
+    const run = stored([INCOMER, ...FEEDERS]);
+    await open(run);
+    fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+    expect(downloadText).toHaveBeenCalledTimes(1);
+    const [name, csv] = vi.mocked(downloadText).mock.calls[0]!;
+    expect(name).toBe('energy-usage_2026-12-01_2026-12-02_day.csv');
+    expect(csv).toContain('Note,No total: this older report may count the same energy twice.');
+    expect(csv).toContain('Total over the period,900.000,500.000,300.000,');
+    expect(csv).not.toContain('1700');
+  });
+
+  // the legend is page content under the chart: up to 5 sources the list, from 6 to 25 the list and the
+  // sentence (the stylesheet shows one of them), above 25 the sentence only
+  it.each([
+    { n: 5, list: true, note: false },
+    { n: 6, list: true, note: true },
+    { n: 25, list: true, note: true },
+    { n: 26, list: false, note: true },
+    { n: 60, list: false, note: true },
+  ])('chart legend with $n sources: list $list, sentence $note', async (c) => {
+    const many = Array.from({ length: c.n }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    const names = many.map((s) => s.label);
+    const list = within(doc).queryByRole('list', { name: 'Chart legend' });
+    expect(list ? [...list.children].map((li) => li.textContent) : null).toEqual(
+      c.list ? names : null,
+    );
+    expect(legends.at(-1)).toBe(false); // never drawn on the chart itself
+    expect(within(doc).queryByText(/Chart legend not shown/) !== null).toBe(c.note);
+    const heads = within(doc)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(names.filter((n) => !heads.includes(`${n} (kWh)`))).toEqual([]);
+  });
+
+  it('each dot has the colour of its own bars, also where the 6 colours repeat', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => source(`s${i}`, `Source ${i + 1}`, i + 1));
+    const doc = await open(stored(many));
+    const dots = [
+      ...within(doc).getByRole('list', { name: 'Chart legend' }).querySelectorAll('span'),
+    ].map((d) => d.style.background);
+    const rgb = (colour: string) => {
+      const e = document.createElement('span');
+      e.style.background = colour;
+      return e.style.background;
+    };
+    expect(dots).toEqual(barColours.at(-1)!.map(rgb));
+    expect(new Set(dots).size).toBeGreaterThan(1);
+  });
 
   it('the CSV of a run with no total says why, without moving the columns', () => {
     const run = EnergyUsageReportDocSchema.parse(stored([INCOMER, ...FEEDERS]));
