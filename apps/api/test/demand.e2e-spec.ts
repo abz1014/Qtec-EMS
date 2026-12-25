@@ -319,6 +319,21 @@ describe('demand e2e (F-2)', () => {
     expect(first.body.peak.kw).toBe(2000);
   });
 
+  it('a MWh meter saved in Wh (counter_factor, F-5) still warns that its steps are too coarse', async () => {
+    await addMeter('d-mwh', 'Wh');
+    await saveTree([site, ...incomer('f', 'd-mwh')]);
+    const range = '/demand?from=2026-11-14T00:00:00Z&to=2026-11-14T01:00:00Z';
+    const factor = (f: string) =>
+      sql(
+        `UPDATE tag SET meta = jsonb_build_object('counter_factor', $1::text) WHERE device_id = 'd-mwh'`,
+        [f],
+      );
+    await factor('100000'); // one register step is 100 kWh
+    expect((await get(range)).body.warnings.join(' ')).not.toContain('counts in MWh');
+    await factor('1000000'); // one register step is 1 MWh
+    expect((await get(range)).body.warnings.join(' ')).toContain('counts in MWh');
+  });
+
   it('sliding is stored, read back and named; another interval is refused', async () => {
     expect((await setSetting({ demandMethod: 'sliding' })).statusCode).toBe(200);
     expect((await get('/settings/site/s1')).body.demandMethod).toBe('sliding');

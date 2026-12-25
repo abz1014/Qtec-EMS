@@ -33,6 +33,9 @@ type WriteResult struct {
 	// UnknownTags counts sample, counter and aggregate rows skipped because no tag row
 	// exists for their (device_id, key).
 	UnknownTags int
+	// Held counts counter rows not stored because their counter is held until
+	// the unit correction has run.
+	Held int
 	// UnknownEventDevices counts events skipped because their device_id has
 	// no device row (events with a nil device are never skipped).
 	UnknownEventDevices int
