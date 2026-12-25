@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../testBackend';
 import { SiteSettingsPage } from './SiteSettingsPage';
@@ -9,9 +9,31 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
+/** A database with no utility connections (SQL Server): the contract MDI is still typed here. */
+const noConnections = (_method: string, path: string) =>
+  path.startsWith('/billing/')
+    ? new Response(JSON.stringify({ message: 'Not available on SQL Server' }), { status: 409 })
+    : undefined;
+
 describe('SiteSettingsPage', () => {
-  it('admin edits MDI and emission factor and saves them', async () => {
+  it('with one utility connection shows the sanctioned load, read only, and links to it', async () => {
     const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const link = await screen.findByRole('link', { name: 'Utility connection (bill)' });
+    expect(link).toHaveAttribute('href', '/setup/utility-connection');
+    const mdi = screen.getByLabelText('Contract maximum demand (kW)');
+    expect(mdi).toHaveValue('750');
+    expect(mdi).toHaveAttribute('readonly');
+    fireEvent.change(screen.getByLabelText('Emission factor (kg CO2 per kWh)'), {
+      target: { value: '0.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ emissionFactorKgPerKwh: 0.5 });
+  });
+
+  it('admin edits MDI and emission factor and saves them', async () => {
+    const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     expect(mdi).toHaveValue('750');
@@ -44,7 +66,7 @@ describe('SiteSettingsPage', () => {
   });
 
   it('blank clears a value; nonsense is rejected inline', async () => {
-    const { qc, calls } = backend('admin');
+    const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);
     const mdi = await screen.findByLabelText('Contract maximum demand (kW)');
     fireEvent.change(mdi, { target: { value: 'abc' } });
@@ -153,6 +175,142 @@ describe('SiteSettingsPage', () => {
       body: JSON.stringify({ voltageWarnPct: 12 }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it('admin changes the energy guard tolerance within its bounds', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    expect(
+      screen.getByText(/Using 1.5 times Max kW \(default, not set for this site\)/),
+    ).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '0.5' } });
+    expect(screen.getByText('Must be at least 1')).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      energyGuardTolerance: 2,
+      energyGuardToleranceWas: null,
+    });
+  });
+
+  it('refuses a tolerance made from a value another admin has changed meanwhile', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    await fetch('/api/v1/settings/site/site1', {
+      method: 'PUT',
+      body: JSON.stringify({ energyGuardTolerance: 3, energyGuardToleranceWas: null }),
+    });
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored.',
+    );
+    expect(tol).toHaveValue('2');
+  });
+
+  it('says it may or may not have been saved when no answer comes back', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText('Bad reading guard tolerance (times Max kW)');
+    fireEvent.change(tol, { target: { value: '2' } });
+    vi.stubGlobal('fetch', () => Promise.reject(new TypeError('network')));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The database did not answer. Your change may or may not have been saved. Reload the page and check before you try again.',
+    );
+  });
+
+  const TOLERANCE = 'Bad reading guard tolerance (times Max kW)';
+  /** What a reload in the background brings. */
+  const reload = (qc: ReturnType<typeof backend>['qc'], patch: object) =>
+    act(async () => {
+      qc.setQueryData(['site-settings', 'site1'], (old: object) => ({ ...old, ...patch }));
+      // the query tells the page a tick later
+      await new Promise((done) => setTimeout(done, 20));
+    });
+
+  it('an untouched tolerance box follows a reload, and nothing counts as changed', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    await reload(qc, { energyGuardTolerance: 3 });
+    await waitFor(() => expect(tol).toHaveValue('3'));
+    expect(off(screen.getByRole('button', { name: 'Save settings' }))).toBe(true);
+  });
+
+  it('a typed tolerance stays through a reload and is sent as changed from what was opened', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    await reload(qc, { energyGuardTolerance: 3 });
+    expect(tol).toHaveValue('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      energyGuardTolerance: 2,
+      energyGuardToleranceWas: null,
+    });
+  });
+
+  it('after a save the next change is sent from the saved value', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    fireEvent.change(tol, { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PUT')[1]!.body).toEqual({
+      energyGuardTolerance: 3,
+      energyGuardToleranceWas: 2,
+    });
+  });
+
+  it('keeps what is typed in the tolerance box while a save runs', async () => {
+    const { qc, calls } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    const tol = await screen.findByLabelText(TOLERANCE);
+    fireEvent.change(tol, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    // before the answer is back
+    fireEvent.change(tol, { target: { value: '4' } });
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(tol).toHaveValue('4');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    expect(calls.filter((c) => c.method === 'PUT')[1]!.body).toEqual({
+      energyGuardTolerance: 4,
+      energyGuardToleranceWas: 2,
+    });
+  });
+
+  it('offers no tolerance where there is no guard (SQL Server)', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    await screen.findByLabelText(TOLERANCE);
+    await reload(qc, { energyGuardSupported: false });
+    await waitFor(() => expect(screen.queryByLabelText(TOLERANCE)).toBeNull());
+    expect(screen.getByLabelText('Emission factor (kg CO2 per kWh)')).toBeInTheDocument();
+  });
+
+  it('a 500 does not say that nothing was saved', async () => {
+    const { qc } = backend('admin', (method) =>
+      method === 'PUT'
+        ? new Response('{"statusCode":500,"message":"Internal server error"}', { status: 500 })
+        : undefined,
+    );
+    wrap(qc, <SiteSettingsPage />);
+    fireEvent.change(await screen.findByLabelText(TOLERANCE), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Your change may or may not have been saved.',
+    );
   });
 
   it.each(['engineer', 'operator', 'viewer'] as const)(

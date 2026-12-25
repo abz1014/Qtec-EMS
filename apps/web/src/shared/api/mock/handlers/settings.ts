@@ -25,9 +25,33 @@ const NOT_SET = Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])) as SiteLim
 
 let edits: Partial<SiteSettings> = {};
 
+/** Registered by the billing mock: with one utility connection the contract MDI is its sanctioned load. */
+export const mockOneFigure: {
+  /** Undefined: no single figure, the setting holds. */
+  read?: () => number | null | undefined;
+  write?: (kw: number | null) => void;
+  reset?: () => void;
+} = {};
+
+/** A second connection ends the single figure: the setting keeps the value in force. */
+export function keepMockContractMdi(kw: number | null): void {
+  edits = { ...edits, contractMdiKw: kw };
+}
+
+/** The demo site's contract MDI now (the billing mock copies it as the first sanctioned load). */
+export const mockContractMdiKw = (): number | null =>
+  edits.contractMdiKw !== undefined ? edits.contractMdiKw : mdiOff() ? null : 750;
+
+/** The demo site's demand interval and method now. */
+export const mockDemandSetup = (): { intervalMin: 15 | 30; method: 'fixed' | 'sliding' } => ({
+  intervalMin: edits.demandIntervalMin ?? 30,
+  method: edits.demandMethod ?? 'fixed',
+});
+
 /** Test helper: back to the seeded values. */
 export function resetMockSettings(): void {
   edits = {};
+  mockOneFigure.reset?.();
 }
 
 /** GET/PUT /settings/site/:id for the single demo site. The mock does not enforce roles (the UI does). */
@@ -36,8 +60,9 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
   if (!m) return undefined;
   const siteId = decodeURIComponent(m[1]!);
   if (siteId !== SITE) return notFound(`site "${siteId}" not found`);
-  const now = (): SiteSettings => ({
+  const stored = (): SiteSettings => ({
     ...NOT_SET,
+    energyGuardTolerance: null,
     siteId,
     contractMdiKw: mdiOff() ? null : 750,
     emissionFactorKgPerKwh: efOff() ? null : DEMO_EMISSION_FACTOR,
@@ -45,6 +70,11 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
     demandMethod: 'fixed',
     ...edits,
   });
+  const now = (): SiteSettings => {
+    const s = stored();
+    const figure = mockOneFigure.read?.();
+    return figure === undefined ? s : { ...s, contractMdiKw: figure };
+  };
   if (method === 'PUT') {
     const parsed = SiteSettingsUpdateSchema.safeParse(body);
     if (!parsed.success)
@@ -54,7 +84,17 @@ export const settingsHandler: MockHandler = ({ path, method, body }) => {
       const message = bad.map((e) => e.text).join(' ');
       return json({ statusCode: 400, error: 'Bad Request', message }, 400);
     }
-    edits = { ...edits, ...parsed.data };
+    const { energyGuardToleranceWas, ...patch } = parsed.data;
+    if (
+      patch.energyGuardTolerance !== undefined &&
+      energyGuardToleranceWas !== now().energyGuardTolerance
+    ) {
+      const message =
+        'The tolerance was changed after you opened this page, perhaps by your own earlier save. This save was not stored. Reload the page and check before you try again.';
+      return json({ statusCode: 409, error: 'Conflict', message }, 409);
+    }
+    edits = { ...edits, ...patch };
+    if (patch.contractMdiKw !== undefined) mockOneFigure.write?.(patch.contractMdiKw);
   } else if (method !== 'GET') return undefined;
   return json(now());
 };

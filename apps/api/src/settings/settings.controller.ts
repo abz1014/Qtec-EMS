@@ -53,7 +53,9 @@ export class SettingsController {
   ): Promise<SiteSettings> {
     const parsed = SiteSettingsUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const limits = Object.keys(parsed.data).filter((k) => !DEMAND_KEYS.has(k));
+    // the value a change was made from is not a setting of its own
+    const { energyGuardToleranceWas, ...patch } = parsed.data;
+    const limits = Object.keys(patch).filter((k) => !DEMAND_KEYS.has(k));
     // AUTH=off checks no role anywhere (loopback dev and demo)
     const checked = (this.config.auth ?? 'on') !== 'off';
     if (checked && limits.length > 0 && !hasPermission(req.user!.role, 'limits.write'))
@@ -61,16 +63,19 @@ export class SettingsController {
     const before = await this.settings.getSite(id);
     const bad = limitPairErrors(before, parsed.data as Partial<SiteLimits>);
     if (bad.length > 0) throw new BadRequestException(bad.map((e) => e.text).join(' '));
-    const res = await this.settings.updateSite(id, parsed.data);
+    const res = await this.settings.updateSite(id, parsed.data, req.user?.username ?? null);
     const was = Object.fromEntries(
-      Object.keys(parsed.data).map((k) => [k, before[k as keyof SiteSettings] ?? null]),
+      Object.keys(patch).map((k) => [k, before[k as keyof SiteSettings] ?? null]),
     );
+    // the save only happens if this is what it replaced
+    if (patch.energyGuardTolerance !== undefined)
+      was.energyGuardTolerance = energyGuardToleranceWas ?? null;
     await this.audit.record(req, {
       action: 'settings_update',
       targetType: 'site',
       targetId: res.siteId,
       // the new values under their own names, what they replaced under `previous`
-      detail: { ...parsed.data, previous: was },
+      detail: { ...patch, previous: was },
     });
     return res;
   }

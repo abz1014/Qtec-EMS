@@ -9,7 +9,7 @@ describe('poolQuery', () => {
     const pool = {
       connect: async () => {
         ac.abort(); // aborted while the pool was handing out the connection
-        return { query, release, processID: 1 };
+        return { query, release, processID: 1, on: jest.fn(), off: jest.fn() };
       },
     } as unknown as Pool;
     await expect(

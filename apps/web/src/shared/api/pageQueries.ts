@@ -2,6 +2,7 @@
  * The queries of single pages and cards. They are apart from `./queries`, which the shell loads on every page: what
  * stays there is part of the first download. `./queries` re-exports everything here, so import from there.
  */
+// use imports from ./queries only inside functions
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -387,5 +388,17 @@ export function useAckAlarm() {
   return useMutation({
     mutationFn: (v: { id: string; note?: string }) => api.ackAlarm(v.id, v.note),
     onSuccess: () => refreshQueries(qc, ['alarms']),
+  });
+}
+
+export type DemandParams = Parameters<typeof api.demand>[0];
+
+/** GET /demand: the one demand figure. Show its warnings when `peak` is null. */
+export function useDemand(p: DemandParams | null) {
+  return useQuery({
+    queryKey: ['demand', p] as const,
+    queryFn: ({ signal }) => api.demand(p as DemandParams, signal),
+    enabled: p !== null,
+    refetchInterval: 60_000,
   });
 }
