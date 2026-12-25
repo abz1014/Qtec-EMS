@@ -24,7 +24,33 @@ export const clockText = (iso: string): string => whenText(iso).slice(-8, -3);
 export const numText = (v: number): string =>
   v.toLocaleString('en-US', { maximumFractionDigits: 3 });
 
-export const kwhText = (v: number): string => `${numText(Math.round(v * 100) / 100)} kWh`;
+/*
+ * The amounts of a held jump. The only place that reads the API's amount fields: MK-3 is renaming them to carry a
+ * unit, because reactive (kvarh) and apparent (kVAh) energy will be held too.
+ */
+export type EnergyUnit = 'kWh' | 'kvarh' | 'kVAh';
+
+export function energyUnitOf(h: HeldEnergy): EnergyUnit {
+  const unit = h.unit?.toLowerCase() ?? '';
+  return unit.includes('varh') ? 'kvarh' : unit.includes('vah') ? 'kVAh' : 'kWh';
+}
+
+const POWER_UNIT = { kWh: 'kW', kvarh: 'kvar', kVAh: 'kVA' } as const;
+
+export const energyText = (v: number, unit: EnergyUnit): string =>
+  `${numText(Math.round(v * 100) / 100)} ${unit}`;
+
+export const jumpText = (h: HeldEnergy): string => energyText(h.jumpKwh, energyUnitOf(h));
+export const allowedText = (h: HeldEnergy): string => energyText(h.allowedKwh, energyUnitOf(h));
+export const maxPowerText = (h: HeldEnergy): string =>
+  `${numText(h.limitKw)} ${POWER_UNIT[energyUnitOf(h)]}`;
+
+/** The sum of several jumps, one figure per unit: kWh and kvarh are never added together. */
+export function jumpTotalText(items: readonly HeldEnergy[]): string {
+  const sums = new Map<EnergyUnit, number>();
+  for (const h of items) sums.set(energyUnitOf(h), (sums.get(energyUnitOf(h)) ?? 0) + h.jumpKwh);
+  return [...sums].map(([unit, v]) => energyText(v, unit)).join(' and ');
+}
 
 const plural = (n: number, word: string) => `${fmtNumber(n, 0)} ${word}${n === 1 ? '' : 's'}`;
 
@@ -52,7 +78,7 @@ export const waitingSince = (h: HeldEnergy): string => h.heldAt ?? h.current.tim
 export function jumpSentence(h: HeldEnergy): string {
   const span = durationText(spanMs(h));
   const floor = spanMs(h) < 60_000 ? ' (counted as 1 minute)' : '';
-  return `The counter rose by ${kwhText(h.jumpKwh)} in ${span}${floor}. This meter can use at most ${kwhText(h.allowedKwh)} in that time.`;
+  return `The counter rose by ${jumpText(h)} in ${span}${floor}. This meter can use at most ${allowedText(h)} in that time.`;
 }
 
 /** Where the Max kW behind the limit comes from. */
@@ -70,17 +96,32 @@ export function limitSourceText(h: HeldEnergy): string {
 }
 
 export const limitText = (h: HeldEnergy): string =>
-  `Max ${numText(h.limitKw)} kW x tolerance ${numText(h.tolerance)}: ${limitSourceText(h)}.`;
+  `Max ${maxPowerText(h)} x tolerance ${numText(h.tolerance)}: ${limitSourceText(h)}.`;
 
-/** When the totals show a decision. */
+/**
+ * The recount has not happened although it was due. The API will name this `late`; until then a pending decision
+ * past its expected time counts.
+ */
+export function recountLate(h: HeldEnergy, now = Date.now()): boolean {
+  const t = h.review?.totals;
+  if (!t) return false;
+  const status: string = t.status;
+  return (
+    status === 'late' || (status === 'pending' && !!t.expectedBy && Date.parse(t.expectedBy) < now)
+  );
+}
+
+/** Whether the totals show a decision. "Already include" only when the API says `updated`. */
 export function totalsText(h: HeldEnergy): string {
   const t = h.review?.totals;
   if (!t) return 'It is not counted in any total until someone decides.';
   if (t.status === 'unchanged') return 'No total changes: this energy stays out of the totals.';
   if (t.status === 'updated') return 'The totals already include this decision.';
+  if (recountLate(h))
+    return 'The recount is taking longer than expected. The totals are not right yet.';
   return t.expectedBy
-    ? `The totals will be right by ${clockText(t.expectedBy)} (site time).`
-    : 'The totals will be right after the next recount.';
+    ? `Totals are normally right by about ${clockText(t.expectedBy)} (site time).`
+    : 'Totals are normally right within about 15 minutes.';
 }
 
 export function decisionText(h: HeldEnergy): string {
@@ -108,11 +149,11 @@ export function heldNoteText(
       meters.length > 3
         ? `${meters.slice(0, 3).join(', ')} and ${meters.length - 3} more`
         : meters.join(', ');
-    const kwh = kwhText(open.reduce((a, h) => a + h.jumpKwh, 0));
+    const total = jumpTotalText(open);
     parts.push(
       open.length === 1
-        ? `1 reading needs review (${names}, ${kwh}). It is not counted.`
-        : `${open.length} readings need review (${names}, ${kwh}). They are not counted.`,
+        ? `1 reading needs review (${names}, ${total}). It is not counted.`
+        : `${open.length} readings need review (${names}, ${total}). They are not counted.`,
     );
   }
   if (pending.length > 0) {
@@ -123,7 +164,11 @@ export function heldNoteText(
       .at(-1);
     const what =
       pending.length === 1 ? '1 reviewed reading is' : `${pending.length} reviewed readings are`;
-    const when = by ? `; the totals will be right by ${clockText(by)}` : '';
+    const when = pending.some((h) => recountLate(h))
+      ? '; the recount is taking longer than expected'
+      : by
+        ? `; totals are normally right by about ${clockText(by)}`
+        : '';
     parts.push(`${what} not in the totals yet${when}.`);
   }
   return parts.length ? `Energy held for review: ${parts.join(' ')}` : null;

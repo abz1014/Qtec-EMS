@@ -132,3 +132,9 @@
     padding: 4px;
   }
 }
+.hr-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

@@ -33,5 +33,4 @@ export const SETUP_NAV: { to: string; label: string; permission: Permission }[] 
   { to: '/setup/tariff', label: 'Tariff', permission: 'data.read' },
   { to: '/setup/production-day', label: 'Production day', permission: 'data.read' },
   { to: '/setup/weather', label: 'Weather', permission: 'data.read' },
-  { to: '/setup/held-energy', label: 'Held readings', permission: 'data.read' },
 ];

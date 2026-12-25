@@ -15,7 +15,7 @@ import {
   decisionText,
   durationText,
   jumpSentence,
-  kwhText,
+  jumpText,
   limitText,
   numText,
   totalsText,
@@ -124,7 +124,7 @@ function DecisionForm({ h, review }: { h: HeldEnergy; review: ReturnType<typeof 
           <b>Accept: the energy was really used</b>
         </label>
         <p className="hr-effect" id="hr-accept-hint">
-          The {kwhText(h.jumpKwh)} is added to the totals.
+          The {jumpText(h)} is added to the totals.
         </p>
         <label className="hr-choice">
           <input
@@ -171,17 +171,20 @@ function DecisionForm({ h, review }: { h: HeldEnergy; review: ReturnType<typeof 
       </label>
       {problem(missing.note)}
       <p className="rep-hint">
-        The totals follow within about 15 minutes. Saved reports keep their figures. Your name and
-        note are logged.
+        Totals normally follow within about 15 minutes. Saved reports keep their figures. Your name
+        and note are logged.
       </p>
       {review.isError && alreadyReviewed(review.error) === null && (
         <p role="alert" className="hr-err">
           Not saved. {errorText(review.error)}
         </p>
       )}
-      <button type="submit" className="rep-primary" disabled={review.isPending}>
-        {review.isPending ? 'Saving...' : 'Save decision'}
-      </button>
+      <div className="hr-save">
+        <button type="submit" className="rep-primary" disabled={review.isPending}>
+          {review.isPending ? 'Saving...' : 'Save decision'}
+        </button>
+        <span>Every decision is final for now: it cannot be changed or undone.</span>
+      </div>
     </form>
   );
 }
@@ -196,6 +199,8 @@ export function HeldDetail({ id, onBack }: { id: string; onBack: () => void }) {
   const refused = alreadyReviewed(review.error);
   const saved = review.data;
   const done = saved?.review ?? h?.review ?? null;
+  // the API's own words about the outcome, for example that a rejected jump is held again
+  const said = (saved as { message?: string } | undefined)?.message;
   return (
     <div>
       <button type="button" className="btn-ghost hr-back" onClick={onBack}>
@@ -209,6 +214,7 @@ export function HeldDetail({ id, onBack }: { id: string; onBack: () => void }) {
       {saved && (
         <p role="status" className="hr-banner ok">
           Saved. {totalsText(saved)}
+          {said ? ` ${said}` : ''}
         </p>
       )}
       {!h ? (

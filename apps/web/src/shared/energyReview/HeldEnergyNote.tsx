@@ -15,6 +15,12 @@ export interface HeldEnergyNoteProps {
   siteId?: string;
 }
 
+/** The link is for the people who may decide; only rendered when there is a note. */
+function ReviewLink() {
+  const { can } = useAuth();
+  return can('energy.review') ? <Link to="/setup/held-energy">Review held readings</Link> : null;
+}
+
 /** A jump touches the period when any of the time between its two readings falls inside it. */
 function inScope({ from, to, deviceIds }: HeldEnergyNoteProps) {
   return (h: HeldEnergy) =>
@@ -28,7 +34,6 @@ function inScope({ from, to, deviceIds }: HeldEnergyNoteProps) {
  * nothing is held (and on SQL Server, which has no guard). The link is for the people who may decide.
  */
 export function HeldEnergyNote(props: HeldEnergyNoteProps) {
-  const { can } = useAuth();
   const open = useOpenHeld({ siteId: props.siteId });
   const pending = usePendingHeld({ siteId: props.siteId });
   const failed = [open.error, pending.error].some((e) => e instanceof ApiError && e.status >= 500);
@@ -38,7 +43,7 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   return (
     <p className="held-note" data-testid="held-note">
       {text ?? 'Could not check for held energy readings, so this total may leave energy out.'}{' '}
-      {text && can('energy.review') && <Link to="/setup/held-energy">Review held readings</Link>}
+      {text && <ReviewLink />}
     </p>
   );
 }

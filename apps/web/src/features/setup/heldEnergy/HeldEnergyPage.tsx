@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import type { HeldEnergy } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
+import '@/design/gadget';
 import { errorText } from '@/features/account/errors';
 import { useOpenHeld, useReviewLog } from '@/shared/energyReview/queries';
 import {
   decisionText,
   durationText,
-  kwhText,
+  allowedText,
+  jumpText,
   limitSourceText,
   totalsText,
   waitingSince,
@@ -79,10 +81,10 @@ function Waiting({ siteId, onOpen }: { siteId: string; onOpen: (id: string) => v
               <td data-label="Meter">{meterName(h)}</td>
               <td data-label="Time (PKT)">{whenText(h.current.time)}</td>
               <td data-label="Jump" className="num">
-                {kwhText(h.jumpKwh)}
+                {jumpText(h)}
               </td>
               <td data-label="Limit it broke">
-                At most {kwhText(h.allowedKwh)}
+                At most {allowedText(h)}
                 <span className="hr-sub">{limitSourceText(h)}</span>
               </td>
               <td data-label="Waiting">{durationText(now - Date.parse(waitingSince(h)))}</td>
@@ -139,7 +141,7 @@ function Log({ siteId, onOpen }: { siteId: string; onOpen: (id: string) => void 
                 <td data-label="Meter and jump">
                   {meterName(h)}
                   <span className="hr-sub">
-                    {kwhText(h.jumpKwh)} at {whenText(h.current.time)}
+                    {jumpText(h)} at {whenText(h.current.time)}
                   </span>
                 </td>
                 <td data-label="Decision">

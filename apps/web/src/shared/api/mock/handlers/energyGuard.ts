@@ -10,13 +10,15 @@ import {
   type HeldEnergyDetail,
   type HeldEnergyPage,
 } from '@qtech-ems/contracts';
+import { isFixtureMode } from '../fixtureMode';
 import { mockUser } from './auth';
 import { json, type MockHandler } from './types';
 
 /**
  * Mock of the review of held energy readings (MK-3), with the rules of the API: engineers and admins decide, one
  * decision per jump, the reviewer is the signed-in user, the totals are "pending" until the recount is due. The
- * mock's energy totals do not change. Two jumps are held when the page loads.
+ * mock's energy totals do not change. Two jumps are held when the page loads; none in fixture mode, whose screens
+ * are compared with the reference shots.
  */
 const MINUTE = 60_000;
 const RECOUNT_MS = 15 * MINUTE;
@@ -120,7 +122,7 @@ function page(url: URL, status: string, by: (x: HeldEnergy) => string): Response
   ) {
     return fail(400, 'bad query');
   }
-  const all = store
+  const all = (isFixtureMode() ? [] : store)
     .map(view)
     .filter(
       (x) =>

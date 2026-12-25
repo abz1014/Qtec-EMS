@@ -12,8 +12,8 @@ import { request } from '@/shared/api/client';
 export const HELD_KEY = 'energy-held';
 const REFRESH_MS = 60_000;
 const PAGE_SIZE = 200;
-/** A decision is waiting for the recount at most 15 minutes; a day of decisions covers a recount that is late. */
-const PENDING_LOOKBACK_MS = 24 * 3_600_000;
+/** A decision normally waits about 15 minutes for the recount; a week of decisions covers one that is late. */
+const PENDING_LOOKBACK_MS = 7 * 24 * 3_600_000;
 
 type Filter = { siteId?: string; from?: string };
 
@@ -59,7 +59,8 @@ export function usePendingHeld(filter: Filter = {}, enabled = true) {
         { siteId: filter.siteId, from },
         signal,
       );
-      return items.filter((i) => i.review?.totals.status === 'pending');
+      // anything the totals do not show yet: pending, or late
+      return items.filter((i) => !['updated', 'unchanged'].includes(i.review!.totals.status));
     },
     enabled,
     retry: false,
