@@ -351,7 +351,7 @@ describe('the note on a total', () => {
     wrap(qc, <HeldEnergyNote from={Date.now() - 2 * HOUR} to={Date.now()} />);
     const p = await screen.findByTestId('held-note');
     expect(p).toHaveTextContent(
-      /Energy held for review: 3 readings need review \(.*1,798 kWh\)\. They are not counted\./,
+      /Energy held for review: 3 readings need review \([^0-9]*\)\. They are not counted\./,
     );
     expect(within(p).getByRole('link', { name: 'Review held readings' })).toHaveAttribute(
       'href',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import { siteMidnight, type HeldEnergy } from '@qtech-ems/contracts';
@@ -7,7 +7,12 @@ import '@/design';
 import '@/design/gadget';
 import { errorText } from '@/features/account/errors';
 import { api } from '@/shared/api/client';
-import { useOpenHeld, useReviewLog, type HeldFilter } from '@/shared/energyReview/queries';
+import {
+  LIST_PAGE,
+  useReviewLog,
+  useWaitingPage,
+  type HeldFilter,
+} from '@/shared/energyReview/queries';
 import {
   allowedText,
   decisionText,
@@ -24,7 +29,6 @@ import '../v2/setupV2.css';
 import './heldEnergy.css';
 
 type Tab = 'waiting' | 'reviewed';
-const PAGE = 50;
 const DAY = 86_400_000;
 
 const meterName = (h: HeldEnergy) =>
@@ -93,12 +97,18 @@ interface ListProps {
   page: number;
   onPage: (p: number) => void;
   onOpen: (id: string) => void;
+  /** Names of the meters on screen, for the meter filter. */
+  onMeters: (rows: HeldEnergy[]) => void;
 }
 
 const state = (node: ReactNode) => <div className="rep-empty">{node}</div>;
 
-function Waiting({ filter, filtered, page, onPage, onOpen }: ListProps) {
-  const q = useOpenHeld(filter);
+function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps) {
+  const q = useWaitingPage(filter, page);
+  const rows = q.data?.items;
+  useEffect(() => {
+    if (rows?.length) onMeters(rows);
+  }, [rows, onMeters]);
   if (q.isError && !q.data)
     return (
       <p role="alert" className="hr-err">
@@ -106,15 +116,11 @@ function Waiting({ filter, filtered, page, onPage, onOpen }: ListProps) {
       </p>
     );
   if (!q.data) return state(<p role="status">Loading the held readings...</p>);
-  if (q.data.length === 0)
+  if (q.data.total === 0)
     return state(
       filtered ? 'No waiting readings match these filters.' : 'No readings are waiting for review.',
     );
-  const rows = [...q.data].sort(
-    (a, b) => Date.parse(waitingSince(a)) - Date.parse(waitingSince(b)),
-  );
-  const pages = Math.ceil(rows.length / PAGE);
-  const shown = Math.min(page, pages);
+  const pages = Math.ceil(q.data.total / LIST_PAGE);
   const now = Date.now();
   return (
     <>
@@ -133,7 +139,7 @@ function Waiting({ filter, filtered, page, onPage, onOpen }: ListProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.slice((shown - 1) * PAGE, shown * PAGE).map((h) => (
+            {q.data.items.map((h) => (
               <tr key={h.id}>
                 <td data-label="Meter">{meterName(h)}</td>
                 <td data-label="Time (PKT)">{whenText(h.current.time)}</td>
@@ -153,12 +159,12 @@ function Waiting({ filter, filtered, page, onPage, onOpen }: ListProps) {
           </tbody>
         </table>
       </div>
-      <Pager page={shown} pages={pages} onPage={onPage} />
+      <Pager page={q.data.page} pages={pages} onPage={onPage} />
     </>
   );
 }
 
-function Reviewed({ filter, filtered, page, onPage, onOpen }: ListProps) {
+function Reviewed({ filter, filtered, page, onPage, onOpen }: Omit<ListProps, 'onMeters'>) {
   const q = useReviewLog(filter, page);
   if (q.isError && !q.data)
     return (
@@ -265,12 +271,10 @@ export function HeldEnergyPage() {
   };
   const filtered = Object.keys(filter).length > 0;
 
-  // meter names for the filter: the devices, and the meters with a held reading (a retired one may be gone there)
-  const all = useOpenHeld();
-  useEffect(() => {
-    const found = (all.data ?? []).map((h) => [h.deviceId, meterName(h)] as const);
-    if (found.length) setSeen((s) => ({ ...s, ...Object.fromEntries(found) }));
-  }, [all.data]);
+  // meter names for the filter: the devices, and the meters seen in the list (a retired one may be gone there)
+  const addMeters = useCallback((rows: HeldEnergy[]) => {
+    setSeen((s) => ({ ...s, ...Object.fromEntries(rows.map((h) => [h.deviceId, meterName(h)])) }));
+  }, []);
   const meters = {
     ...Object.fromEntries((devices.data ?? []).map((d) => [d.id, d.name])),
     ...seen,
@@ -295,6 +299,7 @@ export function HeldEnergyPage() {
     page,
     onPage: (p) => set({ page: p === 1 ? '' : String(p) }),
     onOpen: (next) => set({ id: next }),
+    onMeters: addMeters,
   };
   const changeFilter = (next: Record<string, string>) => set({ ...next, page: '' }, true);
   const dates = tab === 'waiting' ? 'Reading' : 'Decided';

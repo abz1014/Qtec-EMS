@@ -27,7 +27,7 @@ const LibraryV2 = lazy(() => import('./LibraryV2').then((m) => ({ default: m.Lib
 import { bodyBackground, LIBRARY_SPECS, parseV2Route, V2_TABS } from './librarySpec';
 import { PopMenu } from './PopMenu';
 import './shell.css';
-import { useOpenHeld } from '@/shared/energyReview/queries';
+import { useHeldCount } from '@/shared/energyReview/queries';
 
 function Clock() {
   const [now, setNow] = useState(() => Date.now());
@@ -87,7 +87,7 @@ function UserButton() {
 
 /** The gear: Setup, with the number of held energy readings that wait for review (C-1). */
 function SetupButton({ active }: { active: boolean }) {
-  const waiting = useOpenHeld().data?.length ?? 0;
+  const waiting = useHeldCount() ?? 0;
   // the name stays "Setup"; the number is its description
   const note = waiting
     ? `${waiting} held ${waiting === 1 ? 'reading' : 'readings'} waiting for review`

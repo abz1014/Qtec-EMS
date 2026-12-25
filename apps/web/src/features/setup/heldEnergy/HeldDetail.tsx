@@ -24,23 +24,9 @@ import {
   waitingSince,
   whenText,
 } from '@/shared/energyReview/text';
+import { wrongLooking } from './wrongLooking';
 
 const MARK = { previous: 'Before the jump', current: 'After the jump' } as const;
-type Readings = HeldEnergyDetail['readings'];
-
-/**
- * The reading that looks wrong: the one before the jump if the counter went down to reach it, else the one the jump
- * ends at. It is only a mark; the person decides.
- */
-function wrongLooking(readings: Readings): number {
-  const before = readings.findIndex((r) => r.role === 'previous');
-  const dipped =
-    before > 0 &&
-    readings[before - 1]!.unit === readings[before]!.unit &&
-    readings[before]!.value < readings[before - 1]!.value;
-  return dipped ? before : readings.findIndex((r) => r.role === 'current');
-}
-
 function ReadingsTable({ h }: { h: HeldEnergyDetail }) {
   const odd = wrongLooking(h.readings);
   return (
@@ -78,6 +64,7 @@ function ReadingsTable({ h }: { h: HeldEnergyDetail }) {
           </tbody>
         </table>
       </div>
+      {odd === null && <p>Compare both readings with the ones around them.</p>}
       {h.unit && h.unit !== h.jumpUnit && (
         <p className="rep-hint">
           Counter values are in {h.unit}. The jump and the limit are in {h.jumpUnit}.
@@ -281,13 +268,15 @@ function DecisionForm({
       {problem(missing.note)}
       {kind && takenDecision(review.error) === null && (
         <div role="alert" className="hr-banner bad">
-          {kind === 'unknown' ? (
-            <p>
-              {errorText(review.error)} Your decision may or may not have been saved. Check this
-              reading before you send it again.
-            </p>
-          ) : (
+          {kind !== 'unknown' ? (
             <p>{errorText(review.error)}</p>
+          ) : (
+            !checked && (
+              <p>
+                {errorText(review.error)} Your decision may or may not have been saved. Check this
+                reading before you send it again.
+              </p>
+            )
           )}
           {kind !== 'retry' && !(kind === 'unknown' && checked) && (
             <button

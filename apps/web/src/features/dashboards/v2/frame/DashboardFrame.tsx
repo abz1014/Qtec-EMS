@@ -136,7 +136,7 @@ function GadgetCell({
             }
           : {})}
         periods={g.periods ?? []}
-        {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState === 'ready'
+        {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending'
           ? {
               notice: (p: PeriodPreset | null) => (
                 <GadgetHeldNote

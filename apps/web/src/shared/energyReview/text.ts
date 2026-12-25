@@ -92,6 +92,8 @@ export const UPDATE_TIME = 'Totals are normally updated within about 15 minutes.
 
 /** Whether the totals show a decision. "Include" only when the API says `updated`. */
 export function totalsText(h: HeldEnergy): string {
+  if (h.review?.decision === 'reject' && h.review.heldAgainOpen)
+    return 'The wrong reading is out. The energy between the good readings is held again.';
   switch (h.review?.totals.status) {
     case undefined:
       return 'It is not counted in any total until someone decides.';
@@ -125,19 +127,29 @@ export function decisionText(h: HeldEnergy): string {
 export function heldNoteText(
   open: readonly HeldEnergy[],
   waiting: readonly HeldEnergy[],
+  opts: {
+    /** Add up the jumps: not for a whole site, where a main meter and the meters below it would be added. */
+    amounts: boolean;
+    /** There are more held readings than were read. */
+    tooMany?: boolean;
+  } = { amounts: true },
 ): string | null {
   const parts: string[] = [];
-  if (open.length > 0) {
+  if (opts.tooMany) {
+    parts.push(
+      'more than 1,000 readings are waiting, too many to check one by one. This total may leave energy out.',
+    );
+  } else if (open.length > 0) {
     const meters = [...new Set(open.map((h) => h.deviceName))];
     const names =
       meters.length > 3
         ? `${meters.slice(0, 3).join(', ')} and ${meters.length - 3} more`
         : meters.join(', ');
-    const total = jumpTotalText(open);
+    const what = opts.amounts ? `${names}, ${jumpTotalText(open)}` : names;
     parts.push(
       open.length === 1
-        ? `1 reading needs review (${names}, ${total}). It is not counted.`
-        : `${open.length} readings need review (${names}, ${total}). They are not counted.`,
+        ? `1 reading needs review (${what}). It is not counted.`
+        : `${fmtNumber(open.length, 0)} readings need review (${what}). They are not counted.`,
     );
   }
   if (waiting.length > 0) {

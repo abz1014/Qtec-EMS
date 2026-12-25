@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE_LABEL } from '@/app/auth';
-import { useOpenHeld } from '@/shared/energyReview/queries';
+import { useHeldCount } from '@/shared/energyReview/queries';
 import { GadgetCard, PreviewBadge } from '@/design/gadget';
 import {
   useAlarmRules,
@@ -353,10 +353,9 @@ function Tiles() {
 
 /** The way to the held readings (C-1), with the number that wait. */
 function HeldTile() {
-  const open = useOpenHeld();
+  const waiting = useHeldCount();
   // not on SQL Server, which has no guard
-  if (!open.data) return null;
-  const waiting = open.data.length;
+  if (waiting === undefined) return null;
   return (
     <Tile
       t={{

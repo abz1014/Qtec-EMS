@@ -195,6 +195,17 @@
     grid-column: 1 / span 1 !important;
     grid-row: auto !important;
   }
+  /* A held-energy note takes room in its card: the rows grow with their cards instead of the body spilling out. */
+  .ems-grid:has(.sum-kpi, .sum-wx):has(.held-note) {
+    grid-auto-rows: max-content !important;
+  }
+  .ems-grid:has(.sum-kpi, .sum-wx):has(.held-note) > .ems-cell {
+    min-height: 290px;
+  }
+  .ems-grid:has(.sum-kpi, .sum-wx) .held-note + .g-body {
+    flex: none;
+    height: 200px;
+  }
   .sum-kpi {
     height: auto;
     min-height: 100%;

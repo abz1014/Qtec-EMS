@@ -75,7 +75,7 @@ function held(s: Sample): Stored {
       deviceName: s.device[1],
       deviceEnabled: !s.retired,
       retiredAt: s.retired ? new Date(cur + HOUR).toISOString() : null,
-      tagKey: s.reactive ? 'er_import' : 'e_import',
+      tagKey: s.reactive ? 'e_react_del' : 'e_act_del',
       unit: s.reactive ? 'kvarh' : s.wh ? 'Wh' : 'kWh',
       previous: { time: new Date(prev).toISOString(), value: first },
       current: { time: new Date(cur).toISOString(), value: first + s.jump * (s.wh ? 1000 : 1) },
