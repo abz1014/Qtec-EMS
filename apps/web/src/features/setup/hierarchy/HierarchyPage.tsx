@@ -62,6 +62,7 @@ import {
   type EditNode,
   type MoveOp,
 } from './tree';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 interface Problem {
   nodeId?: string;
@@ -143,6 +144,7 @@ export function HierarchyEditor({
   const writeReason = useDisabledReason('hierarchy.write');
   const writable = writeReason === null;
 
+  const once = useOneAtATime();
   const [server, setServer] = useState(hierarchy);
   const [nodes, setNodes] = useState<EditNode[]>(() => toEditNodes(hierarchy.nodes));
   const [baseSig, setBaseSig] = useState(() => signature(toEditNodes(hierarchy.nodes)));
@@ -373,36 +375,37 @@ export function HierarchyEditor({
           ? 'No changes to save'
           : null);
 
-  const doSave = async () => {
-    if (saveReason || busy) return;
-    setSaveError(null);
-    setNote(null);
-    try {
-      const doc: HierarchyDoc = { siteId, nodes: nodes.map((n) => ({ ...n })) };
-      const res = await save.mutateAsync({ doc, revision: rev });
-      adopt(res);
-      setNote(`Saved as revision ${res.revision}.`);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        const current = Number(detailsOf(e).currentRevision ?? rev);
-        const c: ConflictState = { currentRevision: current };
-        setConflict(c);
-        // Who and when are best effort: the history may be unreadable.
-        api
-          .hierarchyRevisions(siteId, 1)
-          .then((l) => setConflict((cur) => (cur ? { ...cur, latest: l[0] } : cur)))
-          .catch(() => undefined);
-      } else if (e instanceof ApiError && e.status === 422) {
-        const issues = detailsOf(e).issues;
-        setServerIssues(Array.isArray(issues) ? (issues as HierarchyIssue[]) : []);
-        setSaveError('The server rejected the hierarchy. Problems are marked on the tree.');
-      } else if (e instanceof ApiError && e.status === 400) {
-        setSaveError(`The server could not read the hierarchy: ${errorText(e)}`);
-      } else {
-        setSaveError(errorText(e));
+  const doSave = () =>
+    once(async () => {
+      if (saveReason || busy) return;
+      setSaveError(null);
+      setNote(null);
+      try {
+        const doc: HierarchyDoc = { siteId, nodes: nodes.map((n) => ({ ...n })) };
+        const res = await save.mutateAsync({ doc, revision: rev });
+        adopt(res);
+        setNote(`Saved as revision ${res.revision}.`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409) {
+          const current = Number(detailsOf(e).currentRevision ?? rev);
+          const c: ConflictState = { currentRevision: current };
+          setConflict(c);
+          // Who and when are best effort: the history may be unreadable.
+          api
+            .hierarchyRevisions(siteId, 1)
+            .then((l) => setConflict((cur) => (cur ? { ...cur, latest: l[0] } : cur)))
+            .catch(() => undefined);
+        } else if (e instanceof ApiError && e.status === 422) {
+          const issues = detailsOf(e).issues;
+          setServerIssues(Array.isArray(issues) ? (issues as HierarchyIssue[]) : []);
+          setSaveError('The server rejected the hierarchy. Problems are marked on the tree.');
+        } else if (e instanceof ApiError && e.status === 400) {
+          setSaveError(`The server could not read the hierarchy: ${errorText(e)}`);
+        } else {
+          setSaveError(errorText(e));
+        }
       }
-    }
-  };
+    });
 
   const latest = () =>
     qc.fetchQuery({
