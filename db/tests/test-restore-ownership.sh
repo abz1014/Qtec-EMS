@@ -123,6 +123,8 @@ said "may not sign in" || fail "no message about the login that may not sign in"
 if said "TEST SWITCH"; then fail "the test switch is named although it is off"; fi
 q "$dst" -c "DROP TRIGGER ems_note_shift_late ON counter_reading"
 check "$dst"; said "^NOT OK" && said "ems_note_shift_late" || fail "a missing trigger is not reported"
+q "$dst" -c "DROP TRIGGER meter_replacement_check ON app.meter_replacement"
+check "$dst"; said "meter_replacement_check" || fail "the missing trigger of meter replacements is not reported"
 q "$dst" -c "ALTER TABLE counter_reading DROP CONSTRAINT counter_reading_pkey"
 check "$dst"; said "primary key" || fail "a missing primary key is not reported"
 q "$dst" -c "UPDATE schema_migrations SET dirty = true"

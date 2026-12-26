@@ -39,7 +39,7 @@ expected (since, name) AS (
   VALUES (17, 'device_retirement_clear'), (20, 'ems_note_late_counter'), (20, 'ems_note_late_sample'),
          (22, 'device_stamp_enabled_at'), (29, 'ems_energy_guard_device'), (29, 'ems_energy_guard_device_setting'),
          (29, 'ems_energy_guard_site_setting'), (29, 'ems_energy_guard_review_keep'), (31, 'utility_incomer_same_site'),
-         (31, 'utility_connection_for_new_site'), (33, 'ems_note_shift_late')
+         (31, 'utility_connection_for_new_site'), (33, 'ems_note_shift_late'), (36, 'meter_replacement_check')
 ),
 problems (line) AS (
   SELECT 'this copy is only half restored (restore mode is still on): delete it and restore again'
