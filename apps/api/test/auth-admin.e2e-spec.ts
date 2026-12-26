@@ -150,7 +150,7 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await call('GET', '/auth/me', { cookie: token })).statusCode).toBe(200);
       const r = await call('PATCH', `/users/${opId}`, {
         cookie: adminTok,
-        body: { role: 'engineer' },
+        body: { role: 'engineer', roleWas: 'operator' },
       });
       expect(r.statusCode).toBe(200);
       expect(r.json()).toMatchObject({ role: 'engineer' });
@@ -160,10 +160,16 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await call('GET', '/auth/me', { cookie: t2 })).json()).toMatchObject({
         user: { role: 'engineer' },
       });
-      await call('PATCH', `/users/${opId}`, { cookie: adminTok, body: { disabled: true } });
+      await call('PATCH', `/users/${opId}`, {
+        cookie: adminTok,
+        body: { disabled: true, disabledWas: false },
+      });
       expect((await call('GET', '/auth/me', { cookie: t2 })).statusCode).toBe(401);
       expect((await loginAs('olive')).res.statusCode).toBe(401);
-      await call('PATCH', `/users/${opId}`, { cookie: adminTok, body: { disabled: false } });
+      await call('PATCH', `/users/${opId}`, {
+        cookie: adminTok,
+        body: { disabled: false, disabledWas: true },
+      });
       expect((await loginAs('olive')).res.statusCode).toBe(200);
     });
 
@@ -182,18 +188,25 @@ describe('users admin, audit, CLI, TLS e2e', () => {
         (
           await call('PATCH', '/users/00000000-0000-4000-8000-000000000000', {
             cookie: adminTok,
-            body: { disabled: true },
+            body: { disabled: true, disabledWas: false },
           })
         ).statusCode,
       ).toBe(404);
       expect(
-        (await call('PATCH', '/users/not-a-uuid', { cookie: adminTok, body: { disabled: true } }))
-          .statusCode,
+        (
+          await call('PATCH', '/users/not-a-uuid', {
+            cookie: adminTok,
+            body: { disabled: true, disabledWas: false },
+          })
+        ).statusCode,
       ).toBe(404);
     });
 
     it('cannot change your own role or disabled flag; one admin can demote another', async () => {
-      for (const body of [{ role: 'viewer' }, { disabled: true }]) {
+      for (const body of [
+        { role: 'viewer', roleWas: 'admin' },
+        { disabled: true, disabledWas: false },
+      ]) {
         const self = await call('PATCH', `/users/${adminId}`, { cookie: adminTok, body });
         expect(self.statusCode).toBe(409);
       }
@@ -204,11 +217,14 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const third = await users.findByUsername('third');
       const r = await call('PATCH', `/users/${third!.id}`, {
         cookie: adminTok,
-        body: { role: 'viewer' },
+        body: { role: 'viewer', roleWas: 'admin' },
       });
       expect(r.statusCode).toBe(200);
       expect((await users.findById(adminId))?.role).toBe('admin');
-      await call('PATCH', `/users/${third!.id}`, { cookie: adminTok, body: { role: 'engineer' } });
+      await call('PATCH', `/users/${third!.id}`, {
+        cookie: adminTok,
+        body: { role: 'engineer', roleWas: 'viewer' },
+      });
     });
 
     it('password reset clears the lockout and revokes sessions; old password stops working', async () => {
