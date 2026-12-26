@@ -63,6 +63,8 @@ export interface ReadingRow {
 export interface HeldFilter {
   siteId?: string;
   deviceId?: string;
+  /** Any of these; empty = no restriction. */
+  deviceIds?: readonly string[];
   from?: Date;
   to?: Date;
 }
@@ -131,11 +133,11 @@ const itemId = (a: string) =>
  */
 const spanning = (
   table: string,
-  rank: number,
+  rank: string,
 ) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
-   AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
+   AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time) AND v.decision = 'reject'`;
 
 /**
  * An accepted jump that is out of the totals again: a held jump that overlaps it in time and is not the very jump
@@ -143,15 +145,19 @@ const spanning = (
  */
 const overlapping = (
   table: string,
-  rank: number,
+  rank: string,
 ) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
    AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
-       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)`;
+       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value) AND v.decision = 'accept'`;
+
+/** 1: the held jump x still waits for a decision (energy_held has one row per counter and earlier reading). */
+const HELD_RANK = `CASE WHEN EXISTS (SELECT 1 FROM public.energy_held_open o
+    WHERE o.tag_id = x.tag_id AND o.prev_time = x.prev_time) THEN 1 ELSE 2 END`;
 
 const first = (arms: string[]) =>
-  `(SELECT a.id FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
+  `(SELECT a.id, a.rank FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
 
 /**
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
@@ -164,19 +170,23 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
        WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
     ) AS recount_waiting,
     again.id AS held_again_id,
-    EXISTS (SELECT 1 FROM public.energy_held_open o
-             WHERE o.tag_id = v.tag_id AND ${itemId('o')} = again.id) AS held_again_open
+    coalesce(again.rank = 1, false) AS held_again_open
   FROM public.energy_guard_review v ${METER_JOIN('v')}
-  LEFT JOIN LATERAL (SELECT CASE v.decision
-      WHEN 'reject' THEN ${first([
-        spanning('energy_held_open', 1),
-        spanning('energy_held', 2),
-        spanning('energy_guard_review', 3),
-      ])}
-      WHEN 'accept' THEN ${first([overlapping('energy_held_open', 1), overlapping('energy_held', 2)])}
-    END AS id) again ON true
+  LEFT JOIN LATERAL ${first([
+    spanning('energy_held', HELD_RANK),
+    spanning('energy_guard_review', '3'),
+    overlapping('energy_held', HELD_RANK),
+  ])} again ON true
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
+
+/**
+ * The decisions with what the list filters and orders by, and nothing that has to be worked out per row: the page is
+ * picked from these, and REVIEWED ("held again" and the rest) runs for its rows only.
+ */
+const REVIEW_KEYS = `SELECT v.id AS review_id, s.id AS site_id, d.id AS device_id, v.cur_time, v.reviewed_at,
+    v.tag_id, ${us('v.prev_time')} AS prev_us
+  FROM public.energy_guard_review v ${METER_JOIN('v')}`;
 
 const keyMatch = (a: string) =>
   `${a}.tag_id = $1 AND ${us(`${a}.prev_time`)} = $2::bigint AND ${us(`${a}.cur_time`)} = $3::bigint`;
@@ -205,18 +215,33 @@ export class PgEnergyReviewRepository {
     };
     if (filter.siteId) add('site_id = ?', filter.siteId);
     if (filter.deviceId) add('device_id = ?', filter.deviceId);
+    if (filter.deviceIds?.length) add('device_id = ANY(?::text[])', filter.deviceIds);
     if (filter.from) add(`${timeColumn} >= ?::timestamptz`, filter.from.toISOString());
     if (filter.to) add(`${timeColumn} < ?::timestamptz`, filter.to.toISOString());
-    const from = `FROM (${status === 'open' ? OPEN : REVIEWED}) x ${
+    const from = `FROM (${status === 'open' ? OPEN : REVIEW_KEYS}) x ${
       where.length ? `WHERE ${where.join(' AND ')}` : ''
     }`;
     const [count] = await this.db.query<{ n: string }>(`SELECT count(*) AS n ${from}`, args);
-    const rows = await this.db.query<HeldRow>(
-      `SELECT * ${from} ORDER BY ${timeColumn} DESC, tag_id, prev_us DESC
-        LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
-      [...args, limit, offset],
-    );
+    // two decisions can share the time, the counter and the earlier reading: the newer one comes first
+    const order = `${timeColumn} DESC, tag_id, prev_us DESC${status === 'open' ? '' : ', review_id DESC'}`;
+    const page = <T extends object>(columns: string) =>
+      this.db.query<T>(
+        `SELECT ${columns} ${from} ORDER BY ${order}
+          LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+        [...args, limit, offset],
+      );
+    const rows =
+      status === 'open' ? await page<HeldRow>('*') : await this.reviewed(await page('review_id'));
     return { rows, total: Number(count.n) };
+  }
+
+  /** The full rows of these decisions, in the order given. */
+  private async reviewed(keys: { review_id?: string }[]): Promise<HeldRow[]> {
+    if (keys.length === 0) return [];
+    return this.db.query<HeldRow>(
+      `${REVIEWED} WHERE v.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], v.id)`,
+      [keys.map((k) => k.review_id)],
+    );
   }
 
   /**
@@ -252,12 +277,15 @@ export class PgEnergyReviewRepository {
       // waiting as in REVIEWED: still queued for the recount, or the held row is still there
       this.db.query<{ n: string }>(
         `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')}
+          -- the queue is read once, as one set of time spans per counter: not once for each decision, and not
+          -- joined with every decision there is, so one busy counter does not slow the report of another meter
+          LEFT JOIN (SELECT l.tag_id, range_agg(tstzrange(l.t_from, l.t_to, '[]')) AS spans
+              FROM public.ems_late_range l WHERE l.kind = 'counter' GROUP BY l.tag_id) q ON q.tag_id = v.tag_id
           WHERE ${scope('v')} AND v.decision <> 'meter_replaced'
             AND (EXISTS (SELECT 1 FROM public.energy_held h WHERE h.tag_id = v.tag_id
                    AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
                    AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value)
-              OR EXISTS (SELECT 1 FROM public.ems_late_range l WHERE l.kind = 'counter'
-                   AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time))`,
+              OR q.spans && tstzrange(v.prev_time, v.cur_time, '[]'))`,
         args,
       ),
     ]);

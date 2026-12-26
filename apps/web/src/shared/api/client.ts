@@ -21,6 +21,7 @@ import type {
   LibraryListResponse,
   RenameLibraryItemRequest,
   EnergyBalance,
+  DemandResult,
   AverageBasis,
   AverageUnit,
   NodeEnergy,
@@ -70,6 +71,8 @@ export interface DataHealth {
     lastGood: string | null;
     collecting?: boolean;
     noData?: { since: string; cause: string; message: string; overLookback?: boolean };
+    /** The meter at this place was replaced (F-11): when, which meters and how long there was no data. */
+    note?: string;
   }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;
@@ -98,6 +101,24 @@ export class ApiError extends Error {
     this.name = 'ApiError';
   }
 }
+
+/**
+ * A write tried while the browser had no network, and no answer came. It is still sent: the API may be on this PC.
+ */
+export class NoNetworkError extends TypeError {
+  constructor() {
+    super(
+      'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+    );
+    this.name = 'NoNetworkError';
+  }
+}
+
+const failedWrites = new WeakSet<object>();
+
+/** True for the error of a request that changes something. Its words differ from those of a failed read. */
+export const isFailedWrite = (e: unknown): boolean =>
+  typeof e === 'object' && e !== null && failedWrites.has(e);
 
 type Query = Record<
   string,
@@ -128,6 +149,25 @@ export function notifyUnauthorized(err: ApiError): void {
 
 export async function request<T>(path: string, query?: Query, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase();
+  // a preview is a POST that changes nothing
+  if (method === 'GET' || path.endsWith('/preview')) return exchange<T>(method, path, query, init);
+  // asked before sending: a network that goes later leaves the answer unknown
+  const offline = navigator.onLine === false;
+  try {
+    return await exchange<T>(method, path, query, init);
+  } catch (e) {
+    if (offline && !(e instanceof ApiError)) throw new NoNetworkError();
+    if (typeof e === 'object' && e !== null) failedWrites.add(e);
+    throw e;
+  }
+}
+
+async function exchange<T>(
+  method: string,
+  path: string,
+  query?: Query,
+  init?: RequestInit,
+): Promise<T> {
   const background = method === 'GET' && isBackgroundRequest();
   const res = await fetch(buildUrl(path, query), {
     ...init,
@@ -227,7 +267,8 @@ export const api = {
   // Auth (A9). Non-GET calls get X-EMS-CSRF from request().
   me: (signal?: AbortSignal) => request<MeResponse>('/auth/me', undefined, { signal }),
   login: (body: LoginRequest) => request<MeResponse>('/auth/login', undefined, send('POST', body)),
-  logout: () => request<void>('/auth/logout', undefined, send('POST')),
+  logout: (signal?: AbortSignal) =>
+    request<void>('/auth/logout', undefined, { ...send('POST'), signal }),
   sessions: () => request<SessionInfo[]>('/auth/sessions'),
   revokeSession: (id: string) =>
     request<void>(`/auth/sessions/${enc(id)}`, undefined, send('DELETE')),
@@ -323,6 +364,21 @@ export const api = {
     q: { siteId?: string; tagKey: string; from: string; to: string; grain: EnergyGrain },
     signal?: AbortSignal,
   ) => request<EnergyBalance>(`/nodes/${enc(nodeId)}/energy-balance`, q, { signal }),
+  /** The one demand figure (F-2): site by default, or a node or one meter. */
+  demand: (
+    q: {
+      siteId?: string;
+      nodeId?: string;
+      deviceId?: string;
+      from: string;
+      to: string;
+      by?: 'hour' | 'day' | 'month';
+      /** Comma-separated instants; each neighbouring pair is one bucket. */
+      cuts?: string;
+      series?: 'true';
+    },
+    signal?: AbortSignal,
+  ) => request<DemandResult>('/demand', q, { signal }),
   siteSettings: (siteId: string, signal?: AbortSignal) =>
     request<SiteSettings>(`/settings/site/${enc(siteId)}`, undefined, { signal }),
   productionCalendar: (siteId: string, signal?: AbortSignal) =>

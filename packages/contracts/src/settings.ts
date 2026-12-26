@@ -14,6 +14,13 @@ import { LIMIT_BOUNDS, type LimitName, type SiteLimits } from "./limits";
 export const SETTING_CONTRACT_MDI_KW = "contract_mdi_kw";
 export const SETTING_EMISSION_FACTOR = "emission_factor_kg_per_kwh";
 
+/** The bad-reading guard (migration 0029) reads this key; it falls back to the default when not set. */
+export const SETTING_ENERGY_GUARD_TOLERANCE = "energy_guard_tolerance";
+export const ENERGY_GUARD_TOLERANCE_DEFAULT = 1.5;
+/** Below 1 the guard would hold readings under the meter's own Max kW. */
+export const ENERGY_GUARD_TOLERANCE_MIN = 1;
+export const ENERGY_GUARD_TOLERANCE_MAX = 10;
+
 /** GET and PUT /api/v1/settings/site/:id. A value that was never set is null (never 0). */
 export interface SiteSettings extends SiteLimits {
   siteId: string;
@@ -23,6 +30,9 @@ export interface SiteSettings extends SiteLimits {
   demandIntervalMin: DemandIntervalMin;
   /** fixed blocks aligned to the clock, or sliding; fixed when never set. */
   demandMethod: DemandMethod;
+  energyGuardTolerance: number | null;
+  /** false on SQL Server, which has no bad-reading guard; absent otherwise. */
+  energyGuardSupported?: false;
 }
 
 /** Reads a positive finite number out of a stored `{v: n}` value; anything else is "not set". */
@@ -55,6 +65,13 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
       .union([z.literal(DEMAND_INTERVALS[0]), z.literal(DEMAND_INTERVALS[1])])
       .optional(),
     demandMethod: z.enum(DEMAND_METHODS).optional(),
+    energyGuardTolerance: z
+      .number()
+      .finite()
+      .min(ENERGY_GUARD_TOLERANCE_MIN)
+      .max(ENERGY_GUARD_TOLERANCE_MAX)
+      .nullable()
+      .optional(),
     vlnNominalV: limit("vlnNominalV"),
     vllNominalV: limit("vllNominalV"),
     voltageWarnPct: limit("voltageWarnPct"),
@@ -70,6 +87,27 @@ export const SiteSettingsUpdateSchema = /* @__PURE__ */ z
     pfAlarmMin: limit("pfAlarmMin"),
     mdiWarnPct: limit("mdiWarnPct"),
     mdiAlarmPct: limit("mdiAlarmPct"),
+    /** With `energyGuardTolerance`: the value the change was made from. Another one stored by then is a 409. */
+    energyGuardToleranceWas: z.number().finite().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (p) =>
+      p.energyGuardTolerance === undefined ||
+      p.energyGuardToleranceWas !== undefined,
+    {
+      path: ["energyGuardToleranceWas"],
+      message:
+        "Send the tolerance you changed it from (null when none was set)",
+    },
+  )
+  .refine(
+    (p) =>
+      p.energyGuardToleranceWas === undefined ||
+      p.energyGuardTolerance !== undefined,
+    {
+      path: ["energyGuardTolerance"],
+      message: "Send the new tolerance with the one you changed it from",
+    },
+  );
 export type SiteSettingsUpdate = z.infer<typeof SiteSettingsUpdateSchema>;

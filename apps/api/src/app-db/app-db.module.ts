@@ -47,6 +47,11 @@ import {
 } from './production-calendar.repositories';
 import { BillingRepository, UnsupportedBillingRepository } from './billing.repositories';
 import { PgBillingRepository } from './pg-billing.repositories';
+import {
+  MeterReplacementRepository,
+  UnsupportedMeterReplacementRepository,
+} from './meter-replacement.repositories';
+import { PgMeterReplacementRepository } from './pg-meter-replacement.repositories';
 import { PgTariffVersionRepository } from './pg-tariff-version.repositories';
 import {
   TariffVersionRepository,
@@ -204,6 +209,15 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
           : new PgProductionCalendarRepository(pg),
     },
     {
+      // PostgreSQL only (F-11): read only; nothing reads it yet
+      provide: MeterReplacementRepository,
+      inject: [APP_CONFIG, AppDbService],
+      useFactory: (c: AppConfig, pg: AppDbService) =>
+        c.dbEngine === 'mssql'
+          ? new UnsupportedMeterReplacementRepository()
+          : new PgMeterReplacementRepository(pg),
+    },
+    {
       // PostgreSQL only (F-4): SQL Server is frozen, so there every billing call answers 409
       provide: BillingRepository,
       inject: [APP_CONFIG, AppDbService],
@@ -240,6 +254,7 @@ type AlarmRepositories = PgAlarmRepositories | MssqlAlarmRepositories;
     ReportRunRepository,
     KpiRepository,
     BillingRepository,
+    MeterReplacementRepository,
   ],
 })
 export class AppDbModule {}

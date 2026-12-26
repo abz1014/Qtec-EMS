@@ -70,6 +70,8 @@ interface Inst {
   cPrio: EnginePriority | null;
   cUnacked: boolean;
   cShelved: boolean;
+  /** Restored from a stored open alarm (stays set for its later episodes): somebody else is watching it. */
+  carried: boolean;
 }
 
 interface Unit {
@@ -167,6 +169,8 @@ const levelDir = (level: string): 'lo' | 'hi' | '' =>
 
 /** Note of the dropout transition of an alarm whose rule (or whose meter's rule) went away: the condition did not end. */
 export const RULE_REMOVED_NOTE = 'rule removed';
+/** Note of the dropout of an alarm found in an old recheck that was still on at its end (owner answers 161, 169). */
+export const END_NOT_KNOWN_NOTE = 'end not known';
 
 /** A two-level rule looks at the user rules' alarms, so those are decided first (no 0 s warning beside them). */
 const userRulesFirst = (units: Iterable<Unit>): Unit[] =>
@@ -309,6 +313,7 @@ export class AlarmEngineCore {
         u = this.lazyUnit(rule, s.deviceId);
       }
       const inst = this.getInst(u, s.level);
+      inst.carried = true;
       inst.state = s.state ?? 'normal';
       inst.episode = s.episode ?? inst.episode;
       inst.occurrences = s.occurrences ?? inst.occurrences;
@@ -504,6 +509,19 @@ export class AlarmEngineCore {
   setWriteFailures(failing: boolean, now: number, count: number | null = null): EngineOutput {
     const out = emptyOutput();
     this.setSystemState('write_failures', '', failing, now, out, count);
+    return this.finish(out);
+  }
+
+  /**
+   * For an old recheck window only: nothing watches what it found once it ends, so every alarm still on is closed
+   * at `at` and noted "end not known". A later alarm of the same kind is then a record of its own. Alarms that were
+   * restored are left: those are the ones open now.
+   */
+  endFoundAlarms(at: number): EngineOutput {
+    const out = emptyOutput();
+    for (const inst of [...this.insts.values()])
+      if (!inst.carried && isActiveState(inst.state))
+        this.dropout(inst, at, out, END_NOT_KNOWN_NOTE);
     return this.finish(out);
   }
 
@@ -992,6 +1010,7 @@ export class AlarmEngineCore {
         cPrio: null,
         cUnacked: false,
         cShelved: false,
+        carried: false,
       };
       u.insts.set(level, inst);
       this.insts.set(inst.key, inst);

@@ -1,8 +1,13 @@
-import { bucketStarts, type PeriodGrain, type PeriodRange } from '@qtech-ems/contracts';
+import {
+  bucketStarts,
+  DEMAND_REGISTER_KEYS,
+  type PeriodGrain,
+  type PeriodRange,
+} from '@qtech-ems/contracts';
 import { toKw } from '@/features/dashboards/gadgets/model';
 
 /** The stats keys K1 reads for demand, in its order: the first with a maximum wins. */
-export const DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
+export const DEMAND_KEYS = DEMAND_REGISTER_KEYS;
 
 export interface StatEntryIn {
   key: string;

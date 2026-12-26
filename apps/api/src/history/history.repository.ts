@@ -75,7 +75,8 @@ export interface UnallocatedRecord {
 
 /** One minute of the summed demand counters (F-2): see `HistoryRepository.demandMinutes`. */
 export interface DemandMinuteRecord {
-  ts: Date;
+  /** Start of the minute, epoch ms. */
+  ms: number;
   kwh: number;
   n_ok: number;
 }
@@ -185,6 +186,10 @@ export abstract class HistoryRepository {
   ): Promise<DemandMinuteRecord[]> {
     return Promise.resolve([]);
   }
+  /** The time of the first good reading of any of these counter tags; null when there is none. */
+  firstCounterReading(_tagIds: number[]): Promise<Date | null> {
+    return Promise.resolve(null);
+  }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.
    * Restricted to one device when deviceId is given. Tags without a recent row are absent.
@@ -215,6 +220,10 @@ export abstract class HistoryRepository {
    * analog tags are absent.
    */
   abstract analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]>;
+  /** Analog tag count of exactly these devices, enabled or not; devices without analog tags are absent. */
+  abstract analogTagCountsOf(
+    deviceIds: readonly string[],
+  ): Promise<{ device_id: string; tags: number }[]>;
   /**
    * Data health aggregate per device over minute buckets with from <= bucket < to, counting
    * analog tags only. Devices without any row in range may be absent (treated as 0 good slots).

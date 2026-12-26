@@ -22,6 +22,7 @@ import {
   useUpdateLibraryItem,
   type LibraryEntry,
 } from '@/shared/library';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
 import { GadgetDetailHost, GadgetPeriodHost } from './gadgets/Gadget';
@@ -37,6 +38,7 @@ import {
 import { addGadget, blankDashboard, newGadget, replaceGadget } from './edit/docOps';
 import './dashboards.css';
 import './edit/edit.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** A read-only dashboard that ships in code (e.g. Plant Summary). Users copy it with Save as. */
 export interface SystemDashboard {
@@ -76,7 +78,9 @@ const withPeriod = (doc: DashboardDoc, gadgetId: string, period: PeriodPreset): 
 const sameDoc = (a: DashboardDoc | null, b: DashboardDoc | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
+/** For a failed write. */
+const messageOf = (err: unknown) =>
+  lostAnswerText(err) ?? (err instanceof Error ? err.message : 'Something went wrong');
 
 /**
  * Library persistence UI for dashboards: pick a dashboard from System / Shared / My, edit it (gadget
@@ -127,6 +131,7 @@ export function DashboardsWorkspace({
   const item: LibraryItem | null = stored && itemQ.data?.id === stored ? itemQ.data : null;
 
   const create = useCreateLibraryItem();
+  const once = useOneAtATime();
   const update = useUpdateLibraryItem();
   const rename = useRenameLibraryItem();
   const del = useDeleteLibraryItem();
@@ -252,15 +257,23 @@ export function DashboardsWorkspace({
   const doSave = (revision: number) => {
     if (!item || !draft) return;
     setError(null);
-    update.mutate(
-      { id: item.id, doc: draft, revision },
-      {
-        onSuccess: () => {
-          setDraft(null);
-          setConflict(null);
-        },
-        onError: (e) => fail(e, 'save', doSave),
-      },
+    const send = { id: item.id, doc: draft, revision };
+    void once(
+      () =>
+        new Promise<void>((done) =>
+          update.mutate(send, {
+            onSuccess: () => {
+              done();
+              setDraft(null);
+              setConflict(null);
+            },
+            onError: (e) => {
+              done();
+              fail(e, 'save', doSave);
+            },
+          }),
+        ),
+      'save',
     );
   };
 
@@ -272,17 +285,25 @@ export function DashboardsWorkspace({
       name: v.name,
       id: shown.id === 'new' ? crypto.randomUUID() : shown.id,
     };
-    create.mutate(
-      { kind: 'dashboard', scope: v.scope, siteId, name: v.name, folder: v.folder, doc },
-      {
-        onSuccess: (created) => {
-          setSelectedId(created.id);
-          setDraft(null);
-          setDialog(null);
-          setConflict(null);
-        },
-        onError: (e) => setError(messageOf(e)),
-      },
+    void once(() =>
+      create
+        .mutateAsync({
+          kind: 'dashboard',
+          scope: v.scope,
+          siteId,
+          name: v.name,
+          folder: v.folder,
+          doc,
+        })
+        .then(
+          (created) => {
+            setSelectedId(created.id);
+            setDraft(null);
+            setDialog(null);
+            setConflict(null);
+          },
+          (e) => setError(messageOf(e)),
+        ),
     );
   };
 

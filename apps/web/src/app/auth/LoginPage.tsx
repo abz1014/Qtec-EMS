@@ -15,6 +15,8 @@ export function loginErrorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 429 || /too many/i.test(e.message)) return LOCKED_MESSAGE;
     if (e.status === 401 || e.status === 400) return INVALID_MESSAGE;
+    // the server says why it could not (a busy database); a proxy's error page says nothing
+    if (e.status === 503 && e.body?.message) return e.body.message;
   }
   return 'Could not reach the server. Check your connection and try again.';
 }

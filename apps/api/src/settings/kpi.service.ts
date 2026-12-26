@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import {
   KpiDenominatorsPutSchema,
   siteMidnight,
@@ -8,10 +8,19 @@ import {
   type KpiPeriodGrain,
 } from '@qtech-ems/contracts';
 import type { KpiDenominatorRecord } from '../app-db/kpi.repositories';
-import { KpiGrainConflict, KpiRepository } from '../app-db/kpi.repositories';
+import {
+  KpiChangedSince,
+  KpiGrainConflict,
+  KpiRepository,
+  type KpiRemoval,
+  type KpiUpsert,
+} from '../app-db/kpi.repositories';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { parseIsoInstant } from '../common/query-reader';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
+
+const CHANGED_SINCE =
+  'Someone changed or removed this entry after you opened this window. Nothing was saved. Close it and look again.';
 
 /** At most this many entries carry their old and new value in the audit row (the rest are only counted). */
 export const KPI_AUDIT_DETAIL_MAX = 20;
@@ -85,7 +94,7 @@ export class KpiService {
     const enteredBy = user ? (user.displayName ?? user.username) : null;
     const enteredAt = new Date();
 
-    const upserts = new Map<string, KpiDenominatorRecord>();
+    const upserts = new Map<string, KpiUpsert>();
     parsed.data.entries.forEach((e, i) => {
       const at = when(e.periodStart, `entries.${i}`);
       if (alignedStart(at.getTime(), e.periodGrain) !== at.getTime()) {
@@ -103,16 +112,17 @@ export class KpiService {
         value: e.value,
         enteredBy,
         enteredAt,
+        was: e.was,
       });
     });
-    const removes = new Map<string, { siteId: string; id: string; periodStart: Date }>();
+    const removes = new Map<string, KpiRemoval>();
     (parsed.data.remove ?? []).forEach((r, i) => {
       const at = when(r.periodStart, `remove.${i}`);
       const k = keyOf(r.id, at);
       if (upserts.has(k)) {
         throw new BadRequestException(`remove.${i}: the same entry is also in entries`);
       }
-      removes.set(k, { siteId: site, id: r.id, periodStart: at });
+      removes.set(k, { siteId: site, id: r.id, periodStart: at, was: r.was });
     });
 
     const before = new Map(
@@ -122,18 +132,22 @@ export class KpiService {
       await this.repo.apply([...upserts.values()], [...removes.values()]);
     } catch (e) {
       if (e instanceof KpiGrainConflict) throw new BadRequestException(e.message);
+      if (e instanceof KpiChangedSince) throw new ConflictException(CHANGED_SINCE);
       throw e;
     }
 
     // a removal of an entry that does not exist changes nothing
-    const effectiveRemoves = [...removes.entries()].filter(([k]) => before.has(k));
+    const effectiveRemoves = [...removes.entries()].filter(
+      ([k, r]) => r.was !== undefined || before.has(k),
+    );
     const changes: { id: string; periodStart: string; old: number | null; new: number | null }[] =
       [];
     for (const [k, u] of upserts) {
       changes.push({
         id: u.id,
         periodStart: toSiteIso(u.periodStart.getTime()),
-        old: before.get(k)?.value ?? null,
+        // a checked save replaced exactly what it was made from
+        old: u.was !== undefined ? (u.was?.value ?? null) : (before.get(k)?.value ?? null),
         new: u.value,
       });
     }
@@ -141,14 +155,14 @@ export class KpiService {
       changes.push({
         id: r.id,
         periodStart: toSiteIso(r.periodStart.getTime()),
-        old: before.get(k)?.value ?? null,
+        old: r.was?.value ?? before.get(k)?.value ?? null,
         new: null,
       });
     }
     const names = [
       ...new Set([
         ...[...upserts.values()].map((u) => u.name),
-        ...effectiveRemoves.map(([k]) => before.get(k)?.name ?? ''),
+        ...effectiveRemoves.map(([k, r]) => r.was?.name ?? before.get(k)?.name ?? ''),
       ]),
     ]
       .filter((n) => n !== '')

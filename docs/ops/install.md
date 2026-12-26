@@ -279,6 +279,7 @@ The database, the backup tasks, the account `svc-qtec-backup`, its NAS login and
 | `TimescaleDB extension is not installed` / `not in shared_preload_libraries` | Install or enable TimescaleDB for your PostgreSQL version; the installer does not do it. |
 | `TCP port ... is already used` | Another program uses the API port; pass another `-ApiPort`. |
 | `release folder is incomplete or changed` | The copy is damaged. Copy the release again. |
+| `The audit log could not be written, so nothing was saved` | The database refuses the audit log. Until it is repaired no account can be added, changed or unlocked in the web pages and no password set. See `logs\api.log` and [../runbooks/database-down.md](../runbooks/database-down.md). |
 | `apihost validate failed` | The message names the file or setting. Fix `config\api.env` (no password inside, `DATABASE_URL` required). |
 | API does not become healthy | `Get-Content ...\logs\api.log -Tail 50`, and the Windows Event Log (source `QtechEmsApi`). The health answer is 503 when the database is down. See [../runbooks/database-down.md](../runbooks/database-down.md). |
 | Collector problems | [../runbooks/collector-wont-start.md](../runbooks/collector-wont-start.md). |

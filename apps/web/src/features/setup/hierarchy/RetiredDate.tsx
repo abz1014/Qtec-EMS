@@ -50,6 +50,8 @@ export function RetiredDate({
     (Array.isArray(sites.data) ? sites.data : []).find((s) => s.id === siteId)?.timezone ?? SITE_TZ;
   const editable = supported && reason === null;
   const [saved, setSaved] = useState<string | null>(retiredAt ?? null);
+  // a date changed elsewhere arrives with the next reload of the page
+  useEffect(() => setSaved(retiredAt ?? null), [retiredAt]);
   /** Text the admin typed or picked; null = untouched, so the box shows the saved date, or nothing. */
   const [typed, setTyped] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -99,7 +101,10 @@ export function RetiredDate({
       hour: '2-digit',
       minute: '2-digit',
     });
-  const value = typed ?? (saved ? toSiteInput(new Date(saved), zone) : '');
+  const savedText = saved ? toSiteInput(new Date(saved), zone) : '';
+  const value = typed ?? savedText;
+  // nothing to save unless the box differs from the stored date
+  const changed = typed !== null && typed !== savedText;
   const picked = fromSiteInput(value, zone);
   const future = picked !== null && picked.getTime() > Date.now();
   return (
@@ -115,7 +120,7 @@ export function RetiredDate({
             type="datetime-local"
             aria-label={`Retirement date of ${name}`}
             value={value}
-            onChange={(e) => setTyped(e.target.value)}
+            onChange={(e) => setTyped(e.target.value === savedText ? null : e.target.value)}
           />
           <span className="text-sm text-muted" data-testid={`retired-zone-${deviceId}`}>
             Time zone: {zone}
@@ -123,7 +128,7 @@ export function RetiredDate({
           <Button
             size="sm"
             aria-label={`Save date for ${name}`}
-            disabled={busy || picked === null || future}
+            disabled={busy || !changed || picked === null || future}
             onClick={() => picked && void send(picked.toISOString())}
           >
             Save date

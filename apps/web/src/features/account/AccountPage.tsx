@@ -4,9 +4,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ROLE_LABEL, useAuth } from '@/app/auth';
 import { Button, EmptyState, Field, HScroll, Panel, Pill, Skeleton, TextInput } from '@/design';
-import { api } from '@/shared/api/client';
+import { ApiError, api } from '@/shared/api/client';
 import { SITE_TZ } from '@/shared/lib/time';
-import { errorText } from './errors';
+import { errorText, writeErrorText } from './errors';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const fmt = new Intl.DateTimeFormat('en-GB', {
   timeZone: SITE_TZ,
@@ -23,6 +24,7 @@ function ChangePassword() {
   const [again, setAgain] = useState('');
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const qc = useQueryClient();
+  const once = useOneAtATime();
   const m = useMutation({
     mutationFn: () => api.changePassword({ currentPassword: current, newPassword: next }),
     onSuccess: () => {
@@ -32,7 +34,7 @@ function ChangePassword() {
       setNote({ ok: true, text: 'Password changed. Your other sessions were signed out.' });
       void qc.invalidateQueries({ queryKey: SESSIONS_KEY });
     },
-    onError: (e) => setNote({ ok: false, text: errorText(e) }),
+    onError: (e) => setNote({ ok: false, text: writeErrorText(e) }),
   });
   const mismatch = again.length > 0 && again !== next;
   const tooShort = next.length > 0 && next.length < PASSWORD_MIN_LENGTH_FLOOR;
@@ -40,7 +42,7 @@ function ChangePassword() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setNote(null);
-    if (valid) m.mutate();
+    if (valid) void once(() => m.mutateAsync().catch(() => undefined));
   };
   return (
     <Panel title="Change password">
@@ -94,14 +96,28 @@ function ChangePassword() {
 function Sessions() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: SESSIONS_KEY, queryFn: () => api.sessions() });
+  const [problem, setProblem] = useState<string | null>(null);
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeSession(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: SESSIONS_KEY }),
+    onMutate: () => setProblem(null),
+    onError: (e) =>
+      setProblem(
+        e instanceof ApiError && e.status < 500
+          ? errorText(e)
+          : 'That session may still be signed in. Try again.',
+      ),
+    // not awaited: offline the list waits for the network, and the button must not wait with it
+    onSettled: () => void qc.invalidateQueries({ queryKey: SESSIONS_KEY }),
   });
   return (
     <Panel title="My sessions">
       {q.isLoading && <Skeleton height={96} />}
       {q.isError && <p role="alert">Could not load your sessions.</p>}
+      {problem && (
+        <p role="alert" className="text-sm text-bad-text">
+          {problem}
+        </p>
+      )}
       {q.data && (
         <HScroll role="region" aria-label="Sessions table" tabIndex={0}>
           <table className="q-table q-stack">

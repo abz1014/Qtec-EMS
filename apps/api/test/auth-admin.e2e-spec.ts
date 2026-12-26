@@ -13,7 +13,8 @@ import {
   UserDtoSchema,
 } from '@qtech-ems/contracts';
 import { createApp } from '../src/app.factory';
-import { UserRepository } from '../src/app-db/app.repositories';
+import { AppDbService } from '../src/app-db/app-db.service';
+import { AuditRepository, UserRepository } from '../src/app-db/app.repositories';
 import { assertRemoteReady } from '../src/auth/startup';
 import { PasswordService } from '../src/auth/password.service';
 import { runCli } from '../src/cli/run';
@@ -150,7 +151,7 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await call('GET', '/auth/me', { cookie: token })).statusCode).toBe(200);
       const r = await call('PATCH', `/users/${opId}`, {
         cookie: adminTok,
-        body: { role: 'engineer' },
+        body: { role: 'engineer', roleWas: 'operator' },
       });
       expect(r.statusCode).toBe(200);
       expect(r.json()).toMatchObject({ role: 'engineer' });
@@ -160,10 +161,16 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect((await call('GET', '/auth/me', { cookie: t2 })).json()).toMatchObject({
         user: { role: 'engineer' },
       });
-      await call('PATCH', `/users/${opId}`, { cookie: adminTok, body: { disabled: true } });
+      await call('PATCH', `/users/${opId}`, {
+        cookie: adminTok,
+        body: { disabled: true, disabledWas: false },
+      });
       expect((await call('GET', '/auth/me', { cookie: t2 })).statusCode).toBe(401);
       expect((await loginAs('olive')).res.statusCode).toBe(401);
-      await call('PATCH', `/users/${opId}`, { cookie: adminTok, body: { disabled: false } });
+      await call('PATCH', `/users/${opId}`, {
+        cookie: adminTok,
+        body: { disabled: false, disabledWas: true },
+      });
       expect((await loginAs('olive')).res.statusCode).toBe(200);
     });
 
@@ -182,18 +189,25 @@ describe('users admin, audit, CLI, TLS e2e', () => {
         (
           await call('PATCH', '/users/00000000-0000-4000-8000-000000000000', {
             cookie: adminTok,
-            body: { disabled: true },
+            body: { disabled: true, disabledWas: false },
           })
         ).statusCode,
       ).toBe(404);
       expect(
-        (await call('PATCH', '/users/not-a-uuid', { cookie: adminTok, body: { disabled: true } }))
-          .statusCode,
+        (
+          await call('PATCH', '/users/not-a-uuid', {
+            cookie: adminTok,
+            body: { disabled: true, disabledWas: false },
+          })
+        ).statusCode,
       ).toBe(404);
     });
 
     it('cannot change your own role or disabled flag; one admin can demote another', async () => {
-      for (const body of [{ role: 'viewer' }, { disabled: true }]) {
+      for (const body of [
+        { role: 'viewer', roleWas: 'admin' },
+        { disabled: true, disabledWas: false },
+      ]) {
         const self = await call('PATCH', `/users/${adminId}`, { cookie: adminTok, body });
         expect(self.statusCode).toBe(409);
       }
@@ -204,11 +218,14 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const third = await users.findByUsername('third');
       const r = await call('PATCH', `/users/${third!.id}`, {
         cookie: adminTok,
-        body: { role: 'viewer' },
+        body: { role: 'viewer', roleWas: 'admin' },
       });
       expect(r.statusCode).toBe(200);
       expect((await users.findById(adminId))?.role).toBe('admin');
-      await call('PATCH', `/users/${third!.id}`, { cookie: adminTok, body: { role: 'engineer' } });
+      await call('PATCH', `/users/${third!.id}`, {
+        cookie: adminTok,
+        body: { role: 'engineer', roleWas: 'viewer' },
+      });
     });
 
     it('password reset clears the lockout and revokes sessions; old password stops working', async () => {
@@ -345,6 +362,20 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect(create?.ip).toBeTruthy();
     });
 
+    /**
+     * True when line `a` comes after line `b` in the list: (time, id), newest first. A line written inside a
+     * transaction carries the time the transaction started, so the larger id can have the earlier time. Asked of
+     * the database, which keeps the time to the microsecond.
+     */
+    const isOlder = async (a: string, b: string): Promise<boolean> => {
+      const [row] = await app.get(AppDbService).query<{ older: boolean }>(
+        `SELECT (a.time, a.id) < (b.time, b.id) AS older FROM audit_event a, audit_event b
+          WHERE a.id = $1::bigint AND b.id = $2::bigint`,
+        [a, b],
+      );
+      return row.older;
+    };
+
     it('pages newest first with before/nextBefore and validates parameters', async () => {
       const p1 = AuditPageSchema.parse(
         (await call('GET', '/audit?limit=3', { cookie: adminTok })).json(),
@@ -354,7 +385,42 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const p2 = AuditPageSchema.parse(
         (await call('GET', `/audit?limit=3&before=${p1.nextBefore}`, { cookie: adminTok })).json(),
       );
-      expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[2].id));
+      expect(await isOlder(p2.events[0].id, p1.events[2].id)).toBe(true);
+
+      // two lines where the larger id has the earlier time, a page at a time: each once, the newer time first
+      for (let i = 0; i < 2; i++)
+        await app.get(AuditRepository).record({
+          action: 'login_fail',
+          actorId: null,
+          actorName: 'paging',
+          targetType: null,
+          targetId: null,
+          ip: null,
+        });
+      const db = app.get(AppDbService);
+      const [first, second] = await db.query<{ id: string }>(
+        `SELECT id::text AS id FROM audit_event WHERE actor_name = 'paging' ORDER BY audit_event.id`,
+      );
+      await db.execute(
+        `UPDATE audit_event SET time = now() - interval '2 minutes' WHERE id = $1::bigint`,
+        [second.id],
+      );
+      await db.execute(
+        `UPDATE audit_event SET time = now() - interval '1 minute' WHERE id = $1::bigint`,
+        [first.id],
+      );
+      const seen: string[] = [];
+      let before = '';
+      for (let i = 0; i < 3; i++) {
+        const page = AuditPageSchema.parse(
+          (await call('GET', `/audit?actor=paging&limit=1${before}`, { cookie: adminTok })).json(),
+        );
+        seen.push(...page.events.map((e) => e.id));
+        if (!page.nextBefore) break;
+        before = `&before=${page.nextBefore}`;
+      }
+      expect(Number(second.id)).toBeGreaterThan(Number(first.id));
+      expect(seen).toEqual([first.id, second.id]);
       expect((await call('GET', '/audit?limit=0', { cookie: adminTok })).statusCode).toBe(400);
       expect((await call('GET', '/audit?before=abc', { cookie: adminTok })).statusCode).toBe(400);
     });
@@ -385,7 +451,7 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const p1 = await get('limit=1');
       expect(p1.events).toHaveLength(1);
       const p2 = await get(`limit=1&before=${p1.nextBefore}`);
-      expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[0].id));
+      expect(await isOlder(p2.events[0].id, p1.events[0].id)).toBe(true);
       for (const bad of [
         'from=x',
         'to=2026-01-01',

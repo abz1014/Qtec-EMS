@@ -7,6 +7,7 @@ import {
   type GadgetType,
 } from '@qtech-ems/contracts';
 import { Button, Panel } from '@/design';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { useAuth } from '@/app/auth';
 import { conflictOf, useLibraryItem, useUpdateLibraryItem } from '@/shared/library/useLibrary';
 import { GadgetList } from '../../edit/GadgetList';
@@ -17,6 +18,7 @@ import { KIOSK_RETRY_MS } from '../kiosk/kioskParams';
 import { editDeniedReason, isSystemDocId, privateLine } from './model';
 import '../../edit/edit.css';
 import './page.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const sameDoc = (a: DashboardDoc, b: DashboardDoc) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -35,6 +37,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const update = useUpdateLibraryItem();
   // The draft keeps the document and revision it started from: Save sends that revision (If-Match), so a
   // refetch while editing can never make a stale draft overwrite someone else's change.
+  const once = useOneAtATime();
   const [session, setSession] = useState<{
     doc: DashboardDoc;
     base: DashboardDoc;
@@ -81,22 +84,29 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     if (!session) return;
     setError(null);
     setConflictRev(undefined);
-    update.mutate(
-      { id: item.id, doc: session.doc, revision: session.revision },
-      {
-        onSuccess: leave,
-        onError: (e) => {
-          const c = conflictOf(e);
-          if (c) setConflictRev(c.currentRevision);
-          setError(
-            c
-              ? c.currentRevision === null
-                ? 'This dashboard was deleted elsewhere.'
-                : 'This dashboard was changed elsewhere. Reload it, then edit again.'
-              : 'Could not save this dashboard.',
-          );
-        },
-      },
+    const send = { id: item.id, doc: session.doc, revision: session.revision };
+    void once(
+      () =>
+        new Promise<void>((done) =>
+          update.mutate(send, {
+            onSuccess: () => {
+              done();
+              leave();
+            },
+            onError: (e) => {
+              done();
+              const c = conflictOf(e);
+              if (c) setConflictRev(c.currentRevision);
+              setError(
+                c
+                  ? c.currentRevision === null
+                    ? 'This dashboard was deleted elsewhere.'
+                    : 'This dashboard was changed elsewhere. Reload it, then edit again.'
+                  : (lostAnswerText(e) ?? 'Could not save this dashboard.'),
+              );
+            },
+          }),
+        ),
     );
   };
   // Conflict: load the current version and keep editing from it (the stale draft is dropped).

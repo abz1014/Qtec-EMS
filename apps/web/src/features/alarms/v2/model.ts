@@ -521,3 +521,21 @@ export function listRefetchInterval(
 ): number | false {
   return pageId === 'priority' && sseUp ? false : poll;
 }
+
+/** The alarm as a message names it, so that it is clear which one it is about. */
+export const alarmOnDevice = (a: AlarmV2Dto): string =>
+  `${alarmMessage(a)} on ${a.deviceName ?? 'System'}`;
+
+/**
+ * A failure that is said away from the alarm's own window. "Could not" is for a refusal only: with a lost answer the
+ * write may have been done.
+ */
+export const failedText = (
+  verb: 'acknowledge' | 'shelve' | 'unshelve',
+  what: string,
+  message: string,
+  lost?: string | null,
+): string =>
+  lost
+    ? `${verb[0]!.toUpperCase()}${verb.slice(1)} ${what}: ${lost}`
+    : `Could not ${verb} ${what}. ${message}`;

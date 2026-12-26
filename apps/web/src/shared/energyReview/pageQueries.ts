@@ -20,9 +20,18 @@ const SCAN_PAGE = 200;
 /** A note reads at most 1,000 rows: a wrong Max kW can hold thousands a day. */
 const SCAN_PAGES = 5;
 
+/**
+ * Decisions cost the server more per row than waiting jumps, so their pages are small enough for a busy counter to
+ * answer in time. Still up to 1,000.
+ */
+const PENDING_PAGE = 50;
+const PENDING_PAGES = 20;
+
 export type HeldFilter = {
   siteId?: string;
   deviceId?: string;
+  /** Several meters, comma separated (the note of a trend or a card). */
+  deviceIds?: string;
   from?: string;
   to?: string;
 };
@@ -84,16 +93,20 @@ export function usePendingScan(siteId?: string) {
     queryKey: [HELD_KEY, 'pending', siteId ?? ''] as const,
     queryFn: async ({ signal }) => {
       const items: HeldEnergy[] = [];
-      for (let page = 1; page <= SCAN_PAGES; page++) {
+      for (let page = 1; page <= PENDING_PAGES; page++) {
         const res = await getPage(
           '/energy-guard/reviews',
-          { siteId, page, pageSize: SCAN_PAGE },
+          { siteId, page, pageSize: PENDING_PAGE },
           signal,
         );
         items.push(...res.items);
         if (res.items.length === 0 || items.length >= res.total) break;
       }
-      return items.filter((i) => ['pending', 'late'].includes(i.review!.totals.status));
+      // a decision made between two pages moves the rows down by one: the same row is then read twice
+      const once = new Map(items.map((i) => [i.review!.id, i]));
+      return [...once.values()].filter((i) =>
+        ['pending', 'late'].includes(i.review!.totals.status),
+      );
     },
     ...often,
   });

@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useActiveSite } from '@/shared/site';
 import { backend, wrap } from '../testBackend';
 import { KpiInputsPage } from './KpiInputsPage';
 
@@ -8,12 +9,18 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
+/** "Add entry" is off until the site list has answered. */
+async function openAdd() {
+  const add = await screen.findByRole('button', { name: 'Add entry' });
+  await waitFor(() => expect(off(add)).toBe(false));
+  fireEvent.click(add);
+}
+
 async function fillProduction(
   value = '1200',
   over: { grain?: string; month?: string; year?: string; open?: boolean } = {},
 ) {
-  if (over.open !== false)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+  if (over.open !== false) await openAdd();
   const dlg = await screen.findByRole('dialog');
   fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'Production' } });
   fireEvent.change(within(dlg).getByLabelText('Unit'), { target: { value: 'units' } });
@@ -37,7 +44,7 @@ describe('KpiInputsPage', () => {
   it('starts empty with no built-in names and generic placeholders', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     expect(await screen.findByText('No KPI inputs yet')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    await openAdd();
     expect(await screen.findByPlaceholderText('e.g. Production units')).toBeInTheDocument();
   });
 
@@ -61,6 +68,7 @@ describe('KpiInputsPage', () => {
           periodGrain: 'month',
           periodStart: '2026-11-01T00:00:00+05:00',
           value: 1200,
+          was: null,
         },
       ],
     });
@@ -78,7 +86,7 @@ describe('KpiInputsPage', () => {
   it('a name in another script gets an ASCII id and keeps its letters', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <KpiInputsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    await openAdd();
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: '生産量' } });
     fireEvent.change(within(dlg).getByLabelText('Unit'), { target: { value: 't' } });
@@ -97,7 +105,7 @@ describe('KpiInputsPage', () => {
     wrap(qc, <KpiInputsPage />);
     await addProduction('1200');
     await screen.findByRole('region', { name: 'KPI inputs table' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    await openAdd();
     const dlg = await screen.findByRole('dialog');
     const note = within(dlg).getByTestId('kpi-replace-note');
     expect(note).toHaveAttribute('role', 'status');
@@ -223,7 +231,7 @@ describe('KpiInputsPage', () => {
     vi.setSystemTime(new Date('2026-11-30T20:30:00Z'));
     try {
       wrap(backend('engineer').qc, <KpiInputsPage />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+      await openAdd();
       const dlg = await screen.findByRole('dialog');
       expect((within(dlg).getByLabelText('Month') as HTMLSelectElement).value).toBe('12');
       expect((within(dlg).getByLabelText('Year') as HTMLInputElement).value).toBe('2026');
@@ -266,12 +274,54 @@ describe('KpiInputsPage', () => {
     expect(await screen.findByText('No KPI inputs yet')).toBeInTheDocument();
     const last = calls.filter((c) => c.method === 'PUT').at(-1)!;
     expect(last.body).toEqual({
-      remove: [{ id: 'production', periodStart: '2026-11-01T00:00:00+05:00' }],
+      remove: [
+        {
+          id: 'production',
+          periodStart: '2026-11-01T00:00:00+05:00',
+          was: { name: 'Production', unit: 'units', value: 1300 },
+        },
+      ],
     });
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })),
     );
   });
+
+  it.each(['Save changes', 'Remove'])(
+    '%s is refused when the entry changed meanwhile',
+    async (what) => {
+      const { qc } = backend('engineer');
+      wrap(qc, <KpiInputsPage />);
+      await addProduction();
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: new RegExp(`${what === 'Save changes' ? 'Edit' : 'Remove'} Production`),
+        }),
+      );
+      const dlg = await screen.findByRole('dialog');
+      // someone else saves another value while the window is open
+      await fetch('/api/v1/kpi-denominators', {
+        method: 'PUT',
+        body: JSON.stringify({
+          entries: [
+            {
+              id: 'production',
+              name: 'Production',
+              unit: 'units',
+              periodGrain: 'month',
+              periodStart: '2026-11-01T00:00:00+05:00',
+              value: 1500,
+            },
+          ],
+        }),
+      });
+      fireEvent.click(within(dlg).getByRole('button', { name: what }));
+      expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+        'Someone changed or removed this entry after you opened this window. Nothing was saved.',
+      );
+      expect(await screen.findByText('1,500 units')).toBeInTheDocument();
+    },
+  );
 
   it('shows the server message when a save fails', async () => {
     const { qc } = backend('engineer', (method) =>
@@ -329,5 +379,106 @@ describe('KpiInputsPage', () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     await screen.findByText('No KPI inputs yet');
     expect(screen.queryByText('Engineers and admins can change this.')).toBeNull();
+  });
+
+  it('with two sites reads and saves the site chosen in the header', async () => {
+    const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    const entry = (siteId: string, name: string) => ({
+      id: name.toLowerCase(),
+      siteId,
+      name,
+      unit: 'units',
+      periodGrain: 'month',
+      periodStart: '2026-11-01T00:00:00+05:00',
+      value: 1,
+      enteredBy: null,
+      enteredAt: null,
+    });
+    const asked: string[] = [];
+    const { qc } = backend('engineer', (method, path, _b, _h, url) => {
+      if (path === '/sites')
+        return answer([
+          { id: 'site1', name: 'Plant one' },
+          { id: 'site2', name: 'Plant two' },
+        ]);
+      if (path !== '/kpi-denominators') return undefined;
+      const siteId = url.searchParams.get('siteId');
+      // as the API answers when there is more than one site and none is named
+      if (!siteId) return answer({ statusCode: 400, message: 'siteId is required' }, 400);
+      asked.push(`${method} ${siteId}`);
+      return answer({ entries: [entry(siteId, siteId === 'site1' ? 'Cloth' : 'Yarn')] });
+    });
+    function Switch() {
+      const { setSiteId } = useActiveSite();
+      return ['site1', 'site2'].map((id) => (
+        <button key={id} type="button" onClick={() => setSiteId(id)}>
+          go {id}
+        </button>
+      ));
+    }
+    wrap(
+      qc,
+      <>
+        <Switch />
+        <KpiInputsPage />
+      </>,
+    );
+    expect(await screen.findByText('Cloth')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    expect(await screen.findByText('Yarn')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Remove Yarn/ }));
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(asked).toContain('PUT site2'));
+    // an open window belongs to the site it was opened for
+    fireEvent.click(screen.getByRole('button', { name: /^Edit Yarn/ }));
+    await screen.findByRole('dialog');
+    fireEvent.click(screen.getByRole('button', { name: 'go site1', hidden: true }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect([...new Set(asked)].sort()).toEqual(['GET site1', 'GET site2', 'PUT site2']);
+  });
+
+  it('says it could not load when the sites cannot be read, and offers no new entry', async () => {
+    const { qc } = backend('engineer', (_method, path) =>
+      path === '/sites' ? new Response('{"message":"down"}', { status: 500 }) : undefined,
+    );
+    wrap(qc, <KpiInputsPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the KPI inputs.');
+    expect(off(screen.getByRole('button', { name: 'Add entry' }))).toBe(true);
+  });
+
+  it('"Entry saved." goes away when the site changes', async () => {
+    const { qc } = backend('engineer', (_method, path) =>
+      path === '/sites'
+        ? new Response(
+            JSON.stringify([
+              { id: 'site1', name: 'One' },
+              { id: 'site2', name: 'Two' },
+            ]),
+            { status: 200 },
+          )
+        : undefined,
+    );
+    function Switch() {
+      const { setSiteId } = useActiveSite();
+      return ['site1', 'site2'].map((id) => (
+        <button key={id} type="button" onClick={() => setSiteId(id)}>
+          go {id}
+        </button>
+      ));
+    }
+    wrap(
+      qc,
+      <>
+        <Switch />
+        <KpiInputsPage />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'go site1' }));
+    await screen.findByText('No KPI inputs yet');
+    await addProduction();
+    expect(await screen.findByText('Entry saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    await waitFor(() => expect(screen.queryByText('Entry saved.')).toBeNull());
   });
 });

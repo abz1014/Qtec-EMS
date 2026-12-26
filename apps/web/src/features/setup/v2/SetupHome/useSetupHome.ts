@@ -22,11 +22,12 @@ export function useWeatherLocation() {
 }
 
 /** GET /kpi-denominators, for the KPI inputs tile (the count of entries). */
-export function useKpiEntryCount() {
+export function useKpiEntryCount(siteId: string | undefined) {
   return useQuery({
-    queryKey: ['kpi', 'denominators'] as const,
+    queryKey: ['kpi', 'denominators', siteId] as const,
     queryFn: ({ signal }) =>
-      request<{ entries: unknown[] }>('/kpi-denominators', undefined, { signal }),
+      request<{ entries: unknown[] }>('/kpi-denominators', { siteId }, { signal }),
+    enabled: !!siteId,
     staleTime: 60_000,
     select: (r) => r.entries.length,
   });
