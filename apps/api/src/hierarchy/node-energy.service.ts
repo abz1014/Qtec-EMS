@@ -87,6 +87,11 @@ export interface NodeEnergyQuery {
    * for it; cost and reports do not yet (R5-4).
    */
   places?: boolean;
+  /**
+   * Meters count only up to this instant, to the minute, as a retired meter counts up to its retirement date (cost:
+   * the instant an incomer was lost). Not used with `places`.
+   */
+  endAt?: Date;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -121,6 +126,22 @@ export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuer
 }
 
 const UNITS = NODE_ENERGY_COUNTER_UNITS;
+
+/** `endAt` per tag; a meter retired before it keeps its own, earlier end. */
+function endsAt(
+  tags: readonly { id: number; device_id: string }[],
+  devices: readonly { id: string; enabled: boolean; retired_at?: Date | null }[],
+  endAt: Date,
+): Map<number, { end: Date }> {
+  return new Map(
+    tags.map((t) => {
+      const d = devices.find((x) => x.id === t.device_id);
+      const own = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
+      const end = own && own < endAt ? new Date(Math.ceil(own.getTime() / 60_000) * 60_000) : endAt;
+      return [t.id, { end }] as const;
+    }),
+  );
+}
 
 const round = (n: number, dp = 3): number => Math.round(n * 10 ** dp) / 10 ** dp;
 
@@ -268,7 +289,8 @@ export class NodeEnergyService {
   ): Promise<string[]> {
     const incomers = new Set(nodes.flatMap((n) => (n.isTotal && n.deviceId ? [n.deviceId] : [])));
     if (incomers.size === 0) return [];
-    const stopped = (await this.history.listDevices()).filter(
+    const devices = await this.history.listDevices();
+    const stopped = devices.filter(
       (d) =>
         incomers.has(d.id) &&
         !d.enabled &&
@@ -280,7 +302,7 @@ export class NodeEnergyService {
     const links = this.replacements ? await this.replacements.list(siteId) : 'not_available';
     return stoppedIncomerNotes(
       nodes,
-      stopped.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at ?? null })),
+      devices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at ?? null })),
       links === 'not_available' ? [] : links,
       from.getTime(),
       to.getTime(),
@@ -384,18 +406,20 @@ export class NodeEnergyService {
     }
 
     // production days are added up from the hour rows below, after totals and coverage are taken from them
+    const read = tags.filter((t) => usable.has(t.id));
+    const grain = q.dayCut ? 'hour' : q.grain;
     const rows =
-      usable.size > 0
-        ? await placeEnergy(
-            this.history,
-            links,
-            tags.filter((t) => usable.has(t.id)),
-            all,
-            q.from,
-            q.to,
-            q.dayCut ? 'hour' : q.grain,
-          )
-        : [];
+      usable.size === 0
+        ? []
+        : q.endAt
+          ? await this.history.energy(
+              read.map((t) => t.id),
+              q.from,
+              q.to,
+              grain,
+              endsAt(read, all, q.endAt),
+            )
+          : await placeEnergy(this.history, links, read, all, q.from, q.to, grain);
     const series = new Map<string, EnergyBucket[]>();
     // an old meter asked together with its place is already in that place's history: no figures of its own
     const answered = new Set(

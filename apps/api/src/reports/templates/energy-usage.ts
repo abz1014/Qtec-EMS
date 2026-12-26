@@ -30,6 +30,8 @@ import {
   estimatedEnergyLines,
   unallocatedNote,
   gapStatsOfMeters,
+  isFromFeedersNote,
+  isNoMoneyNote,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -87,7 +89,9 @@ export const ENERGY_TAG = 'e_act_del';
 
 /** What the Energy cost tile shows (web `CostTile`, without the loading state). */
 export type CostTile =
-  | { state: 'value'; total: number; note: string; partial?: string }
+  | { state: 'value'; total: number; note: string; partial?: string; money?: string[] }
+  /** An incomer is missing for the whole period: no cost, and the API's sentence says why. */
+  | { state: 'noIncomer'; note: string }
   | { state: 'unset' }
   /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
   | { state: 'notCounted' }
@@ -351,7 +355,8 @@ function qualityNotes(
     ),
   );
   if (note) out.push(`The totals are partial: ${note}.`);
-  for (const w of data.warnings) out.push(w);
+  // the "from feeders" notes of the report are those of its own selection (`screenNotes`), not of the whole site
+  for (const w of data.warnings) if (!isFromFeedersNote(w)) out.push(w);
   return out;
 }
 
@@ -410,7 +415,9 @@ export function energyModelOf(
           label: 'Energy cost',
           value: numText(cost.total),
           unit: 'PKR',
-          note: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+          note: [cost.note, cost.partial || cost.money?.length ? 'partial' : '']
+            .filter(Boolean)
+            .join(', '),
         }
       : {
           label: 'Energy cost',
@@ -421,9 +428,11 @@ export function energyModelOf(
               ? RETIRED_NOT_COUNTED
               : cost.state === 'unset'
                 ? 'Set tariff in Setup'
-                : cost.state === 'error'
-                  ? 'Cost not available right now'
-                  : 'Not available for unassigned meters',
+                : cost.state === 'noIncomer'
+                  ? cost.note
+                  : cost.state === 'error'
+                    ? 'Cost not available right now'
+                    : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -448,6 +457,9 @@ export function energyModelOf(
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
     // a cost built on partial data says so (answer 200), as on screen
     ...(cost.state === 'value' && cost.partial ? [cost.partial] : []),
+    // cost up to the date an incomer was lost, or none at all
+    ...(cost.state === 'value' ? (cost.money ?? []) : []),
+    ...(cost.state === 'noIncomer' ? [cost.note] : []),
   ];
   const table: ReportModel['table'] = {
     headers: ['Period', 'Energy (kWh)', 'Share of total (%)'],
@@ -518,12 +530,20 @@ async function costTile(
     const c = await abortable(signal, () =>
       ports.cost({ nodeIds, from: new Date(from), to: new Date(to) }, signal),
     );
+    const money = c.warnings?.filter(isNoMoneyNote) ?? [];
     if (c.configured && c.totals.total !== null) {
       const partial = c.warnings
         ?.find((w) => w.startsWith('The total is partial:'))
         ?.replace('The total is', 'The energy cost is');
-      return { state: 'value', total: c.totals.total, note: '', ...(partial ? { partial } : {}) };
+      return {
+        state: 'value',
+        total: c.totals.total,
+        note: '',
+        ...(partial ? { partial } : {}),
+        ...(money.length ? { money } : {}),
+      };
     }
+    if (c.configured && money.length) return { state: 'noIncomer', note: money.join(' ') };
     // a tariff is set but the only meters were retired before the period: not "Set tariff"
     if (
       c.configured &&

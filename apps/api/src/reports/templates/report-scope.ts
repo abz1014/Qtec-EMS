@@ -30,7 +30,7 @@ import {
   type ReportParams,
   retirementShare,
   fromFeedersNote,
-  lostIncomers,
+  missingIncomers,
 } from '@qtech-ems/contracts';
 import { Logger } from '@nestjs/common';
 import { withHeldCheckLimit } from '../../energy-guard/held-check-limit';
@@ -825,7 +825,10 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
 export function feederNotes(snap: HierarchySnapshot, ids: readonly string[]): string[] {
   const out = retiredSet(snap);
   const roots = ids.length > 0 ? ids : [null];
-  const names = roots.flatMap((id) => lostIncomers(snap.nodes, id, out)).map((n) => n.name);
+  // only the incomers behind these figures: an area below an incomer in service is part of that incomer's reading
+  const names = roots
+    .flatMap((id) => missingIncomers(snap.nodes, id, out))
+    .map((m) => snap.nodes.find((n) => n.id === m.parentId)?.name ?? m.name);
   return [...new Set(names)].map(fromFeedersNote);
 }
 

@@ -6,6 +6,12 @@ import {
   missingIncomer,
   noMoneyNote,
   stoppedIncomerNotes,
+  INCOMER_MISSING_FIX,
+  fromFeedersNote,
+  isFromFeedersNote,
+  isNoMoneyNote,
+  missingIncomers,
+  incomersLostFrom,
 } from "./incomerMissing";
 
 type N = Parameters<typeof utilityIncomerDeviceIds>[0][number];
@@ -196,10 +202,64 @@ describe("notes for a missing incomer", () => {
   });
   it("names the date only when it is inside the period", () => {
     expect(noMoneyNote("Site", null, "Asia/Karachi")).toBe(
-      "Site: incomer missing, so no cost or maximum demand is given.",
+      "Site: incomer missing, so no cost or maximum demand is given. " + INCOMER_MISSING_FIX,
     );
     expect(noMoneyNote("Site", Date.parse("2026-11-09T21:00:00Z"), "Asia/Karachi")).toBe(
-      "Site: incomer missing from 10 Nov 02:00, so no cost or maximum demand is given from then on.",
+      "Site: incomer missing from 10 Nov 02:00, so no cost or maximum demand is given from then on. " +
+        INCOMER_MISSING_FIX,
     );
+  });
+});
+
+describe("every missing area, not only the first (F-11)", () => {
+  /** two areas, each with its own incomer and a feeder */
+  const areas = [
+    node("root", null, "site"),
+    node("one", "root", "area"),
+    node("p", "one", "meter", true),
+    node("a", "one", "meter"),
+    node("two", "root", "area"),
+    node("c", "two", "meter", true),
+    node("b", "two", "meter"),
+  ];
+  it("names both, the earliest first, each with its own date", () => {
+    expect(missingIncomers(areas, null, out("p", "c")).map((n) => n.id)).toEqual(["p", "c"]);
+    expect(missingIncomers(areas, "two", out("p", "c")).map((n) => n.id)).toEqual(["c"]);
+    const lost = incomersLostFrom(
+      areas,
+      [
+        { id: "p", retiredAt: new Date(2000).toISOString(), enabled: false },
+        { id: "c", retiredAt: new Date(1000).toISOString(), enabled: false },
+      ],
+      null,
+      0,
+      3000,
+    );
+    expect(lost.map((l) => [l.node.id, l.atMs])).toEqual([
+      ["c", 1000],
+      ["p", 2000],
+    ]);
+  });
+  it("says what clears the note, and each note is told apart", () => {
+    const feeders = fromFeedersNote("one");
+    const money = noMoneyNote("one", null, "Asia/Karachi", "maximum demand");
+    expect(feeders).toBe("one: from feeders, incomer missing. " + INCOMER_MISSING_FIX);
+    expect([isFromFeedersNote(feeders), isNoMoneyNote(feeders)]).toEqual([true, false]);
+    expect([isFromFeedersNote(money), isNoMoneyNote(money)]).toEqual([false, true]);
+    expect(isNoMoneyNote(noMoneyNote("one", 1000, "Asia/Karachi"))).toBe(true);
+  });
+  it("an area's Total below a live one stops there when meters below the area still run", () => {
+    const at = "2026-11-09T21:00:00.000Z";
+    const notes = stoppedIncomerNotes(
+      three,
+      [{ id: "subtot", enabled: false, retiredAt: at }],
+      [],
+      Date.parse("2026-11-09T19:00:00Z"),
+      Date.parse("2026-11-10T19:00:00Z"),
+      "Asia/Karachi",
+    );
+    expect(notes).toEqual([
+      "SUBTOT was retired on 10 Nov 02:00; nothing is counted for it after that.",
+    ]);
   });
 });

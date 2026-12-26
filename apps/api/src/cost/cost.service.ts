@@ -18,7 +18,7 @@ import {
   type MissingReason,
   type TariffDoc,
   type TariffSlice,
-  incomerLostFrom,
+  incomersLostByArea,
   noMoneyNote,
   SITE_TIMEZONE,
 } from '@qtech-ems/contracts';
@@ -30,7 +30,7 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
-import { hourChunks } from './cost.chunks';
+import { highestPerKey, hourChunks, splitPartHour } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
@@ -254,14 +254,13 @@ export class CostService {
     }
     // Money and maximum demand are not given for a time without an incomer: a dash, never the feeders' sum (owner
     // decision 2026-12-26; answers 20 and 133)
-    const lost = (
+    const roots = (
       q.nodeIds.length > 0
         ? q.nodeIds
         : state.nodes.filter((n) => n.kind === 'site').map((n) => n.id)
-    )
-      .filter((id) => !sel.droppedIds.includes(id))
-      .flatMap((id) => incomerLostFrom(state.nodes, state.retired, id, from, to) ?? [])
-      .sort((a, b) => a.atMs - b.atMs)[0];
+    ).filter((id) => !sel.droppedIds.includes(id));
+    const losses = incomersLostByArea(state.nodes, state.retired, roots, from, to);
+    const lost = losses[0];
     const until = lost?.atMs;
     const none = until !== undefined && until <= from;
     const readTo = until === undefined ? q.to : new Date(Math.max(from, until));
@@ -294,14 +293,8 @@ export class CostService {
       )),
     );
 
-    if (lost)
-      warnings.push(
-        noMoneyNote(
-          state.nodes.find((n) => n.id === lost.node.parentId)?.name ?? lost.node.name,
-          none ? null : lost.atMs,
-          SITE_TIMEZONE,
-        ),
-      );
+    for (const l of losses)
+      warnings.push(noMoneyNote(l.name, l.atMs <= from ? null : l.atMs, SITE_TIMEZONE));
     // the meters read: none when the whole period has no incomer
     const read = none ? [] : sel.deviceIds;
 
@@ -311,6 +304,8 @@ export class CostService {
       readTo,
       warnings,
       new Map(state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : []))),
+      // the meters still in service stop at the date too, to the minute
+      until === undefined ? undefined : readTo,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
@@ -371,7 +366,7 @@ export class CostService {
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
       ? new Map()
-      : await this.monthPeaks(read, from, readTo.getTime(), warnings);
+      : await this.monthPeaks(read, from, readTo.getTime(), warnings, until !== undefined);
     const dayCut = q.grain === 'day' ? await this.productionCut(siteId, from, to) : {};
     return sets.map((versions, i) => {
       const cost = computeCost({
@@ -422,6 +417,8 @@ export class CostService {
     warnings: string[],
     /** retirement date by meter: the hour that holds it ends there */
     retiredAt: ReadonlyMap<string, number>,
+    /** every meter is read only up to here, to the minute (an incomer was lost then) */
+    endAt?: Date,
   ) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
@@ -438,6 +435,7 @@ export class CostService {
           to: new Date(t.e),
           grain: 'hour',
           deviceIds: [t.deviceId],
+          ...(endAt ? { endAt } : {}),
           lookups: false, // the buckets of every chunk are added first, then each meter is asked about once
         });
       } catch (err) {
@@ -472,7 +470,10 @@ export class CostService {
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
-        const until = dv && retiredAt.get(dv.deviceId);
+        const ends = [dv && retiredAt.get(dv.deviceId), endAt?.getTime()].filter(
+          (x): x is number => x !== undefined,
+        );
+        const until = ends.length ? Math.min(...ends) : undefined;
         const state = costBucketState(b, from.getTime(), to.getTime(), Date.now(), until);
         if (!state.counted) continue;
         if (dv) {
@@ -512,6 +513,8 @@ export class CostService {
     from: number,
     to: number,
     warnings: string[],
+    /** `to` is where an incomer was lost: nothing after it counts, to the minute. */
+    cut = false,
   ): Promise<MonthPeaks> {
     const peaks: MonthPeaks = new Map();
     if (deviceIds.length > 1) {
@@ -520,13 +523,13 @@ export class CostService {
     const tasks = monthSegments(from, to).flatMap((seg) => deviceIds.map((d) => ({ seg, d })));
     const results = await mapLimit(tasks, COST_CONCURRENCY, async ({ seg, d }) => {
       try {
-        const st = await this.stats.stats(
-          d,
-          [...COST_DEMAND_KEYS],
-          new Date(seg.s),
-          new Date(seg.e),
-        );
-        return { seg, d, ...pickDemandKw(st.stats) };
+        const pieces = cut && seg.e === to ? splitPartHour(seg.s, seg.e) : [seg];
+        const read = [];
+        for (const p of pieces) {
+          const st = await this.stats.stats(d, [...COST_DEMAND_KEYS], new Date(p.s), new Date(p.e));
+          read.push(st.stats);
+        }
+        return { seg, d, ...pickDemandKw(highestPerKey(read)) };
       } catch (err) {
         if (!(err instanceof NotFoundException)) throw err;
         return { seg, d, kw: null, badUnits: [] as string[] };

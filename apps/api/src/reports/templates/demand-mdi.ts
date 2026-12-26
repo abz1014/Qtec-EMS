@@ -11,10 +11,11 @@ import {
   toSiteIso,
   type ReportModel,
   type ReportParams,
-  incomerLostFrom,
+  incomersLostByArea,
   noMoneyNote,
   SITE_TIMEZONE,
 } from '@qtech-ems/contracts';
+import { highestPerKey, splitPartHour } from '../../cost/cost.chunks';
 import { COST_DEMAND_KEYS, toKw } from '../../cost/cost.service';
 import { type ReportRequester, type ReportTemplate } from '../report.model';
 import {
@@ -88,11 +89,14 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
       const devices = scope.deviceIds;
       const multi = devices.length > 1;
       // no maximum demand for a time without an incomer: a dash, never the feeders' peaks (owner decision 2026-12-26)
-      const lost = scope.sources
-        .flatMap(
-          (s) => incomerLostFrom(tree.nodes, tree.retired, s.selectionId, win.from, win.to) ?? [],
-        )
-        .sort((a, b) => a.atMs - b.atMs)[0];
+      const losses = incomersLostByArea(
+        tree.nodes,
+        tree.retired,
+        scope.sources.map((s) => s.selectionId),
+        win.from,
+        win.to,
+      );
+      const lost = losses[0];
       const until = lost?.atMs ?? Infinity;
 
       const starts = win.buckets.filter((t) => t <= now);
@@ -104,16 +108,30 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         }))
         .filter((w) => w.from.getTime() < until);
       const badUnits = new Set<string>();
+      // the period cut at that instant is read in two pieces when it ends inside an hour (see `splitPartHour`)
+      const last = windows.at(-1);
+      const pieces =
+        last && last.to.getTime() === until
+          ? splitPartHour(last.from.getTime(), until).map((p) => ({
+              from: new Date(p.s),
+              to: new Date(p.e),
+            }))
+          : [];
+      const reads = pieces.length === 2 ? [...windows.slice(0, -1), ...pieces] : windows;
       // One port call for every meter and period (the per-period `stats` calls took 3+ round trips each).
-      const grid =
-        devices.length === 0 || windows.length === 0
+      const found =
+        devices.length === 0 || reads.length === 0
           ? []
           : await abortable(signal, () =>
               ports.bucketPeaks(
-                { deviceIds: devices, keys: [...COST_DEMAND_KEYS], windows },
+                { deviceIds: devices, keys: [...COST_DEMAND_KEYS], windows: reads },
                 signal,
               ),
             );
+      const grid =
+        reads === windows
+          ? found
+          : found.map((w) => [...w.slice(0, -2), highestPerKey(w.slice(-2))]);
       const peaks: PeakCell[] = [];
       for (let bi = 0; bi < windows.length; bi++) {
         for (let di = 0; di < devices.length; di++) {
@@ -206,16 +224,9 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         DEMAND_MONTH_NOTE,
         ...(win.notice ? [win.notice] : []),
         ...scopeNotes(scope),
-        ...(lost
-          ? [
-              noMoneyNote(
-                tree.nodes.find((n) => n.id === lost.node.parentId)?.name ?? lost.node.name,
-                lost.atMs <= win.from ? null : lost.atMs,
-                SITE_TIMEZONE,
-                'maximum demand',
-              ),
-            ]
-          : []),
+        ...losses.map((l) =>
+          noMoneyNote(l.name, l.atMs <= win.from ? null : l.atMs, SITE_TIMEZONE, 'maximum demand'),
+        ),
         ...(devices.length === 0 ? ['The selection has no active meter.'] : []),
         ...(multi
           ? [

@@ -1,7 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, type ReportParams } from '@qtech-ems/contracts';
+import {
+  CSRF_HEADER,
+  CSRF_VALUE,
+  INCOMER_MISSING_FIX,
+  SESSION_COOKIE,
+  fromFeedersNote,
+  isNoMoneyNote,
+  noMoneyNote,
+  type ReportParams,
+} from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { AlarmEngineService } from '../src/alarms/alarm-engine.service';
 import { ScopeResolver } from '../src/alarms/scope-resolver';
@@ -13,6 +22,7 @@ import { ReportPortsService } from '../src/reports/report-ports.service';
 import { co2Template } from '../src/reports/templates/co2';
 import { demandMdiTemplate } from '../src/reports/templates/demand-mdi';
 import { energyUsageTemplate } from '../src/reports/templates/energy-usage';
+import { powerFactorTemplate } from '../src/reports/templates/power-factor';
 import { StatsService } from '../src/history/stats.service';
 import { LiveRelayService } from '../src/live/live-relay.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -488,8 +498,8 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
 
   // What the plant really drew: 120 kW all along. So live 120, demand 120 before and after 02:00,
   // 02:00 to 04:00: 240 kWh (feeders 192, unmetered 48); 00:00 to 04:00: 480 kWh (384, 96). Cost the same kWh, MDI 120.
-  // The pins are what the system gives. Demand, the demand rule and the notes are repaired; where an energy or cost
-  // figure differs from that truth it waits for the owner (may the feeders' sum stand in for a missing incomer?).
+  // The pins are what the system gives. Screens keep the feeders' sum, with the note; cost, maximum demand and the
+  // demand rule give nothing from the date the incomer is lost (owner decision 2026-12-26).
   const SHORT: [RegExp, string][] = [
     [/no [Tt]otal meter/, 'no-total'],
     [/using sum of children/, 'feeders-used'],
@@ -502,8 +512,12 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     [/^main was retired on 10 Nov 07:00; nothing is counted for it after that\.$/, 'stopped-note'],
     [/sum of the meter peaks/, 'mdi-sum-of-peaks'],
   ];
+  // the "what to do" sentence is asserted in the contracts tests; the pins keep the note short
   const says = (list: string[]) =>
-    list.map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w).join(' ');
+    list
+      .map((w) => w.replace(` ${INCOMER_MISSING_FIX}`, ''))
+      .map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w)
+      .join(' ');
   const r = (v: number | null) => (v === null ? '-' : String(Math.round(v * 1000) / 1000));
 
   /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -651,13 +665,13 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
       includeQuality: true,
     } as unknown as ReportParams;
     const energy = await energyUsageTemplate().build(ports, params, signal);
-    expect(energy.notes).toContain('root: from feeders, incomer missing.');
+    expect(energy.notes).toContain(fromFeedersNote('root'));
     const co2 = await co2Template.build(ports, params, signal);
-    expect(co2.notes).toContain('root: from feeders, incomer missing.');
+    expect(co2.notes).toContain(fromFeedersNote('root'));
     const mdi = await demandMdiTemplate().build(ports, params, signal);
     expect(mdi.kpis[0]!.value).toBe('—');
     expect(mdi.table.rows).toEqual([]);
-    expect(mdi.notes).toContain('root: incomer missing, so no maximum demand is given.');
+    expect(mdi.notes).toContain(noMoneyNote('root', null, 'Asia/Karachi', 'maximum demand'));
   });
 
   it('two areas: only the one whose Total is out gives a dash; one that never had a Total is as before', async () => {
@@ -686,15 +700,180 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     expect((await cost('one')).totals.total).toBeNull();
     const after = await cost();
     expect(after.totals.total).toBeNull();
-    expect(after.warnings).toContain(
-      'one: incomer missing, so no cost or maximum demand is given.',
-    );
+    expect(after.warnings).toContain(noMoneyNote('one', null, 'Asia/Karachi'));
     const energy = (await call('GET', `/energy/nodes?siteId=s1&${q}&grain=hour`)).body;
     const total = (id: string) =>
       energy.nodes.find((n: { nodeId: string }) => n.nodeId === id).total as number;
     // the screens keep the sums: area one from its feeder
     expect(total('root')).toBeCloseTo(total('one') + total('two'), 6);
-    expect(energy.warnings).toContain('one: from feeders, incomer missing.');
+    expect(energy.warnings).toContain(fromFeedersNote('one'));
+  });
+
+  /** Two areas, each with an incomer and a feeder. */
+  const twoAreas = async () => {
+    await setUp('beside', STATES[0]!);
+    const saved = await putTree([
+      node('root', null, 'site'),
+      node('one', 'root', 'area'),
+      meter('main', 'one', true),
+      meter('f1', 'one'),
+      node('two', 'root', 'area'),
+      meter('newm', 'two', true),
+      meter('f2', 'two'),
+    ]);
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+  };
+  const retire = async (id: string, at: string) => {
+    await db.query(`UPDATE device SET enabled = false WHERE id = $1`, [id]);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ($1, $2)`, [
+      id,
+      at,
+    ]);
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+    app.get(ScopeResolver).invalidate();
+  };
+  const reportParams = (over: Record<string, unknown> = {}) =>
+    ({
+      siteId: 's1',
+      sources: [],
+      period: 'custom',
+      from: t('00:00'),
+      to: t('04:00'),
+      rollup: 'hour',
+      includeQuality: true,
+      options: {},
+      ...over,
+    }) as unknown as ReportParams;
+  const build =
+    (template: typeof co2Template) =>
+    (over: Record<string, unknown> = {}) =>
+      template.build(app.get(ReportPortsService), reportParams(over), new AbortController().signal);
+  const kpi = (
+    model: { kpis: { label: string; value: string; note?: string | null }[] },
+    label: string,
+  ) => model.kpis.find((k) => k.label === label)!;
+  const incomerNotes = (notes: string[]) =>
+    notes.filter((n) => /incomer|retired on/.test(n) && !isNoMoneyNote(n));
+
+  it('over the date inside an hour: cost and maximum demand stop at the minute, and say so', async () => {
+    // two incomers: main (with f1) and f2; main is retired at 01:31
+    await setUp('beside', STATES[0]!);
+    const saved = await putTree([
+      node('root', null, 'site'),
+      node('one', 'root', 'area'),
+      meter('main', 'one', true),
+      meter('f1', 'one'),
+      node('two', 'root', 'area'),
+      meter('f2', 'two', true),
+    ]);
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+    await retire('main', t('01:31'));
+    // a peak of the meter still in service, after the date but in the same hour
+    const spike = `FROM tag t WHERE t.device_id = 'f2' AND t.key = 'p_dmd_present'
+                    AND s.tag_id = t.id AND s.bucket = '${t('01:45')}'`;
+    await db.query(`UPDATE sample_1m s SET avg = 500, min = 500, max = 500 ${spike}`);
+    await db.query(`CALL refresh_continuous_aggregate('sample_1h', NULL, NULL)`);
+    try {
+      // main 00:00 to 01:31 at 120 kW, f2 the same 91 minutes at 36 kW
+      const kwh = (91 * (120 + 36)) / 60;
+      const long = `from=2026-11-05T00:00:00.000Z&to=${t('04:00')}`;
+      for (const grain of ['day', 'month', 'total']) {
+        const c = (await call('GET', `/cost?${long}&grain=${grain}`)).body;
+        expect(c.offpeakKwh + c.peakKwh).toBeCloseTo(kwh, 3);
+        expect(c.mdiPeakKw).toBeCloseTo(120 + 36, 3);
+        expect(c.incomplete).toBe(true);
+        expect(c.warnings).toContain(noMoneyNote('one', Date.parse(t('01:31')), 'Asia/Karachi'));
+      }
+      const demand = demandMdiTemplate();
+      for (const rollup of ['month', 'day']) {
+        const m = await build(demand)({ from: '2026-11-05T00:00:00.000Z', rollup });
+        expect(kpi(m, 'Peak demand').value).toBe('156.0');
+      }
+      const days = await build(demand)({
+        from: '2026-11-05T00:00:00.000Z',
+        to: '2026-11-13T00:00:00.000Z',
+        rollup: 'day',
+      });
+      // nothing is read for the days after the date
+      expect(days.table.rows.filter((r) => r[1] !== null)).toHaveLength(1);
+      expect(days.chart!.categories.length).toBeLessThanOrEqual(6);
+      const energy = await build(energyUsageTemplate())({ to: t('04:00') });
+      const money = noMoneyNote('one', Date.parse(t('01:31')), 'Asia/Karachi');
+      expect(kpi(energy, 'Energy cost').value).not.toBe('—');
+      expect(kpi(energy, 'Energy cost').note).toContain('partial');
+      expect(energy.notes.filter((n) => n === money)).toHaveLength(1);
+    } finally {
+      await db.query(`UPDATE sample_1m s SET avg = 36, min = 36, max = 36 ${spike}`);
+      await db.query(`CALL refresh_continuous_aggregate('sample_1h', NULL, NULL)`);
+    }
+  });
+
+  it('two incomers lost: the first one counts, and both areas are named', async () => {
+    await twoAreas();
+    await retire('newm', t('01:00'));
+    await retire('main', t('01:30'));
+    const c = (await call('GET', `/cost?from=${t('00:00')}&to=${t('04:00')}`)).body;
+    // only main's hour before 01:00 is priced
+    expect(c.offpeakKwh + c.peakKwh).toBeCloseTo(120, 3);
+    const notes = [
+      noMoneyNote('two', Date.parse(t('01:00')), 'Asia/Karachi'),
+      noMoneyNote('one', Date.parse(t('01:30')), 'Asia/Karachi'),
+    ];
+    expect(c.warnings.filter((w: string) => /so no cost/.test(w))).toEqual(notes);
+    const mdi = await build(demandMdiTemplate())();
+    expect(mdi.notes.filter((n) => /so no maximum/.test(n))).toEqual([
+      noMoneyNote('two', Date.parse(t('01:00')), 'Asia/Karachi', 'maximum demand'),
+      noMoneyNote('one', Date.parse(t('01:30')), 'Asia/Karachi', 'maximum demand'),
+    ]);
+  });
+
+  it('reports name only the areas behind their figures, once, and the cost tile says why it is a dash', async () => {
+    await twoAreas();
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'main'`);
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+    const two = [{ kind: 'node', id: 'two' }];
+    for (const template of [energyUsageTemplate(), co2Template, powerFactorTemplate()]) {
+      const whole = await build(template)();
+      expect(incomerNotes(whole.notes)).toEqual([fromFeedersNote('one')]);
+      const other = await build(template)({ sources: two });
+      expect(incomerNotes(other.notes)).toEqual([]);
+    }
+    const energy = await build(energyUsageTemplate())();
+    expect(kpi(energy, 'Energy cost')).toMatchObject({
+      value: '—',
+      note: noMoneyNote('one', null, 'Asia/Karachi'),
+    });
+  });
+
+  it('an area Total retired below a live incomer: the site is not "from feeders", the area says it stops', async () => {
+    await setUp('beside', STATES[0]!);
+    const saved = await putTree([
+      node('root', null, 'site'),
+      meter('main', 'root', true),
+      node('sub', 'root', 'area'),
+      meter('f1', 'sub', true),
+      meter('f2', 'sub'),
+    ]);
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+    await retire('f1', t('01:00'));
+    const stops = 'f1 was retired on 10 Nov 06:00; nothing is counted for it after that.';
+    const energy = (
+      await call('GET', `/energy/nodes?siteId=s1&from=${t('00:00')}&to=${t('04:00')}&grain=hour`)
+    ).body;
+    expect(incomerNotes(energy.warnings)).toEqual([stops]);
+    for (const template of [energyUsageTemplate(), co2Template]) {
+      // Energy Usage of the site carries what the energy screen says; the CO2 site figure reads only the incomer
+      expect(incomerNotes((await build(template)()).notes)).toEqual(
+        template === co2Template ? [] : [stops],
+      );
+      const sub = await build(template)({ sources: [{ kind: 'node', id: 'sub' }] });
+      expect(incomerNotes(sub.notes)).toContain(stops);
+      // after the date: the area is from feeders, the site is still its own incomer
+      const later = { from: t('02:00') };
+      expect(incomerNotes((await build(template)(later)).notes)).toEqual([]);
+      const subLater = await build(template)({ ...later, sources: [{ kind: 'node', id: 'sub' }] });
+      expect(incomerNotes(subLater.notes)).toEqual([fromFeedersNote('sub')]);
+    }
   });
 
   // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.
