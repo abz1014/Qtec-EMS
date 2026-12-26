@@ -23,6 +23,8 @@ const SCAN_PAGES = 5;
 export type HeldFilter = {
   siteId?: string;
   deviceId?: string;
+  /** Several meters, comma separated (the note of a trend or a card). */
+  deviceIds?: string;
   from?: string;
   to?: string;
 };
