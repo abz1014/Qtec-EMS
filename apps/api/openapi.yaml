@@ -550,6 +550,9 @@ paths:
         '400': { description: wrong current password or new password shorter than 10 characters }
         '401': { description: no valid session }
         '403': { description: missing X-EMS-CSRF header }
+        '409': { description: the account was changed while saving; the password was not changed }
+        '429': { description: too many wrong current passwords for this user }
+        '503': { description: the audit log could not be written; the password was not changed }
   /users:
     get:
       summary: List users (admin)

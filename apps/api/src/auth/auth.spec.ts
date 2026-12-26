@@ -75,14 +75,14 @@ describe('AuthService.login timing', () => {
       username: 'known',
       passwordHash: await passwords.hash('the right password'),
       lockedUntil: null as Date | null,
+      failedCount: 0,
     };
+    const lockedUser = () => ({ ...user, id: 'u2', lockedUntil: new Date(Date.now() + 60_000) });
     const users = {
       findByUsername: async (name: string) =>
-        name === 'known'
-          ? user
-          : name === 'locked'
-            ? { ...user, lockedUntil: new Date(Date.now() + 60_000) }
-            : null,
+        name === 'known' ? user : name === 'locked' ? lockedUser() : null,
+      findById: async (id: string) => (id === 'u2' ? lockedUser() : user),
+      revocationMark: () => 0,
       recordFailure: async () => 1,
     };
     const store = { listLoginFailures: async () => [], addLoginFailure: async () => undefined };
