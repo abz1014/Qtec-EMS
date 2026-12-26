@@ -1927,7 +1927,7 @@ Describe 'review B2: the release carries the documents it points to' {
     It 'the site documents and the drill script are copied when the source has them, and named when it has not' {
         $src = Join-Path $env:TEMP ("f14b-opt-{0}" -f [guid]::NewGuid()); $dst = "$src-out"
         $null = New-Item -ItemType Directory -Force -Path (Join-Path $src 'docs\ops'), (Join-Path $src 'docs\runbooks'), (Join-Path $src 'tools\rehearsal')
-        foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md') { Set-Content -LiteralPath (Join-Path $src $f) -Value 'x' }
+        foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md', 'docs\ops\restore-ownership.md') { Set-Content -LiteralPath (Join-Path $src $f) -Value 'x' }
         $said = @()
         function Write-Warn($m) { $script:warned += $m }
         $script:warned = @()
