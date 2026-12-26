@@ -455,10 +455,14 @@ function Get-Windows {
 
 function Test-InWindows {
     param([datetime]$FromUtc, [datetime]$ToUtc, [object[]]$Windows, $Unit)
-    foreach ($w in @($Windows)) {
-        if (-not $w) { continue }
-        if ($null -ne $w.unit -and "$($w.unit)" -ne "$Unit") { continue }
-        if ($FromUtc -ge $w.from -and $ToUtc -le $w.to) { return $true }
+    # windows that overlap count as one: a stretch may run through two drills that follow each other
+    $end = $null
+    foreach ($w in @($Windows | Where-Object { $_ -and ($null -eq $_.unit -or "$($_.unit)" -eq "$Unit") } | Sort-Object from)) {
+        if ($null -eq $end -or $w.from -gt $end) {
+            if ($w.from -gt $FromUtc) { continue }
+            $end = $w.to
+        } elseif ($w.to -gt $end) { $end = $w.to }
+        if ($end -ge $ToUtc) { return $true }
     }
     return $false
 }
@@ -861,7 +865,7 @@ function New-ResultText {
     # said in words, because a server without free background workers fails only this, whatever the EMS does
     $failed = @($Checks | Where-Object { $_.verdict -eq 'FAIL' })
     if ($failed.Count -eq 1 -and $failed[0].id -eq 'jobs' -and -not @($failed[0].detail -split '; ' | Where-Object { $_ -notmatch 'never ran during the run$' }).Count) {
-        $t += @('The only FAIL is the timed jobs: not one job that was due ran. A database server with no free background workers does that (the shared test server of the developers is one). Every other check passed or is marked NOT CHECKED.', '')
+        $t += @('The only FAIL is the timed jobs: the jobs named below never ran during the run. A database server with no free background workers does that (the shared test server of the developers is one). Every other check passed or is marked NOT CHECKED.', '')
     }
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }
     foreach ($k in @('Mode', 'Computer', 'Database', 'Meters', 'Days', 'Start', 'End')) { $t += "- ${k}: $($Info[$k])" }

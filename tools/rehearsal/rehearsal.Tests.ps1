@@ -107,7 +107,7 @@ Describe 'guards' {
     It 'says in words when the only FAIL is that no timed job ran' {
         $lim = Get-DefaultLimits
         $jobs = New-Check 'jobs' 'j' 'FAIL' 'a on x (job 1) never ran during the run; b (job 2) never ran during the run'
-        $words = 'The only FAIL is the timed jobs: not one job that was due ran'
+        $words = 'The only FAIL is the timed jobs: the jobs named below never ran during the run'
         $t = New-ResultText -Checks @((New-Check a a 'PASS'), $jobs, (New-Check p p 'NOT CHECKED')) -Info @{ Mode = 'Simulated' } -Limits $lim
         $t | Should Match '# Rehearsal result: FAIL'
         $t | Should Match $words
@@ -273,6 +273,18 @@ Describe 'verdict: gaps' {
     It 'passes with no gap, and with a gap inside a collector stop' {
         (Run-Gaps @()).verdict | Should Be 'PASS'
         (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 99); to = (At 111) })).verdict | Should Be 'PASS'
+    }
+    It 'excuses a gap that runs through two drills that follow each other, and only for the meter both cover' {
+        $two = @([pscustomobject]@{ kind = 'network'; unit = $null; status = 'done'; startedUtc = (Format-Utc (At 100)); restoredUtc = (Format-Utc (At 102)); recoveredUtc = (Format-Utc (At 102)) }
+            [pscustomobject]@{ kind = 'meter'; unit = 11; status = 'done'; startedUtc = (Format-Utc (At 102.1)); restoredUtc = (Format-Utc (At 103)); recoveredUtc = (Format-Utc (At 103)) })
+        $g = [pscustomobject]@{ device = 'mtr-11'; from = (At 99); to = (At 104) }
+        (Run-Gaps @($g) $edges $two).verdict | Should Be 'PASS'
+        $g.device = 'mtr-12'
+        (Run-Gaps @($g) $edges $two).verdict | Should Be 'FAIL'
+        # with time between them that no drill covers, it is still a gap
+        $two[1].startedUtc = (Format-Utc (At 110)); $two[1].restoredUtc = $two[1].recoveredUtc = (Format-Utc (At 111))
+        $g.device = 'mtr-11'; $g.to = At 111
+        (Run-Gaps @($g) $edges $two).verdict | Should Be 'FAIL'
     }
     It 'fails for a gap outside the drills' {
         (Run-Gaps @([pscustomobject]@{ device = 'mtr-10'; from = (At 300); to = (At 305) })).verdict | Should Be 'FAIL'
