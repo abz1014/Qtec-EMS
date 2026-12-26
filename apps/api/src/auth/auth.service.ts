@@ -183,7 +183,6 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     return lockedNow;
   }
 
-  /** Charges one attempt to an address or a user; false when it has used up its attempts. */
   /** Counts one attempt against the key; its time, or null when the key has no tries left. */
   private async charge(ipKey: string): Promise<number | null> {
     await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
