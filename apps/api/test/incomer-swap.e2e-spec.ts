@@ -1,0 +1,585 @@
+import { randomBytes } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { AlarmEngineService } from '../src/alarms/alarm-engine.service';
+import { ScopeResolver } from '../src/alarms/scope-resolver';
+import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { createApp } from '../src/app.factory';
+import { hashToken } from '../src/auth/auth.service';
+import { BillingService } from '../src/billing/billing.service';
+import { StatsService } from '../src/history/stats.service';
+import { LiveRelayService } from '../src/live/live-relay.service';
+import { Fixture, createFixture } from './db-fixture';
+import { setRates } from './tariff-save';
+
+const adminDsn = process.env.DATABASE_URL;
+if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
+
+/** Loads in kW. The plant draws 120 kW all the time; the two feeders see 96 of it. */
+const KW = { main: 120, newm: 120, f1: 60, f2: 36 } as const;
+const t = (time: string) => `2026-11-10T${time}:00.000Z`;
+/** The old incomer comes out at 02:00 and the new one reads from then. */
+const SWAP = t('02:00');
+
+type Shape = 'beside' | 'below';
+type N = Record<string, unknown>;
+const node = (id: string, parentId: string | null, kind: string, extra: N = {}): N => ({
+  id,
+  parentId,
+  kind,
+  name: id,
+  ...extra,
+});
+const meter = (id: string, parentId: string, isTotal = false): N =>
+  node(id, parentId, 'meter', { deviceId: id, isTotal });
+
+/** The tree. `incomers`: the incomer meters placed, with their Total mark. */
+function treeOf(shape: Shape, incomers: [string, boolean][]): N[] {
+  if (shape === 'beside') {
+    return [
+      node('root', null, 'site'),
+      ...incomers.map(([id, total]) => meter(id, 'root', total)),
+      meter('f1', 'root'),
+      meter('f2', 'root'),
+    ];
+  }
+  return [
+    node('root', null, 'site'),
+    node('sup', 'root', 'supply', { supplyType: 'utility' }),
+    node('tr', 'sup', 'transformer'),
+    ...incomers.map(([id, total]) => meter(id, 'tr', total)),
+    node('fa', 'tr', 'feeder'),
+    meter('f1', 'fa', true),
+    node('fb', 'tr', 'feeder'),
+    meter('f2', 'fb', true),
+  ];
+}
+
+interface State {
+  key: string;
+  incomers: [string, boolean][];
+  oldOut: 'no' | 'undated' | 'dated';
+  link?: boolean;
+  /** Which incomer is running "now", for the live demand. */
+  running: 'main' | 'newm' | 'none';
+}
+
+const STATES: State[] = [
+  { key: '1 old pulled, still enabled', incomers: [['main', true]], oldOut: 'no', running: 'main' },
+  { key: '2a out, no date', incomers: [['main', true]], oldOut: 'undated', running: 'none' },
+  { key: '2b out, dated', incomers: [['main', true]], oldOut: 'dated', running: 'none' },
+  {
+    key: '3a new beside, not Total, no date',
+    incomers: [
+      ['main', true],
+      ['newm', false],
+    ],
+    oldOut: 'undated',
+    running: 'newm',
+  },
+  {
+    key: '3b new beside, not Total, dated',
+    incomers: [
+      ['main', true],
+      ['newm', false],
+    ],
+    oldOut: 'dated',
+    running: 'newm',
+  },
+  {
+    key: '3c old unticked, new Total, no date',
+    incomers: [
+      ['main', false],
+      ['newm', true],
+    ],
+    oldOut: 'undated',
+    running: 'newm',
+  },
+  {
+    key: '3d old unticked, new Total, dated',
+    incomers: [
+      ['main', false],
+      ['newm', true],
+    ],
+    oldOut: 'dated',
+    running: 'newm',
+  },
+  {
+    key: '4a saved (link, as R5-6 writes it)',
+    incomers: [['newm', true]],
+    oldOut: 'dated',
+    link: true,
+    running: 'newm',
+  },
+  {
+    key: '4b by hand: old node deleted, new Total',
+    incomers: [['newm', true]],
+    oldOut: 'dated',
+    running: 'newm',
+  },
+];
+
+const PINS: Record<string, string[]> = {
+  'beside | 1 old pulled, still enabled': [
+    'live: main = 120',
+    'demand: main 120 then - []',
+    'after: node -/192/- | balance main -/192/- | cost - kWh, MDI - | says [partial-comm-lost no-energy no-demand-reading]',
+    'all: node 240/384/- | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
+  ],
+  'beside | 2a out, no date': [
+    'live: f1+f2 = 96',
+    'demand: - - then - [no-total]',
+    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+  ],
+  'beside | 2b out, dated': [
+    'live: f1+f2 = 96',
+    'demand: main 120 then - [no-total]',
+    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'beside | 3a new beside, not Total, no date': [
+    'live: f1+f2+newm = 216',
+    'demand: - - then - [no-total]',
+    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+  ],
+  'beside | 3b new beside, not Total, dated': [
+    'live: f1+f2+newm = 216',
+    'demand: main 120 then - [no-total]',
+    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'beside | 3c old unticked, new Total, no date': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'beside | 3d old unticked, new Total, dated': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/624/-384 | balance newm 240/624/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'beside | 4a saved (link, as R5-6 writes it)': [
+    'live: newm = 120',
+    'demand: main+newm 120 then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'beside | 4b by hand: old node deleted, new Total': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 1 old pulled, still enabled': [
+    'live: main = 120',
+    'demand: main 120 then - []',
+    'after: node -/192/- | balance main -/192/- | cost - kWh, MDI - | says [partial-comm-lost no-energy no-demand-reading]',
+    'all: node 240/384/- | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
+  ],
+  'below | 2a out, no date': [
+    'live: f1+f2 = 96',
+    'demand: f1+f2 96 then 96 []',
+    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+  ],
+  'below | 2b out, dated': [
+    'live: f1+f2 = 96',
+    'demand: f1+f2+main 120 then 96 []',
+    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 3a new beside, not Total, no date': [
+    'live: f1+f2+newm = 216',
+    'demand: f1+f2 - then - [no-total]',
+    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+  ],
+  'below | 3b new beside, not Total, dated': [
+    'live: f1+f2+newm = 216',
+    'demand: f1+f2+main 120 then - [no-total]',
+    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 3c old unticked, new Total, no date': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 3d old unticked, new Total, dated': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/624/-384 | balance newm 240/624/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 4a saved (link, as R5-6 writes it)': [
+    'live: newm = 120',
+    'demand: main+newm 120 then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 4b by hand: old node deleted, new Total': [
+    'live: newm = 120',
+    'demand: newm - then 120 []',
+    'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'same ID': [
+    'live: main = 120',
+    'demand: main 120 then 120 []',
+    'after: node 238/192/46 | balance main 238/192/46 | cost 238 kWh, MDI 120 | says [incomplete]',
+    'all: node 478/384/94 | balance main 478/384/94 | cost 478 kWh, MDI 120 | says [incomplete]',
+  ],
+};
+
+describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)', () => {
+  jest.setTimeout(600_000);
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  let db: Client;
+  let host: AlarmEngineService;
+  let relay: LiveRelayService;
+  let token = '';
+  const clock = { t: Date.now() };
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    await db.query(
+      `SELECT alter_job(job_id, scheduled => false) FROM timescaledb_information.jobs WHERE job_id >= 1000`,
+    );
+    await db.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+      ('main', 's1', 'main', 'generic', 1, 'tcp1', true), ('newm', 's1', 'newm', 'generic', 2, 'tcp1', true),
+      ('f1', 's1', 'f1', 'generic', 3, 'tcp1', true), ('f2', 's1', 'f2', 'generic', 4, 'tcp1', true)`);
+    await db.query(`INSERT INTO tag (device_id, key, unit, is_counter)
+      SELECT d.id, k.key, k.unit, k.counter FROM device d
+      CROSS JOIN (VALUES ('e_act_del', 'Wh', true), ('p_dmd_present', 'kW', false)) k(key, unit, counter)`);
+    for (const [id, kw] of Object.entries(KW)) {
+      // main reads 00:00 to 02:00, the new meter 02:00 to 04:00, the feeders all four hours
+      const [from, minutes] =
+        id === 'main' ? ['00:00', 120] : id === 'newm' ? ['02:00', 120] : ['00:00', 240];
+      await db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, 1000000 + i * $3::int, 0
+           FROM generate_series(0, $4::int) i, tag t WHERE t.device_id = $2 AND t.is_counter`,
+        [t(from as string), id, (kw * 1000) / 60, minutes],
+      );
+      await db.query(
+        `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, $3, $3, $3, 1, 1, 0
+           FROM generate_series(0, $4::int - 1) i, tag t WHERE t.device_id = $2 AND t.key = 'p_dmd_present'`,
+        [t(from as string), id, kw, minutes],
+      );
+    }
+    await db.query(
+      `SELECT ems_compute_energy('2026-11-09T00:00:00Z'::timestamptz, '2026-11-12T00:00:00Z'::timestamptz)`,
+    );
+    for (const cagg of ['energy_1h', 'energy_1d', 'sample_1h'])
+      await db.query(`CALL refresh_continuous_aggregate('${cagg}', NULL, NULL)`);
+
+    app = await createApp({
+      databaseUrl: fixture.dsn,
+      host: '127.0.0.1',
+      port: 0,
+      allowRemote: false,
+      auth: 'on',
+      liveUrl: undefined,
+      weatherEnabled: false,
+      alarmEvalMs: 0,
+    });
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    const u = await app.get(UserRepository).create({
+      username: 'u-admin',
+      displayName: 'a',
+      role: 'admin',
+      passwordHash: '!',
+    });
+    token = randomBytes(32).toString('base64url');
+    await app.get(SessionRepository).create({
+      tokenHash: hashToken(token),
+      userId: u.id,
+      expiresAt: new Date(Date.now() + 3_600_000),
+      ip: null,
+      userAgent: null,
+    });
+    await setRates((method, url, body) => call(method, url, body), {
+      schemaVersion: 1,
+      currency: 'PKR',
+      peakWindows: [{ startHour: 18, endHour: 22 }],
+      peakRatePerKwh: 41,
+      offPeakRatePerKwh: 32,
+      mdiRatePerKw: 1250,
+      fixedChargePerMonth: 0,
+    });
+    host = app.get(AlarmEngineService);
+    relay = app.get(LiveRelayService);
+    await host.ready;
+    host.now = () => clock.t;
+  });
+
+  afterAll(async () => {
+    if (host) host.now = () => Date.now();
+    await app?.close();
+    await db?.end();
+    await fixture?.drop();
+  });
+
+  const call = async (
+    method: 'GET' | 'PUT' | 'POST',
+    url: string,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ) => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: { [CSRF_HEADER]: CSRF_VALUE, cookie: `${SESSION_COOKIE}=${token}`, ...headers },
+      ...(body === undefined ? {} : { payload: body as object }),
+    });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return { status: res.statusCode, body: (res.body ? JSON.parse(res.body) : null) as any };
+  };
+  const putTree = async (nodes: N[]) => {
+    const now = await call('GET', '/hierarchy?siteId=s1');
+    return call(
+      'PUT',
+      '/hierarchy',
+      { siteId: 's1', nodes },
+      { 'if-match': `${now.body.revision}` },
+    );
+  };
+
+  async function setUp(shape: Shape, state: State) {
+    await db.query('DELETE FROM app.meter_replacement');
+    // what collector sync does when a meter leaves the collector's file, and undoes when it returns
+    await db.query(`UPDATE device SET enabled = true`);
+    // long in service: coverage is judged from here (a trigger sets the date when a meter is enabled)
+    await db.query(`UPDATE device SET enabled_at = '2026-11-01T00:00:00Z'`);
+    await db.query('DELETE FROM app.device_retirement');
+    const saved = await putTree(treeOf(shape, state.incomers));
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+    if (state.oldOut !== 'no')
+      await db.query(`UPDATE device SET enabled = false WHERE id = 'main'`);
+    if (state.oldOut === 'dated')
+      await db.query(
+        `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('main', $1)`,
+        [SWAP],
+      );
+    if (state.link)
+      await db.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'newm', 'main', 'newm', $1, $1)`,
+        [SWAP],
+      );
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+    app.get(ScopeResolver).invalidate();
+  }
+
+  /** The default site demand rule, run by the real engine on live readings. */
+  async function liveDemand(running: State['running']) {
+    const resolver = app.get(ScopeResolver);
+    const src = resolver.demandSources(await resolver.directory('s1'), null, undefined);
+    const live = (id: string) =>
+      id === 'f1' || id === 'f2' || id === running ? KW[id as keyof typeof KW] : null;
+    const values = src.ids.map(live);
+    return {
+      sources: src.ids.join('+'),
+      kw: values.length === 0 || values.includes(null) ? null : values.reduce((a, v) => a! + v!, 0),
+    };
+  }
+
+  async function figures(shape: Shape, state: State) {
+    await setUp(shape, state);
+    const out: Record<string, unknown> = {};
+    out.live = await liveDemand(state.running);
+
+    const d = (await call('GET', `/demand?from=${t('00:00')}&to=${t('04:00')}&series=true`)).body;
+    const at = (hhmm: string) =>
+      d.series.find((p: { start: string }) => p.start === t(hhmm))?.kw ?? null;
+    out.demand = {
+      sources: d.sources.deviceIds.join('+'),
+      before: at('01:00'),
+      after: at('03:00'),
+      warnings: d.warnings,
+    };
+    const windows = [
+      ['after', t('02:00'), t('04:00')],
+      ['all', t('00:00'), t('04:00')],
+    ] as const;
+    for (const [name, from, to] of windows) {
+      const q = `from=${from}&to=${to}`;
+      const e = (await call('GET', `/energy/nodes?siteId=s1&${q}&grain=hour`)).body;
+      const root = e.nodes.find((n: { nodeId: string }) => n.nodeId === 'root');
+      const b = await call('GET', `/nodes/root/energy-balance?siteId=s1&${q}&grain=hour`);
+      const sum = (key: string) =>
+        b.body.series?.some((p: Record<string, unknown>) => p[key] !== null)
+          ? b.body.series.reduce((a: number, p: Record<string, number>) => a + (p[key] ?? 0), 0)
+          : null;
+      const c = (await call('GET', `/cost?${q}`)).body;
+      out[name] = {
+        node: {
+          total: root.total,
+          children: root.childrenTotal,
+          unmetered: root.unmeteredTotal,
+          basis: root.basis,
+          missing: root.coverage?.missing,
+          warnings: e.warnings,
+        },
+        balance: {
+          status: b.status,
+          incomer: b.body.incomer?.deviceIds?.join('+') ?? null,
+          incomerKwh: sum('incomerKwh'),
+          childrenKwh: sum('childrenKwh'),
+          residualKwh: sum('residualKwh'),
+          warnings: b.body.warnings,
+        },
+        cost: {
+          kwh: c.offpeakKwh === null ? null : c.offpeakKwh + c.peakKwh,
+          mdiKw: c.mdiPeakKw,
+          warnings: c.warnings,
+        },
+      };
+    }
+    return out;
+  }
+
+  // What the plant really drew: 120 kW all along. So live 120, demand 120 before and after 02:00,
+  // 02:00 to 04:00: 240 kWh (feeders 192, unmetered 48); 00:00 to 04:00: 480 kWh (384, 96). Cost the same kWh, MDI 120.
+  // The pins are what the system gives TODAY; where they differ from that truth they show the fault, not the rule.
+  const SHORT: [RegExp, string][] = [
+    [/no [Tt]otal meter/, 'no-total'],
+    [/using sum of children/, 'feeders-used'],
+    [/partial: .*comm lost/, 'partial-comm-lost'],
+    [/The total is partial/, 'partial'],
+    [/No energy data/, 'no-energy'],
+    [/No demand reading/, 'no-demand-reading'],
+    [/Energy data is incomplete/, 'incomplete'],
+    [/sum of the meter peaks/, 'mdi-sum-of-peaks'],
+  ];
+  const says = (list: string[]) =>
+    list.map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w).join(' ');
+  const r = (v: number | null) => (v === null ? '-' : String(Math.round(v * 1000) / 1000));
+
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  const lines = (f: any): string[] => {
+    const win = (name: string, x: any) =>
+      `${name}: node ${r(x.node.total)}/${r(x.node.children)}/${r(x.node.unmetered)}` +
+      ` | balance ${x.balance.incomer ?? '-'} ${r(x.balance.incomerKwh)}/${r(x.balance.childrenKwh)}/${r(x.balance.residualKwh)}` +
+      ` | cost ${r(x.cost.kwh)} kWh, MDI ${r(x.cost.mdiKw)}` +
+      ` | says [${says([...x.node.warnings, ...x.balance.warnings, ...x.cost.warnings])}]`;
+    return [
+      `live: ${f.live.sources} = ${r(f.live.kw)}`,
+      `demand: ${f.demand.sources || '-'} ${r(f.demand.before)} then ${r(f.demand.after)} [${says(f.demand.warnings)}]`,
+      win('after', f.after),
+      win('all', f.all),
+    ];
+  };
+  /* eslint-enable @typescript-eslint/no-explicit-any */
+
+  const check = (key: string, got: string[]) => {
+    if (process.env.A0_OUT) appendFileSync(process.env.A0_OUT, `${JSON.stringify([key, got])}\n`);
+    expect(got).toEqual(PINS[key]);
+  };
+
+  for (const shape of ['beside', 'below'] as const)
+    for (const state of STATES)
+      it(`${shape}: ${state.key}`, async () => {
+        check(`${shape} | ${state.key}`, lines(await figures(shape, state)));
+      });
+
+  it('the tree refuses a second Total beside the old one, so the new meter goes in as a plain meter', async () => {
+    for (const shape of ['beside', 'below'] as const) {
+      await setUp(shape, STATES[0]!);
+      const res = await putTree(
+        treeOf(shape, [
+          ['main', true],
+          ['newm', true],
+        ]),
+      );
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain('more than one total meter');
+    }
+  });
+
+  /** The real engine with its seeded site demand rule. Contract 150 kW: the plant's true 120 kW is 80 %. */
+  async function alarmAfter(shape: Shape, state: State) {
+    await setUp(shape, state);
+    await db.query('DELETE FROM app.alarm');
+    await host.requestRebuild();
+    for (let i = 0; i < 120; i++) {
+      const devices = Object.fromEntries(
+        ['f1', 'f2', state.running].map((id) => [
+          id,
+          {
+            online: true,
+            tags: {
+              p_dmd_present: {
+                value: KW[id as keyof typeof KW],
+                quality: 'good',
+                time: 'T',
+                age_ms: 1,
+              },
+            },
+          },
+        ]),
+      );
+      relay.onMessage('snapshot', JSON.stringify({ devices }));
+      clock.t += 10_000;
+      await host.tick(clock.t);
+      await host.flush();
+    }
+    return (await db.query(`SELECT * FROM app.alarm WHERE kind = 'demand_mdi'`)).rows;
+  }
+
+  it('live High demand alarm: a false one while the new incomer is beside the feeders and not a Total', async () => {
+    const billing = app.get(BillingService);
+    await setUp('beside', STATES[0]!);
+    const [connection] = (await billing.get('s1')).connections;
+    await billing.addLoad(
+      's1',
+      connection!.id,
+      { revision: connection!.revision, startDate: null, kw: 150 },
+      null,
+    );
+    for (const shape of ['beside', 'below'] as const) {
+      // true load 120 of 150 kW = 80 %: under the 90 % of the seeded rule
+      expect(await alarmAfter(shape, STATES[0]!)).toEqual([]);
+      // feeders stand in (96 kW = 64 %): no alarm, and nothing says the incomer is gone
+      expect(await alarmAfter(shape, STATES[2]!)).toEqual([]);
+      // FALSE alarm: feeders plus the new incomer, 216 kW = 144 %
+      expect(await alarmAfter(shape, STATES[4]!)).toMatchObject([
+        { state: 'active', level: 'hihi', last_value: 144 },
+      ]);
+    }
+  });
+
+  // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.
+  it('same ID kept (the written practice): nothing is added twice', async () => {
+    await db.query(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, i * 2000, 0
+         FROM generate_series(1, 120) i, tag t WHERE t.device_id = 'main' AND t.is_counter`,
+      [SWAP],
+    );
+    await db.query(
+      `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+       SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, 120, 120, 120, 1, 1, 0
+         FROM generate_series(0, 119) i, tag t WHERE t.device_id = 'main' AND t.key = 'p_dmd_present'`,
+      [SWAP],
+    );
+    await db.query(
+      `SELECT ems_compute_energy('2026-11-09T00:00:00Z'::timestamptz, '2026-11-12T00:00:00Z'::timestamptz)`,
+    );
+    for (const cagg of ['energy_1h', 'energy_1d', 'sample_1h'])
+      await db.query(`CALL refresh_continuous_aggregate('${cagg}', NULL, NULL)`);
+    check('same ID', lines(await figures('beside', STATES[0]!)));
+  });
+});
