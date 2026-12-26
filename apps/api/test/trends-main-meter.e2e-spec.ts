@@ -18,9 +18,23 @@ const VALUES: Record<string, number> = {
   pf_total: 0.93,
   freq: 50,
   i_a: 10,
+  v_unbalance: 1.5,
 };
 /** Each meter reads its own offset, so that a test sees which one answered. */
 const METERS = { main: 0, second: 1, feeder: 2, sub: 3 } as const;
+/** The second meter's current has no unit, so the two currents are never added up. */
+const unitOf = (id: string, key: string) =>
+  key === 'v_unbalance'
+    ? '%'
+    : key === 'i_a'
+      ? id === 'second'
+        ? null
+        : 'A'
+      : key.startsWith('v')
+        ? 'V'
+        : key === 'freq'
+          ? 'Hz'
+          : null;
 type Node = [id: string, parent: string | null, kind: string, meter?: string, total?: boolean];
 
 describe('GET /trends below a node without a Total meter of its own', () => {
@@ -41,7 +55,7 @@ describe('GET /trends below a node without a Total meter of its own', () => {
       for (const [key, value] of Object.entries(VALUES)) {
         await db.query(
           `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, $2, $3, false)`,
-          [id, key, key.startsWith('v') ? 'V' : key === 'freq' ? 'Hz' : null],
+          [id, key, unitOf(id, key)],
         );
         await db.query(
           `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
@@ -108,7 +122,9 @@ describe('GET /trends below a node without a Total meter of its own', () => {
 
   it('every voltage and power factor of the site comes from the main meter', async () => {
     await tree(DEEP);
-    const keys = Object.keys(VALUES).filter((k) => k.startsWith('v_') || k === 'pf_total');
+    const keys = Object.keys(VALUES).filter(
+      (k) => (k.startsWith('v_') && k !== 'v_unbalance') || k === 'pf_total',
+    );
     expect(await read('site', keys)).toEqual(keys.map((k) => ['main', VALUES[k]]));
   });
 
@@ -116,8 +132,16 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     await tree(DEEP);
     const keys = ['freq', '~v_unbalance', '~i_unbalance'];
     expect(await read('site', keys)).toEqual(all('no_total_meter'));
+    expect(await read('site', ['v_unbalance'])).toEqual(['no_total_meter']);
+    // current is added up over the meters below, here one: main's own reading, as before
+    expect(await read('site', ['i_a'])).toEqual([['main', 10]]);
     await tree([...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]]);
     expect(await read('site', keys)).toEqual(all('no_total_meter'));
+    // no sum is possible and no one meter stands in: never "several main meters"
+    expect(await read('site', ['v_unbalance', 'i_a'])).toEqual([
+      'no_total_meter',
+      'no_total_meter',
+    ]);
   });
 
   it('one main meter below: the site reads it; supply and transformer have no line', async () => {

@@ -5,6 +5,7 @@ import {
   makeNodeLayout,
   planBalance,
   planNodeEnergy,
+  SINGLE_MAIN_TAG_KEYS,
   singleMainMeter,
   type BalanceNode,
   type NodeLike,
@@ -434,5 +435,22 @@ describe("singleMainMeter (the site only; every other node is null)", () => {
       ]),
     );
     expect(got).toEqual(expected);
+  });
+});
+
+describe("SINGLE_MAIN_TAG_KEYS", () => {
+  // a tag added here is read from one meter for the whole site: an owner decision, not a detail
+  it("holds voltage and total power factor, nothing else", () => {
+    expect(SINGLE_MAIN_TAG_KEYS).toEqual([
+      "v_an",
+      "v_bn",
+      "v_cn",
+      "v_ln_avg",
+      "v_ab",
+      "v_bc",
+      "v_ca",
+      "v_ll_avg",
+      "pf_total",
+    ]);
   });
 });

@@ -177,10 +177,12 @@ describe('mock GET /trends of a figure that cannot be added up', () => {
   it('does not read frequency or unbalance of the site from it', async () => {
     putIncomers(['mtr-10']);
     const r = await call('/trends', {
-      series: 'node:site1:freq,node:site1:~v_unbalance,node:site1:~i_unbalance',
+      series:
+        'node:site1:freq,node:site1:~v_unbalance,node:site1:~i_unbalance,node:site1:v_unbalance',
       ...range,
     });
     expect(r.body.series.map((s: { error?: string }) => s.error)).toEqual([
+      'no_total_meter',
       'no_total_meter',
       'no_total_meter',
       'no_total_meter',
