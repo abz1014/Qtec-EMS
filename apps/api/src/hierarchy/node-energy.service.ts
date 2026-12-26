@@ -79,10 +79,15 @@ export interface NodeEnergyQuery {
    */
   lookups?: boolean;
   /**
-   * true = the current meter of a place means the place with its replaced meters (F-11, R5-2). The energy screens ask
-   * for it; cost and reports do not yet (R5-4).
+   * true = the current meter of a place means the place with its replaced meters (F-11, R5-2), as the
+   * energy screens, cost and reports ask.
    */
   places?: boolean;
+  /**
+   * true = an old meter keeps its own rows also when its place is asked for too. For a caller that picks
+   * which meters to add up (the reports); the screens add every row, so there it has none.
+   */
+  ownRows?: boolean;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -285,6 +290,12 @@ export class NodeEnergyService {
     }
 
     const links = q.places ? await placeLinks(this.replacements) : [];
+    // a replaced meter has lost its node: a report that picks it alone still needs its figures
+    if (q.ownRows && !deviceOnly && siteId !== null) {
+      const own = q.places ? await placeLinks(this.replacements, siteId) : [];
+      const old = own.map((l) => l.oldDeviceId).filter((d) => known.has(d));
+      wanted = [...new Set([...wanted, ...old])];
+    }
     const tags = await findPlaceTags(
       this.history,
       links,
@@ -346,7 +357,7 @@ export class NodeEnergyService {
     const series = new Map<string, EnergyBucket[]>();
     // an old meter asked together with its place is already in that place's history: no figures of its own
     const answered = new Set(
-      [...usable.values()].flatMap((u) => metersOf(u.deviceId, links).slice(1)),
+      [...usable.values()].flatMap((u) => (q.ownRows ? [] : metersOf(u.deviceId, links).slice(1))),
     );
     for (const r of rows) {
       const u = usable.get(r.tag_id);
@@ -423,10 +434,21 @@ export class NodeEnergyService {
       const complete = list.length > 0 && list.every((b) => b.complete);
       // a meter retired inside the window is judged up to its retirement date (owner answer D4)
       const until = cutAt(u.deviceId).countedUntil;
+      // an old meter asked for alone that itself took over: its first day or month row carries the label of the whole
+      // day or month, but holds only the time from the take-over, so it is measured from there
+      const took = links.some((l) => l.oldDeviceId === u.deviceId)
+        ? links.find((l) => l.newDeviceId === u.deviceId)
+        : undefined;
+      const measured = took
+        ? list.map((b) => ({
+            ...b,
+            ts: Math.max(Date.parse(b.ts), new Date(took.newStartAt).getTime()),
+          }))
+        : list;
       const share =
         total === null
           ? null
-          : coverageShare(list, {
+          : coverageShare(measured, {
               from: q.from.getTime(),
               to: q.to.getTime(),
               now: Date.now(),

@@ -26,6 +26,7 @@ import {
   type NodeEnergyDevice,
   type PeriodCut,
   type PeriodGrain,
+  type PlaceLink,
   type ReportModel,
   type ReportParams,
   retirementShare,
@@ -80,6 +81,8 @@ export interface HierarchySnapshot {
    * count for no part of the window; a view of such a meter alone says "not counted", not "no data".
    */
   retiredBefore?: string[];
+  /** Replaced meters (F-11): old meter to the current meter of its place, for those there in the period. */
+  partOf?: ReadonlyMap<string, string>;
 }
 
 /** The part of `StatEntry` the templates read: one analog tag's maximum with its time. */
@@ -132,6 +135,10 @@ export interface AlarmPage {
 }
 
 export interface ScopePorts extends ReportPorts {
+  /** The site's replaced meters (F-11), undone links left out. Absent or empty = no place has earlier meters. */
+  places?(siteId: string, signal: AbortSignal): Promise<PlaceLink[]>;
+  /** Which of these meters have this counter in an energy unit. */
+  countersOf?(deviceIds: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]>;
   /** The site (the only one when `siteId` is absent) with its name, devices and tree. */
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot>;
 }
@@ -725,6 +732,10 @@ export function soleRetiredDevice(
   return dev !== undefined && retired.has(dev) ? dev : undefined;
 }
 
+const asPartNote = (name: string): string => `${name} is counted as part of its place.`;
+/** The line of a source that is a retired meter in a mix. */
+export const excludedNote = (s: { label: string; asPart?: boolean }): string =>
+  s.asPart ? asPartNote(s.label) : `${s.label}: ${RETIRED_NOT_COUNTED}.`;
 const soleRetiredNote = (name: string, before = false): string =>
   before ? `${name}: ${RETIRED_NOT_COUNTED}.` : `${name} is retired; showing its own data.`;
 
@@ -859,10 +870,16 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
     return { deviceIds: all, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
   }
   const deviceIds = all.filter((id) => !allRetired.has(id));
-  const dropped = new Set([
-    ...all.filter((id) => allRetired.has(id)),
-    ...sources.filter((s) => s.kind === 'device' && allRetired.has(s.id)).map((s) => s.id),
-  ]).size;
+  const left = [
+    ...new Set([
+      ...all.filter((id) => allRetired.has(id)),
+      ...sources.filter((s) => s.kind === 'device' && allRetired.has(s.id)).map((s) => s.id),
+    ]),
+  ];
+  // an old meter picked together with its place is not left out: it is in the place's figures
+  const part = left.filter((id) => deviceIds.includes(snap.partOf?.get(id) ?? ''));
+  for (const id of part) notes.push(asPartNote(snap.devices.find((d) => d.id === id)?.name ?? id));
+  const dropped = left.length - part.length;
   if (dropped > 0)
     notes.push(`${dropped} retired meter${dropped === 1 ? ' is' : 's are'} not counted.`);
   return { deviceIds, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
@@ -884,6 +901,8 @@ export interface ScopeSource {
   /** Every retired meter of the source was retired before the window starts (a dated retirement): not counted. */
   retiredBeforeWindow?: boolean;
   retiredExcluded?: boolean;
+  /** An old meter picked together with its place: no figure of its own, it is in the place's. */
+  asPart?: boolean;
 }
 
 export interface Scope {
@@ -987,6 +1006,15 @@ export function resolveScope(snap: HierarchySnapshot, refs: readonly SourceRef[]
     return make(id, node!.name, modeOf(byId, children, retired, id), ids);
   });
 
+  const counted = new Set(sources.flatMap((s) => s.deviceIds));
+  for (const s of sources) {
+    if (!s.retiredExcluded) continue;
+    const dev = s.selectionId.startsWith(UNASSIGNED_PREFIX)
+      ? s.selectionId.slice(UNASSIGNED_PREFIX.length)
+      : byId.get(s.selectionId)?.deviceId;
+    if (dev && counted.has(snap.partOf?.get(dev) ?? '')) s.asPart = true;
+  }
+
   // The site total reads "Site total (<its meter>)" or "Site total (sum of n meters)".
   if (requested.length === 0 && sources[0]) {
     const s = sources[0];
@@ -1011,9 +1039,7 @@ export function scopeNotes(scope: Scope): string[] {
   for (const s of scope.sources) {
     if (s.mode === 'empty')
       out.push(
-        s.retiredExcluded
-          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
-          : `${s.label}: no meters below it, so it has no data.`,
+        s.retiredExcluded ? excludedNote(s) : `${s.label}: no meters below it, so it has no data.`,
       );
     if (s.retiredDeviceIds.length > 0)
       out.push(

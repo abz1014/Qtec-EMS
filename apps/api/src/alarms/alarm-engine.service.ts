@@ -44,7 +44,7 @@ import { APP_CONFIG } from '../db/db.service';
 import { HistoryRepository } from '../history/history.repository';
 import { LiveRelayService } from '../live/live-relay.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
-import { dbErrorCode, isPermanentDbError } from './db-errors';
+import { dbErrorCode, isPerRecordError, isPermanentDbError, isTransientDbError } from './db-errors';
 import { AlarmNotifier, NOTIFY_MIN_PRIORITY } from './alarm-notifier';
 import { HeldReadings } from './held-readings';
 import { CatchUpHistory } from './catchup-history';
@@ -170,8 +170,10 @@ interface PendingWindow {
 }
 /** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
 interface StoredRows {
-  starts: Map<string, { at: number; id: string; linked: boolean; open: boolean }[]>;
-  spans: Map<string, { from: number; to: number }[]>;
+  starts: Map<string, { at: number; id: string; incident: string | null; open: boolean }[]>;
+  spans: Map<string, { from: number; to: number; id: string; incident: string | null }[]>;
+  /** Rows the live engine stored inside the window that are still on. */
+  running: Map<string, { at: number; id: string; incident: string | null; open: boolean }[]>;
 }
 export const ACTIVITY_MARGIN_MS = 5000;
 /** The "evaluation paused" notice stays up this long after a start. */
@@ -322,8 +324,30 @@ interface Job {
   steps?: Step[];
   next: number;
   run: () => Promise<void>;
+  /** Tries of the current step that failed for another reason than the database being away (`MAX_ATTEMPTS`). */
   attempts: number;
+  /**
+   * The earliest time a replay needs for what it holds (queued, or for a new alarm the start of its breach): the
+   * sign of life never passes a write that still waits.
+   */
+  since: number;
+  /** Tries of the current step that found the database away: they only make the pause longer. */
+  stalls?: number;
+  /** Queued by a catch-up: its window is on record by its own rules. */
+  replayed?: boolean;
+  /** Since when the current step has failed with an error one record can cause by itself. */
+  stuckSince?: number;
+  /** Another record was stored past this one: its failures are its own, and count. */
+  proven?: boolean;
 }
+
+/** After this long on one record, another, independent one is tried past it. */
+const STUCK_MS = 10 * 60_000;
+/** Two losses at most this far apart share one window (a longer one would be cut to its newest 24 hours). */
+const LOSS_JOIN_MS = 60 * 60_000;
+
+/** The engine key a job writes for (`<kind> <key>`, without the suffix of a replayed older occurrence). */
+const recordKey = (job: Job): string => job.label.slice(job.label.indexOf(' ') + 1).split('#')[0]!;
 
 /** What a catch-up did (returned by `catchUp`, logged, and kept in `lastCatchUp`). */
 export interface CatchUpReport {
@@ -367,6 +391,23 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   now: () => number = () => Date.now();
   /** First retry delay of the write-behind queue (doubles per attempt, max 30 s). Tests lower it. */
   retryBaseMs = 1000;
+  /** Longest pause between two tries of a write. */
+  retryMaxMs = 30_000;
+  /** A write has failed and the queue has not emptied since: no sign of life is written meanwhile. */
+  private stalled = false;
+  /**
+   * A write was thrown out of a full queue or refused: no sign of life is written until the time since the last one
+   * is on record for a replay (`recordLoss`).
+   */
+  private lostWrites = false;
+  /** End of the last lost time put on record: the sign of life goes on after it, so the windows stay apart. */
+  private lossEnd = 0;
+  /** The loss still owes its "Alarm write failures" alarm (after an outage that one is up already). */
+  private lossNotRaised = false;
+  /** A record tried ahead of the stuck one it was taken past (see `tryAnother`). */
+  private ahead: { job: Job; stuck: Job } | undefined;
+  /** Ends the pause between two tries at once (a stop does not wait it out). */
+  private wake?: () => void;
   /** Longest outage replayed at start (the newest part of a longer one). */
   catchUpCapMs = CATCHUP_CAP_MS;
   /** Pause between the attempts of a failed catch-up read (3 attempts). */
@@ -376,6 +417,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private meta = new Map<string, Meta>();
   private idToKey = new Map<string, string>();
+  /** Ids that were a stored row's already, and the row their alarm got instead (until it ends). */
+  private readonly takenAs = new Map<string, string>();
+  /** Those whose alarm has ended: forgotten once the queue is empty, when nothing queued asks for them any more. */
+  private readonly takenDone = new Set<string>();
   /** Rows the database stored under another id than the one the engine asked for (asked -> stored). */
   private storedAs = new Map<string, string>();
   /** Who shelved a live alarm and why, by engine key: a new episode of a shelved alarm inherits the shelf (ISA-18.2). */
@@ -519,6 +564,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
+    this.wake?.();
     for (const t of this.timers) clearInterval(t);
     this.timers = [];
     if (this.flushHandle) clearImmediate(this.flushHandle);
@@ -529,8 +575,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     await Promise.race([this.ready, sleep(30_000)]);
     await this.flush(3000);
     await this.heldSave;
-    // a clean stop leaves an exact stop time: the next start catches up from here
-    if (this.started) await this.writeHeartbeat();
+    // a clean stop leaves an exact stop time: the next start catches up from here. Not with writes still waiting:
+    // they are lost now, and the next start must replay from before them
+    if (this.queue.length > 0 || this.draining)
+      this.log.error(
+        `${this.queue.length} alarm writes were not stored before the stop; no stop time is written, ` +
+          'the next start replays the alarms from the last sign of life',
+      );
+    else if (this.started) await this.writeHeartbeat();
   }
 
   /** The timers run unless `alarmEvalMs` is 0 (tests drive `tick`, `flush`, ... by hand). */
@@ -1337,8 +1389,63 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   // ------------------------------------------------------------------------------------------ catch-up (D-3)
 
+  /**
+   * Once the queue is empty again after a loss: the time from the last sign of life to now goes on the catch-up
+   * record. The next start replays it as an older window: history only, next to what is stored already, with no
+   * messages and nothing taken over by the running alarms. False = not on record yet, the sign of life stays.
+   */
+  private async recordLoss(now: number): Promise<boolean> {
+    if (!this.catchUpHistory || !this.catchUpDone || this.queue.length > 0 || this.draining)
+      return false;
+    try {
+      const last = await this.readHeartbeat([...this.dirs.keys()]);
+      if (last !== null) {
+        const from = Math.ceil(last / BUCKET_MS) * BUCKET_MS;
+        const to = Math.ceil(now / BUCKET_MS) * BUCKET_MS;
+        if (to > from) {
+          // the window of an earlier loss in this run grows: one window, not one per beat
+          const grown = this.pendingWindows.find(
+            (w) =>
+              w.to === this.lossEnd &&
+              !w.newest &&
+              from - w.to <= LOSS_JOIN_MS &&
+              to - w.from <= this.catchUpCapMs,
+          );
+          const win = grown ?? { from, to, truncated: false };
+          const before = win.to;
+          win.to = to;
+          if (!grown) this.pendingWindows.push(win);
+          if (!(await this.savePending())) {
+            if (grown) win.to = before;
+            else this.pendingWindows.splice(this.pendingWindows.indexOf(win), 1);
+            return false;
+          }
+          this.lossEnd = to;
+          this.log.warn(
+            `alarm records were lost: ${new Date(from).toISOString()} .. ${new Date(to).toISOString()} is on record, ` +
+              'restart the API service to replay it from the stored readings (at most its newest 24 hours)',
+          );
+        }
+      }
+      this.lostWrites = false;
+      return true;
+    } catch (e) {
+      this.log.warn(`alarm catch-up: the lost time is not on record yet: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
   /** Stores the sign of life the next start catches up from. Never throws (a missed beat only widens the next window). */
   async writeHeartbeat(at = this.now()): Promise<void> {
+    if (this.stalled) return;
+    // A write that still waits is not stored. The sign stays before the minute it needs: a replay starts at a whole
+    // minute. (All are looked at: a delayed alarm's breach began before the writes queued ahead of it.)
+    for (const job of this.queue)
+      if (job.type !== 'touch')
+        at = Math.min(at, Math.floor(job.since / BUCKET_MS) * BUCKET_MS - 1);
+    if (this.lostWrites && !(await this.recordLoss(at))) return;
+    // (later than a recorded loss: a window that touched it would be merged with it and replayed as the newest)
+    if (this.lossEnd > 0) at = Math.max(at, this.lossEnd + 1);
     for (const siteId of this.dirs.keys()) {
       try {
         await this.settings.put(siteId, HEARTBEAT_KEY, { v: at });
@@ -1837,7 +1944,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async storedStarts(win: CatchUpWindow, every = false): Promise<StoredRows> {
-    const out: StoredRows = { starts: new Map(), spans: new Map() };
+    const out: StoredRows = { starts: new Map(), spans: new Map(), running: new Map() };
     for (const siteId of this.dirs.keys()) {
       let after: AlarmListFilter['after'];
       do {
@@ -1858,11 +1965,24 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const to = r.clearedAt ? r.clearedAt.getTime() : Infinity;
           // (an older window: every row that existed in it, open or not, is a record of that alarm)
           if (to >= win.fromMs && (every || to < (this.firstStartedAt ?? this.startedAt)))
-            out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
+            out.spans.set(k, [
+              ...(out.spans.get(k) ?? []),
+              { from, to, id: r.id, incident: r.incidentId },
+            ]);
+          if (
+            !every &&
+            r.clearedAt === null &&
+            from >= win.fromMs &&
+            r.detail?.['foundOnCatchUp'] !== true
+          )
+            out.running.set(k, [
+              ...(out.running.get(k) ?? []),
+              { at: from, id: r.id, incident: r.incidentId, open: true },
+            ]);
           if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
             out.starts.set(k, [
               ...(out.starts.get(k) ?? []),
-              { at: from, id: r.id, linked: r.incidentId !== null, open: r.clearedAt === null },
+              { at: from, id: r.id, incident: r.incidentId, open: r.clearedAt === null },
             ]);
         }
         after = page.next ?? undefined;
@@ -1988,6 +2108,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     let cleared = 0;
     const raisedKeys = new Set<string>();
     const deadBefore = this.deadLetters;
+    const droppedBefore = this.droppedState;
     this.catchingUp = true;
     this.replayCore = core;
     this.applyStarted = false;
@@ -2068,7 +2189,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // when each pick-up of the replay really ended (not by the end of the window)
       const ends = new Map<EngineCommand, EpisodeEnd>();
       const on = new Map<string, EngineCommand>();
-      for (const out of newest ? [] : outputs)
+      for (const out of outputs)
         for (const c of out.commands) {
           if (c.kind !== 'upsert' || !c.transition) continue;
           if (c.transition.kind === 'pickup') on.set(c.instance.key, c);
@@ -2092,21 +2213,51 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       };
       const last = new Map<string, InstanceSnapshot>();
       const dup = new Set<string>();
+      /** The key of an alarm's stored rows in `stored`. */
+      const storedKey = (s: InstanceSnapshot): string => {
+        const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
+        return `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
+      };
       /** The stored row of a replayed pick-up: `link` rows came from an earlier catch-up (their incident link may be missing). */
       const isStored = (
         s: InstanceSnapshot,
         at: number,
         startsOnly = false,
-      ): { id: string | null; link: boolean; open: boolean } | null => {
-        const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
-        const k = `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
+        /** When the replayed alarm ended: a row that began only then or later is not this one. */
+        endedAt = Infinity,
+      ): { id: string | null; link: boolean; open: boolean; incident: string | null } | null => {
+        const k = storedKey(s);
         const near = stored.starts.get(k)?.find((r) => Math.abs(r.at - at) <= REPLAY_TICK_MS);
-        if (near) return { id: near.id, link: !near.linked, open: near.open };
+        const found = (r: { id: string; incident: string | null }, open: boolean) => ({
+          id: r.id,
+          link: r.incident === null,
+          open,
+          incident: r.incident,
+        });
+        if (near) return found(near, near.open);
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
         // from rows an interrupted run had already cleared
-        if (!startsOnly && stored.spans.get(k)?.some((sp) => at >= sp.from && at <= sp.to))
-          return { id: null, link: false, open: false };
-        return null;
+        // (from the start of the minute the row began in: the replay knows its alarms only to the minute, and a
+        // window kept after a full queue holds rows the live engine stored with their seconds)
+        const delay = this.engineRules.get(s.ruleId)?.delayOnS ?? 0;
+        // (with a delay it stamps the start of the last minute the delay needed, the live engine the moment the
+        // delay ran out: up to one minute later, never more, so a second alarm, a whole quiet minute away, is not met)
+        const early = delay > 0 ? BUCKET_MS : 0;
+        const began = (ms: number) => Math.floor(ms / BUCKET_MS) * BUCKET_MS - early;
+        // an alarm the live engine stored in the window and that is still on: the same row, its incident stays. The
+        // replay may stamp it a minute later (a minute that held both sides of the limit); any later is taken as
+        // another alarm
+        const running = stored.running
+          .get(k)
+          ?.find(
+            (r) => r.at < endedAt && at >= began(r.at) && at < began(r.at) + early + 2 * BUCKET_MS,
+          );
+        if (running) return found(running, true);
+        const span = startsOnly
+          ? undefined
+          : stored.spans.get(k)?.find((sp) => at >= began(sp.from) && at <= sp.to);
+        // (stored, but its incident write was given up or never ran: it is linked now)
+        return span ? found(span, false) : null;
       };
       // Incident ids of a replay are derived from what the incident is, so a repeat run meets the incident an
       // interrupted run opened (opening it again is a no-op) and links the rows that never got their link.
@@ -2122,6 +2273,29 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         }
         return id;
       };
+      // An incident of this replay of which one alarm is stored under an incident already (the live engine's) is
+      // that incident: the others join it, and it is not opened a second time nor closed by the replay.
+      const joined = new Set<string>();
+      const standing = new Map<string, string>();
+      for (const out of outputs)
+        for (const c of out.commands) {
+          if (c.kind === 'upsert' && c.transition?.kind === 'pickup') {
+            const { key } = c.instance;
+            const hit = isStored(c.instance, c.transition.at, split.has(key), ends.get(c)?.at);
+            if (hit?.incident) standing.set(key, hit.incident);
+            else standing.delete(key);
+          } else if (c.kind === 'incident' && c.alarmKey) {
+            const stands = standing.get(c.alarmKey);
+            if (stands === undefined || incidentIds.has(c.incident.id)) continue;
+            incidentIds.set(c.incident.id, stands);
+            joined.add(stands);
+          }
+        }
+      /**
+       * Stored rows without an incident that lie inside a replayed alarm, by engine key. The minute readings can show
+       * one alarm where there were several: the later ones are never met, so they join the incident of that one.
+       */
+      const covered = new Map<string, string[]>();
       /** Stored rows of deduped pick-ups, by engine key: still to be linked to their incident. */
       const dupRow = new Map<string, string>();
       /** Keys of open stored rows that already have their incident: no incident command is applied for them. */
@@ -2142,6 +2316,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const commands: EngineCommand[] = [];
         for (const c of out.commands) {
           if (c.kind === 'incident') {
+            const theirs = joined.has(incId(c.incident));
+            // (not the alarm's own row: that one is handled below)
+            for (const id of (c.alarmKey && covered.get(c.alarmKey)) || [])
+              if (id !== dupRow.get(c.alarmKey!))
+                links.push({
+                  inc: { ...c.incident, id: incId(c.incident) },
+                  row: id,
+                  open: !theirs,
+                });
+            if (c.alarmKey) covered.delete(c.alarmKey);
             const row = c.alarmKey ? dupRow.get(c.alarmKey) : undefined;
             // a member that is not written (its record stays as it is) must not open an incident with nobody in it
             if (
@@ -2156,16 +2340,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
                 links.push({
                   inc: { ...c.incident, id: incId(c.incident) },
                   row,
-                  open: c.op === 'open' || heldOpen.delete(c.incident.id),
+                  open: !theirs && (c.op === 'open' || heldOpen.delete(c.incident.id)),
                 });
               // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
+            // that row keeps the incident it has (the others of its group join it, see `joined`)
             if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
             const first = c.alarmKey !== undefined && heldOpen.delete(c.incident.id);
             commands.push({
               ...c,
-              ...(first ? { op: 'open' as const } : {}),
+              ...(theirs ? { op: 'attach' as const } : first ? { op: 'open' as const } : {}),
               incident: { ...c.incident, id: incId(c.incident) },
               ...(c.alarmKey ? { alarmKey: applied(c.alarmKey) } : {}),
             });
@@ -2175,8 +2360,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           // watched and not ended-and-returned: nothing of it is written
           if (watched.has(key) && !split.has(key)) continue;
           if (c.transition?.kind === 'pickup') {
+            const from = Math.floor(c.transition.at / BUCKET_MS) * BUCKET_MS;
+            const to = ends.get(c)?.at ?? win.toMs;
+            covered.set(
+              key,
+              (stored.spans.get(storedKey(c.instance)) ?? [])
+                .filter((sp) => sp.incident === null && sp.from >= from && sp.from < to)
+                .map((sp) => sp.id),
+            );
             // a return of a split alarm lies inside the open row's own span: only an earlier run's row matches it
-            const hit = isStored(c.instance, c.transition.at, split.has(key));
+            const end = ends.get(c);
+            const hit = isStored(c.instance, c.transition.at, split.has(key), end?.at);
             // (in an older window only a row no live alarm tracks: one the live engine holds is not touched)
             if (hit?.open && hit.id && (newest || !this.idToKey.has(hit.id))) {
               // the stored row is still open: only this pick-up is skipped; the rest of the episode (its clear, a
@@ -2204,18 +2398,20 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             }
             // The database keeps one open row per alarm. Owner answers 162 and 195: an old occurrence that was over
             // by the end of the window is stored as history beside it; one still on then is skipped (answer 152).
-            if (
-              !newest &&
-              !split.has(key) &&
-              isActiveState(this.engine.snapshot(key)?.state ?? 'normal')
-            ) {
+            // The same in the newest window for one that had ended before the row the live engine stored there began:
+            // on that row, its end would clear the later alarm.
+            const ruleKey = storedKey(c.instance);
+            const beside = newest
+              ? end !== undefined && !!stored.running.get(ruleKey)?.some((r) => r.at >= end.at)
+              : isActiveState(this.engine.snapshot(key)?.state ?? 'normal');
+            if (!split.has(key) && beside) {
               dup.add(key);
               dupRow.delete(key);
-              const end = ends.get(c);
               if (end && this.instances.storeCleared) {
                 const { ruleId, deviceId } = end.instance;
                 const unseen = !this.seenEnd(seen, key, ruleId, deviceId, end.at);
-                dupRow.set(key, this.storeHistory(applied(key), c, { ...end, unseen }));
+                const under = newest ? `${key}#beside` : applied(key);
+                dupRow.set(key, this.storeHistory(under, c, { ...end, unseen }));
                 raised += 1;
                 cleared += 1;
               }
@@ -2223,6 +2419,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             }
             dup.delete(key);
             dupRow.delete(key);
+            incidentSkip.delete(key);
             raised += 1;
             raisedKeys.add(applied(key));
           } else if (dup.has(key)) continue;
@@ -2306,6 +2503,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         const id = incidentIds.get(inc.id) ?? incId(inc);
+        if (joined.has(id)) continue;
         const endAt = new Date(newest ? now : win.toMs);
         this.enqueue(`incident close ${id}`, () => this.closeRecheckIncident(id, endAt));
         this.deferredIncidentCloses.delete(id);
@@ -2323,7 +2521,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     // rows first: the window leaves the record only when the queue is empty and nothing was lost
     await this.drainAll();
-    if (this.deadLetters > deadBefore)
+    if (this.deadLetters > deadBefore || this.droppedState > droppedBefore)
       throw new Error(
         'some rows could not be stored; the window stays on record and is replayed at the next start',
       );
@@ -2907,7 +3105,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           `pickup ${key}`,
           async () => {
             const res = await this.instances.pickup(input);
-            if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
+            // stored as a row of its own because the id was a stored row's: the writes of this alarm follow it up
+            // to its end, the key's meta stays with the stored row
+            if (res.alarm.id !== id && res.kind === 'opened') this.takenAs.set(id, res.alarm.id);
+            else if (res.alarm.id !== id) this.remapId(key, id, res.alarm.id);
             if (carry) await this.instances.shelve(res.alarm.id, carry);
             if (prev && this.rowOf(prev) !== res.alarm.id && !this.unstored.has(prev)) {
               // the earlier occurrence was cleared and never acknowledged: it must not count next to the new one
@@ -2923,7 +3124,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               );
             }
           },
-          { creates: id },
+          { creates: id, since: t.at - (this.engineRules.get(s.ruleId)?.delayOnS ?? 0) * 1000 },
         );
         if (gapFacts) this.linkLineAlarm(s, m);
         break;
@@ -2967,6 +3168,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             last,
             ...(clearReason ? [clearReason] : []),
           );
+          if (this.takenAs.has(id)) this.takenDone.add(id);
         });
         break;
       }
@@ -3087,7 +3289,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   /** The row of the occurrence queued as `id`: never the row of a newer occurrence of the same key. */
   private rowOf(id: string): string {
-    return this.storedAs.get(id) ?? id;
+    return this.takenAs.get(id) ?? this.storedAs.get(id) ?? id;
   }
 
   private remapId(key: string, from: string, to: string): void {
@@ -3150,33 +3352,41 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // the occurrence that is meant now: a newer one may hold the key by the time the write runs
     const asked = alarmKey ? this.meta.get(alarmKey)?.id : undefined;
     const alarmId = () => (asked ? this.rowOf(asked) : undefined);
+    const open = async (): Promise<void> => {
+      try {
+        await this.incidents.create({
+          id: inc.id,
+          siteId: inc.siteId,
+          signature: inc.signature,
+          category: inc.category,
+          title: inc.title,
+          startedAt: new Date(inc.startedAt),
+          maxPriority: inc.maxPriority,
+        });
+      } catch (e) {
+        if (!(e instanceof DuplicateError)) throw e;
+      }
+    };
     if (c.op === 'open') {
       this.enqueue(`incident open ${inc.id}`, async () => {
-        try {
-          await this.incidents.create({
-            id: inc.id,
-            siteId: inc.siteId,
-            signature: inc.signature,
-            category: inc.category,
-            title: inc.title,
-            startedAt: new Date(inc.startedAt),
-            maxPriority: inc.maxPriority,
-          });
-        } catch (e) {
-          if (!(e instanceof DuplicateError)) throw e;
-        }
+        await open();
         const a = alarmId();
         if (a) await this.incidents.attach(inc.id, a, inc.title);
       });
     } else if (c.op === 'attach') {
       this.enqueue(`incident attach ${inc.id}`, async () => {
         const a = alarmId();
-        if (a) await this.incidents.attach(inc.id, a, inc.title);
+        if (!a || (await this.incidents.attach(inc.id, a, inc.title)) !== null) return;
+        // nothing to attach to: the write that opened the incident was given up (a missing right), so it is opened
+        // now; not for an alarm that has no row itself
+        if ((await this.incidents.get(inc.id)) || !(await this.instances.get(a))) return;
+        await open();
+        await this.incidents.attach(inc.id, a, inc.title);
       });
     } else {
       const recheck = this.replaying;
+      const at = new Date(inc.endedAt ?? this.now());
       this.enqueue(`incident close ${inc.id}`, async () => {
-        const at = new Date(inc.endedAt ?? this.now());
         if (recheck) await this.closeRecheckIncident(inc.id, at);
         else await this.incidents.close(inc.id, at);
       });
@@ -3194,6 +3404,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       waiting: true,
       run: async () => void (await run()),
       attempts: 0,
+      since: this.now(),
+      replayed: this.catchingUp,
       next: 0,
     });
     this.kick();
@@ -3215,9 +3427,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     kind: StepKind,
     label: string,
     run: () => Promise<unknown>,
-    opts: { creates?: string } = {},
+    opts: { creates?: string; since?: number } = {},
   ): void {
     const step: Step = { kind, label, run };
+    const since = Math.min(this.now(), opts.since ?? Infinity);
     if (this.unstored.has(id)) {
       this.dropWrite(label);
       return;
@@ -3263,6 +3476,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         this.stepsQueued -= 1;
       }
       hit.steps.push(step);
+      hit.since = Math.min(hit.since, since);
       this.stepsQueued += 1;
       if (opts.creates && !hit.creates) {
         hit.creates = opts.creates;
@@ -3281,6 +3495,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       type: 'write',
       waiting: true,
       attempts: 0,
+      since,
+      replayed: this.catchingUp,
       alarmId: id,
       steps: [step],
       next: 0,
@@ -3291,6 +3507,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           await st.run();
           job.next += 1;
           this.stepsQueued -= 1;
+          job.attempts = 0;
+          job.stalls = 0;
+          job.stuckSince = undefined;
+          job.proven = false;
           // acks wait for the row: it exists as soon as the pick-up is stored, not when the whole job ends
           if (st.kind === 'pickup') this.settled(job.creates);
         }
@@ -3310,6 +3530,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
 
   private dropWrite(label: string): void {
     this.droppedState += 1;
+    if (!this.lostWrites) {
+      this.lostWrites = true;
+      this.log.error(
+        'alarm records are being lost: the alarm write queue is full. No sign of life is written until the lost time ' +
+          'is on record. Once the database is back, restart the API service: it replays that time from the stored ' +
+          'readings (at most its newest 24 hours). Acknowledgements, shelves and system alarms are not rebuilt.',
+      );
+      // its record is queued once there is room again (see `finish`)
+      this.lossNotRaised = true;
+    }
     if (this.droppedState === 1 || this.droppedState % 1000 === 0) {
       this.log.error(
         `alarm write queue over its safety limit: ${this.droppedState} intermediate writes dropped (last: ${label})`,
@@ -3332,6 +3562,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       type: 'touch',
       waiting: true,
       attempts: 0,
+      since: this.now(),
       next: 0,
       run: async () => {
         await this.instances.touch(id, value.v);
@@ -3357,7 +3588,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     if (job.alarmId && this.alarmJobs.get(job.alarmId) === job) this.alarmJobs.delete(job.alarmId);
     for (const [k, e] of this.touchJobs) if (e.job === job) this.touchJobs.delete(k);
     // every write queued under an id that was asked for has run by now: what comes later carries the row's own id
-    if (this.queue.length === 0) this.storedAs.clear();
+    if (this.queue.length === 0) {
+      this.storedAs.clear();
+      for (const id of this.takenDone) this.takenAs.delete(id);
+      this.takenDone.clear();
+      this.stalled = false;
+    }
+    if (this.lossNotRaised && !this.stopped && !this.overCeiling()) {
+      this.lossNotRaised = false;
+      this.raiseWriteFailure();
+    }
   }
 
   /** Intermediate writes dropped at the safety limit (never a pick-up). Counted and logged. */
@@ -3383,7 +3623,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
    * the start-up restore reconciles what is stored.
    */
   private makeRoom(step = false): boolean {
-    if (!step && this.queue.length >= QUEUE_CAP) {
+    if (!step && this.queue.length >= QUEUE_CAP && this.touchJobs.size > 0) {
       const i = this.queue.findIndex((j, n) => j.type === 'touch' && !(n === 0 && this.draining));
       if (i >= 0) {
         const [dropped] = this.queue.splice(i, 1);
@@ -3440,43 +3680,128 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       try {
         await job.run();
         this.finish(job);
+        if (this.ahead?.job === job) {
+          this.ahead.stuck.proven = true;
+          this.ahead = undefined;
+        }
         if (this.writeFailing && this.queue.length === 0) {
           this.writeFailing = false;
           this.handle(this.engine.setWriteFailures(false, this.now()));
         }
       } catch (e) {
-        job.attempts += 1;
+        const away = isTransientDbError(e);
+        // past the stuck one another record was stored: an error it causes by itself now counts
+        const counted = !away || (job.proven === true && isPerRecordError(e));
+        const tries = counted ? (job.attempts += 1) : (job.stalls = (job.stalls ?? 0) + 1);
         const permanent = isPermanentDbError(e);
         const label = job.steps ? (job.steps[job.next]?.label ?? job.label) : job.label;
-        this.log.warn(`alarm write "${label}" failed (${job.attempts}): ${(e as Error).message}`);
+        this.stalled = true;
+        // a night without the database is thousands of tries: the first and then every tenth are logged
+        if (!away || tries === 1 || tries % 10 === 0)
+          this.log.warn(`alarm write "${label}" failed (${tries}): ${(e as Error).message}`);
         if (permanent || job.attempts >= MAX_ATTEMPTS) {
           // dead letter: a write that can never succeed must not hold up everything behind it. A data or
           // constraint error (bad input, violated constraint) cannot succeed on a retry, so it goes at once.
+          const detail = (e as { detail?: unknown }).detail;
+          const why = (e as Error).message + (typeof detail === 'string' ? ` (${detail})` : '');
           this.log.error(
             permanent
-              ? `alarm write "${label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}`
-              : `alarm write "${label}" dead-lettered after ${job.attempts} attempts`,
+              ? `alarm write "${label}" dead-lettered at once: permanent database error ${dbErrorCode(e)}: ${why}`
+              : `alarm write "${label}" dead-lettered after ${job.attempts} attempts: ${why}`,
           );
           this.deadLetters += 1;
+          // an error that can be repaired: the time is kept and replayed after the repair (the catch-up keeps its
+          // own window; a system alarm is not rebuilt anyway)
+          if (!permanent && !job.replayed && !label.includes(SYSTEM_RULE_IDS.writeFailures))
+            this.lostWrites = true;
+          if (this.ahead?.job === job) this.ahead = undefined;
           if (job.steps && job.next + 1 < job.steps.length) {
             // only the failing step goes; the later steps of the same alarm still run
             if (job.steps[job.next]?.kind === 'pickup') this.settled(job.creates);
             job.next += 1;
             this.stepsQueued -= 1;
             job.attempts = 0;
-            continue;
-          }
-          this.finish(job);
+            job.stalls = 0;
+            job.stuckSince = undefined;
+            job.proven = false;
+          } else this.finish(job);
+          // one record of the loss; never for that record's own writes (it would raise itself again and again)
+          if (!label.includes(SYSTEM_RULE_IDS.writeFailures)) this.raiseWriteFailure();
           continue;
         }
-        if (job.attempts >= FAILING_AFTER_ATTEMPTS && !this.writeFailing) {
-          this.writeFailing = true;
-          this.handle(this.engine.setWriteFailures(true, this.now(), this.queue.length));
+        if (job.attempts + (job.stalls ?? 0) >= FAILING_AFTER_ATTEMPTS) this.raiseWriteFailure();
+        if (this.stopped) {
+          // `flush` calls again until its time is up: do not hammer a database that is not there
+          await sleep(250);
+          return;
         }
-        if (this.stopped) return;
-        await sleep(Math.min(this.retryBaseMs * 2 ** (job.attempts - 1), 30_000));
+        if (this.ahead?.job === job) {
+          // it failed too: back behind the stuck one
+          // (the stuck one may have left the queue meanwhile: a value refresh goes first when it is full)
+          this.queue.shift();
+          const i = this.queue.indexOf(this.ahead.stuck);
+          this.queue.splice(i + 1, 0, job);
+          this.ahead = undefined;
+        } else if (away) this.tryAnother(job, e);
+        await this.pause(Math.min(this.retryBaseMs * 2 ** (tries - 1), this.retryMaxMs));
       }
     }
+  }
+
+  /**
+   * A record that for `STUCK_MS` has failed with an error it may be causing itself: the next record that depends on
+   * nothing ahead of it (another alarm) is tried first. Only if that one is stored do the stuck one's failures count.
+   * With the database or its alarm table held up, the other one fails too and nothing is ever counted.
+   */
+  private tryAnother(job: Job, e: unknown): void {
+    if (!isPerRecordError(e)) {
+      job.stuckSince = undefined;
+      job.proven = false;
+      return;
+    }
+    job.stuckSince ??= this.now();
+    if (job.proven || this.now() - job.stuckSince < STUCK_MS) return;
+    const inserts = (j: Job) => j.steps?.[j.next]?.kind === 'pickup';
+    // a new row can be stored while the rows that are there are locked: only a write of the same sort proves anything,
+    // and never the engine's own record of this very failure
+    const proves = (j: Job) =>
+      !j.label.includes(SYSTEM_RULE_IDS.writeFailures) &&
+      (!job.steps || inserts(j) === inserts(job));
+    const before = new Set([recordKey(job)]);
+    let pick: number | undefined;
+    for (let i = 1; i < this.queue.length; i++) {
+      const j = this.queue[i]!;
+      const key = recordKey(j);
+      // (one that has not failed yet, if there is one: two bad records must not only try each other)
+      if (j.alarmId && proves(j) && !before.has(key) && (pick === undefined || !j.stalls)) {
+        pick = i;
+        if (!j.stalls) break;
+      }
+      before.add(key);
+    }
+    if (pick === undefined) return;
+    const [other] = this.queue.splice(pick, 1) as [Job];
+    this.queue.unshift(other);
+    this.ahead = { job: other, stuck: job };
+  }
+
+  /** The built-in "Alarm write failures" alarm; `drain` ends it when the queue is empty again. */
+  private raiseWriteFailure(): void {
+    if (this.writeFailing) return;
+    this.writeFailing = true;
+    this.handle(this.engine.setWriteFailures(true, this.now(), this.queue.length));
+  }
+
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.wake = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.wake = done;
+    });
   }
 
   /** Resolves when everything queued so far is stored (or after `timeoutMs`). */

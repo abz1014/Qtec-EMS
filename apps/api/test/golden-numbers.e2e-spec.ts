@@ -282,7 +282,7 @@ describe('golden numbers (E-1)', () => {
       // 23: the old meter counted to 10:30, the new one from 10:50
       await c.query(
         `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
-         VALUES (gen_random_uuid(), 's1', 'n-swap', 'swap-old', 'swap-new', $1, $2)`,
+         VALUES (gen_random_uuid(), 's1', 'n-swap-new', 'swap-old', 'swap-new', $1, $2)`,
         [at(27, '10:30'), at(27, '10:50')],
       );
     } finally {
@@ -327,6 +327,7 @@ describe('golden numbers (E-1)', () => {
             'long',
             'shift',
             'months',
+            'swap-new',
             'two',
             'edge',
             'mid',
@@ -491,6 +492,9 @@ describe('golden numbers (E-1)', () => {
         complete: false,
       }),
     ]);
+    const bill = await cost('n-swap-new', at(27, '10:00'), at(27, '11:00'));
+    expect(bill).toMatchObject({ offpeakKwh: 40, peakKwh: 0 });
+    expect(bill.totals.offpeak).toBe(1400);
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
