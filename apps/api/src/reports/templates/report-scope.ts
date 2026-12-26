@@ -31,6 +31,7 @@ import {
   retirementShare,
 } from '@qtech-ems/contracts';
 import { Logger } from '@nestjs/common';
+import { withHeldCheckLimit } from '../../energy-guard/held-check-limit';
 import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { dropMinusZero } from '../render/format';
 import { resolveCostDevices } from '../../cost/cost.sources';
@@ -562,9 +563,10 @@ export async function heldNotesFor(
   signal: AbortSignal,
 ): Promise<string[]> {
   if (!ports.heldNotes || deviceIds.length === 0) return [];
+  // under its own limit: a check that hangs is said in the report instead of stopping the whole report
   try {
-    return await abortable(signal, () =>
-      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, signal),
+    return await withHeldCheckLimit(signal, (limit) =>
+      ports.heldNotes!({ deviceIds, tagKeys, from: win.from, to: win.to }, limit),
     );
   } catch (e) {
     if (signal.aborted) throw e;
