@@ -32,14 +32,15 @@ describe('replaced meters: demand and bill incomers', () => {
     );
     await db.query(`INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
       ('a', 's1', 'A', 'generic', 1, 'tcp1', true), ('b', 's1', 'B', 'generic', 2, 'tcp1', true),
-      ('c', 's1', 'C', 'generic', 3, 'tcp1', true), ('x', 's1', 'X', 'generic', 4, 'tcp1', true)`);
+      ('c', 's1', 'C', 'generic', 3, 'tcp1', true), ('x', 's1', 'X', 'generic', 4, 'tcp1', true),
+      ('d', 's1', 'D', 'generic', 5, 'tcp1', true)`);
     await db.query(`INSERT INTO tag (device_id, key, unit, is_counter) VALUES
       ('a', 'e_act_del', 'Wh', true), ('b', 'e_act_del', 'Wh', true), ('c', 'e_act_del', 'Wh', true),
-      ('a', 'p_total', 'W', false), ('b', 'p_total', 'kW', false), ('c', 'p_total', 'W', false)`);
+      ('d', 'e_act_del', 'Wh', true), ('a', 'p_total', 'W', false), ('b', 'p_total', 'kW', false), ('c', 'p_total', 'W', false)`);
     await db.query(
       `INSERT INTO counter_reading (time, tag_id, value, quality)
        SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id,
-              i * CASE t.device_id WHEN 'a' THEN 1000 WHEN 'b' THEN 2000 ELSE 3000 END, 0
+              i * CASE t.device_id WHEN 'a' THEN 1000 WHEN 'b' THEN 2000 WHEN 'd' THEN 500 ELSE 3000 END, 0
          FROM generate_series(0, 360) i CROSS JOIN tag t WHERE t.is_counter`,
       [t('0:00')],
     );
@@ -318,6 +319,112 @@ describe('replaced meters: demand and bill incomers', () => {
       await db.query('DELETE FROM app.utility_incomer');
       await db.query(`DELETE FROM app.utility_connection WHERE name = 'Second'`);
     }
+  });
+
+  const bill = async (at: string) =>
+    (await app.get(BillingService).get('s1', Date.parse(at))).connections[0]!.incomerDeviceIds;
+  const noFalseWarning = (warnings: string[]) =>
+    expect(warnings.filter((w) => /counter|No utility incomer|No meter found/.test(w))).toEqual([]);
+
+  it('does not list the newest meter for a gap before it was at the place', async () => {
+    await tree('b');
+    // a ends before the November bill does, b starts in December
+    await links([['a', 'b', '2026-11-30T05:00:00.000Z', '2026-11-30T19:10:00.000Z']]);
+    expect(await bill('2026-11-15T00:00:00Z')).toEqual(['a']);
+    await tree('c');
+    await links([
+      ['a', 'b', '2026-11-30T05:00:00.000Z', '2026-11-30T19:10:00.000Z'],
+      ['b', 'c', '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z'],
+    ]);
+    expect(await bill('2026-11-15T00:00:00Z')).toEqual(['a']);
+
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('2:00')]]);
+    for (const scope of ['', '&deviceId=b']) {
+      const r = await demand(`from=${t('0:00')}&to=${t('1:30')}${scope}`);
+      expect(r.sources.deviceIds).toEqual(['a']);
+      noFalseWarning(r.warnings);
+      // a range wholly inside the gap has no meter at all, and says nothing wrong about it
+      const inside = await demand(`from=${t('1:00')}&to=${t('2:00')}${scope}`);
+      expect(inside.sources.deviceIds).toEqual([]);
+      expect(inside.intervals.skipped).toBe(2);
+      noFalseWarning(inside.warnings);
+    }
+  });
+
+  it('keeps the demand of the place when an old meter has no reading at all', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', t('1:00'), t('1:00')],
+      ['b', 'c', t('2:00'), t('2:00')],
+    ]);
+    const counter = `(SELECT id FROM tag WHERE device_id = 'a' AND is_counter)`;
+    const restore = () =>
+      db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', id, i * 1000, 0
+           FROM generate_series(0, 360) i, tag WHERE device_id = 'a' AND is_counter
+         ON CONFLICT DO NOTHING`,
+        [t('0:00')],
+      );
+    await db.query(`DELETE FROM counter_reading WHERE tag_id = ${counter}`);
+    try {
+      // b read on the bench from 00:00: it counts from its start at the place
+      const r = await demand(`from=${t('0:00')}&to=${t('3:00')}`);
+      expect(r.countsFrom).toBe(t('1:00'));
+      expect(await series('0:00', '3:00')).toEqual({
+        '01:00': 120,
+        '01:30': 120,
+        '02:00': 180,
+        '02:30': 180,
+      });
+      // the same when the old meter has no kWh counter at all
+      await db.query(`UPDATE tag SET key = 'gone' WHERE device_id = 'a' AND is_counter`);
+      expect((await demand(`from=${t('0:00')}&to=${t('3:00')}`)).countsFrom).toBe(t('1:00'));
+    } finally {
+      await db.query(`UPDATE tag SET key = 'e_act_del' WHERE device_id = 'a' AND is_counter`);
+      await restore();
+    }
+  });
+
+  it('leaves a swap done the old way beside the place as it was', async () => {
+    await tree('b');
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s1', 'older', 'grid', 'meter', 'older', 'd', true, '/s1/grid/older/', 1)`,
+    );
+    await links([['a', 'b', t('1:00'), t('1:00')]]);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'd'`);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d', $1)`, [
+      t('0:30'),
+    ]);
+    expect(await series('0:00', '1:30')).toEqual({ '00:00': 30, '00:30': 60, '01:00': 120 });
+    expect(await bill(t('12:00'))).toEqual(['a', 'b', 'd']);
+    // a bill wholly before the change still lists d
+    await links([['a', 'b', '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z']]);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'd'`);
+    await db.query(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('d', $1)
+       ON CONFLICT (device_id) DO UPDATE SET retired_at = EXCLUDED.retired_at`,
+      [t('0:30')],
+    );
+    expect(await bill(t('12:00'))).toEqual(['a', 'd']);
+    await db.query(`UPDATE device SET enabled = true WHERE id = 'd'`);
+  });
+
+  it('gives no warning for a linked old meter that has no retirement date', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]], false);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'a'`);
+    const r = await app.get(BillingService).get('s1', Date.parse(t('12:00')));
+    expect(r.warnings).toEqual([]);
+    expect(r.connections[0]!.incomerDeviceIds).toEqual(['a', 'b']);
+  });
+
+  it('ends an old meter asked by its own id at the link, also while it is still enabled', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('1:00')]], false);
+    expect(await series('0:00', '3:00', '&deviceId=a')).toEqual({ '00:00': 60, '00:30': 60 });
   });
 
   it('costs one more query a request at most', async () => {

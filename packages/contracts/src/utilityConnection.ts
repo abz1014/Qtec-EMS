@@ -202,8 +202,13 @@ export function incomersInWindow(
     const gone = retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!);
     const at = nodesAt(nodes, links, meters, edges[i]!, edges[i + 1]!);
     for (const d of [...at.standing, ...at.gaps]) gone.delete(d);
-    const src = utilityIncomerDeviceIds(at.nodes, gone, retiring);
-    for (const d of src.utility) utility.add(d);
+    // as in the demand figure: a standing meter takes no turn from a total retired beside the place
+    const leaving = new Set(
+      [...retiring].filter((d) => !at.standing.includes(d)),
+    );
+    const src = utilityIncomerDeviceIds(at.nodes, gone, leaving);
+    // a place between two meters has no meter to list
+    for (const d of src.utility) if (!at.gaps.includes(d)) utility.add(d);
     for (const u of src.unmetered) unmetered.add(u.name);
   }
   return { utility: [...utility].sort(), unmetered: [...unmetered].sort() };

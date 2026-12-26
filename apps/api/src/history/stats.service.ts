@@ -100,11 +100,12 @@ export class StatsService {
 
   /** The links that are not undone, of every site; none where the database cannot hold them. */
   private async links(): Promise<PlaceLink[]> {
-    if (this.kept && Date.now() - this.kept.at < LINKS_KEPT_MS) return this.kept.links;
+    // a steady clock: setting the PC's clock back must not keep old links
+    if (this.kept && performance.now() - this.kept.at < LINKS_KEPT_MS) return this.kept.links;
     const read = async () => {
       const stored = await this.replacements.list();
       const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
-      this.kept = { at: Date.now(), links };
+      this.kept = { at: performance.now(), links };
       return links;
     };
     // a job that can be cancelled never shares its read: its cancel must not fail another request

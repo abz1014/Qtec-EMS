@@ -2,7 +2,10 @@ import { BadRequestException, NotFoundException, NotImplementedException } from 
 import { HistoryRepository } from './history.repository';
 import { StatsRecord, StatsRepository, UnsupportedStatsRepository } from './stats.repository';
 import { StatsService, bucketMaxBatchSize, parseStatsQuery } from './stats.service';
-import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import {
+  MeterReplacementRepository,
+  UnsupportedMeterReplacementRepository,
+} from '../app-db/meter-replacement.repositories';
 
 const at = (s: string) => new Date(s);
 
@@ -103,6 +106,32 @@ describe('StatsService', () => {
     await expect(
       svc.stats('x', ['a'], at('2025-03-10T00:00:00Z'), at('2025-03-10T01:00:00Z')),
     ).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('StatsService, the kept links', () => {
+  it('reads them again after 2 seconds, also when the clock of the PC was set back', async () => {
+    const list = jest.fn(async () => []);
+    const svc = new StatsService(
+      {
+        getDevice: async () => ({ id: 'd', enabled: true }),
+        findTags: async () => [],
+      } as unknown as HistoryRepository,
+      {} as StatsRepository,
+      { list } as unknown as MeterReplacementRepository,
+    );
+    const read = () => svc.stats('d', ['p_total'], new Date(0), new Date(60_000));
+    const steady = jest.spyOn(performance, 'now').mockReturnValue(10_000);
+    const wall = jest.spyOn(Date, 'now').mockReturnValue(Date.UTC(2027, 0, 1, 12));
+    await read();
+    await read();
+    expect(list).toHaveBeenCalledTimes(1);
+    steady.mockReturnValue(13_000);
+    wall.mockReturnValue(Date.UTC(2027, 0, 1, 11));
+    await read();
+    expect(list).toHaveBeenCalledTimes(2);
+    steady.mockRestore();
+    wall.mockRestore();
   });
 });
 
