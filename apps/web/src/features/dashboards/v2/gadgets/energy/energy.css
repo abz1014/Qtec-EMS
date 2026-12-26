@@ -42,6 +42,26 @@
   font-weight: 600;
   text-decoration: underline;
 }
+/* A note that can take two lines stands above the plot, not on it. */
+.en-noted {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.en-noted > .en-note {
+  position: static;
+  flex: none;
+  margin: 0 0 2px;
+  line-height: 1.35;
+}
+.en-plot {
+  flex: 1;
+  min-height: 0;
+}
+.en-plot > .chart {
+  width: 100%;
+  height: 100%;
+}
 .en-warn {
   color: #8a5a00;
 }

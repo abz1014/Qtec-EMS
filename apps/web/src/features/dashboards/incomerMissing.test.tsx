@@ -14,10 +14,15 @@ import { getV2Gadget } from './v2/gadgets/registry';
 /** Maximum demand and cost are never the feeders' while an incomer is missing (F-11, owner decision 2026-12-26). */
 const chart = vi.hoisted(() => ({
   calls: [] as { series?: { name: string; data: (number | null)[] }[] }[],
+  options: [] as unknown[],
 }));
 vi.mock('@/design/charts/presets', () => ({
-  PresetChart: (p: { data: { series?: { name: string; data: (number | null)[] }[] } }) => {
+  PresetChart: (p: {
+    data: { series?: { name: string; data: (number | null)[] }[] };
+    option?: unknown;
+  }) => {
     chart.calls.push(p.data);
+    chart.options.push(p.option);
     return <div data-testid="preset-chart" />;
   },
   axisTooltip: () => ({ formatter: () => '' }),
@@ -350,6 +355,11 @@ describe('the Peak Demand card with two notes', () => {
     const note = await screen.findByTestId('demand-bound');
     expect(note.textContent).toMatch(/^Up to .* given\. Sum of the 2 meters’ peaks/);
     expect(document.querySelectorAll('.en-note')).toHaveLength(1);
+    // above the plot, not laid over it (jsdom has no layout: the structure the CSS needs)
+    expect(note.parentElement).toHaveClass('en-noted');
+    expect(note.nextElementSibling).toHaveClass('en-plot');
+    // fewer steps on the shorter plot, so a phone still writes the top number of the scale
+    await waitFor(() => expect(chart.options.at(-1)).toEqual({ yAxis: { splitNumber: 3 } }));
   });
 });
 

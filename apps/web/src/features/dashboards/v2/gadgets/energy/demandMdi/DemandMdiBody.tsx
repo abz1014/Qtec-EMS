@@ -210,31 +210,34 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
     curMax.ids.length > 1
       ? `Sum of the ${curMax.ids.length} meters’ peaks: an upper bound of the coincident peak.`
       : null;
+  const note = [curMax.note, bound].filter(Boolean).join(' ');
+  const chart = (
+    <div className="chart" data-fidelity="chart">
+      <PresetChart
+        preset={model.previous ? 'groupedBar' : 'bar'}
+        height="100%"
+        // the note leaves a shorter plot on a phone: fewer steps, so that the top number is still written
+        {...(note ? { option: { yAxis: { splitNumber: 3 } } } : {})}
+        ariaLabel={`${doc.title}${peak ? `: highest ${fmtNumber(peak.kw, 0)} kW` : ''}${mdi ? `, contract MDI ${fmtNumber(mdi, 0)} kW` : ''}`}
+        data={{
+          categories: starts.map((t) => axisLabel(t, period.grain, span)),
+          series,
+          yName: 'kW',
+          unit: 'kW',
+          legend: model.previous !== null,
+          ...(mdi ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } } : {}),
+        }}
+      />
+    </div>
+  );
+  if (!note) return chart;
+  // the note has its own room above the plot: laid over the chart it hides the top of the scale
   return (
-    <>
-      {/* one line of notes: two would be drawn on top of each other */}
-      {(curMax.note || bound) && (
-        <p className="en-note" data-testid={bound ? 'demand-bound' : undefined}>
-          {[curMax.note, bound].filter(Boolean).join(' ')}
-        </p>
-      )}
-      <div className="chart" data-fidelity="chart">
-        <PresetChart
-          preset={model.previous ? 'groupedBar' : 'bar'}
-          height="100%"
-          ariaLabel={`${doc.title}${peak ? `: highest ${fmtNumber(peak.kw, 0)} kW` : ''}${mdi ? `, contract MDI ${fmtNumber(mdi, 0)} kW` : ''}`}
-          data={{
-            categories: starts.map((t) => axisLabel(t, period.grain, span)),
-            series,
-            yName: 'kW',
-            unit: 'kW',
-            legend: model.previous !== null,
-            ...(mdi
-              ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } }
-              : {}),
-          }}
-        />
-      </div>
-    </>
+    <div className="en-noted">
+      <p className="en-note" data-testid={bound ? 'demand-bound' : undefined}>
+        {note}
+      </p>
+      <div className="en-plot">{chart}</div>
+    </div>
   );
 }
