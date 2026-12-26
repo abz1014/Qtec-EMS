@@ -495,6 +495,17 @@ describe('account changes made at the same moment e2e', () => {
     });
   });
 
+  it("forgets a user's wrong current passwords after a sign-in with the right one", async () => {
+    const u = await signedIn('operator');
+    for (let i = 0; i < 20; i += 1) await ownChange(u, WRONG);
+    expect((await ownChange(u)).statusCode).toBe(429);
+    expect((await reset(root, u.id)).statusCode).toBe(204);
+    const res = await signIn(u.name, RESET_PW);
+    expect(res.statusCode).toBe(200);
+    const cookie = String(res.headers['set-cookie']).split(';')[0]!;
+    expect((await ownChange({ ...u, cookie }, RESET_PW)).statusCode).toBe(204);
+  });
+
   // ---- 5 ----
   it('records wrong guesses in the own password change, and the lock they cause', async () => {
     const u = await signedIn('operator');

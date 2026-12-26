@@ -219,6 +219,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     });
     if (!session) return { ok: false, reason: 'changed', user };
     await this.refund(ipKey);
+    // the right password: the wrong ones counted against this user's own password change are forgotten too
+    await this.refund(`own:${user.id}`);
     return { ok: true, token, user, session };
   }
 
