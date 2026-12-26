@@ -49,6 +49,7 @@ import {
   energyReadGrain,
   reportWindowFor,
   resolveScope,
+  feederNotes,
   shapeEnergy,
   snapshotForWindow,
   rollupLabel,
@@ -98,6 +99,8 @@ export type CostTile =
 export interface EnergyUsageInput {
   site: { id: string | null; name: string };
   scope: Scope;
+  /** "from feeders, incomer missing" notes of the selection. */
+  screenNotes?: string[];
   data: NodeEnergy;
   /** The time with data the average divides by (`ports.energyAverage`, one calculation in `energyAverage.ts`). */
   average: AverageBasis;
@@ -357,6 +360,7 @@ export function energyModelOf(
   doc: EnergyUsageReportDoc,
   i: Pick<EnergyUsageInput, 'cost' | 'factor' | 'now'> & {
     scope: Scope;
+    screenNotes?: readonly string[];
     notice: string | null;
     longPeriodNotes?: readonly string[];
     /** Held readings (C-1), shown whether or not the quality notes are on. */
@@ -439,6 +443,7 @@ export function energyModelOf(
     ...(i.heldNotes ?? []),
     ...(i.longPeriodNotes ?? []),
     ...retiredNotes,
+    ...(i.screenNotes ?? []),
     ...doc.notes,
     ...(i.scope.overlap ? [OVERLAP_NOTE] : []),
     // a cost built on partial data says so (answer 200), as on screen
@@ -603,6 +608,10 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       );
       const input: EnergyUsageInput = {
         site: { id: site.siteId, name: site.siteName },
+        screenNotes: feederNotes(
+          site,
+          params.sources.length > 0 ? scope.sources.map((s) => s.selectionId) : [],
+        ),
         scope,
         data,
         average,

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { utilityIncomerDeviceIds } from "./demand";
-import { missingIncomer, stoppedIncomerNotes } from "./incomerMissing";
+import {
+  incomerLostFrom,
+  lostIncomers,
+  missingIncomer,
+  noMoneyNote,
+  stoppedIncomerNotes,
+} from "./incomerMissing";
 
 type N = Parameters<typeof utilityIncomerDeviceIds>[0][number];
 const node = (
@@ -156,5 +162,44 @@ describe("stoppedIncomerNotes", () => {
   });
   it("an undone link is no successor", () => {
     expect(notes([retired], [{ oldDeviceId: "main", undoneAt: at }])).toEqual([text]);
+  });
+});
+
+describe("incomerLostFrom", () => {
+  const [from, at, to] = [0, 3_600_000, 7_200_000];
+  const lost = (retiredAt: number | null, tree = beside, id: string | null = null) =>
+    incomerLostFrom(
+      tree,
+      [{ id: "main", enabled: false, retiredAt: retiredAt === null ? null : new Date(retiredAt) }],
+      id,
+      from,
+      to,
+    );
+  it("from the retirement date; the whole period without one or with an earlier one", () => {
+    expect(lost(at)).toMatchObject({ atMs: at, node: { id: "main" } });
+    expect(lost(null)?.atMs).toBe(from);
+    expect(lost(from - 1)?.atMs).toBe(from);
+  });
+  it("never when the date is after the period, or the node is not measured by it", () => {
+    expect(lost(to)).toBeNull();
+    expect(lost(at, beside, "f1")).toBeNull();
+    expect(incomerLostFrom(beside, [], null, from, to)).toBeNull();
+  });
+});
+
+describe("notes for a missing incomer", () => {
+  it("lists the nodes under the selection, and none where the incomer is running", () => {
+    const out = new Set(["main"]);
+    expect(lostIncomers(beside, null, out).map((n) => n.id)).toEqual(["root"]);
+    expect(lostIncomers(beside, "f1", out)).toEqual([]);
+    expect(lostIncomers(beside, null, new Set())).toEqual([]);
+  });
+  it("names the date only when it is inside the period", () => {
+    expect(noMoneyNote("Site", null, "Asia/Karachi")).toBe(
+      "Site: incomer missing, so no cost or maximum demand is given.",
+    );
+    expect(noMoneyNote("Site", Date.parse("2026-11-09T21:00:00Z"), "Asia/Karachi")).toBe(
+      "Site: incomer missing from 10 Nov 02:00, so no cost or maximum demand is given from then on.",
+    );
   });
 });

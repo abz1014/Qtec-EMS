@@ -18,6 +18,9 @@ import {
   type MissingReason,
   type TariffDoc,
   type TariffSlice,
+  incomerLostFrom,
+  noMoneyNote,
+  SITE_TIMEZONE,
 } from '@qtech-ems/contracts';
 import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../auth/audit.service';
@@ -249,6 +252,19 @@ export class CostService {
         `Nodes ${sel.droppedIds.join(', ')} are already measured by another selected node or total meter and were not added again`,
       );
     }
+    // Money and maximum demand are not given for a time without an incomer: a dash, never the feeders' sum (owner
+    // decision 2026-12-26; answers 20 and 133)
+    const lost = (
+      q.nodeIds.length > 0
+        ? q.nodeIds
+        : state.nodes.filter((n) => n.kind === 'site').map((n) => n.id)
+    )
+      .filter((id) => !sel.droppedIds.includes(id))
+      .flatMap((id) => incomerLostFrom(state.nodes, state.retired, id, from, to) ?? [])
+      .sort((a, b) => a.atMs - b.atMs)[0];
+    const until = lost?.atMs;
+    const none = until !== undefined && until <= from;
+    const readTo = until === undefined ? q.to : new Date(Math.max(from, until));
     // Every selected meter was retired before this period starts (a dated retirement): its own view is out of scope
     // for the whole period, so it is reported as not counted, with no "no data" or "incomplete" warnings.
     const afterDate =
@@ -265,7 +281,7 @@ export class CostService {
               '$1 is retired and was not counted',
             ),
           )
-        : sel.warnings),
+        : sel.warnings.filter((w) => !lost || !w.endsWith('is retired; using sum of children'))),
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
     warnings.push(
@@ -278,10 +294,14 @@ export class CostService {
       )),
     );
 
+    if (lost) warnings.push(noMoneyNote(lost.node.name, none ? null : lost.atMs, SITE_TIMEZONE));
+    // the meters read: none when the whole period has no incomer
+    const read = none ? [] : sel.deviceIds;
+
     const { hours, hasEnergy, incomplete, withData, shares, setup } = await this.hourlyEnergy(
-      sel.deviceIds,
+      read,
       q.from,
-      q.to,
+      readTo,
       warnings,
       new Map(state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : []))),
     );
@@ -290,18 +310,18 @@ export class CostService {
     // total (the cost itself is unchanged): a cost built on partial data says so (owner answers 28, 200)
     // one share and one reason per meter over the whole period (the 62-day chunks are added up first), measured from
     // the same start as data health (#286)
-    const starts = await this.energy.startsFor(sel.deviceIds, q.to);
+    const starts = await this.energy.startsFor(read, readTo);
     const shareOf = new Map<string, number>();
-    for (const id of sel.deviceIds) {
+    for (const id of read) {
       // whole hours only, as the cost counts them (see `energyIn`)
       // a meter retired inside the window is judged up to its retirement date (owner answer D4)
       const retiredAt = state.retired.find((r) => r.id === id)?.retiredAt;
       const until =
-        retiredAt && Date.parse(retiredAt) < q.to.getTime() ? Date.parse(retiredAt) : null;
+        retiredAt && Date.parse(retiredAt) < readTo.getTime() ? Date.parse(retiredAt) : null;
       const pct = withData.has(id)
         ? coverageShare(shares.get(id) ?? [], {
             from: Math.ceil(from / HOUR_MS) * HOUR_MS,
-            to: Math.floor(to / HOUR_MS) * HOUR_MS,
+            to: Math.floor(readTo.getTime() / HOUR_MS) * HOUR_MS,
             now: Date.now(),
             start: starts.get(id) ?? null,
             until,
@@ -309,12 +329,12 @@ export class CostService {
         : null;
       if (pct !== null) shareOf.set(id, pct);
     }
-    const lacking = sel.deviceIds.filter(
+    const lacking = read.filter(
       (id) => !withData.has(id) || (shareOf.get(id) ?? 1) < COVERAGE_MISSING_BELOW,
     );
     const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG, setup });
     const cov = buildCoverage(
-      sel.deviceIds.map((id) => {
+      read.map((id) => {
         const r = reasons.get(id) ?? null;
         return {
           name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
@@ -327,7 +347,7 @@ export class CostService {
     );
     // answers 19, 200: below 100% is already partial data and the cost says so. Such a meter (95% or more) is neither
     // missing nor "low", so it does not hide a loss (answer 18): `incomplete` below stays false for it
-    const under = sel.deviceIds.filter((id) => (shareOf.get(id) ?? 1) < 1);
+    const under = read.filter((id) => (shareOf.get(id) ?? 1) < 1);
     const covNote =
       coverageNote(cov) ??
       coverageNote({
@@ -344,7 +364,7 @@ export class CostService {
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
       ? new Map()
-      : await this.monthPeaks(sel.deviceIds, from, to, warnings);
+      : await this.monthPeaks(read, from, readTo.getTime(), warnings);
     const dayCut = q.grain === 'day' ? await this.productionCut(siteId, from, to) : {};
     return sets.map((versions, i) => {
       const cost = computeCost({
@@ -359,15 +379,16 @@ export class CostService {
         warnings,
         meterCount: sel.deviceIds.length,
         ...dayCut,
+        ...(until !== undefined ? { until } : {}),
       });
-      return afterDate
+      return afterDate || none
         ? {
             ...cost,
             warnings: cost.warnings.filter(
               (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
             ),
           }
-        : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
+        : { ...cost, ...(isIncomplete(cov) || lost ? { incomplete: true } : {}) };
     });
   }
 

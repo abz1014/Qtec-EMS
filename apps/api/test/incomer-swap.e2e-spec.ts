@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
-import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
+import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, type ReportParams } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { AlarmEngineService } from '../src/alarms/alarm-engine.service';
 import { ScopeResolver } from '../src/alarms/scope-resolver';
@@ -10,6 +10,9 @@ import { createApp } from '../src/app.factory';
 import { hashToken } from '../src/auth/auth.service';
 import { BillingService } from '../src/billing/billing.service';
 import { ReportPortsService } from '../src/reports/report-ports.service';
+import { co2Template } from '../src/reports/templates/co2';
+import { demandMdiTemplate } from '../src/reports/templates/demand-mdi';
+import { energyUsageTemplate } from '../src/reports/templates/energy-usage';
 import { StatsService } from '../src/history/stats.service';
 import { LiveRelayService } from '../src/live/live-relay.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -142,26 +145,26 @@ const PINS: Record<string, string[]> = {
   'beside | 2a out, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
   ],
   'beside | 2b out, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'beside | 3a new beside, not Total, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
   ],
   'beside | 3b new beside, not Total, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'beside | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -202,26 +205,26 @@ const PINS: Record<string, string[]> = {
   'below | 2a out, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
   ],
   'below | 2b out, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'below | 3a new beside, not Total, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
   ],
   'below | 3b new beside, not Total, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'below | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -630,6 +633,29 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     ]);
     expect((await ports.deviceEnergy({ ...q, deviceId: 'main' }, signal)).warnings).toEqual([note]);
     expect((await ports.deviceEnergy({ ...q, deviceId: 'f1' }, signal)).warnings).toEqual([]);
+  });
+
+  it('the reports: kWh from the feeders with the note, maximum demand a dash', async () => {
+    await setUp('beside', STATES[1]!);
+    const ports = app.get(ReportPortsService);
+    const signal = new AbortController().signal;
+    const params = {
+      siteId: 's1',
+      sources: [],
+      period: 'custom',
+      from: t('02:00'),
+      to: t('04:00'),
+      rollup: 'hour',
+      includeQuality: true,
+    } as unknown as ReportParams;
+    const energy = await energyUsageTemplate().build(ports, params, signal);
+    expect(energy.notes).toContain('root: from feeders, incomer missing.');
+    const co2 = await co2Template.build(ports, params, signal);
+    expect(co2.notes).toContain('root: from feeders, incomer missing.');
+    const mdi = await demandMdiTemplate().build(ports, params, signal);
+    expect(mdi.kpis[0]!.value).toBe('—');
+    expect(mdi.table.rows).toEqual([]);
+    expect(mdi.notes).toContain('main: incomer missing, so no maximum demand is given.');
   });
 
   // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.

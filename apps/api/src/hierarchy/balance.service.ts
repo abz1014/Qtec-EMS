@@ -15,6 +15,8 @@ import type {
   EnergyBalance,
 } from '@qtech-ems/contracts';
 import {
+  fromFeedersNote,
+  lostIncomers,
   buildCoverage,
   COVERAGE_MISSING_BELOW,
   counterKwhFactor,
@@ -100,6 +102,8 @@ export class BalanceService {
     );
     const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
+    // where an incomer is missing the screen shows the feeders' sum, and says so (owner decision 2026-12-26)
+    const fromFeeders = lostIncomers(nodes, nodeId, retired).map((n) => fromFeedersNote(n.name));
     // an incomer of this node or below it that stops inside the period (F-11)
     const below = new Set([nodeId]);
     for (let size = 0; size !== below.size;) {
@@ -128,11 +132,15 @@ export class BalanceService {
         children: [],
         series: [],
         summary: summarize([]),
-        warnings: [`node "${nodeId}" has no live child nodes to balance`, ...stopped],
+        warnings: [
+          `node "${nodeId}" has no live child nodes to balance`,
+          ...fromFeeders,
+          ...stopped,
+        ],
       };
     }
 
-    const warnings: string[] = [...stopped];
+    const warnings: string[] = [...fromFeeders, ...stopped];
     if (!plan.incomer)
       warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
     for (const c of plan.children) {

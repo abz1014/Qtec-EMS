@@ -3,6 +3,7 @@
  * with no other Total in service, while meters below it run. Those are never added up as if they were the incomer.
  * (Kept free of zod imports, as `nodeEnergy`.)
  */
+import { retiredIdsForWindow, type RetirementLike } from "./retirement";
 
 type N = {
   id: string;
@@ -59,6 +60,63 @@ export function missingIncomer<T extends N>(
     return null;
   };
   return root ? visit(root) : null;
+}
+
+/**
+ * From when in [from, to) the node (null: the site) has no incomer: money and maximum demand are not given from then
+ * on, and keep their figures before it. `retired` are the meters out of service, with their dates.
+ */
+export function incomerLostFrom<T extends N>(
+  nodes: readonly T[],
+  retired: readonly (RetirementLike & { id: string })[],
+  nodeId: string | null,
+  from: number,
+  to: number,
+): { atMs: number; node: T } | null {
+  const cuts = retired
+    .flatMap((d) => (d.retiredAt ? [new Date(d.retiredAt).getTime()] : []))
+    .filter((t) => t > from && t < to);
+  const edges = [from, ...[...new Set(cuts)].sort((a, b) => a - b), to];
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const out = retiredIdsForWindow(retired, edges[i]!, edges[i + 1]!);
+    const node = missingIncomer(nodes, nodeId, out);
+    if (node) return { atMs: edges[i]!, node };
+  }
+  return null;
+}
+
+/** The nodes under `nodeId` (null: the site), itself included, whose incomer is missing. */
+export function lostIncomers<T extends N>(
+  nodes: readonly T[],
+  nodeId: string | null,
+  out: ReadonlySet<string>,
+): T[] {
+  return nodes.filter((n) => {
+    if (!lostIncomer(nodes, n.id, out)) return false;
+    let at: string | null = n.id;
+    for (
+      let hops = 0;
+      nodeId !== null && at !== null && at !== nodeId && hops <= nodes.length;
+      hops++
+    )
+      at = nodes.find((p) => p.id === at)?.parentId ?? null;
+    return nodeId === null || at === nodeId;
+  });
+}
+
+/** The note on a screen or kWh report that shows the feeders' sum for a node (owner decision 2026-12-26). */
+export const fromFeedersNote = (name: string): string => `${name}: from feeders, incomer missing.`;
+
+/** The note next to a cost or maximum demand that is not given. `from`: null when nothing of the period is given. */
+export function noMoneyNote(
+  name: string,
+  from: number | null,
+  timeZone: string,
+  what = "cost or maximum demand",
+): string {
+  return from === null
+    ? `${name}: incomer missing, so no ${what} is given.`
+    : `${name}: incomer missing from ${when(from, timeZone)}, so no ${what} is given from then on.`;
 }
 
 /** `10 Nov 02:00` on the site clock. */

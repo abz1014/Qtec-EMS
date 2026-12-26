@@ -29,6 +29,8 @@ import {
   type NodeEnergyDevice,
   type NodeEnergyNode,
   type NodeEnergyUnit,
+  fromFeedersNote,
+  lostIncomers,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
@@ -498,6 +500,8 @@ export class NodeEnergyService {
       const retiredAsked = q.deviceIds.some((id) =>
         all.some((d) => d.id === id && !d.enabled && !!d.retired_at),
       );
+      // screens show the feeders' sum where an incomer is missing, and say so (owner decision 2026-12-26)
+      warnings.push(...lostIncomers(nodes, null, retired).map((n) => fromFeedersNote(n.name)));
       if (siteId) warnings.push(...(await this.stoppedNotes(siteId, nodes, q.from, q.to)));
       else if (retiredAsked)
         warnings.push(...(await this.stoppedNotesOfDevices(q.deviceIds, q.from, q.to)));

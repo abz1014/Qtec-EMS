@@ -3,6 +3,8 @@ import {
   totalNodeIdsCovering,
   type HierarchyNode,
   type HierarchyResponse,
+  incomerLostFrom,
+  retiredIdsForWindow,
 } from '@qtech-ems/contracts';
 import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
 
@@ -33,15 +35,24 @@ export interface ResolvedSource {
   retiredDeviceIds: string[];
   /** A retired meter was picked but not read: it never counts inside a multi-source selection or a total. */
   retiredExcluded?: boolean;
+  /**
+   * The node's incomer is missing, so `deviceIds` are the feeders (owner decision 2026-12-26). Screens show that sum
+   * with a note; maximum demand is not read from it. `since`: when the incomer was retired (-Infinity: no known
+   * date); `beforeIds`: the meters that measured the node until then.
+   */
+  incomerMissing?: { since: number; beforeIds: string[] };
 }
 
 /** "sum of 3 meters", "total meter", "meter", "no meters". */
 export const RETIRED_NOT_COUNTED = 'Retired meter: not counted in totals';
 
+export const FROM_FEEDERS = 'from feeders, incomer missing';
+
 export function describeSource(
-  s: Pick<ResolvedSource, 'mode' | 'meterCount'> & { retiredExcluded?: boolean },
+  s: Pick<ResolvedSource, 'mode' | 'meterCount' | 'retiredExcluded' | 'incomerMissing'>,
 ): string {
   if (s.retiredExcluded) return RETIRED_NOT_COUNTED;
+  if (s.incomerMissing) return FROM_FEEDERS;
   switch (s.mode) {
     case 'device':
       return 'meter';
@@ -139,7 +150,18 @@ export function resolveSources(
     }
     const ids: string[] = [];
     const mode = collect(idx, id, ids);
-    return make(raw, node.name, mode, ids);
+    const source = make(raw, node.name, mode, ids);
+    const nodes = [...idx.byId.values()];
+    const lost = incomerLostFrom(nodes, idx.retired, id, -Infinity, Infinity);
+    if (!lost) return source;
+    const then = new Set(
+      Number.isFinite(lost.atMs)
+        ? retiredIdsForWindow(idx.retired, -Infinity, lost.atMs)
+        : idx.retiredDeviceIds,
+    );
+    const beforeIds: string[] = [];
+    collect({ ...idx, retiredDeviceIds: then }, id, beforeIds);
+    return { ...source, incomerMissing: { since: lost.atMs, beforeIds: [...new Set(beforeIds)] } };
   });
 }
 

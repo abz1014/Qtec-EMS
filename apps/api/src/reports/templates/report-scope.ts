@@ -29,6 +29,8 @@ import {
   type ReportModel,
   type ReportParams,
   retirementShare,
+  fromFeedersNote,
+  lostIncomers,
 } from '@qtech-ems/contracts';
 import { Logger } from '@nestjs/common';
 import { withHeldCheckLimit } from '../../energy-guard/held-check-limit';
@@ -816,6 +818,17 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
   };
 }
 
+/**
+ * A kWh report follows the screens: where an incomer is missing it shows the feeders' sum, with this note (owner
+ * decision 2026-12-26). `ids`: the selected nodes; none = the site.
+ */
+export function feederNotes(snap: HierarchySnapshot, ids: readonly string[]): string[] {
+  const out = retiredSet(snap);
+  const roots = ids.length > 0 ? ids : [null];
+  const names = roots.flatMap((id) => lostIncomers(snap.nodes, id, out)).map((n) => n.name);
+  return [...new Set(names)].map(fromFeedersNote);
+}
+
 export interface SumScope {
   /** Devices whose energy is summed; retired ones are removed unless one is the only selection. Empty = the site total. */
   deviceIds: string[];
@@ -859,6 +872,7 @@ export function sumScope(snap: HierarchySnapshot, sources: readonly SourceRef[])
     return { deviceIds: all, sourcesText: sourceNames(snap, sources, 'Site total'), notes };
   }
   const deviceIds = all.filter((id) => !allRetired.has(id));
+  notes.push(...feederNotes(snap, nodeIds));
   const dropped = new Set([
     ...all.filter((id) => allRetired.has(id)),
     ...sources.filter((s) => s.kind === 'device' && allRetired.has(s.id)).map((s) => s.id),
