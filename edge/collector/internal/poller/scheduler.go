@@ -95,9 +95,8 @@ func (s *scheduler) expedite(dev *registry.Device, now time.Time) {
 }
 
 // hold takes t (already popped) out of the queue until release. Its due time
-// stays as it is.
+// stays as it is, so after release it is due at once.
 func (s *scheduler) hold(t *task) {
-	t.again = t.slow()
 	s.held = append(s.held, t)
 }
 

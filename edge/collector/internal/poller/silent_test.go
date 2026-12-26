@@ -521,6 +521,62 @@ func TestDeadSecondFastBlock(t *testing.T) {
 	}
 }
 
+// A block that the skip rule leaves out is marked to be read again only while its meter is failing, not
+// yet offline, and only where the first block is fast. Looked at on the task itself: with a slow first
+// block, and for an offline meter (all its slow blocks are read on its return), the reads hardly show it.
+func TestWhichSkippedBlocksAreMarkedAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		slowFirst bool
+		failures  int
+		again     bool
+	}{
+		{"failing meter", false, 1, true},
+		{"offline meter", false, DefaultOfflineAfterCycles, false},
+		{"first block slow", true, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			blocks := pmBlocks()[:3] // basic, energy, demand
+			if tc.slowFirst {
+				blocks[0], blocks[1] = blocks[1], blocks[0]
+			}
+			conn := pmLine(1, blocks)
+			w := NewWorker(conn, &scriptReader{latency: tcpLatency}, live.New(100), quality.NewCounterTracker(), &recSink{},
+				WorkerConfig{}, nil)
+			now := time.Now()
+			w.sched = newScheduler(conn.Devices, DefaultFast, DefaultSlow, now)
+			for range tc.failures {
+				w.states["u1"].ObserveFailureCycle(ReasonTimeout, now, DefaultOfflineAfterCycles)
+			}
+			task := w.sched.pop()
+			for task.blk.Name != "demand" { // a slow block that is not the first
+				task = w.sched.pop()
+			}
+			w.runTask(context.Background(), task, now)
+			assert.Equal(t, tc.again, task.again)
+		})
+	}
+}
+
+// Held blocks go back into the queue after a failed main read too. Demand stands before energy here, so
+// that the energy block is the one held: its meter must still get an empty energy row in every minute.
+func TestSilentMeterKeepsItsEmptyEnergyRows(t *testing.T) {
+	blocks := pmBlocks()
+	blocks[1], blocks[2] = blocks[2], blocks[1]
+	r := lineRun{n: 1, blocks: blocks, phase: time.Second, dur: 6 * time.Minute, fault: silence(sec(59.9), time.Hour)}.run(t)
+	require.Positive(t, r.tries(1, addrDemand))
+	at, good := r.energyRows(1)
+	for m := 1; m < 6; m++ {
+		found := false
+		for i := range at {
+			if !good[i] && at[i] >= time.Duration(m)*time.Minute && at[i] < time.Duration(m+1)*time.Minute {
+				found = true
+			}
+		}
+		assert.True(t, found, "an empty energy row in minute %d: %v", m, at)
+	}
+}
+
 // record writes every request, counter row and event of one run.
 func record(w io.Writer, name string, r lineResult) {
 	_, _ = fmt.Fprintf(w, "== %s\n", name)
@@ -542,36 +598,98 @@ func record(w io.Writer, name string, r lineResult) {
 	}
 }
 
-// unchangedSum is the checksum of the recording below, taken on main c934643d before the new rule.
-// A healthy line, a slow but answering block, answers that are not silence, and a template whose first
-// block is slow (test 10) must read and write exactly what they did. If the scheduler or the rows are
-// changed on purpose, take the new value from the failure message.
-const unchangedSum = "2561cbfa1568d27b021d3d2dcdcbae0b8bb8492962d70470874f9e60851e8fd4"
+// unchangedSums are short checksums of the recording of each case, taken on main c934643d before the
+// silent-meter rule. A healthy line, a slow but answering block, answers that are not silence, and a
+// template whose first block is slow (test 10) must read and write exactly what they did then. A
+// difference means that such a line now behaves differently: find out why. A value may only be replaced
+// for a change that is meant to alter these reads or rows, and the pull request has to say so.
+var unchangedSums = map[string]string{
+	"tcp: 1 healthy":                         "f77be41dd7d9",
+	"tcp: 2 healthy":                         "909b0dcdfc0f",
+	"tcp: 3 healthy":                         "a6824950643e",
+	"tcp: 4 healthy":                         "9caff263c821",
+	"tcp: 5 healthy":                         "e8c51b42b7ea",
+	"tcp: 6 healthy":                         "e47a1fa27c4f",
+	"tcp: 7 healthy":                         "a6178d8035a6",
+	"tcp: 8 healthy":                         "15842793aa92",
+	"tcp: 9 healthy":                         "7fcf021b9293",
+	"tcp: 10 healthy":                        "66601b5ec31c",
+	"tcp: 11 healthy":                        "7b9d46a1ab41",
+	"tcp: 12 healthy":                        "584b79236134",
+	"tcp: 13 healthy":                        "4ff1d521e5b7",
+	"tcp: 14 healthy":                        "6094ab84bbbd",
+	"tcp: 15 healthy":                        "3d54ebaf5ab1",
+	"tcp: 16 healthy":                        "f81aae0d6be5",
+	"tcp: 17 healthy":                        "3555f0d0f6e7",
+	"tcp: 18 healthy":                        "6631d9008e19",
+	"tcp: 19 healthy":                        "77a454a3ae6e",
+	"tcp: 20 healthy":                        "4c8cb0ad7cf9",
+	"tcp: exception 02":                      "18980fde376d",
+	"tcp: exception 04":                      "07a856fa0091",
+	"tcp: exception 0B":                      "aaea464b009f",
+	"tcp: slow block":                        "30e4789693de",
+	"tcp: slow first block, dead block":      "50528cbc7e91",
+	"tcp: slow first block, silent meter":    "4f3f0be1ce8e",
+	"serial: 1 healthy":                      "85aa5d202b78",
+	"serial: 2 healthy":                      "bae4bb8b49b6",
+	"serial: 3 healthy":                      "245878c9185d",
+	"serial: 4 healthy":                      "28c8661f9352",
+	"serial: 5 healthy":                      "a8f43898c5d6",
+	"serial: 6 healthy":                      "396fbf9fdb98",
+	"serial: 7 healthy":                      "c9bbcb218005",
+	"serial: 8 healthy":                      "b7d345a071c3",
+	"serial: 9 healthy":                      "39fed083c125",
+	"serial: 10 healthy":                     "5bd09cfd3760",
+	"serial: 11 healthy":                     "25155c85d5f1",
+	"serial: 12 healthy":                     "9d9bb7649f5d",
+	"serial: 13 healthy":                     "fdd4cf439a2b",
+	"serial: 14 healthy":                     "f522b199e074",
+	"serial: 15 healthy":                     "2fadac225301",
+	"serial: 16 healthy":                     "ec1fac706a71",
+	"serial: 17 healthy":                     "e504b9fcef2c",
+	"serial: 18 healthy":                     "4c1bf3c7c2bd",
+	"serial: 19 healthy":                     "ea0c26b97f2b",
+	"serial: 20 healthy":                     "0bc5e0c5d2db",
+	"serial: exception 02":                   "b5364043d8de",
+	"serial: exception 04":                   "cd15fd9491c2",
+	"serial: exception 0B":                   "dccff548090c",
+	"serial: slow block":                     "e4be435c1c51",
+	"serial: slow first block, dead block":   "ebe312b04bbb",
+	"serial: slow first block, silent meter": "719a90fffc12",
+}
 
 func TestHealthyLineReadsUnchanged(t *testing.T) {
-	h := sha256.New()
+	got := map[string]string{}
+	check := func(name string, r lineResult) {
+		h := sha256.New()
+		record(h, name, r)
+		got[name] = hex.EncodeToString(h.Sum(nil))[:12]
+	}
 	for _, serial := range []bool{false, true} {
+		line := "tcp"
+		if serial {
+			line = "serial"
+		}
 		for n := 1; n <= 20; n++ {
-			r := lineRun{n: n, serial: serial, phase: sec(0.5), dur: 10 * time.Minute}.run(t)
-			record(h, fmt.Sprintf("healthy n=%d serial=%t", n, serial), r)
+			check(fmt.Sprintf("%s: %d healthy", line, n), lineRun{n: n, serial: serial, phase: sec(0.5), dur: 10 * time.Minute}.run(t))
 		}
 		// a slow block: answers after 0.9 s, inside the timeout
-		record(h, "slow block", runSlowBlock(t, serial))
+		check(line+": slow block", runSlowBlock(t, serial))
 		for _, code := range []uint8{0x02, 0x04, 0x0B} {
-			r := lineRun{n: 12, serial: serial, phase: sec(0.5), dur: 10 * time.Minute,
-				fault: deadBlocks(2, &driver.ExceptionError{Code: code}, addrDemand)}.run(t)
-			record(h, fmt.Sprintf("exception %d", code), r)
+			check(fmt.Sprintf("%s: exception %02X", line, code), lineRun{n: 12, serial: serial, phase: sec(0.5), dur: 10 * time.Minute,
+				fault: deadBlocks(2, &driver.ExceptionError{Code: code}, addrDemand)}.run(t))
 		}
 		slowFirst := pmBlocks()
 		slowFirst[0], slowFirst[1] = slowFirst[1], slowFirst[0]
-		r := lineRun{n: 4, serial: serial, blocks: slowFirst, phase: sec(0.5), dur: 10 * time.Minute,
-			fault: silence(sec(59.9), sec(200), 2)}.run(t)
-		record(h, "slow first block, silent meter", r)
-		r = lineRun{n: 4, serial: serial, blocks: slowFirst, phase: sec(0.5), dur: 10 * time.Minute,
-			fault: deadBlocks(2, driver.ErrTimeout, addrDemand)}.run(t)
-		record(h, "slow first block, dead block", r)
+		check(line+": slow first block, silent meter", lineRun{n: 4, serial: serial, blocks: slowFirst, phase: sec(0.5),
+			dur: 10 * time.Minute, fault: silence(sec(59.9), sec(200), 2)}.run(t))
+		check(line+": slow first block, dead block", lineRun{n: 4, serial: serial, blocks: slowFirst, phase: sec(0.5),
+			dur: 10 * time.Minute, fault: deadBlocks(2, driver.ErrTimeout, addrDemand)}.run(t))
 	}
-	assert.Equal(t, unchangedSum, hex.EncodeToString(h.Sum(nil)))
+	for name, sum := range got {
+		assert.Equal(t, unchangedSums[name], sum, name)
+	}
+	assert.Len(t, got, len(unchangedSums))
 }
 
 func runSlowBlock(t *testing.T, serial bool) lineResult {

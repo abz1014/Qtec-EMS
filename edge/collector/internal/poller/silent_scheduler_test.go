@@ -22,7 +22,6 @@ func TestSchedulerHoldReleaseAndExpediteAgain(t *testing.T) {
 	s.reschedule(aBasic, aBasic.due, 0, false)
 	s.reschedule(bBasic, bBasic.due, time.Second, false)
 	require.Equal(t, 2, s.len(), "held tasks are not queued")
-	assert.True(t, aEnergy.again, "a held slow block is read again")
 
 	s.release(devs[0])
 	require.Equal(t, 3, s.len(), "only the released meter's tasks come back")
@@ -33,6 +32,7 @@ func TestSchedulerHoldReleaseAndExpediteAgain(t *testing.T) {
 	assert.Equal(t, 3, s.len(), "released once")
 
 	now := start.Add(5 * time.Second)
+	aEnergy.again, bEnergy.again = true, true
 	s.release(devs[1])
 	s.expediteAgain(devs[0], now)
 	assert.Equal(t, now, aEnergy.due)
