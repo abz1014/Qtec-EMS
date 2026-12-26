@@ -3,12 +3,16 @@ import {
   type GadgetDoc,
   type GadgetType,
   type HierarchyResponse,
+  type NodeEnergyNode,
   type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
 import { HeldEnergyNote } from '@/shared/energyReview';
 import type { ResolvedGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { useActiveSite } from '@/shared/site';
+import { indexHierarchy } from '@/shared/hierarchy/model';
+import { resolveSources } from '@/shared/hierarchy/resolveSources';
+import { indexNodes, leafMeters, meteredKids } from '../gadgets/plant/model';
 import { heatViewOf } from '../gadgets/plant/HeatmapBody';
 import { QUANTITY_TAG, quantityOf } from '../gadgets/summary/periodCompare/model';
 
@@ -42,6 +46,23 @@ function cardCounters(g: GadgetDoc): readonly string[] {
   return ACTIVE;
 }
 
+/**
+ * The meters of a whole-site card that draws only what is under the site: Energy by Area and the ranking by day
+ * have no figure of the main meter. Null for every other card.
+ */
+function metersUnderSite(g: GadgetDoc, h: HierarchyResponse): string[] | null {
+  const byArea = g.type === 'heatmap' && heatViewOf(g) === 'by_area';
+  if (!byArea && g.type !== 'ranking_by_day') return null;
+  // the same functions that choose the card's areas and meters
+  const ix = indexNodes(h.nodes.map((n) => ({ ...n, nodeId: n.id }) as unknown as NodeEnergyNode));
+  const retired = indexHierarchy(h).retiredDeviceIds;
+  if (!ix.root) return null;
+  if (!byArea) return leafMeters(ix, retired).flatMap((u) => u.deviceIds);
+  return meteredKids(ix, ix.root.nodeId, retired).flatMap(
+    (k) => resolveSources([k.nodeId], h, { aloneRetired: false })[0]?.deviceIds ?? [],
+  );
+}
+
 /** The note of one dashboard card: held jumps of its meters that touch its period (and the compared one). */
 export function GadgetHeldNote({
   g,
@@ -51,6 +72,7 @@ export function GadgetHeldNote({
   sources,
   hierarchy,
   maximized,
+  onText,
 }: {
   g: GadgetDoc;
   period: PeriodPreset | null;
@@ -61,6 +83,8 @@ export function GadgetHeldNote({
   hierarchy?: HierarchyResponse;
   /** The maximised card has room for names; a card in the grid gives the count. */
   maximized?: boolean;
+  /** For the card's CSV. */
+  onText?: (text: string | null) => void;
 }) {
   const { siteId } = useActiveSite();
   const preset = period ?? g.period ?? ENERGY_GADGET_PERIOD[g.type]!;
@@ -68,6 +92,7 @@ export function GadgetHeldNote({
   const compares = g.type === 'period_compare' || g.type === 'kpi';
   // the peak heat map shows kW, which is not read from the counters
   if (g.type === 'heatmap' && heatViewOf(g) === 'peak') return null;
+  const under = g.sources.length === 0 && hierarchy ? metersUnderSite(g, hierarchy) : null;
   const r = resolvePeriod(
     preset,
     now ?? Date.now(),
@@ -78,7 +103,8 @@ export function GadgetHeldNote({
     <HeldEnergyNote
       siteId={siteId}
       short={!maximized}
-      mainIds={g.sources.length === 0 ? sources.deviceIds : null}
+      {...(onText ? { onText } : {})}
+      mainIds={g.sources.length === 0 && !under ? sources.deviceIds : null}
       treeIds={
         hierarchy
           ? [
@@ -91,7 +117,7 @@ export function GadgetHeldNote({
       from={compares && r.previous ? r.previous.from : r.current.from}
       to={r.current.to}
       // an empty selection is the whole site: a held sub-meter is named too, as its area or cost row leaves it out
-      deviceIds={g.sources.length === 0 ? null : sources.deviceIds}
+      deviceIds={g.sources.length === 0 ? under : sources.deviceIds}
     />
   );
 }

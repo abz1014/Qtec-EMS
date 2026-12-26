@@ -1,14 +1,18 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { safeParseDashboardDoc, siteMidnight } from '@qtech-ems/contracts';
 import { DashboardGrid } from './DashboardFrame';
+import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
+import { backend, wrap } from '@/features/setup/testBackend';
 import { registerV2Gadget, resetV2GadgetsForTest } from '../gadgets/registry';
 
 const qc = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
+vi.mock('@/shared/hierarchy/useHierarchy', () => ({
+  useHierarchy: () => ({ data: undefined, isPending: false, isError: false }),
+}));
 const downloads = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 vi.mock('@/features/dashboards/gadgets/csv', async (orig) => ({
   ...(await orig<typeof import('@/features/dashboards/gadgets/csv')>()),
@@ -53,5 +57,34 @@ describe('Export CSV', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Export CSV' }));
     expect(toCsv).toHaveBeenLastCalledWith(expect.objectContaining({ period: 'yesterday' }));
     expect(downloads.calls).toHaveLength(1);
+  });
+
+  it('keeps the held note in the CSV after the card was maximised and closed', async () => {
+    resetMockEnergyGuard();
+    downloads.calls.length = 0;
+    registerV2Gadget({
+      type: 'ranking',
+      Body: () => <div>body</div>,
+      toCsv: () => ({ headers: ['a', 'b'], rows: [[1, 2]], filename: 'x' }),
+    });
+    const doc = safeParseDashboardDoc({
+      id: 'd',
+      name: 'D',
+      schemaVersion: 1,
+      gadgets: [{ id: 'g1', type: 'ranking', title: 'Rank', span: 6, period: 'last_7d' }],
+    }).data!;
+    const { qc } = backend('engineer');
+    wrap(qc, <DashboardGrid doc={doc} />);
+    await screen.findByTestId('held-note');
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
+    await waitFor(() => expect(screen.getAllByTestId('held-note')).toHaveLength(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getAllByTestId('held-note')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Gadget menu' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export CSV' }));
+    expect(JSON.stringify(downloads.calls)).toContain(
+      'Energy held for review when this file was made',
+    );
+    vi.unstubAllGlobals();
   });
 });

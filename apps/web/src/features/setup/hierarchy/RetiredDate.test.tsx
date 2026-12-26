@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../testBackend';
 import { RetiredDate, fromSiteInput, toSiteInput } from './RetiredDate';
@@ -214,6 +215,30 @@ describe('RetiredDate (C-4, OD-05)', () => {
       />,
     );
     expect(screen.queryByLabelText('Retirement date of Meter 10')).toBeNull();
+  });
+
+  it('an untouched box follows a date changed elsewhere and cannot write the old one back', async () => {
+    const { qc, calls } = backend('admin');
+    function Page() {
+      const [at, setAt] = useState('2026-12-09T03:30:00.000Z');
+      return (
+        <>
+          <button onClick={() => setAt('2026-12-12T03:30:00.000Z')}>reload</button>
+          {ui(at)}
+        </>
+      );
+    }
+    wrap(qc, <Page />);
+    expect(save()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'reload' }));
+    await waitFor(() => expect(box().value).toBe('2026-12-12T08:30'));
+    expect(screen.getByTestId('retired-date-mtr-10')).toHaveTextContent('12 Dec 2026');
+    expect(save()).toBeDisabled();
+    fireEvent.change(box(), { target: { value: '2026-12-10T08:30' } });
+    expect(save()).toBeEnabled();
+    fireEvent.change(box(), { target: { value: '2026-12-12T08:30' } });
+    expect(save()).toBeDisabled();
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 
   it('a viewer sees the date and no controls', () => {

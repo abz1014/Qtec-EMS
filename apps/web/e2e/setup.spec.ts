@@ -191,6 +191,31 @@ test('Setup pages have the v2 breadcrumb, which leads to Setup home and on to Us
   await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
 });
 
+test('the edit-user window sends only what was changed and refuses a stale role', async ({
+  page,
+}) => {
+  await page.goto('/setup/users?mockRole=admin');
+  await settle(page);
+  await page.getByRole('button', { name: 'Edit operator' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit operator' });
+  const save = dialog.getByRole('button', { name: 'Save' });
+  await expect(save).toBeDisabled();
+  // another administrator takes the role away while the window is open
+  await page.evaluate(() =>
+    fetch('/api/v1/users/u-operator', {
+      method: 'PATCH',
+      body: JSON.stringify({ role: 'viewer', roleWas: 'operator' }),
+    }),
+  );
+  await dialog.getByLabel('Role').selectOption('engineer');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Someone changed this user after you opened this window. Nothing was saved. Close it and look again.',
+  );
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('row', { name: /Mock operator/ })).toContainText('Viewer');
+});
+
 for (const vp of VIEWPORTS) {
   test(`hierarchy and settings fit and pass axe: ${vp.name}`, async ({ page }) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
