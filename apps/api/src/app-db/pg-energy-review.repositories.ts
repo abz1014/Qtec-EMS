@@ -178,6 +178,14 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
 
+/**
+ * The decisions with what the list filters and orders by, and nothing that has to be worked out per row: the page is
+ * picked from these, and REVIEWED ("held again" and the rest) runs for its rows only.
+ */
+const REVIEW_KEYS = `SELECT v.id AS review_id, s.id AS site_id, d.id AS device_id, v.cur_time, v.reviewed_at,
+    v.tag_id, ${us('v.prev_time')} AS prev_us
+  FROM public.energy_guard_review v ${METER_JOIN('v')}`;
+
 const keyMatch = (a: string) =>
   `${a}.tag_id = $1 AND ${us(`${a}.prev_time`)} = $2::bigint AND ${us(`${a}.cur_time`)} = $3::bigint`;
 const params = (k: HeldKey) => [k.tagId, k.prevUs, k.curUs];
@@ -207,16 +215,30 @@ export class PgEnergyReviewRepository {
     if (filter.deviceId) add('device_id = ?', filter.deviceId);
     if (filter.from) add(`${timeColumn} >= ?::timestamptz`, filter.from.toISOString());
     if (filter.to) add(`${timeColumn} < ?::timestamptz`, filter.to.toISOString());
-    const from = `FROM (${status === 'open' ? OPEN : REVIEWED}) x ${
+    const from = `FROM (${status === 'open' ? OPEN : REVIEW_KEYS}) x ${
       where.length ? `WHERE ${where.join(' AND ')}` : ''
     }`;
     const [count] = await this.db.query<{ n: string }>(`SELECT count(*) AS n ${from}`, args);
-    const rows = await this.db.query<HeldRow>(
-      `SELECT * ${from} ORDER BY ${timeColumn} DESC, tag_id, prev_us DESC
-        LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
-      [...args, limit, offset],
-    );
+    // two decisions can share the time, the counter and the earlier reading: the newer one comes first
+    const order = `${timeColumn} DESC, tag_id, prev_us DESC${status === 'open' ? '' : ', review_id DESC'}`;
+    const page = <T extends object>(columns: string) =>
+      this.db.query<T>(
+        `SELECT ${columns} ${from} ORDER BY ${order}
+          LIMIT $${args.length + 1} OFFSET $${args.length + 2}`,
+        [...args, limit, offset],
+      );
+    const rows =
+      status === 'open' ? await page<HeldRow>('*') : await this.reviewed(await page('review_id'));
     return { rows, total: Number(count.n) };
+  }
+
+  /** The full rows of these decisions, in the order given. */
+  private async reviewed(keys: { review_id?: string }[]): Promise<HeldRow[]> {
+    if (keys.length === 0) return [];
+    return this.db.query<HeldRow>(
+      `${REVIEWED} WHERE v.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], v.id)`,
+      [keys.map((k) => k.review_id)],
+    );
   }
 
   /**

@@ -163,11 +163,10 @@ export class EnergyGuardService {
   }
 
   /**
-   * `list` of the waiting jumps, which many screens ask: out of time it is a 503, so that they say it could not be
-   * checked and never that nothing waits. The decided ones keep the database's own limit.
+   * `list` for the screens: out of time it is a 503, so that they say it could not be checked and never that there
+   * is nothing.
    */
   listInTime(...args: Parameters<EnergyGuardService['list']>): Promise<HeldEnergyPage> {
-    if (args[0] !== 'open') return this.list(...args);
     return this.inTime(
       () => this.list(...args),
       () => {

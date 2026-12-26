@@ -92,8 +92,8 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
         // a meter that is switched off or retired is in no list of meters: not known to be under one
         below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
       });
-  // the decisions may have been read while the waiting readings were not: the note says both
-  const unread = failed && !open.data;
+  // one of the two lists may have been read and not the other: the note says what it has, and that
+  const unread = failed && !(open.data && pending.data);
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">

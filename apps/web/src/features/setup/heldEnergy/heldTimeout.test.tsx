@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
 import { HeldEnergyNote } from '@/shared/energyReview';
@@ -39,10 +39,26 @@ describe('held readings that could not be checked in time (C-1)', () => {
     expect(note).toHaveTextContent(LINE);
   });
 
+  it('says it too when the waiting readings were read and the decisions were not', async () => {
+    const lateLog: Override = (_m, path) => (path === '/energy-guard/reviews' ? late() : undefined);
+    wrap(backend('engineer', lateLog).qc, <HeldEnergyNote />);
+    const note = await screen.findByTestId('held-note');
+    await waitFor(() => expect(note).toHaveTextContent(/review \(/));
+    await waitFor(() => expect(note).toHaveTextContent(LINE));
+  });
+
   it('the Held energy readings page does not say that none wait', async () => {
     wrap(backend('engineer', lateList).qc, <HeldEnergyPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the held readings.');
     expect(screen.queryByText('No readings are waiting for review.')).toBeNull();
+  });
+
+  it('the Decided tab does not say that there are no decisions', async () => {
+    const lateLog: Override = (_m, path) => (path === '/energy-guard/reviews' ? late() : undefined);
+    wrap(backend('engineer', lateLog).qc, <HeldEnergyPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decided' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the decisions.');
+    expect(screen.queryByText('No decisions yet.')).toBeNull();
   });
 
   it('Setup home leaves the count out', async () => {
