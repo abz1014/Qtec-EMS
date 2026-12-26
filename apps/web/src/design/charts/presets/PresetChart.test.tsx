@@ -112,6 +112,24 @@ describe('PresetChart', () => {
     });
   }
 
+  // a card re-renders on every live reading and hands over a new object with the same numbers: rebuilding the
+  // chart each time kept the page busy without end
+  it('draws once for new data objects with the same content, again when a value changes', async () => {
+    const data = () => ({
+      categories: ['a', 'b'],
+      series: [{ name: 's', data: [1, null] }],
+      yAxis: { min: 0, max: 3 },
+    });
+    const { rerender } = render(<PresetChart preset="line" data={data()} />);
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    for (let i = 0; i < 20; i++) rerender(<PresetChart preset="line" data={data()} />);
+    expect(inst.setOption).toHaveBeenCalledTimes(1);
+    rerender(
+      <PresetChart preset="line" data={{ ...data(), series: [{ name: 's', data: [1, 2] }] }} />,
+    );
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalledTimes(2));
+  });
+
   it('disposes the instance on unmount', async () => {
     const { unmount } = render(<PresetChart preset="bar" data={DATA.bar} />);
     await waitFor(() => expect(inst.setOption).toHaveBeenCalled());

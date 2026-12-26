@@ -22,6 +22,43 @@ const alarm = (over: Partial<AlarmRow> = {}): AlarmRow => ({
 
 type Q = Parameters<ReportDataPorts['alarmPage']>[0];
 
+/** A site of `n` metered places; meter `m1` took over from the retired meter `old` on 1 December. */
+const replacedSite = (n: number): Partial<ReportDataPorts> => {
+  const ids = Array.from({ length: n }, (_, i) => `m${i + 1}`);
+  const devices = [
+    ...ids.map((id) => ({ id, name: `Meter ${id}`, enabled: true })),
+    { id: 'old', name: 'Old meter', enabled: false },
+  ];
+  const base = snapshot();
+  return {
+    hierarchy: () =>
+      Promise.resolve({
+        ...base,
+        nodes: [
+          base.nodes[0]!,
+          ...ids.map((id) => ({
+            ...base.nodes[3]!,
+            id: `n-${id}`,
+            name: `Meter ${id}`,
+            deviceId: id,
+          })),
+        ],
+        devices,
+        retired: [],
+        unassigned: [],
+      }),
+    places: () =>
+      Promise.resolve([
+        {
+          oldDeviceId: 'old',
+          newDeviceId: 'm1',
+          oldEndAt: at('2026-12-01T12:00:00+05:00'),
+          newStartAt: at('2026-12-01T12:00:00+05:00'),
+        },
+      ]),
+  };
+};
+
 function makePorts(
   pages: AlarmRow[][],
   over: Partial<ReportDataPorts> = {},
@@ -271,5 +308,36 @@ describe('Alarm Summary template', () => {
       setTimeout(() => ctl.abort(new ReportError('The report took too long.')), 5);
       await expect(p).rejects.toThrow('The report took too long.');
     }
+  });
+});
+
+describe('Alarm Summary with a replaced meter (F-11)', () => {
+  const chosen = (ids: string[]) =>
+    params({ template: 'alarm_summary', sources: ids.map((id) => ({ kind: 'device', id })) });
+  const rows = [
+    alarm({ deviceId: 'old', startedAt: at('2026-12-01T10:00:00+05:00') }),
+    alarm({ deviceId: 'm1' }),
+  ];
+
+  it('says an old meter chosen with its place is counted as part of it, not left out', async () => {
+    const both = await run(makePorts([rows], replacedSite(2)), chosen(['old', 'm1']));
+    expect(both.notes).toContain('Old meter is counted as part of its place.');
+    expect(both.notes.join(' ')).not.toContain('left out');
+    expect(both.table?.rows).toHaveLength(2);
+    // without the place it is left out, as before
+    const other = await run(makePorts([rows], replacedSite(2)), chosen(['old', 'm2']));
+    expect(other.notes).toContain('1 retired meter in the selection was left out.');
+  });
+
+  it('counts the earlier meters of a place towards the limit of the query filter', async () => {
+    const filtered = async (n: number) => {
+      const ports = makePorts([rows], replacedSite(n));
+      const model = await run(ports, chosen(Array.from({ length: n }, (_, i) => `m${i + 1}`)));
+      expect(model.table?.rows).toHaveLength(2);
+      return ports.queries[0]!.deviceIds?.length;
+    };
+    // the old meter of one place comes with the chosen meters
+    expect(await filtered(499)).toBe(500);
+    expect(await filtered(500)).toBeUndefined();
   });
 });

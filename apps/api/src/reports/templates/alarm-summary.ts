@@ -1,4 +1,10 @@
-import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { metersBefore, type ReportModel, type ReportParams } from '@qtech-ems/contracts';
+import {
+  inDeviceTimes,
+  placeIndex,
+  placeTimes,
+  raisedBeforeReplaced,
+} from '../../alarms/alarm-places';
 import { isCountedAd3 } from '../../topology/topology.mapping';
 import type { ReportRequester, ReportTemplate } from '../report.model';
 import {
@@ -46,12 +52,33 @@ async function build(
   const now = ports.now();
   const w = await reportWindowFor(ports, params, now, signal);
   const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
-  const scope = listScope(snap, params.sources);
+  // F-11: a place also counts what its earlier meters raised while they were there
+  const links = (await abortable(signal, async () => ports.places?.(snap.siteId, signal))) ?? [];
+  const places = placeIndex(links);
+  // an old meter chosen together with its place is not left out: it is in the place's figures
+  const partOf = new Map(
+    [...places.startedBy.keys()]
+      .filter((id) => !places.endedBy.has(id))
+      .flatMap((id) => metersBefore(id, places.live).map((old) => [old, id] as const)),
+  );
+  const scope = listScope({ ...snap, partOf }, params.sources);
   const explicit = params.sources.length > 0;
   const names = new Map(snap.devices.map((d) => [d.id, d.name]));
   const active = new Set(scope.active.map((d) => d.id));
+  const placed = new Set(snap.nodes.map((n) => n.deviceId));
+  const standing = (id: string): boolean =>
+    placed.has(id) && snap.devices.some((d) => d.id === id && d.enabled);
+  const times = explicit ? placeTimes([...active], links, standing) : [];
+  const wanted = [...new Set(times.map((t) => t.deviceId))];
   const inScope = (a: AlarmRow): boolean =>
-    explicit ? active.has(a.deviceId) : !scope.allRetired.has(a.deviceId);
+    explicit
+      ? inDeviceTimes(
+          times,
+          a.deviceId,
+          a.startedAt,
+          a.state === 'active' || a.acknowledgedAt === null,
+        )
+      : !scope.allRetired.has(a.deviceId) || raisedBeforeReplaced(a.deviceId, a.startedAt, places);
 
   // Alarms raised in the period: started inside it (the port reads only those); `info` and suppressed alarms are
   // not counted (AD-B3).
@@ -65,7 +92,7 @@ async function build(
             siteId: snap.siteId,
             from: new Date(w.from),
             to: new Date(w.to),
-            ...(explicit && active.size <= FILTER_DEVICES_MAX ? { deviceIds: [...active] } : {}),
+            ...(explicit && wanted.length <= FILTER_DEVICES_MAX ? { deviceIds: wanted } : {}),
             after,
           },
           signal,
