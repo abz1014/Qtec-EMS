@@ -27,7 +27,9 @@ describe('the line of a report about a replaced meter', () => {
       { from: at(`${from}T00:00:00+05:00`), to: at(`${to}T00:00:00+05:00`) } as never,
       at('2026-12-01T00:00:00+05:00'),
     );
-  const said = (missing: string) => [`Meter replaced on 01 Nov 00:00: a by b; no data for ${missing}.`];
+  const said = (missing: string) => [
+    `Meter replaced on 01 Nov 00:00: a by b; no data for ${missing}.`,
+  ];
 
   it('counts only the part of the time with no meter that lies in the period', () => {
     expect(line('2026-11-05', '2026-11-06')).toEqual(said('1 day'));

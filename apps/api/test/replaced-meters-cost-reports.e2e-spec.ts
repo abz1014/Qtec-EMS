@@ -475,7 +475,8 @@ describe('replaced meters: cost and reports', () => {
   it('a meter used again elsewhere is named only when its node is chosen', async () => {
     await tree('c', 'a');
     await links(CHAIN, false);
-    const line = '"a" was replaced on 1 Nov 00:00; what it measured after that is not counted at "left".';
+    const line =
+      '"a" was replaced on 1 Nov 00:00; what it measured after that is not counted at "left".';
     const [from, to] = [day('2026-10-31'), day('2026-11-03')];
     const said = (lines: string[]) => lines.filter((w) => w === line).length;
     for (const [node, times] of [
@@ -511,7 +512,10 @@ describe('replaced meters: cost and reports', () => {
       );
       const ports = app.get(ReportPortsService);
       const signal = new AbortController().signal;
-      expect((await ports.places('s1', signal)).map((l) => l.oldDeviceId).sort()).toEqual(['a', 'b']);
+      expect((await ports.places('s1', signal)).map((l) => l.oldDeviceId).sort()).toEqual([
+        'a',
+        'b',
+      ]);
       const energy = await ports.nodeEnergy(
         {
           siteId: 's1',
