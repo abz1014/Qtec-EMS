@@ -27,7 +27,7 @@ describe('held readings: replaced meters', () => {
     ['a', 29, 45], // began at the place, ends after the change
     ['a', 35, 36], // after it left
     ['b', 5, 6], // on the bench
-    ['b', 39, 41], // began before its start
+    ['b', 39, 41], // began before its start, ends in its time
     ['b', 50, 51], // in its time
     ['d', 20, 21], // in no link
   ];
@@ -184,7 +184,8 @@ describe('held readings: replaced meters', () => {
     expect(seen('a29')).toEqual(['Compressor (PM-07)', { deviceId: 'b', until: t(30) }]);
     expect(seen('a35')).toEqual(['PM-07', { deviceId: null, until: t(30) }]);
     expect(seen('b5')).toEqual(['PM-31', { deviceId: null, until: null }]);
-    expect(seen('b39')).toEqual(['PM-31', { deviceId: null, until: null }]);
+    // minute 40, after its start, counts at the place
+    expect(seen('b39')).toEqual(['PM-31', { deviceId: 'b', until: null }]);
     expect(seen('b50')).toEqual(['PM-31', { deviceId: 'b', until: null }]);
     expect(seen('d20')).toEqual(['PM-90', undefined]);
     const one = await get<HeldEnergy>(`/energy-guard/held/${byName.get('a10')!.id}`);
@@ -193,20 +194,27 @@ describe('held readings: replaced meters', () => {
 
   it('notes a place with each meter for its own time only', async () => {
     await swap();
-    expect(await notes('b')).toEqual([heldLine(3, 'Compressor, Compressor (PM-07)')]);
+    expect(await notes('b')).toEqual([heldLine(4, 'Compressor, Compressor (PM-07)')]);
     // the old meter alone: its time at the place; the place asked with it: nothing twice
     expect(await notes('a')).toEqual([heldLine(2, 'Compressor (PM-07)')]);
-    expect(await notes('a,b')).toEqual([heldLine(3, 'Compressor, Compressor (PM-07)')]);
-    expect(await notes('b,d')).toEqual([heldLine(4, 'Compressor, Compressor (PM-07), PM-90')]);
+    expect(await notes('a,b')).toEqual([heldLine(4, 'Compressor, Compressor (PM-07)')]);
+    expect(await notes('b,d')).toEqual([heldLine(5, 'Compressor, Compressor (PM-07), PM-90')]);
     // a period after the change holds nothing of the old meter
-    expect(await notes('b', 30, 60)).toEqual([heldLine(1, 'Compressor')]);
+    expect(await notes('b', 30, 60)).toEqual([heldLine(2, 'Compressor')]);
     expect(await notes('b', 0, 30)).toEqual([heldLine(2, 'Compressor (PM-07)')]);
   });
 
   it('keeps the link end when the old meter is switched on again or has no date', async () => {
     await swap(false);
-    expect(await notes('b')).toEqual([heldLine(3, 'Compressor, Compressor (PM-07)')]);
+    expect(await notes('b')).toEqual([heldLine(4, 'Compressor, Compressor (PM-07)')]);
     expect(await notes('a')).toEqual([heldLine(2, 'Compressor (PM-07)')]);
+  });
+
+  it('notes the old meter up to the end of its link, also when its retirement date is earlier', async () => {
+    await link('a', 'b', 30, 40);
+    await retire('a', 20);
+    expect(await notes('a')).toEqual([heldLine(2, 'Compressor (PM-07)')]);
+    expect(await notes('b', 25, 30)).toEqual([heldLine(1, 'Compressor (PM-07)')]);
   });
 
   it('takes the meters of a chain one after the other, and ignores an undone link', async () => {
@@ -220,12 +228,14 @@ describe('held readings: replaced meters', () => {
     try {
       expect(await listed('&deviceId=c')).toEqual(['a10', 'a29', 'b50', 'c59', 'c70']);
       expect(await notes('c', 0, 90)).toEqual([
-        heldLine(4, 'Compressor, Compressor (PM-07), Compressor (PM-31)'),
+        heldLine(5, 'Compressor, Compressor (PM-07), Compressor (PM-31)'),
       ]);
       await db.query(
         `UPDATE app.meter_replacement SET undone_at = now() WHERE old_device_id = 'b'`,
       );
       expect(await listed('&deviceId=c')).toEqual(['c59', 'c70']);
+      // the link before it still stands: b has the jumps of a again
+      expect(await listed('&deviceId=b')).toEqual(['a10', 'a29', 'b39', 'b5', 'b50', 'b57']);
     } finally {
       await db.query(`UPDATE app.hierarchy_node SET device_id = 'b' WHERE id = 'place'`);
     }
@@ -248,7 +258,7 @@ describe('held readings: replaced meters', () => {
       );
     const waiting = (n: number) =>
       `${n} decisions on held readings were not in the totals yet when this report was made.`;
-    expect(await notes('b')).toEqual([waiting(3)]);
+    expect(await notes('b')).toEqual([waiting(4)]);
     expect(await notes('a')).toEqual([waiting(2)]);
     const log = await get<HeldEnergyPage>('/energy-guard/reviews?deviceId=b');
     expect(log.items.map(jumpName).sort()).toEqual(['a10', 'a29', 'b39', 'b5', 'b50']);
@@ -277,4 +287,62 @@ describe('held readings: replaced meters', () => {
       expect((await held()).total).toBe(6);
     },
   );
+
+  // by hand: 6,030 kWh over the minutes 00:20 to 00:49 is 201 kWh a minute; the 20 from the change on are 4,020
+  it('notes a jump that the new meter began before its start, until the place counts its energy', async () => {
+    await db.query('DELETE FROM energy_held');
+    await db.query(`UPDATE energy_guard_setting SET effective_from = '2000-01-01+00'`);
+    await db.query(`UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00'`);
+    await db.query(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       VALUES ($1, $3, 100, 0), ($2, $3, 6130, 0)`,
+      [t(20), t(50), tags.get('b')],
+    );
+    await link('a', 'b', 30, 30);
+    await retire('a', 30);
+    const refresh = async () => {
+      for (const cagg of ['energy_1h', 'energy_1d'])
+        await db.query(
+          `CALL refresh_continuous_aggregate('${cagg}', '2025-03-01+00'::timestamptz, '2025-04-01+00'::timestamptz)`,
+        );
+    };
+    await db.query('SELECT ems_compute_energy_tag($1, $2::timestamptz, now())', [
+      tags.get('b'),
+      t(19),
+    ]);
+    await refresh();
+    const placeKwh = async () => {
+      const r = await get<{ devices: { deviceId: string; total: number | null }[] }>(
+        `/energy/nodes?grain=hour&from=${t(0)}&to=${t(60)}`,
+      );
+      return r.devices.find((d) => d.deviceId === 'b')?.total ?? 0;
+    };
+
+    expect(await listed('&deviceId=b')).toEqual(['b20']);
+    expect(await notes('b')).toEqual([heldLine(1, 'Compressor')]);
+    expect(await placeKwh()).toBe(0);
+
+    const [item] = (await held('&deviceId=b')).items;
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/energy-guard/held/${item!.id}/review`,
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        decision: 'accept',
+        note: 'checked',
+        previousValue: item!.previous.value,
+        currentValue: item!.current.value,
+      }),
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await notes('b')).toEqual([
+      '1 decision on held readings was not in the totals yet when this report was made.',
+    ]);
+    expect(await placeKwh()).toBe(0);
+
+    await db.query(`CALL ems_late_data_job(0, '{}'::jsonb)`);
+    await refresh();
+    expect(await notes('b')).toEqual([]);
+    expect(await placeKwh()).toBe(4020);
+  });
 });

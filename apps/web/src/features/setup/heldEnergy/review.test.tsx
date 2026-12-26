@@ -434,3 +434,28 @@ describe('a note at a place with replaced meters', () => {
     expect(note()).not.toHaveTextContent('below');
   });
 });
+
+describe('the meter filter at a place with replaced meters', () => {
+  const place = { deviceId: 'mtr-1', until: iso(NOW - 3 * HOUR) };
+  const old = { deviceId: 'mtr-old', deviceEnabled: false };
+  const atPlace = () => item(NOW - 4 * HOUR, { ...old, deviceName: 'Compressor (PM-07)', place });
+  const later = () =>
+    item(NOW - HOUR, { ...old, deviceName: 'PM-07', place: { ...place, deviceId: null } });
+
+  it.each([
+    ['first', [atPlace, later]],
+    ['last', [later, atPlace]],
+  ])('keeps the place in the name of an old meter, its place row %s', async (_order, rows) => {
+    const { qc } = backend('engineer', list(rows.map((r) => r())).override);
+    wrap(qc, <HeldEnergyPage />);
+    await settled(qc);
+    const filter = screen.getByRole('combobox', { name: 'Meter' });
+    await waitFor(() =>
+      expect(
+        within(filter)
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toContain('Compressor (PM-07) (retired)'),
+    );
+  });
+});
