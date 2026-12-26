@@ -12,6 +12,7 @@ import {
   TariffDocSchema,
   unallocatedNote,
   windowOnProductionDay,
+  DEMAND_REGISTER_KEYS,
   type CostResponse,
   type PeriodCut,
   type MissingReason,
@@ -64,6 +65,8 @@ export function costBucketState(
   from: number,
   to: number,
   now: number = Date.now(),
+  /** The meter's retirement date, when it falls inside the window: the hour that holds it ends there. */
+  until: number = Infinity,
 ): { counted: boolean; complete: boolean } {
   const t = Date.parse(b.ts);
   if (t < Math.ceil(from / HOUR_MS) * HOUR_MS || t >= to) return { counted: false, complete: true };
@@ -71,14 +74,17 @@ export function costBucketState(
   // as `hoursIn` in cost.calc.ts does not call it missing either
   if (t + HOUR_MS > now) return { counted: true, complete: true };
   if (t + HOUR_MS <= to) return { counted: true, complete: b.complete };
-  const expected = Math.max(0, Math.min(60, Math.floor((now - t) / 60_000)));
+  const expected = Math.max(
+    0,
+    Math.min(60, Math.floor((Math.min(now, until + 59_999) - t) / 60_000)),
+  );
   return {
     counted: true,
     complete: b.nGap === 0 && b.nReset === 0 && b.minutes >= expected,
   };
 }
 /** Demand keys in order of preference (meter demand register, its peak register, instantaneous power). */
-export const COST_DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
+export const COST_DEMAND_KEYS = DEMAND_REGISTER_KEYS;
 const MAX_NODES = 50;
 /** Warnings that would contradict "not counted after the retirement date" (no energy or demand is expected then). */
 /** The coverage note (OD-11) would say "0 of 1 meter" for a meter that is out of scope. */
@@ -268,6 +274,7 @@ export class CostService {
       q.from,
       q.to,
       warnings,
+      new Map(state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : []))),
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
@@ -371,7 +378,14 @@ export class CostService {
   }
 
   /** Hourly kWh summed over the devices, in windows of at most 62 days (the hour-grain limit). */
-  private async hourlyEnergy(deviceIds: string[], from: Date, to: Date, warnings: string[]) {
+  private async hourlyEnergy(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+    warnings: string[],
+    /** retirement date by meter: the hour that holds it ends there */
+    retiredAt: ReadonlyMap<string, number>,
+  ) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
       for (const { s, e } of hourChunks(from.getTime(), to.getTime())) {
@@ -421,7 +435,8 @@ export class CostService {
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
-        const state = costBucketState(b, from.getTime(), to.getTime());
+        const until = dv && retiredAt.get(dv.deviceId);
+        const state = costBucketState(b, from.getTime(), to.getTime(), Date.now(), until);
         if (!state.counted) continue;
         if (dv) {
           const l = shares.get(dv.deviceId) ?? [];

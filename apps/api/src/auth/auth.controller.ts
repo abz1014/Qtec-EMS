@@ -1,10 +1,12 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
   HttpCode,
+  HttpException,
   Inject,
   NotFoundException,
   Param,
@@ -166,10 +168,16 @@ export class AuthController {
     try {
       r = await this.auth.changePassword(
         req.user.id,
+        req.session.id,
         parsed.data.currentPassword,
         parsed.data.newPassword,
         req.ip ?? null,
         req.headers['user-agent'] ?? null,
+        this.audit.event(req, {
+          action: 'password_change',
+          targetType: 'user',
+          targetId: req.user.id,
+        }),
       );
     } catch (err) {
       if (err instanceof PasswordPolicyError || err instanceof PasswordHistoryUnavailableError) {
@@ -182,14 +190,29 @@ export class AuthController {
       }
       throw err;
     }
-    if (!r.ok) throw new BadRequestException('Current password is incorrect');
+    if (!r.ok) {
+      if (r.reason === 'throttled') {
+        reply.header('retry-after', '900');
+        // not 401: the caller is signed in, and stays signed in
+        throw new HttpException('Too many attempts, try again later', 429);
+      }
+      if (r.reason === 'changed') {
+        throw new ConflictException(
+          'Your account was changed while you were saving, so your password was not changed. Sign in again.',
+        );
+      }
+      if (r.reason === 'bad_current' && r.user) {
+        await this.audit.record(req, {
+          action: r.locked ? 'login_locked' : 'login_fail',
+          targetType: 'user',
+          targetId: r.user.id,
+          detail: { reason: r.locked ? 'locked' : 'invalid', via: 'password_change' },
+        });
+      }
+      throw new BadRequestException('Current password is incorrect');
+    }
     this.setSessionCookie(reply, r.token);
     reply.header('cache-control', 'no-store');
-    await this.audit.record(req, {
-      action: 'password_change',
-      targetType: 'user',
-      targetId: req.user.id,
-    });
   }
 
   private me(user: {

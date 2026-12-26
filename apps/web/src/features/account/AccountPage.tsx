@@ -6,7 +6,7 @@ import { ROLE_LABEL, useAuth } from '@/app/auth';
 import { Button, EmptyState, Field, HScroll, Panel, Pill, Skeleton, TextInput } from '@/design';
 import { ApiError, api } from '@/shared/api/client';
 import { SITE_TZ } from '@/shared/lib/time';
-import { errorText } from './errors';
+import { errorText, writeErrorText } from './errors';
 import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const fmt = new Intl.DateTimeFormat('en-GB', {
@@ -34,7 +34,7 @@ function ChangePassword() {
       setNote({ ok: true, text: 'Password changed. Your other sessions were signed out.' });
       void qc.invalidateQueries({ queryKey: SESSIONS_KEY });
     },
-    onError: (e) => setNote({ ok: false, text: errorText(e) }),
+    onError: (e) => setNote({ ok: false, text: writeErrorText(e) }),
   });
   const mismatch = again.length > 0 && again !== next;
   const tooShort = next.length > 0 && next.length < PASSWORD_MIN_LENGTH_FLOOR;

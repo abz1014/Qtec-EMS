@@ -6,6 +6,7 @@ import type { HistoryRepository } from '../history/history.repository';
 import type { SettingsService } from '../settings/settings.service';
 import { DemandController } from './demand.controller';
 import { DemandService } from './demand.service';
+import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 
 const node = (id: string, parentId: string | null, kind: string, extra = {}) => ({
   id,
@@ -48,7 +49,15 @@ function service(onRead: () => void) {
   const settings = {
     demandSetup: async () => ({ intervalMin: 30, method: 'fixed' }),
   } as unknown as SettingsService;
-  return { demand: new DemandService(hierarchy, history, settings), seen };
+  return {
+    demand: new DemandService(
+      hierarchy,
+      history,
+      settings,
+      new UnsupportedMeterReplacementRepository(),
+    ),
+    seen,
+  };
 }
 
 const year = { from: new Date('2025-09-01T00:00:00Z'), to: new Date('2026-09-30T00:00:00Z') };

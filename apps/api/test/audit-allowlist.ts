@@ -4,6 +4,14 @@
  * own PR, or be added here with a reason a reviewer accepts.
  */
 export const AUDIT_ALLOWLIST: Record<string, string> = {
+  'PATCH /users/:id':
+    'Audited in UsersService.update (user_update), in the same transaction as the change.',
+  'DELETE /users/:id/sessions':
+    'Audited in UsersService.revokeSessions (user_sessions_revoke), in the same transaction as the change.',
+  'POST /users':
+    'Audited in UsersService.create (user_create), in the same transaction as the new row.',
+  'POST /users/:id/password':
+    'Audited in UsersService.resetPassword (user_password_reset), in the same transaction as the change.',
   'PUT /hierarchy':
     'Audited in HierarchyService.save (action hierarchy.save), the controller only delegates.',
   'PUT /weather/location':

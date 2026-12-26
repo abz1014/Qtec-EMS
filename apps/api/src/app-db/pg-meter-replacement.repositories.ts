@@ -3,16 +3,22 @@ import { MeterReplacementRepository, MeterReplacementRow } from './meter-replace
 
 /** PostgreSQL meter replacement links (migration 0036). Read only. */
 export class PgMeterReplacementRepository extends MeterReplacementRepository {
+  /** Once the table was seen it is not asked about again, so a request costs one query. */
+  private there = false;
+
   constructor(private readonly db: AppDbService) {
     super();
   }
 
-  async list(siteId: string): Promise<MeterReplacementRow[] | 'not_available'> {
+  async list(siteId?: string): Promise<MeterReplacementRow[] | 'not_available'> {
     // asked first, so that a database without migration 0036 logs no error on the server
-    const [table] = await this.db.query<{ there: boolean }>(
-      `SELECT to_regclass('app.meter_replacement') IS NOT NULL AS there`,
-    );
-    if (!table?.there) return 'not_available';
+    if (!this.there) {
+      const [table] = await this.db.query<{ there: boolean }>(
+        `SELECT to_regclass('app.meter_replacement') IS NOT NULL AS there`,
+      );
+      if (!table?.there) return 'not_available';
+      this.there = true;
+    }
     return this.db.query<MeterReplacementRow & Record<string, unknown>>(
       `SELECT id, site_id AS "siteId", node_id AS "nodeId",
               old_device_id AS "oldDeviceId", new_device_id AS "newDeviceId",
@@ -28,9 +34,9 @@ export class PgMeterReplacementRepository extends MeterReplacementRepository {
               created_by AS "createdBy", created_at AS "createdAt",
               undone_by AS "undoneBy", undone_at AS "undoneAt"
          FROM app.meter_replacement
-        WHERE site_id = $1
+        WHERE $1::text IS NULL OR site_id = $1
         ORDER BY old_end_at, created_at, id`,
-      [siteId],
+      [siteId ?? null],
     );
   }
 }
