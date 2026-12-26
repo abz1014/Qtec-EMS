@@ -59,10 +59,15 @@ async function build(
     ...spareNotes(placed, params.sources, w),
   ];
 
-  // replaced meters that had left their place before the period: no energy is no lost link
-  const gone = new Set(
-    links.filter((l) => new Date(l.oldEndAt).getTime() <= w.from).map((l) => l.oldDeviceId),
-  );
+  // replaced meters that had left their place before the period, or had not come to it: no energy is no lost link.
+  // (The newest meter of a place means the place with its history, so only an old meter can be "not there yet".)
+  const old = new Set(links.map((l) => l.oldDeviceId));
+  const gone = new Set([
+    ...links.filter((l) => new Date(l.oldEndAt).getTime() <= w.from).map((l) => l.oldDeviceId),
+    ...links
+      .filter((l) => old.has(l.newDeviceId) && new Date(l.newStartAt).getTime() >= w.to)
+      .map((l) => l.newDeviceId),
+  ]);
 
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
     .emissionFactorKgPerKwh;

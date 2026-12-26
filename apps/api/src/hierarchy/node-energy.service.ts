@@ -291,8 +291,9 @@ export class NodeEnergyService {
 
     const links = q.places ? await placeLinks(this.replacements) : [];
     // a replaced meter has lost its node: a report that picks it alone still needs its figures
-    if (q.ownRows && !deviceOnly) {
-      const old = links.map((l) => l.oldDeviceId).filter((d) => known.has(d));
+    if (q.ownRows && !deviceOnly && siteId !== null) {
+      const own = q.places ? await placeLinks(this.replacements, siteId) : [];
+      const old = own.map((l) => l.oldDeviceId).filter((d) => known.has(d));
       wanted = [...new Set([...wanted, ...old])];
     }
     const tags = await findPlaceTags(
@@ -433,10 +434,21 @@ export class NodeEnergyService {
       const complete = list.length > 0 && list.every((b) => b.complete);
       // a meter retired inside the window is judged up to its retirement date (owner answer D4)
       const until = cutAt(u.deviceId).countedUntil;
+      // an old meter asked for alone that itself took over: its first day or month row carries the label of the whole
+      // day or month, but holds only the time from the take-over, so it is measured from there
+      const took = links.some((l) => l.oldDeviceId === u.deviceId)
+        ? links.find((l) => l.newDeviceId === u.deviceId)
+        : undefined;
+      const measured = took
+        ? list.map((b) => ({
+            ...b,
+            ts: Math.max(Date.parse(b.ts), new Date(took.newStartAt).getTime()),
+          }))
+        : list;
       const share =
         total === null
           ? null
-          : coverageShare(list, {
+          : coverageShare(measured, {
               from: q.from.getTime(),
               to: q.to.getTime(),
               now: Date.now(),
