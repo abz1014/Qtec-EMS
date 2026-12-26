@@ -106,6 +106,8 @@ async function make(
     noWait?: boolean;
     /** Devices that have no demand tag at all (never report `p_dmd_present`). */
     noDemandTag?: string[];
+    /** Tags of a meter, where its own reference values matter (default: the demand tag only). */
+    tags?: Record<string, { key: string; unit: string; meta: Record<string, unknown> }[]>;
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
@@ -265,10 +267,12 @@ async function make(
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
     {
-      listTags: jest.fn(async (id: string) =>
-        opts.noDemandTag?.includes(id)
-          ? []
-          : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
+      listTags: jest.fn(
+        async (id: string) =>
+          opts.tags?.[id] ??
+          (opts.noDemandTag?.includes(id)
+            ? []
+            : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }]),
       ),
       eventsSince: jest.fn(async (_t: string, _i: string, kinds: readonly string[]) =>
         kinds.includes('line_down') && !kinds.includes('counter_reset')
@@ -1596,6 +1600,95 @@ describe('AlarmEngineService', () => {
         expect(done.slice(0, 3)).toEqual(['first', 'incident', 'second']);
       });
 
+      const change = (f: Fixture, id: string, key: string, run: () => Promise<unknown>) =>
+        (f.host as any).enqueueState(id, 'dropout', `dropout ${key}`, run);
+
+      it('is not proven by a new row when it is a change: stored rows may be locked (F-9)', async () => {
+        const { f, done, stored } = await start();
+        change(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        pickup(f, 'b', 'k2', stored('k2'));
+        await pass(f, 60);
+        expect(f.host.deadLettered()).toBe(0);
+        expect(done).toEqual([]);
+      });
+
+      it('is proven for a change by another change', async () => {
+        const { f, done, stored } = await start();
+        change(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        change(f, 'b', 'k2', stored('k2'));
+        await pass(f, 30);
+        expect(f.host.deadLettered()).toBe(1);
+        expect(done).toEqual(['k2']);
+      });
+
+      it("is never proven by the engine's own record of the failure", async () => {
+        const { f } = await start();
+        pickup(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        await pass(f, 60);
+        expect(f.host.deadLettered()).toBe(0);
+      });
+
+      it('loses its proof at another kind of error', async () => {
+        const { f } = await start();
+        let proofs = 0;
+        let refused = false;
+        pickup(f, 'a', 'k1', async () => {
+          if (proofs > 0 && !refused) {
+            refused = true;
+            throw away('ECONNREFUSED');
+          }
+          throw bad();
+        });
+        pickup(f, 'b', 'k2', async () => void (proofs += 1));
+        await pass(f, 60);
+        expect(refused).toBe(true);
+        expect(f.host.deadLettered()).toBe(0);
+      });
+
+      it('is tried again before the other one that failed too', async () => {
+        const { f } = await start();
+        const tried: string[] = [];
+        for (const [id, key] of [
+          ['a', 'k1'],
+          ['b', 'k2'],
+        ] as const)
+          pickup(f, id, key, async () => {
+            tried.push(key);
+            throw bad();
+          });
+        await pass(f, 20);
+        const first = tried.indexOf('k2');
+        expect(first).toBeGreaterThan(0);
+        expect(tried[first + 1]).toBe('k1');
+      });
+
+      it('thrown out while the other one runs, takes no good record with it', async () => {
+        const { f, done, stored } = await start();
+        f.instances['touch']!.mockImplementation(async () => {
+          throw bad();
+        });
+        (f.host as any).enqueueTouch('k1', 'a', 1);
+        let once = false;
+        pickup(f, 'b', 'k2', async () => {
+          if (!once) {
+            once = true;
+            // what a full queue does to a value refresh
+            (f.host as any).queue.splice(1, 1);
+            throw bad();
+          }
+          done.push('k2');
+        });
+        enqueue(f, 'w', stored('w'));
+        await pass(f, 20);
+        expect(done).toEqual(['k2', 'w']);
+      });
+
       it.each([
         ['the other one fails the same way (the alarm table is held up)', bad()],
         ['the other one finds the database gone', away('ECONNREFUSED')],
@@ -1647,6 +1740,32 @@ describe('AlarmEngineService', () => {
       expect(last).toHaveLength(1);
       expect(last[0].to).toBe(f.now.t);
       expect(last[0].from).toBeLessThanOrEqual(T0);
+    });
+
+    it.each([
+      ['72 hours after the first', 72 * 3600_000, 0],
+      ['half an hour after it, but ending more than 24 hours after it began', 1800_000, 30],
+    ])('a loss %s gets a window of its own', async (_name, alive, silentHours) => {
+      const puts: [string, unknown][] = [];
+      jest.useFakeTimers({ now: T0 });
+      const f = await make({ puts, history: () => [], heartbeat: T0 - 600_000 });
+      quiet(f);
+      const lose = async () => {
+        enqueue(f, 'pickup k', async () => {
+          throw away('42501', 'permission denied for table alarm');
+        });
+        await jest.advanceTimersByTimeAsync(120_000);
+        await f.host.writeHeartbeat();
+      };
+      f.now.t += 3600_000;
+      puts.length = 0;
+      await lose();
+      f.now.t += alive;
+      await f.host.writeHeartbeat();
+      f.now.t += silentHours * 3600_000;
+      await lose();
+      const windows = puts.filter((p) => p[0] === PENDING_KEY).map((p) => (p[1] as any).windows);
+      expect(windows.at(-1)).toHaveLength(2);
     });
 
     it('a write that can never succeed puts no time on record', async () => {
@@ -3471,6 +3590,124 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(await calls(T0 - 4 * M + 45_000)).toBe(0);
     // one that began in a later minute is not it
     expect(await calls(T0 - 3 * M + 45_000)).toBe(1);
+  });
+
+  describe('a replay over a row the live engine stored and that is still on (F-9)', () => {
+    const INC = '0f0f0f0f-0000-4000-8000-000000000001';
+    const on = (over: Record<string, unknown> = {}) =>
+      openRow({ startedAt: new Date(T0 - 9 * M), incidentId: INC, ...over });
+    const replay = async (opts: Parameters<typeof make>[0]) => {
+      const f = await make({ heartbeat: T0 - 10 * M, noWait: true, ...opts });
+      f.instances['storeCleared'] = jest.fn(async () => undefined);
+      await f.host.ready;
+      await f.host.flush();
+      return f;
+    };
+
+    it('the next alarm of the rule still gets its incident', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90, 7: 90, 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+        listRows: (filter) => (filter.startedFrom ? [on()] : []),
+      });
+      expect(userPickups(f)).toHaveLength(1);
+      expect(f.incidents['attach']!.mock.calls.length).toBeGreaterThan(0);
+      expect(f.incidents['create']).toHaveBeenCalled();
+    });
+
+    it('another meter in the same incident still opens it', async () => {
+      const f = await replay({
+        devices: ['m1', 'm2'],
+        history: (from, to) => [
+          ...history({ 9: 150, 8: 90 })(from, to),
+          ...history({ 9: 150, 8: 90 }, 'm2')(from, to),
+        ],
+        listRows: (filter) => (filter.startedFrom ? [on()] : []),
+      });
+      expect(userPickups(f).map((p) => p.deviceId)).toEqual(['m2']);
+      expect(f.incidents['create']).toHaveBeenCalledTimes(1);
+    });
+
+    it('matches up to the minute after it began, not two', async () => {
+      const at = async (ago: number) => {
+        const f = await replay({
+          history: history({ [ago]: 150 }),
+          listRows: (filter) => (filter.startedFrom ? [on()] : []),
+        });
+        return userPickups(f).length;
+      };
+      expect(await at(8)).toBe(0);
+      expect(await at(7)).toBe(1);
+    });
+
+    it('never matches an alarm that had ended before the row began', async () => {
+      const f = await replay({
+        rules: [ruleRec({}, { delayOnS: 60 })],
+        history: history({ 9: 150, 8: 90, 7: 90 }),
+        listRows: (filter) =>
+          filter.startedFrom ? [on({ startedAt: new Date(T0 - 8 * M + 20_000) })] : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
+
+    it('is found for a meter whose rule is split into its own group', async () => {
+      const nominal = (v: number) => [
+        { key: 'v_an', unit: 'V', meta: { nominal: v, tolerance_pct: 5 } },
+      ];
+      const f = await replay({
+        rules: [ruleRec({ kind: 'voltage_ln', legacy: true, doc: {} })],
+        devices: ['m1', 'm2'],
+        tags: { m1: nominal(230), m2: nominal(120) },
+        history: history({ 9: 150, 8: 120, 7: 120, 6: 120 }, 'm2'),
+        listRows: (filter) =>
+          filter.startedFrom
+            ? [
+                on({
+                  deviceId: 'm2',
+                  kind: 'voltage_ln',
+                  level: 'hihi',
+                  startedAt: new Date(T0 - 3 * M),
+                }),
+              ]
+            : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
+
+    it('is found for a demand rule, whose levels are stored under other names', async () => {
+      const doc = {
+        schemaVersion: 1,
+        id: RULE_ID,
+        type: 'demand_mdi',
+        name: 'Demand',
+        enabled: true,
+        priority: 'high',
+        scope: { kind: 'all' },
+        delayOnS: 0,
+        delayOffS: 0,
+        source: { mode: 'meter', deviceId: 'm1' },
+        warnPct: 80,
+      };
+      const demand = (ago: number, avg: number) => ({
+        bucketMs: T0 - ago * M,
+        deviceId: 'm1',
+        tagKey: 'p_dmd_present',
+        avg,
+        quality: 0,
+      });
+      const f = await replay({
+        rules: [ruleRec({ kind: 'demand_mdi', doc })],
+        contractMdiKw: 100,
+        history: (from, to) =>
+          [demand(9, 85), demand(8, 10), demand(7, 10), demand(6, 10)].filter(
+            (r) => r.bucketMs >= from && r.bucketMs < to,
+          ),
+        listRows: (filter) =>
+          filter.startedFrom
+            ? [on({ kind: 'demand_mdi', tagKey: 'p_dmd_present', startedAt: new Date(T0 - 3 * M) })]
+            : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {

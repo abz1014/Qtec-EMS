@@ -343,6 +343,8 @@ interface Job {
 
 /** After this long on one record, another, independent one is tried past it. */
 const STUCK_MS = 10 * 60_000;
+/** Two losses at most this far apart share one window (a longer one would be cut to its newest 24 hours). */
+const LOSS_JOIN_MS = 60 * 60_000;
 
 /** The engine key a job writes for (`<kind> <key>`, without the suffix of a replayed older occurrence). */
 const recordKey = (job: Job): string => job.label.slice(job.label.indexOf(' ') + 1).split('#')[0]!;
@@ -1402,7 +1404,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const to = Math.ceil(now / BUCKET_MS) * BUCKET_MS;
         if (to > from) {
           // the window of an earlier loss in this run grows: one window, not one per beat
-          const grown = this.pendingWindows.find((w) => w.to === this.lossEnd && !w.newest);
+          const grown = this.pendingWindows.find(
+            (w) =>
+              w.to === this.lossEnd &&
+              !w.newest &&
+              from - w.to <= LOSS_JOIN_MS &&
+              to - w.from <= this.catchUpCapMs,
+          );
           const win = grown ?? { from, to, truncated: false };
           const before = win.to;
           win.to = to;
@@ -2202,6 +2210,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       };
       const last = new Map<string, InstanceSnapshot>();
       const dup = new Set<string>();
+      /** The key of an alarm's stored rows in `stored`. */
+      const storedKey = (s: InstanceSnapshot): string => {
+        const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
+        return `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
+      };
       /** The stored row of a replayed pick-up: `link` rows came from an earlier catch-up (their incident link may be missing). */
       const isStored = (
         s: InstanceSnapshot,
@@ -2210,8 +2223,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         /** When the replayed alarm ended: a row that began only then or later is not this one. */
         endedAt = Infinity,
       ): { id: string | null; link: boolean; open: boolean } | null => {
-        const entry = this.ruleEntries.get(baseRuleId(s.ruleId)) ?? this.ruleEntries.get(s.ruleId);
-        const k = `${entry?.dbRuleId ?? ''}|${s.deviceId}|${dbLevel(s.ruleType, s.level)}`;
+        const k = storedKey(s);
         const near = stored.starts.get(k)?.find((r) => Math.abs(r.at - at) <= REPLAY_TICK_MS);
         if (near) return { id: near.id, link: !near.linked, open: near.open };
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
@@ -2224,8 +2236,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const early = delay > 0 ? BUCKET_MS : 0;
         const began = (ms: number) => Math.floor(ms / BUCKET_MS) * BUCKET_MS - early;
         // an alarm the live engine stored in the window and that is still on: the same row, its incident stays. The
-        // replay may stamp it a minute later (a minute that held both sides of the limit); any later than that is
-        // another alarm, a whole quiet minute lies between
+        // replay may stamp it a minute later (a minute that held both sides of the limit); any later is taken as
+        // another alarm
         const running = stored.running
           .get(k)
           ?.find(
@@ -2289,7 +2301,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
               // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
-            if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
+            if (c.alarmKey && incidentSkip.has(c.alarmKey)) {
+              // that row keeps the incident it has; the first other member opens this one
+              if (c.op === 'open') heldOpen.add(c.incident.id);
+              continue;
+            }
             const first = c.alarmKey !== undefined && heldOpen.delete(c.incident.id);
             commands.push({
               ...c,
@@ -2335,7 +2351,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             // by the end of the window is stored as history beside it; one still on then is skipped (answer 152).
             // The same in the newest window for one that had ended before the row the live engine stored there began:
             // on that row, its end would clear the later alarm.
-            const ruleKey = `${c.instance.ruleId}|${c.instance.deviceId}|${c.instance.level}`;
+            const ruleKey = storedKey(c.instance);
             const beside = newest
               ? end !== undefined && !!stored.running.get(ruleKey)?.some((r) => r.at >= end.at)
               : isActiveState(this.engine.snapshot(key)?.state ?? 'normal');
@@ -2354,6 +2370,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
             }
             dup.delete(key);
             dupRow.delete(key);
+            incidentSkip.delete(key);
             raised += 1;
             raisedKeys.add(applied(key));
           } else if (dup.has(key)) continue;
@@ -3662,7 +3679,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         }
         if (this.ahead?.job === job) {
           // it failed too: back behind the stuck one
-          this.queue.splice(0, 2, this.ahead.stuck, job);
+          // (the stuck one may have left the queue meanwhile: a value refresh goes first when it is full)
+          this.queue.shift();
+          const i = this.queue.indexOf(this.ahead.stuck);
+          this.queue.splice(i + 1, 0, job);
           this.ahead = undefined;
         } else if (away) this.tryAnother(job, e);
         await this.pause(Math.min(this.retryBaseMs * 2 ** (tries - 1), this.retryMaxMs));
@@ -3683,13 +3703,19 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     job.stuckSince ??= this.now();
     if (job.proven || this.now() - job.stuckSince < STUCK_MS) return;
+    const inserts = (j: Job) => j.steps?.[j.next]?.kind === 'pickup';
+    // a new row can be stored while the rows that are there are locked: only a write of the same sort proves anything,
+    // and never the engine's own record of this very failure
+    const proves = (j: Job) =>
+      !j.label.includes(SYSTEM_RULE_IDS.writeFailures) &&
+      (!job.steps || inserts(j) === inserts(job));
     const before = new Set([recordKey(job)]);
     let pick: number | undefined;
     for (let i = 1; i < this.queue.length; i++) {
       const j = this.queue[i]!;
       const key = recordKey(j);
       // (one that has not failed yet, if there is one: two bad records must not only try each other)
-      if (j.alarmId && !before.has(key) && (pick === undefined || !j.stalls)) {
+      if (j.alarmId && proves(j) && !before.has(key) && (pick === undefined || !j.stalls)) {
         pick = i;
         if (!j.stalls) break;
       }
