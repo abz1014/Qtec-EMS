@@ -13,12 +13,16 @@ import { errorText } from '@/features/account/errors';
 import { ApiError, NoNetworkError } from '@/shared/api/client';
 import { useHeldDetail, useReviewHeld } from '@/shared/energyReview/queries';
 import {
+  OUTSIDE_REJECT_TEXT,
+  PART_TEXT,
   UPDATE_TIME,
+  acrossChange,
   counterText,
   decisionText,
   durationText,
   jumpSentence,
   jumpText,
+  outsidePlace,
   toleranceText,
   totalsText,
   waitingSince,
@@ -228,6 +232,9 @@ function DecisionForm({
     wrong: decision === 'reject' && wrong === null ? 'Choose which reading is wrong.' : null,
     note: note.trim() === '' ? 'Write a note saying why.' : null,
   };
+  // a replaced meter (F-11): all, or part, of the jump can lie outside its time at the place
+  const outside = outsidePlace(h);
+  const across = acrossChange(h);
   const kind = review.isError ? failureKind(review.error) : null;
   // after "maybe saved", sending again waits until the item was read once more
   const blocked = kind === 'stale' || ((kind === 'saved' || kind === 'unknown') && !checked);
@@ -277,7 +284,11 @@ function DecisionForm({
           />
           <b>Accept, the energy is real</b>
         </label>
-        <p className="rep-hint hr-under">The energy is added to the totals.</p>
+        {!outside && (
+          <p className="rep-hint hr-under">
+            {across ? PART_TEXT : 'The energy is added to the totals.'}
+          </p>
+        )}
         <label className="hr-choice">
           <input
             type="radio"
@@ -354,20 +365,28 @@ function DecisionForm({
         title={decision === 'accept' ? 'Accept this energy?' : 'Reject this reading?'}
         onClose={() => setConfirming(false)}
       >
-        {decision === 'accept' ? (
-          <p>
-            {jumpText(h)} of {h.deviceName} will be added to the totals.
-          </p>
-        ) : (
-          wrong && (
-            <p>
-              The reading {reading(wrong)} will be ignored. Energy will be counted between the good
-              readings before and after it. If that is still too much, it is held again. Other held
-              readings that use the same reading are closed with it.
-            </p>
-          )
-        )}
-        <p>{UPDATE_TIME} Saved reports keep their figures. Your name and note are logged.</p>
+        {outside && <p>{totalsText(h)}</p>}
+        {outside && decision === 'reject' && <p>{OUTSIDE_REJECT_TEXT}</p>}
+        {decision === 'accept'
+          ? !outside && (
+              <p>
+                {across
+                  ? PART_TEXT
+                  : `${jumpText(h)} of ${h.deviceName} will be added to the totals.`}
+              </p>
+            )
+          : wrong && (
+              <p>
+                The reading {reading(wrong)} will be ignored.{' '}
+                {!outside &&
+                  'Energy will be counted between the good readings before and after it. If that is still too much, it is held again. '}
+                Other held readings that use the same reading are closed with it.
+              </p>
+            )}
+        <p>
+          {!outside && `${UPDATE_TIME} `}Saved reports keep their figures. Your name and note are
+          logged.
+        </p>
         <p>
           <b>This decision is final.</b>
         </p>
