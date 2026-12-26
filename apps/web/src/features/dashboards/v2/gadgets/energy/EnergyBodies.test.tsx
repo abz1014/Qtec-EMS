@@ -194,10 +194,20 @@ describe('energy gadgets', () => {
       body.devices[0].noCounter = [{ from, to: u.searchParams.get('to'), deviceId: 'a' }];
       return json(body);
     });
-    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }));
+    const register = vi.fn();
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }), register);
     expect(
-      await screen.findByText('The new meter does not measure reactive energy'),
+      await screen.findByText(
+        'a left out in 6 of 7 intervals: the new meter does not measure reactive energy.',
+      ),
     ).toBeInTheDocument();
+    const table = register.mock.calls.at(-1)![1] as { headers: string[]; rows: unknown[][] };
+    expect(table.headers.slice(4)).toEqual([
+      'kWh used for power factor',
+      'kvarh used for power factor',
+    ]);
+    expect(table.rows[0]!.slice(1)).toEqual([800, 600, 0.8, 800, 600]);
+    expect(table.rows[1]!.slice(1)).toEqual([800, 600, null, null, null]);
     const d = chart.calls.at(-1)!.data as {
       bars: Array<{ data: Array<number | null> }>;
       lines: Array<{ data: Array<number | null> }>;

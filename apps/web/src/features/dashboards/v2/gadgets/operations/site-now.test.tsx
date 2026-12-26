@@ -10,6 +10,7 @@ import {
   gadgetDoc,
   stubApi,
 } from '@/features/dashboards/gadgets/test-utils';
+import { TODAY_GAP, twoPlaces } from '@/features/dashboards/gadgets/pfPlaces.fixtures';
 import { SiteNowBody } from './SiteNowBody';
 
 const hier: HierarchyResponse = {
@@ -212,25 +213,8 @@ describe('F-10: Site now notes', () => {
   });
 });
 
-describe('Site now: a place whose new meter has no kvarh counter', () => {
-  it('gives no power factor for today and says why', async () => {
-    stubApi({
-      '/sites': () => [{ id: 's1', name: 'Site' }],
-      '/hierarchy': () => hier,
-      '/devices': () => [device('a', 'Feeder A')],
-      '/settings/site/s1': () => ({ contractMdiKw: null }),
-      '/overview': () => ({ generated_at: '', devices: [] }),
-      '/energy/nodes': (u) => {
-        const body = energyResponse(u, () => 1000) as {
-          devices: Array<{ noCounter?: unknown }>;
-        };
-        if (u.searchParams.get('tagKey') === 'e_react_del')
-          body.devices[0]!.noCounter = [
-            { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
-          ];
-        return body;
-      },
-    });
+describe('Site now: a place left out of the power factor', () => {
+  const renderIt = () => {
     const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
     render(
       <QueryClientProvider
@@ -241,14 +225,36 @@ describe('Site now: a place whose new meter has no kvarh counter', () => {
             doc={doc}
             period={doc.period ?? null}
             maximized={false}
-            sources={{ deviceIds: ['a'], groups: null }}
+            sources={{ deviceIds: ['a', 'b'], groups: null }}
           />
         </MemoryRouter>
       </QueryClientProvider>,
     );
+  };
+
+  it('averages the hours with both energies only, says how many, and names the place', async () => {
+    const lastHour = Date.parse('2026-12-02T11:00:00Z');
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      // the last hour has no kvarh for A and a large kWh: it must not reach the average
+      '/energy/nodes': (u) =>
+        twoPlaces(u, TODAY_GAP, (t, id, reactive) => {
+          if (id === 'b') return reactive ? 0 : 12_000;
+          if (t === lastHour) return reactive ? null : 80_000;
+          return reactive ? 6000 : 8000;
+        }),
+    });
+    renderIt();
     expect(
-      await screen.findByText(
-        'Today average not available: The new meter does not measure reactive energy',
+      await screen.findByText('Today average 0.98 (energy-weighted, over 10 hours)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Feeder A left out in 4 of 11 hours: the old meter does not measure reactive energy. The power factor covers only the used part.',
       ),
     ).toBeInTheDocument();
   });

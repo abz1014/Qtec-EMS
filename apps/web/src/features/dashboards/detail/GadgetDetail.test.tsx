@@ -15,6 +15,7 @@ import {
 } from '../gadgets/test-utils';
 import { GadgetDetail } from './GadgetDetail';
 import '../gadgets/builtin';
+import { TODAY_GAP, YESTERDAY_GAPS, twoPlaces } from '../gadgets/pfPlaces.fixtures';
 
 const charts = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
 vi.mock('@/design/charts/EChart', () => ({
@@ -476,8 +477,39 @@ describe('Power factor detail', () => {
     });
     renderDetail(pf());
     expect(
-      await screen.findByText(/The new meter does not measure reactive energy/),
+      await screen.findByText(/the new meter does not measure reactive energy/),
     ).toBeInTheDocument();
+  });
+
+  const both = () => ({ ...pf(), sources: srcAB });
+  const NOTE =
+    'Feeder A left out in 4 of 11 intervals: the old meter does not measure reactive energy. The figures here cover only the used part.';
+
+  it('two places, one left out until the change: chart, table, CSV and notes show the used part', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => twoPlaces(u, TODAY_GAP) });
+    renderDetail(both());
+    await summaryList();
+    const data = lastOption().series[0].data;
+    expect(data[0][1]).toBe(1); // B alone
+    expect(data[4][1]).toBeCloseTo(20 / Math.hypot(20, 6));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(
+      item('Data quality').getByText('11 of 11 intervals with both energies, not from every meter'),
+    ).toBeInTheDocument();
+    expect(item('Active energy').getByText('used part only')).toBeInTheDocument();
+    const lines = csv()[1].split('\r\n');
+    expect(lines[1]!.split(',').slice(1, 4)).toEqual(['12', '0', '1']);
+  });
+
+  it('two places, only yesterday: the comparison uses the used part, keeps its last point and says so', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => twoPlaces(u, YESTERDAY_GAPS) });
+    renderDetail(both());
+    await summaryList();
+    const before = lastOption().series[1].data;
+    expect(before[0][1]).toBe(1);
+    expect(before[10][1]).toBeCloseTo(20 / Math.hypot(20, 6));
+    expect(screen.getByText(`Yesterday: ${NOTE}`)).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
   });
 
   it('no-data path: a meter that does not measure the reactive energy has no power factor, not 1', async () => {

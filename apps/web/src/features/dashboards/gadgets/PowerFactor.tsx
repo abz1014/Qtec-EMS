@@ -4,7 +4,7 @@ import { QualityValue, Tooltip } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
 import { alignEnergy } from './model';
-import { pfSums } from './pfPlaces';
+import { leftOutNotes, pfSums, type LeftOut } from './pfPlaces';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -26,8 +26,10 @@ export interface PowerFactorData {
   /** Intervals where both energies were present / intervals so far. */
   usedBuckets: number;
   totalBuckets: number;
-  /** A meter change left a place out of some intervals (see `pfSums`); absent otherwise. */
-  why?: string;
+  /** Places a meter change left out of some intervals (see `pfSums`); absent otherwise. */
+  leftOut?: LeftOut[];
+  /** The lines that say so, with the meters' names. */
+  notes?: string[];
 }
 
 /**
@@ -39,11 +41,13 @@ export function buildPowerFactor(
   active: Parameters<typeof alignEnergy>[0],
   reactive: Parameters<typeof alignEnergy>[0],
   buckets: number[],
+  upTo = buckets.length,
 ): PowerFactorData {
-  const a = ids.map((id) => alignEnergy(active, id, buckets));
-  const r = ids.map((id) => alignEnergy(reactive, id, buckets));
+  const shown = buckets.slice(0, upTo);
+  const a = ids.map((id) => alignEnergy(active, id, shown));
+  const r = ids.map((id) => alignEnergy(reactive, id, shown));
   const reactiveMeasured = r.some((x) => x.measured);
-  const { kwh: sumA, kvarh: sumR, why } = pfSums(ids, active, reactive, buckets);
+  const { kwh: sumA, kvarh: sumR, leftOut } = pfSums(ids, active, reactive, buckets, upTo);
   let kwh = 0;
   let kvarh = 0;
   let used = 0;
@@ -58,8 +62,8 @@ export function buildPowerFactor(
     activeKwh: null,
     reactiveKvarh: null,
     usedBuckets: 0,
-    totalBuckets: buckets.length,
-    ...(why ? { why } : {}),
+    totalBuckets: shown.length,
+    ...(leftOut.length ? { leftOut } : {}),
   };
   if (!a.some((x) => x.measured)) return { pf: null, quality: 4, ...none };
   if (!reactiveMeasured) return { pf: null, quality: 4, ...none };
@@ -71,8 +75,8 @@ export function buildPowerFactor(
     activeKwh: kwh,
     reactiveKvarh: kvarh,
     usedBuckets: used,
-    totalBuckets: buckets.length,
-    ...(why ? { why } : {}),
+    totalBuckets: shown.length,
+    ...(leftOut.length ? { leftOut } : {}),
   };
 }
 
@@ -89,9 +93,17 @@ function usePowerFactor(ctx: GadgetContext<Options>): GadgetResult<PowerFactorDa
   if (state) return state;
   const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
   // the bucket still accumulating is incomplete in both tags, so it is included only as far as it exists
+  const data = buildPowerFactor(ids, act.data, rea.data, period.buckets, upTo);
+  const names = new Map(devices.map((d) => [d.id, d.name]));
+  const notes = leftOutNotes(
+    data.leftOut ?? [],
+    data.totalBuckets,
+    (id) => names.get(id) ?? id,
+    ids.length > 1,
+  );
   return {
     state: 'ready',
-    data: buildPowerFactor(ids, act.data, rea.data, period.buckets.slice(0, upTo)),
+    data: notes.length ? { ...data, notes } : data,
     updatedAt: readAt(act, rea),
   };
 }
@@ -124,7 +136,11 @@ function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options
           Based on {data.usedBuckets} of {data.totalBuckets} intervals with both energies
         </p>
       )}
-      {data.why && <p className="gx-note">{data.why}</p>}
+      {data.notes?.map((n) => (
+        <p key={n} className="gx-note">
+          {n}
+        </p>
+      ))}
     </div>
   );
 }

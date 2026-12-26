@@ -16,7 +16,7 @@ import {
 import { CoverageNote } from '@/shared/ui';
 import { NO_SOURCES, useGadgetEnergy } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
-import { pfSums } from '@/features/dashboards/gadgets/pfPlaces';
+import { leftOutNotes, pfSums } from '@/features/dashboards/gadgets/pfPlaces';
 import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
@@ -120,12 +120,24 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day, dayLen));
-    // a place whose meter had no kvarh counter is left out of the hours it was there, as in the report
-    const used = pfSums(withEnergy, today.data, react.data, hours);
-    const both = (other: Array<number | null>) => (v: number | null, i: number) =>
-      other[i] === null ? null : v;
-    const pfAvg = used.why
-      ? pfOfEnergy(totalOf(used.kwh.map(both(used.kvarh))), totalOf(used.kvarh.map(both(used.kwh))))
+    // a place whose meter had no kvarh counter is left out of the hours it was there, as in the report; only hours
+    // that have begun are counted, and the average then takes the hours with both energies
+    const begun = hours.filter((t) => t < now).length;
+    const used = pfSums(withEnergy, today.data, react.data, hours, begun);
+    const pfNotes = leftOutNotes(
+      used.leftOut,
+      begun,
+      (id) => names.get(id) ?? id,
+      withEnergy.length > 1,
+      { unit: 'hours', tail: 'The power factor covers only the used part.' },
+    );
+    const both = used.kwh.flatMap((v, i) => {
+      const w = used.kvarh[i] ?? null;
+      return v === null || w === null ? [] : [[v, w] as const];
+    });
+    const pfHours = pfNotes.length ? both.length : null;
+    const pfAvg = pfNotes.length
+      ? pfOfEnergy(totalOf(both.map((h) => h[0])), totalOf(both.map((h) => h[1])))
       : pfOfEnergy(kwh, kvarh);
     // yesterday up to the same time since the day start
     const ey = proratedTotal(
@@ -180,7 +192,8 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       pf,
       peak,
       pfAvg,
-      pfWhy: used.why,
+      pfNotes,
+      pfHours,
     };
   }, [
     today.data,
@@ -291,9 +304,13 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         <div className="op-tv">{fmtNumber(model.pf, 2)}</div>
         <div className="op-ts">
           {model.pfAvg === null
-            ? `Today average not available${model.pfWhy ? `: ${model.pfWhy}` : ''}`
-            : `Today average ${fmtNumber(model.pfAvg, 2)} (energy-weighted)`}
-          {model.pfAvg !== null && model.pfWhy && <div>{model.pfWhy}</div>}
+            ? 'Today average not available'
+            : `Today average ${fmtNumber(model.pfAvg, 2)} (energy-weighted${
+                model.pfHours === null ? '' : `, over ${model.pfHours} hours`
+              })`}
+          {model.pfNotes.map((n) => (
+            <div key={n}>{n}</div>
+          ))}
         </div>
       </div>
     </div>

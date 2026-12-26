@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Energy } from '@/shared/api/types';
 import { buildPowerFactor } from './PowerFactor';
-import { NEW_HAS_NONE, OLD_HAS_NONE } from './pfPlaces';
+import { leftOutNotes, pfSums } from './pfPlaces';
 
 const HOUR = 3_600_000;
 const t0 = Date.parse('2026-11-05T00:00:00Z');
@@ -43,13 +43,36 @@ describe('power factor at a place with a change of meter', () => {
 
   it('gives no figure for a time in which the meter there had no kvarh counter', () => {
     const d = buildPowerFactor(['b'], energy(kwh), energy(without(kvarh, 'b')), buckets);
-    expect(d).toMatchObject({ activeKwh: 4, reactiveKvarh: 3, usedBuckets: 1, why: NEW_HAS_NONE });
+    expect(d).toMatchObject({ activeKwh: 4, reactiveKvarh: 3, usedBuckets: 1 });
+    expect(d.leftOut).toEqual([{ deviceId: 'b', intervals: 2, old: false, new: true }]);
     expect(d.pf).toBeCloseTo(0.8);
   });
 
   it('says which meter it was', () => {
     const d = buildPowerFactor(['b'], energy(kwh), energy(without(kvarh, 'a')), buckets);
-    expect(d.why).toBe(OLD_HAS_NONE);
+    expect(leftOutNotes(d.leftOut!, d.totalBuckets, () => 'Incomer', false)).toEqual([
+      'Incomer left out in 2 of 3 intervals: the old meter does not measure reactive energy.',
+    ]);
+  });
+
+  it('a change exactly on an interval border is counted on one side only', () => {
+    const exact = (from: number, to: number) => ({
+      ...kvarh,
+      noCounter: [{ from: iso(from), to: iso(to), deviceId: 'a' }],
+    });
+    const count = (t: Tag) => pfSums(['b'], energy(kwh), energy(t), buckets).leftOut[0]!.intervals;
+    expect(count(exact(t0, t0 + HOUR))).toBe(1);
+    expect(count(exact(t0 + HOUR, t0 + 2 * HOUR))).toBe(1);
+  });
+
+  it('counts only the intervals shown, and a later change does not reach back into the last one', () => {
+    const later = {
+      ...kvarh,
+      noCounter: [{ from: iso(t0 + 2 * HOUR), to: iso(t0 + 3 * HOUR), deviceId: 'b' }],
+    };
+    const s = pfSums(['b'], energy(kwh), energy(later), buckets, 2);
+    expect(s.kwh).toEqual([4, 4]);
+    expect(s.leftOut).toEqual([]);
   });
 
   it('leaves only that place out: the other meters still give a figure, as in the report', () => {

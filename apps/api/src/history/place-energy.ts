@@ -118,7 +118,6 @@ export function placeUnitWarnings(
   );
 }
 
-const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 /**
  * The times of `[from, to)` in which the meter at the place of `tag` had no counter for it. None for a meter that
  * stands for itself only.
@@ -140,6 +139,7 @@ export function placeWithoutCounter(
     .map((s) => ({ from: s.from.toISOString(), to: s.to.toISOString(), deviceId: s.deviceId }));
 }
 
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 /** `10 Nov 15:30`, site time. */
 const siteTime = (at: Date): string => {
   const d = new Date(at.getTime() + SITE_OFFSET_MS);
