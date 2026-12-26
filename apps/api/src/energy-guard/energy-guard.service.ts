@@ -149,7 +149,11 @@ export class EnergyGuardService {
       return {
         ...item,
         ...(name && name !== item.deviceName ? { deviceName: `${name} (${item.deviceName})` } : {}),
-        place: { deviceId: there ? meter.placeId : null, until: meter.to?.toISOString() ?? null },
+        place: {
+          deviceId: there ? meter.placeId : null,
+          since: meter.from?.toISOString() ?? null,
+          until: meter.to?.toISOString() ?? null,
+        },
       };
     });
   }

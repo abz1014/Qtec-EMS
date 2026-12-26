@@ -130,11 +130,13 @@ export const HeldEnergySchema = /* @__PURE__ */ z.object({
   /**
    * Replaced meters (F-11): only for a meter that is in a replacement link. `deviceId` is the current meter of the
    * place whose figures this jump belongs to; null = all of it lies outside the meter's own time there (before it
-   * took over, or after it left), so it is in no place's figures. `until`: when the meter left, null for the current one.
+   * took over, or after it left), so it is in no place's figures. `since`: when it took over, null for the
+   * first meter of the place. `until`: when the meter left, null for the current one.
    */
   place: /* @__PURE__ */ z
     .object({
       deviceId: /* @__PURE__ */ z.string().nullable(),
+      since: /* @__PURE__ */ z.string().nullable(),
       until: /* @__PURE__ */ z.string().nullable(),
     })
     .optional(),

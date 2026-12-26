@@ -96,6 +96,7 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
       // a replaced meter (F-11) counts at its place for its own time only, as the server marks it
       h.place?.deviceId !== null &&
       (from === undefined || !h.place?.until || Date.parse(h.place.until) > from) &&
+      (to === undefined || !h.place?.since || Date.parse(h.place.since) < to) &&
       (!deviceIds ||
         deviceIds.includes(h.deviceId) ||
         (!!h.place && deviceIds.includes(h.place.deviceId))) &&

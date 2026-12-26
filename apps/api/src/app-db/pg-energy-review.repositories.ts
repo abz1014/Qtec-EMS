@@ -311,7 +311,7 @@ export class PgEnergyReviewRepository {
         ? ''
         : `AND (NOT d.id = ANY($5::text[])
                OR (date_trunc('minute', ${a}.cur_time) > ${since} AND ${a}.prev_time < ${until}
-                   AND ${until} > $3::timestamptz))`;
+                   AND ${until} > $3::timestamptz AND ${since} < $4::timestamptz))`;
     const ended = linked.length === 0 ? '' : `${until} < 'infinity' OR `;
     const scope = (a: string) => `d.id = ANY($1::text[]) AND t.key = ANY($2::text[])
       AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz
