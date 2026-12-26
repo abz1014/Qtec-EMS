@@ -72,8 +72,7 @@ export interface NodeLayout {
   parts: NodePart[];
 }
 
-const isDiagram = (n: NodeLike) =>
-  n.kind === "supply" || n.kind === "transformer";
+const isDiagram = (n: NodeLike) => n.kind === "supply" || n.kind === "transformer";
 
 /**
  * How a node is measured, shared by the energy plan and the balance plan. Supply and transformer nodes
@@ -113,11 +112,7 @@ export function makeNodeLayout(
     !!k.deviceId &&
     !isRetired(k);
   /** Contributors below `id` for a parent that is already measured by an incomer: no nested incomers. */
-  const leavesBelow = (
-    id: string,
-    skip: NodeLike | null,
-    seen: Set<string>,
-  ): NodeLike[] => {
+  const leavesBelow = (id: string, skip: NodeLike | null, seen: Set<string>): NodeLike[] => {
     if (seen.has(id)) return [];
     seen.add(id);
     const out: NodeLike[] = [];
@@ -128,11 +123,7 @@ export function makeNodeLayout(
     }
     return out;
   };
-  const partsOf = (
-    id: string,
-    skip: NodeLike | null,
-    seen: Set<string>,
-  ): NodePart[] => {
+  const partsOf = (id: string, skip: NodeLike | null, seen: Set<string>): NodePart[] => {
     if (seen.has(id)) return [];
     seen.add(id);
     const out: NodePart[] = [];
@@ -281,9 +272,7 @@ export function planNodeEnergy(
   };
   const union = (list: readonly NodeCoverageIds[]): NodeCoverageIds => {
     const missing = [...new Set(list.flatMap((c) => c.missing))];
-    const low = [...new Set(list.flatMap((c) => c.low ?? []))].filter(
-      (id) => !missing.includes(id),
-    );
+    const low = [...new Set(list.flatMap((c) => c.low ?? []))].filter((id) => !missing.includes(id));
     return {
       expected: [...new Set(list.flatMap((c) => c.expected))],
       missing,
@@ -297,12 +286,7 @@ export function planNodeEnergy(
     c: number | null,
     cov: NodeCoverageIds,
   ): number | null =>
-    cov.missing.length > 0 ||
-    (cov.low?.length ?? 0) > 0 ||
-    t === null ||
-    c === null
-      ? null
-      : t - c;
+    cov.missing.length > 0 || (cov.low?.length ?? 0) > 0 || t === null || c === null ? null : t - c;
 
   function visit(n: NodeLike): NodeAmount {
     const done = out.get(n.id);
@@ -310,8 +294,7 @@ export function planNodeEnergy(
     let res: NodeAmount;
     if (n.kind === "meter") {
       const a = n.deviceId ? amountOf(n.deviceId) : undefined;
-      const retiredHere =
-        n.deviceId !== null && !!opts.retired?.has(n.deviceId);
+      const retiredHere = n.deviceId !== null && !!opts.retired?.has(n.deviceId);
       const has = (a?.total ?? null) !== null;
       const share = has ? (a?.coverage ?? null) : 0;
       const gone = !has || (share !== null && share < COVERAGE_MISSING_BELOW);
@@ -324,11 +307,7 @@ export function planNodeEnergy(
         unmeteredTotal: null,
         coverage: retiredHere
           ? NONE
-          : {
-              expected: [n.id],
-              missing: gone ? [n.id] : [],
-              ...(low ? { low: [n.id] } : {}),
-            },
+          : { expected: [n.id], missing: gone ? [n.id] : [], ...(low ? { low: [n.id] } : {}) },
         unmeteredCoverage: null,
       };
     } else if (isDiagram(n)) {
@@ -441,22 +420,18 @@ export function planBalance(
   const layoutOf = makeNodeLayout(nodes, opts.retired);
 
   /** Devices that measure `n`, and how. */
-  const measure = (n: NodeLike): Pick<BalanceSource, "kind" | "deviceIds"> => {
-    if (n.kind === "meter")
-      return { kind: "meter", deviceIds: n.deviceId ? [n.deviceId] : [] };
+  const measure = (n: NodeLike): Pick<BalanceSource, 'kind' | 'deviceIds'> => {
+    if (n.kind === 'meter') return { kind: 'meter', deviceIds: n.deviceId ? [n.deviceId] : [] };
     const l = layoutOf(n.id);
-    if (l.ownTotal?.deviceId)
-      return { kind: "total_meter", deviceIds: [l.ownTotal.deviceId] };
+    if (l.ownTotal?.deviceId) return { kind: 'total_meter', deviceIds: [l.ownTotal.deviceId] };
     const deviceIds = [...new Set(partDevices(l))];
     return deviceIds.length > 0
-      ? { kind: "children_sum", deviceIds }
-      : { kind: "unmeasured", deviceIds: [] };
+      ? { kind: 'children_sum', deviceIds }
+      : { kind: 'unmeasured', deviceIds: [] };
   };
   /** Devices behind each part: its incomer, or what is measured below it. */
   const partDevice = (p: NodePart): string[] =>
-    p.inc?.deviceId
-      ? [p.inc.deviceId]
-      : p.leaves.flatMap((k) => measure(k).deviceIds);
+    p.inc?.deviceId ? [p.inc.deviceId] : p.leaves.flatMap((k) => measure(k).deviceIds);
   const partDevices = (l: NodeLayout): string[] => l.parts.flatMap(partDevice);
 
   const layout = layoutOf(node.id);
@@ -469,12 +444,7 @@ export function planBalance(
     const inc = layout.ownTotal;
     return {
       incomer: inc.deviceId
-        ? {
-            nodeId: inc.id,
-            name: nameOf(inc),
-            kind: "meter",
-            deviceIds: [inc.deviceId],
-          }
+        ? { nodeId: inc.id, name: nameOf(inc), kind: 'meter', deviceIds: [inc.deviceId] }
         : null,
       children: sourcesOf(layout.flat),
     };
@@ -485,13 +455,8 @@ export function planBalance(
   const deviceIds = [...new Set(layout.parts.flatMap(partDevice))];
   const single = layout.parts.length === 1 ? layout.parts[0]!.inc : null;
   const incomer: BalanceSource = single?.deviceId
-    ? {
-        nodeId: single.id,
-        name: nameOf(single),
-        kind: "meter",
-        deviceIds: [single.deviceId],
-      }
-    : { nodeId: node.id, name: node.name, kind: "children_sum", deviceIds };
+    ? { nodeId: single.id, name: nameOf(single), kind: 'meter', deviceIds: [single.deviceId] }
+    : { nodeId: node.id, name: node.name, kind: 'children_sum', deviceIds };
   return { incomer, children };
 }
 
@@ -509,23 +474,17 @@ export function singleMainMeter(
   retired: ReadonlySet<string> = new Set(),
 ): { deviceId: string } | "several" | "part" | null {
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const totals = nodes.filter(
-    (n) => n.kind === "meter" && n.isTotal && n.deviceId,
-  );
+  const totals = nodes.filter((n) => n.kind === "meter" && n.isTotal && n.deviceId);
   /** The nodes from `id` upwards, `id` first. */
   const upwards = (id: string | null): NodeLike[] => {
     const out: NodeLike[] = [];
-    for (
-      let n = id ? byId.get(id) : undefined;
-      n && out.length < nodes.length;
-    ) {
+    for (let n = id ? byId.get(id) : undefined; n && out.length < nodes.length; ) {
       out.push(n);
       n = n.parentId ? byId.get(n.parentId) : undefined;
     }
     return out;
   };
-  const isUnder = (id: string | null, top: string | null) =>
-    upwards(id).some((n) => n.id === top);
+  const isUnder = (id: string | null, top: string | null) => upwards(id).some((n) => n.id === top);
   const standsForNode = (t: NodeLike) => {
     const chain = upwards(t.parentId);
     const top = chain.findIndex((n) => n.id === nodeId);
