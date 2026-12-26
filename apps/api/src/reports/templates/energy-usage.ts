@@ -32,6 +32,7 @@ import {
   gapStatsOfMeters,
   isFromFeedersNote,
   isNoMoneyNote,
+  notesOfScope,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -42,6 +43,7 @@ import {
 import {
   OVERLAP_NOTE,
   RETIRED_NOT_COUNTED,
+  excludedNote,
   UNASSIGNED_PREFIX,
   abortable,
   bucketLabel,
@@ -53,7 +55,6 @@ import {
   resolveScope,
   feederNotes,
   shapeEnergy,
-  snapshotForWindow,
   rollupLabel,
   round,
   scopeSourcesText,
@@ -63,6 +64,7 @@ import {
   type ScopeSource,
   heldNotesFor,
 } from './report-scope';
+import { placedSite, replacedNotes, spareNotes } from './report-places';
 
 const DAY = 86_400_000;
 const sumOrNull = (xs: (number | null)[]): number | null => {
@@ -95,6 +97,8 @@ export type CostTile =
   | { state: 'unset' }
   /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
   | { state: 'notCounted' }
+  // a replaced meter picked alone: it has no node any more, so no cost can be worked out
+  | { state: 'gone' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
   /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
@@ -315,7 +319,7 @@ function qualityNotes(
     if (s.mode === 'empty')
       out.push(
         sources[k]?.retiredExcluded
-          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          ? excludedNote(sources[k]!)
           : `${s.label}: no meters below it, so it has no data.`,
       );
     else if (s.total === null && !sources[k]?.retiredBeforeWindow)
@@ -424,15 +428,17 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'notCounted'
-              ? RETIRED_NOT_COUNTED
-              : cost.state === 'unset'
-                ? 'Set tariff in Setup'
-                : cost.state === 'noIncomer'
-                  ? cost.note
-                  : cost.state === 'error'
-                    ? 'Cost not available right now'
-                    : 'Not available for unassigned meters',
+            cost.state === 'gone'
+              ? 'no cost: this meter is not in the plant tree any more'
+              : cost.state === 'notCounted'
+                ? RETIRED_NOT_COUNTED
+                : cost.state === 'unset'
+                  ? 'Set tariff in Setup'
+                  : cost.state === 'noIncomer'
+                    ? cost.note
+                    : cost.state === 'error'
+                      ? 'Cost not available right now'
+                      : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -444,8 +450,8 @@ export function energyModelOf(
 
   // "Retired meter: not counted" is shown whether or not the quality notes are on (as in Demand and Data Health)
   const retiredNotes = i.scope.sources
-    .filter((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
-    .map((s) => `${s.label}: ${RETIRED_NOT_COUNTED}.`)
+    .filter((s) => s.asPart || (s.retiredBeforeWindow && s.retiredDeviceIds.length > 0))
+    .map((s) => (s.asPart ? excludedNote(s) : `${s.label}: ${RETIRED_NOT_COUNTED}.`))
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
@@ -586,14 +592,16 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const site = snapshotForWindow(
+      const placed = await placedSite(
+        ports,
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-        win.from,
-        win.to,
+        win,
+        signal,
       );
+      const { site, links } = placed;
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
-      const [data, cost] = await Promise.all([
+      const [read, tile] = await Promise.all([
         abortable(signal, async () =>
           // a production window's days and months are added up from hours (F-1c)
           shapeEnergy(
@@ -612,6 +620,20 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ),
         costTile(ports, scope, win.from, win.to, signal),
       ]);
+      // a meter that stops above the chosen areas is not named (F-11)
+      const data = {
+        ...read,
+        warnings: notesOfScope(
+          read.warnings,
+          site.nodes,
+          params.sources.length > 0 ? scope.sources.map((s) => s.selectionId) : [],
+        ),
+      };
+      const replaced = new Set(links.map((l) => UNASSIGNED_PREFIX + l.oldDeviceId));
+      const cost: CostTile =
+        tile.state === 'na' && scope.requested.every((id) => replaced.has(id))
+          ? { state: 'gone' }
+          : tile;
       throwIfAborted(signal);
       const average = await abortable(signal, () =>
         ports.energyAverage(
@@ -650,7 +672,15 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ...input,
         notice: win.notice,
         longPeriodNotes: win.longPeriodNotes,
-        heldNotes: await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal),
+        // shown like the held readings, whether or not the quality notes are on
+        heldNotes: [
+          ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal)),
+          ...replacedNotes(site, links, scope.deviceIds, win, now),
+          // the quality notes carry the energy read's own lines: not said twice
+          ...spareNotes(placed, params.sources, win).filter(
+            (n) => !(params.includeQuality && data.warnings.includes(n)),
+          ),
+        ],
       });
     },
   };

@@ -12,6 +12,8 @@ import {
   isNoMoneyNote,
   missingIncomers,
   incomersLostFrom,
+  successorsAsTotals,
+  notesOfScope,
 } from "./incomerMissing";
 
 type N = Parameters<typeof utilityIncomerDeviceIds>[0][number];
@@ -261,5 +263,58 @@ describe("every missing area, not only the first (F-11)", () => {
     expect(notes).toEqual([
       "SUBTOT was retired on 10 Nov 02:00; nothing is counted for it after that.",
     ]);
+  });
+});
+
+describe("successorsAsTotals", () => {
+  const meter = (id: string, parentId: string, isTotal = false) => ({
+    id,
+    parentId,
+    kind: "meter",
+    name: id,
+    deviceId: id,
+    isTotal,
+  });
+  const nodes = [meter("old", "one", true), meter("new", "one"), meter("far", "two")];
+  const off = new Set(["old"]);
+  const totals = (
+    links: { oldDeviceId: string; newDeviceId: string; undoneAt?: unknown }[],
+    out = off,
+  ) =>
+    successorsAsTotals(nodes, links, out)
+      .filter((n) => n.isTotal)
+      .map((n) => n.id);
+
+  it("gives the Total to the successor beside the old node, also over a chain", () => {
+    expect(totals([{ oldDeviceId: "old", newDeviceId: "new" }])).toEqual(["new"]);
+    expect(
+      totals([
+        { oldDeviceId: "old", newDeviceId: "mid" },
+        { oldDeviceId: "mid", newDeviceId: "new" },
+      ]),
+    ).toEqual(["new"]);
+  });
+
+  it("changes nothing for an undone link, a successor elsewhere, or an old meter that is on", () => {
+    expect(totals([{ oldDeviceId: "old", newDeviceId: "new", undoneAt: "x" }])).toEqual(["old"]);
+    expect(totals([{ oldDeviceId: "old", newDeviceId: "far" }])).toEqual(["old"]);
+    expect(totals([{ oldDeviceId: "old", newDeviceId: "new" }], new Set())).toEqual(["old"]);
+  });
+});
+
+describe("notesOfScope", () => {
+  const nodes = [
+    node("s", null, "site"),
+    node("main", "s", "meter", true),
+    node("a", "s", "area"),
+    node("f", "a", "meter"),
+  ];
+  const stops = "MAIN was retired on 10 Nov 07:00; nothing is counted for it after that.";
+
+  it("keeps the line for the site and for the lost meter, drops it for an area below", () => {
+    expect(notesOfScope([stops, "x"], nodes, [])).toEqual([stops, "x"]);
+    expect(notesOfScope([stops], nodes, ["main"])).toEqual([stops]);
+    expect(notesOfScope([stops], nodes, ["s"])).toEqual([stops]);
+    expect(notesOfScope([stops, "x"], nodes, ["a"])).toEqual(["x"]);
   });
 });

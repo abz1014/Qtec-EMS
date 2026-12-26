@@ -4,6 +4,7 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { feederNotesUnder, NO_DEMAND_NOTE } from '@/shared/hierarchy/resolveSources';
 import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
   axisLabel,
@@ -17,7 +18,16 @@ import {
   trendRange,
   type TrendPeriodId,
 } from './model';
-import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData, type LegendItem } from './parts';
+import {
+  csvNum,
+  isZoomed,
+  Legend,
+  saveCsv,
+  Toolbar,
+  withNote,
+  type CsvData,
+  type LegendItem,
+} from './parts';
 import { seriesName, seriesParam, type SystemTrend } from './systemTrends';
 import { trendLineOption } from './trendOption';
 
@@ -58,6 +68,15 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
     () => def.series.filter((s) => !(s.constant === 'contractMdi' && mdi === null)),
     [def, mdi],
   );
+  // a site that lost its incomer is read from the feeders: said on the load; no maximum demand from that (F-11)
+  const index = useHierarchy().index;
+  const feeders = useMemo(() => (index ? feederNotesUnder(index, null) : []), [index]);
+  const noDemand = def.id === 'demand-mdi' && feeders.length > 0;
+  const note = noDemand
+    ? NO_DEMAND_NOTE
+    : def.id === 'site-load' && feeders.length > 0
+      ? feeders.join(' ')
+      : null;
   const tagged = defs.filter((s) => s.tag);
   const q = useLiveTrendBatch(siteId ? seriesParam(def, siteId) : '', range.from, range.to, {
     live: range.live,
@@ -77,8 +96,9 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   const rows = useMemo(() => {
     let k = 0;
     return defs.map((s, i) => {
+      const read = s.tag ? aligned.values[k++] : undefined;
       const data = s.tag
-        ? (aligned.values[k++] ?? aligned.times.map(() => null))
+        ? ((noDemand ? undefined : read) ?? aligned.times.map(() => null))
         : aligned.times.map(() => (s.constant === 'contractMdi' ? mdi : (s.constant as number)));
       return {
         def: s,
@@ -87,9 +107,10 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         data,
       };
     });
-  }, [defs, aligned, mdi, C]);
+  }, [defs, aligned, mdi, C, noDemand]);
 
-  const hasData = tagged.length > 0 && rows.some((r) => r.def.tag && lastIdx(r.data) >= 0);
+  const hasData =
+    !noDemand && tagged.length > 0 && rows.some((r) => r.def.tag && lastIdx(r.data) >= 0);
   const cats = useMemo(() => aligned.times.map((t) => axisLabel(t, range)), [aligned.times, range]);
 
   const option = useMemo(
@@ -138,7 +159,8 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
     };
   });
 
-  const csv = (): CsvData => ({
+  const csv = (): CsvData => withNote(table(), note);
+  const table = (): CsvData => ({
     filename: `${def.id}-${range.id}`,
     headers: ['Time', ...rows.map((r) => r.name + (r.def.unit ? ` (${r.def.unit})` : ''))],
     rows: aligned.times.map((t, k) => [fmtDateTime(t), ...rows.map((r) => csvNum(r.data[k]))]),
@@ -151,6 +173,11 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
 
   const body = () => (
     <div className="trends-wrap">
+      {note && (
+        <p className="trends-warn" role="note" data-testid="incomer-note">
+          {note}
+        </p>
+      )}
       <Toolbar
         period={effective}
         onPeriod={(id) => {

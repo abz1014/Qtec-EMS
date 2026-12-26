@@ -121,11 +121,21 @@ describe('the card of a gadget with figures from feeders (F-11)', () => {
     expect(note()).toHaveTextContent(fromFeedersNote('one'));
   });
 
-  it('a balance of the node that lost its incomer says it in its empty state only', () => {
+  it('a balance of the node that lost its incomer says it once, on the card', () => {
     hier.data = hierarchyWith(['p']);
     render({ type: 'energy_balance', sources: [{ kind: 'node', id: 'one' }] });
-    expect(note()).toBeNull();
+    expect(note()?.textContent).toBe(fromFeedersNote('one'));
   });
+
+  it.each(['ranking', 'sankey'] as const)(
+    '%s: a site that lost its own incomer is drawn from the feeders whatever the period',
+    (type) => {
+      const below = [...nodes.filter((n) => n.id !== 'p'), node('p', 'root', 'meter', true)];
+      hier.data = hierarchyWith(['p'], '2099-01-01T00:00:00Z', below);
+      render({ type, period: 'last_7d' });
+      expect(note()).toHaveTextContent(fromFeedersNote('root'));
+    },
+  );
 
   it('a tree card has none for a period that starts before the date: the incomer is counted up to it', () => {
     hier.data = hierarchyWith(['p'], '2026-11-10T06:00:00Z');

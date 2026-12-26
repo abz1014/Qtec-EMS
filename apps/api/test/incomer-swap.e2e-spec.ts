@@ -192,8 +192,8 @@ const PINS: Record<string, string[]> = {
     'live: newm = 120',
     'demand: main+newm 120 then 120 []',
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
-    // screens follow the saved change (old 240 + new 240 = 480); cost does not yet (R5-4)
-    'all: node 480/384/96 | balance newm 480/384/96 | cost 240 kWh, MDI 120 | says []',
+    // screens and cost follow the saved change (old 240 + new 240 = 480)
+    'all: node 480/384/96 | balance newm 480/384/96 | cost 480 kWh, MDI 120 | says []',
   ],
   'beside | 4b by hand: old node deleted, new Total': [
     'live: newm = 120',
@@ -253,8 +253,8 @@ const PINS: Record<string, string[]> = {
     'live: newm = 120',
     'demand: main+newm 120 then 120 []',
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
-    // screens follow the saved change (old 240 + new 240 = 480); cost does not yet (R5-4)
-    'all: node 480/384/96 | balance newm 480/384/96 | cost 240 kWh, MDI 120 | says []',
+    // screens and cost follow the saved change (old 240 + new 240 = 480)
+    'all: node 480/384/96 | balance newm 480/384/96 | cost 480 kWh, MDI 120 | says []',
   ],
   'below | 4b by hand: old node deleted, new Total': [
     'live: newm = 120',
@@ -868,12 +868,83 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
       );
       const sub = await build(template)({ sources: [{ kind: 'node', id: 'sub' }] });
       expect(incomerNotes(sub.notes)).toContain(stops);
+      // a report on a meter the lost one does not belong to does not name it
+      const other = await build(template)({ sources: [{ kind: 'node', id: 'f2' }] });
+      expect(incomerNotes(other.notes)).not.toContain(stops);
       // after the date: the area is from feeders, the site is still its own incomer
       const later = { from: t('02:00') };
       expect(incomerNotes((await build(template)(later)).notes)).toEqual([]);
       const subLater = await build(template)({ ...later, sources: [{ kind: 'node', id: 'sub' }] });
       expect(incomerNotes(subLater.notes)).toEqual([fromFeedersNote('sub')]);
     }
+  });
+
+  /** kWh and peak of the cost, and the site's metered total, for a window of the swap day. */
+  const money = async (from: string, to: string) => {
+    const q = `from=${t(from)}&to=${t(to)}`;
+    const c = (await call('GET', `/cost?${q}`)).body;
+    const e = (await call('GET', `/energy/nodes?siteId=s1&${q}&grain=hour`)).body;
+    return {
+      kwh: c.offpeakKwh === null ? null : c.offpeakKwh + c.peakKwh,
+      mdi: c.mdiPeakKw,
+      site: e.nodes.find((n: { nodeId: string }) => n.nodeId === 'root').total,
+      warnings: c.warnings as string[],
+    };
+  };
+
+  it('link saved but the old Total left in the tree: the successor beside it is the incomer, not missing', async () => {
+    await setUp('beside', {
+      key: 'stale tree',
+      incomers: [
+        ['main', true],
+        ['newm', false],
+      ],
+      oldOut: 'dated',
+      link: true,
+      running: 'newm',
+    });
+    // 120 kW all along, one place: 240 kWh in two hours, never the feeders added to it
+    for (const [from, to, kwh] of [
+      ['00:00', '02:00', 240],
+      ['00:00', '04:00', 480],
+      ['02:00', '04:00', 240],
+    ] as const) {
+      const got = await money(from, to);
+      expect([from, to, got]).toEqual([from, to, { kwh, mdi: 120, site: kwh, warnings: [] }]);
+    }
+  });
+
+  it('one area with a replaced meter and another that lost its incomer: both rules hold together', async () => {
+    await setUp('beside', STATES[1]!);
+    await db.query(`UPDATE device SET enabled = true`);
+    const saved = await putTree([
+      node('root', null, 'site'),
+      node('one', 'root', 'area'),
+      meter('newm', 'one', true),
+      node('two', 'root', 'area'),
+      meter('f1', 'two', true),
+      meter('f2', 'two'),
+    ]);
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+    await db.query(`UPDATE device SET enabled = false WHERE id IN ('main', 'f1')`);
+    await db.query(
+      `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('main', $1), ('f1', $2)`,
+      [SWAP, t('03:00')],
+    );
+    await db.query(
+      `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+       VALUES (gen_random_uuid(), 's1', 'newm', 'main', 'newm', $1, $1)`,
+      [SWAP],
+    );
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+
+    // to 03:00, when area two lost its incomer: old 240 + new 120 at area one, f1 180 at area two
+    const got = await money('00:00', '04:00');
+    expect([got.kwh, got.site]).toEqual([540, 660]);
+    expect(got.warnings.filter(isNoMoneyNote)).toEqual([
+      noMoneyNote('two', Date.parse(t('03:00')), 'Asia/Karachi'),
+    ]);
+    expect(got.warnings.filter((w) => w.startsWith('The total is partial'))).toEqual([]);
   });
 
   // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.

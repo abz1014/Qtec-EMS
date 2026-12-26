@@ -10,6 +10,7 @@ import {
   type PeriodCut,
   isFromFeedersNote,
   isNoMoneyNote,
+  notesOfScope,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
@@ -32,6 +33,7 @@ import {
   feederNotesOf,
   type HierarchyIndex,
   type ResolvedSource,
+  countedIncomers,
 } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { presetText } from './periods';
@@ -220,25 +222,30 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       : null,
     { refetchMs: false },
   );
+  // an incomer counts up to its retirement date, as in the server's report (F-11)
+  const index = useMemo(
+    () => (run && hier.index ? countedIncomers(hier.index, run.from, run.to) : hier.index),
+    [run, hier.index],
+  );
   const selection = useMemo(() => {
-    if (!run || !hier.index) return null;
-    if (run.selection.length > 0) return pruneNested(run.selection, hier.index);
-    return hier.index.root ? [hier.index.root.id] : [];
-  }, [run, hier.index]);
+    if (!run || !index) return null;
+    if (run.selection.length > 0) return pruneNested(run.selection, index);
+    return index.root ? [index.root.id] : [];
+  }, [run, index]);
 
   // The time with data the average divides by is counted on the server (`GET /energy/average`, energyAverage.ts), up
   // to the time the report was made; the same calculation as the Energy page and the report files.
   const cut = useCalendarCut();
   const averageIds = useMemo(() => {
-    if (!run || !hier.index || !selection || !q.data) return [];
+    if (!run || !index || !selection || !q.data) return [];
     const have = new Set(
       q.data.devices.filter((d) => d.tagKey === REPORT_TAG).map((d) => d.deviceId),
     );
-    const ids = resolveSources(selection, hier.index, {
+    const ids = resolveSources(selection, index, {
       unassigned: hier.data?.unassigned,
     }).flatMap((s) => s.deviceIds);
     return [...new Set(ids)].filter((id) => have.has(id)).sort();
-  }, [run, hier.index, hier.data, selection, q.data]);
+  }, [run, index, hier.data, selection, q.data]);
   const avg = useEnergyAverage({
     siteId,
     deviceIds: averageIds,
@@ -253,12 +260,12 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
 
   // every meter the figures are made from, one with no reading included
   const heldIds = useMemo(() => {
-    if (!run || !hier.index || !selection) return null;
-    const ids = resolveSources(selection, hier.index, {
+    if (!run || !index || !selection) return null;
+    const ids = resolveSources(selection, index, {
       unassigned: hier.data?.unassigned,
     }).flatMap((s) => s.deviceIds);
     return [...new Set(ids)].sort();
-  }, [run, hier.index, hier.data, selection]);
+  }, [run, index, hier.data, selection]);
   const heldNotes = useHeldReportNotes(run, heldIds, !!made);
 
   const ready =
@@ -280,8 +287,8 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   );
 
   const doc = useMemo(() => {
-    if (!ready || !run || !q.data || !hier.index || !selection) return null;
-    const sources = resolveSources(selection, hier.index, { unassigned: hier.data?.unassigned });
+    if (!ready || !run || !q.data || !index || !selection) return null;
+    const sources = resolveSources(selection, index, { unassigned: hier.data?.unassigned });
     const built = buildEnergyUsageReport({
       data: q.data,
       average:
@@ -306,14 +313,22 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
-    built.notes = [...heldNotes, ...withFeederNotes(built.notes, sources, hier.index)];
+    const picked = run.selection.length > 0 ? sources.map((s) => s.selectionId) : [];
+    built.notes = [
+      ...heldNotes,
+      ...withFeederNotes(
+        notesOfScope(built.notes, [...index.byId.values()], picked),
+        sources,
+        index,
+      ),
+    ];
     // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
     // the run: a saved run is judged on this, never on today's plant tree.
     const read = sources.flatMap((s) => s.deviceIds);
     if (new Set(read).size === read.length) built.sourcesDisjoint = true;
     if (run.selection.length === 0 && built.sources[0]) {
       const s = sources[0]!;
-      const meter = s.mode === 'total' ? hier.index.deviceNames.get(s.deviceIds[0]!) : undefined;
+      const meter = s.mode === 'total' ? index.deviceNames.get(s.deviceIds[0]!) : undefined;
       built.sources[0] = {
         ...built.sources[0],
         label: `Site total (${meter ?? `sum of ${s.meterCount} meters`})`,
@@ -328,7 +343,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     avg.basis,
     cut.rules,
     cut.timeZone,
-    hier.index,
+    index,
     hier.data,
     selection,
     siteId,

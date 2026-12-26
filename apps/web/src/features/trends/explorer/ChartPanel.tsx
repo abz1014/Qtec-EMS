@@ -50,6 +50,7 @@ import {
   type Preset,
 } from './model';
 import { SaveTrend } from './SaveTrend';
+import { feederNotesUnder, NO_DEMAND_NOTE } from '@/shared/hierarchy/resolveSources';
 
 const HOUR = 3_600_000;
 
@@ -181,6 +182,7 @@ export function ChartPanel(p: ChartPanelProps) {
   const { tagUnits, preset } = p;
   const built = useMemo(() => {
     const notes: string[] = [];
+    const incomer: string[] = [];
     const rows: Array<ExploreSeries & { tag: string; entity: EntityIn }> = [];
     if (energyMode) {
       const g = energyGrid(
@@ -199,7 +201,7 @@ export function ChartPanel(p: ChartPanelProps) {
           points: g.times.map((t, k): XY => ({ t, v: g.values[i]?.[k] ?? null })),
         });
       });
-      return { rows, notes, step: grain === 'day' ? 24 * HOUR : HOUR };
+      return { rows, notes, incomer: [], step: grain === 'day' ? 24 * HOUR : HOUR };
     }
     const r = res.data;
     plan.series.forEach((s, k) => {
@@ -214,6 +216,14 @@ export function ChartPanel(p: ChartPanelProps) {
         return;
       }
       const peak = demand && s.tag === 'p_total';
+      // a node that lost its incomer is read from the feeders (F-11): said, and no maximum demand from that
+      const feeders =
+        hier.index && s.entity.kind === 'node' ? feederNotesUnder(hier.index, s.entity.id) : [];
+      if (feeders.length > 0) {
+        const line = peak ? `${s.name}: ${NO_DEMAND_NOTE}` : feeders.join(' ');
+        if (!incomer.includes(line)) incomer.push(line);
+        if (peak) return;
+      }
       const unit = got.unit ?? tagUnits.get(s.tag) ?? '';
       const siteLoad = s.entity.kind === 'node' && preset && s.tag === 'p_total';
       rows.push({
@@ -233,7 +243,7 @@ export function ChartPanel(p: ChartPanelProps) {
         ...(peak ? { area: true } : {}),
       });
     });
-    return { rows, notes, step: stepOf(r?.resolution) };
+    return { rows, notes: [...incomer, ...notes], incomer, step: stepOf(r?.resolution) };
   }, [
     energyMode,
     energy.data,
@@ -246,6 +256,7 @@ export function ChartPanel(p: ChartPanelProps) {
     demandDef,
     loadDef,
     energyEntities,
+    hier.index,
   ]);
 
   const axes = useMemo(() => planAxes(built.rows.map((r) => r.unit)), [built.rows]);
@@ -322,7 +333,8 @@ export function ChartPanel(p: ChartPanelProps) {
         : null;
 
   const [heldText, setHeldText] = useState<string | null>(null);
-  const csv = (): CsvData => withNote(table(), heldText);
+  const csv = (): CsvData =>
+    withNote(table(), [heldText, ...built.incomer].filter(Boolean).join(' ') || null);
   const table = (): CsvData => {
     const times = [...new Set(data.flatMap((r) => r.points.map((x) => x.t)))].sort((a, b) => a - b);
     const at = data.map((r) => new Map(r.points.map((x) => [x.t, x.v])));

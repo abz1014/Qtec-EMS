@@ -8,6 +8,7 @@ import {
   isIncomplete,
   toSiteIso,
   type EnergyBalance,
+  isFromFeedersNote,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
@@ -129,14 +130,14 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
     return (
       <OpsState
         kind="empty"
-        message={q.data.warnings[0] ?? 'This node has no total meter to balance against.'}
+        message={reason(q.data.warnings) ?? 'This node has no total meter to balance against.'}
       />
     );
   if (q.data.children.length === 0 || !model)
     return (
       <OpsState
         kind="empty"
-        message={q.data.warnings[0] ?? 'This node has nothing below it to compare with.'}
+        message={reason(q.data.warnings) ?? 'This node has nothing below it to compare with.'}
       />
     );
   const C = readPresetColors();
@@ -191,6 +192,10 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
     </div>
   );
 }
+
+/** Why there is no balance. The "from feeders" lines are the card's note, not the reason. */
+const reason = (warnings: readonly string[] | undefined) =>
+  warnings?.find((w) => !isFromFeedersNote(w));
 
 /** One row per area under the node: the area's own meter against the meters below it, and its share of the incomer. */
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
@@ -280,14 +285,14 @@ export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {
     return (
       <OpsState
         kind="empty"
-        message={top.data.warnings[0] ?? 'This node has nothing below it to compare with.'}
+        message={reason(top.data.warnings) ?? 'This node has nothing below it to compare with.'}
       />
     );
   if (!top.data?.incomer)
     return (
       <OpsState
         kind="empty"
-        message={top.data?.warnings[0] ?? 'This node has no total meter to balance against.'}
+        message={reason(top.data?.warnings) ?? 'This node has no total meter to balance against.'}
       />
     );
   const pct = (v: number | null) =>

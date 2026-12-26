@@ -150,6 +150,41 @@ export function lostIncomers<T extends N>(
   });
 }
 
+/**
+ * A saved change of meter whose tree was not updated: the old meter, out of service, still has the Total node, and
+ * its successor stands beside it. The successor holds the Total then (answer 82: the linked successor takes over),
+ * so the incomer is not missing and its place, with the old meter's history, is counted once. `off`: the meters that
+ * are not enabled. Without such a case the same nodes come back.
+ */
+export function successorsAsTotals<T extends N>(
+  nodes: readonly T[],
+  links: readonly {
+    oldDeviceId: string;
+    newDeviceId: string;
+    undoneAt?: unknown;
+  }[],
+  off: ReadonlySet<string>,
+): T[] {
+  const next = new Map(links.filter((l) => !l.undoneAt).map((l) => [l.oldDeviceId, l.newDeviceId]));
+  const given = new Set<string>();
+  const taken = new Set<string>();
+  for (const n of nodes) {
+    if (n.kind !== "meter" || !n.isTotal || !n.deviceId) continue;
+    if (!off.has(n.deviceId) || !next.has(n.deviceId)) continue;
+    let current = n.deviceId;
+    for (let hops = 0; next.has(current) && hops < next.size; hops++) current = next.get(current)!;
+    const successor = nodes.find(
+      (k) => k.kind === "meter" && k.deviceId === current && k.parentId === n.parentId,
+    );
+    if (!successor) continue;
+    given.add(n.id);
+    taken.add(successor.id);
+  }
+  return nodes.map((n) =>
+    given.has(n.id) ? { ...n, isTotal: false } : taken.has(n.id) ? { ...n, isTotal: true } : n,
+  );
+}
+
 /** What clears a "missing incomer" note. */
 export const INCOMER_MISSING_FIX = "Mark the new meter as Total, or save the change of meter.";
 
@@ -188,6 +223,39 @@ function when(atMs: number, timeZone: string): string {
   }).formatToParts(atMs);
   const of = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
   return `${of("day")} ${of("month")} ${of("hour")}:${of("minute")}`;
+}
+
+const STOPPED_END = "; nothing is counted for it after that.";
+
+/** A note made by `stoppedIncomerNotes`. */
+export const isStoppedNote = (note: string): boolean => note.endsWith(STOPPED_END);
+
+/**
+ * The notes without the "stops" lines of incomers that are not part of these nodes: an incomer of an area picked, or
+ * of one below it, stays (also the picked meter itself). No ids = the whole site. A report on one area must not name
+ * the lost meter above it.
+ */
+export function notesOfScope(
+  notes: readonly string[],
+  nodes: readonly N[],
+  ids: readonly string[],
+): string[] {
+  if (ids.length === 0) return [...notes];
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const picked = new Set(ids);
+  const within = (n: N): boolean => {
+    let at: N | undefined = n;
+    for (let hops = 0; at && hops <= nodes.length; hops++) {
+      if (picked.has(at.id)) return true;
+      at = byId.get(at.parentId ?? "");
+    }
+    return false;
+  };
+  return notes.filter(
+    (note) =>
+      !isStoppedNote(note) ||
+      nodes.some((n) => n.isTotal && note.startsWith(`${n.name} was retired on `) && within(n)),
+  );
 }
 
 /**
@@ -235,9 +303,7 @@ export function stoppedIncomerNotes(
     const at = new Date(d.retiredAt).getTime();
     if (!(at > from && at < to)) continue;
     if (links.some((l) => !l.undoneAt && l.oldDeviceId === d.id)) continue;
-    out.push(
-      `${n.name} was retired on ${when(at, timeZone)}; nothing is counted for it after that.`,
-    );
+    out.push(`${n.name} was retired on ${when(at, timeZone)}${STOPPED_END}`);
   }
   return out;
 }

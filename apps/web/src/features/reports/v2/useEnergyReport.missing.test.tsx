@@ -1,0 +1,119 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fromFeedersNote } from '@qtech-ems/contracts';
+import { useEnergyReport, type RunParams } from './useEnergyReport';
+
+const json = (b: unknown) =>
+  new Response(JSON.stringify(b), { headers: { 'Content-Type': 'application/json' } });
+const DAY = 86_400_000;
+const FROM = Date.parse('2026-11-01T00:00:00+05:00');
+const stops = 'Main was retired on 10 Nov 00:00; nothing is counted for it after that.';
+
+/** Site: Main (Total), area Alpha with A1. Main is retired on the date given. */
+function stub(retiredAt: string) {
+  const node = (id: string, parentId: string | null, kind: string, more = {}) => ({
+    id,
+    parentId,
+    kind,
+    name: id,
+    deviceId: null,
+    isTotal: false,
+    ...more,
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const u = new URL(String(input), 'http://x');
+      const p = u.pathname;
+      if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Plant' }]);
+      if (p.endsWith('/hierarchy'))
+        return json({
+          siteId: 's1',
+          revision: 1,
+          nodes: [
+            node('site', null, 'site'),
+            node('Main', 'site', 'meter', { deviceId: 'main', isTotal: true }),
+            node('Alpha', 'site', 'area'),
+            node('A1', 'Alpha', 'meter', { deviceId: 'a1' }),
+          ],
+          unassigned: [],
+          retired: [{ id: 'main', name: 'Main', enabled: false, nodeId: 'Main', retiredAt }],
+        });
+      if (p.endsWith('/energy/average'))
+        return json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 });
+      if (p.endsWith('/energy/nodes'))
+        return json({
+          siteId: 's1',
+          tagKey: 'e_act_del',
+          grain: 'day',
+          from: '',
+          to: '',
+          unit: 'kWh',
+          nodes: [],
+          unassigned: [],
+          warnings: [stops],
+          devices: ['main', 'a1'].map((deviceId) => ({
+            deviceId,
+            tagKey: 'e_act_del',
+            unit: 'Wh',
+            series: [],
+            total: null,
+            complete: true,
+          })),
+        });
+      return json({});
+    }),
+  );
+}
+
+async function report(retiredAt: string, selection: string[] = []) {
+  stub(retiredAt);
+  const run: RunParams = {
+    id: 1,
+    now: Date.parse('2026-12-05T12:00:00+05:00'),
+    selection,
+    preset: 'custom',
+    from: FROM,
+    to: FROM + 30 * DAY,
+    rollup: 'day',
+    generatedBy: 'T',
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result } = renderHook(() => useEnergyReport(run), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <MemoryRouter>{children}</MemoryRouter>
+      </QueryClientProvider>
+    ),
+  });
+  await waitFor(() => expect(result.current.state).toBe('ready'));
+  if (result.current.state !== 'ready') throw new Error('not ready');
+  return result.current.doc;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
+  it('a period over the date reads the incomer, as the server report does: no "from feeders"', async () => {
+    const doc = await report('2026-11-10T00:00:00+05:00');
+    expect(doc.sources.map((s) => [s.mode, s.meterCount])).toEqual([['total', 1]]);
+    expect(doc.sources[0]!.label).toBe('Site total (Main)');
+    expect(doc.notes).toContain(stops);
+    expect(doc.notes).not.toContain(fromFeedersNote('site'));
+  });
+
+  it('a period after the date reads the feeders and says so', async () => {
+    const doc = await report('2026-10-10T00:00:00+05:00');
+    expect(doc.sources.map((s) => s.meterCount)).toEqual([1]);
+    expect(doc.sources[0]!.label).toBe('Site total (sum of 1 meters)');
+    expect(doc.notes.filter((n) => n === fromFeedersNote('site'))).toHaveLength(1);
+  });
+
+  it('a report on an area below the lost meter does not name it', async () => {
+    const doc = await report('2026-11-10T00:00:00+05:00', ['Alpha']);
+    expect(doc.notes).not.toContain(stops);
+  });
+});

@@ -17,6 +17,7 @@ import type {
 import {
   fromFeedersNote,
   lostIncomers,
+  successorsAsTotals,
   buildCoverage,
   COVERAGE_MISSING_BELOW,
   counterKwhFactor,
@@ -96,7 +97,8 @@ export class BalanceService {
   async balance(nodeId: string, q: BalanceQuery): Promise<EnergyBalance> {
     if (!HIERARCHY_NODE_ID_RE.test(nodeId)) throw new BadRequestException('invalid node id');
     const siteId = await this.hierarchy.resolveSite(q.siteId);
-    const { nodes } = await this.repo.getCurrent(siteId);
+    const tree = (await this.repo.getCurrent(siteId)).nodes;
+    let nodes = tree;
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) throw new NotFoundException(`node "${nodeId}" not found`);
     if (node.kind === 'meter') {
@@ -109,6 +111,11 @@ export class BalanceService {
     const allDevices = await this.history.listDevices();
     // the current meter of a place means the place with its replaced meters (F-11, R5-2)
     const links = await placeLinks(this.replacements);
+    nodes = successorsAsTotals(
+      tree,
+      links,
+      new Set(allDevices.filter((d) => !d.enabled).map((d) => d.id)),
+    );
     const retired = placeRetired(
       retiredIdsForWindow(
         allDevices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),

@@ -177,6 +177,32 @@ export function feederNotesOf(sources: readonly ResolvedSource[], idx: Hierarchy
   return [...new Set(names)].map(fromFeedersNote);
 }
 
+/** Why there is no maximum demand while an incomer is missing. */
+export const NO_DEMAND_NOTE = 'Incomer missing, so no maximum demand is given.';
+
+/** The "from feeders" lines of everything read for a node (null: the site), as a trend of that node reads it. */
+export function feederNotesUnder(idx: HierarchyIndex, nodeId: string | null): string[] {
+  const nodes = [...idx.byId.values()];
+  const names = missingIncomers(nodes, nodeId, idx.retiredDeviceIds).flatMap(
+    (lost) => idx.byId.get(lost.parentId ?? '')?.name ?? [],
+  );
+  return [...new Set(names)].map(fromFeedersNote);
+}
+
+/**
+ * The tree as a report of [from, to) sees it: an incomer retired inside the period or after it still counts, up to
+ * its date, as the server's report counts it. Every other retired meter stays left out.
+ */
+export function countedIncomers(idx: HierarchyIndex, from: number, to: number): HierarchyIndex {
+  const out = retiredIdsForWindow(idx.retired, from, to);
+  const totals = new Set(
+    [...idx.byId.values()].flatMap((n) => (n.isTotal && n.deviceId ? [n.deviceId] : [])),
+  );
+  const retired = idx.retired.filter((r) => !totals.has(r.id) || out.has(r.id));
+  if (retired.length === idx.retired.length) return idx;
+  return { ...idx, retired, retiredDeviceIds: new Set(retired.map((r) => r.id)) };
+}
+
 /** All distinct device ids across resolved sources. */
 export function resolvedDeviceIds(sources: readonly ResolvedSource[]): string[] {
   return [...new Set(sources.flatMap((s) => s.deviceIds))];
