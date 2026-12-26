@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Page } from './support/test';
+import { expect, test, type Locator, type Page } from './support/test';
 import { freezeMockupClock } from './support/clock';
 import { settle, watchPage } from './support/watch';
 
@@ -12,13 +12,13 @@ const SCREENS = [
   { width: 390, height: 844 },
 ];
 
-/** The mock keeps its revisions in the page: save the same tree until there are 50. */
-const saveFiftyRevisions = (page: Page) =>
-  page.evaluate(async () => {
+/** The mock keeps its revisions in the page: save the same tree until there are `count`. */
+const saveRevisions = (page: Page, count: number) =>
+  page.evaluate(async (wanted) => {
     for (;;) {
       const res = await fetch('/api/v1/hierarchy');
       const doc = (await res.json()) as { siteId: string; revision: number; nodes: unknown[] };
-      if (doc.revision >= 50) return doc.revision;
+      if (doc.revision >= wanted) return doc.revision;
       const put = await fetch('/api/v1/hierarchy', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'If-Match': `"${doc.revision}"` },
@@ -26,7 +26,7 @@ const saveFiftyRevisions = (page: Page) =>
       });
       if (!put.ok) throw new Error(`save ${put.status}`);
     }
-  });
+  }, count);
 
 for (const size of SCREENS) {
   test(`a long revision history can be used at ${size.width} x ${size.height}`, async ({
@@ -37,7 +37,7 @@ for (const size of SCREENS) {
     const seen = watchPage(page);
     await page.goto('/setup/hierarchy');
     await settle(page);
-    expect(await saveFiftyRevisions(page)).toBe(50);
+    expect(await saveRevisions(page, 50)).toBe(50);
 
     const open = page.getByRole('button', { name: 'History' });
     await open.click();
@@ -95,6 +95,26 @@ test('a short window has no scrollbar of its own', async ({ page }) => {
   expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 });
 
+/** The controls of the window (and the texts of their labels) that the open tooltip lies on. */
+const coveredByTooltip = (dlg: Locator) =>
+  dlg.evaluate((el) => {
+    const tip = el.querySelector('[role="tooltip"]:not([hidden])')!.getBoundingClientRect();
+    const onTip = (r: DOMRect) =>
+      r.left < tip.right && r.right > tip.left && r.top < tip.bottom && r.bottom > tip.top;
+    const covered: string[] = [];
+    el.querySelectorAll('button, input, select, textarea').forEach((c) => {
+      if (onTip(c.getBoundingClientRect()))
+        covered.push(c.getAttribute('aria-label') ?? (c.textContent || c.tagName));
+    });
+    el.querySelectorAll('label').forEach((label) => {
+      // the words of the label, not its box: a label can be as wide as the window
+      const words = document.createRange();
+      words.selectNodeContents(label);
+      if ([...words.getClientRects()].some(onTip)) covered.push(label.textContent ?? 'label');
+    });
+    return covered;
+  });
+
 // A reason tooltip in a window that fits must not give it scrollbars or be cut off.
 for (const size of SCREENS) {
   for (const c of [
@@ -126,6 +146,7 @@ for (const size of SCREENS) {
       }
       const tip = dlg.getByRole('tooltip');
       await expect(tip).toBeVisible();
+      expect(await coveredByTooltip(dlg)).toEqual([]);
       const [t, d] = [(await tip.boundingBox())!, (await dlg.boundingBox())!];
       expect(t.x).toBeGreaterThanOrEqual(d.x);
       expect(t.y).toBeGreaterThanOrEqual(d.y);
@@ -140,3 +161,81 @@ for (const size of SCREENS) {
     });
   }
 }
+
+for (const size of [SCREENS[0]!, SCREENS[2]!]) {
+  test(`the Restore note in History covers no button at ${size.width} x ${size.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await freezeMockupClock(page);
+    // a viewer may not restore; the revisions are saved as an admin first (the mock reads the role per request)
+    await page.addInitScript(() => sessionStorage.setItem('ems.mock.role', 'viewer'));
+    await page.goto('/setup/hierarchy');
+    await settle(page);
+    await page.evaluate(() => sessionStorage.setItem('ems.mock.role', 'admin'));
+    await saveRevisions(page, 6);
+    await page.evaluate(() => sessionStorage.setItem('ems.mock.role', 'viewer'));
+    await page.getByRole('button', { name: 'History' }).click();
+    const dlg = page.getByRole('dialog', { name: 'Revision history' });
+    const restore = dlg.getByRole('button', { name: /^Restore revision/ });
+    for (const i of [0, 2]) {
+      await restore.nth(i).hover({ force: true });
+      await expect(dlg.getByRole('tooltip')).toBeVisible();
+      expect(await coveredByTooltip(dlg)).toEqual([]);
+      expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+  });
+}
+
+test('a name of 200 characters without a space wraps inside the window', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await freezeMockupClock(page);
+  await page.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1'));
+  await page.goto('/dashboards');
+  await settle(page);
+  const dlg = page.getByRole('dialog');
+  await page.getByRole('button', { name: /^Save as/ }).click();
+  await dlg.getByLabel('Name').fill('N'.repeat(200));
+  await dlg.getByRole('button', { name: 'Save' }).click();
+  await expect(dlg).toBeHidden();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dlg).toContainText('N'.repeat(200));
+  expect(await dlg.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test('the gadget detail fills the whole phone screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await freezeMockupClock(page);
+  await page.addInitScript(() => sessionStorage.setItem('qtech-ui', 'v1'));
+  await page.goto('/dashboards');
+  await settle(page);
+  await page.getByRole('button', { name: 'Maximize Site load' }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg).toBeVisible();
+  expect((await dlg.boundingBox())!.height).toBe(844);
+});
+
+test('the v2 gadget form grows with its content and only the background scrolls', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 400 });
+  await freezeMockupClock(page);
+  await page.goto('/dashboards/plant-energy/summary');
+  await page.getByRole('button', { name: 'More actions for Plant Summary' }).click();
+  await page.getByRole('menuitem', { name: 'Copy to My Dashboards' }).click();
+  await expect(page).toHaveURL(/\/dashboards\/my\/[^/?]+/);
+  await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('New gadget').selectOption('heatmap');
+  await page.getByRole('button', { name: 'Add gadget' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Add gadget' });
+  await expect(dlg.getByText('Sources', { exact: true })).toBeVisible();
+  expect((await dlg.boundingBox())!.height).toBeGreaterThan(400);
+  expect(
+    await dlg.evaluate((el) => [
+      getComputedStyle(el).overflowY,
+      el.scrollHeight - el.clientHeight,
+      el.scrollWidth - el.clientWidth,
+    ]),
+  ).toEqual(['visible', 0, 0]);
+});

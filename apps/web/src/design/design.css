@@ -224,6 +224,8 @@
   max-height: calc(100dvh - 32px);
   overflow: auto;
   overscroll-behavior: contain;
+  /* a long name without a space wraps instead of giving the window a sideways scrollbar */
+  overflow-wrap: anywhere;
   padding: 20px;
   background: var(--surface);
   color: var(--ink);
@@ -246,6 +248,14 @@
 .q-dialog:not(.ed-form-dialog):not(.gd-dialog) fieldset .q-tip {
   left: 0;
   right: auto;
+}
+/* "Save to" in Save as: the note has room under its own choice, so it covers neither choice nor a button */
+.q-dialog .ed-scope .q-wrap {
+  padding-bottom: 48px;
+}
+.q-dialog:not(.ed-form-dialog):not(.gd-dialog) fieldset .q-tip {
+  bottom: 0;
+  margin: 0;
 }
 /* Plain dialogs: room between the title and the first control. Detail/maximize dialogs lay out their own heading. */
 .q-dialog:not(.gd-dialog):not(:has(.gx-max)) > h2 {
