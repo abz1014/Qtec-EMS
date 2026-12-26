@@ -34,6 +34,23 @@ describe('SiteSettingsPage', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ emissionFactorKgPerKwh: 0.5 });
   });
 
+  it('a save whose answer was lost does not say it failed', async () => {
+    const { qc } = backend('admin', (method) =>
+      method === 'PUT' ? new Response('<html>', { status: 502 }) : undefined,
+    );
+    wrap(qc, <SiteSettingsPage />);
+    fireEvent.change(await screen.findByLabelText('Emission factor (kg CO2 per kWh)'), {
+      target: { value: '0.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(
+      await screen.findByText(
+        'The database did not answer. Your change may or may not have been saved. Reload the page and check before you try again.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('HTTP 502')).toBeNull();
+  });
+
   it('admin edits MDI and emission factor and saves them', async () => {
     const { qc, calls } = backend('admin', noConnections);
     wrap(qc, <SiteSettingsPage />);
@@ -860,6 +877,24 @@ describe('SiteSettingsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Your change may or may not have been saved.',
     );
+  });
+
+  it('a save with no network says it was probably not sent', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    fireEvent.change(await screen.findByLabelText(TOLERANCE), { target: { value: '2' } });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+    );
+    vi.restoreAllMocks();
   });
 
   it.each(['engineer', 'operator', 'viewer'] as const)(

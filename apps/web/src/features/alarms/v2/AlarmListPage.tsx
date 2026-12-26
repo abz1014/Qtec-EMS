@@ -169,6 +169,20 @@ export function AlarmListPage({
     setRefocusId(null);
   }, [refocusId, items]);
 
+  // a message that stays takes keyboard focus (the row menu it came from is gone), but not while a window is open, and
+  // not from somebody who is typing or has a menu open: a space would close the message unread
+  const closeFailure = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const busy =
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]';
+    if (
+      failure &&
+      !document.querySelector('[role="dialog"]') &&
+      !document.activeElement?.closest(busy)
+    )
+      closeFailure.current?.focus();
+  }, [failure]);
+
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3500);
@@ -208,7 +222,7 @@ export function AlarmListPage({
     // In its own window, or (when that is gone) in the message that stays, with the alarm named.
     const fail = (message: string, lost?: string | null) => {
       const what = target === 'all' ? 'the alarms' : alarmOnDevice(target);
-      if (here()) setAckError(message);
+      if (here()) setAckError(lost ?? message);
       else setFailure(failedText('acknowledge', what, message, lost));
     };
     if (target === 'all') {
@@ -535,7 +549,15 @@ export function AlarmListPage({
           onClose={closeShelve}
         />
       )}
-      <AlarmMessages toast={toast} failure={failure} onClose={() => setFailure(null)} />
+      <AlarmMessages
+        toast={toast}
+        failure={failure}
+        closeRef={closeFailure}
+        onClose={() => {
+          setFailure(null);
+          scrollRef.current?.focus();
+        }}
+      />
     </div>
   );
 }

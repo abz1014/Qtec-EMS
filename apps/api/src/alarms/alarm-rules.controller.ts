@@ -15,6 +15,7 @@ import {
   Query,
   Req,
   Res,
+  ConflictException,
 } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
 import {
@@ -163,7 +164,9 @@ export class AlarmRulesController {
     if (isDocBody(body)) {
       const parsed = AlarmRuleDocSchema.safeParse(body);
       if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-      const rule = await this.rules.replaceDoc(ruleIdParam(id), parsed.data, expected);
+      const rule = await this.sayWhose(req, id, () =>
+        this.rules.replaceDoc(ruleIdParam(id), parsed.data, expected),
+      );
       await this.audit.record(req, {
         action: 'alarm_rule_update',
         targetType: 'alarm_rule',
@@ -181,12 +184,14 @@ export class AlarmRulesController {
     }
     const parsed = AlarmRuleUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const rule = await this.rules.updateW5(ruleIdParam(id), parsed.data, expected);
+    const { rule, revision } = await this.sayWhose(req, id, () =>
+      this.rules.updateW5(ruleIdParam(id), parsed.data, expected),
+    );
     await this.audit.record(req, {
       action: 'alarm_rule_update',
       targetType: 'alarm_rule',
       targetId: rule.id,
-      detail: { kind: rule.kind, ...parsed.data },
+      detail: { kind: rule.kind, ...parsed.data, revision },
     });
     return rule;
   }
@@ -204,12 +209,9 @@ export class AlarmRulesController {
     const parsed = AlarmRulePatchSchema.safeParse(body ?? {});
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const actor = { username: (req.user ?? DEV_USER).username };
-    const { rule, before } = await this.rules.patch(
-      ruleIdParam(id),
-      parsed.data,
-      optionalIfMatch(ifMatch),
-      actor,
-      this.siteOf(q),
+    const expected = optionalIfMatch(ifMatch);
+    const { rule, before } = await this.sayWhose(req, id, () =>
+      this.rules.patch(ruleIdParam(id), parsed.data, expected, actor, this.siteOf(q)),
     );
     const onlyEnabled = parsed.data.priority === undefined && parsed.data.source === undefined;
     const action = onlyEnabled
@@ -225,6 +227,7 @@ export class AlarmRulesController {
         siteId: rule.siteId,
         type: rule.type,
         builtIn: rule.builtIn,
+        revision: rule.revision,
         ...(parsed.data.enabled !== undefined
           ? { enabled: { from: before.enabled, to: rule.enabled } }
           : {}),
@@ -246,7 +249,8 @@ export class AlarmRulesController {
     @Headers('if-match') ifMatch: string | undefined,
     @Req() req: AuthedRequest,
   ) {
-    const rule = await this.rules.remove(ruleIdParam(id), optionalIfMatch(ifMatch));
+    const expected = optionalIfMatch(ifMatch);
+    const rule = await this.sayWhose(req, id, () => this.rules.remove(ruleIdParam(id), expected));
     await this.audit.record(req, {
       action: 'alarm_rule_delete',
       targetType: 'alarm_rule',
@@ -254,5 +258,27 @@ export class AlarmRulesController {
       detail: { type: rule.type, scopeNodeId: rule.scopeNodeId },
     });
     return { ok: true };
+  }
+
+  /**
+   * A save the browser sent twice gets a revision conflict although the stored version is the caller's own. The 409
+   * then says so (`savedByYou`), from the newest audit row of the rule: every rule write is audited, but that audit
+   * write can fail.
+   */
+  private async sayWhose<T>(req: AuthedRequest, id: string, write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (e) {
+      if (!(e instanceof ConflictException) || !req.user) throw e;
+      const body = e.getResponse() as { details?: { currentRevision?: number } };
+      if (body.details?.currentRevision === undefined) throw e;
+      // The name alone is not enough: somebody else's later save may have left no audit row (the write failed, or
+      // is still on its way). The row has to be of the very version that is stored.
+      const last = await this.audit.lastActor('alarm_rule', id);
+      const stored = body.details.currentRevision;
+      const version = (last?.detail as { revision?: unknown } | undefined)?.revision;
+      if (last?.actorName !== req.user.username || version !== stored) throw e;
+      throw new ConflictException({ ...body, details: { ...body.details, savedByYou: true } });
+    }
   }
 }

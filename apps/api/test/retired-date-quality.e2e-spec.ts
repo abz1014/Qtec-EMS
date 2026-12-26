@@ -9,7 +9,7 @@ if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
 /**
  * C-4 / OD-05: what the totals and the quality notes show for a meter retired in the MIDDLE of an hour, and for
- * the periods after the retirement date. These pin today's behaviour; they do not decide it (owner question).
+ * the periods after the retirement date. The meter counts to the minute of its date (owner answers 80 and 89).
  * m-live and m-mid read 60 kWh per hour (1000 Wh per minute) from 2025-03-14T00:00Z for 3 days. m-mid is retired at
  * 2025-03-15T06:30:00Z.
  */
@@ -116,28 +116,26 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
     return res.json();
   };
 
-  it('PINS TODAY: a date in the middle of an hour counts that whole hour (not cut to the minute)', async () => {
+  it('a date in the middle of an hour counts to that minute (answers 80 and 89)', async () => {
     const r = await get(
       `/energy/nodes?tagKey=e_act_del&from=2025-03-15T00:00:00Z&to=2025-03-15T12:00:00Z&grain=hour`,
     );
     const dev = r.devices.find((d: { deviceId: string }) => d.deviceId === 'm-mid');
-    // hours 00:00 .. 06:00 are returned: 7 buckets of 60 kWh = 420 kWh, not 6.5 h = 390 kWh
+    // hours 00:00 .. 06:00 are returned: 6 x 60 kWh + 30 kWh = 390 kWh (was 420 with the whole hour)
     expect(dev.series).toHaveLength(7);
-    expect(dev.total).toBe(420);
+    expect(dev.total).toBe(390);
     const last = dev.series[6];
     expect(last.ts).toBe('2025-03-15T06:00:00.000Z');
   });
 
-  it('PINS TODAY: the hour holding the date shows 60 minutes against 30 expected, so it is not complete', async () => {
+  it('the hour holding the date has 30 minutes of 30 expected, so it is complete', async () => {
     const r = await get(
       `/energy/nodes?tagKey=e_act_del&from=2025-03-15T00:00:00Z&to=2025-03-15T12:00:00Z&grain=hour`,
     );
     const dev = r.devices.find((d: { deviceId: string }) => d.deviceId === 'm-mid');
-    expect(dev.series[6]).toMatchObject({ minutes: 60, expectedMinutes: 30, complete: false });
-    expect(dev.complete).toBe(false);
+    expect(dev.series[6]).toMatchObject({ minutes: 30, expectedMinutes: 30, complete: true });
+    expect(dev.complete).toBe(true);
     expect(dev.countedUntil).toBe('2025-03-15T06:30:00.000Z');
-    // the hours before the cut hour are complete
-    expect(dev.series.slice(0, 6).every((b: { complete: boolean }) => b.complete)).toBe(true);
   });
 
   const preview = async (from: string, to: string, rollup: 'hour' | 'day', dev = 'm-mid') => {
@@ -159,23 +157,12 @@ describe('retired meter: mid-hour date and the quality notes after it (C-4, OD-0
     return res.json() as { notes: string[]; table: { rows: unknown[][] } };
   };
 
-  it('hours after the date are not reported as "no data" (only the cut hour is called partly reported)', async () => {
-    const r = await preview('2025-03-15T00:00:00Z', '2025-03-15T12:00:00Z', 'hour');
-    expect(r.notes).toEqual([
-      'Mid: 1 hour only partly reported.',
-      // D4: the hour holding the retirement date counts in full, so Mid is at 92% (open question, #320)
-      'The totals are partial: incomplete data (Mid: 92% of period).',
-    ]);
-    expect(r.table.rows).toHaveLength(7);
-  });
-
-  it('days after a mid-hour date are not "no data"; only the cut day is partly reported', async () => {
-    const r = await preview('2025-03-14T00:00:00Z', '2025-03-17T00:00:00Z', 'day');
-    expect(r.notes).toEqual([
-      'Mid: 1 day only partly reported.',
-      // D4: the hour holding the retirement date counts in full, so Mid is at 92% (open question, #320)
-      'The totals are partial: incomplete data (Mid: 92% of period).',
-    ]);
+  it('a mid-hour date gives no "partly reported" and no "partial" note', async () => {
+    const hour = await preview('2025-03-15T00:00:00Z', '2025-03-15T12:00:00Z', 'hour');
+    expect(hour.notes).toEqual([]);
+    expect(hour.table.rows).toHaveLength(7);
+    const day = await preview('2025-03-14T00:00:00Z', '2025-03-17T00:00:00Z', 'day');
+    expect(day.notes).toEqual([]);
   });
 
   it('a date on a whole hour gives clean notes after it: no "no data", no partial', async () => {

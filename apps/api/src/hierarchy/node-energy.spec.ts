@@ -304,10 +304,10 @@ describe('NodeEnergyService', () => {
       });
       return r.devices.find((d) => d.deviceId === 'd-y')!;
     };
-    // full data up to the retirement hour: not flagged
-    expect((await run('60')).coverage).toBe(1);
+    // full data up to the retirement minute (30 minutes): not flagged
+    expect((await run('30')).coverage).toBe(1);
     // a gap before the retirement is real missing data
-    expect((await run('30')).coverage).toBe(0.5);
+    expect((await run('15')).coverage).toBe(0.5);
   });
 
   it('F-10: a meter retired two hours into a four-hour window is judged for those two hours only (answer D4)', async () => {

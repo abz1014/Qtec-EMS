@@ -13,7 +13,8 @@ import {
   UserDtoSchema,
 } from '@qtech-ems/contracts';
 import { createApp } from '../src/app.factory';
-import { UserRepository } from '../src/app-db/app.repositories';
+import { AppDbService } from '../src/app-db/app-db.service';
+import { AuditRepository, UserRepository } from '../src/app-db/app.repositories';
 import { assertRemoteReady } from '../src/auth/startup';
 import { PasswordService } from '../src/auth/password.service';
 import { runCli } from '../src/cli/run';
@@ -361,6 +362,20 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       expect(create?.ip).toBeTruthy();
     });
 
+    /**
+     * True when line `a` comes after line `b` in the list: (time, id), newest first. A line written inside a
+     * transaction carries the time the transaction started, so the larger id can have the earlier time. Asked of
+     * the database, which keeps the time to the microsecond.
+     */
+    const isOlder = async (a: string, b: string): Promise<boolean> => {
+      const [row] = await app.get(AppDbService).query<{ older: boolean }>(
+        `SELECT (a.time, a.id) < (b.time, b.id) AS older FROM audit_event a, audit_event b
+          WHERE a.id = $1::bigint AND b.id = $2::bigint`,
+        [a, b],
+      );
+      return row.older;
+    };
+
     it('pages newest first with before/nextBefore and validates parameters', async () => {
       const p1 = AuditPageSchema.parse(
         (await call('GET', '/audit?limit=3', { cookie: adminTok })).json(),
@@ -370,7 +385,42 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const p2 = AuditPageSchema.parse(
         (await call('GET', `/audit?limit=3&before=${p1.nextBefore}`, { cookie: adminTok })).json(),
       );
-      expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[2].id));
+      expect(await isOlder(p2.events[0].id, p1.events[2].id)).toBe(true);
+
+      // two lines where the larger id has the earlier time, a page at a time: each once, the newer time first
+      for (let i = 0; i < 2; i++)
+        await app.get(AuditRepository).record({
+          action: 'login_fail',
+          actorId: null,
+          actorName: 'paging',
+          targetType: null,
+          targetId: null,
+          ip: null,
+        });
+      const db = app.get(AppDbService);
+      const [first, second] = await db.query<{ id: string }>(
+        `SELECT id::text AS id FROM audit_event WHERE actor_name = 'paging' ORDER BY audit_event.id`,
+      );
+      await db.execute(
+        `UPDATE audit_event SET time = now() - interval '2 minutes' WHERE id = $1::bigint`,
+        [second.id],
+      );
+      await db.execute(
+        `UPDATE audit_event SET time = now() - interval '1 minute' WHERE id = $1::bigint`,
+        [first.id],
+      );
+      const seen: string[] = [];
+      let before = '';
+      for (let i = 0; i < 3; i++) {
+        const page = AuditPageSchema.parse(
+          (await call('GET', `/audit?actor=paging&limit=1${before}`, { cookie: adminTok })).json(),
+        );
+        seen.push(...page.events.map((e) => e.id));
+        if (!page.nextBefore) break;
+        before = `&before=${page.nextBefore}`;
+      }
+      expect(Number(second.id)).toBeGreaterThan(Number(first.id));
+      expect(seen).toEqual([first.id, second.id]);
       expect((await call('GET', '/audit?limit=0', { cookie: adminTok })).statusCode).toBe(400);
       expect((await call('GET', '/audit?before=abc', { cookie: adminTok })).statusCode).toBe(400);
     });
@@ -401,7 +451,7 @@ describe('users admin, audit, CLI, TLS e2e', () => {
       const p1 = await get('limit=1');
       expect(p1.events).toHaveLength(1);
       const p2 = await get(`limit=1&before=${p1.nextBefore}`);
-      expect(Number(p2.events[0].id)).toBeLessThan(Number(p1.events[0].id));
+      expect(await isOlder(p2.events[0].id, p1.events[0].id)).toBe(true);
       for (const bad of [
         'from=x',
         'to=2026-01-01',
