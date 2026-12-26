@@ -10,7 +10,7 @@ import {
 import { useAuth } from '@/app/auth';
 import { Dialog } from '@/design';
 import { errorText } from '@/features/account/errors';
-import { ApiError } from '@/shared/api/client';
+import { ApiError, NoNetworkError } from '@/shared/api/client';
 import { useHeldDetail, useReviewHeld } from '@/shared/energyReview/queries';
 import {
   UPDATE_TIME,
@@ -174,6 +174,7 @@ function Taken({
  * while saving). `stale`: what is on screen is out of date. `saved`: it was saved but could not be shown.
  */
 function failureKind(error: unknown): 'unknown' | 'stale' | 'saved' | 'retry' {
+  if (error instanceof NoNetworkError) return 'retry';
   if (!(error instanceof ApiError)) return 'unknown';
   if (error.status === 500) return 'saved';
   if (error.status === 404 || error.status === 409) return 'stale';

@@ -21,11 +21,13 @@ export const often = {
 
 /** How many jumps wait for a decision: one row is asked for, the total is what counts. */
 export function useHeldCount(): number | undefined {
-  return useQuery({
+  const q = useQuery({
     queryKey: [HELD_KEY, 'count'] as const,
     queryFn: ({ signal }) => getPage('/energy-guard/held', { status: 'open', pageSize: 1 }, signal),
     ...often,
-  }).data?.total;
+  });
+  // an old count, above all an old "none", is not kept when the next look fails
+  return q.isError ? undefined : q.data?.total;
 }
 
 export * from './pageQueries';

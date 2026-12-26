@@ -1,12 +1,16 @@
+import type { Ref } from 'react';
+
 /** The messages at the foot of the page: one column, so that they never cover each other. */
 export function AlarmMessages({
   toast,
   failure,
   onClose,
+  closeRef,
 }: {
   toast: string | null;
   failure: string | null;
   onClose: () => void;
+  closeRef?: Ref<HTMLButtonElement>;
 }) {
   if (!toast && !failure) return null;
   return (
@@ -14,7 +18,7 @@ export function AlarmMessages({
       {failure && (
         <div className="alarms-toast alarms-toast-stays" role="alert">
           {failure}
-          <button type="button" onClick={onClose}>
+          <button ref={closeRef} type="button" onClick={onClose}>
             Close
           </button>
         </div>

@@ -1,6 +1,8 @@
 import type { HierarchyRevisionSummary } from '@qtech-ems/contracts';
 import { Button } from '@/design';
+import { useAuth } from '@/app/auth';
 import { fmtWhen } from '@/features/account/AccountPage';
+import { SAVED_UNDER_YOUR_NAME } from '@/features/account/errors';
 import type { diffNodes } from './tree';
 
 export interface ConflictState {
@@ -37,14 +39,19 @@ export function ConflictPanel({
   onOverwrite: () => void;
 }) {
   const { latest, diff } = conflict;
+  const username = useAuth().me?.user.username;
+  const newest = latest && latest.revision === conflict.currentRevision ? latest : null;
+  // the same name: a second send of one save, or this person's other window
+  const mine = !!newest && newest.createdBy === username;
   return (
     <div role="alert" className="q-hed-notice bad" data-testid="conflict">
       <div>
-        <b>Someone else changed this hierarchy.</b>{' '}
-        {latest && latest.revision === conflict.currentRevision
-          ? `Revision ${conflict.currentRevision} was saved by ${latest.createdBy} on ${fmtWhen(latest.createdAt)}. `
+        <b>{mine ? SAVED_UNDER_YOUR_NAME : 'Someone else changed this hierarchy.'}</b>{' '}
+        {newest
+          ? `Revision ${conflict.currentRevision} was saved by ${newest.createdBy} on ${fmtWhen(newest.createdAt)}. `
           : `The saved version is now revision ${conflict.currentRevision}. `}
-        You were editing revision {editingRevision}, so nothing was saved.
+        You were editing revision {editingRevision}
+        {mine ? '.' : ', so nothing was saved.'}
       </div>
       {diff && (
         <ul className="m-0 list-disc pl-5 text-sm">

@@ -282,7 +282,12 @@ export class AlarmRulesService {
   }
 
   /** `PUT` with the W5 body: only the legacy rules; document rules are replaced with a document body. */
-  async updateW5(id: string, body: AlarmRuleUpdate, expected: number | null): Promise<AlarmRule> {
+  /** `revision` is for the audit row: the W5 answer does not carry it. */
+  async updateW5(
+    id: string,
+    body: AlarmRuleUpdate,
+    expected: number | null,
+  ): Promise<{ rule: AlarmRule; revision: number }> {
     const cur = await this.existing(id);
     if (!cur.legacy) {
       throw new UnprocessableEntityException(
@@ -309,7 +314,7 @@ export class AlarmRulesService {
     );
     const rec = this.written(res, id);
     await this.host.requestRebuild();
-    return toW5Rule(rec);
+    return { rule: toW5Rule(rec), revision: rec.revision };
   }
 
   /** `PUT` with a rule document: replaces the document of a document rule. */

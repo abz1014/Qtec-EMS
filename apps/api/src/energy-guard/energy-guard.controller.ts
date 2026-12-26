@@ -82,7 +82,7 @@ export class EnergyGuardController {
   @Get('held')
   list(@Query() query: Record<string, unknown>): Promise<HeldEnergyPage> {
     const { filter, status, page, pageSize } = readFilter(query);
-    return this.guard.list(status, 'cur_time', filter, page, pageSize);
+    return this.guard.listInTime(status, 'cur_time', filter, page, pageSize);
   }
 
   /**
@@ -111,7 +111,7 @@ export class EnergyGuardController {
   @Get('reviews')
   log(@Query() query: Record<string, unknown>): Promise<HeldEnergyPage> {
     const { filter, page, pageSize } = readFilter(query);
-    return this.guard.list('reviewed', 'reviewed_at', filter, page, pageSize);
+    return this.guard.listInTime('reviewed', 'reviewed_at', filter, page, pageSize);
   }
 
   @Post('held/:id/review')

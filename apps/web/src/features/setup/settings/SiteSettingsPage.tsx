@@ -18,7 +18,7 @@ import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Panel, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
 import { useBilling } from '@/features/setup/v2/bill/useBilling';
-import { api, ApiError } from '@/shared/api/client';
+import { api, ApiError, NoNetworkError } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../setup.css';
@@ -111,6 +111,8 @@ function SettingsForm({ data }: { data: SiteSettings }) {
     // only a 4xx says that nothing was saved
     onError: async (e, { body, sent }) => {
       let text = e instanceof ApiError && e.status < 500 ? errorText(e) : NO_ANSWER;
+      // with no network the save was probably not sent: the words for that, not the ones for a lost answer
+      if (e instanceof NoNetworkError) text = e.message;
       let told: SiteSettings | undefined;
       if (e instanceof ApiError && e.status === 409 && 'energyGuardTolerance' in body) {
         // read directly: a query waits while the browser says it is offline, and "Saving..." would stay

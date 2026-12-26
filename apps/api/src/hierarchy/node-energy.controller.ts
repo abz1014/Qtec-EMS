@@ -12,12 +12,12 @@ export class NodeEnergyController {
   /** Energy over a range per hierarchy node and per device (any authenticated user, data.read). */
   @Get('energy/nodes')
   energyNodes(@Query() query: Record<string, unknown>) {
-    return this.nodeEnergy.nodeEnergy(parseNodeEnergyQuery(query));
+    return this.nodeEnergy.nodeEnergy({ ...parseNodeEnergyQuery(query), places: true });
   }
 
   /** The time with data an average divides by (B-1), computed on the server (any authenticated user, data.read). */
   @Get('energy/average')
   energyAverage(@Query() query: Record<string, unknown>) {
-    return this.average.average(parseEnergyAverageQuery(query));
+    return this.average.average({ ...parseEnergyAverageQuery(query), places: true });
   }
 }
