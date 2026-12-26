@@ -55,8 +55,9 @@ export class ProductionCalendarController {
   async remove(
     @Param('siteId') siteId: string,
     @Param('id') id: string,
+    @Body() body: unknown,
     @Req() req: AuthedRequest,
   ): Promise<void> {
-    await this.calendar.remove(siteId, id, req);
+    await this.calendar.remove(siteId, id, req, Date.now(), body);
   }
 }

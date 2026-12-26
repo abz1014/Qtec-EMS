@@ -61,6 +61,7 @@ describe('KpiInputsPage', () => {
           periodGrain: 'month',
           periodStart: '2026-11-01T00:00:00+05:00',
           value: 1200,
+          was: null,
         },
       ],
     });
@@ -266,12 +267,54 @@ describe('KpiInputsPage', () => {
     expect(await screen.findByText('No KPI inputs yet')).toBeInTheDocument();
     const last = calls.filter((c) => c.method === 'PUT').at(-1)!;
     expect(last.body).toEqual({
-      remove: [{ id: 'production', periodStart: '2026-11-01T00:00:00+05:00' }],
+      remove: [
+        {
+          id: 'production',
+          periodStart: '2026-11-01T00:00:00+05:00',
+          was: { name: 'Production', unit: 'units', value: 1300 },
+        },
+      ],
     });
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })),
     );
   });
+
+  it.each(['Save changes', 'Remove'])(
+    '%s is refused when the entry changed meanwhile',
+    async (what) => {
+      const { qc } = backend('engineer');
+      wrap(qc, <KpiInputsPage />);
+      await addProduction();
+      fireEvent.click(
+        await screen.findByRole('button', {
+          name: new RegExp(`${what === 'Save changes' ? 'Edit' : 'Remove'} Production`),
+        }),
+      );
+      const dlg = await screen.findByRole('dialog');
+      // someone else saves another value while the window is open
+      await fetch('/api/v1/kpi-denominators', {
+        method: 'PUT',
+        body: JSON.stringify({
+          entries: [
+            {
+              id: 'production',
+              name: 'Production',
+              unit: 'units',
+              periodGrain: 'month',
+              periodStart: '2026-11-01T00:00:00+05:00',
+              value: 1500,
+            },
+          ],
+        }),
+      });
+      fireEvent.click(within(dlg).getByRole('button', { name: what }));
+      expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+        'Someone changed or removed this entry after you opened this window. Nothing was saved.',
+      );
+      expect(await screen.findByText('1,500 units')).toBeInTheDocument();
+    },
+  );
 
   it('shows the server message when a save fails', async () => {
     const { qc } = backend('engineer', (method) =>

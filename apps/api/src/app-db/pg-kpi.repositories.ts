@@ -1,5 +1,8 @@
 import { AppDbService } from './app-db.service';
 import {
+  KpiChangedSince,
+  sameAsWas,
+  type KpiUpsert,
   KpiGrainConflict,
   KpiRepository,
   type KpiDenominatorRecord,
@@ -47,7 +50,7 @@ export class PgKpiRepository extends KpiRepository {
     }));
   }
 
-  async apply(upserts: KpiDenominatorRecord[], removes: KpiRemoval[]): Promise<void> {
+  async apply(upserts: KpiUpsert[], removes: KpiRemoval[]): Promise<void> {
     if (upserts.length === 0 && removes.length === 0) return;
     // stable order: every save takes its locks in the same order
     const byKey = (a: { id: string; periodStart: Date }, b: { id: string; periodStart: Date }) =>
@@ -60,6 +63,15 @@ export class PgKpiRepository extends KpiRepository {
       const keys = [...new Set([...removes, ...upserts].map((r) => `${r.siteId}:${r.id}`))].sort();
       for (const k of keys) {
         await tx.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [k]);
+      }
+      for (const r of [...removes, ...upserts]) {
+        if (r.was === undefined) continue;
+        const now = await tx.query<{ name: string; unit: string; value: number }>(
+          `SELECT name, unit, value FROM kpi_denominator
+            WHERE site_id = $1 AND id = $2 AND period_start = $3 FOR UPDATE`,
+          [r.siteId, r.id, r.periodStart],
+        );
+        if (!sameAsWas(now[0], r.was)) throw new KpiChangedSince();
       }
       for (const r of removes) {
         await tx.execute(

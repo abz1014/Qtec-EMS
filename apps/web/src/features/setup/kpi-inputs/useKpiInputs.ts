@@ -24,5 +24,7 @@ export function useSaveKpiInputs() {
         headers: { 'Content-Type': 'application/json' },
       }),
     onSuccess: (res) => qc.setQueryData(kpiKey, res),
+    // the table behind the window shows what is stored now
+    onError: () => void qc.invalidateQueries({ queryKey: kpiKey }),
   });
 }

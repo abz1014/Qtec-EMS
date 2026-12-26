@@ -50,8 +50,19 @@ export const UpdateUserRequestSchema = /* @__PURE__ */ z
     role: RoleSchema.optional(),
     disabled: /* @__PURE__ */ z.boolean().optional(),
     unlock: /* @__PURE__ */ z.literal(true).optional(),
+    /** With `role` and `disabled`: the value the change was made from. Another one stored by then is a 409. */
+    roleWas: RoleSchema.optional(),
+    disabledWas: /* @__PURE__ */ z.boolean().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, { message: "nothing to change" });
+  .refine((v) => Object.keys(v).length > 0, { message: "nothing to change" })
+  .refine((v) => (v.role === undefined) === (v.roleWas === undefined), {
+    path: ["roleWas"],
+    message: "role and roleWas are sent together",
+  })
+  .refine((v) => (v.disabled === undefined) === (v.disabledWas === undefined), {
+    path: ["disabledWas"],
+    message: "disabled and disabledWas are sent together",
+  });
 export type UpdateUserRequest = z.infer<typeof UpdateUserRequestSchema>;
 
 /** POST /users/:id/password (admin reset; revokes all of the user's sessions). */
