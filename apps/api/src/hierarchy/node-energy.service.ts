@@ -79,10 +79,15 @@ export interface NodeEnergyQuery {
    */
   lookups?: boolean;
   /**
-   * true = the current meter of a place means the place with its replaced meters (F-11, R5-2). The energy screens ask
-   * for it; cost and reports do not yet (R5-4).
+   * true = the current meter of a place means the place with its replaced meters (F-11, R5-2), as the
+   * energy screens, cost and reports ask.
    */
   places?: boolean;
+  /**
+   * true = an old meter keeps its own rows also when its place is asked for too. For a caller that picks
+   * which meters to add up (the reports); the screens add every row, so there it has none.
+   */
+  ownRows?: boolean;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -346,7 +351,7 @@ export class NodeEnergyService {
     const series = new Map<string, EnergyBucket[]>();
     // an old meter asked together with its place is already in that place's history: no figures of its own
     const answered = new Set(
-      [...usable.values()].flatMap((u) => metersOf(u.deviceId, links).slice(1)),
+      [...usable.values()].flatMap((u) => (q.ownRows ? [] : metersOf(u.deviceId, links).slice(1))),
     );
     for (const r of rows) {
       const u = usable.get(r.tag_id);

@@ -141,6 +141,8 @@ export class ReportPortsService implements ReportDataPorts {
         grain: q.grain,
         deviceIds: [],
         places: true,
+        // a report picks its own meters and never adds an old one to its place: an old meter asked for alone needs its rows
+        ownRows: true,
       }),
     );
   }

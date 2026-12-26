@@ -142,6 +142,7 @@ export function spareNotes(
     placed.links,
     asDevices(raw),
     raw.nodes,
+    new Date(win.from),
     new Date(win.to),
     nodesUnder(raw.nodes, nodeIds),
   );

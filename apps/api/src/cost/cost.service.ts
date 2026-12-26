@@ -290,6 +290,7 @@ export class CostService {
           links,
           devices,
           state.nodes,
+          q.from,
           q.to,
           nodesUnder(state.nodes, q.nodeIds),
         ),
