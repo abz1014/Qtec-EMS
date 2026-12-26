@@ -277,15 +277,15 @@ export class PgEnergyReviewRepository {
       // waiting as in REVIEWED: still queued for the recount, or the held row is still there
       this.db.query<{ n: string }>(
         `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')}
+          -- the queue is read once, as one set of time spans per counter: not once for each decision, and not
+          -- joined with every decision there is, so one busy counter does not slow the report of another meter
+          LEFT JOIN (SELECT l.tag_id, range_agg(tstzrange(l.t_from, l.t_to, '[]')) AS spans
+              FROM public.ems_late_range l WHERE l.kind = 'counter' GROUP BY l.tag_id) q ON q.tag_id = v.tag_id
           WHERE ${scope('v')} AND v.decision <> 'meter_replaced'
             AND (EXISTS (SELECT 1 FROM public.energy_held h WHERE h.tag_id = v.tag_id
                    AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
                    AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value)
-              -- the queue is read once for all decisions, not once for each
-              OR v.id IN (SELECT w.id FROM public.ems_late_range l
-                   JOIN public.energy_guard_review w
-                     ON w.tag_id = l.tag_id AND l.t_from <= w.cur_time AND l.t_to >= w.prev_time
-                  WHERE l.kind = 'counter'))`,
+              OR q.spans && tstzrange(v.prev_time, v.cur_time, '[]'))`,
         args,
       ),
     ]);

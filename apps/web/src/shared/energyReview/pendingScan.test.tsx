@@ -74,6 +74,26 @@ describe('the decisions a note reads (C-1)', () => {
     },
   );
 
+  it('keeps a pending decision that shares its item with an older one that is done', async () => {
+    // one item, decided twice (a changed reading): only the decision's own id tells them apart
+    const twice = (id: string, status: string) => ({
+      id: 'item-1',
+      review: { id, totals: { status } },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          items: [twice('2', 'pending'), twice('1', 'updated')],
+          total: 2,
+          page: 1,
+          pageSize: 50,
+        }),
+      ),
+    );
+    expect(await scan()).toEqual([2]);
+  });
+
   it('says "Could not check" when a later page fails', async () => {
     const rows = Array.from({ length: 50 }, (_, i) => decision(i));
     const { qc } = backend('engineer', (_m, path, _b, _h, url) => {

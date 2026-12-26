@@ -1,6 +1,8 @@
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { PgEnergyReviewRepository } from '../src/app-db/pg-energy-review.repositories';
+import { EnergyGuardService } from '../src/energy-guard/energy-guard.service';
+import { HELD_NOTE_FAILED } from '../src/energy-guard/held-report-note';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -60,7 +62,8 @@ describe('held readings waiting for the recount (C-1)', () => {
           meter,
           tag,
           prev,
-          cur: prev + 1 + pick(6),
+          // also the two readings at one time
+          cur: prev + pick(7),
           decision: pick(8) === 0 ? 'meter_replaced' : 'accept',
           held: pick(6) === 0,
         };
@@ -157,4 +160,47 @@ describe('held readings waiting for the recount (C-1)', () => {
     }
     expect(seen.size).toBeGreaterThan(4);
   }, 60_000);
+
+  it('answers for one meter while another has 43,000 decisions and 5,000 queued ranges', async () => {
+    await db.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ('busy', 's1', 'busy', 'generic', 20, 'tcp1', true)`,
+    );
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO tag (device_id, key, unit, is_counter, meta)
+       VALUES ('busy', 'e_act_del', 'Wh', true, '{}') RETURNING id`,
+    );
+    const tag = rows[0]!.id;
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time,
+         cur_value, jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       SELECT $1, 'busy', 'accept', t, g, t + interval '1 minute', g + 900000, 900, 5000, 1.5, 'x', 'x'
+         FROM generate_series(0, 42999) g,
+              LATERAL (SELECT $2::timestamptz + g * interval '1 minute' AS t) b`,
+      [tag, iso(at(0))],
+    );
+    await db.query(
+      `INSERT INTO ems_late_range (kind, tag_id, t_from, t_to)
+       SELECT 'counter', $1, t, t + interval '1 minute'
+         FROM generate_series(0, 4999) g,
+              LATERAL (SELECT $2::timestamptz + g * interval '8 minutes' AS t) b`,
+      [tag, iso(at(0))],
+    );
+    await db.query('ANALYZE');
+    const lines = await app.get(EnergyGuardService).reportNotesInTime({
+      deviceIds: ['q1'],
+      tagKeys: ['e_act_del'],
+      from: new Date(at(0)),
+      to: new Date(at(400)),
+    });
+    expect(lines).not.toContain(HELD_NOTE_FAILED);
+    // and the busy meter itself, over its month
+    const busy = await app.get(EnergyGuardService).reportNotesInTime({
+      deviceIds: ['busy'],
+      tagKeys: ['e_act_del'],
+      from: new Date(at(0)),
+      to: new Date(at(90_000)),
+    });
+    expect(busy).not.toContain(HELD_NOTE_FAILED);
+  }, 120_000);
 });
