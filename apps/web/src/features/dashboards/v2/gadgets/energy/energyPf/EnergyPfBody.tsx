@@ -8,6 +8,7 @@ import {
   useSourceDevices,
 } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets } from '@/features/dashboards/gadgets/model';
+import { fullKvarh, leftOutNotes, pfSums } from '@/features/dashboards/gadgets/pfPlaces';
 import type { GadgetContext } from '@/features/dashboards/gadgets/types';
 import type { V2GadgetProps } from '../../registry';
 import {
@@ -31,16 +32,31 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
   const kwhQ = useGadgetEnergy(ids, 'e_act_del', range, period.grain);
   const kvarhQ = useGadgetEnergy(ids, 'e_react_del', range, period.grain);
 
+  const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
+
   const model = useMemo(() => {
     if (!kwhQ.data || !kvarhQ.data) return null;
     const n = period.buckets.length;
     const kwhDev = ids.map((id) => alignEnergy(kwhQ.data, id, period.buckets));
     const kvarhDev = ids.map((id) => alignEnergy(kvarhQ.data, id, period.buckets));
     const kwh = sumBuckets(kwhDev, n);
-    const kvarh = sumBuckets(kvarhDev, n);
+    const kvarh = fullKvarh(ids, kvarhQ.data, period.buckets);
     const same = sameMeasured(kwhDev, kvarhDev);
-    return { kwh, kvarh, same, pf: same ? pfSeries(kwh, kvarh) : kwh.map(() => null) };
-  }, [kwhQ.data, kvarhQ.data, ids, period.buckets]);
+    const used = pfSums(ids, kwhQ.data, kvarhQ.data, period.buckets, upTo);
+    const pf = kwh.map(() => null) as Array<number | null>;
+    if (same) pfSeries(used.kwh, used.kvarh).forEach((v, i) => (pf[i] = v));
+    const names = new Map(devices.map((d) => [d.id, d.name]));
+    const notes = leftOutNotes(
+      used.leftOut,
+      upTo,
+      (id) => names.get(id) ?? id,
+      ids.length > 1 && pf.some((v) => v !== null),
+      {
+        tail: 'The power factor covers only the used part.',
+      },
+    );
+    return { kwh, kvarh, same, pf, used, notes };
+  }, [kwhQ.data, kvarhQ.data, ids, devices, period.buckets, upTo]);
 
   const csv = useMemo(
     () =>
@@ -51,12 +67,18 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
               'kWh',
               'kvarh',
               'Power factor',
+              ...(model.notes.length
+                ? ['kWh used for power factor', 'kvarh used for power factor']
+                : []),
             ],
             rows: period.buckets.map((t, i) => [
               csvLabel(t, period.grain),
               roundOrNull(model.kwh[i]),
               roundOrNull(model.kvarh[i]),
               model.pf[i] ?? null,
+              ...(model.notes.length
+                ? [roundOrNull(model.used.kwh[i]), roundOrNull(model.used.kvarh[i])]
+                : []),
             ]),
             filename: 'energy-power-factor',
           }
@@ -88,6 +110,11 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
           Power factor needs kWh and kvarh from the same meters.
         </p>
       )}
+      {model.notes.map((n) => (
+        <p key={n} className="en-note en-warn">
+          {n}
+        </p>
+      ))}
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="lineOverlayBar"
