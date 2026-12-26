@@ -71,7 +71,7 @@ function selectionFor(deviceId: string, nodes: { id: string; deviceId?: string |
 }
 
 function stamp(ms: number) {
-  return new Date(ms + 5 * 3_600_000).toISOString().slice(0, 16).replace(/[-:T]/g, '');
+  return new Date(ms + 5 * 3_600_000).toISOString().slice(0, 16).replace(/\D/g, '');
 }
 
 export function PowerTrendsPage() {
