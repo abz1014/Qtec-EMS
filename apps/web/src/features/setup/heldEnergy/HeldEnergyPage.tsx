@@ -109,7 +109,7 @@ function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps
   useEffect(() => {
     if (rows?.length) onMeters(rows);
   }, [rows, onMeters]);
-  if (q.isError && !q.data)
+  if (q.isError && !q.data?.total)
     return (
       <p role="alert" className="hr-err">
         Could not load the held readings. {errorText(q.error)}
@@ -168,7 +168,7 @@ function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps
 
 function Reviewed({ filter, filtered, page, onPage, onOpen }: Omit<ListProps, 'onMeters'>) {
   const q = useReviewLog(filter, page);
-  if (q.isError && !q.data)
+  if (q.isError && !q.data?.total)
     return (
       <p role="alert" className="hr-err">
         Could not load the decisions. {errorText(q.error)}

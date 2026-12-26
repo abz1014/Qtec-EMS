@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetMockEnergyGuard } from '@/shared/api/mock/handlers/energyGuard';
 import { HeldEnergyNote } from '@/shared/energyReview';
@@ -68,5 +68,53 @@ describe('held readings that could not be checked in time (C-1)', () => {
     await waitFor(() => expect(calls.some((c) => c.path === '/energy-guard/held')).toBe(true));
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(screen.queryByText(/Nothing waiting|waiting for review/)).toBeNull();
+  });
+});
+
+describe('"none" does not stay on screen when a later check fails (C-1)', () => {
+  /** Nothing held at first; from `fail()` on, the lists answer as when their check runs out of time. */
+  function thenLate() {
+    let failing = false;
+    const override: Override = (_m, path) => {
+      if (!path.startsWith('/energy-guard/')) return undefined;
+      if (failing) return late();
+      return new Response(JSON.stringify({ items: [], total: 0, page: 1, pageSize: 50 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const { qc } = backend('engineer', override);
+    const fail = async () => {
+      failing = true;
+      await act(() => qc.refetchQueries());
+    };
+    return { qc, fail };
+  }
+
+  it('the Waiting tab', async () => {
+    const { qc, fail } = thenLate();
+    wrap(qc, <HeldEnergyPage />);
+    await screen.findByText('No readings are waiting for review.');
+    await fail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the held readings.');
+    expect(screen.queryByText('No readings are waiting for review.')).toBeNull();
+  });
+
+  it('the Decided tab', async () => {
+    const { qc, fail } = thenLate();
+    wrap(qc, <HeldEnergyPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decided' }));
+    await screen.findByText('No decisions yet.');
+    await fail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the decisions.');
+    expect(screen.queryByText('No decisions yet.')).toBeNull();
+  });
+
+  it('the count on Setup home', async () => {
+    const { qc, fail } = thenLate();
+    wrap(qc, <SetupHome />);
+    await screen.findByText('Nothing waiting');
+    await fail();
+    await waitFor(() => expect(screen.queryByText('Nothing waiting')).toBeNull());
   });
 });

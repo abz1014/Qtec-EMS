@@ -135,7 +135,7 @@ const spanning = (
 ) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
-   AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time)`;
+   AND (x.prev_time, x.cur_time) <> (v.prev_time, v.cur_time) AND v.decision = 'reject'`;
 
 /**
  * An accepted jump that is out of the totals again: a held jump that overlaps it in time and is not the very jump
@@ -148,10 +148,10 @@ const overlapping = (
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
    AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
-       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value)`;
+       IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value) AND v.decision = 'accept'`;
 
 const first = (arms: string[]) =>
-  `(SELECT a.id FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
+  `(SELECT a.id, a.rank FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
 
 /**
  * A recount counts as finished only when its row has left ems_late_range: the job deletes it after the hourly and
@@ -164,17 +164,15 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
        WHERE l.kind = 'counter' AND l.tag_id = v.tag_id AND l.t_from <= v.cur_time AND l.t_to >= v.prev_time)
     ) AS recount_waiting,
     again.id AS held_again_id,
-    EXISTS (SELECT 1 FROM public.energy_held_open o
-             WHERE o.tag_id = v.tag_id AND ${itemId('o')} = again.id) AS held_again_open
+    coalesce(again.rank = 1, false) AS held_again_open
   FROM public.energy_guard_review v ${METER_JOIN('v')}
-  LEFT JOIN LATERAL (SELECT CASE v.decision
-      WHEN 'reject' THEN ${first([
-        spanning('energy_held_open', 1),
-        spanning('energy_held', 2),
-        spanning('energy_guard_review', 3),
-      ])}
-      WHEN 'accept' THEN ${first([overlapping('energy_held_open', 1), overlapping('energy_held', 2)])}
-    END AS id) again ON true
+  LEFT JOIN LATERAL ${first([
+    spanning('energy_held_open', 1),
+    spanning('energy_held', 2),
+    spanning('energy_guard_review', 3),
+    overlapping('energy_held_open', 1),
+    overlapping('energy_held', 2),
+  ])} again ON true
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;
 

@@ -5,6 +5,7 @@ import {
   HeldRow,
   PgEnergyReviewRepository,
 } from '../src/app-db/pg-energy-review.repositories';
+import { EnergyGuardService } from '../src/energy-guard/energy-guard.service';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -60,7 +61,7 @@ describe('the list of decisions (C-1)', () => {
       for (let i = 0; i < 40; i++) {
         const prev = i * 6 + pick(3);
         const cur = prev + 1 + pick(8);
-        const decision = pick(3) === 0 ? 'reject' : 'accept';
+        const decision = (['reject', 'accept', 'accept', 'meter_replaced'] as const)[pick(4)]!;
         const value = jump[pick(3)]!;
         // the time of the decision: few values, so that many tie
         await db.query(
@@ -170,4 +171,64 @@ describe('the list of decisions (C-1)', () => {
     }
     expect(paged).toBeGreaterThan(5);
   }, 60_000);
+
+  /** A meter of its own for the two tests below, so that the random rows above are not touched. */
+  async function counter(meter: string): Promise<number> {
+    await db.query(
+      `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+       VALUES ($1, 's1', $1, 'generic', 20, 'tcp1', true)`,
+      [meter],
+    );
+    const { rows } = await db.query<{ id: number }>(
+      `INSERT INTO tag (device_id, key, unit, is_counter, meta)
+       VALUES ($1, 'e_act_del', 'Wh', true, '{}') RETURNING id`,
+      [meter],
+    );
+    return rows[0]!.id;
+  }
+
+  it('puts the newer of two decisions with the same time, counter and earlier reading first', async () => {
+    const tag = await counter('twin');
+    const ids: string[] = [];
+    for (const curValue of [700, 800]) {
+      const { rows } = await db.query<{ id: string }>(
+        `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time,
+           cur_value, jump_kwh, limit_kw, tolerance, reviewed_by, reviewed_at, note)
+         VALUES ($1, 'twin', 'accept', $2, 1, $3, $4, 900, 5000, 1.5, 'x', $5, 'x') RETURNING id`,
+        [tag, at(0), at(2), curValue, at(1000)],
+      );
+      ids.push(rows[0]!.id);
+    }
+    const page = async (offset: number) =>
+      (await repo.list('reviewed', 'reviewed_at', { deviceId: 'twin' }, 1, offset)).rows[0]!
+        .review_id;
+    expect([await page(0), await page(1)]).toEqual([ids[1], ids[0]]);
+  });
+
+  it('lists 100 decisions of a counter with 43,200 held readings within the limit', async () => {
+    const tag = await counter('busy');
+    await db.query(
+      `INSERT INTO energy_held (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes,
+         status, jump_kwh, limit_kw, tolerance, limit_source)
+       SELECT $1, t, t + interval '1 minute', g, g + 900000, 900000, 1, 0, 900, 5000, 1.5, 'default'
+         FROM generate_series(0, 43199) g,
+              LATERAL (SELECT timestamptz '2026-03-01' + g * interval '1 minute' AS t) b`,
+      [tag],
+    );
+    await db.query(
+      `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time,
+         cur_value, jump_kwh, limit_kw, tolerance, reviewed_by, note)
+       SELECT tag_id, 'busy', 'accept', prev_time, prev_value, cur_time, cur_value, jump_kwh, limit_kw,
+              tolerance, 'x', 'x'
+         FROM energy_held WHERE tag_id = $1 ORDER BY prev_time LIMIT 100`,
+      [tag],
+    );
+    await db.query('ANALYZE');
+    // out of time, this is refused with "Could not check for held energy readings."
+    const got = await app
+      .get(EnergyGuardService)
+      .listInTime('reviewed', 'reviewed_at', { deviceId: 'busy' }, 1, 100);
+    expect(got.total).toBe(100);
+    expect(got.items).toHaveLength(100);
+  }, 120_000);
 });
