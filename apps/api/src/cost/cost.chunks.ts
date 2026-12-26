@@ -22,3 +22,27 @@ export function hourChunks(from: number, to: number): { s: number; e: number }[]
   }
   return out;
 }
+
+/**
+ * [from, to) with the part hour before an off-hour `to` on its own, for a maximum read: hour rows would take the whole
+ * hour, readings after `to` included; a piece inside one hour is read from the minute rows (as at a change of meter).
+ */
+export function splitPartHour(from: number, to: number): { s: number; e: number }[] {
+  const hour = Math.floor(to / 3_600_000) * 3_600_000;
+  return hour > from && hour < to
+    ? [
+        { s: from, e: hour },
+        { s: hour, e: to },
+      ]
+    : [{ s: from, e: to }];
+}
+
+/** The entries of two reads of one meter as one: per key the higher maximum. */
+export function highestPerKey<T extends { key: string; max: number | null }>(reads: T[][]): T[] {
+  const [first, ...rest] = reads;
+  return (first ?? []).map((e) =>
+    rest
+      .flatMap((r) => r.filter((x) => x.key === e.key))
+      .reduce((a, b) => (b.max !== null && (a.max === null || b.max > a.max) ? b : a), e),
+  );
+}

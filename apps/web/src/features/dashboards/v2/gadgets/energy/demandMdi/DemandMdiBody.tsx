@@ -3,6 +3,7 @@ import { useQueries } from '@tanstack/react-query';
 import { toSiteIso } from '@qtech-ems/contracts';
 import { PresetChart, readPresetColors } from '@/design/charts/presets';
 import { NO_SOURCES, lifecycle, useSourceDevices } from '@/features/dashboards/gadgets/data';
+import { maxDemandScope } from '@/features/dashboards/gadgets/DemandMdi';
 import type { GadgetContext } from '@/features/dashboards/gadgets/types';
 import { request } from '@/shared/api/client';
 import { useSiteSettings } from '@/shared/api/queries';
@@ -75,6 +76,12 @@ function useBucketStats(
   return { results: results.filter((_, i) => asked[i % Math.max(n, 1)] !== null), perMeter };
 }
 
+/** The buckets before `end`; the last one stops there, the later ones are not asked for. */
+const upTo = (ranges: Array<{ from: number; to: number }> | null, end: number) =>
+  ranges?.map((r) =>
+    r.from < end ? { from: r.from, to: Math.min(r.to, end) } : { from: Infinity, to: Infinity },
+  ) ?? null;
+
 /** Peak demand per day or month with its time and the contract MDI as a limit line (mockup `bar` / `groupedBar`). */
 export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
   const period = useResolvedPeriod(doc, preset, 'last_30d', false);
@@ -117,8 +124,21 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
         : null,
     [prevStarts, period],
   );
-  const curStats = useBucketStats(ids, curRanges, now);
-  const prevStats = useBucketStats(ids, prevRanges, now);
+  // no maximum demand while an incomer is missing: those meters' peaks are not asked for
+  const curMax = maxDemandScope(
+    sources.groups,
+    ids,
+    period.current.from,
+    Math.min(period.current.to, now),
+  );
+  const prevMax = maxDemandScope(
+    sources.groups,
+    ids,
+    period.previous?.from ?? period.current.from,
+    period.previous?.to ?? period.current.to,
+  );
+  const curStats = useBucketStats(curMax.ids, upTo(curRanges, curMax.to), now);
+  const prevStats = useBucketStats(prevMax.ids, prevRanges && upTo(prevRanges, prevMax.to), now);
   // useQueries yields new arrays every render: key the per-meter peaks by value so the memos below hold
   // (an unstable CSV table would re-register with the card on every render).
   const curKey = JSON.stringify(curStats.perMeter);
@@ -141,7 +161,7 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
       headers: [
         period.grain === 'month' ? 'Month' : 'Day',
         ...(model.previous ? ['Previous peak (kW)'] : []),
-        ids.length > 1 ? 'Peak demand (kW, sum of meter peaks)' : 'Peak demand (kW)',
+        curMax.ids.length > 1 ? 'Peak demand (kW, sum of meter peaks)' : 'Peak demand (kW)',
         'At',
       ],
       rows: starts.map((t, i) => [
@@ -152,11 +172,11 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
       ]),
       filename: 'peak-demand',
     }),
-    [model, starts, period.grain, ids.length],
+    [model, starts, period.grain, curMax.ids.length],
   );
   usePublishCsv(doc.id, preset, csv);
 
-  const state = lifecycle([devicesQ, ...(ids.length ? [...cur.results, ...prev.results] : [])]);
+  const state = lifecycle([devicesQ, ...[...cur.results, ...prev.results]]);
   if (state?.state === 'loading') return <EnState kind="loading" />;
   if (state?.state === 'error')
     return (
@@ -166,9 +186,11 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
         {...(state.retry ? { onRetry: state.retry } : {})}
       />
     );
+  if (curMax.none) return <EnState kind="empty" message={curMax.note!} />;
   if (ids.length === 0) return <EnState kind="empty" message={NO_SOURCES} />;
   if (model.current.peak.every((v) => v === null))
-    return <EnState kind="empty" message="No demand readings in this period." />;
+    // with an incomer missing for part of the period, that is why (F-11)
+    return <EnState kind="empty" message={curMax.note ?? 'No demand readings in this period.'} />;
 
   const C = readPresetColors();
   const base = C.series[2]!;
@@ -184,30 +206,38 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
       ]
     : [{ name: 'Peak demand', data: model.current.peak.map(round), color: base }];
   const peak = overallPeak(model.current);
+  const bound =
+    curMax.ids.length > 1
+      ? `Sum of the ${curMax.ids.length} meters’ peaks: an upper bound of the coincident peak.`
+      : null;
+  const note = [curMax.note, bound].filter(Boolean).join(' ');
+  const chart = (
+    <div className="chart" data-fidelity="chart">
+      <PresetChart
+        preset={model.previous ? 'groupedBar' : 'bar'}
+        height="100%"
+        // the note leaves a shorter plot on a phone: fewer steps, so that the top number is still written
+        {...(note ? { option: { yAxis: { splitNumber: 3 } } } : {})}
+        ariaLabel={`${doc.title}${peak ? `: highest ${fmtNumber(peak.kw, 0)} kW` : ''}${mdi ? `, contract MDI ${fmtNumber(mdi, 0)} kW` : ''}`}
+        data={{
+          categories: starts.map((t) => axisLabel(t, period.grain, span)),
+          series,
+          yName: 'kW',
+          unit: 'kW',
+          legend: model.previous !== null,
+          ...(mdi ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } } : {}),
+        }}
+      />
+    </div>
+  );
+  if (!note) return chart;
+  // the note has its own room above the plot: laid over the chart it hides the top of the scale
   return (
-    <>
-      {ids.length > 1 && (
-        <p className="en-note" data-testid="demand-bound">
-          Sum of the {ids.length} meters’ peaks: an upper bound of the coincident peak.
-        </p>
-      )}
-      <div className="chart" data-fidelity="chart">
-        <PresetChart
-          preset={model.previous ? 'groupedBar' : 'bar'}
-          height="100%"
-          ariaLabel={`${doc.title}${peak ? `: highest ${fmtNumber(peak.kw, 0)} kW` : ''}${mdi ? `, contract MDI ${fmtNumber(mdi, 0)} kW` : ''}`}
-          data={{
-            categories: starts.map((t) => axisLabel(t, period.grain, span)),
-            series,
-            yName: 'kW',
-            unit: 'kW',
-            legend: model.previous !== null,
-            ...(mdi
-              ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } }
-              : {}),
-          }}
-        />
-      </div>
-    </>
+    <div className="en-noted">
+      <p className="en-note" data-testid={bound ? 'demand-bound' : undefined}>
+        {note}
+      </p>
+      <div className="en-plot">{chart}</div>
+    </div>
   );
 }

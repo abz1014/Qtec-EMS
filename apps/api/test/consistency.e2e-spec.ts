@@ -425,9 +425,10 @@ describe('consistency e2e (API half of X3.2)', () => {
         0,
       );
       close(kids, kwh(RATE.b1, A.minutes));
-      // cost
+      // cost: area-b has lost its incomer (retired Total, b1 running), so a dash (owner decision 2026-12-26)
       const areaB = await cost(D1, 'area-b');
-      close(costKwh(areaB), kwh(RATE.b1, D1.minutes));
+      expect(areaB.totals.total).toBeNull();
+      expect(areaB.warnings.join(' ')).toMatch(/incomer missing/);
       // a retired meter chosen alone shows its own cost (2026-12-08), with a warning; no sum ever counts it
       const old = await cost(D1, 'b-old');
       close(costKwh(old), kwh(RATE.old, D1.minutes));
@@ -442,10 +443,11 @@ describe('consistency e2e (API half of X3.2)', () => {
       const dir = await resolver.directory('s1');
       expect(resolver.nodeDevices(dir, 'area-b', true)).toEqual(['d-b1']);
       expect(resolver.nodeDevices(dir, 'plant', true)).not.toContain('d-old');
-      expect(resolver.coveringTotals(dir, 'area-b')).toEqual(['d-b1']);
+      // b1 is never read as the incomer of area-b by a demand alarm (owner answers 20, 133)
+      expect(resolver.coveringTotals(dir, 'area-b')).toEqual([]);
     });
 
-    it('5. a retired Total is ignored: the node falls back to its meters, with a warning in cost', async () => {
+    it('5. a retired Total: the screens fall back to its meters; cost and demand are not given', async () => {
       const e = await energy(A);
       const areaB = nodeOf(e, 'area-b');
       expect(areaB.basis).toBe('children_sum'); // not total_meter: the retired Total (40 Wh/min) is not the node
@@ -454,10 +456,12 @@ describe('consistency e2e (API half of X3.2)', () => {
       expect(bal.incomer).toBeNull();
       expect(bal.children.map((c: { nodeId: string }) => c.nodeId)).toEqual(['b1']);
       const c = await cost(D1, 'area-b');
-      close(costKwh(c), kwh(RATE.b1, D1.minutes));
-      expect(c.warnings.join(' ')).toMatch(/total meter d-btot is retired; using sum of children/);
+      expect(c.totals.total).toBeNull();
+      expect(c.warnings.join(' ')).toMatch(
+        /incomer missing, so no cost or maximum demand is given/,
+      );
       const resolver = app.get(ScopeResolver, { strict: false });
-      expect(resolver.coveringTotals(await resolver.directory('s1'), 'area-b')).toEqual(['d-b1']);
+      expect(resolver.coveringTotals(await resolver.directory('s1'), 'area-b')).toEqual([]);
     });
 
     // ----------------------------------------------------------------------------------- 6. empty selection = site total
@@ -494,10 +498,12 @@ describe('consistency e2e (API half of X3.2)', () => {
       const withKid = await cost(D1, 'plant,tx-1,area-b');
       expect(costKwh(withKid)).toBeCloseTo(costKwh(site), 6);
       expect(withKid.totals.total).toBe(site.totals.total);
-      // two unrelated areas add: a-tot (60) + b1 (25)
-      const two = await cost(D1, 'area-a,area-b');
+      // two unrelated picks add: a-tot (60) + b1 (25)
+      const two = await cost(D1, 'area-a,b1');
       close(costKwh(two), kwh(RATE.atot + RATE.b1, D1.minutes));
-      close(costKwh(two), costKwh(area) + costKwh(await cost(D1, 'area-b')));
+      close(costKwh(two), costKwh(area) + costKwh(await cost(D1, 'b1')));
+      // area-b has lost its incomer, so a sum that takes it in is a dash, not a part of the answer
+      expect((await cost(D1, 'area-a,area-b')).totals.total).toBeNull();
       // the same rule on the energy plan: the site never includes its areas on top of its incomers
       const e = await energy(D1);
       close(nodeOf(e, 'plant').total, kwh(RATE.inc1 + RATE.inc2, D1.minutes));

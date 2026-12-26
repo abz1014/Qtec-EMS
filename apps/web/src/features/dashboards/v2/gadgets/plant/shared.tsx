@@ -1,3 +1,4 @@
+import { isStoppedNote, notesOfScope, type NodeEnergy } from '@qtech-ems/contracts';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { usePeriodCut } from '@/shared/api/queries';
 import { resolvePeriod, type GadgetDoc, type PeriodPreset } from '@qtech-ems/contracts';
@@ -86,3 +87,23 @@ export function num(n: number | null | undefined, dp = 0): string {
 /** Rounds for a CSV cell; a missing value is null (a dash in the table, an empty cell in the file). */
 export const csvNum = (n: number | null | undefined, dp = 2): number | null =>
   n === null || n === undefined || !Number.isFinite(n) ? null : +n.toFixed(dp);
+
+/** The API's lines for an incomer that stops inside the period, among the chosen nodes (F-11). */
+export function StoppedNotes({
+  node,
+  picked,
+}: {
+  node: NodeEnergy;
+  picked: readonly { id: string }[] | null;
+}) {
+  const lines = notesOfScope(
+    node.warnings.filter(isStoppedNote),
+    node.nodes.map((n) => ({ ...n, id: n.nodeId })),
+    picked?.map((p) => p.id) ?? [],
+  );
+  return lines.length === 0 ? null : (
+    <p className="held-note" role="note" data-testid="stopped-note">
+      {[...new Set(lines)].join(' ')}
+    </p>
+  );
+}

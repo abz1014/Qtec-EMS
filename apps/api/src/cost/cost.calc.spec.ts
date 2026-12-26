@@ -418,3 +418,61 @@ describe('computeCost on the production day (C5)', () => {
     }
   });
 });
+
+describe('computeCost while the selection has no incomer (until)', () => {
+  const from = siteMidnight(2026, 11, 10);
+  const to = from + 4 * H;
+  const run = (until?: number, grain: 'day' | 'total' = 'total') =>
+    computeCost({
+      tariff,
+      from,
+      to,
+      grain,
+      hours: hoursOf(from, to, 120),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 11, 1), 500]]),
+      now: to + D,
+      ...(until === undefined ? {} : { until }),
+    });
+
+  it('gives the time before it, as a period that ends there', () => {
+    const half = run(from + 2 * H);
+    const short = computeCost({
+      tariff,
+      from,
+      to: from + 2 * H,
+      grain: 'total',
+      hours: hoursOf(from, from + 2 * H, 120),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 11, 1), 500]]),
+      now: to + D,
+    });
+    expect(half.totals).toEqual(short.totals);
+    expect((half.offpeakKwh ?? 0) + (half.peakKwh ?? 0)).toBe(240);
+    expect(half.to).toBe(run().to);
+  });
+
+  it('charges nothing in a period after the date, the fixed charge included', () => {
+    const r = computeCost({
+      tariff,
+      from,
+      to: from + 2 * D,
+      grain: 'day',
+      hours: hoursOf(from, from + D, 120),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 11, 1), 500]]),
+      now: from + 3 * D,
+      until: from + D,
+    });
+    expect(r.buckets[0]!.total).not.toBeNull();
+    expect(r.buckets[1]).toMatchObject({ offpeak: null, peak: null, fixed: null, total: null });
+  });
+
+  it('is a dash when the whole period has none, not the fixed charge alone', () => {
+    const r = run(from, 'day');
+    expect(r.totals).toEqual({ offpeak: null, peak: null, mdi: null, fixed: null, total: null });
+    expect(r.buckets[0]!.total).toBeNull();
+    expect([r.offpeakKwh, r.peakKwh]).toEqual([null, null]);
+    expect(r.warnings.join(' ')).not.toMatch(/No energy data|No demand reading/);
+  });
+});

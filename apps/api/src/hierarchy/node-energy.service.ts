@@ -19,6 +19,8 @@ import {
   type PeriodCut,
   rebucketManyToProductionDays,
   retiredIdsForWindow,
+  stoppedIncomerNotes,
+  type HierarchyNode,
   type EnergyBucket,
   type MeterCoverage,
   type MissingReason,
@@ -27,6 +29,9 @@ import {
   type NodeEnergyDevice,
   type NodeEnergyNode,
   type NodeEnergyUnit,
+  fromFeedersNote,
+  lostIncomers,
+  successorsAsTotals,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
@@ -84,6 +89,11 @@ export interface NodeEnergyQuery {
    * energy screens, cost and reports ask.
    */
   places?: boolean;
+  /**
+   * Meters count only up to this instant, to the minute, as a retired meter counts up to its retirement date (cost:
+   * the instant an incomer was lost).
+   */
+  endAt?: Date;
   /**
    * true = an old meter keeps its own rows also when its place is asked for too. For a caller that picks
    * which meters to add up (the reports); the screens add every row, so there it has none.
@@ -257,6 +267,56 @@ export class NodeEnergyService {
     return measuredFrom(this.history, deviceIds, to);
   }
 
+  /**
+   * The notes for incomer totals that stop at a retirement date inside [from, to) (F-11), in site time. `among`: only
+   * the incomers of these devices.
+   */
+  async stoppedNotes(
+    siteId: string,
+    nodes: readonly HierarchyNode[],
+    from: Date,
+    to: Date,
+    among?: ReadonlySet<string>,
+  ): Promise<string[]> {
+    const incomers = new Set(nodes.flatMap((n) => (n.isTotal && n.deviceId ? [n.deviceId] : [])));
+    if (incomers.size === 0) return [];
+    const devices = await this.history.listDevices();
+    const stopped = devices.filter(
+      (d) =>
+        incomers.has(d.id) &&
+        !d.enabled &&
+        !!d.retired_at &&
+        new Date(d.retired_at) > from &&
+        new Date(d.retired_at) < to,
+    );
+    if (stopped.length === 0) return [];
+    const links = this.replacements ? await this.replacements.list(siteId) : 'not_available';
+    return stoppedIncomerNotes(
+      nodes,
+      devices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at ?? null })),
+      links === 'not_available' ? [] : links,
+      from.getTime(),
+      to.getTime(),
+      (await this.periodCut(siteId)).timeZone,
+      among,
+    );
+  }
+
+  /** `stoppedNotes` for a request by meter, which has not read a tree. */
+  private async stoppedNotesOfDevices(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+  ): Promise<string[]> {
+    const out: string[] = [];
+    const among = new Set(deviceIds);
+    for (const siteId of await this.hierarchy.listSiteIds()) {
+      const { nodes } = await this.hierarchy.getCurrent(siteId);
+      out.push(...(await this.stoppedNotes(siteId, nodes, from, to, among)));
+    }
+    return out;
+  }
+
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
     const warnings: string[] = [];
     const deviceOnly = q.deviceIds.length > 0;
@@ -297,6 +357,13 @@ export class NodeEnergyService {
       const old = own.map((l) => l.oldDeviceId).filter((d) => known.has(d));
       wanted = [...new Set([...wanted, ...old])];
     }
+    // a successor beside the old meter's node holds its Total
+    if (links.length > 0)
+      nodes = successorsAsTotals(
+        nodes,
+        links,
+        new Set(all.filter((d) => !d.enabled).map((d) => d.id)),
+      );
     const tags = await findPlaceTags(
       this.history,
       links,
@@ -343,18 +410,12 @@ export class NodeEnergyService {
     }
 
     // production days are added up from the hour rows below, after totals and coverage are taken from them
+    const read = tags.filter((t) => usable.has(t.id));
+    const grain = q.dayCut ? 'hour' : q.grain;
     const rows =
-      usable.size > 0
-        ? await placeEnergy(
-            this.history,
-            links,
-            tags.filter((t) => usable.has(t.id)),
-            all,
-            q.from,
-            q.to,
-            q.dayCut ? 'hour' : q.grain,
-          )
-        : [];
+      usable.size === 0
+        ? []
+        : await placeEnergy(this.history, links, read, all, q.from, q.to, grain, q.endAt);
     const series = new Map<string, EnergyBucket[]>();
     // an old meter asked together with its place is already in that place's history: no figures of its own
     const answered = new Set(
@@ -564,6 +625,17 @@ export class NodeEnergyService {
           : {}),
       };
     });
+    // a caller that adds pieces of a period together (`lookups: false`) asks once, for the whole period
+    if (lookups) {
+      const retiredAsked = q.deviceIds.some((id) =>
+        all.some((d) => d.id === id && !d.enabled && !!d.retired_at),
+      );
+      // screens show the feeders' sum where an incomer is missing, and say so (owner decision 2026-12-26)
+      warnings.push(...lostIncomers(nodes, null, retired).map((n) => fromFeedersNote(n.name)));
+      if (siteId) warnings.push(...(await this.stoppedNotes(siteId, nodes, q.from, q.to)));
+      else if (retiredAsked)
+        warnings.push(...(await this.stoppedNotesOfDevices(q.deviceIds, q.from, q.to)));
+    }
     const placed = new Set(nodes.map((n) => n.deviceId).filter(Boolean));
     return {
       siteId,

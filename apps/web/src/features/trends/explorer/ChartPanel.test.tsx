@@ -1,7 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fromFeedersNote, parseTrendSeriesParam } from '@qtech-ems/contracts';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
+import { indexHierarchy } from '@/shared/hierarchy/model';
 import type { TrendBatchResponse } from '@qtech-ems/contracts';
 
 let batch: { data: TrendBatchResponse | undefined; isLoading: boolean; isError: boolean };
@@ -12,8 +15,16 @@ vi.mock('../v2/batch', async (orig) => ({
     calls.push(series);
     return batch;
   },
+  // the incomer's own readings up to its retirement date
+  useTrendBatch: (series: string) => {
+    if (series) calls.push(series);
+    if (series && !parseTrendSeriesParam(series))
+      return { data: undefined, isLoading: false, isError: true };
+    return { data: series ? batch.data : undefined, isLoading: false, isError: false };
+  },
 }));
 const options: unknown[] = [];
+const lostSite = vi.hoisted(() => ({ index: undefined as unknown }));
 vi.mock('@/design/charts', async (orig) => ({
   ...(await orig<typeof import('@/design/charts')>()),
   EChart: ({ option }: { option: unknown }) => {
@@ -24,7 +35,10 @@ vi.mock('@/design/charts', async (orig) => ({
 vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true }) }));
 vi.mock('@/shared/hierarchy/useHierarchy', async (orig) => ({
   ...(await orig<typeof import('@/shared/hierarchy/useHierarchy')>()),
-  useHierarchy: () => ({ data: { siteId: 'showcase', nodes: [], retired: [], unassigned: [] } }),
+  useHierarchy: () => ({
+    data: { siteId: 'showcase', nodes: [], retired: [], unassigned: [] },
+    index: lostSite.index,
+  }),
 }));
 vi.mock('@/shared/api/client', () => ({
   api: {
@@ -42,7 +56,7 @@ vi.mock('@/shared/energyReview', () => ({
 }));
 
 import { ChartPanel, dpFor, type ChartPanelProps } from './ChartPanel';
-import type { EntityIn } from './model';
+import { findPreset, type EntityIn } from './model';
 
 const ent = (id: string): EntityIn => ({
   key: `device:${id}`,
@@ -52,6 +66,8 @@ const ent = (id: string): EntityIn => ({
   deviceId: id,
 });
 const T = Date.parse('2026-12-03T10:00:00Z');
+// inside the period read, whenever the test runs
+const T2 = new Date(Date.now() - 2 * 3_600_000).toISOString();
 const point = (i: number, v: number | null, nGood = 60) => ({
   ts: new Date(T + i * 3_600_000).toISOString(),
   avg: v,
@@ -341,5 +357,63 @@ describe('dpFor', () => {
     expect(dpFor('freq', 'Hz')).toBe(2);
     expect(dpFor('p_total', 'kW')).toBe(0);
     expect(dpFor('v_an', 'V')).toBe(1);
+  });
+});
+
+describe('a node that lost its incomer (F-11)', () => {
+  const site: EntityIn = {
+    key: 'node:s',
+    name: 'Plant',
+    kind: 'node',
+    id: 's',
+    deviceId: 'd-main',
+  };
+  const show = (over: Partial<ChartPanelProps>) => {
+    batch = { data: resp([result('p_total', 'kW')]), isLoading: false, isError: false };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ChartPanel {...props(over)} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+  const lose = () => {
+    lostSite.index = indexHierarchy({
+      ...testHierarchy(),
+      retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main' }],
+    });
+  };
+  afterEach(() => {
+    lostSite.index = undefined;
+  });
+
+  it('says the load is read from the feeders', () => {
+    lose();
+    show({ entities: [site] });
+    expect(screen.getByText(fromFeedersNote('Plant'))).toBeInTheDocument();
+  });
+
+  it('draws no maximum demand from them', () => {
+    lose();
+    show({ entities: [site], preset: findPreset('demand-mdi') });
+    expect(
+      screen.getByText(/Incomer missing, so no maximum demand is given\./),
+    ).toBeInTheDocument();
+  });
+
+  it('reads the incomer itself up to its retirement date and says so', () => {
+    lostSite.index = indexHierarchy({
+      ...testHierarchy(),
+      retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main', retiredAt: T2 }],
+    });
+    show({ entities: [site], preset: findPreset('demand-mdi') });
+    expect(screen.getByText(/Up to .* Incomer missing after that/)).toBeInTheDocument();
+    expect(calls).toContain('dev:d-main:p_total');
+  });
+
+  it('has no extra line where nothing is missing', () => {
+    show({ entities: [site] });
+    expect(screen.queryByText(/incomer missing/i)).toBeNull();
   });
 });

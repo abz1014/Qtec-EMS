@@ -216,6 +216,30 @@ function bucketEnd(start: number, grain: Grain): number {
 }
 
 /**
+ * The time each tag counts for when everything stops at `endAt` (an incomer was lost then): its link times, and as
+ * its end the earliest of `endAt`, its link's end and its own retirement minute.
+ */
+function cutAt(
+  tags: readonly TagInfo[],
+  links: readonly PlaceLink[],
+  devices: readonly DeviceRecord[],
+  endAt: Date,
+): Map<number, MeterBounds> {
+  return new Map(
+    tags.map((t) => {
+      const link = boundsOf(t.device_id, links);
+      const d = devices.find((x) => x.id === t.device_id);
+      const own =
+        d && !d.enabled && d.retired_at
+          ? new Date(Math.ceil(new Date(d.retired_at).getTime() / 60_000) * 60_000)
+          : undefined;
+      const end = link.end ?? own;
+      return [t.id, { ...link, end: end && end < endAt ? end : endAt }] as const;
+    }),
+  );
+}
+
+/**
  * `history.energy` for these tags: one row per tag and bucket, the parts of a place added up under the tag asked for.
  * A bucket in which the meter changes expects its whole time, so the gap is missing and the bucket is not complete.
  */
@@ -227,14 +251,15 @@ export async function placeEnergy(
   from: Date,
   to: Date,
   grain: Grain,
+  /** every meter counts only up to here, to the minute */
+  endAt?: Date,
 ): Promise<EnergyRecord[]> {
-  if (links.length === 0)
-    return history.energy(
-      tags.map((t) => t.id),
-      from,
-      to,
-      grain,
-    );
+  if (links.length === 0) {
+    const ids = tags.map((t) => t.id);
+    return endAt
+      ? history.energy(ids, from, to, grain, cutAt(tags, links, devices, endAt))
+      : history.energy(ids, from, to, grain);
+  }
   const device = new Map(devices.map((d) => [d.id, d]));
   // a current meter that is retired with no date counts for nothing at its place
   const counts = (tag: PlaceTag, m: TagInfo): boolean => {
@@ -242,8 +267,10 @@ export async function placeEnergy(
     const d = device.get(m.device_id);
     return !d || d.enabled || !!d.retired_at;
   };
-  const bounds = new Map<number, MeterBounds>();
-  for (const t of tags) for (const m of t.members) bounds.set(m.id, boundsOf(m.device_id, links));
+  const members = tags.flatMap((t) => t.members);
+  const bounds = endAt
+    ? cutAt(members, links, devices, endAt)
+    : new Map(members.map((m) => [m.id, boundsOf(m.device_id, links)] as const));
   const rows =
     bounds.size > 0 ? await history.energy([...bounds.keys()], from, to, grain, bounds) : [];
   const byId = new Map<number, EnergyRecord[]>();
@@ -300,7 +327,9 @@ export async function placeEnergy(
         ? Math.max(
             0,
             Math.floor(
-              (Math.min(end, to.getTime(), retiredAt, now) - Math.max(ts, from.getTime())) / 60_000,
+              (Math.min(end, to.getTime(), retiredAt, endAt?.getTime() ?? now, now) -
+                Math.max(ts, from.getTime())) /
+                60_000,
             ),
           )
         : parts.reduce((a, p) => a + Number(p.r.expected_minutes), 0);

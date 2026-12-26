@@ -9,6 +9,7 @@ import {
   metersBefore,
   placeSegments,
   siteParts,
+  successorsAsTotals,
   type PlaceLink,
   type RetirementLike,
 } from '@qtech-ems/contracts';
@@ -43,11 +44,14 @@ export async function placedSite(
   win: Window,
   signal: AbortSignal,
 ): Promise<PlacedSite> {
-  const snap = snapshotForWindow(raw, win.from, win.to);
   const links = ports.places
-    ? await abortable(signal, () => ports.places!(snap.siteId, signal))
+    ? await abortable(signal, () => ports.places!(raw.siteId, signal))
     : [];
-  if (links.length === 0) return { site: snap, links, raw };
+  if (links.length === 0) return { site: snapshotForWindow(raw, win.from, win.to), links, raw };
+  // a successor beside the old meter's node holds its Total (`successorsAsTotals`)
+  const off = new Set(raw.devices.filter((d) => !d.enabled).map((d) => d.id));
+  raw = { ...raw, nodes: successorsAsTotals(raw.nodes, links, off) };
+  const snap = snapshotForWindow(raw, win.from, win.to);
   const before = retiredSet(snap);
   const after = placeRetired(
     new Set(before),

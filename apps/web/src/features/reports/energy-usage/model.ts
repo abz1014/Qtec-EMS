@@ -82,6 +82,7 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
   const devById = new Map(data.devices.map((d) => [d.deviceId, d]));
 
   const average = i.average;
+  const countedUntil = (id: string) => Date.parse(devById.get(id)?.countedUntil ?? '') || Infinity;
   const buckets = rows.map((r) => {
     let flags = 0;
     const values = sources.map((s) => {
@@ -136,7 +137,11 @@ export function buildEnergyUsageReport(i: BuildInput): EnergyUsageReportDoc {
       ? (node.unallocated ?? 0)
       : s.deviceIds.reduce((a, d) => a + (devById.get(d)?.unallocated ?? 0), 0);
     for (const r of rows) {
-      const cells = s.deviceIds.map((d) => r.cells[d]).filter((c) => !!c);
+      // after its retirement date a meter is out of scope, not "no data" (as in the server's report)
+      const cells = s.deviceIds
+        .filter((d) => !(r.cells[d]?.value === null && r.ts >= countedUntil(d)))
+        .map((d) => r.cells[d])
+        .filter((c) => !!c);
       if (cells.some((c) => c!.partial)) partial++;
       if (cells.some((c) => c!.gap)) gap++;
       if (cells.some((c) => c!.reset)) reset++;

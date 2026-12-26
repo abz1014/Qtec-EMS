@@ -213,6 +213,7 @@ describe('CostService: B-2 partial total', () => {
         };
       },
       // one look-up for the whole period, however many 62-day chunks it took
+      stoppedNotes: async () => [],
       startsFor: async () => new Map<string, number>(Object.entries(starts)),
       reasonsFor: async (ids: string[], opts: { setup?: Map<string, string> } = {}) => {
         calls.reasons.push([...ids]);

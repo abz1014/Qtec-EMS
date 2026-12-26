@@ -15,6 +15,9 @@ import type {
   EnergyBalance,
 } from '@qtech-ems/contracts';
 import {
+  fromFeedersNote,
+  lostIncomers,
+  successorsAsTotals,
   buildCoverage,
   COVERAGE_MISSING_BELOW,
   counterKwhFactor,
@@ -40,7 +43,7 @@ import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
 import { missingReasons, onlineThresholdMs } from './coverage-reasons';
-import { coverageShare } from './node-energy.service';
+import { coverageShare, NodeEnergyService } from './node-energy.service';
 import { HierarchyService } from './hierarchy.service';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -84,6 +87,7 @@ export class BalanceService {
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
     @Optional() private readonly replacements?: MeterReplacementRepository,
+    @Optional() private readonly energy?: NodeEnergyService,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
   }
@@ -93,7 +97,8 @@ export class BalanceService {
   async balance(nodeId: string, q: BalanceQuery): Promise<EnergyBalance> {
     if (!HIERARCHY_NODE_ID_RE.test(nodeId)) throw new BadRequestException('invalid node id');
     const siteId = await this.hierarchy.resolveSite(q.siteId);
-    const { nodes } = await this.repo.getCurrent(siteId);
+    const tree = (await this.repo.getCurrent(siteId)).nodes;
+    let nodes = tree;
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) throw new NotFoundException(`node "${nodeId}" not found`);
     if (node.kind === 'meter') {
@@ -106,6 +111,11 @@ export class BalanceService {
     const allDevices = await this.history.listDevices();
     // the current meter of a place means the place with its replaced meters (F-11, R5-2)
     const links = await placeLinks(this.replacements);
+    nodes = successorsAsTotals(
+      tree,
+      links,
+      new Set(allDevices.filter((d) => !d.enabled).map((d) => d.id)),
+    );
     const retired = placeRetired(
       retiredIdsForWindow(
         allDevices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
@@ -126,6 +136,17 @@ export class BalanceService {
     const spare = placeSpareWarnings(links, allDevices, nodes, q.from, q.to, below);
     const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
+    // where an incomer is missing the screen shows the feeders' sum, and says so (owner decision 2026-12-26)
+    const fromFeeders = lostIncomers(nodes, nodeId, retired).map((n) => fromFeedersNote(n.name));
+    // an incomer of this node or below it that stops inside the period (F-11)
+    const stopped =
+      (await this.energy?.stoppedNotes(
+        siteId,
+        nodes,
+        q.from,
+        q.to,
+        new Set(nodes.flatMap((n) => (below.has(n.id) && n.deviceId ? [n.deviceId] : []))),
+      )) ?? [];
     if (plan.children.length === 0) {
       // A node whose children are all gone or retired is a valid state, not a bad request: answer with
       // an empty balance and say why, so clients show an empty state instead of a failed request.
@@ -140,12 +161,15 @@ export class BalanceService {
         children: [],
         series: [],
         summary: summarize([]),
-        warnings:
-          spare.length > 0 ? spare : [`node "${nodeId}" has no live child nodes to balance`],
+        warnings: [
+          ...(spare.length > 0 ? spare : [`node "${nodeId}" has no live child nodes to balance`]),
+          ...fromFeeders,
+          ...stopped,
+        ],
       };
     }
 
-    const warnings: string[] = [];
+    const warnings: string[] = [...fromFeeders, ...stopped];
     if (!plan.incomer)
       warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
     for (const c of plan.children) {

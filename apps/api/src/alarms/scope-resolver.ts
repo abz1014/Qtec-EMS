@@ -7,7 +7,13 @@
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
 import { Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import { incomerDeviceIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
+import {
+  incomerDeviceIds,
+  missingIncomer,
+  successorsAsTotals,
+  type DemandSource,
+  type HierarchyNode,
+} from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -84,20 +90,25 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       this.repo.listSiteDevices(siteId),
       this.replacements?.list(siteId),
     ]);
+    // SQL Server keeps no links (`not_available`)
+    const saved = Array.isArray(links) ? links.filter((l) => !l.undoneAt) : [];
+    // F-11: a successor beside the old meter's node holds its Total, so the incomer is not missing
+    const nodes = successorsAsTotals(
+      state.nodes,
+      saved,
+      new Set(devices.filter((d) => !d.enabled).map((d) => d.id)),
+    );
     const nodeByDevice = new Map<string, HierarchyNode>();
-    for (const n of state.nodes) if (n.deviceId) nodeByDevice.set(n.deviceId, n);
+    for (const n of nodes) if (n.deviceId) nodeByDevice.set(n.deviceId, n);
     const dir: SiteDir = {
       siteId,
-      nodes: state.nodes,
-      nodeById: new Map(state.nodes.map((n) => [n.id, n])),
+      nodes,
+      nodeById: new Map(nodes.map((n) => [n.id, n])),
       nodeByDevice,
       devices: new Map(devices.map((d) => [d.id, d])),
       enabledIds: devices.filter((d) => d.enabled).map((d) => d.id),
       retiredIds: devices.filter((d) => !d.enabled).map((d) => d.id),
-      // SQL Server keeps no links (`not_available`)
-      replacedIds: Array.isArray(links)
-        ? links.filter((l) => !l.undoneAt).map((l) => l.oldDeviceId)
-        : [],
+      replacedIds: saved.map((l) => l.oldDeviceId),
       loadedAt: this.now(),
     };
     // A save landed while this load was reading: the result may predate it, so hand it out once but do not cache it.
@@ -134,16 +145,22 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     return [...new Set(ids)].filter((id) => isEnabled(dir, id));
   }
 
+  /** The incomer missing below a node (or the site when null): disabled or retired, with no other Total in its place. */
+  private lostIncomer(dir: SiteDir, nodeId: string | null): HierarchyNode | null {
+    return missingIncomer(dir.nodes, nodeId, new Set(dir.retiredIds));
+  }
+
   /**
    * The incomers that measure a node (or the site when null) for demand: see `incomerDeviceIds`. Every one of them is
    * summed by the rule (supply with two transformers, several incomers on the site), an ancestor and its descendants
-   * count once, retired meters are left out. Empty when nothing measures the node.
+   * count once, retired meters are left out. Empty when nothing measures the node, and when an incomer is missing: what is left
+   * would be a partial sum, or feeders that never equal the bill.
    */
   coveringTotals(dir: SiteDir, nodeId: string | null): string[] {
     const node = nodeId
       ? dir.nodeById.get(nodeId)
       : (dir.nodes.find((n) => n.kind === 'site' && n.parentId === null) ?? dir.nodes[0]);
-    if (!node) return [];
+    if (!node || this.lostIncomer(dir, nodeId)) return [];
     return incomerDeviceIds(dir.nodes, node.id, new Set(dir.retiredIds)).filter((id) =>
       isEnabled(dir, id),
     );
@@ -164,6 +181,10 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       return why
         ? { ids: [], mode: 'meter', unresolved: why }
         : { ids: [source.deviceId], mode: 'meter' };
+    }
+    const lost = this.lostIncomer(dir, nodeId);
+    if (lost) {
+      return { ids: [], mode: 'sum', unresolved: `incomer "${lost.name}" is disabled or retired` };
     }
     const ids = this.coveringTotals(dir, nodeId);
     return ids.length > 0

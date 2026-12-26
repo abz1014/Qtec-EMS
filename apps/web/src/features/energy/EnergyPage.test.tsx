@@ -531,3 +531,26 @@ describe('EnergyPage month bars on the production day (A1)', () => {
     click.mockRestore();
   });
 });
+
+describe('EnergyPage where an incomer is missing (F-11)', () => {
+  const lines = [
+    'Site: from feeders, incomer missing. Mark the new meter as Total.',
+    'Main was retired on 10 Nov 07:00; nothing is counted for it after that.',
+  ];
+  it('shows the lines of the API beside the figures, and no other warning', async () => {
+    setup((u) =>
+      u.pathname.endsWith('/devices')
+        ? json(devices)
+        : u.pathname.endsWith('/energy/nodes')
+          ? json({ ...energyFor(u), warnings: [...lines, 'no site exists yet'] })
+          : json({}, 404),
+    );
+    expect((await screen.findByTestId('incomer-note')).textContent).toBe(lines.join(' '));
+  });
+
+  it('has no note where the API says none', async () => {
+    setup();
+    await screen.findAllByTestId('chart');
+    expect(screen.queryByTestId('incomer-note')).toBeNull();
+  });
+});
