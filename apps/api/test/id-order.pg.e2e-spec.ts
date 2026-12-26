@@ -45,6 +45,7 @@ describe('equal times are ordered by id number (postgres)', () => {
     const base = { actions: ['same_time'] };
     const all = (await audit.list({ ...base, limit: 100 })).map((r) => r.id);
     expect(all).toHaveLength(12);
+    expect(typeof all[0]).toBe('string'); // the audit id stays text
     expect(all).toEqual(newestFirst(all));
     const paged: string[] = [];
     for (let i = 0; i < 6; i++) {
