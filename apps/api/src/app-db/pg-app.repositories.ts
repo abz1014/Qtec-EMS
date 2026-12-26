@@ -45,6 +45,10 @@ import {
   DeviceRetirementResult,
   SiteDevice,
   UserRecord,
+  UserChangeResult,
+  UserFieldChange,
+  changedSince,
+  lowersAdmin,
   UserRepository,
 } from './app.repositories';
 import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
@@ -186,6 +190,30 @@ export class PgUserRepository implements UserRepository {
       `SELECT count(*) AS n FROM app_user WHERE role = 'admin' AND disabled = false`,
     );
     return Number(rows[0].n);
+  }
+
+  applyChange(id: string, change: UserFieldChange): Promise<UserChangeResult> {
+    return this.db.transaction(async (tx) => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('app_user_change', 0))`);
+      const rows = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [id]);
+      if (!rows[0]) return null;
+      const before = toUser(rows[0]);
+      if (changedSince(before, change)) return 'stale';
+      if (lowersAdmin(before, change)) {
+        const others = await tx.query<{ n: string }>(
+          `SELECT count(*) AS n FROM app_user WHERE role = 'admin' AND disabled = false AND id <> $1`,
+          [id],
+        );
+        if (Number(others[0]!.n) === 0) return 'last-admin';
+      }
+      await tx.execute(
+        `UPDATE app_user SET display_name = COALESCE($2, display_name), role = COALESCE($3, role),
+                disabled = COALESCE($4, disabled)
+          WHERE id = $1`,
+        [id, change.displayName ?? null, change.role?.to ?? null, change.disabled?.to ?? null],
+      );
+      return { before };
+    });
   }
 
   async setDisplayName(id: string, displayName: string): Promise<boolean> {
