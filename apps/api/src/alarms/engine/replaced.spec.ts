@@ -132,6 +132,38 @@ describe('a meter that was replaced and is switched off', () => {
   });
 });
 
+describe('a replaced meter that comes into use again', () => {
+  it('forgets what the old meter was last told', () => {
+    const { e, rules } = make();
+    e.events(
+      [{ id: '1', time: T0, kind: 'partial_read', deviceId: 'm1', detail: { blocks: ['a'] } }],
+      T0,
+    );
+    e.setReplacedDevices(['m1'], T0 + S);
+    e.setReplacedDevices([], T0 + 2 * S);
+    e.setRules(rules, T0 + 2 * S);
+    e.setDisabledDevices([], T0 + 2 * S);
+    // the next rebuild evaluates the meter's alarms again
+    const again = [e.setRules(rules, T0 + 3 * S), e.tick(T0 + 4 * S)];
+    expect(again.flatMap(transitions)).not.toContain('pickup');
+  });
+
+  it('a stored alarm taken over to be ended stays hidden for a rule that does not list the meter', () => {
+    const e = new AlarmEngineCore();
+    const rules = [hiRule({ deviceIds: ['m2'] })];
+    e.setReplacedDevices(['m1'], T0);
+    e.setRules(rules, T0);
+    e.restore(
+      [{ ruleId: 'hi', deviceId: 'm1', level: 'hi', state: 'rtn_unacked', suppressed: false }],
+      T0,
+    );
+    e.setReplacedDevices([], T0 + S);
+    e.setRules(rules, T0 + S);
+    e.setDisabledDevices([], T0 + S);
+    expect(e.snapshot(KEY)?.suppressed).toBe(true);
+  });
+});
+
 describe('a held reading of a replaced meter', () => {
   it('raises an alarm, updates its text and clears after the review', () => {
     const { e } = make();

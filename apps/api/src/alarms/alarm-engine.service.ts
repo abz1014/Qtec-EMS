@@ -1142,7 +1142,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.replacedIds = replaced;
     this.engine.setDeviceInfo(info);
     // before the rules: a rule that goes with the meter must not end its alarms as "rule removed"
-    this.handle(this.engine.setReplacedDevices(replaced, now));
+    this.handle(this.engine.setReplacedDevices(replaced, now, false));
     this.handle(this.engine.setRules(all, now));
     this.handle(this.engine.setDisabledDevices(retired, now));
     // a demand rule without a total meter is not silent: one info alarm per such rule
@@ -1185,9 +1185,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.cleanMeta();
     if (first) {
       await this.restore(siteIds, now);
-      // the stored alarms of replaced meters are in the engine only now
-      this.handle(this.engine.setReplacedDevices(replaced, now));
-    }
+      // the stored alarms of replaced meters are in the engine only now; which lines are down is not known yet
+      this.handle(this.engine.setReplacedDevices(replaced, now, false));
+    } else if (replaced.size > 0) await this.unhideReplaced(siteIds, now);
   }
 
   /** Forgets host state of instances the engine dropped (removed rules). */
@@ -1212,6 +1212,115 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /** The engine's snapshot of a stored row that is taken over, and the host state that goes with it. */
+  private adoptRow(
+    key: string,
+    r: AlarmInstanceRecord,
+    engineId: string,
+    level: string,
+    counts: ReadonlyMap<string, number>,
+    now: number,
+  ): Partial<InstanceSnapshot> {
+    const shelved =
+      r.shelvedUntil && r.shelvedUntil.getTime() > now ? r.shelvedUntil.getTime() : null;
+    const snap: Partial<InstanceSnapshot> = {
+      ruleId: engineId,
+      deviceId: r.deviceId,
+      level,
+      state: r.ackState,
+      episode: 1,
+      occurrences: counts.get(`${r.ruleId ?? ''}|${r.deviceId}|${r.level}`) ?? 1,
+      startedAt: r.startedAt.getTime(),
+      lastPickupAt: r.lastPickupAt.getTime(),
+      clearedAt: r.clearedAt ? r.clearedAt.getTime() : null,
+      priority: r.priority,
+      setpoint: r.setpoint,
+      lastValue: r.lastValue,
+      tagKey: r.tagKey,
+      direction: engineDirection(r.direction),
+      extremeValue: r.extremeValue,
+      extremePhase: r.extremePhase,
+      extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
+      shelvedUntil: shelved,
+      suppressed: r.suppressed,
+      ...(typeof r.detail?.['ruleName'] === 'string' ? { ruleName: r.detail['ruleName'] } : {}),
+    };
+    const entry = this.ruleEntries.get(engineId);
+    this.setMeta(key, engineId, r.deviceId, {
+      id: r.id,
+      episode: 1,
+      dbRuleId: r.ruleId,
+      kind: r.kind,
+      unit: r.unit,
+      ruleRevision: r.ruleRevision,
+      ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
+      ...storedExtra(r.detail),
+      ack: r.acknowledgedAt
+        ? { at: r.acknowledgedAt.getTime(), by: r.acknowledgedBy, note: r.ackNote }
+        : null,
+      persisted: {
+        extreme: r.extremeValue,
+        priority: r.priority,
+        lastValue: r.lastValue,
+        chattering: r.chattering,
+        ...(typeof r.detail?.['ruleName'] === 'string' ? { ruleName: r.detail['ruleName'] } : {}),
+      },
+    });
+    return snap;
+  }
+
+  /** F-11: the unacknowledged alarms of replaced meters that are hidden; held readings are not part of it. */
+  private async hiddenUnacked(siteId: string): Promise<AlarmInstanceRecord[]> {
+    const heldRule = systemRuleUuid(SYSTEM_RULE_IDS.energyHeld);
+    const page = await this.instances.list(siteId, {
+      view: 'all',
+      acknowledged: false,
+      shelved: 'include',
+      deviceIds: [...this.replacedIds],
+      limit: 1000,
+    });
+    return page.items.filter(
+      (r) => r.suppressed && r.ruleId !== heldRule && this.replacedIds.has(r.deviceId),
+    );
+  }
+
+  /**
+   * F-11: a link saved after the start. A hidden alarm of the old meter that the engine does not hold (stored before
+   * the restart, or an older one of the same rule) is taken over again, or just made visible where it cannot be.
+   */
+  private async unhideReplaced(siteIds: readonly string[], now: number): Promise<void> {
+    const snaps: Partial<InstanceSnapshot>[] = [];
+    const taken = new Set<string>();
+    for (const siteId of siteIds) {
+      const hidden = await this.hiddenUnacked(siteId);
+      if (hidden.length === 0) continue;
+      const counts = await this.instances.occurrenceCounts(siteId);
+      for (const r of hidden) {
+        const engineId = this.engineIdOfRow(r);
+        const rule = engineId ? this.engineRules.get(engineId) : undefined;
+        if (
+          engineId &&
+          rule &&
+          !(r.level === '' && (LEVELLED_RULES.has(rule.type) || rule.twoLevel))
+        ) {
+          const level = engineLevel(rule.type, r.level);
+          const key = `${engineId}|${r.deviceId}|${level}`;
+          // the engine holds this row itself and brings it back with its own writes
+          if (this.meta.get(key)?.id === r.id && this.engine.snapshot(key)) continue;
+          if (!taken.has(key) && (this.engine.snapshot(key)?.state ?? 'normal') === 'normal') {
+            taken.add(key);
+            snaps.push(this.adoptRow(key, r, engineId, level, counts, now));
+            continue;
+          }
+        }
+        await this.instances.setSuppressed(r.id, false, new Date(now));
+      }
+    }
+    if (snaps.length === 0) return;
+    this.handle(this.engine.restore(snaps, now), true);
+    this.handle(this.engine.setReplacedDevices(this.replacedIds, now));
+  }
+
   /**
    * Hydrates the engine from the database (active and unacknowledged alarms), closes the rows nothing evaluates
    * any more (rule or meter removed while the API was down) and closes incidents left open (incidents are not
@@ -1226,6 +1335,15 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const heldRule = systemRuleUuid(SYSTEM_RULE_IDS.energyHeld);
     const ofReplaced = (r: AlarmInstanceRecord): boolean =>
       this.replacedIds.has(r.deviceId) && r.ruleId !== heldRule;
+    const duplicate = (row: AlarmInstanceRecord): void => {
+      if (ofReplaced(row)) replaced.push(row);
+      else
+        toClose.push({
+          row,
+          reason: 'closed at start-up: duplicate occurrence',
+          clearReason: STARTUP_CLOSE,
+        });
+    };
     for (const siteId of siteIds) {
       const counts = await this.instances.occurrenceCounts(siteId);
       const byId = new Map<string, AlarmInstanceRecord>();
@@ -1236,6 +1354,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         limit: 1000,
       });
       for (const r of unacked.items) byId.set(r.id, r);
+      // the list above leaves hidden rows out; those of a replaced meter must come back to be acknowledged
+      if (this.replacedIds.size > 0)
+        for (const r of await this.hiddenUnacked(siteId)) byId.set(r.id, r);
       // one row per key: the active one, else the newest; the others are closed
       const chosen = new Map<
         string,
@@ -1279,68 +1400,13 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const have = chosen.get(key);
         if (!have) chosen.set(key, { row: r, engineId, level });
         else if (better(r, have.row)) {
-          toClose.push({
-            row: have.row,
-            reason: 'closed at start-up: duplicate occurrence',
-            clearReason: STARTUP_CLOSE,
-          });
+          duplicate(have.row);
           chosen.set(key, { row: r, engineId, level });
-        } else
-          toClose.push({
-            row: r,
-            reason: 'closed at start-up: duplicate occurrence',
-            clearReason: STARTUP_CLOSE,
-          });
+        } else duplicate(r);
       }
       for (const [key, { row: r, engineId, level }] of chosen) {
         rows.push({ row: r, key });
-        const shelved =
-          r.shelvedUntil && r.shelvedUntil.getTime() > now ? r.shelvedUntil.getTime() : null;
-        snaps.push({
-          ruleId: engineId,
-          deviceId: r.deviceId,
-          level,
-          state: r.ackState,
-          episode: 1,
-          occurrences: counts.get(`${r.ruleId ?? ''}|${r.deviceId}|${r.level}`) ?? 1,
-          startedAt: r.startedAt.getTime(),
-          lastPickupAt: r.lastPickupAt.getTime(),
-          clearedAt: r.clearedAt ? r.clearedAt.getTime() : null,
-          priority: r.priority,
-          setpoint: r.setpoint,
-          lastValue: r.lastValue,
-          tagKey: r.tagKey,
-          direction: engineDirection(r.direction),
-          extremeValue: r.extremeValue,
-          extremePhase: r.extremePhase,
-          extremeAt: r.extremeAt ? r.extremeAt.getTime() : null,
-          shelvedUntil: shelved,
-          suppressed: r.suppressed,
-          ...(typeof r.detail?.['ruleName'] === 'string' ? { ruleName: r.detail['ruleName'] } : {}),
-        });
-        const entry = this.ruleEntries.get(engineId);
-        this.setMeta(key, engineId, r.deviceId, {
-          id: r.id,
-          episode: 1,
-          dbRuleId: r.ruleId,
-          kind: r.kind,
-          unit: r.unit,
-          ruleRevision: r.ruleRevision,
-          ...(entry?.nominal !== undefined ? { nominal: entry.nominal } : {}),
-          ...storedExtra(r.detail),
-          ack: r.acknowledgedAt
-            ? { at: r.acknowledgedAt.getTime(), by: r.acknowledgedBy, note: r.ackNote }
-            : null,
-          persisted: {
-            extreme: r.extremeValue,
-            priority: r.priority,
-            lastValue: r.lastValue,
-            chattering: r.chattering,
-            ...(typeof r.detail?.['ruleName'] === 'string'
-              ? { ruleName: r.detail['ruleName'] }
-              : {}),
-          },
-        });
+        snaps.push(this.adoptRow(key, r, engineId, level, counts, now));
       }
     }
     this.handle(this.engine.restore(snaps, now), true);

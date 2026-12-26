@@ -331,6 +331,16 @@ async function make(
   };
 }
 
+/** F-11: a site with one more meter, `m3`, switched off and replaced; it has nothing to do with the test's meters. */
+const UNRELATED = () => ({
+  devices: ['m1', 'm2', 'm3'],
+  retired: ['m3'],
+  links: [{ oldDeviceId: 'm3', newDeviceId: 'm9', undoneAt: null }],
+});
+const SITES = [
+  ['', () => ({})],
+  [', with an unrelated replaced meter', UNRELATED],
+] as const;
 const alarmFrames = (f: Fixture, type?: string) =>
   f.published
     .filter((p) => p.event === 'alarm')
@@ -1084,13 +1094,56 @@ describe('AlarmEngineService', () => {
           expect.any(Date),
         );
       });
-      it('G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded', async () => {
-        const healthRow = (id: string, dev: string) =>
-          row({
-            id,
+      it.each(SITES)(
+        'G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded%s',
+        async (_, site) => {
+          const healthRow = (id: string, dev: string) =>
+            row({
+              id,
+              kind: 'data_health',
+              ruleId: systemRuleUuid('sys.data_health'),
+              deviceId: dev,
+              level: '',
+              category: 'system_health',
+              priority: 'medium',
+              tagKey: null,
+              direction: 'low',
+              suppressed: true,
+              detail: { ruleName: 'Data health below 90 % (1 h)' },
+            });
+          const f = await make({
+            devices: ['m1', 'm2'],
+            ...site(),
+            activeRows: [
+              healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
+              healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
+            ],
+            lineEvents: [
+              down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
+              up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
+            ],
+          });
+          await f.host.flush();
+          // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
+          expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+            expect.any(String),
+            false,
+            expect.any(Date),
+          );
+          const m1 = f.host.engine
+            .snapshots()
+            .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
+          expect(m1?.suppressed).toBe(true);
+        },
+      );
+      it.each(SITES)(
+        'P3: a collector start report after the outage ended does not wipe the data gap%s',
+        async (_, site) => {
+          const healthRow = row({
+            id: '99999999-9999-4999-8999-999999999994',
             kind: 'data_health',
             ruleId: systemRuleUuid('sys.data_health'),
-            deviceId: dev,
+            deviceId: 'm1',
             level: '',
             category: 'system_health',
             priority: 'medium',
@@ -1099,66 +1152,31 @@ describe('AlarmEngineService', () => {
             suppressed: true,
             detail: { ruleName: 'Data health below 90 % (1 h)' },
           });
-        const f = await make({
-          devices: ['m1', 'm2'],
-          activeRows: [
-            healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
-            healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
-          ],
-          lineEvents: [
-            down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
-            up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
-          ],
-        });
-        await f.host.flush();
-        // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
-        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-          expect.any(String),
-          false,
-          expect.any(Date),
-        );
-        const m1 = f.host.engine
-          .snapshots()
-          .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
-        expect(m1?.suppressed).toBe(true);
-      });
-      it('P3: a collector start report after the outage ended does not wipe the data gap', async () => {
-        const healthRow = row({
-          id: '99999999-9999-4999-8999-999999999994',
-          kind: 'data_health',
-          ruleId: systemRuleUuid('sys.data_health'),
-          deviceId: 'm1',
-          level: '',
-          category: 'system_health',
-          priority: 'medium',
-          tagKey: null,
-          direction: 'low',
-          suppressed: true,
-          detail: { ruleName: 'Data health below 90 % (1 h)' },
-        });
-        const f = await make({
-          devices: ['m1', 'm2'],
-          activeRows: [healthRow],
-          lineEvents: [
-            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
-            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
-              connection: 'gw1',
-              devices: ['m1', 'm2'],
-            }),
-            up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
-            ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
-              connection: 'gw1',
-              start: true,
-            }),
-          ],
-        });
-        await f.host.flush();
-        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-          expect.any(String),
-          false,
-          expect.any(Date),
-        );
-      });
+          const f = await make({
+            devices: ['m1', 'm2'],
+            ...site(),
+            activeRows: [healthRow],
+            lineEvents: [
+              down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
+              ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
+                connection: 'gw1',
+                devices: ['m1', 'm2'],
+              }),
+              up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
+              ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
+                connection: 'gw1',
+                start: true,
+              }),
+            ],
+          });
+          await f.host.flush();
+          expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+            expect.any(String),
+            false,
+            expect.any(Date),
+          );
+        },
+      );
       it('M12: the rebuilt gap starts at the first line_down of the outage, across a collector restart', async () => {
         const f = await make({ devices: ['m1', 'm2'], lineEvents: [] });
         const spy = jest.spyOn(f.host.engine, 'applyGap');
@@ -5020,63 +5038,67 @@ describe('F-12b: meter-offline messages are held for 60 s (owner answer G4)', ()
     );
   });
 
-  it('a restart in the middle of a fold keeps each meter time and releases one offline again', async () => {
-    const ev = (id: string, t: number, kind: string, device: string) => ({
-      id,
-      time: new Date(t).toISOString(),
-      kind,
-      device_id: device,
-      detail: {},
-    });
-    const healthRow = (id: string, dev: string) =>
-      storedRow({
+  it.each(SITES)(
+    'a restart in the middle of a fold keeps each meter time and releases one offline again%s',
+    async (_, site) => {
+      const ev = (id: string, t: number, kind: string, device: string) => ({
         id,
-        kind: 'data_health',
-        ruleId: systemRuleUuid('sys.data_health'),
-        deviceId: dev,
-        level: '',
-        category: 'system_health',
-        priority: 'medium',
-        tagKey: null,
-        direction: 'low',
-        suppressed: true,
-        detail: { ruleName: 'Data health below 90 % (1 h)' },
+        time: new Date(t).toISOString(),
+        kind,
+        device_id: device,
+        detail: {},
       });
-    const { f } = await setup(['m1', 'm2'], {
-      activeRows: [
-        healthRow('99999999-9999-4999-8999-999999999981', 'm1'),
-        healthRow('99999999-9999-4999-8999-999999999982', 'm2'),
-      ],
-      lineEvents: [
-        line('aaaaaaaa-0000-4000-8000-0000000000a1', T0 - 30 * MIN, ['m1', 'm2']),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a2', T0 - 18 * MIN, 'comm_restored', 'm1'),
-        up('aaaaaaaa-0000-4000-8000-0000000000a3', T0 - 18 * MIN),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a4', T0 - 15 * MIN, 'comm_restored', 'm2'),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a5', T0 - 10 * MIN, 'comm_fail', 'm2'),
-      ],
-    });
-    await f.host.flush();
-    // m2 went offline again: its data-health alarm is visible; m1 stays folded
-    expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
-      '99999999-9999-4999-8999-999999999982',
-      false,
-      expect.any(Date),
-    );
-    expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-      '99999999-9999-4999-8999-999999999981',
-      false,
-      expect.any(Date),
-    );
-    (
-      f.host as unknown as { health: { dataHealth: jest.Mock } }
-    ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
-    await f.host.runHealth(T0 + MIN);
-    const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
-    expect(record?.extra?.['meters']).toEqual([
-      { deviceId: 'm1', minutes: 12 },
-      { deviceId: 'm2', minutes: 15 },
-    ]);
-  });
+      const healthRow = (id: string, dev: string) =>
+        storedRow({
+          id,
+          kind: 'data_health',
+          ruleId: systemRuleUuid('sys.data_health'),
+          deviceId: dev,
+          level: '',
+          category: 'system_health',
+          priority: 'medium',
+          tagKey: null,
+          direction: 'low',
+          suppressed: true,
+          detail: { ruleName: 'Data health below 90 % (1 h)' },
+        });
+      const { f } = await setup(['m1', 'm2'], {
+        ...site(),
+        activeRows: [
+          healthRow('99999999-9999-4999-8999-999999999981', 'm1'),
+          healthRow('99999999-9999-4999-8999-999999999982', 'm2'),
+        ],
+        lineEvents: [
+          line('aaaaaaaa-0000-4000-8000-0000000000a1', T0 - 30 * MIN, ['m1', 'm2']),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a2', T0 - 18 * MIN, 'comm_restored', 'm1'),
+          up('aaaaaaaa-0000-4000-8000-0000000000a3', T0 - 18 * MIN),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a4', T0 - 15 * MIN, 'comm_restored', 'm2'),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a5', T0 - 10 * MIN, 'comm_fail', 'm2'),
+        ],
+      });
+      await f.host.flush();
+      // m2 went offline again: its data-health alarm is visible; m1 stays folded
+      expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+        '99999999-9999-4999-8999-999999999982',
+        false,
+        expect.any(Date),
+      );
+      expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+        '99999999-9999-4999-8999-999999999981',
+        false,
+        expect.any(Date),
+      );
+      (
+        f.host as unknown as { health: { dataHealth: jest.Mock } }
+      ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
+      await f.host.runHealth(T0 + MIN);
+      const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
+      expect(record?.extra?.['meters']).toEqual([
+        { deviceId: 'm1', minutes: 12 },
+        { deviceId: 'm2', minutes: 15 },
+      ]);
+    },
+  );
 });
 
 describe('F-12b review: held messages, restarts and the live stream', () => {
@@ -6246,6 +6268,199 @@ describe('F-11: the alarms of a replaced meter', () => {
       expect(calls(f, 'ack')).toHaveLength(1);
       await f.host.onModuleDestroy();
     });
+  });
+
+  describe('a hidden alarm of the old meter', () => {
+    const OLDER = '55555555-5555-4555-8555-555555555555';
+    const ended = (over: Record<string, unknown> = {}) =>
+      storedRow({
+        deviceId: 'm1',
+        state: 'cleared',
+        ackState: 'rtn_unacked',
+        clearedAt: new Date(T0 - 30_000),
+        suppressed: true,
+        ...over,
+      });
+    /** The stored list as the database filters it: the `unacked` view leaves hidden rows out. */
+    const listOf = (rows: ReturnType<typeof ended>[]) => (filter: unknown) => {
+      const q = filter as { view: string; deviceIds?: string[] };
+      return rows.filter(
+        (r) =>
+          (q.view === 'all' || !r.suppressed) &&
+          (!q.deviceIds || q.deviceIds.includes(r.deviceId as string)),
+      );
+    };
+    const shown = (f: Fixture) =>
+      calls(f, 'setSuppressed')
+        .filter((c) => c[1] === false)
+        .map((c) => c[0]);
+    const older = (over: Record<string, unknown> = {}) =>
+      ended({
+        id: OLDER,
+        startedAt: new Date(T0 - 3_600_000),
+        lastPickupAt: new Date(T0 - 3_600_000),
+        ...over,
+      });
+    const RULES: [string, string][] = [
+      ['its rule exists', RULE_ID],
+      ['its rule is gone', '33333333-3333-4333-8333-333333333333'],
+    ];
+
+    it.each(RULES)(
+      'comes back to be acknowledged at a start with the link (%s)',
+      async (_, rid) => {
+        const { f } = await site({
+          retired: ['m1'],
+          links: [link()],
+          listRows: listOf([ended({ ruleId: rid }), older({ ruleId: rid })]),
+        });
+        await f.host.flush();
+        expect(shown(f).sort()).toEqual([ROW, OLDER].sort());
+        expect(calls(f, 'ack')).toEqual([]);
+        expect(dropouts(f)).toEqual([]);
+        await f.host.onModuleDestroy();
+      },
+    );
+
+    it.each(RULES)('comes back when the link is saved after the restart (%s)', async (_, rid) => {
+      const { f, links, save } = await site({
+        retired: ['m1'],
+        listRows: listOf([ended({ ruleId: rid }), older({ ruleId: rid })]),
+      });
+      await f.host.flush();
+      expect(shown(f)).toEqual([]);
+      links.push(link());
+      await save();
+      expect([...new Set(shown(f))].sort()).toEqual([ROW, OLDER].sort());
+      expect(calls(f, 'ack')).toEqual([]);
+      if (rid === RULE_ID) expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await save();
+      expect(dropouts(f)).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('stays hidden for a switched-off meter without a link, as before', async () => {
+      const { f, save } = await site({
+        retired: ['m1'],
+        links: [link('m2')],
+        listRows: listOf([ended()]),
+      });
+      await save();
+      expect(shown(f)).toEqual([]);
+      expect(f.host.engine.snapshots().filter((x) => x.deviceId === 'm1')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('an older one still marked active is ended, not acknowledged as a duplicate', async () => {
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [
+          storedRow({ deviceId: 'm1', suppressed: true }),
+          storedRow({
+            id: OLDER,
+            deviceId: 'm1',
+            suppressed: true,
+            lastPickupAt: new Date(T0 - 3_600_000),
+          }),
+        ],
+      });
+      await f.host.flush();
+      expect(dropouts(f).sort()).toEqual(
+        [
+          [ROW, 'meter_replaced'],
+          [OLDER, 'meter_replaced'],
+        ].sort(),
+      );
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  describe('rows the engine cannot take over', () => {
+    const GONE = '33333333-3333-4333-8333-333333333333';
+    const restart = async (row: Record<string, unknown>, rules?: unknown[]) => {
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [row],
+        ...(rules ? { rules } : {}),
+      });
+      await f.host.flush();
+      return f;
+    };
+
+    it('ends a shelf', async () => {
+      const f = await restart(storedRow({ ruleId: GONE, shelvedUntil: new Date(T0 + 3_600_000) }));
+      expect(calls(f, 'unshelve').map((c) => c[0])).toEqual([ROW]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('leaves a held reading alone', async () => {
+      const f = await restart(
+        storedRow({
+          kind: 'system',
+          ruleId: systemRuleUuid('sys.energy_held'),
+          level: '',
+          tagKey: null,
+          detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+        }),
+      );
+      expect(dropouts(f)).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('the duplicate of a held reading is closed as before', async () => {
+      const held = (id: string, ago: number) =>
+        storedRow({
+          id,
+          kind: 'system',
+          ruleId: systemRuleUuid('sys.energy_held'),
+          level: '',
+          tagKey: null,
+          lastPickupAt: new Date(T0 - ago),
+          detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+        });
+      const OLD = '55555555-5555-4555-8555-555555555555';
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [held(ROW, 60_000), held(OLD, 3_600_000)],
+      });
+      await f.host.flush();
+      expect(dropouts(f)).toEqual([[OLD, 'startup_close']]);
+      expect(calls(f, 'ack').map((c) => c[0])).toEqual([OLD]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a row from before levels is ended without a system acknowledgement', async () => {
+      const f = await restart(storedRow({ level: '' }));
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  it('the meters are marked replaced before the rules change', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const order: string[] = [];
+    for (const name of ['setReplacedDevices', 'setRules'] as const) {
+      const real = (f.host.engine[name] as (...a: unknown[]) => unknown).bind(f.host.engine);
+      jest.spyOn(f.host.engine, name).mockImplementation((...a: unknown[]) => {
+        order.push(name);
+        return real(...a) as never;
+      });
+    }
+    retired.push('m1');
+    links.push(link());
+    f.setRules([]); // the rule goes with the meter
+    await save();
+    expect(order.slice(0, 2)).toEqual(['setReplacedDevices', 'setRules']);
+    // the removed rule's own drop-out changes nothing in the database: the row is no longer active by then
+    expect(dropouts(f).find((d) => d[0] === raisedId(f))![1]).toBe('meter_replaced');
+    await f.host.onModuleDestroy();
   });
 
   it('saved while a replay runs: the alarm the replay leaves on is ended after it', async () => {

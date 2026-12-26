@@ -272,8 +272,12 @@ export class AlarmEngineCore {
    * F-11: the meters that are the old one of a replacement and are switched off (the host checks both). Their active
    * alarms end, also hidden ones: unacknowledged ones stay to be acknowledged, a shelf ends, the incident closes as
    * usual. Held readings are left: that energy still waits for a review.
+   *
+   * `reconcile: false` leaves the reconcile to what follows. Before `setRules` that is `setRules` itself. After the
+   * restore at the start it is the line events: until then the engine does not know which lines are down, and a
+   * reconcile would show the folded alarms of other meters.
    */
-  setReplacedDevices(ids: Iterable<string>, now: number): EngineOutput {
+  setReplacedDevices(ids: Iterable<string>, now: number, reconcile = true): EngineOutput {
     const out = emptyOutput();
     const next = new Set(ids);
     if (next.size === 0 && this.replacedDevices.size === 0) return out;
@@ -299,7 +303,7 @@ export class AlarmEngineCore {
       }
       this.dropout(inst, now, out, METER_REPLACED_NOTE);
     }
-    this.reindexAndReconcile(now, out);
+    if (reconcile) this.reindexAndReconcile(now, out);
     return this.finish(out);
   }
 

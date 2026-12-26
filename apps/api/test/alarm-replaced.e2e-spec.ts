@@ -195,6 +195,48 @@ describe('alarms of a replaced meter (e2e)', () => {
     expect(await unacked()).toContain(id);
   });
 
+  /** An ended, unacknowledged alarm of mtr-10, hidden because the meter was switched off; then an API restart. */
+  const hiddenEnded = async (): Promise<string> => {
+    await start();
+    const id = await activeRow();
+    await app!.get(AlarmInstanceRepository).dropout(id, new Date(B), 200);
+    await start();
+    await switchOff();
+    await rebuild();
+    expect(await row(id)).toMatchObject({ state: 'cleared', suppressed: true });
+    await start();
+    expect(await unacked()).not.toContain(id);
+    return id;
+  };
+  const backToAcknowledge = async (id: string) => {
+    expect(await row(id)).toMatchObject({
+      state: 'cleared',
+      suppressed: false,
+      acknowledged_at: null,
+    });
+    expect(await unacked()).toContain(id);
+  };
+
+  it('brings a hidden ended alarm back when the link is saved after a restart', async () => {
+    const id = await hiddenEnded();
+    await saveLink();
+    await rebuild();
+    await backToAcknowledge(id);
+    // and the next start leaves it as it is
+    await start();
+    await host.flush();
+    await backToAcknowledge(id);
+  });
+
+  it('brings it back at the start when the link was saved while the API was down', async () => {
+    const id = await hiddenEnded();
+    await stop();
+    await saveLink();
+    await start();
+    await host.flush();
+    await backToAcknowledge(id);
+  });
+
   it('without a replacement a switched-off meter keeps its alarm hidden, as before', async () => {
     await start();
     const id = await activeRow();
