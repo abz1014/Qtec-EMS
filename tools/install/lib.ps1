@@ -1510,7 +1510,7 @@ function Get-FolderWriteWarning([string]$Path) {
 $script:OptionalReleaseFiles = @('docs\ops\clean-install-checklist.md', 'docs\ops\restore-drill-record.md', 'tools\rehearsal\restore-drill.ps1')
 function Copy-ReleaseDocs([string]$Repo, [string]$Out) {
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $Out 'docs\ops'), (Join-Path $Out 'docs\runbooks')
-    foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md') {
+    foreach ($f in 'docs\backup-restore.md', 'docs\ops\install.md', 'docs\ops\hardware-validation.md', 'docs\ops\restore-ownership.md') {
         Copy-Item -LiteralPath (Join-Path $Repo $f) -Destination (Join-Path $Out $f)
     }
     foreach ($f in Get-ChildItem -LiteralPath (Join-Path $Repo 'docs\runbooks') -Filter *.md -File) {

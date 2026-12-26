@@ -37,8 +37,11 @@ const DAY_MS = 86_400_000;
 const SITE_OFFSET_MS = 5 * HOUR_MS;
 
 /** The links that are not undone; none where the database cannot hold them. */
-export async function placeLinks(repo?: MeterReplacementRepository): Promise<PlaceLink[]> {
-  const stored = repo ? await repo.list() : 'not_available';
+export async function placeLinks(
+  repo?: MeterReplacementRepository,
+  siteId?: string,
+): Promise<PlaceLink[]> {
+  const stored = repo ? await repo.list(siteId) : 'not_available';
   return stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
 }
 
