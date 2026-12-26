@@ -464,8 +464,8 @@ describe('replaced meters: cost and reports', () => {
     await links(CHAIN);
     await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'a' AND key = 'e_act_del'`);
     try {
-      // more than 62 days: the cost reads the meter in two parts
-      const c = await cost(day('2026-09-01'), day('2026-11-12'));
+      // the cost reads 62 days at a time: the old meter was at the place in both parts
+      const c = await cost(day('2026-08-01'), day('2026-11-12'));
       expect(c.warnings.filter((w: string) => w.includes('cannot be added'))).toHaveLength(1);
     } finally {
       await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'a' AND key = 'e_act_del'`);
