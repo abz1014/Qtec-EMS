@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  assignedByPlace,
   BillDateSchema,
   billingPeriodAt,
   billingSettingsOf,
@@ -37,6 +38,7 @@ import {
   type BillingTx,
   type ConnectionRow,
 } from '../app-db/billing.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import type { AuditInput } from '../auth/audit.service';
 import { HistoryRepository } from '../history/history.repository';
@@ -159,6 +161,7 @@ export class BillingService {
     private readonly repo: BillingRepository,
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
 
   private async zoneOf(siteId: string): Promise<string> {
@@ -174,10 +177,14 @@ export class BillingService {
   }
 
   private async incomersOf(siteId: string) {
-    const [tree, devices] = await Promise.all([
+    const [tree, devices, stored] = await Promise.all([
       this.hierarchy.getCurrent(siteId),
       this.history.listDevices(),
+      this.replacements.list(siteId),
     ]);
+    // replaced meters (F-11): an incomer means the place
+    const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    const ended = new Set(links.map((l) => l.oldDeviceId));
     const meters = devices.map((d) => ({
       id: d.id,
       enabled: d.enabled,
@@ -185,20 +192,24 @@ export class BillingService {
     }));
     const names = new Map(devices.map((d) => [d.id, d.name]));
     // disabled with no retirement date: never counted. Which of them would be a utility incomer with a date?
-    const noDate = new Set(meters.filter((d) => !d.enabled && !d.retiredAt).map((d) => d.id));
+    const noDate = new Set(
+      // a link ends its old meter, so that one needs no date
+      meters.filter((d) => !d.enabled && !d.retiredAt && !ended.has(d.id)).map((d) => d.id),
+    );
     const dated = meters.map((d) =>
       noDate.has(d.id) ? { ...d, retiredAt: '2000-01-01T00:00:00.000Z' } : d,
     );
     return {
       undated: new Set(
-        siteIncomers(tree.nodes, dated)
+        siteIncomers(tree.nodes, dated, links)
           .filter((i) => i.supplyType === 'utility' && noDate.has(i.deviceId))
           .map((i) => i.deviceId),
       ),
       /** Every meter that may be assigned: all of history, never to be summed. */
-      found: siteIncomers(tree.nodes, meters),
+      found: siteIncomers(tree.nodes, meters, links),
+      links,
       /** The incomers that count in [from, to), and the places with no Total meter. */
-      counted: (from: number, to: number) => incomersInWindow(tree.nodes, meters, from, to),
+      counted: (from: number, to: number) => incomersInWindow(tree.nodes, meters, from, to, links),
       retired: new Map(meters.filter((d) => !d.enabled).map((d) => [d.id, d.retiredAt])),
       /** The meter's name for a message. */
       name: (id: string) => names.get(id) ?? id,
@@ -243,8 +254,11 @@ export class BillingService {
   async get(siteId: string, at: number = Date.now()): Promise<UtilityBillingResponse> {
     const timeZone = await this.zoneOf(siteId);
     const rows = await this.repo.list(siteId);
-    const { found, counted, retired, name, undated } = await this.incomersOf(siteId);
-    const shape = rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds }));
+    const { found, links, counted, retired, name, undated } = await this.incomersOf(siteId);
+    const shape = assignedByPlace(
+      rows.map((c) => ({ id: c.id, assignedDeviceIds: c.deviceIds })),
+      links,
+    );
     // meters whose row names another site now (the collector's site file changed)
     const elsewhere = await this.repo.otherSiteDevices(siteId);
     const today = siteDate(at, timeZone);
@@ -276,7 +290,7 @@ export class BillingService {
       warnings.push(`"${n}" has meters but no Total meter, so no bill includes them.`);
     }
 
-    const assignedTo = new Map(rows.flatMap((c) => c.deviceIds.map((d) => [d, c.id])));
+    const assignedTo = new Map(shape.flatMap((c) => c.assignedDeviceIds.map((d) => [d, c.id])));
     const only = rows.length === 1 ? rows[0]!.id : null;
     const incomers: BillingIncomer[] = found.map((i) => ({
       ...i,
@@ -317,7 +331,7 @@ export class BillingService {
         }
       }
     }
-    const assigned = new Set(rows.flatMap((c) => c.deviceIds));
+    const assigned = new Set(shape.flatMap((c) => c.assignedDeviceIds));
     for (const i of found) {
       if (elsewhere.has(i.deviceId) && !assigned.has(i.deviceId)) {
         warnings.push(stillInTreeText(name(i.deviceId)));

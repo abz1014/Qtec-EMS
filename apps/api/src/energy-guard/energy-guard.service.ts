@@ -25,7 +25,9 @@ import {
   HeldRow,
   PgEnergyReviewRepository,
 } from '../app-db/pg-energy-review.repositories';
-import { heldReportNotes } from './held-report-note';
+import { currentQuerySignal } from '../db/query-cancel';
+import { withHeldCheckLimit } from './held-check-limit';
+import { HELD_NOTE_FAILED, heldReportNotes } from './held-report-note';
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 
@@ -150,6 +152,22 @@ export class EnergyGuardService {
   }): Promise<string[]> {
     if (this.config.dbEngine === 'mssql' || q.deviceIds.length === 0) return [];
     return heldReportNotes(await this.repo.heldInPeriod(q));
+  }
+
+  /** `reportNotes` for a screen that asks directly: a check that runs out of time answers with that line. */
+  async reportNotesInTime(q: Parameters<EnergyGuardService['reportNotes']>[0]): Promise<string[]> {
+    const caller = currentQuerySignal();
+    let limit: AbortSignal | undefined;
+    try {
+      return await withHeldCheckLimit(caller, (l) => {
+        limit = l;
+        return this.reportNotes(q);
+      });
+    } catch (e) {
+      if (caller?.aborted || !limit?.aborted) throw e;
+      this.log.error('held energy readings could not be read in time');
+      return [HELD_NOTE_FAILED];
+    }
   }
 
   async get(id: string): Promise<HeldEnergyDetail> {

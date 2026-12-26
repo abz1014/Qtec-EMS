@@ -11,6 +11,9 @@ export interface AppTx {
   execute(text: string, params?: unknown[]): Promise<number>;
 }
 
+/** How long a request waits for one of the pool's connections before it fails. */
+export const APP_POOL_WAIT_MS = 3000;
+
 /**
  * Small write pool for the API-owned `app` schema (users, sessions, settings, audit, ...).
  * Same login and DATABASE_URL as the read-only history pool; no extra secrets. Only repositories
@@ -27,10 +30,12 @@ export class AppDbService implements OnModuleDestroy {
     this.pool = new Pool({
       connectionString: config.databaseUrl,
       max: 3,
-      connectionTimeoutMillis: 3000,
+      connectionTimeoutMillis: APP_POOL_WAIT_MS,
       idleTimeoutMillis: 30000,
       statement_timeout: 10000,
       query_timeout: QUERY_TIMEOUT_MS,
+      // over a silent line the server never hears that a transaction was given up: it must end it (and its locks) itself
+      idle_in_transaction_session_timeout: QUERY_TIMEOUT_MS,
       application_name: 'qtech-ems-api-app',
       options: '-c search_path=app',
     });

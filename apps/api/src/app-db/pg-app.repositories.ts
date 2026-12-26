@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyNode,
@@ -50,8 +50,14 @@ import {
   changedSince,
   lowersAdmin,
   UserRepository,
+  AccountWrite,
+  AppliedUserChange,
+  NotAllowedError,
+  AuditWriteError,
+  endsSessions,
 } from './app.repositories';
 import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
+import { isUnanswered } from '../db/pg-client';
 
 interface UserRow {
   id: string;
@@ -139,19 +145,76 @@ const isUniqueViolation = (err: unknown): boolean => (err as { code?: string }).
  * parameters only.
  */
 
+/** Taken alone by every change of an account, shared by sign-ins, always before any row is touched. */
+const ACCOUNT_LOCK = `SELECT pg_advisory_xact_lock(hashtextextended('app_user_change', 0))`;
+const ACCOUNT_LOCK_SHARED = `SELECT pg_advisory_xact_lock_shared(hashtextextended('app_user_change', 0))`;
+
+/** The account lock; when it does not come free within the statement limit, `busy` is what the person reads. */
+async function lockAccounts(tx: AppTx, lock: string, busy: string): Promise<void> {
+  try {
+    await tx.query(lock);
+  } catch (err) {
+    if ((err as { code?: string }).code === '57014') throw new ServiceUnavailableException(busy);
+    throw err;
+  }
+}
+
+const SET_PASSWORD = `UPDATE app_user SET password_hash = $2, password_changed_at = now(),
+        failed_count = 0, locked_until = NULL
+  WHERE id = $1`;
+
+async function assertStillAdmin(tx: AppTx, actorId: string | null): Promise<void> {
+  if (actorId === null) return;
+  const rows = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [
+    actorId,
+  ]);
+  if (!rows[0] || rows[0].role !== 'admin' || rows[0].disabled) throw new NotAllowedError();
+}
+
+/** The audit row of an account change; without it the whole change is rolled back. */
+async function auditInChange(tx: AppTx, e: AuditEvent): Promise<void> {
+  try {
+    await insertAudit(tx, e);
+  } catch (err) {
+    if (isUnanswered(err)) throw err; // the line, not the audit log; and nothing more can be asked over it
+    new Logger('Audit').error(`audit write failed (${e.action}): ${(err as Error).message}`);
+    throw new AuditWriteError();
+  }
+}
+
+const endSessions = (tx: AppTx, userId: string): Promise<number> =>
+  tx.execute('DELETE FROM user_session WHERE user_id = $1', [userId]);
+
 export class PgUserRepository implements UserRepository {
+  /** Which revocation was the last one of a user; kept in the API process, which is the only one there is. */
+  private marks = 0;
+  private readonly revoked = new Map<string, number>();
+
   constructor(private readonly db: AppDbService) {}
 
-  async create(user: NewUser): Promise<UserRecord> {
+  /** One account change: the lock, then the actor's right as it is now, then `fn`. */
+  private change<R>(actorId: string | null, fn: (tx: AppTx) => Promise<R>): Promise<R> {
+    return this.db.transaction(async (tx) => {
+      await lockAccounts(tx, ACCOUNT_LOCK, 'The database is busy, nothing was saved.');
+      await assertStillAdmin(tx, actorId);
+      return fn(tx);
+    });
+  }
+
+  async create(user: NewUser, by?: AccountWrite<UserRecord>): Promise<UserRecord> {
     const id = randomUUID();
     try {
-      const rows = await this.db.query<UserRow>(
-        `INSERT INTO app_user (id, username, display_name, role, password_hash)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING ${USER_COLS}`,
-        [id, user.username, user.displayName, user.role, user.passwordHash],
-      );
-      return toUser(rows[0]);
+      return await this.change(by?.actorId ?? null, async (tx) => {
+        const rows = await tx.query<UserRow>(
+          `INSERT INTO app_user (id, username, display_name, role, password_hash)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING ${USER_COLS}`,
+          [id, user.username, user.displayName, user.role, user.passwordHash],
+        );
+        const created = toUser(rows[0]!);
+        if (by) await auditInChange(tx, by.audit(created));
+        return created;
+      });
     } catch (err) {
       if (isUniqueViolation(err)) throw new DuplicateError(`username "${user.username}" exists`);
       throw err;
@@ -192,9 +255,12 @@ export class PgUserRepository implements UserRepository {
     return Number(rows[0].n);
   }
 
-  applyChange(id: string, change: UserFieldChange): Promise<UserChangeResult> {
-    return this.db.transaction(async (tx) => {
-      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('app_user_change', 0))`);
+  applyChange(
+    id: string,
+    change: UserFieldChange,
+    by?: AccountWrite<AppliedUserChange>,
+  ): Promise<UserChangeResult> {
+    return this.change(by?.actorId ?? null, async (tx) => {
       const rows = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [id]);
       if (!rows[0]) return null;
       const before = toUser(rows[0]);
@@ -212,8 +278,117 @@ export class PgUserRepository implements UserRepository {
           WHERE id = $1`,
         [id, change.displayName ?? null, change.role?.to ?? null, change.disabled?.to ?? null],
       );
-      return { before };
+      if (change.unlock) {
+        await tx.execute(
+          'UPDATE app_user SET failed_count = 0, locked_until = NULL WHERE id = $1',
+          [id],
+        );
+      }
+      let sessionsRevoked = 0;
+      if (endsSessions(before, change)) {
+        if (change.disabled !== undefined) this.mark(id);
+        sessionsRevoked = await endSessions(tx, id);
+      }
+      const after = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [
+        id,
+      ]);
+      const applied = { before, user: toUser(after[0]!), sessionsRevoked };
+      if (by) await auditInChange(tx, by.audit(applied));
+      return applied;
     });
+  }
+
+  resetPassword(
+    id: string,
+    passwordHash: string,
+    by: AccountWrite<number>,
+  ): Promise<number | null> {
+    return this.change(by.actorId, async (tx) => {
+      if ((await tx.execute(SET_PASSWORD, [id, passwordHash])) === 0) return null;
+      const revoked = await endSessions(tx, id);
+      await auditInChange(tx, by.audit(revoked));
+      return revoked;
+    });
+  }
+
+  revokeSessions(id: string, by: AccountWrite<number>): Promise<number> {
+    return this.change(by.actorId, async (tx) => {
+      this.mark(id);
+      const revoked = await endSessions(tx, id);
+      await auditInChange(tx, by.audit(revoked));
+      return revoked;
+    });
+  }
+
+  unlock(id: string, by: AccountWrite<void>): Promise<void> {
+    return this.change(by.actorId, async (tx) => {
+      await tx.execute('UPDATE app_user SET failed_count = 0, locked_until = NULL WHERE id = $1', [
+        id,
+      ]);
+      await auditInChange(tx, by.audit());
+    });
+  }
+
+  private mark(userId: string): void {
+    this.revoked.set(userId, ++this.marks);
+  }
+
+  revocationMark(): number {
+    return this.marks;
+  }
+
+  openSession(
+    session: NewSession,
+    checked: { passwordHash: string; mark: number },
+  ): Promise<SessionRecord | null> {
+    return this.db.transaction(async (tx) => {
+      await lockAccounts(tx, ACCOUNT_LOCK_SHARED, 'The database is busy. Try to sign in again.');
+      if ((this.revoked.get(session.userId) ?? 0) > checked.mark) return null;
+      // one statement: the row is only counted as signed in while everything checked still holds
+      const good = await tx.execute(
+        `UPDATE app_user SET failed_count = 0, locked_until = NULL
+          WHERE id = $1 AND password_hash = $2 AND disabled = false
+            AND (locked_until IS NULL OR locked_until <= $3)`,
+        [session.userId, checked.passwordHash, new Date()],
+      );
+      return good === 0 ? null : insertSession(tx, session);
+    });
+  }
+
+  changeOwnPassword(
+    session: NewSession,
+    checked: { passwordHash: string; sessionId: string },
+    newPasswordHash: string,
+    audit: AuditEvent,
+  ): Promise<SessionRecord | null> {
+    return this.change(null, async (tx) => {
+      const id = session.userId;
+      const asking = await tx.query(`SELECT 1 FROM user_session WHERE id = $1 AND user_id = $2`, [
+        checked.sessionId,
+        id,
+      ]);
+      if (asking.length === 0) return null;
+      const good = await tx.execute(
+        `UPDATE app_user SET password_hash = $3, password_changed_at = now(),
+                failed_count = 0, locked_until = NULL
+          WHERE id = $1 AND password_hash = $2 AND disabled = false
+            AND (locked_until IS NULL OR locked_until <= $4)`,
+        [id, checked.passwordHash, newPasswordHash, new Date()],
+      );
+      if (good === 0) return null;
+      await endSessions(tx, id);
+      const opened = await insertSession(tx, session);
+      await auditInChange(tx, audit);
+      return opened;
+    });
+  }
+
+  async clearExpiredLock(id: string, now: Date): Promise<void> {
+    await this.db.execute(
+      `UPDATE app_user SET failed_count = 0, locked_until = NULL
+        WHERE id = $1 AND locked_until <= $2`,
+      [id, now],
+    );
   }
 
   async setDisplayName(id: string, displayName: string): Promise<boolean> {
@@ -236,14 +411,7 @@ export class PgUserRepository implements UserRepository {
   }
 
   async setPassword(id: string, passwordHash: string): Promise<boolean> {
-    return (
-      (await this.db.execute(
-        `UPDATE app_user SET password_hash = $2, password_changed_at = now(),
-                failed_count = 0, locked_until = NULL
-          WHERE id = $1`,
-        [id, passwordHash],
-      )) > 0
-    );
+    return (await this.db.execute(SET_PASSWORD, [id, passwordHash])) > 0;
   }
 
   async recordFailure(id: string, lockUntil: Date | null, lockAt?: number): Promise<number> {
@@ -268,17 +436,21 @@ export class PgUserRepository implements UserRepository {
   }
 }
 
+async function insertSession(db: AppTx, s: NewSession): Promise<SessionRecord> {
+  const rows = await db.query<SessionRow>(
+    `INSERT INTO user_session (id, token_hash, user_id, expires_at, ip, user_agent)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING ${SESSION_COLS}`,
+    [randomUUID(), s.tokenHash, s.userId, s.expiresAt, s.ip, s.userAgent],
+  );
+  return toSession(rows[0]!);
+}
+
 export class PgSessionRepository implements SessionRepository {
   constructor(private readonly db: AppDbService) {}
 
-  async create(s: NewSession): Promise<SessionRecord> {
-    const rows = await this.db.query<SessionRow>(
-      `INSERT INTO user_session (id, token_hash, user_id, expires_at, ip, user_agent)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING ${SESSION_COLS}`,
-      [randomUUID(), s.tokenHash, s.userId, s.expiresAt, s.ip, s.userAgent],
-    );
-    return toSession(rows[0]);
+  create(s: NewSession): Promise<SessionRecord> {
+    return insertSession(this.db, s);
   }
 
   async findByTokenHash(tokenHash: string): Promise<SessionRecord | null> {
@@ -437,23 +609,27 @@ export class PgSettingsRepository implements SettingsRepository {
   }
 }
 
+async function insertAudit(db: Pick<AppTx, 'execute'>, e: AuditEvent): Promise<void> {
+  await db.execute(
+    `INSERT INTO audit_event (actor_id, actor_name, action, target_type, target_id, detail, ip)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      e.actorId,
+      e.actorName,
+      e.action,
+      e.targetType,
+      e.targetId,
+      JSON.stringify(e.detail ?? {}),
+      e.ip,
+    ],
+  );
+}
+
 export class PgAuditRepository implements AuditRepository {
   constructor(private readonly db: AppDbService) {}
 
-  async record(e: AuditEvent): Promise<void> {
-    await this.db.execute(
-      `INSERT INTO audit_event (actor_id, actor_name, action, target_type, target_id, detail, ip)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [
-        e.actorId,
-        e.actorName,
-        e.action,
-        e.targetType,
-        e.targetId,
-        JSON.stringify(e.detail ?? {}),
-        e.ip,
-      ],
-    );
+  record(e: AuditEvent): Promise<void> {
+    return insertAudit(this.db, e);
   }
 
   async purge(cutoff: Date, batchSize = PURGE_BATCH_SIZE): Promise<number> {

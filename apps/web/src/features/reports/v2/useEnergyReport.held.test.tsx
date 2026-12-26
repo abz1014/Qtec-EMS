@@ -154,6 +154,12 @@ describe('Energy Usage report: held readings (C-1)', () => {
     expect(result.current.state === 'ready' && result.current.doc.notes[0]).toBe(LINE);
   });
 
+  it('shows the line the server sends when its check ran out of time', async () => {
+    const line = 'Could not check for held energy readings, so this total may leave energy out.';
+    stub(() => json({ notes: [line] }));
+    expect((await generate()).notes[0]).toBe(line);
+  });
+
   it('says it could not check rather than nothing', async () => {
     stub(() => json({ message: 'boom' }, 500));
     const doc = await generate();
