@@ -40,6 +40,7 @@ function Get-DefaultLimits {
         EnergyRetrySeconds      = 60    # NEW: with this long between the tries
         AlarmSlackSeconds       = 120   # suggestion: an alarm may be raised or cleared this long after the meters stop or answer again
         SampleHoleMinutes       = 5     # suggestion: a longer hole in the samples, outside the power drill, is NOT CHECKED
+        ClosePairSeconds        = 5     # suggestion: readings closer than this, at different times, are named in a note
         SampleSeconds           = 60    # how often health and memory are recorded
         HandStepWaitMinutes     = 1440  # NEW: a hand step nobody confirms within this is skipped (NOT CHECKED), so a run cannot wait for ever
     }
@@ -197,14 +198,42 @@ function Get-ConfirmCommand {
 
 # Readings and events that are there twice. Quality 2 rows are "no data" markers, not readings: the collector
 # writes two of them a millisecond apart.
-function Get-DuplicateQuery {
+# The readings of counters and analog values in the run; "no data" markers (quality 2) are not readings.
+function Get-RunReadings {
     param([string]$InRun)  # SQL condition on "time"
-    $real = "$InRun AND quality <> 2"
+    return "SELECT tag_id, time FROM counter_reading WHERE $InRun AND quality <> 2 UNION ALL SELECT tag_id, time FROM sample WHERE $InRun AND quality <> 2"
+}
+# Doubled (provisional): two readings of the same meter and value name with the same time; an event twice.
+function Get-DuplicateQuery {
+    param([string]$InRun)
     return @"
-SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $real) a WHERE d < interval '1 second')
-     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $real) b WHERE d < interval '1 second')
+SELECT (SELECT count(*) FROM (SELECT 1 FROM ($(Get-RunReadings $InRun)) r JOIN tag t ON t.id = r.tag_id GROUP BY t.device_id, t.key, r.time HAVING count(*) > 1) a)
      + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $InRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
 "@
+}
+# Readings of one value close together but not at the same time: the first 5, each with the number of all of them.
+function Get-ClosePairQuery {
+    param([string]$InRun, [int]$Seconds)
+    return @"
+SELECT t.device_id, t.key, extract(epoch FROM p), extract(epoch FROM time - p), count(*) OVER () FROM (
+  SELECT tag_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($(Get-RunReadings $InRun)) r) g
+  JOIN tag t ON t.id = g.tag_id
+ WHERE time > p AND time - p < interval '$Seconds seconds' ORDER BY p, t.device_id, t.key LIMIT 5;
+"@
+}
+function New-DuplicateCheck {
+    param([long]$Doubled, [AllowEmptyCollection()][object[]]$Pairs, $Limits)  # pairs: @(device, key, epoch, seconds, total)
+    $c = Test-Count 'duplicates' 'No duplicate readings or events' $Doubled $Limits.MaxDuplicates
+    $rows = @($Pairs | Where-Object { $_ })
+    if ($rows.Count) {
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $named = @($rows | ForEach-Object {
+                $at = ([datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).AddTicks([long]([decimal]::Parse($_[2], $inv) * 10000000))
+                "$($_[0]) $($_[1]) at $(Format-Utc $at) ($([math]::Round([double]::Parse($_[3], $inv), 3).ToString($inv)) s)"
+            })
+        $c.detail += ". Note, not a fail: $($rows[0][4]) pair(s) of readings less than $($Limits.ClosePairSeconds) s apart (two readings, not a doubled one), for example $($named -join ', ')"
+    }
+    return $c
 }
 
 # Devices and connections found in the database that are not the simulated ones.
@@ -829,6 +858,11 @@ function New-ResultText {
         FAIL       = 'Do not start the pilot. Send this folder to the developer.'
     }
     $t = @("# Rehearsal result: $overall", '', "**What to do next:** $($next[$overall])", '', 'All times are UTC.', '')
+    # said in words, because a server without free background workers fails only this, whatever the EMS does
+    $failed = @($Checks | Where-Object { $_.verdict -eq 'FAIL' })
+    if ($failed.Count -eq 1 -and $failed[0].id -eq 'jobs' -and -not @($failed[0].detail -split '; ' | Where-Object { $_ -notmatch 'never ran during the run$' }).Count) {
+        $t += @('The only FAIL is the timed jobs: not one job that was due ran. A database server with no free background workers does that (the shared test server of the developers is one). Every other check passed or is marked NOT CHECKED.', '')
+    }
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }
     foreach ($k in @('Mode', 'Computer', 'Database', 'Meters', 'Days', 'Start', 'End')) { $t += "- ${k}: $($Info[$k])" }
     if ($Info['Version']) { $t += "- EMS version: $($Info['Version'])" }

@@ -80,9 +80,41 @@ Describe 'guards' {
         Get-ConfirmCommand 'D:\a b\rehearsal\rehearsal.ps1' 'C:\runs\1' | Should Be 'powershell -ExecutionPolicy Bypass -File "D:\a b\rehearsal\rehearsal.ps1" -ConfirmStep -RunFolder "C:\runs\1"'
     }
     It 'leaves the no data markers out of the duplicate readings' {
+        foreach ($q in (Get-DuplicateQuery "time >= 'a'"), (Get-ClosePairQuery "time >= 'a'" 5)) {
+            $q | Should Match "FROM counter_reading WHERE time >= 'a' AND quality <> 2"
+            $q | Should Match "FROM sample WHERE time >= 'a' AND quality <> 2"
+        }
+    }
+    It 'counts as doubled only two readings of one meter and value name with the same time' {
         $q = Get-DuplicateQuery "time >= 'a'"
-        $q | Should Match "FROM counter_reading WHERE time >= 'a' AND quality <> 2"
-        $q | Should Match "FROM sample WHERE time >= 'a' AND quality <> 2"
+        $q | Should Match 'GROUP BY t.device_id, t.key, r.time HAVING count\(\*\) > 1'
+        $q | Should Not Match 'interval'
+        $q | Should Match 'FROM event WHERE time >= ''a'' GROUP BY device_id, kind, time'
+    }
+    It 'names readings less than 5 s apart as a note, never as a FAIL' {
+        $lim = Get-DefaultLimits
+        $lim.ClosePairSeconds | Should Be 5
+        Get-ClosePairQuery "time >= 'a'" $lim.ClosePairSeconds | Should Match "time > p AND time - p < interval '5 seconds'"
+        $pairs = @(, @('mtr-10', 'e_act_del', '1798261239.557', '0.771', '22'))
+        $c = New-DuplicateCheck -Doubled 0 -Pairs $pairs -Limits $lim
+        $c.verdict | Should Be 'PASS'
+        $c.detail | Should Match 'found 0, allowed 0'
+        $c.detail | Should Match 'Note, not a fail: 22 pair\(s\) of readings less than 5 s apart'
+        $c.detail | Should Match 'mtr-10 e_act_del at 2026-12-26T05:00:39.557Z \(0.771 s\)'
+        (New-DuplicateCheck -Doubled 0 -Pairs @() -Limits $lim).detail | Should Be 'found 0, allowed 0'
+        (New-DuplicateCheck -Doubled 1 -Pairs @() -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'says in words when the only FAIL is that no timed job ran' {
+        $lim = Get-DefaultLimits
+        $jobs = New-Check 'jobs' 'j' 'FAIL' 'a on x (job 1) never ran during the run; b (job 2) never ran during the run'
+        $words = 'The only FAIL is the timed jobs: not one job that was due ran'
+        $t = New-ResultText -Checks @((New-Check a a 'PASS'), $jobs, (New-Check p p 'NOT CHECKED')) -Info @{ Mode = 'Simulated' } -Limits $lim
+        $t | Should Match '# Rehearsal result: FAIL'
+        $t | Should Match $words
+        $t | Should Match 'no free background workers'
+        New-ResultText -Checks @($jobs, (New-Check a a 'FAIL')) -Info @{ Mode = 'Real' } -Limits $lim | Should Not Match $words
+        $jobs.detail = 'a (job 1) is switched off; b (job 2) never ran during the run'
+        New-ResultText -Checks @($jobs) -Info @{ Mode = 'Real' } -Limits $lim | Should Not Match $words
     }
     It 'needs 10 to 20 meters and at least 2 days' {
         Get-Problems -Settings @{ Meters = 9 } | Should Match 'meters must be'
@@ -848,7 +880,8 @@ class Program {
 using System; using System.IO;
 class Program {
     static void Main(string[] a) {
-        if (File.ReadAllText(a[Array.IndexOf(a, "-f") + 1]).Contains("count(")) Console.WriteLine("0");
+        var q = File.ReadAllText(a[Array.IndexOf(a, "-f") + 1]);
+        if (q.Contains("count(") && !q.Contains("OVER ()")) Console.WriteLine("0"); // a list of rows is empty
     }
 }
 '@

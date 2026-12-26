@@ -8,15 +8,15 @@ The rehearsal shows that an installed EMS keeps running for a week, gets over fa
 
 ## What the script does during the week
 
-| Drill | What happens | How often |
-|---|---|---|
-| Collector stopped | the program that reads the meters is stopped for 10 minutes | twice, on different days |
-| API stopped | the program behind the web page is stopped for 10 minutes | twice |
-| Database stopped | the database is stopped for 30 minutes (every database on that PC stops with it) | twice |
-| Network lost | all simulated meters stop answering for 6 minutes | twice |
-| One meter off | one simulated meter stops answering for 30 minutes | twice |
-| Power pulled | **you** pull the power cable | once |
-| Cable unplugged | **you** unplug the network cable | once |
+| Drill             | What happens                                                                     | How often                |
+| ----------------- | -------------------------------------------------------------------------------- | ------------------------ |
+| Collector stopped | the program that reads the meters is stopped for 10 minutes                      | twice, on different days |
+| API stopped       | the program behind the web page is stopped for 10 minutes                        | twice                    |
+| Database stopped  | the database is stopped for 30 minutes (every database on that PC stops with it) | twice                    |
+| Network lost      | all simulated meters stop answering for 6 minutes                                | twice                    |
+| One meter off     | one simulated meter stops answering for 30 minutes                               | twice                    |
+| Power pulled      | **you** pull the power cable                                                     | once                     |
+| Cable unplugged   | **you** unplug the network cable                                                 | once                     |
 
 The hand drills come 2 hours into their day, before that day's other drills, so a run started in the morning asks for them in working hours.
 
@@ -135,20 +135,20 @@ To give up:
 
 ## If it says ...
 
-| The window says | What to do |
-|---|---|
-| `port 5020 (or 5021) is already used` | end `emssim` in Task Manager (or the program it names) and start again |
-| `database '...' is not on the allow list` | use `ems_rehearsal` |
-| `config\site.yaml is not the simulator-only rehearsal file` | do step 5 again (delete the old `C:\rehearsal\site.yaml` first), then step 6 |
-| `-ConfirmComputerName ... is not this PC's name` | type the name that `hostname` shows |
-| `needs PowerShell opened as Administrator` | close the window and open it as Administrator |
-| `the database server also holds ...` | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make |
-| `the timed jobs of the database are not those of this version` | the install does not match this version: send the message to the developer |
-| `not ready` | check that the two services and the database are running, then start again; if it repeats, call the developer |
-| `the database holds meters that are not the simulated ones` | install again with a new, empty database |
-| `a rehearsal is already running` | use the window that is already open |
-| `the energy figures could not be read` | check that `QtechEmsApi` is running, then run `-Resume` (see above). Nothing is lost |
-| `STOPPED:` with anything else | keep the run folder and send it to the developer |
+| The window says                                                | What to do                                                                                                    |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `port 5020 (or 5021) is already used`                          | end `emssim` in Task Manager (or the program it names) and start again                                        |
+| `database '...' is not on the allow list`                      | use `ems_rehearsal`                                                                                           |
+| `config\site.yaml is not the simulator-only rehearsal file`    | do step 5 again (delete the old `C:\rehearsal\site.yaml` first), then step 6                                  |
+| `-ConfirmComputerName ... is not this PC's name`               | type the name that `hostname` shows                                                                           |
+| `needs PowerShell opened as Administrator`                     | close the window and open it as Administrator                                                                 |
+| `the database server also holds ...`                           | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make        |
+| `the timed jobs of the database are not those of this version` | the install does not match this version: send the message to the developer                                    |
+| `not ready`                                                    | check that the two services and the database are running, then start again; if it repeats, call the developer |
+| `the database holds meters that are not the simulated ones`    | install again with a new, empty database                                                                      |
+| `a rehearsal is already running`                               | use the window that is already open                                                                           |
+| `the energy figures could not be read`                         | check that `QtechEmsApi` is running, then run `-Resume` (see above). Nothing is lost                          |
+| `STOPPED:` with anything else                                  | keep the run folder and send it to the developer                                                              |
 
 ## Cleaning the PC afterwards
 
@@ -168,57 +168,58 @@ Then set the sleep times back in Windows **Settings > System > Power**, and swit
 
 At the end the window shows each check and one line `OVERALL`. The result file starts with what to do next, and lists the EMS version, when each drill and hand step ran, every continuation and how fast the disk filled. All times in it are UTC. The same is in `C:\ProgramData\QtecEMS-Rehearsal\<date>\result.md`. Keep that whole folder.
 
-| Result | Meaning |
-|---|---|
-| PASS | every check passed |
-| FAIL | at least one check failed |
+| Result     | Meaning                                            |
+| ---------- | -------------------------------------------------- |
+| PASS       | every check passed                                 |
+| FAIL       | at least one check failed                          |
 | INCOMPLETE | nothing failed, but something could not be checked |
 
-| Check | What it means |
-|---|---|
-| Collector answering / API healthy | they answered all the time, except while their own drill stopped them. With less than 90 % of the expected samples: NOT CHECKED |
-| No restart that no drill asked for | neither the collector nor the PC restarted by itself |
-| Buffer lost no rows / empty at the end | readings kept on disk while the database was away all reached the database |
-| Collector memory / API memory flat | neither program slowly used more and more memory |
-| Only simulated meters | no other meter appeared in the database |
-| The database ran its timed jobs by itself | all 14 jobs the database is set up with (energy figures, roll-ups, compression, clean-up) are there and ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged |
-| No duplicates | no reading or event is stored twice. Two readings of one value less than 1 s apart count as doubled; "no data" markers are not readings |
-| No gaps (energy counters, power readings) | no missing minutes, except where the drill switched the meters or collector off |
-| Drill alarms | every "one meter off" drill leaves one "communication lost" alarm of that meter, and every "network lost" drill the "line down" alarm, raised during the drill and cleared after it (suggestion) |
-| No restart of the API | the API was restarted only by the drills that stop it |
-| Recorded all the time | a hole of more than 5 minutes in the recorded samples, outside the power drill, is NOT CHECKED (suggestion) |
-| No counter reset, no bad values | the readings are clean |
-| Energy equals | the energy the web page reports equals what the simulated meters counted, to the watt-hour |
-| Drill 1, 2, ... | the system noticed the fault where it should and recovered in time. An outage that lasted much longer than planned is a FAIL. A database drill during which the buffer held no rows is NOT CHECKED |
+| Check                                     | What it means                                                                                                                                                                                                                                                                                                                            |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Collector answering / API healthy         | they answered all the time, except while their own drill stopped them. With less than 90 % of the expected samples: NOT CHECKED                                                                                                                                                                                                          |
+| No restart that no drill asked for        | neither the collector nor the PC restarted by itself                                                                                                                                                                                                                                                                                     |
+| Buffer lost no rows / empty at the end    | readings kept on disk while the database was away all reached the database                                                                                                                                                                                                                                                               |
+| Collector memory / API memory flat        | neither program slowly used more and more memory                                                                                                                                                                                                                                                                                         |
+| Only simulated meters                     | no other meter appeared in the database                                                                                                                                                                                                                                                                                                  |
+| The database ran its timed jobs by itself | all 14 jobs the database is set up with (energy figures, roll-ups, compression, clean-up) are there and ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged                                                                                                       |
+| No duplicates                             | no reading or event is stored twice. Doubled means two readings of the same meter and value name with the same time (suggestion); "no data" markers are not readings. Readings of one value less than 5 s apart are named in a note, which is never a FAIL: a meter that answers again just before a full minute gives two true readings |
+| No gaps (energy counters, power readings) | no missing minutes, except where the drill switched the meters or collector off                                                                                                                                                                                                                                                          |
+| Drill alarms                              | every "one meter off" drill leaves one "communication lost" alarm of that meter, and every "network lost" drill the "line down" alarm, raised during the drill and cleared after it (suggestion)                                                                                                                                         |
+| No restart of the API                     | the API was restarted only by the drills that stop it                                                                                                                                                                                                                                                                                    |
+| Recorded all the time                     | a hole of more than 5 minutes in the recorded samples, outside the power drill, is NOT CHECKED (suggestion)                                                                                                                                                                                                                              |
+| No counter reset, no bad values           | the readings are clean                                                                                                                                                                                                                                                                                                                   |
+| Energy equals                             | the energy the web page reports equals what the simulated meters counted, to the watt-hour                                                                                                                                                                                                                                               |
+| Drill 1, 2, ...                           | the system noticed the fault where it should and recovered in time. An outage that lasted much longer than planned is a FAIL. A database drill during which the buffer held no rows is NOT CHECKED                                                                                                                                       |
 
 ## Pass limits
 
 The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexplained gaps, no doubled readings, memory use grows by 10 % at most, and energy equals what the practice meters produced. The other values are not decided by the owner. "Suggestion" means: orchestrator suggestion, to be confirmed by the owner. The rest come from the 8-hour soak test ([../soak-test-2a.md](../soak-test-2a.md)) where it has one; those marked NEW do not. Change one for a run with `-Limits @{ GapLimitSeconds = 120 }`. The values used are printed in the result file.
 
-| Setting | Value | Meaning | From |
-|---|---|---|---|
-| GapLimitSeconds | 90 | longest time between two readings outside a drill | soak test |
-| MaxDuplicates | 0 | doubled readings or events | owner |
-| MemoryGrowthPct | 10 | allowed memory growth after the first hour | owner, soak test |
-| EnergyToleranceWh | 0 | allowed difference between simulator and API energy, per meter | owner |
-| CommFailLimitSeconds | 30 | one silent meter is noticed within this (a healthy system needed 22.6 s) | suggestion |
-| LineDownLimitSeconds | 300 | when all 12 meters are silent (the drill lasts 6 minutes), "line down" is raised within this (see below) | suggestion |
-| PowerCutLimitMinutes | 30 | longest power cut, until the run goes on | suggestion |
-| DrillOverrunSeconds | 180 | any other drill may last this much longer than planned | NEW |
-| MinSamplesPct | 90 | with fewer of the expected samples, collector and API health are NOT CHECKED | NEW |
-| EnergyTries, EnergyRetrySeconds | 5, 60 | the energy question at the end is repeated; if it never answers, the run stays unfinished (`-Resume`) | NEW |
-| AlarmSlackSeconds | 120 | an alarm may be raised or cleared this long after the meters stop or answer again | suggestion |
-| SampleHoleMinutes | 5 | a longer hole in the samples, outside the power drill, is NOT CHECKED | suggestion |
-| BufferDrainSeconds | 600 | after the database is back, the buffer is empty within this | soak test |
-| RecoverySeconds | 180 | everything else is healthy again within this | soak test (reboot) |
-| MemoryWarmupMinutes | 60 | memory is compared with its value after this | soak test |
-| MemoryMinLifetimeMinutes | 90 | only programs that ran this long are judged | soak test |
-| MaxCounterResets | 0 | counter reset events | soak test |
-| MaxBadQualityRows | 0 | bad values | soak test |
-| MaxDroppedBufferRows | 0 | readings thrown away | soak test |
-| SettleMinutes | 30 | waiting time before the final comparison | NEW |
-| SampleSeconds | 60 | how often health and memory are recorded | NEW |
-| HandStepWaitMinutes | 1440 | a hand step nobody confirms within this is skipped (NOT CHECKED) | NEW |
+| Setting                         | Value | Meaning                                                                                                  | From               |
+| ------------------------------- | ----- | -------------------------------------------------------------------------------------------------------- | ------------------ |
+| GapLimitSeconds                 | 90    | longest time between two readings outside a drill                                                        | soak test          |
+| MaxDuplicates                   | 0     | doubled readings or events                                                                               | owner              |
+| MemoryGrowthPct                 | 10    | allowed memory growth after the first hour                                                               | owner, soak test   |
+| EnergyToleranceWh               | 0     | allowed difference between simulator and API energy, per meter                                           | owner              |
+| CommFailLimitSeconds            | 30    | one silent meter is noticed within this (a healthy system needed 22.6 s)                                 | suggestion         |
+| LineDownLimitSeconds            | 300   | when all 12 meters are silent (the drill lasts 6 minutes), "line down" is raised within this (see below) | suggestion         |
+| PowerCutLimitMinutes            | 30    | longest power cut, until the run goes on                                                                 | suggestion         |
+| DrillOverrunSeconds             | 180   | any other drill may last this much longer than planned                                                   | NEW                |
+| MinSamplesPct                   | 90    | with fewer of the expected samples, collector and API health are NOT CHECKED                             | NEW                |
+| EnergyTries, EnergyRetrySeconds | 5, 60 | the energy question at the end is repeated; if it never answers, the run stays unfinished (`-Resume`)    | NEW                |
+| AlarmSlackSeconds               | 120   | an alarm may be raised or cleared this long after the meters stop or answer again                        | suggestion         |
+| SampleHoleMinutes               | 5     | a longer hole in the samples, outside the power drill, is NOT CHECKED                                    | suggestion         |
+| ClosePairSeconds                | 5     | readings of one value closer than this, at different times, are named in a note (never a FAIL)           | suggestion         |
+| BufferDrainSeconds              | 600   | after the database is back, the buffer is empty within this                                              | soak test          |
+| RecoverySeconds                 | 180   | everything else is healthy again within this                                                             | soak test (reboot) |
+| MemoryWarmupMinutes             | 60    | memory is compared with its value after this                                                             | soak test          |
+| MemoryMinLifetimeMinutes        | 90    | only programs that ran this long are judged                                                              | soak test          |
+| MaxCounterResets                | 0     | counter reset events                                                                                     | soak test          |
+| MaxBadQualityRows               | 0     | bad values                                                                                               | soak test          |
+| MaxDroppedBufferRows            | 0     | readings thrown away                                                                                     | soak test          |
+| SettleMinutes                   | 30    | waiting time before the final comparison                                                                 | NEW                |
+| SampleSeconds                   | 60    | how often health and memory are recorded                                                                 | NEW                |
+| HandStepWaitMinutes             | 1440  | a hand step nobody confirms within this is skipped (NOT CHECKED)                                         | NEW                |
 
 ### How long "line down" can take
 
@@ -237,11 +238,11 @@ It never waits or grows without end. Besides the limits above it has three limit
 reached it writes why in `rehearsal.log` and ends with exit code 3; every program it started (the meter
 simulator, database queries) ends with it, also when its window is closed or it is killed.
 
-| Limit | Default | Option |
-|---|---|---|
-| Total time | the days of the run + 2 more days + the settle time | `-MaxRunMinutes` |
-| Time of one step (a service action, a database query, working out the result) | 30 minutes | `-StepTimeoutSeconds` |
-| Memory of the script itself | 1024 MB | `-MaxMemoryMB` |
+| Limit                                                                         | Default                                             | Option                |
+| ----------------------------------------------------------------------------- | --------------------------------------------------- | --------------------- |
+| Total time                                                                    | the days of the run + 2 more days + the settle time | `-MaxRunMinutes`      |
+| Time of one step (a service action, a database query, working out the result) | 30 minutes                                          | `-StepTimeoutSeconds` |
+| Memory of the script itself                                                   | 1024 MB                                             | `-MaxMemoryMB`        |
 
 A short test run (`-SimulateServices`) also ends when the program that started it is gone. The column
 `scriptmb` in `samples.csv` shows the script's own memory. A row of that file damaged by a power cut is skipped, and the result says how many were. After an end by a limit, read the log, then

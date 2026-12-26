@@ -571,7 +571,8 @@ function Get-Checks {
     $checks += Test-Count 'meters' 'Only simulated meters in the database' $foreign.Count 0
 
     $dup = Invoke-Sql (Get-DuplicateQuery $inRun)
-    $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) $lim.MaxDuplicates
+    $pairRows = Invoke-Sql (Get-ClosePairQuery $inRun $lim.ClosePairSeconds)
+    $checks += New-DuplicateCheck -Doubled ([long]$dup[0][0]) -Pairs $pairRows -Limits $lim
 
     foreach ($g in @(@{ table = 'counter_reading'; key = 'e_act_del'; id = 'gaps'; name = 'No gaps in the energy counters outside the drills' },
             @{ table = 'sample'; key = 'p_total'; id = 'gaps-power'; name = 'No gaps in the power readings outside the drills' })) {
