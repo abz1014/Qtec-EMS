@@ -673,3 +673,54 @@ describe('a double click sends one save', () => {
     expect(puts()).toBe(2);
   });
 });
+
+describe('a save refused with a sentence', () => {
+  const SENTENCE =
+    '"PM-31" took over from another meter: its place (util-m1) must stay in the tree with it. Undo the replacement first.';
+  const refusing = (status: number, details?: unknown) =>
+    backend('engineer', (method, path) =>
+      method === 'PUT' && path === '/hierarchy'
+        ? json({ statusCode: status, error: 'Refused', message: SENTENCE, details }, status)
+        : undefined,
+    );
+  const editAndSave = async () => {
+    await ready();
+    clickNode('Production');
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod v2' } });
+    fireEvent.click(btn('Save'));
+  };
+
+  it.each([
+    [422, 'no details', undefined],
+    [422, 'an empty list of issues', { issues: [] }],
+    [403, 'no details', undefined],
+  ])('shows it for a %s with %s', async (status, _, details) => {
+    const { qc } = refusing(status, details);
+    wrap(qc, <HierarchyPage />);
+    await editAndSave();
+    expect(await screen.findByRole('alert')).toHaveTextContent(SENTENCE);
+    expect(screen.queryByText(/Problems are marked/)).toBeNull();
+    // the edit is kept, and it can be tried again
+    expect(node('Prod v2')).toBeInTheDocument();
+    expect(isOff(btn('Save'))).toBe(false);
+  });
+
+  it('shows it when a restore of an old revision is refused', async () => {
+    let refuse = false;
+    const { qc } = backend('engineer', (method, path) =>
+      refuse && method === 'PUT' && path === '/hierarchy'
+        ? json({ statusCode: 422, error: 'Refused', message: SENTENCE }, 422)
+        : undefined,
+    );
+    wrap(qc, <HierarchyPage />);
+    await editAndSave();
+    await screen.findByText('Saved as revision 2.');
+    refuse = true;
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    fireEvent.click(await within(dlg).findByRole('button', { name: 'Restore revision 1' }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent(SENTENCE);
+    expect(screen.queryByText(/^Restored\./)).toBeNull();
+  });
+});

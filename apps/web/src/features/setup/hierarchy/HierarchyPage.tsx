@@ -396,9 +396,15 @@ export function HierarchyEditor({
             .then((l) => setConflict((cur) => (cur ? { ...cur, latest: l[0] } : cur)))
             .catch(() => undefined);
         } else if (e instanceof ApiError && e.status === 422) {
-          const issues = detailsOf(e).issues;
-          setServerIssues(Array.isArray(issues) ? (issues as HierarchyIssue[]) : []);
-          setSaveError('The server rejected the hierarchy. Problems are marked on the tree.');
+          const raw = detailsOf(e).issues;
+          const issues = Array.isArray(raw) ? (raw as HierarchyIssue[]) : [];
+          setServerIssues(issues);
+          // with no issues nothing is marked on the tree: the server's sentence is the only reason
+          setSaveError(
+            issues.length > 0
+              ? 'The server rejected the hierarchy. Problems are marked on the tree.'
+              : errorText(e),
+          );
         } else if (e instanceof ApiError && e.status === 400) {
           setSaveError(`The server could not read the hierarchy: ${errorText(e)}`);
         } else {
