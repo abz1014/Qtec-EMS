@@ -14,6 +14,8 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
 
 2. Does it answer? (set the password first with `$env:PGPASSWORD = Read-Host 'DB password'`, and run `Remove-Item Env:PGPASSWORD` afterwards; never type it on the command line)
 
+   If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](../ops/restore-ownership.md)).
+
    ```powershell
    & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -p 5432 -U ems -d <database-name> -c 'select now()'
    ```
