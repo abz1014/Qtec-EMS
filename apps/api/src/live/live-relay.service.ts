@@ -236,12 +236,16 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     this.clients.delete(client);
   }
 
-  /** Close every stream whose session was revoked, expired or whose user was disabled. */
-  async revalidateSessions(): Promise<void> {
+  /**
+   * Close every stream whose session was revoked, expired or whose user was disabled. `keep`: a session whose
+   * streams are left open by this call.
+   */
+  async revalidateSessions(keep?: string): Promise<void> {
     if (!this.auth) return;
     const byHash = new Map<string, LiveClient[]>();
     for (const c of this.clients) {
-      if (c.sessionHash) byHash.set(c.sessionHash, [...(byHash.get(c.sessionHash) ?? []), c]);
+      if (c.sessionHash && c.sessionHash !== keep)
+        byHash.set(c.sessionHash, [...(byHash.get(c.sessionHash) ?? []), c]);
     }
     for (const [hash, list] of byHash) {
       let valid: boolean;
