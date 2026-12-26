@@ -241,14 +241,13 @@ The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexp
 
 The collector reads one meter at a time. A meter counts as offline after 3 failed rounds of its main block,
 and "line down" comes when every meter is offline. Each failed read takes about 3 s (1 s, tried 3 times).
-If the meters go silent between the last 2-second read and the full minute, the collector first works through the once-a-minute
-blocks of every meter (4 per PM5500) before it counts any failure. So the worst case is about
-`meters x 12 s + meters x 9 s`: about 210 s for 10 meters, 250 s for 12 and 420 s for 20. At another moment
-it is about `meters x 9 s`. Meanwhile the meters are still shown as online. A "line down" drill that fails
-on the 300 s limit with 15 meters or more can therefore be this, and not a fault of the installation.
+If a meter gives no answer to a once-a-minute block, the collector asks it for nothing else until its main block
+has been read again, so a silent meter costs at most one more failed read before its rounds are counted. The
+worst case, with the silence beginning just before the full minute, is about `meters x 12 s`: about 120 s for
+10 meters, 145 s for 12 and 240 s for 20. At another moment it is about `meters x 9 s`. Meanwhile the meters
+are still shown as online. With the default settings the 300 s limit holds for up to 24 meters on one
+connection; with more, "line down" can come later than 300 s.
 A short test whose silence is shorter than the limit and sees no "line down" says NOT CHECKED.
-"Line down" can come later than 300 s today when 12 or more meters hang on one open connection (known; the
-collector change waits for the owner).
 
 ### The script always ends by itself
 
