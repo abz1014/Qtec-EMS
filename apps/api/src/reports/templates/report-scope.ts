@@ -138,7 +138,7 @@ export interface ScopePorts extends ReportPorts {
   /** The site's replaced meters (F-11), undone links left out. Absent or empty = no place has earlier meters. */
   places?(siteId: string, signal: AbortSignal): Promise<PlaceLink[]>;
   /** Which of these meters have this counter in an energy unit. */
-  countersOf?(deviceIds: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]>;
+  countersOf?(meters: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]>;
   /** The site (the only one when `siteId` is absent) with its name, devices and tree. */
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot>;
 }
@@ -814,10 +814,16 @@ export function listScope(snap: HierarchySnapshot, sources: readonly SourceRef[]
     active = [d];
     retiredIds = [];
     notes.push(soleRetiredNote(d.name, !!snap.retiredBefore?.includes(only)));
-  } else if (sources.length > 0 && retiredIds.length > 0)
-    notes.push(
-      `${retiredIds.length} retired meter${retiredIds.length === 1 ? '' : 's'} in the selection ${retiredIds.length === 1 ? 'was' : 'were'} left out.`,
-    );
+  } else if (sources.length > 0 && retiredIds.length > 0) {
+    const counted = new Set(active.map((d) => d.id));
+    const part = retiredIds.filter((id) => counted.has(snap.partOf?.get(id) ?? ''));
+    for (const id of part) notes.push(asPartNote(byDevice.get(id)?.name ?? id));
+    const n = retiredIds.length - part.length;
+    if (n > 0)
+      notes.push(
+        `${n} retired meter${n === 1 ? '' : 's'} in the selection ${n === 1 ? 'was' : 'were'} left out.`,
+      );
+  }
   return {
     active,
     retiredIds,
