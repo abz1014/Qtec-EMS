@@ -189,7 +189,8 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
   if (curMax.none) return <EnState kind="empty" message={curMax.note!} />;
   if (ids.length === 0) return <EnState kind="empty" message={NO_SOURCES} />;
   if (model.current.peak.every((v) => v === null))
-    return <EnState kind="empty" message="No demand readings in this period." />;
+    // with an incomer missing for part of the period, that is why (F-11)
+    return <EnState kind="empty" message={curMax.note ?? 'No demand readings in this period.'} />;
 
   const C = readPresetColors();
   const base = C.series[2]!;

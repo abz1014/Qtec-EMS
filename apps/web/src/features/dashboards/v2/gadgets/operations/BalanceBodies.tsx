@@ -9,6 +9,7 @@ import {
   toSiteIso,
   type EnergyBalance,
   isFromFeedersNote,
+  isStoppedNote,
 } from '@qtech-ems/contracts';
 import { readPresetColors } from '@/design/charts/presets';
 import { api } from '@/shared/api/client';
@@ -193,9 +194,9 @@ export function EnergyBalanceBody({ doc, period: preset }: V2GadgetProps) {
   );
 }
 
-/** Why there is no balance. The "from feeders" lines are the card's note, not the reason. */
+/** Why there is no balance. The API's lines about a missing or retired incomer are notes, not the reason. */
 const reason = (warnings: readonly string[] | undefined) =>
-  warnings?.find((w) => !isFromFeedersNote(w));
+  warnings?.find((w) => !isFromFeedersNote(w) && !isStoppedNote(w));
 
 /** One row per area under the node: the area's own meter against the meters below it, and its share of the incomer. */
 export function BalanceByAreaBody({ doc, period: preset }: V2GadgetProps) {

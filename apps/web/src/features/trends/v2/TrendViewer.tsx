@@ -3,8 +3,9 @@ import { useLocation } from 'react-router-dom';
 import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
+import { useIncomerDemand } from '../useIncomerDemand';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { feederNotesUnder, NO_DEMAND_NOTE } from '@/shared/hierarchy/resolveSources';
+import { feederNotesUnder } from '@/shared/hierarchy/resolveSources';
 import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
   axisLabel,
@@ -71,9 +72,14 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   // a site that lost its incomer is read from the feeders: said on the load; no maximum demand from that (F-11)
   const index = useHierarchy().index;
   const feeders = useMemo(() => (index ? feederNotesUnder(index, null) : []), [index]);
-  const noDemand = def.id === 'demand-mdi' && feeders.length > 0;
-  const note = noDemand
-    ? NO_DEMAND_NOTE
+  const lost = useIncomerDemand(
+    def.id === 'demand-mdi' ? index : undefined,
+    index?.root?.id,
+    range.from,
+    range.to,
+  );
+  const note = lost
+    ? lost.note
     : def.id === 'site-load' && feeders.length > 0
       ? feeders.join(' ')
       : null;
@@ -86,10 +92,10 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
   const aligned = useMemo(
     () =>
       alignBatch(
-        q.data,
+        lost ? lost.data : q.data,
         tagged.map((s) => s.field),
       ),
-    [q.data, tagged],
+    [lost, q.data, tagged],
   );
 
   const C = useMemo(() => readPresetColors(), []);
@@ -98,7 +104,7 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
     return defs.map((s, i) => {
       const read = s.tag ? aligned.values[k++] : undefined;
       const data = s.tag
-        ? ((noDemand ? undefined : read) ?? aligned.times.map(() => null))
+        ? (read ?? aligned.times.map(() => null))
         : aligned.times.map(() => (s.constant === 'contractMdi' ? mdi : (s.constant as number)));
       return {
         def: s,
@@ -107,10 +113,9 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         data,
       };
     });
-  }, [defs, aligned, mdi, C, noDemand]);
+  }, [defs, aligned, mdi, C]);
 
-  const hasData =
-    !noDemand && tagged.length > 0 && rows.some((r) => r.def.tag && lastIdx(r.data) >= 0);
+  const hasData = tagged.length > 0 && rows.some((r) => r.def.tag && lastIdx(r.data) >= 0);
   const cats = useMemo(() => aligned.times.map((t) => axisLabel(t, range)), [aligned.times, range]);
 
   const option = useMemo(
@@ -196,11 +201,11 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         csvDisabled={!hasData}
       />
       <Legend items={legend} />
-      {q.isError ? (
+      {(lost ? lost.isError : q.isError) ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>
-      ) : q.isLoading || !siteId ? (
+      ) : (lost ? lost.isLoading : q.isLoading) || !siteId ? (
         <div className="trends-empty" role="status">
           Loading trend...
         </div>

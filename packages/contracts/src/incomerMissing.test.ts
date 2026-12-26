@@ -14,6 +14,7 @@ import {
   incomersLostFrom,
   successorsAsTotals,
   notesOfScope,
+  notesOfTotal,
 } from "./incomerMissing";
 
 type N = Parameters<typeof utilityIncomerDeviceIds>[0][number];
@@ -316,5 +317,31 @@ describe("notesOfScope", () => {
     expect(notesOfScope([stops], nodes, ["main"])).toEqual([stops]);
     expect(notesOfScope([stops], nodes, ["s"])).toEqual([stops]);
     expect(notesOfScope([stops, "x"], nodes, ["a"])).toEqual(["x"]);
+  });
+});
+
+describe("notesOfTotal", () => {
+  const nodes = [
+    node("s", null, "site"),
+    node("main", "s", "meter", true),
+    node("a", "s", "area"),
+    node("f", "a", "meter", true),
+    node("g", "a", "meter"),
+  ];
+  const line = (name: string) =>
+    `${name} was retired on 10 Nov 07:00; nothing is counted for it after that.`;
+
+  it("leaves out an area's meter while the site total is the main meter", () => {
+    expect(notesOfTotal([line("F"), "x"], nodes, [], new Set(["f"]))).toEqual(["x"]);
+    expect(notesOfTotal([line("F")], nodes, ["a"], new Set(["f"]))).toEqual([line("F")]);
+  });
+
+  it("keeps it where the total used that meter", () => {
+    const out = new Set(["main", "f"]);
+    expect(notesOfTotal([line("MAIN"), line("F")], nodes, [], out)).toEqual([
+      line("MAIN"),
+      line("F"),
+    ]);
+    expect(notesOfTotal([line("MAIN")], nodes, ["a"], out)).toEqual([]);
   });
 });

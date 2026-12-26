@@ -195,6 +195,55 @@ describe('the peak heat map', () => {
   });
 });
 
+describe('the peak cards stop at the retirement date', () => {
+  const since = Date.parse('2026-12-01T05:00:00Z');
+  const sources = (): ResolvedGadgetSources => ({
+    deviceIds: ['d1'],
+    groups: [
+      {
+        selectionId: 's',
+        label: 'Plant',
+        mode: 'sum',
+        deviceIds: ['d1'],
+        meterCount: 1,
+        retiredDeviceIds: [],
+        incomerMissing: { since, beforeIds: ['d-main'] },
+      },
+    ],
+  });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+  const asked = (calls: URL[], path: RegExp) => calls.filter((u) => path.test(u.pathname));
+  const latest = (calls: URL[]) =>
+    Math.max(...calls.map((u) => Date.parse(u.searchParams.get('to')!)));
+
+  it('the peak heat map reads the incomer up to it', async () => {
+    const calls = stubApi(routes);
+    mount(
+      gadgetDoc({
+        type: 'heatmap',
+        options: { view: 'peak' },
+        period: 'last_7d',
+        sources: [{ kind: 'node', id: 's' }],
+      }),
+      sources(),
+    );
+    await waitFor(() => expect(asked(calls, /d-main.*trend/).length).toBeGreaterThan(0));
+    expect(latest(asked(calls, /d-main.*trend/))).toBe(since);
+  });
+
+  it('the Peak Demand card reads the incomer up to it, and says why when nothing was read', async () => {
+    const calls = stubApi({ ...routes, '/devices/d-main/stats': () => ({ stats: [] }) });
+    mount(gadgetDoc({ type: 'demand_mdi', period: 'last_7d' }), sources());
+    expect(await screen.findByText(/^Up to .* Incomer missing after that/)).toBeInTheDocument();
+    await waitFor(() => expect(asked(calls, /d-main\/stats/).length).toBeGreaterThan(0));
+    expect(latest(asked(calls, /d-main\/stats/))).toBe(since);
+  });
+});
+
 describe('the cost gadget', () => {
   const sentence = noMoneyNote('Plant', null, 'Asia/Karachi');
   const nothing = { offpeak: null, peak: null, mdi: null, fixed: null, total: null };

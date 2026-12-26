@@ -862,10 +862,8 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     ).body;
     expect(incomerNotes(energy.warnings)).toEqual([stops]);
     for (const template of [energyUsageTemplate(), co2Template]) {
-      // Energy Usage of the site carries what the energy screen says; the CO2 site figure reads only the incomer
-      expect(incomerNotes((await build(template)()).notes)).toEqual(
-        template === co2Template ? [] : [stops],
-      );
+      // the site total is the live incomer: a report on it does not name the area's meter, the energy screen does
+      expect(incomerNotes((await build(template)()).notes)).toEqual([]);
       const sub = await build(template)({ sources: [{ kind: 'node', id: 'sub' }] });
       expect(incomerNotes(sub.notes)).toContain(stops);
       // a report on a meter the lost one does not belong to does not name it

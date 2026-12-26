@@ -32,7 +32,7 @@ import {
   gapStatsOfMeters,
   isFromFeedersNote,
   isNoMoneyNote,
-  notesOfScope,
+  notesOfTotal,
 } from '@qtech-ems/contracts';
 import {
   ReportError,
@@ -620,13 +620,14 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ),
         costTile(ports, scope, win.from, win.to, signal),
       ]);
-      // a meter that stops above the chosen areas is not named (F-11)
+      // a meter the report's total does not use is not named (F-11)
       const data = {
         ...read,
-        warnings: notesOfScope(
+        warnings: notesOfTotal(
           read.warnings,
           site.nodes,
           params.sources.length > 0 ? scope.sources.map((s) => s.selectionId) : [],
+          new Set(site.devices.filter((d) => !d.enabled).map((d) => d.id)),
         ),
       };
       const replaced = new Set(links.map((l) => UNASSIGNED_PREFIX + l.oldDeviceId));

@@ -559,7 +559,11 @@ describe('the reason on a balance card where an incomer is missing (F-11)', () =
           totalBuckets: 0,
           quality: 'missing',
         },
-        warnings: [fromFeedersNote('Lab'), reason],
+        warnings: [
+          'Lab incomer was retired on 10 Nov 07:00; nothing is counted for it after that.',
+          fromFeedersNote('Lab'),
+          reason,
+        ],
       }),
     });
     const doc = gadgetDoc({

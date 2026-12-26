@@ -13,7 +13,7 @@ const FROM = Date.parse('2026-11-01T00:00:00+05:00');
 const stops = 'Main was retired on 10 Nov 00:00; nothing is counted for it after that.';
 
 /** Site: Main (Total), area Alpha with A1. Main is retired on the date given. */
-function stub(retiredAt: string) {
+function stub(retiredAt: string, out: 'Main' | 'A0' = 'Main') {
   const node = (id: string, parentId: string | null, kind: string, more = {}) => ({
     id,
     parentId,
@@ -38,9 +38,12 @@ function stub(retiredAt: string) {
             node('Main', 'site', 'meter', { deviceId: 'main', isTotal: true }),
             node('Alpha', 'site', 'area'),
             node('A1', 'Alpha', 'meter', { deviceId: 'a1' }),
+            ...(out === 'A0'
+              ? [node('A0', 'Alpha', 'meter', { deviceId: 'a0', isTotal: true })]
+              : []),
           ],
           unassigned: [],
-          retired: [{ id: 'main', name: 'Main', enabled: false, nodeId: 'Main', retiredAt }],
+          retired: [{ id: out.toLowerCase(), name: out, enabled: false, nodeId: out, retiredAt }],
         });
       if (p.endsWith('/energy/average'))
         return json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 });
@@ -54,7 +57,7 @@ function stub(retiredAt: string) {
           unit: 'kWh',
           nodes: [],
           unassigned: [],
-          warnings: [stops],
+          warnings: [stops.replace('Main', out)],
           devices: ['main', 'a1'].map((deviceId) => ({
             deviceId,
             tagKey: 'e_act_del',
@@ -69,8 +72,8 @@ function stub(retiredAt: string) {
   );
 }
 
-async function report(retiredAt: string, selection: string[] = []) {
-  stub(retiredAt);
+async function report(retiredAt: string, selection: string[] = [], out?: 'A0') {
+  stub(retiredAt, out);
   const run: RunParams = {
     id: 1,
     now: Date.parse('2026-12-05T12:00:00+05:00'),
@@ -110,6 +113,14 @@ describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
     expect(doc.sources.map((s) => s.meterCount)).toEqual([1]);
     expect(doc.sources[0]!.label).toBe('Site total (sum of 1 meters)');
     expect(doc.notes.filter((n) => n === fromFeedersNote('site'))).toHaveLength(1);
+  });
+
+  it('a site report does not name an area meter the site total does not use', async () => {
+    const line = stops.replace('Main', 'A0');
+    const site = await report('2026-11-10T00:00:00+05:00', [], 'A0');
+    expect(site.notes).not.toContain(line);
+    const area = await report('2026-11-10T00:00:00+05:00', ['Alpha'], 'A0');
+    expect(area.notes).toContain(line);
   });
 
   it('a report on an area below the lost meter does not name it', async () => {

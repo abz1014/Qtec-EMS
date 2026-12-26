@@ -15,6 +15,11 @@ vi.mock('../v2/batch', async (orig) => ({
     calls.push(series);
     return batch;
   },
+  // the incomer's own readings up to its retirement date
+  useTrendBatch: (series: string) => {
+    if (series) calls.push(series);
+    return { data: series ? batch.data : undefined, isLoading: false, isError: false };
+  },
 }));
 const options: unknown[] = [];
 const lostSite = vi.hoisted(() => ({ index: undefined as unknown }));
@@ -59,6 +64,8 @@ const ent = (id: string): EntityIn => ({
   deviceId: id,
 });
 const T = Date.parse('2026-12-03T10:00:00Z');
+// inside the period read, whenever the test runs
+const T2 = new Date(Date.now() - 2 * 3_600_000).toISOString();
 const point = (i: number, v: number | null, nGood = 60) => ({
   ts: new Date(T + i * 3_600_000).toISOString(),
   avg: v,
@@ -391,6 +398,16 @@ describe('a node that lost its incomer (F-11)', () => {
     expect(
       screen.getByText(/Incomer missing, so no maximum demand is given\./),
     ).toBeInTheDocument();
+  });
+
+  it('reads the incomer itself up to its retirement date and says so', () => {
+    lostSite.index = indexHierarchy({
+      ...testHierarchy(),
+      retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main', retiredAt: T2 }],
+    });
+    show({ entities: [site], preset: findPreset('demand-mdi') });
+    expect(screen.getByText(/Up to .* Incomer missing after that/)).toBeInTheDocument();
+    expect(calls).toContain('device:d-main:p_total');
   });
 
   it('has no extra line where nothing is missing', () => {

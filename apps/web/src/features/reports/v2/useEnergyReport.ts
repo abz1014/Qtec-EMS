@@ -10,7 +10,7 @@ import {
   type PeriodCut,
   isFromFeedersNote,
   isNoMoneyNote,
-  notesOfScope,
+  notesOfTotal,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
@@ -314,10 +314,12 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     });
     built.period.label = presetText(run.preset);
     const picked = run.selection.length > 0 ? sources.map((s) => s.selectionId) : [];
+    // every meter out of service, the counted incomers included
+    const out = hier.index?.retiredDeviceIds ?? index.retiredDeviceIds;
     built.notes = [
       ...heldNotes,
       ...withFeederNotes(
-        notesOfScope(built.notes, [...index.byId.values()], picked),
+        notesOfTotal(built.notes, [...index.byId.values()], picked, out),
         sources,
         index,
       ),
@@ -338,6 +340,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   }, [
     ready,
     heldNotes,
+    hier.index,
     run,
     q.data,
     avg.basis,

@@ -1,3 +1,4 @@
+import { incomerDeviceIds, type NodeLike } from "./nodeEnergy";
 /**
  * A missing incomer (F-11, owner answers 20 and 133): a node whose Total meter is out of service (disabled or retired)
  * with no other Total in service, while meters below it run. Those are never added up as if they were the incomer.
@@ -255,6 +256,40 @@ export function notesOfScope(
     (note) =>
       !isStoppedNote(note) ||
       nodes.some((n) => n.isTotal && note.startsWith(`${n.name} was retired on `) && within(n)),
+  );
+}
+
+/**
+ * For a report's total: the "stops" line of a meter the total of these nodes does not use is left out, as it would
+ * read as if that total were short (an area's incomer below a working main meter). No ids = the site. `retired`: every
+ * meter out of service.
+ */
+export function notesOfTotal(
+  notes: readonly string[],
+  nodes: readonly (N & NodeLike)[],
+  ids: readonly string[],
+  retired: ReadonlySet<string>,
+): string[] {
+  const roots = ids.length > 0 ? ids : nodes.filter((n) => !n.parentId).map((n) => n.id);
+  const used = (deviceId: string): boolean => {
+    // used while it ran (every other meter out), or with all of them running
+    const others = new Set([...retired].filter((d) => d !== deviceId));
+    return roots.some(
+      (id) =>
+        incomerDeviceIds(nodes, id, others).includes(deviceId) ||
+        incomerDeviceIds(nodes, id).includes(deviceId),
+    );
+  };
+  return notes.filter(
+    (note) =>
+      !isStoppedNote(note) ||
+      nodes.some(
+        (n) =>
+          n.isTotal &&
+          !!n.deviceId &&
+          note.startsWith(`${n.name} was retired on `) &&
+          used(n.deviceId),
+      ),
   );
 }
 
