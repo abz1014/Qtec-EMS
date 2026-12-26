@@ -116,6 +116,14 @@ export function eventsFromCommAlarms(
       dot: 'fail',
       text: `Communication failed: ${name}`,
     });
+    if (a.state === 'cleared' && a.clearedAt && a.detail?.['clearReason'] === 'meter_replaced') {
+      out.push({
+        t: Date.parse(a.clearedAt),
+        cat: 'Communication',
+        dot: 'cfg',
+        text: `Meter replaced: ${name}`,
+      });
+    }
     if (a.state === 'cleared' && a.clearedAt && !closedWithoutRecovery(a)) {
       const cleared = Date.parse(a.clearedAt);
       out.push({
