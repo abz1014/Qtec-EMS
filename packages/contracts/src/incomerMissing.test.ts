@@ -6,7 +6,6 @@ import {
   missingIncomer,
   noMoneyNote,
   stoppedIncomerNotes,
-  INCOMER_MISSING_FIX,
   fromFeedersNote,
   isFromFeedersNote,
   isNoMoneyNote,
@@ -205,11 +204,10 @@ describe("notes for a missing incomer", () => {
   });
   it("names the date only when it is inside the period", () => {
     expect(noMoneyNote("Site", null, "Asia/Karachi")).toBe(
-      "Site: incomer missing, so no cost or maximum demand is given. " + INCOMER_MISSING_FIX,
+      "Site: incomer missing, so no cost or maximum demand is given.",
     );
     expect(noMoneyNote("Site", Date.parse("2026-11-09T21:00:00Z"), "Asia/Karachi")).toBe(
-      "Site: incomer missing from 10 Nov 02:00, so no cost or maximum demand is given from then on. " +
-        INCOMER_MISSING_FIX,
+      "Site: incomer missing from 10 Nov 02:00, so no cost or maximum demand is given from then on.",
     );
   });
 });
@@ -243,10 +241,10 @@ describe("every missing area, not only the first (F-11)", () => {
       ["p", 2000],
     ]);
   });
-  it("says what clears the note, and each note is told apart", () => {
+  it("gives no instruction, and each note is told apart", () => {
     const feeders = fromFeedersNote("one");
     const money = noMoneyNote("one", null, "Asia/Karachi", "maximum demand");
-    expect(feeders).toBe("one: from feeders, incomer missing. " + INCOMER_MISSING_FIX);
+    expect(feeders).toBe("one: from feeders, incomer missing.");
     expect([isFromFeedersNote(feeders), isNoMoneyNote(feeders)]).toEqual([true, false]);
     expect([isFromFeedersNote(money), isNoMoneyNote(money)]).toEqual([false, true]);
     expect(isNoMoneyNote(noMoneyNote("one", 1000, "Asia/Karachi"))).toBe(true);

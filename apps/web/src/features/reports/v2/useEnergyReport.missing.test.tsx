@@ -156,7 +156,7 @@ describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
 
 describe('Energy Usage report on screen with a retired feeder', () => {
   /** Site: area Alpha with F1 and F2, no total meter. F2 is retired on the date given; 100 kWh a day each. */
-  function stubFeeders(retiredAt: string) {
+  function stubFeeders(retiredAt: string, f2Gap?: number) {
     const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
       id,
       parentId,
@@ -213,7 +213,9 @@ describe('Energy Usage report on screen with a retired feeder', () => {
               ...(deviceId === 'f2' ? { countedUntil: retiredAt } : {}),
               tagKey: 'e_act_del',
               unit: 'Wh',
-              series: days(n),
+              series: days(n).map((d, i) =>
+                deviceId === 'f2' && i === f2Gap ? { ...d, complete: false, nGap: 30 } : d,
+              ),
               total: n * 100,
               complete: true,
             })),
@@ -231,6 +233,14 @@ describe('Energy Usage report on screen with a retired feeder', () => {
     expect(doc.sources[0]!.meterCount).toBe(2);
     expect(doc.sources[0]!.total).toBe(3500);
     expect(rowSum(doc.buckets.map((b) => b.values[0]))).toBe(3500);
+  });
+
+  it('a reading dated after the retirement date keeps its gap and partial marks', async () => {
+    // day 4 (5 Nov) has a reading, and the meter is recorded as retired on 3 Nov
+    stubFeeders('2026-11-03T00:00:00+05:00', 4);
+    const doc = await generate();
+    expect(doc.sources[0]!.gapBuckets).toBe(1);
+    expect(doc.sources[0]!.partialBuckets).toBe(1);
   });
 
   it('one retired before the period stays left out', async () => {

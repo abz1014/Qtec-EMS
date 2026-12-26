@@ -186,15 +186,11 @@ export function successorsAsTotals<T extends N>(
   );
 }
 
-/** What clears a "missing incomer" note. */
-export const INCOMER_MISSING_FIX = "Mark the new meter as Total.";
-
 /** The note on a screen or kWh report that shows the feeders' sum for a node (owner decision 2026-12-26). */
-export const fromFeedersNote = (name: string): string =>
-  `${name}: from feeders, incomer missing. ${INCOMER_MISSING_FIX}`;
+export const fromFeedersNote = (name: string): string => `${name}: from feeders, incomer missing.`;
 
 export const isFromFeedersNote = (note: string): boolean =>
-  note.endsWith(`: from feeders, incomer missing. ${INCOMER_MISSING_FIX}`);
+  note.endsWith(": from feeders, incomer missing.");
 
 /** A note made by `noMoneyNote`. */
 export const isNoMoneyNote = (note: string): boolean =>
@@ -208,8 +204,8 @@ export function noMoneyNote(
   what = "cost or maximum demand",
 ): string {
   return from === null
-    ? `${name}: incomer missing, so no ${what} is given. ${INCOMER_MISSING_FIX}`
-    : `${name}: incomer missing from ${when(from, timeZone)}, so no ${what} is given from then on. ${INCOMER_MISSING_FIX}`;
+    ? `${name}: incomer missing, so no ${what} is given.`
+    : `${name}: incomer missing from ${when(from, timeZone)}, so no ${what} is given from then on.`;
 }
 
 /** `10 Nov 02:00` on the site clock. */

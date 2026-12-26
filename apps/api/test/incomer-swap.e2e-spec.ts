@@ -4,7 +4,6 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import {
   CSRF_HEADER,
   CSRF_VALUE,
-  INCOMER_MISSING_FIX,
   SESSION_COOKIE,
   fromFeedersNote,
   isNoMoneyNote,
@@ -512,10 +511,8 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     [/^main was retired on 10 Nov 07:00; nothing is counted for it after that\.$/, 'stopped-note'],
     [/sum of the meter peaks/, 'mdi-sum-of-peaks'],
   ];
-  // the "what to do" sentence is asserted in the contracts tests; the pins keep the note short
   const says = (list: string[]) =>
     list
-      .map((w) => w.replace(` ${INCOMER_MISSING_FIX}`, ''))
       .map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w)
       .join(' ');
   const r = (v: number | null) => (v === null ? '-' : String(Math.round(v * 1000) / 1000));
