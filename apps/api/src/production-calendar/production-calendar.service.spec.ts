@@ -25,7 +25,7 @@ function make(opts: { tz?: string; supported?: boolean; rows?: unknown[] } = {})
           list: jest.fn(async () => opts.rows ?? []),
           insert: jest.fn(async () => undefined),
           update: jest.fn(async () => true),
-          remove: jest.fn(async () => undefined),
+          remove: jest.fn(async () => true),
         } as unknown as ProductionCalendarRepository);
   const audit = { record: jest.fn() };
   const stored = new Map<string, unknown>();
@@ -221,5 +221,43 @@ describe('ProductionCalendarService', () => {
     expect(parseCalendarDate('2026-12-20')).toBe('2026-12-20');
     for (const bad of ['2026-02-30', '2026-13-01', '1999-01-01', '20-12-2026'])
       expect(() => parseCalendarDate(bad)).toThrow();
+  });
+});
+
+describe('ProductionCalendarService: a change or delete from an out-of-date page', () => {
+  const row = {
+    id: 'r1',
+    siteId: 's1',
+    effectiveFrom: '2027-01-10',
+    dayStart: '06:00',
+    shifts: [{ name: 'A', start: '06:00', lengthMinutes: 1440 }],
+    createdAt: new Date(0),
+    createdBy: 'a',
+    updatedAt: new Date(0),
+    updatedBy: 'a',
+  };
+  // what the person saw, and what the repository finds stored in its transaction, although `list` read `row`
+  const was = {
+    effectiveFrom: '2027-01-10',
+    dayStart: '07:00',
+    shifts: [{ name: 'B', start: '07:00', lengthMinutes: 1440 }],
+  };
+  const req = { user: { username: 'a' } } as AuthedRequest;
+
+  it('audits what a checked change really replaced, not what was read before it', async () => {
+    const { svc, audit } = make({ rows: [row] });
+    await svc.update('s1', 'r1', { ...was, was }, req, NOW);
+    expect(audit.record.mock.calls[0]![1].detail.before).toEqual(was);
+    await svc.update('s1', 'r1', was, req, NOW);
+    expect(audit.record.mock.calls[1]![1].detail.before).toMatchObject({ dayStart: '06:00' });
+  });
+
+  it('audits what a checked delete really removed, and nothing when it was already gone', async () => {
+    const { svc, repo, audit } = make({ rows: [row] });
+    await svc.remove('s1', 'r1', req, NOW, { was });
+    expect(audit.record.mock.calls[0]![1].detail.before).toEqual(was);
+    (repo.remove as jest.Mock).mockResolvedValueOnce(false);
+    await expect(svc.remove('s1', 'r1', req, NOW)).rejects.toThrow(NotFoundException);
+    expect(audit.record).toHaveBeenCalledTimes(1);
   });
 });

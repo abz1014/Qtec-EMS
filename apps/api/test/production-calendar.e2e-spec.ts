@@ -218,4 +218,86 @@ describe('production calendar e2e (PostgreSQL)', () => {
       after: { dayStart: '08:00' },
     });
   });
+
+  const EIGHT = [
+    { name: 'Day', start: '08:00', lengthMinutes: 720 },
+    { name: 'Night', start: '20:00', lengthMinutes: 720 },
+  ];
+
+  it('refuses an edit of a rule that was changed meanwhile, and stores nothing', async () => {
+    const from = addLabelDays(today, 30);
+    const made = await call('admin', 'POST', URL, input(from));
+    expect(made.status).toBe(201);
+    const url = `${URL}/${made.body.id}`;
+    const was = input(from);
+    const renamed = DAY_NIGHT.map((s) => ({ ...s, name: `X ${s.name}` }));
+    // the other admin renames the shifts
+    expect(
+      (await call('admin', 'PUT', url, { ...input(from, '07:00', renamed), was })).status,
+    ).toBe(200);
+    const late = await call('admin', 'PUT', url, { ...input(from, '08:00', EIGHT), was });
+    expect(late.status).toBe(409);
+    expect(late.body.message).toBe(
+      'Someone changed this rule after you opened this window. Nothing was saved. Close it and look again.',
+    );
+    const stored = (await call('viewer', 'GET', URL)).body.rules.find(
+      (r: { id: string }) => r.id === made.body.id,
+    );
+    expect(stored).toMatchObject({ dayStart: '07:00', shifts: renamed });
+  });
+
+  it('two edits of one rule at the same time: one is saved, and the audit holds what it replaced', async () => {
+    const from = addLabelDays(today, 40);
+    const made = await call('admin', 'POST', URL, input(from));
+    const url = `${URL}/${made.body.id}`;
+    const named = (n: string) =>
+      input(
+        from,
+        '07:00',
+        DAY_NIGHT.map((s) => ({ ...s, name: `${n} ${s.name}` })),
+      );
+    for (let round = 0, was = input(from); round < 5; round += 1) {
+      const both = [named(`A${round}`), named(`B${round}`)];
+      const res = await Promise.all(both.map((b) => call('admin', 'PUT', url, { ...b, was })));
+      expect(res.map((r) => r.status).sort()).toEqual([200, 409]);
+      const audit = await app.get(AuditRepository).list({ limit: 1 });
+      expect(audit[0]!.detail).toMatchObject({ before: { shifts: was.shifts } });
+      was = both[res.findIndex((r) => r.status === 200)]!;
+    }
+  });
+
+  it('refuses to delete a rule that was changed meanwhile', async () => {
+    const from = addLabelDays(today, 50);
+    const made = await call('admin', 'POST', URL, input(from));
+    const url = `${URL}/${made.body.id}`;
+    const was = input(from);
+    expect((await call('admin', 'PUT', url, { ...input(from, '08:00', EIGHT), was })).status).toBe(
+      200,
+    );
+    const late = await call('admin', 'DELETE', url, { was });
+    expect(late.status).toBe(409);
+    expect(late.body.message).toBe(
+      'Someone changed this rule after you opened this page. Nothing was deleted. Check it and try again.',
+    );
+    expect((await call('admin', 'DELETE', url, { was: input(from, '08:00', EIGHT) })).status).toBe(
+      204,
+    );
+    expect((await call('admin', 'DELETE', url, { was })).status).toBe(404);
+  });
+
+  it('two deletes of one rule at the same time: one removes it and is audited, one finds nothing', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const from = addLabelDays(today, 60 + round);
+      const made = await call('admin', 'POST', URL, input(from));
+      const url = `${URL}/${made.body.id}`;
+      const res = await Promise.all([1, 2].map(() => call('admin', 'DELETE', url)));
+      expect(res.map((r) => r.status).sort()).toEqual([204, 404]);
+      const audit = await app.get(AuditRepository).list({ limit: 20 });
+      expect(
+        audit.filter(
+          (a) => a.action === 'production_calendar_delete' && a.targetId === made.body.id,
+        ),
+      ).toHaveLength(1);
+    }
+  });
 });

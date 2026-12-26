@@ -114,6 +114,18 @@ export function calendarRuleProblems(
   return out;
 }
 
+/** A rule as the person saw it when they asked to change or delete it. */
+const CalendarRuleWasSchema = /* @__PURE__ */ z.object({
+  effectiveFrom: /* @__PURE__ */ z.string(),
+  dayStart: /* @__PURE__ */ z.string(),
+  shifts: /* @__PURE__ */ z.array(ShiftDefSchema).max(MAX_SHIFTS),
+});
+
+/** Body of a delete. `was` sent: deleted only while the rule is still this, else 409. */
+export const CalendarRuleDeleteSchema = /* @__PURE__ */ z.object({
+  was: /* @__PURE__ */ CalendarRuleWasSchema.optional(),
+});
+
 /** A rule as sent by the client: the label date it starts on, the day start and the shifts. */
 export const CalendarRuleInputSchema = /* @__PURE__ */ z
   .object({
@@ -125,6 +137,8 @@ export const CalendarRuleInputSchema = /* @__PURE__ */ z
       .string()
       .regex(CALENDAR_TIME_RE, "dayStart must be HH:MM"),
     shifts: /* @__PURE__ */ z.array(ShiftDefSchema).min(1).max(MAX_SHIFTS),
+    /** Change only: the rule as the person saw it. Sent: saved only while the rule is still this, else 409. */
+    was: /* @__PURE__ */ CalendarRuleWasSchema.optional(),
   })
   .superRefine((v, ctx) => {
     for (const message of calendarRuleProblems(v.dayStart, v.shifts)) {
