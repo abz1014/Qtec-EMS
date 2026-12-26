@@ -1,10 +1,11 @@
 import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
   ENERGY_HELD_TEXT,
   type AverageBasis,
   type CostResponse,
+  NODE_ENERGY_COUNTER_UNITS,
   type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
@@ -19,7 +20,7 @@ import {
 } from '../app-db/alarm.repositories';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
-import { placeLinks } from '../history/place-energy';
+import { HistoryRepository } from '../history/history.repository';
 import { withQuerySignal } from '../db/query-cancel';
 import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
 import { EnergyGuardService } from '../energy-guard/energy-guard.service';
@@ -88,16 +89,12 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly average: EnergyAverageService,
     private readonly calendar: ProductionCalendarService,
     private readonly guard: EnergyGuardService,
-    @Optional() private readonly replacements?: MeterReplacementRepository,
+    private readonly replacements: MeterReplacementRepository,
+    private readonly history: HistoryRepository,
   ) {}
 
   now(): number {
     return Date.now();
-  }
-
-  /** F-11: the replaced meters; a link names meters of its own site only. */
-  places(_siteId: string, signal: AbortSignal): Promise<PlaceLink[]> {
-    return withQuerySignal(signal, () => placeLinks(this.replacements));
   }
 
   /** The site's production calendar, the cut a report's days and months are made on (F-1c). */
@@ -143,7 +140,25 @@ export class ReportPortsService implements ReportDataPorts {
         to: q.to,
         grain: q.grain,
         deviceIds: [],
+        places: true,
+        // a report picks its own meters and never adds an old one to its place: an old meter asked for alone needs its rows
+        ownRows: true,
       }),
+    );
+  }
+
+  places(siteId: string, signal: AbortSignal): Promise<PlaceLink[]> {
+    return withQuerySignal(signal, async () => {
+      const stored = await this.replacements.list(siteId);
+      return stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    });
+  }
+
+  countersOf(deviceIds: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]> {
+    return withQuerySignal(signal, async () =>
+      (await this.history.findTags(deviceIds.map((d) => [d, tagKey] as const)))
+        .filter((t) => t.is_counter && t.unit && NODE_ENERGY_COUNTER_UNITS[t.unit])
+        .map((t) => t.device_id),
     );
   }
 
@@ -160,6 +175,7 @@ export class ReportPortsService implements ReportDataPorts {
           to: q.to,
           grain: q.grain,
           deviceIds: [q.deviceId],
+          places: true,
         });
         const reason = r.devices[0] ? undefined : setupReasonOfWarnings(r.warnings);
         return {
@@ -195,6 +211,7 @@ export class ReportPortsService implements ReportDataPorts {
             from: new Date(q.from),
             to: new Date(q.to),
             unit: q.unit,
+            places: true,
           },
           q.now,
         );

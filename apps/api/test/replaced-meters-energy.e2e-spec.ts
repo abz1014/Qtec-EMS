@@ -201,7 +201,7 @@ describe('replaced meters: energy readers', () => {
     expect(average.dataUnits).toBeCloseTo(40 / 60, 6);
   });
 
-  it('node energy without `places` (as cost and server-made reports ask) counts the new meter in full', async () => {
+  it('node energy asked for without `places` counts the new meter in full', async () => {
     await tree('b');
     await links([['a', 'b', t('10:30'), t('10:50')]]);
     const r = await app.get(NodeEnergyService).nodeEnergy({
