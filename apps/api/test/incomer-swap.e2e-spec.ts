@@ -512,9 +512,7 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     [/sum of the meter peaks/, 'mdi-sum-of-peaks'],
   ];
   const says = (list: string[]) =>
-    list
-      .map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w)
-      .join(' ');
+    list.map((w) => SHORT.find(([re]) => re.test(w))?.[1] ?? w).join(' ');
   const r = (v: number | null) => (v === null ? '-' : String(Math.round(v * 1000) / 1000));
 
   /* eslint-disable @typescript-eslint/no-explicit-any */
