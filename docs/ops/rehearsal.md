@@ -18,12 +18,16 @@ The rehearsal shows that an installed EMS keeps running for a week, gets over fa
 | Power pulled | **you** pull the power cable | once |
 | Cable unplugged | **you** unplug the network cable | once |
 
+The hand drills come 2 hours into their day, before that day's other drills, so a run started in the morning asks for them in working hours.
+
 The simulated meters are inside the PC, so unplugging the real network cable must change nothing. That is what the drill checks.
 
 ## Before you start
 
-1. A clean Windows PC with PostgreSQL 17 and TimescaleDB, as in [install.md](install.md). Switch off sleep and automatic Windows Update restarts for the week (a restart nobody asked for is a FAIL).
-2. The release folder, the `tools\rehearsal` folder, and the simulator `emssim.exe`. A developer makes the simulator on the build PC and puts it in `tools\rehearsal`, then copies that folder into the release folder (as `rehearsal`, beside `install`):
+You need a **spare Windows PC** for this test, and you must be **signed in to Windows as an administrator** (the account that will stay signed in all week).
+
+1. **A developer prepares the PC**: PostgreSQL 17 with TimescaleDB, as in [install.md](install.md). This is not part of the release. Ask the developer for the password of the PostgreSQL administrator (`postgres`): the installer asks for it. The server must hold no other database.
+2. **A developer prepares the release folder** (on the build PC) and copies it to the spare PC. The release build does **not** include the rehearsal files, so copy these three into a new folder `rehearsal` inside the release folder, beside `install`: `tools\rehearsal\rehearsal.ps1`, `tools\rehearsal\lib.ps1` and the simulator `emssim.exe`, made like this:
 
    ```powershell
    cd edge\collector
@@ -36,17 +40,27 @@ The simulated meters are inside the PC, so unplugging the real network cable mus
    Set-ExecutionPolicy -Scope Process Bypass
    ```
 
-4. Write the meter settings file for the rehearsal. The database name must be `ems_rehearsal` (or start with `ems_rehearsal_`). Do not create the database yourself: the installer in step 5 creates it. It must not hold data already.
+4. Stop the PC from sleeping or restarting by itself (a restart nobody asked for is a FAIL):
+
+   ```powershell
+   powercfg /change standby-timeout-ac 0
+   powercfg /change hibernate-timeout-ac 0
+   reg add HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoRebootWithLoggedOnUsers /t REG_DWORD /d 1 /f
+   ```
+
+   Then in Windows **Settings > Windows Update**, choose **Pause updates** for at least two weeks.
+
+5. Write the meter settings file for the rehearsal. The database name must be `ems_rehearsal` (or start with `ems_rehearsal_`). Do not create the database yourself: the installer in the next step creates it. It must not hold data already.
 
    ```powershell
    New-Item -ItemType Directory -Force C:\rehearsal
    .\rehearsal\rehearsal.ps1 -Database ems_rehearsal -WriteSiteConfig C:\rehearsal\site.yaml
    ```
 
-5. Install with that file (see [install.md](install.md); `D:\Backups\ems` or a folder on another local drive), then create an administrator:
+6. Install with that file (see [install.md](install.md)), then create an administrator. The installer asks for the `postgres` password. The backup folder below is on drive C:, so no second drive is needed:
 
    ```powershell
-   .\install\install.ps1 -DbName ems_rehearsal -CollectorConfig C:\rehearsal\site.yaml -BackupDir D:\Backups\ems
+   .\install\install.ps1 -DbName ems_rehearsal -CollectorConfig C:\rehearsal\site.yaml -BackupDir C:\rehearsal\backups
    C:\ProgramData\QtecEMS\bin\ems-cli.ps1 users add rehearsal --role admin
    ```
 
@@ -65,8 +79,10 @@ It prints the plan and the pass limits. It ends with `Checks passed`, or with a 
 Start it in the morning (the power and cable drills then fall in working hours):
 
 ```powershell
-.\rehearsal\rehearsal.ps1 -Database ems_rehearsal -ApiUser rehearsal -Run -ConfirmComputerName $env:COMPUTERNAME
+.\rehearsal\rehearsal.ps1 -Database ems_rehearsal -ApiUser rehearsal -Run -ConfirmComputerName <this PC's name>
 ```
+
+Type the name yourself in place of `<this PC's name>` (the command `hostname` shows it). This is so that nobody starts it on the wrong PC by pasting a command.
 
 It asks for the password of the user `rehearsal` (hidden). It keeps it encrypted, for your Windows user only, so that it can go on after a restart, and deletes it at the end.
 
@@ -74,7 +90,7 @@ Before it starts, the run prints what it stops and starts again: the collector, 
 
 **Leave the window open** and do not use the PC for anything else. Do not start other programs from that window: they close with it. Near the start and near the end the simulated meters show zero load for a few minutes; that is intended.
 
-The script refuses to start when the computer name is wrong, the database is not a rehearsal database (`ems_demo` is always refused), the meter settings file is not exactly the simulator one, the database already knows other meters, or something already listens on the simulator's port or its control port (also a simulator left over from an earlier run: close it). The run starts its own simulator and ends only that one.
+The script refuses to start when the computer name is wrong, the database is not a rehearsal database (`ems_demo` is always refused), the meter settings file is not exactly the simulator one, the database already knows other meters, or something already listens on the simulator's port or its control port (also a simulator left over from an earlier run: close it). It also refuses when the database server holds any database besides `postgres` and the rehearsal one, or when the timed jobs of the database are not those of this version. The run starts its own simulator and ends only that one.
 
 ## When a person is needed
 
@@ -95,23 +111,62 @@ A hand drill nobody does is shown as `NOT CHECKED` and the result is `INCOMPLETE
 
 ## If the window was closed
 
+**The simulated meters stop with the window.** Unless the run is continued within about a minute, there are no readings for that time and the result will be `FAIL` (gap). to get a `PASS`, start a new run (see "Step 2: the real run"). Every continuation, with its time and how long the script was away, is listed in the result.
+
 Open PowerShell as Administrator and run this (put in the release folder):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "<release folder>\rehearsal\rehearsal.ps1" -Resume
 ```
 
-A drill that was cut off is put right and run once more.
+A drill that was cut off is put right and run once more, and the automatic start after a restart is set up again.
 
 **After a hung step, a killed script or a closed window the services may still be stopped.** Run `-Resume` (it starts them), or start them yourself in Windows "Services". A run that ended by one of its own limits is not finished: it also starts again at the next sign-in.
 
 `-Resume` on a finished run shows its result again and ends with that result (exit code 0 only for PASS).
 
-To give up: close the window, check in Windows "Services" that `QtechEmsCollector`, `QtechEmsApi` and `postgresql-x64-17` are running (start them if not), remove the automatic restart with `Unregister-ScheduledTask -TaskName QtecEmsRehearsalResume`, and end `emssim` in Task Manager.
+To give up:
+
+1. Close the window and end `emssim` in Task Manager, if it is there.
+2. Check in Windows "Services" that `QtechEmsCollector`, `QtechEmsApi` and `postgresql-x64-17` are running; start them if not.
+3. Remove the automatic start: `Unregister-ScheduledTask -TaskName QtecEmsRehearsalResume`. Do this **before** you delete or move the release folder.
+4. Delete the saved password: the file `api-login.dat` in the run's folder under `C:\ProgramData\QtecEMS-Rehearsal`.
+5. In the web page, under **Users**, open `rehearsal`, untick **Account is active** and save.
+
+## If it says ...
+
+| The window says | What to do |
+|---|---|
+| `port 5020 (or 5021) is already used` | end `emssim` in Task Manager (or the program it names) and start again |
+| `database '...' is not on the allow list` | use `ems_rehearsal` |
+| `config\site.yaml is not the simulator-only rehearsal file` | do step 5 again (delete the old `C:\rehearsal\site.yaml` first), then step 6 |
+| `-ConfirmComputerName ... is not this PC's name` | type the name that `hostname` shows |
+| `needs PowerShell opened as Administrator` | close the window and open it as Administrator |
+| `the database server also holds ...` | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make |
+| `the timed jobs of the database are not those of this version` | the install does not match this version: send the message to the developer |
+| `not ready` | check that the two services and the database are running, then start again; if it repeats, call the developer |
+| `the database holds meters that are not the simulated ones` | install again with a new, empty database |
+| `a rehearsal is already running` | use the window that is already open |
+| `the energy figures could not be read` | check that `QtechEmsApi` is running, then run `-Resume` (see above). Nothing is lost |
+| `STOPPED:` with anything else | keep the run folder and send it to the developer |
+
+## Cleaning the PC afterwards
+
+Keep a copy of the run folder first. Then, as Administrator in the release folder:
+
+```powershell
+Unregister-ScheduledTask -TaskName QtecEmsRehearsalResume -Confirm:$false -ErrorAction SilentlyContinue
+.\install\uninstall.ps1 -RemoveProgramFiles -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS
+& "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -c "DROP DATABASE ems_rehearsal"
+Remove-Item -Recurse C:\ProgramData\QtecEMS-Rehearsal, C:\rehearsal
+reg delete HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU /v NoAutoRebootWithLoggedOnUsers /f
+```
+
+Then set the sleep times back in Windows **Settings > System > Power**, and switch Windows Update back on. If a nightly backup task was set up, remove it as in [install.md](install.md).
 
 ## The result
 
-At the end the window shows each check and one line `OVERALL`. The same is in `C:\ProgramData\QtecEMS-Rehearsal\<date>\result.md`. Keep that whole folder.
+At the end the window shows each check and one line `OVERALL`. The result file starts with what to do next, and lists the EMS version, when each drill and hand step ran, every continuation and how fast the disk filled. All times in it are UTC. The same is in `C:\ProgramData\QtecEMS-Rehearsal\<date>\result.md`. Keep that whole folder.
 
 | Result | Meaning |
 |---|---|
@@ -128,7 +183,10 @@ At the end the window shows each check and one line `OVERALL`. The same is in `C
 | Only simulated meters | no other meter appeared in the database |
 | The database ran its timed jobs by itself | all 14 jobs the database is set up with (energy figures, roll-ups, compression, clean-up) are there and ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged |
 | No duplicates | no reading or event is stored twice. Two readings of one value less than 1 s apart count as doubled; "no data" markers are not readings |
-| No gaps | no missing minutes, except where the drill switched the meters or collector off |
+| No gaps (energy counters, power readings) | no missing minutes, except where the drill switched the meters or collector off |
+| Drill alarms | every "one meter off" drill leaves one "communication lost" alarm of that meter, and every "network lost" drill the "line down" alarm, raised during the drill and cleared after it (suggestion) |
+| No restart of the API | the API was restarted only by the drills that stop it |
+| Recorded all the time | a hole of more than 5 minutes in the recorded samples, outside the power drill, is NOT CHECKED (suggestion) |
 | No counter reset, no bad values | the readings are clean |
 | Energy equals | the energy the web page reports equals what the simulated meters counted, to the watt-hour |
 | Drill 1, 2, ... | the system noticed the fault where it should and recovered in time. An outage that lasted much longer than planned is a FAIL. A database drill during which the buffer held no rows is NOT CHECKED |
@@ -148,6 +206,9 @@ The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexp
 | PowerCutLimitMinutes | 30 | longest power cut, until the run goes on | suggestion |
 | DrillOverrunSeconds | 180 | any other drill may last this much longer than planned | NEW |
 | MinSamplesPct | 90 | with fewer of the expected samples, collector and API health are NOT CHECKED | NEW |
+| EnergyTries, EnergyRetrySeconds | 5, 60 | the energy question at the end is repeated; if it never answers, the run stays unfinished (`-Resume`) | NEW |
+| AlarmSlackSeconds | 120 | an alarm may be raised or cleared this long after the meters stop or answer again | suggestion |
+| SampleHoleMinutes | 5 | a longer hole in the samples, outside the power drill, is NOT CHECKED | suggestion |
 | BufferDrainSeconds | 600 | after the database is back, the buffer is empty within this | soak test |
 | RecoverySeconds | 180 | everything else is healthy again within this | soak test (reboot) |
 | MemoryWarmupMinutes | 60 | memory is compared with its value after this | soak test |

@@ -36,6 +36,10 @@ function Get-DefaultLimits {
         MaxBadQualityRows       = 0     # soak test 2a 3b: no bad_value / config_error
         MaxDroppedBufferRows    = 0     # soak test 2a: no eviction
         SettleMinutes           = 30    # NEW: wait for the energy jobs before the final comparison
+        EnergyTries             = 5     # NEW: the energy question at the end is asked this many times
+        EnergyRetrySeconds      = 60    # NEW: with this long between the tries
+        AlarmSlackSeconds       = 120   # suggestion: an alarm may be raised or cleared this long after the meters stop or answer again
+        SampleHoleMinutes       = 5     # suggestion: a longer hole in the samples, outside the power drill, is NOT CHECKED
         SampleSeconds           = 60    # how often health and memory are recorded
         HandStepWaitMinutes     = 1440  # NEW: a hand step nobody confirms within this is skipped (NOT CHECKED), so a run cannot wait for ever
     }
@@ -240,9 +244,19 @@ function New-Schedule {
     for ($d = 0; $d -lt $Days; $d++) {
         $today = @($slots | Where-Object { $_.Day -eq $d })
         if ($today.Count -eq 0) { continue }
-        $slotLen = $MinutesPerDay / ($today.Count + 1)
-        for ($k = 0; $k -lt $today.Count; $k++) {
-            $kind = $today[$k].Kind
+        # A hand drill comes 2 hours into its day (a run started in the morning then asks in working hours), a
+        # second one an hour later; the other drills of that day are spread over what is left of it.
+        $hand = @($today | Where-Object { $_.Kind -eq 'power' -or $_.Kind -eq 'cable' })
+        $others = @($today | Where-Object { $_.Kind -ne 'power' -and $_.Kind -ne 'cable' })
+        $hour = $MinutesPerDay / 24
+        $plan = @()
+        $from = 0
+        for ($h = 0; $h -lt $hand.Count; $h++) { $from = (2 + $h) * $hour; $plan += , @{ Kind = $hand[$h].Kind; At = $from; Room = $MinutesPerDay - $from } }
+        $slotLen = ($MinutesPerDay - $from) / ($others.Count + 1)
+        for ($k = 0; $k -lt $others.Count; $k++) { $plan += , @{ Kind = $others[$k].Kind; At = $from + ($k + 1) * $slotLen; Room = $slotLen } }
+        foreach ($entry in $plan) {
+            $kind = $entry.Kind
+            $slotLen = $entry.Room
             $id++
             $unit = $null
             if ($kind -eq 'meter') { $unit = $script:FirstUnit + (($meterNo * 7 + 1) % $Meters); $meterNo++ }
@@ -256,7 +270,7 @@ function New-Schedule {
                 kind     = $kind
                 unit     = $unit
                 manual   = ($kind -eq 'power' -or $kind -eq 'cable')
-                offsetMin   = [math]::Round($d * $MinutesPerDay + ($k + 1) * $slotLen, 3)
+                offsetMin   = [math]::Round($d * $MinutesPerDay + $entry.At, 3)
                 durationMin = [math]::Round($minutes, 3)
                 status   = 'pending'      # pending, active, waiting, recovering, done, skipped
                 startedUtc  = $null
@@ -330,7 +344,7 @@ function Read-RunState {
     param([Parameter(Mandatory = $true)][string]$File)
     foreach ($f in $File, "$File.bak") {
         $s = $null
-        try { $s = Get-Content -LiteralPath $f -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+        try { $s = Get-Content -LiteralPath $f -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json } catch { }
         if ($s -and $s.PSObject.Properties['finished']) {
             # put it back, so the next save does not keep the broken file as the copy before
             if ($f -ne $File) { Copy-Item -LiteralPath $f -Destination $File -Force }
@@ -374,7 +388,13 @@ function Resolve-Resume {
             }
         }
     }
-    if ($rebooted -and -not $powerExplains) {
+    # the run is over once its end is written down: a restart after that spoils nothing
+    $over = [bool]($State.PSObject.Properties['endUtc'] -and $State.endUtc)
+    $before = @()
+    if ($State.PSObject.Properties['resumes']) { $before = @($State.resumes | Where-Object { $_ }) }
+    $away = 0; if ($null -ne $last) { $away = [int][math]::Round(($NowUtc - $last).TotalSeconds) }
+    $State | Add-Member -NotePropertyName resumes -NotePropertyValue @($before + [pscustomobject]@{ utc = (Format-Utc $NowUtc); awaySeconds = $away }) -Force
+    if ($rebooted -and -not $powerExplains -and -not $over) {
         $State.unplannedRestarts = @($State.unplannedRestarts) + @(Format-Utc $BootUtc)
         $messages += 'the PC restarted without a power drill: recorded as an unplanned restart'
     }
@@ -416,7 +436,7 @@ function Test-InWindows {
 
 # Gaps: {device, from, to}. PerDevice: {device, first, last}. Times are UTC datetimes.
 function Test-Gaps {
-    param([object[]]$Gaps, [object[]]$PerDevice, [object[]]$Drills, [int]$Meters, [datetime]$StartUtc, [datetime]$EndUtc, $Limits)
+    param([string]$Id = 'gaps', [string]$Name = 'No gaps in the readings outside the drills', [object[]]$Gaps, [object[]]$PerDevice, [object[]]$Drills, [int]$Meters, [datetime]$StartUtc, [datetime]$EndUtc, $Limits)
     $pad = [int]$Limits.GapLimitSeconds
     $windows = Get-Windows -Drills $Drills -Kinds @('collector', 'power', 'network', 'meter') -PadSeconds $pad -EndUtc $EndUtc
     $bad = @()
@@ -431,13 +451,20 @@ function Test-Gaps {
     $seen = @{}
     foreach ($d in @($PerDevice)) { if ($d) { $seen[$d.device] = $d } }
     foreach ($u in (Get-UnitIds $Meters)) {
-        $id = "mtr-$u"
-        if (-not $seen.ContainsKey($id)) { $bad += "$id has no readings"; continue }
-        if (($seen[$id].first - $StartUtc).TotalSeconds -gt 3 * $pad) { $bad += "$id starts late: $(Format-Utc $seen[$id].first)" }
-        if (($EndUtc - $seen[$id].last).TotalSeconds -gt 2 * $pad) { $bad += "$id stopped reading at $(Format-Utc $seen[$id].last)" }
+        $meter = "mtr-$u"
+        if (-not $seen.ContainsKey($meter)) { $bad += "$meter has no readings"; continue }
+        if (($seen[$meter].first - $StartUtc).TotalSeconds -gt 3 * $pad) { $bad += "$meter starts late: $(Format-Utc $seen[$meter].first)" }
+        if (($EndUtc - $seen[$meter].last).TotalSeconds -gt 2 * $pad) { $bad += "$meter stopped reading at $(Format-Utc $seen[$meter].last)" }
     }
-    if ($bad.Count) { return New-Check 'gaps' 'No gaps in the readings outside the drills' 'FAIL' (($bad | Select-Object -First 10) -join '; ') }
-    return New-Check 'gaps' 'No gaps in the readings outside the drills' 'PASS' "limit $($Limits.GapLimitSeconds) s"
+    if ($bad.Count) { return New-Check $Id $Name 'FAIL' (($bad | Select-Object -First 10) -join '; ') }
+    return New-Check $Id $Name 'PASS' "limit $($Limits.GapLimitSeconds) s"
+}
+
+# The good readings of one value of every meter. InRun is an SQL condition on "time".
+function Get-ReadingsQuery {
+    param([ValidateSet('counter_reading', 'sample')][string]$Table, [string]$Key, [string]$InRun)
+    $when = $InRun -replace '\btime\b', 'c.time'
+    return "SELECT t.device_id, c.tag_id, c.time FROM $Table c JOIN tag t ON t.id = c.tag_id WHERE t.key = '$Key' AND c.quality = 0 AND $when"
 }
 
 function Test-Count {
@@ -544,14 +571,14 @@ function Read-Samples {
     param([Parameter(Mandatory = $true)][string]$File)
     $samples = @(); $skipped = 0
     $number = '-?\d+(\.\d+)?([eE][+-]?\d+)?'
-    $row = "^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z,[01],($number)?,($number)?,($number)?,($number)?,($number)?,($number)?,[01],(\d+)?,(\d+)?,\d*$"
+    $row = "^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z,[01],($number)?,($number)?,($number)?,($number)?,($number)?,($number)?,[01],(\d+)?,(\d+)?,\d*(,\d*)?$"
     foreach ($line in @(Get-Content -LiteralPath $File)) {
         # Length, not -eq '': PowerShell calls a line of zero bytes equal to an empty one
         if ($line.Length -eq 0 -or $line.StartsWith('utc,', [StringComparison]::Ordinal)) { continue }
         if ($line -cnotmatch $row) { $skipped++; continue }
         $f = $line.Split(',')
         try { $utc = ConvertTo-Utc $f[0] } catch { $skipped++; continue }
-        $samples += [pscustomobject]@{ utc = $utc; up = ($f[1] -eq '1'); start = $f[2]; rss = $f[3]; buffer = $f[5]; dropped = $f[6]; api = ($f[8] -eq '1'); apipid = $f[9]; apirss = $f[10] }
+        $samples += [pscustomobject]@{ utc = $utc; up = ($f[1] -eq '1'); start = $f[2]; rss = $f[3]; buffer = $f[5]; dropped = $f[6]; api = ($f[8] -eq '1'); apipid = $f[9]; apirss = $f[10]; diskfree = $(if ($f.Count -gt 12) { $f[12] } else { '' }) }
     }
     return @{ Samples = @($samples); Skipped = $skipped }
 }
@@ -594,6 +621,122 @@ function Test-Jobs {
     if ($bad.Count) { return New-Check 'jobs' $title 'FAIL' ($bad -join '; ') }
     if (-not $judged) { return New-Check 'jobs' $title 'NOT CHECKED' 'no timed job was due in a run this short' }
     return New-Check 'jobs' $title 'PASS' ($seen -join '; ')
+}
+
+# How the timed jobs of a database differ from those of this version. Present: "job" or "job on table".
+function Get-JobDifference {
+    param([AllowEmptyCollection()][string[]]$Present)
+    $expected = @(Get-ExpectedJobs)
+    foreach ($n in $expected) { if ($Present -notcontains $n) { "$n is missing" } }
+    foreach ($n in @($Present)) { if ($n -and $expected -notcontains $n) { "$n is not expected" } }
+}
+
+# Stopping the database service stops every database of that server, so there may be no other one on it.
+function Get-OtherDatabaseProblem {
+    param([string[]]$Names, [string]$Database)  # databases of the server without the templates
+    $other = @($Names | Where-Object { $_ -and $_ -cne $Database -and $_ -cne 'postgres' })
+    if ($other.Count) { return "the database server also holds $($other -join ', '). The rehearsal stops the whole server, so use a PC whose server holds only $Database." }
+}
+
+# Runs Action until it does not throw, at most Tries times.
+function Invoke-Retry {
+    param([scriptblock]$Action, [int]$Tries, [double]$WaitSeconds, [scriptblock]$OnError)
+    for ($try = 1; ; $try++) {
+        try { return & $Action }
+        catch {
+            if ($try -ge $Tries) { throw }
+            if ($OnError) { & $OnError $try $_ }
+            Start-Sleep -Seconds $WaitSeconds
+        }
+    }
+}
+
+# The id the API stores for one of its built-in alarm rules (apps\api\src\alarms\engine-map.ts).
+function Get-SystemRuleUuid {
+    param([string]$RuleId)
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try { $h = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("qtech-ems:alarm-rule:$RuleId")) } finally { $sha.Dispose() }
+    $h[6] = ($h[6] -band 0x0f) -bor 0x50
+    $h[8] = ($h[8] -band 0x3f) -bor 0x80
+    $x = -join @($h[0..15] | ForEach-Object { $_.ToString('x2') })
+    return "$($x.Substring(0, 8))-$($x.Substring(8, 4))-$($x.Substring(12, 4))-$($x.Substring(16, 4))-$($x.Substring(20, 12))"
+}
+
+# The alarm a meter drill or the network drill must leave behind. Alarms: {ruleId, kind, device, startedUtc,
+# clearedUtc}; $null when they could not be read. Nothing for the other drills.
+function Test-DrillAlarm {
+    param($Drill, [AllowNull()][AllowEmptyCollection()][object[]]$Alarms, $Limits)
+    if ($Drill.kind -ne 'meter' -and $Drill.kind -ne 'network') { return }
+    $id = "alarm-$($Drill.id)"
+    $what = if ($Drill.kind -eq 'meter') { "`"communication lost`" alarm for mtr-$($Drill.unit)" } else { '"line down" alarm' }
+    $name = "Drill $($Drill.id), day $($Drill.day): $what raised and cleared"
+    if ($Drill.status -ne 'done' -or -not $Drill.restoredUtc -or -not $Drill.recoveredUtc) { return New-Check $id $name 'NOT CHECKED' 'the drill did not run to its end' }
+    if ($null -eq $Alarms) { return New-Check $id $name 'NOT CHECKED' 'the alarms could not be read' }
+    $slack = $Limits.AlarmSlackSeconds
+    $from = ConvertTo-Utc $Drill.startedUtc
+    $back = ConvertTo-Utc $Drill.restoredUtc
+    $until = (ConvertTo-Utc $Drill.recoveredUtc).AddSeconds($slack)
+    # "Communication lost" comes from whichever rule of that kind is in force: the built-in one, or the
+    # "Communication loss" rule in the database, which replaces it.
+    $line = Get-SystemRuleUuid 'sys.line_down'
+    $rows = @($Alarms | Where-Object { $_ -and $(if ($Drill.kind -eq 'meter') { $_.kind -eq 'comm_loss' -and $_.device -eq "mtr-$($Drill.unit)" } else { $_.ruleId -eq $line }) -and $_.startedUtc -ge $from -and $_.startedUtc -le $back.AddSeconds($slack) })
+    if (-not $rows.Count) {
+        if ($Drill.kind -eq 'network' -and ($back - $from).TotalSeconds -lt $Limits.LineDownLimitSeconds) {
+            return New-Check $id $name 'NOT CHECKED' 'the meters were silent for less than the "line down" limit'
+        }
+        return New-Check $id $name 'FAIL' 'no alarm was raised'
+    }
+    if ($rows.Count -gt 1) { return New-Check $id $name 'FAIL' "$($rows.Count) alarms instead of one" }
+    $cleared = $rows[0].clearedUtc
+    if ($null -eq $cleared) { return New-Check $id $name 'FAIL' 'the alarm was never cleared' }
+    if ($cleared -lt $back) { return New-Check $id $name 'FAIL' "the alarm was cleared at $(Format-Utc $cleared), while the meters were still silent" }
+    if ($cleared -gt $until) { return New-Check $id $name 'FAIL' "the alarm was cleared only at $(Format-Utc $cleared)" }
+    return New-Check $id $name 'PASS' "raised $(Format-Utc $rows[0].startedUtc), cleared $(Format-Utc $cleared)"
+}
+
+# The API's process id may change once per drill that stops it (or the PC), and once more if such a drill was
+# interrupted and run again. Samples: {utc, apipid}.
+function Test-ApiRestarts {
+    param([object[]]$Samples, [object[]]$Drills)
+    $name = 'No restart of the API that no drill asked for'
+    $seen = @(@($Samples) | Where-Object { $_ -and $_.apipid } | ForEach-Object { $_.apipid } | Select-Object -Unique).Count
+    if (-not $seen) { return New-Check 'api-restarts' $name 'NOT CHECKED' 'the API process was never seen' }
+    $allowed = 1
+    foreach ($d in @($Drills)) {
+        if (-not $d -or ($d.kind -ne 'api' -and $d.kind -ne 'power')) { continue }
+        if ($d.startedUtc) { $allowed++ }
+        if ($d.PSObject.Properties['restarts']) { $allowed += [int]$d.restarts }
+    }
+    New-Check 'api-restarts' $name $(if ($seen -le $allowed) { 'PASS' } else { 'FAIL' }) "API processes $seen (at most $allowed)"
+}
+
+# Stretches without samples: nothing is known about them. Only the power drill explains one.
+function Test-SampleHoles {
+    param([object[]]$Samples, [object[]]$Drills, [datetime]$StartUtc, [datetime]$EndUtc, $Limits)
+    $name = 'Health and memory were recorded all the time'
+    $windows = Get-Windows -Drills $Drills -Kinds @('power') -PadSeconds ([int](2 * $Limits.SampleSeconds)) -EndUtc $EndUtc
+    $times = @($StartUtc) + @(@($Samples) | Where-Object { $_ } | ForEach-Object { $_.utc } | Sort-Object) + @($EndUtc)
+    $bad = @()
+    for ($i = 1; $i -lt $times.Count; $i++) {
+        $minutes = ($times[$i] - $times[$i - 1]).TotalMinutes
+        if ($minutes -gt $Limits.SampleHoleMinutes -and -not (Test-InWindows $times[$i - 1] $times[$i] $windows $null)) {
+            $bad += "$([int]$minutes) min from $(Format-Utc $times[$i - 1])"
+        }
+    }
+    if ($bad.Count) { return New-Check 'holes' $name 'NOT CHECKED' "no samples for $($bad -join '; ')" }
+    return New-Check 'holes' $name 'PASS' "no hole over $($Limits.SampleHoleMinutes) min"
+}
+
+# How fast the disk of the install folder fills. Samples: {utc, diskfree (MB)}.
+function Get-DiskText {
+    param([AllowEmptyCollection()][object[]]$Samples)
+    $s = @(@($Samples) | Where-Object { $_ -and $_.diskfree } | Sort-Object utc)
+    if (-not $s.Count) { return 'Free disk space was not recorded.' }
+    $first = [double]$s[0].diskfree; $last = [double]$s[-1].diskfree
+    $days = ($s[-1].utc - $s[0].utc).TotalDays
+    $text = [string]::Format($script:Ci, 'Free disk space: {0:0} MB at the start, {1:0} MB at the end', $first, $last)
+    if ($days -ge 1.0 / 24) { $text += [string]::Format($script:Ci, '; used up {0:0} MB per day', ($first - $last) / $days) }
+    return "$text."
 }
 
 # The most rows the collector held in its buffer while this drill ran. Samples: {utc, buffer}.
@@ -680,12 +823,30 @@ function Get-OverallVerdict {
 function New-ResultText {
     param([object[]]$Checks, [hashtable]$Info, $Limits, [object[]]$EnergyRows)
     $overall = Get-OverallVerdict $Checks
-    $t = @("# Rehearsal result: $overall", '')
+    $next = @{
+        PASS       = 'All checks passed. Keep this folder as the proof of the rehearsal.'
+        INCOMPLETE = 'Do not start the pilot until every NOT CHECKED line below is explained. Send this folder to the developer.'
+        FAIL       = 'Do not start the pilot. Send this folder to the developer.'
+    }
+    $t = @("# Rehearsal result: $overall", '', "**What to do next:** $($next[$overall])", '', 'All times are UTC.', '')
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }
     foreach ($k in @('Mode', 'Computer', 'Database', 'Meters', 'Days', 'Start', 'End')) { $t += "- ${k}: $($Info[$k])" }
+    if ($Info['Version']) { $t += "- EMS version: $($Info['Version'])" }
     if ($Info['Skipped']) { $t += "- Unreadable samples skipped: $($Info['Skipped'])" }
+    if ($Info['Disk']) { $t += "- $($Info['Disk'])" }
     $t += @('', '| Result | Check | Detail |', '|---|---|---|')
     foreach ($c in @($Checks)) { $t += "| $($c.verdict) | $($c.name) | $($c.detail -replace '\|', '/') |" }
+    $ran = @($Info['Drills'] | Where-Object { $_ })
+    if ($ran.Count) {
+        $t += @('', '## Drills and hand steps: when each ran', '', '| Drill | What | Started | Put back | Recovered | Note |', '|---|---|---|---|---|---|')
+        $when = { param($v) if ($v) { Format-Utc (ConvertTo-Utc $v) } else { '-' } }
+        foreach ($d in $ran) { $t += "| $($d.id) | $(Get-DrillText $d) | $(& $when $d.startedUtc) | $(& $when $d.restoredUtc) | $(& $when $d.recoveredUtc) | $($d.note -replace '\|', '/') |" }
+    }
+    $again = @($Info['Resumes'] | Where-Object { $_ })
+    if ($again.Count) {
+        $t += @('', '## Continued after a restart or a closed window', '')
+        foreach ($r in $again) { $t += "- $(Format-Utc (ConvertTo-Utc $r.utc)): continued after $([int][math]::Round($r.awaySeconds / 60)) min away" }
+    }
     $rows = @($EnergyRows | Where-Object { $_ })
     if ($rows.Count) {
         $t += @('', '## Energy, meter by meter', '', "Allowed difference: $($Limits.EnergyToleranceWh) Wh.", '', '| Meter | Simulator produced (Wh) | API reports (Wh) | Difference (Wh) |', '|---|---|---|---|')

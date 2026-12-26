@@ -127,6 +127,13 @@ Describe 'schedule' {
         foreach ($d in @($short | Where-Object { $_.kind -eq 'network' })) { ($d.durationMin -ge 2) | Should Be $true }
         @((New-Schedule -Days 7) | Where-Object { $_.kind -eq 'network' })[0].durationMin | Should Be 6
     }
+    It 'puts a hand drill two hours into its day, before the other drills of that day' {
+        $hand = @($s | Where-Object { $_.manual })
+        ($hand | ForEach-Object { $_.offsetMin - ($_.day - 1) * 1440 }) -join ',' | Should Be '120,120'
+        foreach ($h in $hand) {
+            @($s | Where-Object { -not $_.manual -and $_.day -eq $h.day -and $_.offsetMin -le $h.offsetMin }).Count | Should Be 0
+        }
+    }
     It 'takes different meters off' {
         $u = @($s | Where-Object { $_.kind -eq 'meter' } | ForEach-Object { $_.unit })
         $u[0] | Should Not Be $u[1]
@@ -164,6 +171,18 @@ Describe 'resume after a restart' {
             $st.drills[0].powerCut | Should Be $seen
         }
     }
+    It 'notes every continuation with its time and how long the script was away' {
+        $st = New-State (New-Drill 'meter' 'done')
+        $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
+        $null = Resolve-Resume -State $st -NowUtc (At 112) -BootUtc (At 1)
+        (@($st.resumes) | ForEach-Object { "$($_.utc)=$($_.awaySeconds)" }) -join ',' | Should Be "$(Format-Utc (At 110))=600,$(Format-Utc (At 112))=120"
+    }
+    It 'does not count a restart after the end of the run' {
+        $st = New-State (New-Drill 'meter' 'done')
+        $st | Add-Member -NotePropertyName endUtc -NotePropertyValue (Format-Utc (At 99))
+        $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105)
+        @($st.unplannedRestarts | Where-Object { $_ }).Count | Should Be 0
+    }
     It 'records a restart nobody asked for' {
         $st = New-State (New-Drill 'meter' 'done')
         $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105)
@@ -188,6 +207,14 @@ Describe 'resume after a restart' {
 }
 
 Describe 'state file' {
+    It 'keeps letters like u with two dots' {
+        $u = [string][char]0x00FC
+        $d = Join-Path $env:TEMP ("e2a-$u-" + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
+        $f = Join-Path $d 'state.json'
+        Save-RunState ([pscustomobject]@{ finished = $false; folder = "C:\M$($u)ller" }) $f
+        (Read-RunState $f).folder | Should Be "C:\M$($u)ller"
+        Remove-Item -LiteralPath $d -Recurse -Force
+    }
     It 'falls back to the copy before when the last one is lost or cut short' {
         $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
         $f = Join-Path $d 'state.json'
@@ -260,6 +287,13 @@ Describe 'sample file' {
             $r.Skipped | Should Be 1
             @($r.Samples).Count | Should Be 2
         }
+    }
+    It 'reads a row with the free disk space, and says how fast the disk fills' {
+        $r = Read-Damaged "$header,diskfree`r`n$good,50000`r`n2027-01-03T09:00:00.000Z,1,1798794000,1000,1,0,0,10,1,42,2000,100,48000`r`n"
+        $r.Skipped | Should Be 0
+        $r.Samples[0].diskfree | Should Be '50000'
+        Get-DiskText $r.Samples | Should Match '1000 MB per day'
+        Get-DiskText @() | Should Match 'not recorded'
     }
     It 'keeps the columns in place when the collector does not answer' {
         $row = ConvertTo-SampleRow @('t', 0, $null, $null, $null, $null, $null, $null, 1, 42, 100)
@@ -480,6 +514,98 @@ Describe 'verdict: memory, health, counts, drills, overall' {
         $d.status = 'done'; $d.recovered = $false
         (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
     }
+    It 'knows the ids of the two built-in alarm rules it looks for' {
+        Get-SystemRuleUuid 'sys.comm_lost' | Should Be '8bac8370-cad7-5df1-b5e0-a9d21f6886df'
+        Get-SystemRuleUuid 'sys.line_down' | Should Be '873d5ff1-3a78-5ecb-a801-770efd725597'
+    }
+    function New-Alarm($rule, $device, $start, $clear) {
+        $c = $null; if ($null -ne $clear) { $c = At $clear }
+        [pscustomobject]@{ ruleId = (Get-SystemRuleUuid $rule); kind = $(if ($rule -eq 'sys.comm_lost') { 'comm_loss' } else { 'system' }); device = $device; startedUtc = (At $start); clearedUtc = $c }
+    }
+    $off = [pscustomobject]@{ id = 5; day = 1; kind = 'meter'; unit = 11; status = 'done'; recovered = $true; note = ''
+        startedUtc = (Format-Utc (At 10)); restoredUtc = (Format-Utc (At 40)); recoveredUtc = (Format-Utc (At 41)) }
+    It 'wants one alarm for a meter that was off, raised in the drill and cleared after it' {
+        $good = New-Alarm 'sys.comm_lost' 'mtr-11' 10.5 40.2
+        (Test-DrillAlarm -Drill $off -Alarms @($good) -Limits $lim).verdict | Should Be 'PASS'
+        foreach ($rows in @(), @((New-Alarm 'sys.comm_lost' 'mtr-12' 10.5 40.2)), @((New-Alarm 'sys.comm_lost' 'mtr-11' 60 61)), @((New-Alarm 'sys.comm_lost' 'mtr-11' 10.5 $null)),
+            @((New-Alarm 'sys.comm_lost' 'mtr-11' 10.5 20)), @((New-Alarm 'sys.comm_lost' 'mtr-11' 10.5 300)), @($good, (New-Alarm 'sys.comm_lost' 'mtr-11' 20 40.3))) {
+            (Test-DrillAlarm -Drill $off -Alarms @($rows) -Limits $lim).verdict | Should Be 'FAIL'
+        }
+        (Test-DrillAlarm -Drill $off -Alarms $null -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'takes the alarm of the "Communication loss" rule an installed EMS carries, not only the built-in one' {
+        # With such a rule in the database the alarm engine leaves the built-in comm_lost rule out.
+        $a = New-Alarm 'sys.comm_lost' 'mtr-11' 10.5 40.2; $a.ruleId = '96c5fee5-e916-4320-a1d5-48bedfdb89dd'
+        (Test-DrillAlarm -Drill $off -Alarms @($a) -Limits $lim).verdict | Should Be 'PASS'
+        $a.kind = 'stale'
+        (Test-DrillAlarm -Drill $off -Alarms @($a) -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'wants the line down alarm in the network drill' {
+        $n = $off.PSObject.Copy(); $n.kind = 'network'; $n.unit = $null
+        (Test-DrillAlarm -Drill $n -Alarms @((New-Alarm 'sys.line_down' '' 14 40.2)) -Limits $lim).verdict | Should Be 'PASS'
+        (Test-DrillAlarm -Drill $n -Alarms @() -Limits $lim).verdict | Should Be 'FAIL'
+        $n.restoredUtc = Format-Utc (At 12); $n.recoveredUtc = Format-Utc (At 13)
+        (Test-DrillAlarm -Drill $n -Alarms @() -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'asks for no alarm in the other drills, and judges none that did not run' {
+        $d = $off.PSObject.Copy(); $d.kind = 'api'
+        Test-DrillAlarm -Drill $d -Alarms @() -Limits $lim | Should Be $null
+        $d.kind = 'meter'; $d.status = 'skipped'
+        (Test-DrillAlarm -Drill $d -Alarms @() -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    function New-ApiSamples([string[]]$pids) { $i = 0; @($pids | ForEach-Object { $i++; [pscustomobject]@{ utc = (At $i); apipid = $_ } }) }
+    It 'fails when the API restarted more often than the drills asked' {
+        $d = @([pscustomobject]@{ kind = 'api'; startedUtc = (Format-Utc (At 1)); restarts = 0 })
+        (Test-ApiRestarts -Samples (New-ApiSamples '10', '10', '', '22') -Drills $d).verdict | Should Be 'PASS'
+        (Test-ApiRestarts -Samples (New-ApiSamples '10', '22', '31') -Drills $d).verdict | Should Be 'FAIL'
+        (Test-ApiRestarts -Samples @() -Drills $d).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'says NOT CHECKED for a hole of over 5 minutes in the samples, except in the power drill' {
+        $some = @(0..10 + 30..60 | ForEach-Object { [pscustomobject]@{ utc = (At $_) } })
+        $a = @{ Samples = $some; StartUtc = (At 0); EndUtc = (At 60); Limits = $lim }
+        $r = Test-SampleHoles @a -Drills @()
+        $r.verdict | Should Be 'NOT CHECKED'
+        $r.detail | Should Match '20 min'
+        $p = [pscustomobject]@{ kind = 'power'; status = 'done'; startedUtc = (Format-Utc (At 10)); restoredUtc = (Format-Utc (At 30)); recoveredUtc = (Format-Utc (At 30)) }
+        (Test-SampleHoles @a -Drills @($p)).verdict | Should Be 'PASS'
+        (Test-SampleHoles -Samples $some -StartUtc (At 0) -EndUtc (At 75) -Limits $lim -Drills @($p)).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'tries a question up to 5 times, then gives up' {
+        $script:calls = 0
+        Invoke-Retry -Tries 5 -WaitSeconds 0 -Action { $script:calls++; if ($script:calls -lt 3) { throw 'slow' }; 'answer' } | Should Be 'answer'
+        $script:calls | Should Be 3
+        $script:calls = 0
+        { Invoke-Retry -Tries 5 -WaitSeconds 0 -Action { $script:calls++; throw 'slow' } } | Should Throw
+        $script:calls | Should Be 5
+    }
+    It 'names every difference between the timed jobs of the database and this version' {
+        @(Get-JobDifference @(Get-ExpectedJobs)).Count | Should Be 0
+        $d = @(Get-JobDifference (@(Get-ExpectedJobs | Select-Object -Skip 1) + 'new_job')) -join '; '
+        $d | Should Be 'ems_energy_recent_job is missing; new_job is not expected'
+    }
+    It 'refuses a server that holds another database' {
+        @(Get-OtherDatabaseProblem @('postgres', 'ems_rehearsal') 'ems_rehearsal').Count | Should Be 0
+        Get-OtherDatabaseProblem @('postgres', 'ems_rehearsal', 'ems_site') 'ems_rehearsal' | Should Match 'ems_site'
+    }
+    It 'says in the result what to do next, the version, when each drill ran and each continuation' {
+        $drills = @([pscustomobject]@{ id = 1; day = 1; kind = 'cable'; unit = $null; startedUtc = (Format-Utc (At 1)); restoredUtc = (Format-Utc (At 2)); recoveredUtc = (Format-Utc (At 3)); note = 'confirmed by a person' })
+        $info = @{ Mode = 'Real'; Version = 'v9.9.9'; Drills = $drills; Resumes = @([pscustomobject]@{ utc = (Format-Utc (At 5)); awaySeconds = 600 }); Disk = 'disk text' }
+        $t = New-ResultText -Checks @(New-Check a a 'FAIL') -Info $info -Limits $lim
+        $t | Should Match 'Do not start the pilot. Send this folder to the developer.'
+        $t | Should Match 'EMS version: v9.9.9'
+        $t | Should Match 'All times are UTC'
+        $t | Should Match '\| 1 \| network cable unplugged \(by a person\) \| 2027-01-01T09:01:00.000Z \| 2027-01-01T09:02:00.000Z \| 2027-01-01T09:03:00.000Z \| confirmed by a person \|'
+        $t | Should Match '2027-01-01T09:05:00.000Z: continued after 10 min away'
+        $t | Should Match 'disk text'
+        New-ResultText -Checks @(New-Check a a 'NOT CHECKED') -Info @{ Mode = 'Real' } -Limits $lim | Should Match 'Do not start the pilot until'
+        New-ResultText -Checks @(New-Check a a 'PASS') -Info @{ Mode = 'Real' } -Limits $lim | Should Not Match 'Do not start'
+    }
+    It 'asks for the power readings too, not only the energy counters' {
+        $q = Get-ReadingsQuery -Table 'sample' -Key 'p_total' -InRun "time >= 'a'"
+        $q | Should Match 'FROM sample c JOIN tag t'
+        $q | Should Match "t.key = 'p_total' AND c.quality = 0 AND c.time >= 'a'"
+        (Test-Gaps -Id 'gaps-power' -Name 'x' -Gaps @() -PerDevice @() -Drills @() -Meters 10 -StartUtc (At 0) -EndUtc (At 60) -Limits $lim).id | Should Be 'gaps-power'
+    }
     It 'is FAIL over INCOMPLETE over PASS' {
         $p = New-Check a a 'PASS'; $n = New-Check b b 'NOT CHECKED'; $f = New-Check c c 'FAIL'
         Get-OverallVerdict @($p, $p) | Should Be 'PASS'
@@ -541,6 +667,17 @@ Describe 'the script itself' {
     }
 }
 
+Describe 'the script reads database rows' {
+    # these return their rows as one array: piped straight on, the next step would get all rows as one
+    It 'never pipes a database answer on before putting it in a variable or brackets' {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'rehearsal.ps1'), [ref]$null, [ref]$null)
+        $bad = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.PipelineAst] -and $n.PipelineElements.Count -gt 1 -and
+                    $n.PipelineElements[0] -is [Management.Automation.Language.CommandAst] -and
+                    'Invoke-Sql', 'Get-TimedJobs', 'Get-ForeignList' -contains $n.PipelineElements[0].GetCommandName() }, $true))
+        (@($bad | ForEach-Object { $_.Extent.StartLineNumber }) -join ', ') | Should Be ''
+    }
+}
+
 Describe 'the script and ports in use' {
     $script = Join-Path $PSScriptRoot 'rehearsal.ps1'
     It 'refuses and sends nothing when something already listens on the control port' {
@@ -570,6 +707,20 @@ Describe 'the script and ports in use' {
             $said[0] | Should Match 'latest\.txt names no run folder.*-RunFolder'
             $said[1] | Should Be $said[0]
             $said[2] | Should Be $said[0]
+        } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $data -Recurse -Force }
+    }
+    It 'finds a run in a folder with letters like u with two dots' {
+        $u = [string][char]0x00FC
+        $data = Join-Path $env:TEMP ("e2a-$u-" + [guid]::NewGuid()); $run = "$data\QtecEMS-Rehearsal\run"
+        $null = New-Item -ItemType Directory -Path $run
+        Set-Content -LiteralPath "$run\state.json" -Value '{"finished": true}'
+        Set-Content -LiteralPath "$run\result.json" -Value '{"overall": "PASS"}'
+        $old = $env:ProgramData
+        try {
+            $env:ProgramData = $data
+            Write-Flushed "$data\QtecEMS-Rehearsal\latest.txt" "$run`r`n"
+            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume
+            $LASTEXITCODE | Should Be 0
         } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $data -Recurse -Force }
     }
     It 'returns the saved result of a finished run, not 0' {
@@ -712,7 +863,7 @@ class Program {
             settings = [ordered]@{ Database = 'ems_rehearsal'; InstallFolder = "$d\install"; Days = 2; Meters = 10; ApiPort = 39432; HealthPort = 39433; SimPort = 39430; ControlPort = 39431
                 SimExe = "$tools\fakesim.exe"; PsqlPath = "$tools\fakepsql.exe"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; ServiceHook = $hook
                 MinutesPerDay = $MinutesPerDay; MaxRunMinutes = $MaxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 39434 }
-            limits = [ordered]@{ SettleMinutes = 0; SampleSeconds = 2 }
+            limits = [ordered]@{ SettleMinutes = 0; SampleSeconds = 2; EnergyRetrySeconds = 0 }
             drills = @($Drills) }
         if (-not $EndUtc) { $state.markB = $null }
         Set-Content -LiteralPath (Join-Path $d 'state.json') -Value ($state | ConvertTo-Json -Depth 6) -Encoding UTF8
@@ -747,13 +898,41 @@ class Program {
         } finally { Remove-Case $c }
     }
     It 'deletes the saved login when the run is finished' {
+        # stands in for the API: every question gets an empty answer
+        $apiDir = New-Temp
+        $api = Start-TestShell $apiDir 'api' @"
+`$l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 39432); `$l.Start()
+Set-Content '$apiDir\ready' 1
+`$until = (Get-Date).AddSeconds(90)
+while ((Get-Date) -lt `$until) {
+    if (-not `$l.Pending()) { Start-Sleep -Milliseconds 50; continue }
+    `$c = `$l.AcceptTcpClient(); `$s = `$c.GetStream(); `$r = New-Object IO.StreamReader(`$s)
+    while (`$r.ReadLine()) { }
+    `$body = '{"devices":[]}'
+    `$b = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK``r``nContent-Type: application/json``r``nContent-Length: `$(`$body.Length)``r``nConnection: close``r``n``r``n`$body")
+    `$s.Write(`$b, 0, `$b.Length); `$s.Flush(); `$c.Close()
+}
+"@
+        for ($i = 0; $i -lt 100 -and -not (Test-Path "$apiDir\ready"); $i++) { Start-Sleep -Milliseconds 200 }
         $c = Start-Case -Drills @() -MaxRunMinutes 120 -EndUtc (Format-Utc ([datetime]::UtcNow))
         # what a power cut can leave at the end of samples.csv: zeros with no line end
         [IO.File]::WriteAllText((Join-Path $c.Dir 'samples.csv'), "utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb`r`n" + ([string][char]0 * 60))
         try {
             Wait-Exit $c.Run 90 | Should Be 1
-            Get-Content -LiteralPath (Join-Path $c.Dir 'result.md') -Raw | Should Match 'Unreadable samples skipped: 1'
+            $text = Get-Content -LiteralPath (Join-Path $c.Dir 'result.md') -Raw
+            $text | Should Match 'Unreadable samples skipped: 1'
+            $text | Should Match 'continued after \d+ min away'
             Test-Path -LiteralPath (Join-Path $c.Dir 'api-login.dat') | Should Be $false
+        } finally { Remove-Case $c; if (-not $api.HasExited) { $api.Kill(); $api.WaitForExit() }; Remove-Item -LiteralPath $apiDir -Recurse -Force }
+    }
+    It 'stops without finishing when the energy figures never answer, so -Resume can work it out' {
+        $c = Start-Case -Drills @() -MaxRunMinutes 120 -EndUtc (Format-Utc ([datetime]::UtcNow))
+        try {
+            Wait-Exit $c.Run 90 | Should Be 2
+            (Read-RunState (Join-Path $c.Dir 'state.json')).finished | Should Be $false
+            Test-Path -LiteralPath (Join-Path $c.Dir 'result.md') | Should Be $false
+            Test-Path -LiteralPath (Join-Path $c.Dir 'api-login.dat') | Should Be $true
+            Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw | Should Match 'Run -Resume'
         } finally { Remove-Case $c }
     }
     Remove-Item -LiteralPath $tools -Recurse -Force

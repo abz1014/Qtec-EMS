@@ -78,7 +78,7 @@ function Get-LatestRunFolder {
     # an empty or damaged file (a power cut) gets one clear answer
     $folder = $null
     try {
-        $line = "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim()
+        $line = "$(Get-Content -LiteralPath $f -TotalCount 1 -Encoding UTF8)".Trim()
         if ($line -and (Test-Path -LiteralPath $line -PathType Container)) { $folder = $line }
     } catch { }
     if (-not $folder) {
@@ -103,7 +103,7 @@ if ($Resume) {
     $state = Read-RunState (Join-Path $RunFolder 'state.json')
     if ($state.finished) {
         $overall = $null
-        try { $overall = (Get-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Raw -ErrorAction Stop | ConvertFrom-Json).overall } catch { }
+        try { $overall = (Get-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).overall } catch { }
         if ($overall) { Write-Host "That run is finished: $overall. Result: $(Join-Path $RunFolder 'result.md')" }
         else { Write-Host "That run had finished, but result.json is missing or damaged, so its result cannot be shown. Look at result.md and rehearsal.log in $RunFolder" }
         exit $(if ($overall -eq 'PASS') { 0 } else { 1 })
@@ -137,7 +137,7 @@ if ($WriteSiteConfig) {
 }
 
 # ------------------------------------------------------------------ guards
-function Read-IfPresent([string]$p) { try { if (Test-Path -LiteralPath $p) { return Get-Content -LiteralPath $p -Raw } } catch { }; return $null }
+function Read-IfPresent([string]$p) { try { if (Test-Path -LiteralPath $p) { return Get-Content -LiteralPath $p -Raw -Encoding UTF8 } } catch { }; return $null }
 function Get-PortOwner([int]$port) {
     $c = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
     if (-not $c.Count) { return $null }
@@ -385,6 +385,10 @@ function Get-ForeignList {
     return , (Get-ForeignDevices -Rows $rows -Meters $Meters)
 }
 
+# Free space in MB on the disk of the install folder, $null when it cannot be read.
+function Get-DiskFreeMB {
+    try { return [long]((New-Object IO.DriveInfo([IO.Path]::GetPathRoot($InstallFolder))).AvailableFreeSpace / 1MB) } catch { return $null }
+}
 function Write-Sample {
     $m = Get-Metrics
     $api = Test-ApiHealth
@@ -393,9 +397,21 @@ function Write-Sample {
     if ($m) { foreach ($k in @($c.Keys)) { $c[$k] = $m.$k } }
     $procId = $null; $procBytes = $null
     if ($apiProc) { $procId = $apiProc.Id; $procBytes = $apiProc.WorkingSet64 }
-    $row = ConvertTo-SampleRow @((Format-Utc ([datetime]::UtcNow)), [int]($null -ne $m), $c.start, $c.rss, $c.dbUp, $c.buffer, $c.dropped, $c.online, [int]$api, $procId, $procBytes, [int]([Diagnostics.Process]::GetCurrentProcess().PrivateMemorySize64 / 1MB))
-    if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb' -Encoding ascii }
+    $row = ConvertTo-SampleRow @((Format-Utc ([datetime]::UtcNow)), [int]($null -ne $m), $c.start, $c.rss, $c.dbUp, $c.buffer, $c.dropped, $c.online, [int]$api, $procId, $procBytes, [int]([Diagnostics.Process]::GetCurrentProcess().PrivateMemorySize64 / 1MB), (Get-DiskFreeMB))
+    if (-not (Test-Path -LiteralPath $SamplesFile)) { Set-Content -LiteralPath $SamplesFile -Value 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb,diskfree' -Encoding ascii }
     Add-Content -LiteralPath $SamplesFile -Value $row -Encoding ascii
+}
+
+# The timed jobs of the database as it is now.
+function Get-TimedJobs {
+    $rows = Invoke-Sql @"
+SELECT j.job_id, j.proc_name, coalesce(j.hypertable_name, ''), extract(epoch FROM j.schedule_interval), j.scheduled, coalesce(s.last_run_status, ''),
+       CASE WHEN isfinite(s.last_successful_finish) THEN extract(epoch FROM s.last_successful_finish) END
+  FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id)
+ WHERE j.job_id >= 1000 ORDER BY j.job_id;
+"@
+    return , @($rows | ForEach-Object { [pscustomobject]@{ id = $_[0]; name = $_[1]; table = $_[2]; intervalSeconds = [double]::Parse($_[3], [Globalization.CultureInfo]::InvariantCulture)
+                scheduled = ($_[4] -eq 't'); status = $_[5]; lastSuccessUtc = $(if ($_[6]) { ConvertFrom-Epoch $_[6] } else { $null }) } })
 }
 
 # ------------------------------------------------------------------- drills
@@ -511,6 +527,7 @@ function Get-HourFloor([datetime]$t) { New-Object DateTime($t.Year, $t.Month, $t
 
 $script:EnergyRows = @()
 $script:SkippedSamples = 0
+$script:DiskText = ''
 function Get-Checks {
     $start = ConvertTo-Utc $state.startUtc
     $end = ConvertTo-Utc $state.endUtc
@@ -542,6 +559,9 @@ function Get-Checks {
     if ($lastBuf) { $checks += Test-Count 'buffer-empty' 'Buffer empty at the end' ([long][double]$lastBuf.buffer) 0 }
     else { $checks += New-Check 'buffer-empty' 'Buffer empty at the end' 'NOT CHECKED' 'collector never answered' }
 
+    $checks += Test-ApiRestarts -Samples $samples -Drills $drills
+    $checks += Test-SampleHoles -Samples $samples -Drills $drills -StartUtc $start -EndUtc $end -Limits $lim
+
     $checks += Test-Memory -Id 'memory-collector' -Name 'Collector memory flat' -Limits $lim `
         -Samples @($samples | Where-Object { $_.rss } | ForEach-Object { [pscustomobject]@{ utc = $_.utc; start = $_.start; bytes = [double]$_.rss } })
     $checks += Test-Memory -Id 'memory-api' -Name 'API memory flat' -Limits $lim `
@@ -553,16 +573,19 @@ function Get-Checks {
     $dup = Invoke-Sql (Get-DuplicateQuery $inRun)
     $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) $lim.MaxDuplicates
 
-    $readings = "SELECT t.device_id, c.tag_id, c.time FROM counter_reading c JOIN tag t ON t.id = c.tag_id WHERE t.key = 'e_act_del' AND c.quality = 0"
-    $gapRows = Invoke-Sql @"
+    foreach ($g in @(@{ table = 'counter_reading'; key = 'e_act_del'; id = 'gaps'; name = 'No gaps in the energy counters outside the drills' },
+            @{ table = 'sample'; key = 'p_total'; id = 'gaps-power'; name = 'No gaps in the power readings outside the drills' })) {
+        $readings = Get-ReadingsQuery -Table $g.table -Key $g.key -InRun $inRun
+        $gapRows = Invoke-Sql @"
 SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
-  SELECT device_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r) g
+  SELECT device_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($readings) r) g
  WHERE time - p > make_interval(secs => $([int]$lim.GapLimitSeconds)) LIMIT 10000;
 "@
-    $gaps = @($gapRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; from = ConvertFrom-Epoch $_[1]; to = ConvertFrom-Epoch $_[2] } })
-    $edgeRows = Invoke-Sql "SELECT device_id, extract(epoch FROM min(time)), extract(epoch FROM max(time)) FROM ($readings AND c.$($inRun -replace ' AND ', ' AND c.')) r GROUP BY device_id;"
-    $edges = @($edgeRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; first = ConvertFrom-Epoch $_[1]; last = ConvertFrom-Epoch $_[2] } })
-    $checks += Test-Gaps -Gaps $gaps -PerDevice $edges -Drills $drills -Meters $Meters -StartUtc $start -EndUtc $end -Limits $lim
+        $gaps = @($gapRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; from = ConvertFrom-Epoch $_[1]; to = ConvertFrom-Epoch $_[2] } })
+        $edgeRows = Invoke-Sql "SELECT device_id, extract(epoch FROM min(time)), extract(epoch FROM max(time)) FROM ($readings) r GROUP BY device_id;"
+        $edges = @($edgeRows | ForEach-Object { [pscustomobject]@{ device = $_[0]; first = ConvertFrom-Epoch $_[1]; last = ConvertFrom-Epoch $_[2] } })
+        $checks += Test-Gaps -Id $g.id -Name $g.name -Gaps $gaps -PerDevice $edges -Drills $drills -Meters $Meters -StartUtc $start -EndUtc $end -Limits $lim
+    }
 
     $resets = Invoke-Sql "SELECT count(*) FROM event WHERE kind = 'counter_reset' AND $inRun;"
     $checks += Test-Count 'resets' 'No counter reset events' ([long]$resets[0][0]) $lim.MaxCounterResets
@@ -574,29 +597,33 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
     if ($MinutesPerDay -eq 1440 -and $state.markA -and $state.markB) { $wa = ConvertTo-Utc $state.markA.at; $wb = ConvertTo-Utc $state.markB.at }
     $ids = @(Get-UnitIds $Meters | ForEach-Object { "mtr-$_" })
     $apiKwh = @{}
+    # one slow answer must not spoil a week: asked several times; if it never answers, the run stays unfinished
+    $path = "/energy/nodes?deviceId=$($ids -join ',')&from=$(& $iso $wa)&to=$(& $iso $wb)&grain=hour"
     try {
-        $e = Get-Api "/energy/nodes?deviceId=$($ids -join ',')&from=$(& $iso $wa)&to=$(& $iso $wb)&grain=hour"
-        foreach ($d in @($e.devices)) { $apiKwh[$d.deviceId] = $d.total }
-        $energy = Test-Energy -From $state.markA.wh -To $state.markB.wh -Api $apiKwh -Meters $Meters -Limits $lim
-        $checks += $energy.Check
-        $script:EnergyRows = $energy.Rows
+        $e = Invoke-Retry -Tries $lim.EnergyTries -WaitSeconds $lim.EnergyRetrySeconds -Action { Get-Api $path } `
+            -OnError { param($n, $err) Log "the energy figures did not answer (try $n of $($lim.EnergyTries)): $($err.Exception.Message)" }
     } catch {
-        $checks += New-Check 'energy' "Energy from the API equals what the simulators counted" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
+        throw "the energy figures could not be read: $($_.Exception.Message). No result is written. Run -Resume when the API answers, to work out the result again."
     }
+    foreach ($d in @($e.devices)) { $apiKwh[$d.deviceId] = $d.total }
+    $energy = Test-Energy -From $state.markA.wh -To $state.markB.wh -Api $apiKwh -Meters $Meters -Limits $lim
+    $checks += $energy.Check
+    $script:EnergyRows = $energy.Rows
 
+    try { $checks += Test-Jobs -Jobs (Get-TimedJobs) -StartUtc $start -NowUtc ([datetime]::UtcNow) }
+    catch { $checks += New-Check 'jobs' 'The database ran its timed jobs by itself' 'NOT CHECKED' "the jobs could not be read: $($_.Exception.Message)" }
+
+    $alarms = $null
     try {
-        $jobRows = Invoke-Sql @"
-SELECT j.job_id, j.proc_name, coalesce(j.hypertable_name, ''), extract(epoch FROM j.schedule_interval), j.scheduled, coalesce(s.last_run_status, ''),
-       CASE WHEN isfinite(s.last_successful_finish) THEN extract(epoch FROM s.last_successful_finish) END
-  FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id)
- WHERE j.job_id >= 1000 ORDER BY j.job_id;
+        $line = Get-SystemRuleUuid 'sys.line_down'
+        $alarmRows = Invoke-Sql @"
+SELECT rule_id, kind, device_id, extract(epoch FROM started_at), CASE WHEN cleared_at IS NOT NULL THEN extract(epoch FROM cleared_at) END
+  FROM app.alarm WHERE (kind = 'comm_loss' OR rule_id = '$line') AND started_at >= '$(& $iso $start)' AND started_at <= '$(& $iso $end)' ORDER BY started_at LIMIT 100000;
 "@
-        $jobs = @($jobRows | ForEach-Object { [pscustomobject]@{ id = $_[0]; name = $_[1]; table = $_[2]; intervalSeconds = [double]::Parse($_[3], [Globalization.CultureInfo]::InvariantCulture)
-                    scheduled = ($_[4] -eq 't'); status = $_[5]; lastSuccessUtc = $(if ($_[6]) { ConvertFrom-Epoch $_[6] } else { $null }) } })
-        $checks += Test-Jobs -Jobs $jobs -StartUtc $start -NowUtc ([datetime]::UtcNow)
-    } catch {
-        $checks += New-Check 'jobs' 'The database ran its timed jobs by itself' 'NOT CHECKED' "the jobs could not be read: $($_.Exception.Message)"
-    }
+        $alarms = @($alarmRows | ForEach-Object { [pscustomobject]@{ ruleId = $_[0]; kind = $_[1]; device = $_[2]; startedUtc = ConvertFrom-Epoch $_[3]; clearedUtc = $(if ($_[4]) { ConvertFrom-Epoch $_[4] } else { $null }) } })
+    } catch { Log "the alarms could not be read: $($_.Exception.Message)" }
+    foreach ($d in $drills) { $c = Test-DrillAlarm -Drill $d -Alarms $alarms -Limits $lim; if ($c) { $checks += $c } }
+    $script:DiskText = Get-DiskText $samples
 
     $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun ORDER BY time LIMIT 100000;"
     $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
@@ -614,6 +641,11 @@ function Test-UnexpectedShutdown([datetime]$BootUtc) {
     return $false
 }
 
+function Get-EmsVersion {
+    try { return "$((Get-Content -LiteralPath (Join-Path $InstallFolder 'VERSION.json') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json).version)" }
+    catch { return 'unknown (no VERSION.json in the install folder)' }
+}
+
 # --------------------------------------------------------------------- run
 $exit = 2
 try {
@@ -624,6 +656,12 @@ try {
         Log "rehearsal ($mode) in $RunFolder"
         Log (Get-StopListText $DbService -Simulated:($mode -eq 'Simulated'))
         Set-Step 'start of the run'
+        if ($mode -eq 'Real') {
+            $rows = Invoke-Sql 'SELECT datname FROM pg_database WHERE NOT datistemplate;'
+            $names = @($rows | ForEach-Object { $_[0] })
+            $other = Get-OtherDatabaseProblem $names $Database
+            if ($other) { throw $other }
+        }
         Start-Sim
         # a short test compares whole hours that begin before the first mark, so the meters stay still from the start
         if ($MinutesPerDay -ne 1440) { Set-SimLoad '0' }
@@ -635,6 +673,8 @@ try {
             if (-not $ready) { Start-Sleep -Seconds 3 }
         }
         if (-not $ready) { throw "not ready: the collector must be running with $Meters meters online and the database up, and the API healthy" }
+        $differences = @(Get-JobDifference @((Get-TimedJobs) | ForEach-Object { if ($_.table) { "$($_.name) on $($_.table)" } else { $_.name } }))
+        if ($differences.Count) { throw "the timed jobs of the database are not those of this version: $($differences -join '; '). Use a fresh install of this version." }
         if ($ApiUser) { Connect-Api }
         $null = Get-Api "/energy/nodes?deviceId=mtr-10&from=$(Format-Utc (Get-HourFloor ([datetime]::UtcNow)))&to=$(Format-Utc (Get-HourFloor ([datetime]::UtcNow).AddHours(1)))&grain=hour"
         $foreign = Get-ForeignList
@@ -642,19 +682,10 @@ try {
         $now = [datetime]::UtcNow
         $state = [pscustomobject]@{
             mode = $mode; computerName = $env:COMPUTERNAME; startUtc = Format-Utc $now; endUtc = $null; finished = $false
-            lastHeartbeatUtc = Format-Utc $now; markA = (New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440)); markB = $null; unplannedRestarts = @(); settings = $settings; limits = $lim; drills = $schedule
+            lastHeartbeatUtc = Format-Utc $now; markA = (New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440)); markB = $null; unplannedRestarts = @(); resumes = @(); settings = $settings; limits = $lim; drills = $schedule
         }
         Save-State
         $state = Read-RunState $StateFile
-        if ($mode -eq 'Real') {
-            # continue by itself when the same user signs in again after a restart
-            $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Resume -RunFolder `"$RunFolder`""
-            $who = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $who
-            $principal = New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Highest
-            $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([timespan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-            $null = Register-ScheduledTask -TaskName $ResumeTask -Action $action -Trigger $trigger -Principal $principal -Settings $set -Force
-        }
     } else {
         Set-Step 'continuing the run'
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
@@ -667,6 +698,16 @@ try {
         Start-Sim
         Restore-All $r.Restore
         Save-State
+    }
+    # registered again on every -Resume, so the next restart is still followed by a continuation
+    if ($mode -eq 'Real') {
+        # continue by itself when the same user signs in again after a restart
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Resume -RunFolder `"$RunFolder`""
+        $who = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $trigger = New-ScheduledTaskTrigger -AtLogOn -User $who
+        $principal = New-ScheduledTaskPrincipal -UserId $who -LogonType Interactive -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([timespan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+        $null = Register-ScheduledTask -TaskName $ResumeTask -Action $action -Trigger $trigger -Principal $principal -Settings $set -Force
     }
 
     if ($mode -eq 'Real') { Log 'Leave this window open. Do not let the PC sleep.' }
@@ -705,9 +746,10 @@ try {
     Set-Step 'working out the result'
     $checks = Get-Checks
     $overall = Get-OverallVerdict $checks
-    $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc; Skipped = $script:SkippedSamples }
+    $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc; Skipped = $script:SkippedSamples; Drills = $state.drills; Disk = $script:DiskText
+        Resumes = $(if ($state.PSObject.Properties['resumes']) { $state.resumes }); Version = (Get-EmsVersion) }
     Write-Flushed (Join-Path $RunFolder 'result.md') (New-ResultText -Checks $checks -Info $info -Limits $lim -EnergyRows $script:EnergyRows)
-    Write-Flushed (Join-Path $RunFolder 'result.json') ([ordered]@{ overall = $overall; mode = $mode; checks = $checks; energy = @($script:EnergyRows); limits = $lim; skippedSamples = $script:SkippedSamples } | ConvertTo-Json -Depth 5)
+    Write-Flushed (Join-Path $RunFolder 'result.json') ([ordered]@{ overall = $overall; mode = $mode; checks = $checks; energy = @($script:EnergyRows); limits = $lim; skippedSamples = $script:SkippedSamples; version = $info.Version; drills = $info.Drills; resumes = @($info.Resumes); disk = $script:DiskText } | ConvertTo-Json -Depth 5)
     $state.finished = $true
     Save-State
     Remove-Item -LiteralPath (Join-Path $RunFolder 'api-login.dat'), (Join-Path $RunFolder 'query.sql') -Force -ErrorAction SilentlyContinue
