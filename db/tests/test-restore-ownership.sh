@@ -226,6 +226,8 @@ done
 
 env PGHOSTADDR=192.0.2.1 PGCONNECT_TIMEOUT=5 "$scripts/apply-migrations.sh" "$(dsn "$src")" up >"$work/out" 2>&1 ||
   fail "apply-migrations.sh with PGHOSTADDR set"
+env PGSERVICE=e2t_elsewhere PGSERVICEFILE="$work/pg_service.conf" PGCONNECT_TIMEOUT=5 "$scripts/apply-migrations.sh" "$(dsn "$src")" up >"$work/out" 2>&1 ||
+  fail "apply-migrations.sh with PGSERVICE set"
 
 echo "2b. a restore that stops half way is never ready"
 fake_pg_restore

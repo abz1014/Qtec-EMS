@@ -2423,6 +2423,10 @@ function Get-SchemaState { seen 'state'; & $script:stateStub }
         $s = New-Site 'envin' 'old'
         Test-Watched (Invoke-Watched $s 'install.ps1' @{} "-DbName ems_site -SkipServices -NodePath '$($s.Base)\node.cmd'") @('sql', 'state', 'backup', 'migrate') '0'
     }
+    It 'install.ps1: put back after an error too' {
+        $s = New-Site 'envinfail' 'old'
+        Test-Watched (Invoke-Watched $s 'install.ps1' @{ migrateFails = $true } "-DbName ems_site -SkipServices -NodePath '$($s.Base)\node.cmd'") @('sql', 'state', 'backup', 'migrate') '1'
+    }
 }
 
 Describe 'review A2: the gaps a power cut could fall into (the real upgrade.ps1 and install.ps1)' {

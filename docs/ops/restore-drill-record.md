@@ -82,6 +82,8 @@ Common "Problem" lines:
 
 The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand (you are asked for the `postgres` password):
 
+If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](restore-ownership.md)).
+
 ```powershell
 & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -c "DROP DATABASE ems_drill;"
 ```

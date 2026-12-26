@@ -60,6 +60,8 @@ The generator is `tools/demo/seed-demo-story.mjs`. It writes only to the databas
 
 0. Only if you have no demo database yet: create an empty one and apply the migrations (the first migration creates the TimescaleDB extension, which needs a superuser, so use the `postgres` login; the password is read from a file into `PGPASSWORD` without being typed or shown; the file holds only the password, readable only by you as in step 1):
 
+   If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](../ops/restore-ownership.md)).
+
    ```powershell
    $env:PGPASSWORD = (Get-Content "$env:USERPROFILE\.qtech-ems\pg-superuser.txt" -Raw).Trim()   # prints nothing
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -p <port> -U postgres -d postgres -c "CREATE DATABASE <demo database name>"

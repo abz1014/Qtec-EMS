@@ -158,6 +158,8 @@ To give up:
 
 Keep a copy of the run folder first. Then, as Administrator in the release folder:
 
+If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](restore-ownership.md)).
+
 ```powershell
 Unregister-ScheduledTask -TaskName QtecEmsRehearsalResume -Confirm:$false -ErrorAction SilentlyContinue
 .\install\uninstall.ps1 -RemoveProgramFiles -RemoveData -ConfirmRemoveData C:\ProgramData\QtecEMS
