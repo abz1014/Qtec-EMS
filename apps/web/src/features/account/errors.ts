@@ -20,7 +20,7 @@ export function errorText(e: unknown): string {
   return 'Could not reach the server.';
 }
 
-/** As `errorText`, and where the answer does not say whether an account was saved, says so. */
+/** As `errorText`, for the change of your own password: a lost answer also says which password to try. */
 export function writeErrorText(e: unknown): string {
   const lost = lostAnswerText(e);
   // with no network the words already say it was probably not sent: nothing is added that says otherwise

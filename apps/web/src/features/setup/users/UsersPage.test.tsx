@@ -284,7 +284,9 @@ describe('"Sign out" of a session whose answer is lost', () => {
 
 describe('a change whose answer does not say whether it was saved', () => {
   const MAY =
-    'The database did not answer, so we do not know if this was done. Reload the page and check before you try again. If you changed your password, try the new one.';
+    'The database did not answer, so we do not know if this was done. Reload the page and check before you try again.';
+  // only for the change of your own password
+  const OWN = `${MAY} If you changed your password, try the new one.`;
   /** The mock backend, with every write answering as when the database line breaks at the commit. */
   const lost = () => {
     const qc = backend('admin');
@@ -340,7 +342,39 @@ describe('a change whose answer does not say whether it was saved', () => {
     vi.restoreAllMocks();
   });
 
-  it('so does Change password', async () => {
+  const press = async (name: string) =>
+    fireEvent.click(await screen.findByRole('button', { name }));
+  const alertIs = (text: string) =>
+    waitFor(() => expect(screen.getByRole('alert').textContent).toBe(text));
+
+  it('Set password for somebody else has no line about your own password', async () => {
+    wrap(lost(), <UsersPage />);
+    await press('Set password for operator');
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.change(within(dlg).getByLabelText('New password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Set password' }));
+    await alertIs(MAY);
+  });
+
+  it('nor has Edit user', async () => {
+    wrap(lost(), <UsersPage />);
+    await press('Edit operator');
+    const dlg = await screen.findByRole('dialog');
+    fireEvent.change(within(dlg).getByLabelText('Display name'), { target: { value: 'Other' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    await alertIs(MAY);
+  });
+
+  it('nor has Revoke sessions', async () => {
+    wrap(lost(), <UsersPage />);
+    await press('Revoke sessions of operator');
+    expect(await screen.findByText(MAY)).toBeInTheDocument();
+    expect(screen.queryByText(/your password/)).toBeNull();
+  });
+
+  it('Change password says to try the new one', async () => {
     wrap(lost(), <AccountPage />);
     fireEvent.change(await screen.findByLabelText('Current password'), {
       target: { value: MOCK_PASSWORD },
@@ -352,6 +386,6 @@ describe('a change whose answer does not say whether it was saved', () => {
       target: { value: 'a-long-password' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    expect(await screen.findByText(MAY)).toBeInTheDocument();
+    expect(await screen.findByText(OWN)).toBeInTheDocument();
   });
 });

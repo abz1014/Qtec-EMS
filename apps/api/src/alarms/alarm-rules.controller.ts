@@ -184,14 +184,14 @@ export class AlarmRulesController {
     }
     const parsed = AlarmRuleUpdateSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const rule = await this.sayWhose(req, id, () =>
+    const { rule, revision } = await this.sayWhose(req, id, () =>
       this.rules.updateW5(ruleIdParam(id), parsed.data, expected),
     );
     await this.audit.record(req, {
       action: 'alarm_rule_update',
       targetType: 'alarm_rule',
       targetId: rule.id,
-      detail: { kind: rule.kind, ...parsed.data },
+      detail: { kind: rule.kind, ...parsed.data, revision },
     });
     return rule;
   }
@@ -227,6 +227,7 @@ export class AlarmRulesController {
         siteId: rule.siteId,
         type: rule.type,
         builtIn: rule.builtIn,
+        revision: rule.revision,
         ...(parsed.data.enabled !== undefined
           ? { enabled: { from: before.enabled, to: rule.enabled } }
           : {}),
@@ -261,7 +262,8 @@ export class AlarmRulesController {
 
   /**
    * A save the browser sent twice gets a revision conflict although the stored version is the caller's own. The 409
-   * then says so (`savedByYou`), from the newest audit row of the rule: every rule write is audited.
+   * then says so (`savedByYou`), from the newest audit row of the rule: every rule write is audited, but that audit
+   * write can fail.
    */
   private async sayWhose<T>(req: AuthedRequest, id: string, write: () => Promise<T>): Promise<T> {
     try {
@@ -270,7 +272,12 @@ export class AlarmRulesController {
       if (!(e instanceof ConflictException) || !req.user) throw e;
       const body = e.getResponse() as { details?: { currentRevision?: number } };
       if (body.details?.currentRevision === undefined) throw e;
-      if ((await this.audit.lastActor('alarm_rule', id)) !== req.user.username) throw e;
+      // The name alone is not enough: somebody else's later save may have left no audit row (the write failed, or
+      // is still on its way). The row has to be of the very version that is stored.
+      const last = await this.audit.lastActor('alarm_rule', id);
+      const stored = body.details.currentRevision;
+      const version = (last?.detail as { revision?: unknown } | undefined)?.revision;
+      if (last?.actorName !== req.user.username || version !== stored) throw e;
       throw new ConflictException({ ...body, details: { ...body.details, savedByYou: true } });
     }
   }

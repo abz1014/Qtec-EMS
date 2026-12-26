@@ -879,6 +879,24 @@ describe('SiteSettingsPage', () => {
     );
   });
 
+  it('a save with no network says it was probably not sent', async () => {
+    const { qc } = backend('admin');
+    wrap(qc, <SiteSettingsPage />);
+    fireEvent.change(await screen.findByLabelText(TOLERANCE), { target: { value: '2' } });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+    );
+    vi.restoreAllMocks();
+  });
+
   it.each(['engineer', 'operator', 'viewer'] as const)(
     '%s reads the values and sees why they cannot edit',
     async (role) => {

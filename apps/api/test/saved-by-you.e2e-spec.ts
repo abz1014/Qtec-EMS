@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE } from '@qtech-ems/contracts';
 import { createApp } from '../src/app.factory';
-import { SessionRepository, UserRepository } from '../src/app-db/app.repositories';
+import { AuditRepository, SessionRepository, UserRepository } from '../src/app-db/app.repositories';
 import { hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
@@ -92,6 +92,36 @@ describe('a repeated save (PostgreSQL)', () => {
     const other = await call('second', 'PATCH', url, change, rule.revision);
     expect(other.status).toBe(409);
     expect(other.body.details).toEqual({ currentRevision: rule.revision + 1 });
+  });
+
+  it('alarm rules: no savedByYou when somebody else saved and no audit row says so', async () => {
+    const list = await call('first', 'GET', '/alarms/rules?include=all');
+    const rule = list.body.rules.find((r: Body) => !r.builtIn);
+    const url = `/alarms/rules/${rule.id}`;
+    const mine = await call('first', 'PATCH', url, { priority: 'high' }, rule.revision);
+    expect(mine.status).toBe(200);
+    const audit = jest
+      .spyOn(app.get(AuditRepository), 'record')
+      .mockRejectedValueOnce(new Error('the audit log cannot be written'));
+    const theirs = await call('second', 'PATCH', url, { priority: 'low' }, mine.body.revision);
+    expect(theirs.status).toBe(200);
+    expect(audit).toHaveBeenCalledTimes(1);
+    audit.mockRestore();
+    // the newest audit row of the rule still carries the first name, with the older version number
+    const stale = await call('first', 'PATCH', url, { priority: 'high' }, mine.body.revision);
+    expect(stale.status).toBe(409);
+    expect(stale.body.details).toEqual({ currentRevision: theirs.body.revision });
+  });
+
+  it('alarm rules: a repeated save of parameters is known as the caller’s own', async () => {
+    const list = await call('first', 'GET', '/alarms/rules?include=all');
+    const rule = list.body.rules.find((r: Body) => !r.builtIn);
+    const url = `/alarms/rules/${rule.id}`;
+    const change = { raiseDelayS: 30 };
+    expect((await call('first', 'PUT', url, change, rule.revision)).status).toBe(200);
+    const again = await call('first', 'PUT', url, change, rule.revision);
+    expect(again.status).toBe(409);
+    expect(again.body.details).toEqual({ currentRevision: rule.revision + 1, savedByYou: true });
   });
 
   it('hierarchy: the newest revision carries the name of who saved it', async () => {
