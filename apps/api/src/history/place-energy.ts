@@ -1,0 +1,319 @@
+/**
+ * Energy of a place with replaced meters (plan item F-11, piece R5-2). Which meter counted when is the rule of
+ * `placeSegments` in the contracts: the CURRENT meter of a place means the place with its history, an OLD meter means
+ * only itself for its own time there, and the time between two meters belongs to none. Each meter is read with the
+ * link's times as its start and end (the exact cut of R3-1) and the parts of a place are added per bucket.
+ *
+ * With no links every function here is the plain repository call.
+ */
+import {
+  metersBefore,
+  placeSegments,
+  type PlaceLink,
+  type RetirementLike,
+} from '@qtech-ems/contracts';
+import { counterKwhFactor } from '@qtech-ems/contracts';
+import type { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { measuredFrom } from '../hierarchy/coverage-reasons';
+import type { Grain } from './dto';
+import type {
+  DeviceRecord,
+  EnergyRecord,
+  HistoryRepository,
+  MeterBounds,
+  TagInfo,
+  UnallocatedRecord,
+} from './history.repository';
+
+/** A requested (device, key) with the tags that hold its energy: its own, then those of the meters before it. */
+export interface PlaceTag extends TagInfo {
+  members: TagInfo[];
+}
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+/** Site time (Asia/Karachi, UTC+5 all year), as the energy rollups cut days and months. */
+const SITE_OFFSET_MS = 5 * HOUR_MS;
+
+/** The links that are not undone; none where the database cannot hold them. */
+export async function placeLinks(repo?: MeterReplacementRepository): Promise<PlaceLink[]> {
+  const stored = repo ? await repo.list() : 'not_available';
+  return stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+}
+
+/** The meters whose energy `deviceId` means, itself first. */
+export function metersOf(deviceId: string, links: readonly PlaceLink[]): string[] {
+  return links.some((l) => l.oldDeviceId === deviceId)
+    ? [deviceId]
+    : [deviceId, ...metersBefore(deviceId, links)];
+}
+
+export const inAnyLink = (deviceId: string, links: readonly PlaceLink[]): boolean =>
+  links.some((l) => l.oldDeviceId === deviceId || l.newDeviceId === deviceId);
+
+/** The link times of one meter: it counts from `start` and up to `end`. */
+function boundsOf(deviceId: string, links: readonly PlaceLink[]): MeterBounds {
+  const start = links.find((l) => l.newDeviceId === deviceId)?.newStartAt;
+  const end = links.find((l) => l.oldDeviceId === deviceId)?.oldEndAt;
+  return {
+    ...(start ? { start: new Date(start) } : {}),
+    ...(end ? { end: new Date(end) } : {}),
+  };
+}
+
+/**
+ * The tags asked for, as `findTags`; a meter with earlier meters at its place also carries theirs. Where the newest
+ * meter has no such value but an earlier one had it, the request is still answered (the value is missing from the
+ * change on): the entry then has a negative id of its own and the earlier tag's unit.
+ */
+export async function findPlaceTags(
+  history: HistoryRepository,
+  links: readonly PlaceLink[],
+  pairs: ReadonlyArray<readonly [string, string]>,
+): Promise<PlaceTag[]> {
+  if (links.length === 0)
+    return (await history.findTags(pairs)).map((t) => ({ ...t, members: [t] }));
+  const all = pairs.flatMap(([d, k]) => metersOf(d, links).map((m) => [m, k] as const));
+  const found = await history.findTags(all);
+  const byPair = new Map(found.map((t) => [`${t.device_id}\u0000${t.key}`, t]));
+  return pairs.flatMap(([d, k]) => {
+    const members = metersOf(d, links).flatMap((m) => byPair.get(`${m}\u0000${k}`) ?? []);
+    const own = byPair.get(`${d}\u0000${k}`);
+    if (own)
+      return [{ ...own, members: own.is_counter ? members.filter((t) => t.is_counter) : [own] }];
+    const earlier = members.find((t) => t.is_counter);
+    if (!earlier) return [];
+    return [
+      { ...earlier, id: -earlier.id, device_id: d, members: members.filter((t) => t.is_counter) },
+    ];
+  });
+}
+
+/** Multiplies a part's counter values into the unit of `tag`; null = the two units cannot be added. */
+function scaleOf(part: TagInfo, tag: TagInfo): number | null {
+  if (part.unit === tag.unit) return 1;
+  const a = counterKwhFactor(part.unit);
+  const b = counterKwhFactor(tag.unit);
+  return a === null || b === null ? null : a / b;
+}
+
+// energy strings carry at most 6 decimals: added as whole millionths, so no float error
+const micro = (s: string): bigint => {
+  const [int, frac = ''] = s.replace('-', '').split('.');
+  const v = BigInt(int!) * 1_000_000n + BigInt(frac.padEnd(6, '0').slice(0, 6));
+  return s.startsWith('-') ? -v : v;
+};
+const scaled = (v: bigint, factor: number): bigint =>
+  factor >= 1 ? v * BigInt(Math.round(factor)) : v / BigInt(Math.round(1 / factor));
+const decimal = (v: bigint): string => {
+  const a = v < 0n ? -v : v;
+  const frac = String(a % 1_000_000n)
+    .padStart(6, '0')
+    .replace(/0+$/, '');
+  return `${v < 0n ? '-' : ''}${a / 1_000_000n}${frac ? `.${frac}` : ''}`;
+};
+
+function bucketEnd(start: number, grain: Grain): number {
+  if (grain === 'hour') return start + HOUR_MS;
+  if (grain === 'day') return start + DAY_MS;
+  const local = new Date(start + SITE_OFFSET_MS);
+  return Date.UTC(local.getUTCFullYear(), local.getUTCMonth() + 1, 1) - SITE_OFFSET_MS;
+}
+
+/**
+ * `history.energy` for these tags: one row per tag and bucket, the parts of a place added up under the tag asked for.
+ * A bucket in which the meter changes expects its whole time, so the gap is missing and the bucket is not complete.
+ */
+export async function placeEnergy(
+  history: HistoryRepository,
+  links: readonly PlaceLink[],
+  tags: readonly PlaceTag[],
+  devices: readonly DeviceRecord[],
+  from: Date,
+  to: Date,
+  grain: Grain,
+): Promise<EnergyRecord[]> {
+  if (links.length === 0)
+    return history.energy(
+      tags.map((t) => t.id),
+      from,
+      to,
+      grain,
+    );
+  const device = new Map(devices.map((d) => [d.id, d]));
+  // a current meter that is retired with no date counts for nothing at its place
+  const counts = (tag: PlaceTag, m: TagInfo): boolean => {
+    if (tag.members.length < 2 || m.device_id !== tag.device_id) return true;
+    const d = device.get(m.device_id);
+    return !d || d.enabled || !!d.retired_at;
+  };
+  const bounds = new Map<number, MeterBounds>();
+  for (const t of tags) for (const m of t.members) bounds.set(m.id, boundsOf(m.device_id, links));
+  const rows =
+    bounds.size > 0 ? await history.energy([...bounds.keys()], from, to, grain, bounds) : [];
+  const byId = new Map<number, EnergyRecord[]>();
+  for (const r of rows) {
+    const list = byId.get(r.tag_id);
+    if (list) list.push(r);
+    else byId.set(r.tag_id, [r]);
+  }
+
+  const out: EnergyRecord[] = [];
+  const now = Date.now();
+  for (const tag of tags) {
+    const chain = new Set(tag.members.map((m) => m.device_id).concat(tag.device_id));
+    // the changes of this place, when the tag asked for means the place
+    const changes = links
+      .filter((l) => metersOf(tag.device_id, links).length > 1 && chain.has(l.newDeviceId))
+      .map((l) => [new Date(l.oldEndAt).getTime(), new Date(l.newStartAt).getTime()] as const);
+    const own = device.get(tag.device_id);
+    const retiredAt =
+      own && !own.enabled && own.retired_at
+        ? Math.ceil(new Date(own.retired_at).getTime() / 60_000) * 60_000
+        : to.getTime();
+
+    const buckets = new Map<number, { r: EnergyRecord; scale: number }[]>();
+    for (const m of tag.members) {
+      const scale = scaleOf(m, tag);
+      if (scale === null || !counts(tag, m)) continue;
+      for (const r of byId.get(m.id) ?? []) {
+        const list = buckets.get(r.ts.getTime());
+        if (list) list.push({ r, scale });
+        else buckets.set(r.ts.getTime(), [{ r, scale }]);
+      }
+    }
+    for (const [ts, parts] of [...buckets].sort((a, b) => a[0] - b[0])) {
+      const end = bucketEnd(ts, grain);
+      const changed = changes.some(([a, b]) => (a < end && b > ts) || (b > ts && a < end));
+      if (parts.length === 1 && parts[0]!.scale === 1 && !changed) {
+        out.push({ ...parts[0]!.r, tag_id: tag.id });
+        continue;
+      }
+      let energy: bigint | null = null;
+      let nOk = 0;
+      let nGap = 0;
+      let nReset = 0;
+      let minutes = 0;
+      for (const { r, scale } of parts) {
+        if (r.energy !== null) energy = (energy ?? 0n) + scaled(micro(r.energy), scale);
+        nOk += Number(r.n_ok);
+        nGap += Number(r.n_gap);
+        nReset += Number(r.n_reset);
+        minutes += Number(r.minutes);
+      }
+      const expected = changed
+        ? Math.max(
+            0,
+            Math.floor(
+              (Math.min(end, to.getTime(), retiredAt, now) - Math.max(ts, from.getTime())) / 60_000,
+            ),
+          )
+        : parts.reduce((a, p) => a + Number(p.r.expected_minutes), 0);
+      out.push({
+        tag_id: tag.id,
+        ts: parts[0]!.r.ts,
+        energy: energy === null ? null : decimal(energy),
+        n_ok: String(nOk),
+        n_gap: String(nGap),
+        n_reset: String(nReset),
+        minutes: String(minutes),
+        expected_minutes: String(expected),
+        complete: nReset === 0 && nGap === 0 && minutes === expected,
+      });
+    }
+  }
+  return out;
+}
+
+/** `history.unallocated` for these tags: the long gaps of each meter inside its own time, under the tag asked for. */
+export async function placeUnallocated(
+  history: HistoryRepository,
+  links: readonly PlaceLink[],
+  tags: readonly PlaceTag[],
+  from: Date,
+  to: Date,
+): Promise<UnallocatedRecord[]> {
+  if (links.length === 0)
+    return history.unallocated(
+      tags.map((t) => t.id),
+      from,
+      to,
+    );
+  const bounds = new Map<number, MeterBounds>();
+  for (const t of tags) for (const m of t.members) bounds.set(m.id, boundsOf(m.device_id, links));
+  if (bounds.size === 0) return [];
+  const rows = await history.unallocated([...bounds.keys()], from, to, bounds);
+  const byId = new Map(rows.map((r) => [r.tag_id, r.energy]));
+  return tags.flatMap((tag) => {
+    let sum: bigint | null = null;
+    for (const m of tag.members) {
+      const e = byId.get(m.id);
+      const scale = scaleOf(m, tag);
+      if (e !== undefined && scale !== null) sum = (sum ?? 0n) + scaled(micro(e), scale);
+    }
+    return sum === null ? [] : [{ tag_id: tag.id, energy: decimal(sum) }];
+  });
+}
+
+/**
+ * The meters a period does not count, adjusted for places: a current meter is counted while any meter of its place
+ * counts, and an old meter that still has its own node beside its place is not counted a second time there.
+ */
+export function placeRetired(
+  retired: Set<string>,
+  links: readonly PlaceLink[],
+  devices: readonly DeviceRecord[],
+  nodes: ReadonlyArray<{ deviceId?: string | null }>,
+  from: Date,
+  to: Date,
+): Set<string> {
+  if (links.length === 0) return retired;
+  const meters = new Map<string, RetirementLike>(
+    devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retired_at }]),
+  );
+  const placed = new Set(nodes.map((n) => n.deviceId));
+  const out = new Set(retired);
+  for (const id of new Set(links.map((l) => l.newDeviceId))) {
+    if (links.some((l) => l.oldDeviceId === id)) continue;
+    if (placeSegments(id, links, meters, from, to).length > 0) out.delete(id);
+    if (placed.has(id)) for (const old of metersBefore(id, links)) out.add(old);
+  }
+  return out;
+}
+
+/**
+ * When each meter's data is expected from: a place from the first reading of its oldest meter (never from what the
+ * new one read before it took over), a middle meter asked for alone from its own start.
+ */
+export async function placeStarts(
+  history: HistoryRepository,
+  links: readonly PlaceLink[],
+  deviceIds: readonly string[],
+  to: Date,
+): Promise<Map<string, number>> {
+  if (links.length === 0) return measuredFrom(history, deviceIds, to);
+  const oldest = new Map(deviceIds.map((d) => [d, metersOf(d, links).at(-1)!]));
+  const starts = await measuredFrom(history, [...new Set([...deviceIds, ...oldest.values()])], to);
+  const out = new Map<string, number>();
+  for (const [d, first] of oldest) {
+    let start = starts.get(first);
+    const bounds = boundsOf(first, links);
+    // the oldest meter switched on again later (a spare): its new "enabled" date says nothing about the place
+    if (start !== undefined && bounds.end && start >= bounds.end.getTime()) start = undefined;
+    if (bounds.start) start = Math.max(start ?? 0, bounds.start.getTime());
+    if (start !== undefined) out.set(d, start);
+  }
+  return out;
+}
+
+/** The instant up to which an id is judged: an old meter's end, else its retirement date (null = none). */
+export function placeEnd(
+  deviceId: string,
+  links: readonly PlaceLink[],
+  retiredAt: Date | string | null | undefined,
+  enabled: boolean,
+): Date | null {
+  const link = links.find((l) => l.oldDeviceId === deviceId);
+  if (link) return new Date(link.oldEndAt);
+  return !enabled && retiredAt ? new Date(retiredAt) : null;
+}

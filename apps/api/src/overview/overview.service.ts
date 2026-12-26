@@ -5,7 +5,7 @@ import {
   productionDayAt,
   type ProductionDay,
 } from '@qtech-ems/contracts';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import {
@@ -14,6 +14,8 @@ import {
   LatestRecord,
   lastSeenMs,
 } from '../history/history.repository';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { findPlaceTags, placeEnergy, placeLinks } from '../history/place-energy';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 
 /** How far back "latest" looks for a row per tag. */
@@ -69,6 +71,7 @@ export class OverviewService {
     private readonly repo: HistoryRepository,
     @Inject(APP_CONFIG) config: AppConfig,
     private readonly calendar: ProductionCalendarService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {
     this.thresholdMs = (config.onlineThresholdS ?? DEFAULT_ONLINE_THRESHOLD_S) * 1000;
   }
@@ -138,8 +141,14 @@ export class OverviewService {
   ): Promise<Map<string, { kwh: number; complete: boolean }>> {
     const out = new Map<string, { kwh: number; complete: boolean }>();
     if (deviceIds.length === 0) return out;
+    // the current meter of a place means the place with its replaced meters (F-11, R5-2)
+    const links = await placeLinks(this.replacements);
     const tags = (
-      await this.repo.findTags(deviceIds.map((d) => [d, TODAY_ENERGY_TAG] as const))
+      await findPlaceTags(
+        this.repo,
+        links,
+        deviceIds.map((d) => [d, TODAY_ENERGY_TAG] as const),
+      )
     ).filter((t) => t.is_counter && counterKwhFactor(t.unit) !== null);
     if (tags.length === 0) return out;
     const days = await this.calendar.todayByDevice(now.getTime());
@@ -158,8 +167,11 @@ export class OverviewService {
     }
     for (const g of groups.values()) {
       // hour grain: a production day is not a Karachi calendar day, so the day grain would split it in two
-      const rows = await this.repo.energy(
-        g.tags.map((t) => t.id),
+      const rows = await placeEnergy(
+        this.repo,
+        links,
+        g.tags,
+        links.length > 0 ? await this.repo.listDevices() : [],
         new Date(g.day.start),
         new Date(g.day.end),
         'hour',
