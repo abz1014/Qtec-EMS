@@ -54,6 +54,8 @@ Node.js cannot be a Windows service by itself, so `apihost.exe` (a small program
 
 `Stop-Service QtechEmsApi` waits for that. The command `sc.exe stop` returns at once and the service shows "stop pending" for up to 40 seconds: this is normal. If the PC itself shuts down or restarts, the API and collector services get the Windows pre-shutdown notice first, and Windows then waits for each one up to its own pre-shutdown time limit (about 10 seconds on current Windows unless set). The installer does not set that limit yet, so a slow API stop can still be cut off.
 
+**Do not restart the EMS server while the database is down: alarms waiting to be stored can be lost.** Start the database first (see [../runbooks/database-down.md](../runbooks/database-down.md)).
+
 ## Before you start
 
 On the site PC:

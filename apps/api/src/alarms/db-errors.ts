@@ -24,8 +24,19 @@ export function isPermanentDbError(err: unknown): boolean {
 /** SQL Server and its driver: connection gone, not open, timed out or sign-in refused; 1205 is a deadlock. */
 const MSSQL_AWAY = new Set(['ESOCKET', 'ETIMEOUT', 'ECONNCLOSED', 'ENOTOPEN', 'ELOGIN']);
 
-/** Unknown database; read-only database (a standby after a failover). */
-const AWAY_CODES = new Set(['3D000', '25006']);
+/** Unknown database; read-only database (a standby after a failover); socket errors of a network that is gone. */
+const AWAY_CODES = new Set([
+  '3D000',
+  '25006',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'ENETRESET',
+  'ECONNABORTED',
+  'ENOTCONN',
+  'ENOBUFS',
+  'EADDRNOTAVAIL',
+  'EHOSTDOWN',
+]);
 
 /**
  * The database could not take the write now and will later: gone, refused, reset, timing out, shutting down, out of
