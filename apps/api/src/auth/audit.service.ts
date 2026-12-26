@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { AuditAction } from '@qtech-ems/contracts';
-import { AuditEvent, AuditRepository } from '../app-db/app.repositories';
+import { AuditEvent, AuditRecord, AuditRepository } from '../app-db/app.repositories';
 import type { AuthedRequest } from './auth.guard';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -21,6 +21,16 @@ export class AuditService {
   private readonly log = new Logger('Audit');
 
   constructor(private readonly repo: AuditRepository) {}
+
+  /** The newest audit row of a target; undefined when there is none or it cannot be read. */
+  async lastActor(targetType: string, targetId: string): Promise<AuditRecord | undefined> {
+    try {
+      const [last] = await this.repo.list({ targetType, targetId, limit: 1 });
+      return last;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** The row for `e`, for a repository that writes it in the same transaction as the change. */
   event(req: AuthedRequest | null, e: AuditInput): AuditEvent {

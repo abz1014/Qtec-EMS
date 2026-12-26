@@ -41,6 +41,7 @@ import {
   placeStarts,
   placeUnallocated,
   placeUnitWarnings,
+  metersOf,
 } from '../history/place-energy';
 import { hourChunks } from '../cost/cost.chunks';
 import { AppConfig } from '../config';
@@ -343,9 +344,13 @@ export class NodeEnergyService {
           )
         : [];
     const series = new Map<string, EnergyBucket[]>();
+    // an old meter asked together with its place is already in that place's history: no figures of its own
+    const answered = new Set(
+      [...usable.values()].flatMap((u) => metersOf(u.deviceId, links).slice(1)),
+    );
     for (const r of rows) {
       const u = usable.get(r.tag_id);
-      if (!u) continue;
+      if (!u || answered.has(u.deviceId)) continue;
       const tag = tags.find((t) => t.id === r.tag_id)!;
       const b: EnergyBucket = {
         ts: r.ts.toISOString(),
@@ -369,8 +374,9 @@ export class NodeEnergyService {
         links,
         tags.filter((t) => usable.has(t.id)),
         q.from,
+        q.to,
       ),
-      ...placeSpareWarnings(links, all, nodes, q.to),
+      ...placeSpareWarnings(links, all, nodes, q.from, q.to),
     );
 
     const amounts = new Map<string, DeviceAmount>();
@@ -386,7 +392,7 @@ export class NodeEnergyService {
         q.to,
       )) {
         const u = usable.get(r.tag_id);
-        if (!u || !(Number(r.energy) > 0)) continue;
+        if (!u || answered.has(u.deviceId) || !(Number(r.energy) > 0)) continue;
         unalloc.set(u.deviceId, round(Number(r.energy) * u.factor));
       }
     }

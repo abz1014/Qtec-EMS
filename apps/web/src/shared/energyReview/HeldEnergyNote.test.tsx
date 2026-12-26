@@ -64,6 +64,63 @@ describe('the sentence a CSV gets (C-1)', () => {
   });
 });
 
+describe('a check for held readings that gets no answer (C-1)', () => {
+  it('warns on screen and in the CSV like a server fault', async () => {
+    const { qc } = backend('engineer');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      }),
+    );
+    const said: Array<string | null> = [];
+    wrap(qc, <HeldEnergyNote deviceIds={['m1']} onText={(t) => said.push(t)} />);
+    expect(await screen.findByTestId('held-note')).toHaveTextContent(
+      'Could not check for held energy readings, so this total may leave energy out.',
+    );
+    expect(said.at(-1)).toBe(
+      'Could not check for held energy readings when this file was made, so this total may leave energy out.',
+    );
+  });
+});
+
+describe('no answer to one of the two lists only (C-1)', () => {
+  it.each(['/energy-guard/held', '/energy-guard/reviews'])('%s', async (silent) => {
+    const { qc } = backend('engineer');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (new URL(String(input), 'http://x').pathname.endsWith(silent))
+          throw new TypeError('Failed to fetch');
+        return page(0);
+      }),
+    );
+    const said: Array<string | null> = [];
+    wrap(qc, <HeldEnergyNote deviceIds={['m1']} onText={(t) => said.push(t)} />);
+    expect(await screen.findByTestId('held-note')).toHaveTextContent(
+      'Could not check for held energy readings, so this total may leave energy out.',
+    );
+    expect(said.at(-1)).toBe(
+      'Could not check for held energy readings when this file was made, so this total may leave energy out.',
+    );
+  });
+});
+
+describe('the CSV when only one list could be read (C-1)', () => {
+  it('says it could not check, and then what it has', async () => {
+    const { qc } = backend('engineer', (_m, path) =>
+      path === '/energy-guard/held' ? json({ message: 'late' }, 503) : undefined,
+    );
+    const said: Array<string | null> = [];
+    wrap(qc, <HeldEnergyNote onText={(t) => said.push(t)} />);
+    await waitFor(() =>
+      expect(said.at(-1)).toMatch(
+        /^Could not check for held energy readings when this file was made, so this total may leave energy out\. .*not in the totals/,
+      ),
+    );
+  });
+});
+
 describe('the note with many meters (C-1)', () => {
   const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 

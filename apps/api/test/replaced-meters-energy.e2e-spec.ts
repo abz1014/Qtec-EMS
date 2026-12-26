@@ -201,7 +201,7 @@ describe('replaced meters: energy readers', () => {
     expect(average.dataUnits).toBeCloseTo(40 / 60, 6);
   });
 
-  it('cost and reports do not follow the link yet: they count the new meter in full', async () => {
+  it('node energy without `places` (as cost and server-made reports ask) counts the new meter in full', async () => {
     await tree('b');
     await links([['a', 'b', t('10:30'), t('10:50')]]);
     const r = await app.get(NodeEnergyService).nodeEnergy({
@@ -228,6 +228,54 @@ describe('replaced meters: energy readers', () => {
       const balance = await get(`/nodes/main/energy-balance?grain=hour&${range(from, to)}`);
       expect(balance.series).toMatchObject([{ incomerKwh: 40, childrenKwh: 30 }]);
     }
+  });
+
+  it('an old meter still switched on is not a second row beside the history of its place', async () => {
+    const [from, to] = hourAt10();
+    await tree('b', 'a');
+    await links([['a', 'b', t('10:30'), t('10:50')]], false);
+    const rows = (r: { devices: { total: number | null }[] }) =>
+      r.devices.reduce((a, d) => a + (d.total ?? 0), 0);
+    const site = await nodes(from, to);
+    const two = site.devices.filter((d: { deviceId: string }) => ['a', 'b'].includes(d.deviceId));
+    expect(rows({ devices: two })).toBe(totalOf(site, 'root'));
+    const both = await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=a,b`);
+    expect(rows(both)).toBe(40);
+    // asked for alone it is itself, up to its end
+    expect(rows(await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=a`))).toBe(30);
+    // and today's energy on the overview the same way
+    const overview = app.get(OverviewService) as unknown as {
+      todayEnergy(ids: string[], now: Date): Promise<Map<string, { kwh: number }>>;
+    };
+    const today = await overview.todayEnergy(['a', 'b'], new Date(t('12:00')));
+    expect([...today.keys()]).toEqual(['b']);
+  });
+
+  it('a chain asked without its current meter keeps the rows of the old ones', async () => {
+    const [from, to] = hourAt10();
+    await tree('c');
+    await links([
+      ['a', 'b', t('10:20'), t('10:20')],
+      ['b', 'c', t('10:40'), t('10:40')],
+    ]);
+    const rows = async (ids: string) => {
+      const r = await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=${ids}`);
+      return Object.fromEntries(
+        r.devices.map((d: { deviceId: string; total: number | null }) => [d.deviceId, d.total]),
+      );
+    };
+    const [a, b, c] = [(await rows('a')).a, (await rows('b')).b, (await rows('c')).c];
+    expect([a, b].every((v) => v > 0)).toBe(true);
+    expect(c).toBeGreaterThan(a + b);
+    expect(await rows('a,b')).toEqual({ a, b });
+    expect(await rows('a,b,c')).toEqual({ a: null, b: null, c });
+    expect(await rows('a,c')).toEqual({ a: null, c });
+    expect(await rows('b,c')).toEqual({ b: null, c });
+    const overview = app.get(OverviewService) as unknown as {
+      todayEnergy(ids: string[], now: Date): Promise<Map<string, { kwh: number }>>;
+    };
+    const today = await overview.todayEnergy(['a', 'b'], new Date(t('12:00')));
+    expect([...today.keys()].sort()).toEqual(['a', 'b']);
   });
 
   it('a place whose current meter is retired too keeps the old meter and stops at the date', async () => {
@@ -276,6 +324,23 @@ describe('replaced meters: energy readers', () => {
       expect((await nodes(from, to, 'hour&tagKey=e_react_del')).warnings).toContain(warning);
     } finally {
       await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'b' AND key = 'e_react_del'`);
+    }
+  });
+
+  it('a meter that had not started in the period is not named for its unit', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', t('1:00'), t('1:00')],
+      ['b', 'c', t('2:00'), t('2:00')],
+    ]);
+    await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'b' AND key = 'e_act_del'`);
+    try {
+      const warnings = async (from: string, to: string) => (await one('c', from, to)).warnings;
+      expect(await warnings('2026-11-09T10:00:00Z', '2026-11-09T11:00:00Z')).toBeUndefined();
+      expect(await warnings('2026-11-09T23:00:00Z', t('1:00'))).toBeUndefined();
+      expect(await warnings(t('1:00'), t('3:00'))).toHaveLength(1);
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'b' AND key = 'e_act_del'`);
     }
   });
 
@@ -331,6 +396,12 @@ describe('replaced meters: energy readers', () => {
     expect((await nodes(from, to)).warnings).toContain(said);
     const balance = async (node: string) =>
       (await get(`/nodes/${node}/energy-balance?grain=hour&${range(from, to)}`)).warnings;
+    // the screens show the first warning only: what stops a residual comes first
+    await db.query(`UPDATE app.hierarchy_node SET is_total = false WHERE id = 'incomer'`);
+    const unmetered = await balance('main');
+    expect(unmetered[0]).toContain('no total meter');
+    expect(unmetered).toContain(said);
+    await db.query(`UPDATE app.hierarchy_node SET is_total = true WHERE id = 'incomer'`);
     expect(await balance('main')).toContain(said);
     // the spare is the only child of its parent
     await db.query(`UPDATE app.hierarchy_node SET parent_id = 'root' WHERE id = 'main'`);
@@ -342,6 +413,16 @@ describe('replaced meters: energy readers', () => {
     expect(await balance('spares')).toEqual([said]);
     // before the change there is nothing to say
     expect((await nodes(t('08:00'), t('09:00'))).warnings).toEqual([]);
+    // used under the same id and retired later: what it measured until then is still left out
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'a'`);
+    await db.query(`DELETE FROM app.device_retirement WHERE device_id = 'a'`);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('a', $1)`, [
+      '2026-11-12T00:00:00Z',
+    ]);
+    expect((await nodes(from, to)).warnings).toContain(said);
+    expect(await balance('spares')).toEqual([said]);
+    const later = await nodes('2026-11-12T00:00:00Z', '2026-11-12T01:00:00Z');
+    expect(later.warnings).toEqual([]);
   });
 
   it('a long gap that began before the new meter took over, or ends after the old one left, is not shown', async () => {
@@ -369,6 +450,13 @@ describe('replaced meters: energy readers', () => {
     await links([['u', 'v', '2026-10-30T00:00:00Z', '2026-10-30T00:00:00Z']]);
     const month = await one('v', '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z', 'day');
     expect(month.unallocatedKwh).toBe(500);
+    // once, also when both meters are asked for
+    const both = await get(
+      `/energy/nodes?grain=day&${range('2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z')}&deviceId=u,v`,
+    );
+    expect(
+      both.devices.reduce((a: number, d: { unallocated?: number }) => a + (d.unallocated ?? 0), 0),
+    ).toBe(500);
   });
 
   it('random changes and periods: each bucket is the sum of each meter for its own time', async () => {

@@ -19,6 +19,7 @@ describe('the words for a write whose answer was lost', () => {
     ['504', api(504)],
     ['505', api(505)],
     ['520 from a proxy', api(520)],
+    ['500 as the API words it', json(500, 'Internal server error')],
   ])('%s', (_name, e) => {
     expect(lostAnswerText(e)).toBe(`The server ${TAIL}`);
   });
