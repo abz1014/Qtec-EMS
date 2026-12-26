@@ -26,7 +26,8 @@ const { create, update } = vi.hoisted(() => ({
   create: vi.fn(() => new Promise(() => {})),
   update: vi.fn(() => new Promise(() => {})),
 }));
-vi.mock('@/shared/api/client', () => ({
+vi.mock('@/shared/api/client', async (orig) => ({
+  ...(await orig<typeof import('@/shared/api/client')>()),
   api: {
     nodeEnergy: async () => ({ devices: [] }),
     createLibraryItem: () => create(),

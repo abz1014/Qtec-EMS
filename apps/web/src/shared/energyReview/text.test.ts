@@ -2,6 +2,7 @@ import type { HeldEnergy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   allowedText,
+  heldFileText,
   heldNoteText,
   jumpSentence,
   jumpTotalText,
@@ -38,6 +39,13 @@ describe('held energy wording', () => {
     expect(limitText(reactive)).toBe('Max kvar 554');
     expect(jumpTotalText([held(), reactive])).toBe('498 kWh and 10 kvarh');
     expect(heldNoteText([held(), reactive], [])).toContain('498 kWh and 10 kvarh');
+  });
+
+  it('words the last line of a CSV in the past, so it stays true', () => {
+    expect(heldFileText([held()], [decided('late')], { amounts: true })).toMatch(
+      /^Energy held for review when this file was made: 1 reading needed review \(.+\)\. It was not counted\. 1 decision was not in the totals yet\.$/,
+    );
+    expect(heldFileText([], [], { amounts: true })).toBeNull();
   });
 
   it('says "include" only for updated', () => {

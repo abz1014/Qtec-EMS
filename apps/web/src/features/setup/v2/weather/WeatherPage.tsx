@@ -1,8 +1,10 @@
 import type { WeatherDto, WeatherLocation } from '@qtech-ems/contracts';
-import { useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useRef, useState, type FormEvent } from 'react';
 import { useDisabledReason } from '@/app/auth';
 import { Button, Field, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { ApiError } from '@/shared/api/client';
 import '../tariff/setupCard.css';
 import {
   EXAMPLE_LAHORE,
@@ -10,7 +12,23 @@ import {
   validateLocation,
   type LocationForm,
 } from './locationForm';
-import { useSaveWeatherLocation, useWeatherLocation, useWeatherNow } from './useWeather';
+import {
+  locationKey,
+  readLocation,
+  useSaveWeatherLocation,
+  useWeatherLocation,
+  useWeatherNow,
+} from './useWeather';
+
+const CHANGED_ELSEWHERE =
+  'Someone changed the location after you opened this page. Nothing was saved. The new location is shown; type your change again.';
+const CLEARED_ELSEWHERE =
+  'Someone cleared the location after you opened this page. Nothing was saved. Type your change again.';
+const savedText = (location: WeatherLocation | null) =>
+  location ? 'Location saved.' : 'Location cleared.';
+
+const sameLocation = (a: WeatherLocation | null, b: WeatherLocation | null) =>
+  JSON.stringify(toLocationForm(a)) === JSON.stringify(toLocationForm(b));
 
 const dayRange = (d: { highC: number; lowC: number } | null) =>
   d ? `${Math.round(d.lowC)} to ${Math.round(d.highC)} °C` : '—';
@@ -80,10 +98,24 @@ function Test({ saved }: { saved: WeatherLocation | null }) {
   );
 }
 
+const KEYS = ['name', 'latitude', 'longitude'] as const;
+
+/** The typed values that differ from the stored ones. */
+const differing = (typed: Partial<LocationForm>, stored: LocationForm): Partial<LocationForm> =>
+  Object.fromEntries(
+    KEYS.filter((k) => typed[k] !== undefined && typed[k] !== stored[k]).map((k) => [k, typed[k]]),
+  );
+
 function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
+  const qc = useQueryClient();
   const reason = useDisabledReason('settings.write');
   const save = useSaveWeatherLocation();
-  const [form, setForm] = useState<LocationForm>(() => toLocationForm(saved));
+  // Only what was typed is kept here; every other box shows the stored value, also after a reload.
+  const [typed, setTyped] = useState<Partial<LocationForm>>({});
+  const [reading, setReading] = useState(false);
+  const busy = reading || save.isPending;
+  const stored = toLocationForm(saved);
+  const form: LocationForm = { ...stored, ...typed };
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const v = validateLocation(form);
   const ro = !!reason;
@@ -102,19 +134,80 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
           ? 'No changes to save'
           : null);
   const bad = !v.blank && !v.location;
+  // The location as it was when the person began to change it: what they type is a change to that one.
+  const base = useRef(saved);
+  // what was sent without an answer coming back: finding it stored is not someone else's change
+  const unanswered = useRef<{ location: WeatherLocation | null } | null>(null);
+  const change = (next: (t: Partial<LocationForm>) => Partial<LocationForm>) => {
+    if (!Object.keys(typed).length) {
+      base.current = saved;
+      unanswered.current = null;
+    }
+    setTyped(next);
+  };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
+    // a submit that does nothing (Enter again, or held) leaves the message as it is
+    if (saveReason || busy) return;
     setMsg(null);
-    if (saveReason) return;
-    save.mutate(v.blank ? null : v.location, {
-      onSuccess: () =>
-        setMsg({ ok: true, text: v.blank ? 'Location cleared.' : 'Location saved.' }),
-      onError: (err) => setMsg({ ok: false, text: errorText(err) }),
+    const sent = typed;
+    // The location is one record: if someone else changed it, mixing theirs with what was typed here could make
+    // a place nobody chose.
+    setReading(true);
+    const now = await readLocation().catch(() => undefined);
+    setReading(false);
+    if (!now) {
+      setMsg({ ok: false, text: 'Could not load the location. Nothing was saved.' });
+      return;
+    }
+    const lost = unanswered.current;
+    if (lost && sameLocation(now.location, lost.location)) {
+      // this person's own save was stored after all
+      base.current = now.location;
+      unanswered.current = null;
+      if (!Object.keys(differing(sent, toLocationForm(now.location))).length) {
+        qc.setQueryData(locationKey, now);
+        setTyped({});
+        setMsg({ ok: true, text: savedText(now.location) });
+        return;
+      }
+    }
+    if (!sameLocation(now.location, base.current)) {
+      // drop what was typed: laid over another location it could make a place nobody chose
+      base.current = now.location;
+      qc.setQueryData(locationKey, now);
+      setTyped({});
+      setMsg({ ok: false, text: now.location ? CHANGED_ELSEWHERE : CLEARED_ELSEWHERE });
+      return;
+    }
+    const next = validateLocation({ ...toLocationForm(now.location), ...sent });
+    // what was stored meanwhile may leave a box empty; its error then shows under the box
+    if (!next.blank && !next.location) return;
+    save.mutate(next.location, {
+      onSuccess: () => {
+        base.current = next.location;
+        unanswered.current = null;
+        // what was typed while the save ran stays
+        setTyped((t) =>
+          Object.fromEntries(KEYS.filter((k) => t[k] !== sent[k]).map((k) => [k, t[k]])),
+        );
+        setMsg({ ok: true, text: savedText(next.location) });
+      },
+      onError: (err) => {
+        // a refusal (below 500) is an answer: nothing was stored
+        unanswered.current =
+          err instanceof ApiError && err.status < 500 ? null : { location: next.location };
+        setTyped((t) => differing(t, stored));
+        setMsg({ ok: false, text: errorText(err) });
+      },
     });
   };
-  const set = (k: keyof LocationForm) => (e: { target: { value: string } }) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }));
+  // A box typed back to the stored value is untouched again, but not while a save is changing what is stored.
+  const set = (k: keyof LocationForm) => (e: { target: { value: string } }) => {
+    const value = e.target.value;
+    change((t) => (busy ? { ...t, [k]: value } : differing({ ...t, [k]: value }, stored)));
+  };
 
   return (
     <form onSubmit={submit} noValidate>
@@ -168,15 +261,15 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
         <Button
           type="submit"
           variant="primary"
-          disabled={save.isPending}
+          disabled={busy}
           disabledReason={saveReason ?? undefined}
         >
-          {save.isPending ? 'Saving...' : 'Save location'}
+          {busy ? 'Saving...' : 'Save location'}
         </Button>
         {!ro && (
           <Button
             onClick={() => {
-              setForm(EXAMPLE_LAHORE);
+              change(() => differing(EXAMPLE_LAHORE, stored));
               setMsg(null);
             }}
           >
@@ -186,7 +279,7 @@ function LocationForm_({ saved }: { saved: WeatherLocation | null }) {
         {!ro && saved && (
           <Button
             onClick={() => {
-              setForm(toLocationForm(null));
+              change(() => differing(toLocationForm(null), stored));
               setMsg(null);
             }}
           >
