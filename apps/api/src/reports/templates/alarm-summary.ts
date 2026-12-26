@@ -62,14 +62,16 @@ async function build(
   // F-11: a place also counts what its earlier meters raised while they were there
   const links = (await abortable(signal, async () => ports.places?.(all.siteId, signal))) ?? [];
   const places = placeIndex(links);
-  // A replaced meter dated no later than its change has nothing of its own to count: it stays retired, so that the
-  // report goes on naming it.
+  // A replaced meter dated no later than its change, or in a period that ends before the change, has nothing of its
+  // own to count: it stays retired, so that the report goes on naming it.
   const changedAt = (id: string): number => {
     const link = places.endedBy.get(id);
     return link ? new Date(link.oldEndAt).getTime() : -Infinity;
   };
   const retired = all.retired.map((r) =>
-    r.retiredAt && Date.parse(r.retiredAt) <= changedAt(r.id) ? { ...r, retiredAt: null } : r,
+    r.retiredAt && (Date.parse(r.retiredAt) <= changedAt(r.id) || changedAt(r.id) >= w.to)
+      ? { ...r, retiredAt: null }
+      : r,
   );
   const snap = sole === undefined ? snapshotForWindow({ ...all, retired }, w.from, w.to) : all;
   const until = snap.countedUntil ?? {};

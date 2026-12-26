@@ -524,3 +524,53 @@ describe('Alarm Summary with a retirement date between the two meters of a chang
     expect((m.table?.rows ?? []).map((r) => r[4]).sort()).toEqual(['05:00', '08:00']);
   });
 });
+
+describe('Alarm Summary of a period that ends before a change of meter (F-11)', () => {
+  const when = (day: number, hhmm: string) => `2026-12-0${day}T${hhmm}:00+05:00`;
+  /** d5 kept its node and is dated after its change to d4; the report is of 1 to 3 December. */
+  const later = (changed: string): Partial<ReportDataPorts> => ({
+    hierarchy: () => {
+      const s = snapshot();
+      const retiredAt = when(6, '12:00');
+      return Promise.resolve({ ...s, retired: s.retired.map((r) => ({ ...r, retiredAt })) });
+    },
+    places: () =>
+      Promise.resolve([
+        { oldDeviceId: 'd5', newDeviceId: 'd4', oldEndAt: at(changed), newStartAt: at(changed) },
+      ]),
+  });
+  const rows = () =>
+    ['d5', 'd2'].map((deviceId) =>
+      alarm({ deviceId, startedAt: at(when(2, '08:00')), message: deviceId }),
+    );
+
+  describe.each([
+    ['after the period', when(5, '12:00')],
+    ['exactly at its end', when(4, '00:00')],
+  ])('the change %s', (_when, changed) => {
+    it.each([
+      [
+        'its area',
+        [{ kind: 'node' as const, id: 'a2' }],
+        ['d5'],
+        'Old pump is counted as part of its place.',
+      ],
+      [
+        'it and another meter',
+        [
+          { kind: 'device' as const, id: 'd5' },
+          { kind: 'device' as const, id: 'd2' },
+        ],
+        ['d2'],
+        '1 retired meter in the selection was left out.',
+      ],
+    ])('names the old meter for %s', async (_name, sources, listed, sentence) => {
+      const m = await run(
+        makePorts([rows()], later(changed)),
+        params({ template: 'alarm_summary', sources }),
+      );
+      expect((m.table?.rows ?? []).map((r) => r[4])).toEqual(listed);
+      expect(m.notes).toContain(sentence);
+    });
+  });
+});
