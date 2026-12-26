@@ -31,10 +31,10 @@ export interface MeterReplacementRow extends PlaceLink {
 
 export abstract class MeterReplacementRepository {
   /**
-   * Every link of the site, undone ones too, oldest end first. `not_available` when this database cannot hold
+   * Every link of the site (of every site when none is given), undone ones too, oldest end first. `not_available` when this database cannot hold
    * links (SQL Server, or a database without migration 0036); it is not the same as "no links".
    */
-  abstract list(siteId: string): Promise<MeterReplacementRow[] | 'not_available'>;
+  abstract list(siteId?: string): Promise<MeterReplacementRow[] | 'not_available'>;
 }
 
 /** SQL Server is frozen (OD-09): it keeps no links. */

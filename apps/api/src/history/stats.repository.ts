@@ -8,6 +8,8 @@ export interface StatsRecord {
   min: number | null;
   max: number | null;
   avg: number | null;
+  /** Good samples behind `avg`: the weight when the parts of a place are put together (F-11). */
+  n?: number;
   /** Bucket start of the lowest / highest value (minute when source is 1m, else the hour). */
   min_at: Date | null;
   max_at: Date | null;

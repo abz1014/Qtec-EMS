@@ -262,9 +262,21 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
       io.err(`user "${username}" not found`);
       return 1;
     }
+    // as the API: the change and its audit row are written together, under the account lock
+    const event = (action: AuditAction, detail: Record<string, unknown>) => ({
+      action,
+      actorId: null,
+      actorName: `cli:${osUser}`,
+      targetType: 'user',
+      targetId: user.id,
+      detail,
+      ip: null,
+    });
     if (action === 'unlock') {
-      await repos.users.recordSuccess(user.id);
-      await audit('user_update', user.id, { unlock: true, via: 'cli' });
+      await repos.users.unlock(user.id, {
+        actorId: null,
+        audit: () => event('user_update', { unlock: true, via: 'cli' }),
+      });
       io.out(`unlocked "${username}"`);
       return 0;
     }
@@ -272,10 +284,15 @@ export async function runCli(argv: string[], env: NodeJS.ProcessEnv, io: CliIo):
     const password = await obtainPassword(env, io, true);
     await policy.assertAllowed(password, user);
     const passwordHash = await passwords.hash(password);
-    await repos.users.setPassword(user.id, passwordHash);
+    const revoked = await repos.users.resetPassword(user.id, passwordHash, {
+      actorId: null,
+      audit: (sessionsRevoked) => event('user_password_reset', { sessionsRevoked, via: 'cli' }),
+    });
+    if (revoked === null) {
+      io.err(`user "${username}" not found`);
+      return 1;
+    }
     await policy.remember(user.id, passwordHash);
-    const revoked = await repos.sessions.deleteForUser(user.id);
-    await audit('user_password_reset', user.id, { sessionsRevoked: revoked, via: 'cli' });
     io.out(`password changed for "${username}"; sessions revoked`);
     return 0;
   } catch (err) {
