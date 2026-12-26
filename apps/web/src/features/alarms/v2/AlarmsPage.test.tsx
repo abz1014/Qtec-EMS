@@ -365,7 +365,7 @@ describe('acknowledge', () => {
   });
 
   it.each([['Acknowledge'], ['Acknowledge all shown']])(
-    '%s with no network says nothing was sent, not the browser words',
+    '%s with no network says it was probably not sent, not the browser words',
     async (which) => {
       boot('operator', '/alarms/active');
       await screen.findByText('3 alarms');
@@ -375,8 +375,6 @@ describe('acknowledge', () => {
           : screen.getByRole('button', { name: which }),
       );
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-      // opened from another PC: on the server PC itself the write can arrive without a network
-      vi.stubGlobal('location', { hostname: 'ems.plant.example' });
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
@@ -386,9 +384,35 @@ describe('acknowledge', () => {
       const dlg = screen.getByRole('dialog');
       fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
       expect(await within(dlg).findByRole('alert')).toHaveTextContent(
-        'No network connection. Nothing was sent. Try again when the connection is back.',
+        'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
       );
       vi.restoreAllMocks();
+    },
+  );
+
+  it.each([['Acknowledge'], ['Acknowledge all shown']])(
+    '%s with a lost answer says so in the window, not the browser words',
+    async (which) => {
+      boot('operator', '/alarms/active');
+      await screen.findByText('3 alarms');
+      fireEvent.click(
+        which === 'Acknowledge'
+          ? within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ })
+          : screen.getByRole('button', { name: which }),
+      );
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+        (init?.method ?? 'GET') === 'GET'
+          ? real(input, init)
+          : Promise.reject(new TypeError('Failed to fetch')),
+      );
+      const dlg = screen.getByRole('dialog');
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+      const alert = await within(dlg).findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      );
+      expect(alert).not.toHaveTextContent('Failed to fetch');
     },
   );
 

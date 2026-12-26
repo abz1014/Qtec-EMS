@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { errorText } from '@/features/account/errors';
+import { errorText, writeErrorText } from '@/features/account/errors';
 import { request } from './client';
 import { lostAnswerText } from './lostAnswer';
 
 const LOST =
   'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.';
-const OFFLINE = 'No network connection. Nothing was sent. Try again when the connection is back.';
+const OFFLINE =
+  'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -25,8 +26,6 @@ const answers = (status: number) =>
     vi.fn(async () => new Response('<html>', { status })),
   );
 const online = (on: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(on);
-/** The name the app is opened on; the server PC itself reaches the API without a network. */
-const openedOn = (hostname: string) => vi.stubGlobal('location', { hostname });
 const failed = (path: string, method?: string): Promise<unknown> =>
   request(path, undefined, method ? { method } : undefined).then(
     () => {
@@ -46,8 +45,7 @@ describe('the words for a failed write', () => {
     expect(errorText(await failed('/x', 'PUT'))).toBe(LOST);
   });
 
-  it('a write tried with no network says nothing was sent', async () => {
-    openedOn('ems.plant.example');
+  it('a write tried with no network says it was probably not sent', async () => {
     noAnswer();
     online(false);
     const e = await failed('/x', 'POST');
@@ -55,15 +53,18 @@ describe('the words for a failed write', () => {
     expect(lostAnswerText(e)).toBe(OFFLINE);
   });
 
-  it.each(['localhost', '127.0.0.1', '[::1]'])(
-    'on the server PC itself (%s) no network does not mean nothing was sent',
-    async (host) => {
-      openedOn(host);
-      noAnswer();
-      online(false);
-      expect(errorText(await failed('/x', 'POST'))).toBe(LOST);
-    },
-  );
+  it.each([
+    'The database is busy, nothing was saved.',
+    'The audit log could not be written, so nothing was saved. Tell your administrator.',
+  ])('an account write refused with "%s" is never called possibly saved', async (message) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () => new Response(JSON.stringify({ statusCode: 503, message }), { status: 503 }),
+      ),
+    );
+    expect(writeErrorText(await failed('/users', 'POST'))).toBe(message);
+  });
 
   it('a network that goes while the write is under way is a lost answer', async () => {
     const on = online(true);

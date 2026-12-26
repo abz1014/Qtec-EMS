@@ -222,7 +222,7 @@ export function AlarmListPage({
     // In its own window, or (when that is gone) in the message that stays, with the alarm named.
     const fail = (message: string, lost?: string | null) => {
       const what = target === 'all' ? 'the alarms' : alarmOnDevice(target);
-      if (here()) setAckError(message);
+      if (here()) setAckError(lost ?? message);
       else setFailure(failedText('acknowledge', what, message, lost));
     };
     if (target === 'all') {

@@ -105,7 +105,9 @@ export class ApiError extends Error {
  */
 export class NoNetworkError extends TypeError {
   constructor() {
-    super('No network connection. Nothing was sent. Try again when the connection is back.');
+    super(
+      'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+    );
     this.name = 'NoNetworkError';
   }
 }
@@ -148,9 +150,7 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
   // a preview is a POST that changes nothing
   if (method === 'GET' || path.endsWith('/preview')) return exchange<T>(method, path, query, init);
   // asked before sending: a network that goes later leaves the answer unknown
-  // on the server PC itself the API is reached without a network, so there the write may well have arrived
-  const offline =
-    navigator.onLine === false && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const offline = navigator.onLine === false;
   try {
     return await exchange<T>(method, path, query, init);
   } catch (e) {
