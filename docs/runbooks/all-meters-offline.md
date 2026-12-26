@@ -40,7 +40,7 @@ Every meter shows offline or stale, and live values and trends have stopped.
 - Collector stopped: start it with `Start-Service QtechEmsCollector` (admin PowerShell).
 - Network problem: check the switch, the gateway power and the cable. If the PC's IP address changed, fix it. If the gateway's IP changed, edit `host` in `site.yaml`, run `collector.exe validate`, then restart the service.
 - Collector healthy and gateway reachable, but meters still offline: restart the service once (`Restart-Service QtechEmsCollector`).
-- Restarting the API: `Restart-Service QtechEmsApi` (admin PowerShell).
+- Restarting the API: `Restart-Service QtechEmsApi` (admin PowerShell). Not while the database is down: see [database-down.md](database-down.md).
 
 ## When to escalate
 
