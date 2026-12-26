@@ -43,6 +43,7 @@ import {
   SettingsRepository,
   SiteDevice,
   UserRecord,
+  UserChangeResult,
   UserRepository,
 } from './app.repositories';
 
@@ -190,6 +191,11 @@ export class MssqlUserRepository implements UserRepository {
       `SELECT COUNT(*) AS n FROM app.app_user WHERE role = 'admin' AND disabled = 0`,
     );
     return Number(rows[0].n);
+  }
+
+  // SQL Server is frozen (OD-09): a stub, see app-db.module.ts
+  async applyChange(): Promise<UserChangeResult> {
+    throw new Error('not available on SQL Server');
   }
 
   async setDisplayName(id: string, displayName: string): Promise<boolean> {
