@@ -180,13 +180,19 @@ describe('held readings: replaced meters', () => {
     await swap();
     const byName = new Map((await held()).items.map((h) => [jumpName(h), h]));
     const seen = (n: string) => [byName.get(n)!.deviceName, byName.get(n)!.place];
-    expect(seen('a10')).toEqual(['Compressor (PM-07)', { deviceId: 'b', until: t(30) }]);
-    expect(seen('a29')).toEqual(['Compressor (PM-07)', { deviceId: 'b', until: t(30) }]);
-    expect(seen('a35')).toEqual(['PM-07', { deviceId: null, until: t(30) }]);
-    expect(seen('b5')).toEqual(['PM-31', { deviceId: null, until: null }]);
+    expect(seen('a10')).toEqual([
+      'Compressor (PM-07)',
+      { deviceId: 'b', since: null, until: t(30) },
+    ]);
+    expect(seen('a29')).toEqual([
+      'Compressor (PM-07)',
+      { deviceId: 'b', since: null, until: t(30) },
+    ]);
+    expect(seen('a35')).toEqual(['PM-07', { deviceId: null, since: null, until: t(30) }]);
+    expect(seen('b5')).toEqual(['PM-31', { deviceId: null, since: t(40), until: null }]);
     // minute 40, after its start, counts at the place
-    expect(seen('b39')).toEqual(['PM-31', { deviceId: 'b', until: null }]);
-    expect(seen('b50')).toEqual(['PM-31', { deviceId: 'b', until: null }]);
+    expect(seen('b39')).toEqual(['PM-31', { deviceId: 'b', since: t(40), until: null }]);
+    expect(seen('b50')).toEqual(['PM-31', { deviceId: 'b', since: t(40), until: null }]);
     expect(seen('d20')).toEqual(['PM-90', undefined]);
     const one = await get<HeldEnergy>(`/energy-guard/held/${byName.get('a10')!.id}`);
     expect(one.deviceName).toBe('Compressor (PM-07)');
@@ -287,6 +293,15 @@ describe('held readings: replaced meters', () => {
       expect((await held()).total).toBe(6);
     },
   );
+
+  it('does not name a jump in a period that ends before its meter started', async () => {
+    await db.query('DELETE FROM energy_held');
+    await link('a', 'b', 30, 30);
+    await retire('a', 30);
+    await hold('b', 20, 50);
+    expect(await notes('b', 0, 30)).toEqual([]);
+    expect(await notes('b', 0, 31)).toEqual([heldLine(1, 'Compressor')]);
+  });
 
   // by hand: 6,030 kWh over the minutes 00:20 to 00:49 is 201 kWh a minute; the 20 from the change on are 4,020
   it('notes a jump that the new meter began before its start, until the place counts its energy', async () => {

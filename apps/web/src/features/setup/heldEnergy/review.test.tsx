@@ -386,19 +386,22 @@ describe('a note at a place with replaced meters', () => {
       deviceId: 'mtr-old',
       deviceName: 'Compressor (Old)',
       deviceEnabled: false,
-      place: { deviceId: 'mtr-1', until: iso(left) },
+      place: { deviceId: 'mtr-1', since: null, until: iso(left) },
       ...over,
     });
   const before = old(NOW - 4 * HOUR);
   // after the old meter left, and the new one before it took over
-  const after = old(NOW - HOUR, { deviceName: 'Old', place: { deviceId: null, until: iso(left) } });
+  const after = old(NOW - HOUR, {
+    deviceName: 'Old',
+    place: { deviceId: null, since: null, until: iso(left) },
+  });
   const bench = item(NOW - 5 * HOUR, {
     deviceName: 'Bench',
-    place: { deviceId: null, until: null },
+    place: { deviceId: null, since: iso(left), until: null },
   });
   const own = item(NOW - 2 * HOUR, {
     deviceName: 'Compressor',
-    place: { deviceId: 'mtr-1', until: null },
+    place: { deviceId: 'mtr-1', since: iso(left), until: null },
   });
 
   const shown = async (props: Parameters<typeof HeldEnergyNote>[0]) => {
@@ -426,6 +429,25 @@ describe('a note at a place with replaced meters', () => {
     expect(note()).toHaveTextContent('1 reading needs review (Compressor, 100 kWh)');
   });
 
+  it.each([
+    ['ends before the change', left, false],
+    ['runs over the change', left + HOUR, true],
+  ])(
+    'names a jump of the new meter that began before it, or not: the period %s',
+    async (_p, to, named) => {
+      const jump = item(left + 20 * MIN, {
+        deviceName: 'Compressor',
+        previous: { time: iso(left - 10 * MIN), value: 1 },
+        place: { deviceId: 'mtr-1', since: iso(left), until: null },
+      });
+      const { qc } = backend('engineer', list([jump]).override);
+      wrap(qc, <HeldEnergyNote deviceIds={['mtr-1']} from={left - DAY} to={to} />);
+      await settled(qc);
+      if (named) expect(note()).toHaveTextContent('1 reading needs review (Compressor, 100 kWh)');
+      else expect(screen.queryByTestId('held-note')).toBeNull();
+    },
+  );
+
   it('counts a whole site by the places in the tree', async () => {
     await shown({ mainIds: ['mtr-1'], treeIds: ['mtr-1'] });
     expect(note()).toHaveTextContent(
@@ -436,7 +458,7 @@ describe('a note at a place with replaced meters', () => {
 });
 
 describe('the meter filter at a place with replaced meters', () => {
-  const place = { deviceId: 'mtr-1', until: iso(NOW - 3 * HOUR) };
+  const place = { deviceId: 'mtr-1', since: null, until: iso(NOW - 3 * HOUR) };
   const old = { deviceId: 'mtr-old', deviceEnabled: false };
   const atPlace = () => item(NOW - 4 * HOUR, { ...old, deviceName: 'Compressor (PM-07)', place });
   const later = () =>
