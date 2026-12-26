@@ -327,6 +327,8 @@ export interface AlarmListFilter {
   kind?: AlarmDbKind[];
   /** Already merged: explicit device ids plus the devices of a node filter (resolved by the service). */
   deviceIds?: string[];
+  /** F-11: meters that count only for a time (`started_at` in `[from, to)`), as well as those of `deviceIds`. */
+  deviceTimes?: Array<{ deviceId: string; from?: Date; to?: Date }>;
   /** Only the alarms linked to this incident (`GET /incidents/:id/alarms`). */
   incidentId?: string;
   /** Page in started order (`started_at DESC, id DESC`) without a started range; the keyset needs `after.startedKey`. */
@@ -660,8 +662,15 @@ export function buildAlarmWhere(
   if (f.category?.length) where.push(d.inList('a.category', f.category, add));
   if (f.kind?.length) where.push(d.inList('a.kind', f.kind, add));
   if (f.deviceIds) {
+    const any = f.deviceIds.length ? [d.inList('a.device_id', f.deviceIds, add)] : [];
+    for (const t of f.deviceTimes ?? []) {
+      const all = [`a.device_id = ${add(d.text(t.deviceId))}`];
+      if (t.from) all.push(`${STARTED_TS} >= ${add(t.from)}`);
+      if (t.to) all.push(`${STARTED_TS} < ${add(t.to)}`);
+      any.push(`(${all.join(' AND ')})`);
+    }
     // An empty list (a node filter that resolved to no meters) matches nothing.
-    where.push(f.deviceIds.length ? d.inList('a.device_id', f.deviceIds, add) : '1 = 0');
+    where.push(any.length ? `(${any.join(' OR ')})` : '1 = 0');
   }
   if (f.incidentId) where.push(`a.incident_id = ${add(d.text(f.incidentId))}`);
   const from =

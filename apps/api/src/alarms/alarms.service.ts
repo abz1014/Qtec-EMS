@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -34,8 +35,11 @@ import {
   type AlarmInstanceRecord,
   type AlarmListFilter,
 } from '../app-db/alarm.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { placeLinks } from '../history/place-energy';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { AlarmEngineService } from './alarm-engine.service';
+import { locationMeter, placeTimes } from './alarm-places';
 import { incidentToDto, recordToDto, recordToW5, transitionToDto } from './alarm-mapper';
 import { SYSTEM_RULE_IDS } from './engine/system-rules';
 import { systemRuleUuid } from './engine-map';
@@ -124,9 +128,16 @@ export class AlarmsService {
     private readonly hierarchy: HierarchyService,
     private readonly resolver: ScopeResolver,
     private readonly host: AlarmEngineService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {}
 
   // ------------------------------------------------------------------------------------------- helpers
+
+  /** Whether a meter of the site is in service on a tree node now. */
+  private async standing(siteId: string): Promise<(deviceId: string) => boolean> {
+    const dir = await this.resolver.directory(siteId);
+    return (id) => dir.devices.get(id)?.enabled === true && dir.nodeByDevice.has(id);
+  }
 
   /** Maps rows to v2 DTOs with the engine's live facts (occurrences, highlight) where the alarm is live. */
   private async toDtos(
@@ -134,6 +145,19 @@ export class AlarmsService {
     rows: readonly AlarmInstanceRecord[],
   ): Promise<AlarmV2Dto[]> {
     const names = this.host.names(siteId);
+    // F-11: what a replaced meter raised is shown under its place
+    const links = rows.length ? await placeLinks(this.replacements) : [];
+    const standing = links.length ? await this.standing(siteId) : () => false;
+    const namesOf = (r: AlarmInstanceRecord) =>
+      links.length
+        ? {
+            ...names,
+            nodePath: (id: string) => {
+              const meter = locationMeter(id, r.startedAt, links, standing);
+              return meter === null ? null : names.nodePath(meter);
+            },
+          }
+        : names;
     const cold = rows.filter((r) => !this.host.liveOf(r.id));
     // stored rows report the per-key count (the engine's number after a restart), like live alarms do
     const perKey = cold.length
@@ -146,7 +170,7 @@ export class AlarmsService {
       : new Map<string, number>();
     return rows.map((r) => {
       const live = this.host.liveOf(r.id);
-      return recordToDto(r, names, {
+      return recordToDto(r, namesOf(r), {
         occurrences:
           live?.occurrences ??
           perKey.get(`${r.ruleId ?? ''}|${r.deviceId}|${r.level}`) ??
@@ -240,6 +264,16 @@ export class AlarmsService {
       const inNode = this.resolver.nodeDevices(dir, q.nodeId, true);
       deviceIds = [...new Set([...(deviceIds ?? []), ...inNode])];
     }
+    // F-11: a place brings the alarms of its earlier meters, each for its own time there
+    let deviceTimes: AlarmListFilter['deviceTimes'];
+    if (deviceIds) {
+      const links = await placeLinks(this.replacements);
+      if (links.length) {
+        const times = placeTimes(deviceIds, links, await this.standing(site));
+        deviceIds = times.filter((t) => !t.from && !t.to).map((t) => t.deviceId);
+        deviceTimes = times.filter((t) => t.from || t.to);
+      }
+    }
     const from = q.from ? new Date(q.from) : undefined;
     const to = q.to ? new Date(q.to) : undefined;
     if ((from && Number.isNaN(from.getTime())) || (to && Number.isNaN(to.getTime()))) {
@@ -252,6 +286,7 @@ export class AlarmsService {
       ...(q.category?.length ? { category: q.category as AlarmDbCategory[] } : {}),
       ...(q.kind?.length ? { kind: q.kind as AlarmDbKind[] } : {}),
       ...(deviceIds ? { deviceIds } : {}),
+      ...(deviceTimes ? { deviceTimes } : {}),
       ...(q.q ? { q: q.q } : {}),
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),

@@ -1,5 +1,5 @@
 import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import {
   ALARM_KIND_INFO,
   ENERGY_HELD_TEXT,
@@ -9,6 +9,7 @@ import {
   type NodeEnergy,
   type NodeEnergyDevice,
   type PeriodCut,
+  type PlaceLink,
 } from '@qtech-ems/contracts';
 import {
   ALARM_LIST_MAX,
@@ -17,6 +18,8 @@ import {
   type AlarmListFilter,
 } from '../app-db/alarm.repositories';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { placeLinks } from '../history/place-energy';
 import { withQuerySignal } from '../db/query-cancel';
 import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
 import { EnergyGuardService } from '../energy-guard/energy-guard.service';
@@ -85,10 +88,16 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly average: EnergyAverageService,
     private readonly calendar: ProductionCalendarService,
     private readonly guard: EnergyGuardService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {}
 
   now(): number {
     return Date.now();
+  }
+
+  /** F-11: the replaced meters; a link names meters of its own site only. */
+  places(_siteId: string, signal: AbortSignal): Promise<PlaceLink[]> {
+    return withQuerySignal(signal, () => placeLinks(this.replacements));
   }
 
   /** The site's production calendar, the cut a report's days and months are made on (F-1c). */

@@ -148,7 +148,8 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
   const rowsOf = (...names: string[]) =>
     names.map((n) => `Meter ${ALARMS[n]![0].toUpperCase()} ${ALARMS[n]![1]}`).sort();
 
-  const PLACE = ['a1', 'b0', 'b1', 'z1'];
+  // b0 is what b raised before it took over: not the place's
+  const PLACE = ['a1', 'b1', 'z1'];
 
   it('a place lists the alarms of its earlier meters, each for its own time, and names the meter', async () => {
     await setUp();
@@ -247,7 +248,7 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
 
   it('the Alarm Summary report counts the earlier meters of a place, each for its own time', async () => {
     await setUp();
-    expect(await report()).toEqual(rowsOf(...PLACE, 'x1'));
+    expect(await report()).toEqual(rowsOf(...PLACE, 'b0', 'x1'));
     expect(await report([{ kind: 'node', id: 'n1' }])).toEqual(rowsOf(...PLACE));
     expect(await report([{ kind: 'device', id: 'b' }])).toEqual(rowsOf(...PLACE));
     expect(await report([{ kind: 'node', id: 'main' }])).toEqual(rowsOf(...PLACE, 'x1'));
