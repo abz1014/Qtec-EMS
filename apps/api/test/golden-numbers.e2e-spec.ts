@@ -491,6 +491,9 @@ describe('golden numbers (E-1)', () => {
         complete: false,
       }),
     ]);
+    const bill = await cost('n-swap', at(27, '10:00'), at(27, '11:00'));
+    expect(bill).toMatchObject({ offpeakKwh: 40, peakKwh: 0 });
+    expect(bill.totals.offpeak).toBe(1400);
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
