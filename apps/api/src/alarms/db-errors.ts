@@ -36,6 +36,11 @@ const AWAY_CODES = new Set([
   'ENOBUFS',
   'EADDRNOTAVAIL',
   'EHOSTDOWN',
+  // a firewall blocks the connection; too many open files
+  'EACCES',
+  'EPERM',
+  'EMFILE',
+  'ENFILE',
 ]);
 
 /**
