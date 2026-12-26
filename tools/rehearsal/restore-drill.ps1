@@ -165,7 +165,7 @@ SELECT t FROM unnest(ARRAY['public.site', 'public.device', 'public.tag', 'public
     function Get-Rules([string]$dsn) {
         $sql = @"
 SELECT regexp_replace(line, '\s+', ' ', 'g') FROM (
-  SELECT 'constraint ' || n.nspname || '.' || c.relname || ' ' || x.conname || ' ' || pg_get_constraintdef(x.oid) AS line
+  SELECT 'constraint ' || n.nspname || '.' || c.relname || ' ' || x.conname || ' ' || pg_get_constraintdef(x.oid, true) AS line
     FROM pg_constraint x JOIN pg_class c ON c.oid = x.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname IN ('public', 'app')
   UNION ALL SELECT 'index ' || schemaname || '.' || indexname || ' ' || indexdef FROM pg_indexes WHERE schemaname IN ('public', 'app')

@@ -98,6 +98,6 @@ The installer does **not** set this up: after the install, the EMS can only be o
 
 - [ ] **G1. Delete the private files:** `Remove-Item C:\secure\pgadmin.txt, C:\secure\site.yaml`. You should see: the files are gone. Keep the drill record.
 - [ ] **G2. Tell the developer** the version (A6), where backups go (A10), the drill result, and every step that did not match.
-- [ ] **G3. The 7-day trial.** Leave the system running for 7 days. It passes when there are no unexplained gaps, no doubled readings, memory use grows by 10 % at most, and the energy shown equals what the meters counted (owner answer 67).
+- [ ] **G3. The 7-day trial.** Leave the system running for 7 days. It passes when there are no unexplained gaps, no doubled readings, memory use grows by 10 % at most, and the energy shown equals what the meters counted (owner answer 67). The test with simulated meters and planned faults is a separate one, on another clean PC: ask the developer for `docs\ops\rehearsal.md`. Never run it on this PC.
 
 **Important for later:** a backup restored with an older release cannot be used as the live database without a repair (see "An older release" in [restore-drill-record.md](restore-drill-record.md)).

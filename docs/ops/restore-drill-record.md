@@ -16,7 +16,7 @@ Whether it can pass depends on the release on the PC: see "An older release" bel
 - On a new PC, run the installer first: the logins `ems` and `ems_app_rw` must exist, or the restore fails.
 - Free disk space of about three times the size of the backup file.
 - Your own account needs read access to the second place. The installer lets only Administrators and the backup account read the backup folder.
-- For a full PASS, the database must not have changed since the backup was taken. So: stop **both** services, wait 20 minutes, take a fresh backup, run the drill, start both again. The wait is needed because the database still counts in the background (every 5 and every 15 minutes) after the services stop. The collector alone is not enough: the web part writes to the database by itself (the alarm check notes every 15 seconds that it is alive).
+- For a full PASS, the database must not have changed since the backup was taken. So: stop **both** services, wait 20 minutes, take a fresh backup, run the drill, start both again. The wait is needed because after the services stop the database still counts in the background, most of it within 15 minutes. The collector alone is not enough: the web part writes to the database by itself (the alarm check notes every 15 seconds that it is alive).
 
 ## Run it
 
@@ -55,7 +55,7 @@ Start-Service QtechEmsCollector
 
 ## What you should see
 
-`checksum ok`, `schema_migrations version N ok`, `done in N s`, `OK: restored database matches the source`, `checking that the EMS could run on the copy`, then a block headed "Restore drill record" ending in one of these:
+`checksum ok`, `schema_migrations version N ok`, `done in N s`, `OK: everything belongs to the application login ems`, `RESULT: ready to start the services that sign in as ems (database ems_drill)` (this is about the scratch copy only; the drill goes on, wait for the last RESULT line), `OK: restored database matches the source`, `checking that the EMS could run on the copy`, then a block headed "Restore drill record" ending in one of these:
 
 | Result | Meaning | What to do |
 |---|---|---|
@@ -77,6 +77,7 @@ Common "Problem" lines:
 | `pg_restore ended early` | The copy is only half restored. Do not use it; run the drill again. |
 | `do not start the services on ...` | The restore script refused the copy. The rest of the line says why. Do not use the copy; send the screen to the developer. |
 | `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. Do not use it; send the screen to the developer. |
+| `the database is at version X, the software needs version Y` | The backup is older or newer than the scripts in `-ScriptsDir`. Take a fresh backup, or call the developer. |
 | `restored database differs from the source` | The numbers are not equal. Check both services were stopped, and 20 minutes had passed, before the backup. The database's own background jobs still run: if only lines with `chunks`, `job`, `energy_...` or `number counter` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
 
 The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand (you are asked for the `postgres` password):
@@ -103,6 +104,7 @@ The drill script checks this itself. It acts as the login inside the scratch cop
 |---|---|---|
 | 2026-12-24 | Small test database made for the purpose (5,760 counter readings, 0.3 MB backup), not real plant data. Good backup (with a stand-in application login): numbers match, restore 9 s, total 14 s. Damaged, incomplete, empty and checksum-less files, and changed source data, all ended in FAIL. | FAIL, as expected: EMS cannot run on the copy (old restore scripts) |
 | 2026-12-25 | Small test database made for the purpose (database migrations up to 34). Once with the fixed restore scripts, once with the older ones. | PASS with the fixed scripts; FAIL with the older ones |
+| 2026-12-26 | Small test database made for the purpose (database migrations up to 36, fixed restore scripts, with a stand-in application login): restore 3 s, total 4 s. A rule changed or added in the source after the backup ended in FAIL. | PASS |
 
 The time for a real plant database is not known yet. Measure it at each drill.
 
