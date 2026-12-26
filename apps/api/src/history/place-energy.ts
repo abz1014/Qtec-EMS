@@ -102,12 +102,13 @@ export function placeUnitWarnings(
   links: readonly PlaceLink[],
   tags: readonly PlaceTag[],
   from: Date,
+  to: Date,
 ): string[] {
   return tags.flatMap((tag) =>
     tag.members
       .filter((m) => {
-        const end = boundsOf(m.device_id, links).end;
-        return scaleOf(m, tag) === null && !(end && end <= from);
+        const { start, end } = boundsOf(m.device_id, links);
+        return scaleOf(m, tag) === null && !(end && end <= from) && !(start && start >= to);
       })
       .map(
         (m) =>
@@ -124,20 +125,23 @@ const siteTime = (at: Date): string => {
 };
 
 /**
- * One line per replaced meter that is switched on and still has a node: under its own id it counts only up to its end,
+ * One line per replaced meter that was in use after its end (switched on, or retired later) and still has a node: under its own id it counts only up to its end,
  * so what it measures afterwards is in no figure of that node. `only`: the nodes to look at (default all).
  */
 export function placeSpareWarnings(
   links: readonly PlaceLink[],
   devices: readonly DeviceRecord[],
   nodes: ReadonlyArray<{ id: string; name: string; deviceId?: string | null }>,
+  from: Date,
   to: Date,
   only?: ReadonlySet<string>,
 ): string[] {
   return links.flatMap((l) => {
     const end = new Date(l.oldEndAt);
     const meter = devices.find((d) => d.id === l.oldDeviceId);
-    if (!meter?.enabled || end >= to) return [];
+    const off = meter?.retired_at ? new Date(meter.retired_at) : null;
+    const used = meter?.enabled || (off !== null && off > end && off > from);
+    if (!meter || !used || end >= to) return [];
     return nodes
       .filter((n) => n.deviceId === meter.id && (!only || only.has(n.id)))
       .map(

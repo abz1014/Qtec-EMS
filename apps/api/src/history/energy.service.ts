@@ -106,7 +106,7 @@ export class EnergyService {
           if (k !== null) p.energyKwh = k;
         }
         const u = unalloc.get(t.id);
-        const warnings = placeUnitWarnings(links, [t], q.from);
+        const warnings = placeUnitWarnings(links, [t], q.from, q.to);
         const uk = u === undefined ? null : counterToKwh(t.unit, u);
         return {
           deviceId: t.device_id,

@@ -279,6 +279,23 @@ describe('replaced meters: energy readers', () => {
     }
   });
 
+  it('a meter that had not started in the period is not named for its unit', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', t('1:00'), t('1:00')],
+      ['b', 'c', t('2:00'), t('2:00')],
+    ]);
+    await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'b' AND key = 'e_act_del'`);
+    try {
+      const warnings = async (from: string, to: string) => (await one('c', from, to)).warnings;
+      expect(await warnings('2026-11-09T10:00:00Z', '2026-11-09T11:00:00Z')).toBeUndefined();
+      expect(await warnings('2026-11-09T23:00:00Z', t('1:00'))).toBeUndefined();
+      expect(await warnings(t('1:00'), t('3:00'))).toHaveLength(1);
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'b' AND key = 'e_act_del'`);
+    }
+  });
+
   const sample = (device: string) =>
     db.query(
       `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
@@ -331,6 +348,12 @@ describe('replaced meters: energy readers', () => {
     expect((await nodes(from, to)).warnings).toContain(said);
     const balance = async (node: string) =>
       (await get(`/nodes/${node}/energy-balance?grain=hour&${range(from, to)}`)).warnings;
+    // the screens show the first warning only: what stops a residual comes first
+    await db.query(`UPDATE app.hierarchy_node SET is_total = false WHERE id = 'incomer'`);
+    const unmetered = await balance('main');
+    expect(unmetered[0]).toContain('no total meter');
+    expect(unmetered).toContain(said);
+    await db.query(`UPDATE app.hierarchy_node SET is_total = true WHERE id = 'incomer'`);
     expect(await balance('main')).toContain(said);
     // the spare is the only child of its parent
     await db.query(`UPDATE app.hierarchy_node SET parent_id = 'root' WHERE id = 'main'`);
@@ -342,6 +365,16 @@ describe('replaced meters: energy readers', () => {
     expect(await balance('spares')).toEqual([said]);
     // before the change there is nothing to say
     expect((await nodes(t('08:00'), t('09:00'))).warnings).toEqual([]);
+    // used under the same id and retired later: what it measured until then is still left out
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'a'`);
+    await db.query(`DELETE FROM app.device_retirement WHERE device_id = 'a'`);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('a', $1)`, [
+      '2026-11-12T00:00:00Z',
+    ]);
+    expect((await nodes(from, to)).warnings).toContain(said);
+    expect(await balance('spares')).toEqual([said]);
+    const later = await nodes('2026-11-12T00:00:00Z', '2026-11-12T01:00:00Z');
+    expect(later.warnings).toEqual([]);
   });
 
   it('a long gap that began before the new meter took over, or ends after the old one left, is not shown', async () => {

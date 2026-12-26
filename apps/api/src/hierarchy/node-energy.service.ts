@@ -369,8 +369,9 @@ export class NodeEnergyService {
         links,
         tags.filter((t) => usable.has(t.id)),
         q.from,
+        q.to,
       ),
-      ...placeSpareWarnings(links, all, nodes, q.to),
+      ...placeSpareWarnings(links, all, nodes, q.from, q.to),
     );
 
     const amounts = new Map<string, DeviceAmount>();

@@ -123,7 +123,7 @@ export class BalanceService {
       size = below.size;
       for (const n of nodes) if (n.parentId && below.has(n.parentId)) below.add(n.id);
     }
-    const spare = placeSpareWarnings(links, allDevices, nodes, q.to, below);
+    const spare = placeSpareWarnings(links, allDevices, nodes, q.from, q.to, below);
     const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
     if (plan.children.length === 0) {
@@ -145,7 +145,7 @@ export class BalanceService {
       };
     }
 
-    const warnings: string[] = [...spare];
+    const warnings: string[] = [];
     if (!plan.incomer)
       warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
     for (const c of plan.children) {
@@ -188,7 +188,9 @@ export class BalanceService {
         links,
         tags.filter((t) => [...usable.values()].some((u) => u.id === t.id)),
         q.from,
+        q.to,
       ),
+      ...spare,
     );
 
     // device -> bucket -> value
