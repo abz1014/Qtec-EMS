@@ -24,6 +24,7 @@ import {
   eventTimeLabel,
   fmtDuration,
   healthColour,
+  healthCsv,
   healthRows,
   pointLabel,
 } from './model';
@@ -44,24 +45,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     refetchInterval: 60_000,
   });
   const rows = useMemo(() => healthRows(q.data?.devices ?? [], names), [q.data, names]);
-  useBodyCsv(
-    q.data
-      ? {
-          headers: ['Meter', 'Data health %'],
-          rows: rows.map((r) => [
-            r.name,
-            r.noData
-              ? r.pct === null
-                ? noDataText(r.noData)
-                : `${+r.pct.toFixed(2)} (${noDataText(r.noData)})`
-              : r.pct === null
-                ? 'Collecting data'
-                : +r.pct.toFixed(2),
-          ]),
-          filename: 'data-health',
-        }
-      : null,
-  );
+  useBodyCsv(q.data ? { ...healthCsv(rows), filename: 'data-health' } : null);
   const state = foldState([q, devicesQ]);
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
@@ -82,6 +66,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
   const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
   const collecting = rows.filter((r) => r.pct === null && !r.noData);
   const noDataRows = rows.filter((r) => r.noData);
+  const replaced = rows.filter((r) => r.note);
   // the count is over every enabled meter, as on the other tiles; the chart only has meters with analog readings
   const meters = [...names.keys()];
   const online = meters.filter((id) => live.data?.devices.find((d) => d.id === id)?.online).length;
@@ -113,23 +98,36 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           }}
         />
       </div>
-      {noDataRows.length > 0 && (
-        <ul className="op-hl-collecting" aria-label="Meters with no data">
-          {noDataRows.map((r) => (
-            <li key={r.id}>
-              <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {collecting.length > 0 && (
-        <ul className="op-hl-collecting" aria-label="Meters still collecting data">
-          {collecting.map((r) => (
-            <li key={r.id}>
-              <span>{r.name}</span> <span>Collecting data</span>
-            </li>
-          ))}
-        </ul>
+      {noDataRows.length + replaced.length + collecting.length > 0 && (
+        <div className="op-hl-notes" role="group" aria-label="Notes on meters" tabIndex={0}>
+          {noDataRows.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Meters with no data">
+              {noDataRows.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {replaced.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Replaced meters">
+              {replaced.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>{r.note}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {collecting.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Meters still collecting data">
+              {collecting.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>Collecting data</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

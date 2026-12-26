@@ -715,6 +715,18 @@ export class PgHistoryRepository extends HistoryRepository {
     );
   }
 
+  async analogTagCountsOf(
+    deviceIds: readonly string[],
+  ): Promise<{ device_id: string; tags: number }[]> {
+    if (deviceIds.length === 0) return [];
+    const rows = await this.db.query<{ device_id: string; tags: string }>(
+      `SELECT device_id, count(*) AS tags FROM tag
+        WHERE device_id = ANY($1::text[]) AND NOT is_counter GROUP BY device_id`,
+      [deviceIds],
+    );
+    return rows.map((r) => ({ device_id: r.device_id, tags: Number(r.tags) }));
+  }
+
   async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
     const rows = await this.db.query<{ device_id: string; tags: string; enabled_at: Date | null }>(
       `SELECT d.id AS device_id, count(*) AS tags, d.enabled_at
