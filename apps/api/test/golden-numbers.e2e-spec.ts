@@ -67,6 +67,7 @@ const METERS = [
   'two',
   'job',
   'edge',
+  'mid',
 ];
 
 describe('golden numbers (E-1)', () => {
@@ -248,6 +249,9 @@ describe('golden numbers (E-1)', () => {
       await demand('months', at(30, '10:00'), 300);
       await demand('months', '2026-12-10T10:00:00+05:00', 180);
 
+      // 22: a steady 60 kW from 10:00 to 11:00 on 26 November; retired at 10:30
+      await run('mid', at(26, '10:00'), 60, 0, 1000);
+
       // the gap rule starts at the migration's own time; this data may be older, so move it back
       await c.query(`UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00'`);
       await c.query(`SELECT ems_compute_energy($1, $2)`, [
@@ -260,7 +264,11 @@ describe('golden numbers (E-1)', () => {
         );
       }
       // 5: retired at the start of 11 November; 'nodate' is retired with no date
-      await c.query(`UPDATE device SET enabled = false WHERE id IN ('retired', 'nodate')`);
+      await c.query(`UPDATE device SET enabled = false WHERE id IN ('retired', 'nodate', 'mid')`);
+      await c.query(
+        `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('mid', $1)`,
+        [at(26, '10:30')],
+      );
       await c.query(
         `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('retired', $1)`,
         [at(11, '00:00')],
@@ -309,6 +317,7 @@ describe('golden numbers (E-1)', () => {
             'months',
             'two',
             'edge',
+            'mid',
           ].map((id) => meter(id)),
           node('dmd-area', 'plant', 'area'),
           meter('da', 'dmd-area'),
@@ -449,6 +458,15 @@ describe('golden numbers (E-1)', () => {
     const later = await cost('ret-area', at(11, '00:00'), at(12, '00:00'));
     expect(later.totals.offpeak).toBe(1800);
     expect(later.warnings.join(' ')).not.toContain('partial');
+  });
+
+  it('22. a meter retired at 10:30 counts to 10:30: 30 kWh in that hour, not 60', async () => {
+    const hours = await energy('mid', at(26, '10:00'), at(26, '11:00'), 'hour');
+    expect(hours.series).toEqual([expect.objectContaining({ energyKwh: 30, complete: true })]);
+    expect((await energy('mid', at(26, '00:00'), at(27, '00:00'))).total).toBe(30);
+    const c = await cost('n-mid', at(26, '00:00'), at(27, '00:00'));
+    expect(c).toMatchObject({ offpeakKwh: 30, peakKwh: 0 });
+    expect(c.totals.offpeak).toBe(1050);
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {
