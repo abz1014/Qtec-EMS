@@ -1271,6 +1271,11 @@ components:
                 allOf:
                   - $ref: '#/components/schemas/DataHealthNoData'
                 description: 'present when nothing has been received from this meter for over 15 minutes. A working meter that stopped keeps its pct (the outage lowers it; since = its last good reading); a meter on a site that never reported has pct null (since = the collector first start, or its enabled_at if later). Same rule as the site and node totals.'
+              note:
+                {
+                  type: string,
+                  description: "set when the meter at this place was replaced and the range is not the new meter's alone: the changes and how long there was no data. The line is named by the newest meter and runs over each meter's own time; the time between two meters counts as missing.",
+                }
     DataHealthNoData:
       type: object
       required: [since, cause, message]

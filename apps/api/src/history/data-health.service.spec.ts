@@ -1,3 +1,4 @@
+import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { DataHealthService, minutesInRange } from './data-health.service';
 import { healthWindows, HealthDevice } from './data-health-window';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -47,7 +48,11 @@ describe('DataHealthService', () => {
       }),
     } as unknown as HistoryRepository;
     const subtreeDevices = jest.fn().mockResolvedValue({ siteId: 's1', deviceIds: ['a'] });
-    const svc = new DataHealthService(repo, { subtreeDevices } as unknown as HierarchyService);
+    const svc = new DataHealthService(
+      repo,
+      { subtreeDevices } as unknown as HierarchyService,
+      new UnsupportedMeterReplacementRepository(),
+    );
     let now = 1_000;
     svc.now = () => now;
     return {
@@ -413,7 +418,11 @@ describe('data health starts at the first reading', () => {
         beat_age_s: status ? status.age : null,
       }),
     } as unknown as HistoryRepository;
-    const svc = new DataHealthService(repo, {} as unknown as HierarchyService);
+    const svc = new DataHealthService(
+      repo,
+      {} as unknown as HierarchyService,
+      new UnsupportedMeterReplacementRepository(),
+    );
     svc.now = () => NOW;
     return Object.assign(svc, { mocks: repo });
   };

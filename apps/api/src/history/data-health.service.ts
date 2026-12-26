@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import { retirementShare } from '@qtech-ems/contracts';
+import { placeSegments, retirementShare, type PlaceLink } from '@qtech-ems/contracts';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { DataHealthQuery } from './dto';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { HistoryRepository } from './history.repository';
+import { placesOf, replacementNote } from './place-health';
 import {
   NO_DATA_CAUSE_TEXT,
   NoDataCause,
@@ -26,6 +28,8 @@ export interface DeviceHealthDto {
    * outage lowers it); a meter on a site that has never reported has pct null.
    */
   noData?: NoDataDto;
+  /** Set when the meter at this place was replaced and the range is not the new meter's alone (F-11). */
+  note?: string;
 }
 
 export interface NoDataDto {
@@ -60,6 +64,15 @@ const MAX_CACHE_ENTRIES = 256;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+/** The line of a place with replaced meters. */
+interface PlaceHealth {
+  good: number;
+  expected: number;
+  first: Date | undefined;
+  lastGood: Date | null;
+  note?: string;
+}
+
 /**
  * Data health: share of (enabled device's analog tag, minute) slots with sample_1m.n_good > 0
  * among the expected minutes in the range; minutes without a row count as missing.
@@ -71,6 +84,7 @@ export class DataHealthService {
   constructor(
     private readonly repo: HistoryRepository,
     private readonly hierarchy: HierarchyService,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
 
   /** Overridable clock for tests. */
@@ -120,18 +134,35 @@ export class DataHealthService {
     }
     let counts = await this.repo.analogTagCounts(siteId);
     if (subtree) counts = counts.filter((c) => subtree.has(c.device_id));
+    // replaced meters (F-11). None, or no table, leaves everything as it was
+    const stored = await this.replacements.list(siteId ?? undefined);
+    const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    const places = placesOf(links);
+    // an old meter switched on again elsewhere counts from its end at the place: its earlier minutes are the place's
+    const endedAt = new Map(links.map((l) => [l.oldDeviceId, new Date(l.oldEndAt)]));
+    counts = counts.map((c) => {
+      const end = endedAt.get(c.device_id);
+      return end && !(c.enabled_at && c.enabled_at > end) ? { ...c, enabled_at: end } : c;
+    });
     // each meter is counted (good and expected minutes alike) from the same start: max(from, enabled_at, first reading)
     const starts = new Map(
       counts.flatMap((c) => (c.enabled_at ? [[c.device_id, c.enabled_at] as const] : [])),
     );
     const rows = await this.repo.dataHealth(
-      counts.map((c) => c.device_id),
+      counts.map((c) => c.device_id).filter((d) => !places.has(d)),
       q.from,
       to,
       starts,
     );
     const byDevice = new Map(rows.map((r) => [r.device_id, r]));
-    const ids = counts.map((c) => c.device_id);
+    const ids = [
+      ...new Set([
+        ...counts.map((c) => c.device_id),
+        ...[...places.values()].flatMap((chain) =>
+          chain.flatMap((l) => [l.oldDeviceId, l.newDeviceId]),
+        ),
+      ]),
+    ];
     const firsts = new Map(
       (await this.repo.firstAnalogSamples(ids, to)).map((f) => [f.device_id, f.first_bucket]),
     );
@@ -139,19 +170,45 @@ export class DataHealthService {
       (await this.repo.lastGoodReadings(ids)).map((f) => [f.device_id, f.last_bucket]),
     );
     const collector = await this.repo.collectorStatus();
+    // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
+    const retired = await this.retiredInScope(q, subtree);
+    const placed = await this.placeLines(
+      q.from,
+      to,
+      links,
+      places,
+      new Map([
+        ...counts.map((c) => [c.device_id, { tags: c.tags, until: to }] as const),
+        ...retired.map((r) => [r.id, { tags: r.tags, until: new Date(r.until) }] as const),
+      ]),
+      firsts,
+      lasts,
+    );
     const windows = healthWindows({
       from: q.from,
       to,
       // the database clock: enabled_at, the collector's first start and the buckets are database times
       now: collector.db_now.getTime(),
-      devices: counts.map((c) => ({
-        id: c.device_id,
-        enabledAt: c.enabled_at,
-        first: firsts.get(c.device_id),
-        // the stored value, or a newer one seen in the window (never hides a meter that is reading)
-        lastGood: latestOf(lasts.get(c.device_id), byDevice.get(c.device_id)?.last_good),
-        goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
-      })),
+      devices: counts.map((c) => {
+        const place = placed.get(c.device_id);
+        if (place)
+          return {
+            id: c.device_id,
+            // a place with a history is not new because its newest meter is
+            enabledAt: place.first ? null : c.enabled_at,
+            first: place.first,
+            lastGood: place.lastGood,
+            goodSlots: place.good,
+          };
+        return {
+          id: c.device_id,
+          enabledAt: c.enabled_at,
+          first: firsts.get(c.device_id),
+          // the stored value, or a newer one seen in the window (never hides a meter that is reading)
+          lastGood: latestOf(lasts.get(c.device_id), byDevice.get(c.device_id)?.last_good),
+          goodSlots: byDevice.get(c.device_id)?.good_slots ?? 0,
+        };
+      }),
       collector: { firstStartedAt: collector.first_started_at, ageSeconds: collector.beat_age_s },
     });
     const noDataDto = (n: NoDataInfo): NoDataDto => ({
@@ -161,14 +218,14 @@ export class DataHealthService {
       ...(n.overLookback ? { overLookback: true as const } : {}),
     });
 
-    // OD-05 (C-4): a retired meter is judged only over the time before its retirement date.
-    const retired = await this.retiredInScope(q, subtree);
     const retiredRows = new Map(
       await Promise.all(
-        retired.map(async (r) => {
-          const [row] = await this.repo.dataHealth([r.id], q.from, new Date(r.until));
-          return [r.id, row] as const;
-        }),
+        retired
+          .filter((r) => !placed.has(r.id))
+          .map(async (r) => {
+            const [row] = await this.repo.dataHealth([r.id], q.from, new Date(r.until));
+            return [r.id, row] as const;
+          }),
       ),
     );
     const all = [
@@ -186,13 +243,14 @@ export class DataHealthService {
     const devices: DeviceHealthDto[] = all.map((c) => {
       const isRetired = retiredIds.has(c.id);
       const row = isRetired ? retiredRows.get(c.id) : byDevice.get(c.id);
-      const g = row?.good_slots ?? 0;
+      const place = placed.get(c.id);
+      const g = place?.good ?? row?.good_slots ?? 0;
       // A retired meter is judged over the part of the window before its date (OD-05); a live meter only over
       // the time the system has been collecting from it.
       const w = isRetired
         ? { minutes: c.mins, collecting: false, noData: null }
         : windows.byDevice.get(c.id)!;
-      const e = c.tags * w.minutes;
+      const e = place?.expected ?? c.tags * w.minutes;
       // On a site that has never reported there is nothing to score; a working meter that stopped stays scored.
       const unscored = w.collecting || (w.noData !== null && windows.siteNeverReported);
       if (!unscored) {
@@ -204,9 +262,10 @@ export class DataHealthService {
         id: c.id,
         // nothing was expected (it did not exist yet in this window): no percentage, never 0 %
         pct: unscored || e <= 0 ? null : round2(Math.min(100, (100 * g) / e)),
-        lastGood: row?.last_good ? row.last_good.toISOString() : null,
+        lastGood: (place ? place.lastGood : row?.last_good)?.toISOString() ?? null,
         ...(w.collecting ? { collecting: true as const } : {}),
         ...(w.noData ? { noData: noDataDto(w.noData) } : {}),
+        ...(place?.note ? { note: place.note } : {}),
       };
     });
     const out: DataHealthDto = {
@@ -222,6 +281,95 @@ export class DataHealthService {
       out.reason = `node "${q.nodeId}" has no enabled devices with analog tags`;
     }
     return out;
+  }
+
+  /**
+   * The lines of the places in scope whose meter was replaced, by the newest meter: each meter over its own part
+   * (`placeSegments`), the time between two meters expected from the meter that comes next and not received.
+   * `scope` holds, for every newest meter shown, its analog tags and where its time ends.
+   */
+  private async placeLines(
+    from: Date,
+    to: Date,
+    links: readonly PlaceLink[],
+    places: ReadonlyMap<string, PlaceLink[]>,
+    scope: ReadonlyMap<string, { tags: number; until: Date }>,
+    firsts: ReadonlyMap<string, Date>,
+    lasts: ReadonlyMap<string, Date>,
+  ): Promise<Map<string, PlaceHealth>> {
+    const shown = [...places].filter(([newest]) => scope.has(newest));
+    if (shown.length === 0) return new Map();
+    const devices = new Map((await this.repo.listDevices()).map((d) => [d.id, d] as const));
+    const lines = await Promise.all(
+      shown.map(async ([newest, chain]) => {
+        const own = scope.get(newest)!;
+        const tags = new Map([[newest, own.tags]]);
+        await Promise.all(
+          chain.map(async (l) => {
+            const all = await this.repo.listTags(l.oldDeviceId);
+            tags.set(l.oldDeviceId, all.filter((t) => !t.is_counter).length);
+          }),
+        );
+        // the oldest meter says since when; without any reading of it, the later ones, not before they took over
+        const later = chain.flatMap((l) => {
+          const f = firsts.get(l.newDeviceId);
+          return f ? [Math.max(f.getTime(), new Date(l.newStartAt).getTime())] : [];
+        });
+        const first =
+          firsts.get(chain[0]!.oldDeviceId) ??
+          (later.length > 0 ? new Date(Math.min(...later)) : undefined);
+        const start = first && first > from ? first : from;
+        const newestDevice = devices.get(newest)!;
+        const segments = placeSegments(
+          newest,
+          links,
+          new Map([
+            [newest, { enabled: newestDevice.enabled, retiredAt: newestDevice.retired_at }],
+          ]),
+          from,
+          to,
+        );
+        let good = 0;
+        let expected = 0;
+        let lastGood: Date | null = null;
+        await Promise.all(
+          segments.map(async (s) => {
+            const a = s.from > start ? s.from : start;
+            if (a >= s.to) return;
+            expected += (tags.get(s.deviceId) ?? 0) * minutesInRange(a, s.to);
+            const [row] = await this.repo.dataHealth([s.deviceId], a, s.to);
+            good += row?.good_slots ?? 0;
+            lastGood = latestOf(lastGood, row?.last_good) ?? null;
+          }),
+        );
+        let gap = 0;
+        for (const l of chain) {
+          const a = new Date(Math.max(new Date(l.oldEndAt).getTime(), start.getTime()));
+          const b = new Date(Math.min(new Date(l.newStartAt).getTime(), own.until.getTime()));
+          if (a >= b) continue;
+          gap += minutesInRange(a, b);
+          expected += (tags.get(l.newDeviceId) ?? 0) * minutesInRange(a, b);
+        }
+        // the stored last reading, for a range that begins after it: only one from the meter's time at the place
+        if (!lastGood) {
+          const stored = lasts.get(newest);
+          const taken = new Date(chain.at(-1)!.newStartAt);
+          if (stored && stored >= taken) lastGood = stored;
+          for (let i = chain.length - 1; !lastGood && i >= 0; i--) {
+            const old = lasts.get(chain[i]!.oldDeviceId);
+            if (old && old <= new Date(chain[i]!.oldEndAt)) lastGood = old;
+          }
+        }
+        // every change the range is not wholly after
+        const changes = chain.filter((l) => new Date(l.newStartAt) > start);
+        const note =
+          changes.length > 0
+            ? replacementNote(changes, (d) => devices.get(d)?.name ?? d, gap)
+            : undefined;
+        return [newest, { good, expected, first, lastGood, note }] as const;
+      }),
+    );
+    return new Map(lines);
   }
 
   /**

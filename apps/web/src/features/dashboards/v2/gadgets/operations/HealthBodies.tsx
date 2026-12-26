@@ -82,6 +82,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
   const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
   const collecting = rows.filter((r) => r.pct === null && !r.noData);
   const noDataRows = rows.filter((r) => r.noData);
+  const replaced = rows.filter((r) => r.note);
   // the count is over every enabled meter, as on the other tiles; the chart only has meters with analog readings
   const meters = [...names.keys()];
   const online = meters.filter((id) => live.data?.devices.find((d) => d.id === id)?.online).length;
@@ -118,6 +119,15 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
           {noDataRows.map((r) => (
             <li key={r.id}>
               <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {replaced.length > 0 && (
+        <ul className="op-hl-collecting" aria-label="Replaced meters">
+          {replaced.map((r) => (
+            <li key={r.id}>
+              <span>{r.name}</span> <span>{r.note}</span>
             </li>
           ))}
         </ul>
