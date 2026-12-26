@@ -658,7 +658,7 @@ export class PgAuditRepository implements AuditRepository {
           AND ($6::text IS NULL OR actor_name = $6::text)
           AND ($7::text IS NULL OR target_type = $7::text)
           AND ($8::text IS NULL OR target_id = $8::text)
-        ORDER BY time DESC, id DESC
+        ORDER BY time DESC, audit_event.id DESC -- a bare id is the text column above
         LIMIT $1`,
       [
         f.limit,
@@ -898,7 +898,7 @@ export class PgHierarchyRepository implements HierarchyRepository {
       `SELECT id::text AS id, sha256, created_by, created_at
          FROM hierarchy_revision
         WHERE site_id = $1 AND ($3::bigint IS NULL OR id < $3::bigint)
-        ORDER BY id DESC LIMIT $2`,
+        ORDER BY hierarchy_revision.id DESC LIMIT $2`, // a bare `id` is the text column above
       [siteId, limit, before ?? null],
     );
     return rows.map((r) => {
