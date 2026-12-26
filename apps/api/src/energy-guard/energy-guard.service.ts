@@ -155,18 +155,39 @@ export class EnergyGuardService {
   }
 
   /** `reportNotes` for a screen that asks directly: a check that runs out of time answers with that line. */
-  async reportNotesInTime(q: Parameters<EnergyGuardService['reportNotes']>[0]): Promise<string[]> {
+  reportNotesInTime(q: Parameters<EnergyGuardService['reportNotes']>[0]): Promise<string[]> {
+    return this.inTime(
+      () => this.reportNotes(q),
+      () => [HELD_NOTE_FAILED],
+    );
+  }
+
+  /**
+   * `list` for the screens: out of time it is a 503, so that they say it could not be checked and never that there
+   * is nothing.
+   */
+  listInTime(...args: Parameters<EnergyGuardService['list']>): Promise<HeldEnergyPage> {
+    return this.inTime(
+      () => this.list(...args),
+      () => {
+        throw new ServiceUnavailableException('Could not check for held energy readings.');
+      },
+    );
+  }
+
+  /** Runs a held check under its limit; any other failure stays what it is. */
+  private async inTime<T>(run: () => Promise<T>, late: () => T): Promise<T> {
     const caller = currentQuerySignal();
     let limit: AbortSignal | undefined;
     try {
       return await withHeldCheckLimit(caller, (l) => {
         limit = l;
-        return this.reportNotes(q);
+        return run();
       });
     } catch (e) {
       if (caller?.aborted || !limit?.aborted) throw e;
       this.log.error('held energy readings could not be read in time');
-      return [HELD_NOTE_FAILED];
+      return late();
     }
   }
 

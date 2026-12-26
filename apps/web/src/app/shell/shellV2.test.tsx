@@ -47,7 +47,7 @@ function renderAt(path: string) {
       </QueryClientProvider>
     </ThemeProvider>,
   );
-  return router;
+  return Object.assign(router, { qc });
 }
 
 class NoopEventSource {
@@ -166,6 +166,48 @@ describe('redesign shell (?ui=v2)', () => {
     expect(screen.getByText(/PKT$/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /user menu/i })).toHaveTextContent('DU');
   });
+
+  it('leaves the held count out when the API could not check for held readings', async () => {
+    const usual = globalThis.fetch;
+    let asked = 0;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes('/energy-guard/held')) return usual(input, init);
+      asked++;
+      return new Response('{"message":"Could not check for held energy readings."}', {
+        status: 503,
+      });
+    });
+    renderAt('/trends');
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    const setup = await screen.findByRole('link', { name: 'Setup' });
+    await waitFor(() => expect(setup).toHaveAttribute('title', 'Setup'));
+    expect(screen.queryByText(/waiting for review/)).toBeNull();
+  });
+
+  it.each([0, 3])(
+    'leaves the held count out when a later check fails, after %i were waiting',
+    async (first) => {
+      const usual = globalThis.fetch;
+      let failing = false;
+      let asked = 0;
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).includes('/energy-guard/held')) return usual(input, init);
+        asked++;
+        return failing
+          ? new Response('{"message":"late"}', { status: 503 })
+          : json({ items: [], total: first, page: 1, pageSize: 1 });
+      });
+      const { qc } = renderAt('/trends');
+      const setup = await screen.findByRole('link', { name: 'Setup' });
+      const counted = first ? `Setup: ${first} held readings waiting for review` : 'Setup';
+      await waitFor(() => expect(setup).toHaveAttribute('title', counted));
+      await waitFor(() => expect(asked).toBeGreaterThan(0));
+      failing = true;
+      await act(() => qc.refetchQueries());
+      await waitFor(() => expect(setup).toHaveAttribute('title', 'Setup'));
+      expect(screen.queryByText(/waiting for review/)).toBeNull();
+    },
+  );
 
   it('has the library with numbered rows, Back to folders, search and collapse', async () => {
     renderAt('/dashboards/plant-energy/summary?ui=v2');
