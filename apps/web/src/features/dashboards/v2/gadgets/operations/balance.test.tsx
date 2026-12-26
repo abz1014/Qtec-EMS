@@ -588,4 +588,71 @@ describe('the reason on a balance card where an incomer is missing (F-11)', () =
     expect(await screen.findByText(reason)).toBeInTheDocument();
     expect(screen.queryByText(/incomer missing/)).toBeNull();
   });
+
+  // a site with no total meter of its own, a period over the date an area's meter was retired
+  it.each([
+    ['energy_balance', EnergyBalanceBody],
+    ['balance_by_area', BalanceByAreaBody],
+  ] as const)(
+    '%s says there is no total meter, not that a meter was retired',
+    async (type, Body) => {
+      const stopped = 'N mp was retired on 8 Nov 12:20; nothing is counted for it after that.';
+      stubApi({
+        '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+        '/hierarchy': () => hier,
+        '/nodes/area-lab/energy-balance': () => ({
+          siteId: 'showcase',
+          nodeId: 'area-lab',
+          tagKey: 'e_act_del',
+          grain: 'day',
+          from: '',
+          to: '',
+          incomer: null,
+          children: [{ nodeId: 'sub', name: 'N', kind: 'area', deviceIds: ['m1'] }],
+          series: [],
+          summary: {
+            incomerKwh: null,
+            childrenKwh: null,
+            residualKwh: null,
+            residualPct: null,
+            coveredBuckets: 0,
+            totalBuckets: 0,
+            quality: 'missing',
+          },
+          warnings: [stopped],
+        }),
+        '/nodes/sub/energy-balance': () => ({
+          nodeId: 'sub',
+          incomer: null,
+          children: [],
+          series: [],
+          summary: {},
+          warnings: [],
+        }),
+      });
+      const doc = gadgetDoc({
+        type,
+        period: 'last_7d',
+        sources: [{ kind: 'node', id: 'area-lab' }],
+      });
+      render(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <MemoryRouter>
+            <Body
+              doc={doc}
+              period={doc.period ?? null}
+              maximized={false}
+              sources={resolveGadgetSources(doc.sources, hier)}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(
+        await screen.findByText('This node has no total meter to balance against.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/was retired on/)).toBeNull();
+    },
+  );
 });

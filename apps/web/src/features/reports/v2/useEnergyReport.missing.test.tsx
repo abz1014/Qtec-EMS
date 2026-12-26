@@ -83,6 +83,10 @@ function stub(retiredAt: string, out: 'Main' | 'A0' | 'both' = 'Main') {
 
 async function report(retiredAt: string, selection: string[] = [], out?: 'A0' | 'both') {
   stub(retiredAt, out);
+  return generate(selection);
+}
+
+async function generate(selection: string[] = []) {
   const run: RunParams = {
     id: 1,
     now: Date.parse('2026-12-05T12:00:00+05:00'),
@@ -147,5 +151,92 @@ describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
   it('a report on an area below the lost meter does not name it', async () => {
     const doc = await report('2026-11-10T00:00:00+05:00', ['Alpha']);
     expect(doc.notes).not.toContain(stops);
+  });
+});
+
+describe('Energy Usage report on screen with a retired feeder', () => {
+  /** Site: area Alpha with F1 and F2, no total meter. F2 is retired on the date given; 100 kWh a day each. */
+  function stubFeeders(retiredAt: string) {
+    const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
+      id,
+      parentId,
+      kind,
+      name: id,
+      deviceId,
+      isTotal: false,
+    });
+    const days = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        ts: new Date(FROM + i * DAY).toISOString(),
+        energy: 100_000,
+        complete: true,
+        nGap: 0,
+        nReset: 0,
+        expectedMinutes: 1440,
+      }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const p = new URL(String(input), 'http://x').pathname;
+        if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Plant' }]);
+        if (p.endsWith('/hierarchy'))
+          return json({
+            siteId: 's1',
+            revision: 1,
+            nodes: [
+              node('site', null, 'site', null),
+              node('Alpha', 'site', 'area', null),
+              node('F1', 'Alpha', 'meter', 'f1'),
+              node('F2', 'Alpha', 'meter', 'f2'),
+            ],
+            unassigned: [],
+            retired: [{ id: 'f2', name: 'F2', enabled: false, nodeId: 'F2', retiredAt }],
+          });
+        if (p.endsWith('/energy/average'))
+          return json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 });
+        if (p.endsWith('/energy/nodes'))
+          return json({
+            siteId: 's1',
+            tagKey: 'e_act_del',
+            grain: 'day',
+            from: '',
+            to: '',
+            unit: 'kWh',
+            nodes: [],
+            unassigned: [],
+            warnings: [],
+            devices: [
+              { deviceId: 'f1', n: 30 },
+              { deviceId: 'f2', n: 5 },
+            ].map(({ deviceId, n }) => ({
+              deviceId,
+              ...(deviceId === 'f2' ? { countedUntil: retiredAt } : {}),
+              tagKey: 'e_act_del',
+              unit: 'Wh',
+              series: days(n),
+              total: n * 100,
+              complete: true,
+            })),
+          });
+        return json({});
+      }),
+    );
+  }
+  const rowSum = (values: (number | null | undefined)[]) =>
+    values.reduce<number>((a, v) => a + (v ?? 0), 0);
+
+  it('one retired inside the period has its readings in the rows, so they add up to the total', async () => {
+    stubFeeders('2026-11-06T00:00:00+05:00');
+    const doc = await generate();
+    expect(doc.sources[0]!.meterCount).toBe(2);
+    expect(doc.sources[0]!.total).toBe(3500);
+    expect(rowSum(doc.buckets.map((b) => b.values[0]))).toBe(3500);
+  });
+
+  it('one retired before the period stays left out', async () => {
+    stubFeeders('2026-10-06T00:00:00+05:00');
+    const doc = await generate();
+    expect(doc.sources[0]!.meterCount).toBe(1);
+    expect(rowSum(doc.buckets.map((b) => b.values[0]))).toBe(3000);
   });
 });

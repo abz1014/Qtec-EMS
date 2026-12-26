@@ -953,6 +953,21 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
       const got = await money(from, to);
       expect([from, to, got]).toEqual([from, to, { kwh, mdi: 120, site: kwh, warnings: [] }]);
     }
+
+    // the demand screen, the balance and the reports read the successor as the incomer too
+    const q = `from=${t('00:00')}&to=${t('04:00')}`;
+    const d = (await call('GET', `/demand?${q}&series=true`)).body;
+    const kw = (hhmm: string) =>
+      d.series.find((p: { start: string }) => p.start === t(hhmm))?.kw ?? null;
+    expect([kw('01:00'), kw('03:00'), d.warnings]).toEqual([120, 120, []]);
+    const b = (await call('GET', `/nodes/root/energy-balance?siteId=s1&${q}&grain=hour`)).body;
+    expect([b.incomer?.nodeId, b.summary.incomerKwh, b.warnings]).toEqual(['newm', 480, []]);
+    const energy = await build(energyUsageTemplate())({ to: t('04:00') });
+    expect(energy.table.totalRow?.[1]).toBe(480);
+    expect(incomerNotes(energy.notes)).toEqual([]);
+    const mdi = await build(demandMdiTemplate())();
+    expect(kpi(mdi, 'Peak demand').value).toBe('120.0');
+    expect(incomerNotes(mdi.notes)).toEqual([]);
   });
 
   it('one area with a replaced meter and another that lost its incomer: both rules hold together', async () => {

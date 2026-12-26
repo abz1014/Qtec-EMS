@@ -190,15 +190,12 @@ export function feederNotesUnder(idx: HierarchyIndex, nodeId: string | null): st
 }
 
 /**
- * The tree as a report of [from, to) sees it: an incomer retired inside the period or after it still counts, up to
- * its date, as the server's report counts it. Every other retired meter stays left out.
+ * The tree as a report of [from, to) sees it: a meter retired inside the period or after it still counts, up to its
+ * date, and has its row, as in the server's report. Only the meters that count for no part of it stay left out.
  */
-export function countedIncomers(idx: HierarchyIndex, from: number, to: number): HierarchyIndex {
+export function countedInPeriod(idx: HierarchyIndex, from: number, to: number): HierarchyIndex {
   const out = retiredIdsForWindow(idx.retired, from, to);
-  const totals = new Set(
-    [...idx.byId.values()].flatMap((n) => (n.isTotal && n.deviceId ? [n.deviceId] : [])),
-  );
-  const retired = idx.retired.filter((r) => !totals.has(r.id) || out.has(r.id));
+  const retired = idx.retired.filter((r) => out.has(r.id));
   if (retired.length === idx.retired.length) return idx;
   return { ...idx, retired, retiredDeviceIds: new Set(retired.map((r) => r.id)) };
 }

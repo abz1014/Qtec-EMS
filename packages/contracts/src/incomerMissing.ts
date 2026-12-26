@@ -187,7 +187,7 @@ export function successorsAsTotals<T extends N>(
 }
 
 /** What clears a "missing incomer" note. */
-export const INCOMER_MISSING_FIX = "Mark the new meter as Total, or save the change of meter.";
+export const INCOMER_MISSING_FIX = "Mark the new meter as Total.";
 
 /** The note on a screen or kWh report that shows the feeders' sum for a node (owner decision 2026-12-26). */
 export const fromFeedersNote = (name: string): string =>

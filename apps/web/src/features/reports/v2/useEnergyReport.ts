@@ -34,7 +34,7 @@ import {
   feederNotesOf,
   type HierarchyIndex,
   type ResolvedSource,
-  countedIncomers,
+  countedInPeriod,
 } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { presetText } from './periods';
@@ -225,7 +225,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
   );
   // an incomer counts up to its retirement date, as in the server's report (F-11)
   const index = useMemo(
-    () => (run && hier.index ? countedIncomers(hier.index, run.from, run.to) : hier.index),
+    () => (run && hier.index ? countedInPeriod(hier.index, run.from, run.to) : hier.index),
     [run, hier.index],
   );
   const selection = useMemo(() => {

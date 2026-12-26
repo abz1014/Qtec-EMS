@@ -534,7 +534,7 @@ describe('EnergyPage month bars on the production day (A1)', () => {
 
 describe('EnergyPage where an incomer is missing (F-11)', () => {
   const lines = [
-    'Site: from feeders, incomer missing. Mark the new meter as Total, or save the change of meter.',
+    'Site: from feeders, incomer missing. Mark the new meter as Total.',
     'Main was retired on 10 Nov 07:00; nothing is counted for it after that.',
   ];
   it('shows the lines of the API beside the figures, and no other warning', async () => {

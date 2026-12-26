@@ -21,7 +21,12 @@ vi.mock('@/design/charts/presets', () => ({
     return <div data-testid="preset-chart" />;
   },
   axisTooltip: () => ({ formatter: () => '' }),
-  readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
+  readPresetColors: () => ({
+    series: ['#1', '#2', '#3', '#4', '#5', '#6'],
+    brand: '#41934A',
+    med: '#d97706',
+    hi: '#dc2626',
+  }),
 }));
 vi.mock('@/design/charts/EChart', () => ({ EChart: () => <div data-testid="chart" /> }));
 vi.mock('@/app/auth/AuthProvider', () => ({ useCan: () => false }));
@@ -84,6 +89,49 @@ describe('the demand tile and its detail view', () => {
     );
     expect(await screen.findByText(NONE)).toBeInTheDocument();
     expect(askedForDemand(calls)).toEqual([]);
+  });
+});
+
+describe('the demand detail view with an incomer retired inside the period', () => {
+  const since = Date.parse('2026-12-01T05:00:00Z');
+  const month = Date.parse('2026-12-01T00:00:00+05:00');
+
+  it('reads the incomer up to the date, and for the earlier period too, never a feeder', async () => {
+    const calls = stubApi({
+      ...routes,
+      '/hierarchy': () => ({
+        ...testHierarchy(),
+        retired: [
+          {
+            id: 'd-main',
+            name: 'Main',
+            enabled: false,
+            nodeId: 'main',
+            retiredAt: new Date(since).toISOString(),
+          },
+        ],
+      }),
+    });
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter>
+          <GadgetDetail
+            gadget={{ ...demandDoc(), compare: 'previous' }}
+            now={NOW}
+            onClose={() => {}}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const trends = () => calls.filter((u) => /\/trend$/.test(u.pathname));
+    const from = (u: URL) => Date.parse(u.searchParams.get('from')!);
+    await waitFor(() => expect(trends().some((u) => from(u) < month)).toBe(true));
+    await waitFor(() => expect(trends().some((u) => from(u) >= month)).toBe(true));
+    expect([...new Set(trends().map((u) => u.pathname.split('/devices/')[1]))]).toEqual([
+      'd-main/tags/p_total/trend',
+    ]);
+    const now = trends().filter((u) => from(u) >= month);
+    expect(Math.max(...now.map((u) => Date.parse(u.searchParams.get('to')!)))).toBe(since);
   });
 });
 
@@ -233,6 +281,29 @@ describe('the peak cards stop at the retirement date', () => {
     );
     await waitFor(() => expect(asked(calls, /d-main.*trend/).length).toBeGreaterThan(0));
     expect(latest(asked(calls, /d-main.*trend/))).toBe(since);
+  });
+
+  it('the peak heat map says up to when, over the readings it shows', async () => {
+    stubApi({
+      ...routes,
+      '/devices/d-main/tags/p_total/trend': () => ({
+        resolution: '1h',
+        unit: 'kW',
+        points: [point(since - 3_600_000, 90)],
+      }),
+    });
+    mount(
+      gadgetDoc({
+        type: 'heatmap',
+        options: { view: 'peak' },
+        period: 'last_7d',
+        sources: [{ kind: 'node', id: 's' }],
+      }),
+      sources(),
+    );
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      /^Up to .* Incomer missing after that, so no maximum demand is given\./,
+    );
   });
 
   it('the Peak Demand card reads the incomer up to it, and says why when nothing was read', async () => {
