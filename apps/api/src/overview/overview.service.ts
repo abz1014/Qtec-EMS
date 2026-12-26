@@ -4,6 +4,7 @@ import {
   counterToKwh,
   productionDayAt,
   type ProductionDay,
+  metersBefore,
 } from '@qtech-ems/contracts';
 import { Inject, Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
@@ -165,6 +166,8 @@ export class OverviewService {
       g.tags.push(t);
       groups.set(key, g);
     }
+    // an old meter asked together with its place is already in that place's figure
+    const answered = new Set(tags.flatMap((t) => metersBefore(t.device_id, links)));
     for (const g of groups.values()) {
       // hour grain: a production day is not a Karachi calendar day, so the day grain would split it in two
       const rows = await placeEnergy(
@@ -183,6 +186,7 @@ export class OverviewService {
       const byTag = new Map<number, EnergyRecord[]>();
       for (const r of rows) byTag.set(r.tag_id, [...(byTag.get(r.tag_id) ?? []), r]);
       for (const t of g.tags) {
+        if (answered.has(t.device_id)) continue;
         const mine = (byTag.get(t.id) ?? []).filter((r) => r.energy !== null);
         if (mine.length === 0) continue;
         const raw = mine.reduce((a, r) => a + Number(r.energy), 0);

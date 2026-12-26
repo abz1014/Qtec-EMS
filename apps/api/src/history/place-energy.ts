@@ -125,8 +125,9 @@ const siteTime = (at: Date): string => {
 };
 
 /**
- * One line per replaced meter that was in use after its end (switched on, or retired later) and still has a node: under its own id it counts only up to its end,
- * so what it measures afterwards is in no figure of that node. `only`: the nodes to look at (default all).
+ * One line per replaced meter that was in use after its end (switched on, or retired later) and
+ * still has a node: under its own id it counts only up to its end, so what it measures afterwards is
+ * in no figure of that node. `only`: the nodes to look at (default all).
  */
 export function placeSpareWarnings(
   links: readonly PlaceLink[],
@@ -238,7 +239,7 @@ export async function placeEnergy(
     }
     for (const [ts, parts] of [...buckets].sort((a, b) => a[0] - b[0])) {
       const end = bucketEnd(ts, grain);
-      const changed = changes.some(([a, b]) => (a < end && b > ts) || (b > ts && a < end));
+      const changed = changes.some(([a, b]) => a < end && b > ts);
       if (parts.length === 1 && parts[0]!.scale === 1 && !changed) {
         out.push({ ...parts[0]!.r, tag_id: tag.id });
         continue;

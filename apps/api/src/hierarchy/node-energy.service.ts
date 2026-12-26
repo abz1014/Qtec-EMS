@@ -13,6 +13,7 @@ import {
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
   DEFAULT_CALENDAR_RULE,
+  metersBefore,
   planNodeEnergy,
   productionDaysBetween,
   SITE_TIMEZONE,
@@ -343,9 +344,11 @@ export class NodeEnergyService {
           )
         : [];
     const series = new Map<string, EnergyBucket[]>();
+    // an old meter asked together with its place is already in that place's history: no figures of its own
+    const answered = new Set([...usable.values()].flatMap((u) => metersBefore(u.deviceId, links)));
     for (const r of rows) {
       const u = usable.get(r.tag_id);
-      if (!u) continue;
+      if (!u || answered.has(u.deviceId)) continue;
       const tag = tags.find((t) => t.id === r.tag_id)!;
       const b: EnergyBucket = {
         ts: r.ts.toISOString(),
@@ -387,7 +390,7 @@ export class NodeEnergyService {
         q.to,
       )) {
         const u = usable.get(r.tag_id);
-        if (!u || !(Number(r.energy) > 0)) continue;
+        if (!u || answered.has(u.deviceId) || !(Number(r.energy) > 0)) continue;
         unalloc.set(u.deviceId, round(Number(r.energy) * u.factor));
       }
     }

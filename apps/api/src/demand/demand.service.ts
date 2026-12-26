@@ -168,11 +168,13 @@ export class DemandService {
         ? new Set((await this.hierarchy.listSiteDevices(siteId)).map((d) => d.id))
         : new Set<string>();
     const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, own);
-    // replaced meters (F-11): which meter was at a place when. None, or no table, leaves everything as it was
+    // replaced meters (F-11): which meter was at a place when. None, or no table, leaves everything
+    // as it was
     const stored = await this.replacements.list(siteId);
     const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
     const meters = new Map(devices.map((d) => [d.id, d]));
-    // a meter asked for by id: an old one is only that meter, the newest one is its place with the history
+    // a meter asked for by id: an old one is only that meter, the newest one is its place with the
+    // history
     const meterId = scope.kind === 'meter' ? scope.deviceId : null;
     const oldLink = links.find((l) => l.oldDeviceId === meterId);
     const newLink = links.find((l) => l.newDeviceId === meterId);
@@ -200,10 +202,12 @@ export class DemandService {
       }
       const at = nodesAt(nodes, links, meters, start, end);
       for (const d of [...at.standing, ...at.gaps]) retired.delete(d);
-      // a meter standing in for a later one is no "retiring" total: a total retired beside the place keeps its turn
+      // a meter standing in for a later one is no "retiring" total: a total retired beside the
+      // place keeps its turn
       const leaving = new Set([...retiring].filter((d) => !at.standing.includes(d)));
       const src = sourcesOf(scope, at.nodes, retired, leaving);
-      // a place between two meters is expected (the part is not measured), but its newest meter is not listed
+      // a place between two meters is expected (the part is not measured), but its newest meter is
+      // not listed
       const gap = src.utility.some((d) => at.gaps.includes(d));
       const there = (d: string) => !at.gaps.includes(d);
       return {
@@ -219,7 +223,8 @@ export class DemandService {
       };
     });
 
-    // a link of a meter outside the scope cuts nothing: neighbouring parts with the same meters are read as one
+    // a link of a meter outside the scope cuts nothing: neighbouring parts with the same meters are
+    // read as one
     const parts = links.length === 0 ? cutParts : joinParts(cutParts);
 
     // every meter the scope has ever expected, also one retired before the range: see the first reading below
@@ -229,7 +234,8 @@ export class DemandService {
         ...parts.flatMap((p) => p.src.utility),
       ]),
     ];
-    // the meters that were at these places before, for the first reading (an old meter asked for alone has none)
+    // the meters that were at these places before, for the first reading (an old meter asked for
+    // alone has none)
     const before = meterId !== null && oldLink ? [] : ever.flatMap((d) => metersBefore(d, links));
     const tags = await this.history.findTags(
       [...new Set([...ever, ...before])].map((d) => [d, DEMAND_COUNTER_KEY] as const),
@@ -275,11 +281,12 @@ export class DemandService {
     for (const f of found)
       for (let i = 0; i < f.ms.length; i++) minutes.push({ ms: f.ms[i]!, kwh: f.kwh[i]!, nOk: 1 });
 
-    // Demand starts where the data starts (answer A9, from the install date; reading it as below is a provisional
-    // suggestion): time before the first good kWh reading of the oldest meter is not "not measured". The enabled date
-    // does not count, unlike data health (D1). A retired meter asked for alone ends at its retirement date.
-    // of a place it is the oldest meter that says since when: what a later meter read before it took over (on a
-    // bench, or beside the old one) is not part of the place
+    // Demand starts where the data starts (answer A9, from the install date; reading it as below is
+    // a provisional suggestion): time before the first good kWh reading of the oldest meter is not
+    // "not measured". The enabled date does not count, unlike data health (D1). A retired meter
+    // asked for alone ends at its retirement date. Of a place it is the oldest meter that says
+    // since when: what a later meter read before it took over (on a bench, or beside the old one)
+    // is not part of the place.
     const all = [...new Set([...ever, ...before])];
     const oldest = all.filter(
       (d) => !links.some((l) => l.newDeviceId === d && all.includes(l.oldDeviceId)),
@@ -309,8 +316,8 @@ export class DemandService {
     const known = firsts.filter((f) => f !== null);
     const first = known.length > 0 ? Math.min(...known) : null;
     let firstMs = first ?? (counted.length === 0 ? -Infinity : Infinity);
-    // an old meter that never read anything at its place must not take the demand of its place with it: then each later meter
-    // says it, from its first reading, but not before it took over
+    // an old meter that never read anything at its place must not take the demand of its place with
+    // it: then each later meter says it, from its first reading, but not before it took over
     if (first === null) {
       const later: number[] = [];
       for (const l of links) {

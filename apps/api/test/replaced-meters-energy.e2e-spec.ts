@@ -230,6 +230,27 @@ describe('replaced meters: energy readers', () => {
     }
   });
 
+  it('an old meter still switched on is not a second row beside the history of its place', async () => {
+    const [from, to] = hourAt10();
+    await tree('b', 'a');
+    await links([['a', 'b', t('10:30'), t('10:50')]], false);
+    const rows = (r: { devices: { total: number | null }[] }) =>
+      r.devices.reduce((a, d) => a + (d.total ?? 0), 0);
+    const site = await nodes(from, to);
+    const two = site.devices.filter((d: { deviceId: string }) => ['a', 'b'].includes(d.deviceId));
+    expect(rows({ devices: two })).toBe(totalOf(site, 'root'));
+    const both = await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=a,b`);
+    expect(rows(both)).toBe(40);
+    // asked for alone it is itself, up to its end
+    expect(rows(await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=a`))).toBe(30);
+    // and today's energy on the overview the same way
+    const overview = app.get(OverviewService) as unknown as {
+      todayEnergy(ids: string[], now: Date): Promise<Map<string, { kwh: number }>>;
+    };
+    const today = await overview.todayEnergy(['a', 'b'], new Date(t('12:00')));
+    expect([...today.keys()]).toEqual(['b']);
+  });
+
   it('a place whose current meter is retired too keeps the old meter and stops at the date', async () => {
     await tree('b');
     await links([['a', 'b', t('10:30'), t('10:50')]]);
@@ -402,6 +423,13 @@ describe('replaced meters: energy readers', () => {
     await links([['u', 'v', '2026-10-30T00:00:00Z', '2026-10-30T00:00:00Z']]);
     const month = await one('v', '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z', 'day');
     expect(month.unallocatedKwh).toBe(500);
+    // once, also when both meters are asked for
+    const both = await get(
+      `/energy/nodes?grain=day&${range('2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z')}&deviceId=u,v`,
+    );
+    expect(
+      both.devices.reduce((a: number, d: { unallocated?: number }) => a + (d.unallocated ?? 0), 0),
+    ).toBe(500);
   });
 
   it('random changes and periods: each bucket is the sum of each meter for its own time', async () => {
