@@ -494,3 +494,33 @@ describe('Alarm Summary with a replaced meter that kept its own node, dated by t
     });
   });
 });
+
+describe('Alarm Summary with a retirement date between the two meters of a change (F-11)', () => {
+  const when = (hhmm: string) => `2026-12-02T${hhmm}:00+05:00`;
+
+  it('counts the old meter up to its date, which is after its own end', async () => {
+    // d5 ended at 06:00, was retired at 09:00 and d4 started at 12:00; d5 is still on its own node
+    const s = snapshot();
+    const gap: Partial<ReportDataPorts> = {
+      hierarchy: () =>
+        Promise.resolve({
+          ...s,
+          retired: s.retired.map((r) => ({ ...r, retiredAt: when('09:00') })),
+        }),
+      places: () =>
+        Promise.resolve([
+          {
+            oldDeviceId: 'd5',
+            newDeviceId: 'd4',
+            oldEndAt: at(when('06:00')),
+            newStartAt: at(when('12:00')),
+          },
+        ]),
+    };
+    const rows = ['05:00', '08:00', '10:00'].map((hhmm) =>
+      alarm({ deviceId: 'd5', startedAt: at(when(hhmm)), message: hhmm }),
+    );
+    const m = await run(makePorts([rows], gap));
+    expect((m.table?.rows ?? []).map((r) => r[4]).sort()).toEqual(['05:00', '08:00']);
+  });
+});
