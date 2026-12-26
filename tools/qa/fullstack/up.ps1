@@ -171,7 +171,9 @@ try {
         $dump = Get-ChildItem -LiteralPath "$x\seed" -Filter 'ems_demo-*.dump' | Sort-Object Name -Descending | Select-Object -First 1
         if (-not $dump) { throw 'backup produced no dump' }
         Write-Step "restore into $db (-SkipVersionCheck: the dump is at schema version 8)"
-        $null = Invoke-Native 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$scripts\restore.ps1", '-Backup', $dump.FullName, '-AdminDsn', "$dsnBase/postgres", '-Target', $db, '-PasswordFile', $script:PwFile, '-SkipVersionCheck')
+        # ems_demo belongs to the administrator login here, so restore.ps1 is told (an older ref has no -AppUser)
+        $named = @(); if ((Get-Command "$scripts\restore.ps1").Parameters.ContainsKey('AppUser')) { $named = @('-AppUser', $script:PgUser) }
+        $null = Invoke-Native 'powershell.exe' (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$scripts\restore.ps1", '-Backup', $dump.FullName, '-AdminDsn', "$dsnBase/postgres", '-Target', $db, '-PasswordFile', $script:PwFile, '-SkipVersionCheck') + $named)
     } finally {
         # The dump holds the owner's admin password hash: never keep it.
         Get-ChildItem -LiteralPath "$x\seed" -Filter 'ems_demo-*.dump*' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue

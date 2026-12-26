@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { siteMidnight } from '@qtech-ems/contracts';
-import { axisOf, combinePeaks, overallPeak, pickPeak } from './model';
+import { DEMAND_REGISTER_KEYS, siteMidnight } from '@qtech-ems/contracts';
+import { axisOf, combinePeaks, DEMAND_KEYS, overallPeak, pickPeak } from './model';
 
 const D0 = siteMidnight(2026, 11, 1);
 const starts = axisOf({ from: D0, to: D0 + 3 * 86_400_000, label: '' }, 'day');
@@ -18,6 +18,12 @@ describe('pickPeak (the stats entries of one bucket)', () => {
   it('converts W and MW to kW and skips unknown units', () => {
     expect(pickPeak([{ key: 'p_total', unit: 'W', max: 500_000, maxAt: at }]).kw).toBe(500);
     expect(pickPeak([{ key: 'p_total', unit: 'kVA', max: 5, maxAt: at }]).kw).toBeNull();
+  });
+});
+
+describe('the demand registers', () => {
+  it('are the shared list the API reads and picks by', () => {
+    expect(DEMAND_KEYS).toBe(DEMAND_REGISTER_KEYS);
   });
 });
 

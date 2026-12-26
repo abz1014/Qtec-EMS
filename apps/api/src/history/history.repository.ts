@@ -58,6 +58,12 @@ export interface EnergyRecord {
   complete: boolean;
 }
 
+/** The time a tag counts for: from `start`, up to (not including) `end`. */
+export interface MeterBounds {
+  start?: Date;
+  end?: Date;
+}
+
 /** One hour's data time over several tags (B-1): the largest covered minutes of any tag, and the estimated ones in it. */
 export interface DataHourRecord {
   ts: Date;
@@ -75,7 +81,8 @@ export interface UnallocatedRecord {
 
 /** One minute of the summed demand counters (F-2): see `HistoryRepository.demandMinutes`. */
 export interface DemandMinuteRecord {
-  ts: Date;
+  /** Start of the minute, epoch ms. */
+  ms: number;
   kwh: number;
   n_ok: number;
 }
@@ -159,7 +166,14 @@ export abstract class HistoryRepository {
     to: Date,
     maxPoints: TrendQuery['maxPoints'],
   ): Promise<TrendRecord[]>;
-  abstract energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]>;
+  /** `bounds`: the link times of replaced meters (F-11, R5-2); they take the place of a retirement date. */
+  abstract energy(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    grain: Grain,
+    bounds?: ReadonlyMap<number, MeterBounds>,
+  ): Promise<EnergyRecord[]>;
   /**
    * The hours of [from, to) that have energy on at least one of the tags, with the data minutes of the best tag (the
    * hour-grain `energy` rows reduced to one row per hour inside the database, B-1). Same retirement cut as `energy`.
@@ -169,7 +183,12 @@ export abstract class HistoryRepository {
    * Energy of gaps longer than 7 days whose end reading lies in [from, to), per tag: in no energy bucket (migration
    * 0021, C-2). Engines without the table return nothing.
    */
-  unallocated(_tagIds: number[], _from: Date, _to: Date): Promise<UnallocatedRecord[]> {
+  unallocated(
+    _tagIds: number[],
+    _from: Date,
+    _to: Date,
+    _bounds?: ReadonlyMap<number, MeterBounds>,
+  ): Promise<UnallocatedRecord[]> {
     return Promise.resolve([]);
   }
   /**
@@ -184,6 +203,10 @@ export abstract class HistoryRepository {
     _to: Date,
   ): Promise<DemandMinuteRecord[]> {
     return Promise.resolve([]);
+  }
+  /** The time of the first good reading of any of these counter tags; null when there is none. */
+  firstCounterReading(_tagIds: number[]): Promise<Date | null> {
+    return Promise.resolve(null);
   }
   /**
    * Newest row per tag from `sample` and `counter_reading`, looking back at most `lookbackDays`.
@@ -215,6 +238,10 @@ export abstract class HistoryRepository {
    * analog tags are absent.
    */
   abstract analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]>;
+  /** Analog tag count of exactly these devices, enabled or not; devices without analog tags are absent. */
+  abstract analogTagCountsOf(
+    deviceIds: readonly string[],
+  ): Promise<{ device_id: string; tags: number }[]>;
   /**
    * Data health aggregate per device over minute buckets with from <= bucket < to, counting
    * analog tags only. Devices without any row in range may be absent (treated as 0 good slots).

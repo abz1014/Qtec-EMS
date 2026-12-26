@@ -1,9 +1,10 @@
 import type { KpiDenominator, KpiPeriodGrain } from '@qtech-ems/contracts';
 import { KPI_PERIOD_GRAINS, siteParts } from '@qtech-ems/contracts';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth, useDisabledReason } from '@/app/auth';
 import { Button, Dialog, EmptyState, Field, HScroll, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { useActiveSite } from '@/shared/site';
 import '../v2/tariff/setupCard.css';
 import './kpiInputs.css';
 import {
@@ -33,19 +34,23 @@ type Modal =
 const EDIT_REASON = 'Engineers and admins can change this';
 const ADJ: Record<KpiPeriodGrain, string> = { day: 'daily', month: 'monthly', year: 'yearly' };
 
+const wasOf = ({ name, unit, value }: KpiDenominator) => ({ name, unit, value });
+
 function EntryDialog({
+  siteId,
   entry,
   entries,
   onClose,
   onSaved,
 }: {
+  siteId: string;
   /** Set when editing: name, unit and value change, the period stays. */
   entry: KpiDenominator | null;
   entries: readonly KpiDenominator[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const save = useSaveKpiInputs();
+  const save = useSaveKpiInputs(siteId);
   const editing = entry !== null;
   // the default period is this month in site time (PKT), not the browser's time zone
   const now = siteParts(Date.now());
@@ -114,6 +119,8 @@ function EntryDialog({
             periodGrain: editing ? entry.periodGrain : period.grain,
             periodStart: editing ? entry.periodStart : periodRes.iso,
             value: valueRes.value,
+            // what this window replaces: the server refuses when it is something else by now
+            was: editing ? wasOf(entry) : existing ? wasOf(existing) : null,
           },
         ],
       },
@@ -266,15 +273,17 @@ function EntryDialog({
 }
 
 function RemoveDialog({
+  siteId,
   entry,
   onClose,
   onDone,
 }: {
+  siteId: string;
   entry: KpiDenominator;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const save = useSaveKpiInputs();
+  const save = useSaveKpiInputs(siteId);
   const [err, setErr] = useState<string | null>(null);
   const label = periodLabel(entry.periodGrain, entry.periodStart);
   const submit = (e: FormEvent) => {
@@ -282,7 +291,7 @@ function RemoveDialog({
     if (save.isPending) return;
     setErr(null);
     save.mutate(
-      { remove: [{ id: entry.id, periodStart: entry.periodStart }] },
+      { remove: [{ id: entry.id, periodStart: entry.periodStart, was: wasOf(entry) }] },
       { onSuccess: onDone, onError: (er) => setErr(errorText(er)) },
     );
   };
@@ -310,15 +319,25 @@ function RemoveDialog({
 }
 
 export function KpiInputsPage() {
+  const { siteId, isLoading: sitesLoading } = useActiveSite();
   const { can } = useAuth();
   const reason = useDisabledReason('settings.write');
-  const q = useKpiInputs();
+  const q = useKpiInputs(siteId);
   const [modal, setModal] = useState<Modal>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const rows = useMemo(() => sortEntries(q.data?.entries ?? []), [q.data]);
   const canEdit = can('settings.write');
   const [saved, setSaved] = useState<string | null>(null);
   const close = () => setModal(null);
+  // an open window and a status line belong to the site they were opened for
+  const shownSite = useRef(siteId);
+  useEffect(() => {
+    if (shownSite.current && shownSite.current !== siteId) {
+      setModal(null);
+      setSaved(null);
+    }
+    shownSite.current = siteId;
+  }, [siteId]);
 
   return (
     <div className="k2-page kpi-page">
@@ -332,6 +351,7 @@ export function KpiInputsPage() {
               size="sm"
               variant="primary"
               disabledReason={reason ? EDIT_REASON : undefined}
+              disabled={!siteId}
               onClick={() => {
                 setSaved(null);
                 setModal({ kind: 'add' });
@@ -354,8 +374,8 @@ export function KpiInputsPage() {
         <p role="status" className="k2-msg ok kpi-saved" data-testid="kpi-saved">
           {saved ?? ''}
         </p>
-        {q.isLoading && <Skeleton height={120} />}
-        {q.isError && (
+        {(sitesLoading || q.isLoading) && <Skeleton height={120} />}
+        {(q.isError || (!sitesLoading && !siteId)) && (
           <p role="alert" className="kpi-err">
             Could not load the KPI inputs.
           </p>
@@ -449,8 +469,9 @@ export function KpiInputsPage() {
           </HScroll>
         )}
       </section>
-      {modal?.kind === 'add' && (
+      {siteId && modal?.kind === 'add' && (
         <EntryDialog
+          siteId={siteId}
           entry={null}
           entries={rows}
           onClose={close}
@@ -460,8 +481,9 @@ export function KpiInputsPage() {
           }}
         />
       )}
-      {modal?.kind === 'edit' && (
+      {siteId && modal?.kind === 'edit' && (
         <EntryDialog
+          siteId={siteId}
           entry={modal.entry}
           entries={rows}
           onClose={close}
@@ -471,8 +493,9 @@ export function KpiInputsPage() {
           }}
         />
       )}
-      {modal?.kind === 'remove' && (
+      {siteId && modal?.kind === 'remove' && (
         <RemoveDialog
+          siteId={siteId}
           entry={modal.entry}
           onClose={close}
           onDone={() => {

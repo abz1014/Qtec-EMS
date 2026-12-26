@@ -5,6 +5,7 @@ import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { UserRepository } from '../src/app-db/app.repositories';
 import { PasswordService } from '../src/auth/password.service';
+import { HELD_NOTE_FAILED } from '../src/energy-guard/held-report-note';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -94,6 +95,25 @@ describe('held readings in reports (C-1)', () => {
     });
     expect(r.statusCode).toBe(200);
     return r.json() as ReportModel;
+  };
+  const runFile = async (): Promise<string[]> => {
+    const run = await call('POST', '/reports/runs', {
+      params: { template: 'energy_usage', period: 'last_7d' },
+      format: 'xlsx',
+    });
+    expect(run.statusCode).toBeLessThan(300);
+    let status = '';
+    for (let i = 0; i < 200 && !['done', 'failed'].includes(status); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      status = (await call('GET', `/reports/runs/${run.json().id}`)).json().status;
+    }
+    expect(status).toBe('done');
+    const file = await call('GET', `/reports/runs/${run.json().id}/file`);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(file.rawPayload as unknown as ArrayBuffer);
+    const cells: string[] = [];
+    wb.getWorksheet('Notes')!.eachRow((row) => cells.push(String(row.getCell(1).value)));
+    return cells;
   };
   const heldLines = (m: { notes: string[] }) => m.notes.filter((n) => /held/.test(n));
   const reportNotes = async (deviceIds: string, from: string, to: string) =>
@@ -281,23 +301,107 @@ describe('held readings in reports (C-1)', () => {
   });
 
   it('puts the line in the Excel file of a run', async () => {
-    const run = await call('POST', '/reports/runs', {
-      params: { template: 'energy_usage', period: 'last_7d' },
-      format: 'xlsx',
-    });
-    expect(run.statusCode).toBeLessThan(300);
-    let status = '';
-    for (let i = 0; i < 200 && status !== 'done'; i++) {
-      await new Promise((r) => setTimeout(r, 100));
-      status = (await call('GET', `/reports/runs/${run.json().id}`)).json().status;
+    expect(await runFile()).toContain(one('Main'));
+  });
+
+  it('gives the report with "Could not check" when the held readings are locked', async () => {
+    const lock = new Client({ connectionString: fixture.dsn });
+    await lock.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+      for (const t of ['energy_usage', 'co2', 'power_factor']) {
+        const started = Date.now();
+        const m = await preview(t);
+        expect(m.notes[0]).toBe(HELD_NOTE_FAILED);
+        expect(Date.now() - started).toBeLessThan(8000);
+      }
+      expect(await runFile()).toContain(HELD_NOTE_FAILED);
+    } finally {
+      await lock.query('ROLLBACK');
+      await lock.end();
     }
-    expect(status).toBe('done');
-    const file = await call('GET', `/reports/runs/${run.json().id}/file`);
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(file.rawPayload as unknown as ArrayBuffer);
-    const cells: string[] = [];
-    wb.getWorksheet('Notes')!.eachRow((row) => cells.push(String(row.getCell(1).value)));
-    expect(cells).toContain(one('Main'));
+    expect(heldLines(await preview('co2'))).toEqual([one('Main')]);
+  }, 60_000);
+
+  it('the lines for the report on screen answer "Could not check" and leave other requests working', async () => {
+    const lock = new Client({ connectionString: fixture.dsn });
+    await lock.connect();
+    const url = `/energy-guard/report-notes?deviceIds=d-main&from=${at(-60)}&to=${at(60)}`;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+      const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+      await new Promise((r) => setTimeout(r, 200));
+      // the sign-in check and the list each need one of the same few connections
+      expect((await call('GET', '/devices')).statusCode).toBe(200);
+      for (const r of await Promise.all(two)) {
+        expect(r.statusCode).toBe(200);
+        expect(r.json()).toEqual({ notes: [HELD_NOTE_FAILED] });
+      }
+    } finally {
+      await lock.query('ROLLBACK');
+      await lock.end();
+    }
+    expect(await reportNotes('d-main', at(-60), at(60))).toEqual([one('Main')]);
+  }, 60_000);
+
+  it('the list of held readings gives up in time and leaves other requests working', async () => {
+    const lock = new Client({ connectionString: fixture.dsn });
+    await lock.connect();
+    const url = '/energy-guard/held?status=open&pageSize=1';
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+      const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await call('GET', '/devices')).statusCode).toBe(200);
+      for (const r of await Promise.all(two)) {
+        expect(r.statusCode).toBe(503);
+        expect(r.json().message).toBe('Could not check for held energy readings.');
+      }
+    } finally {
+      await lock.query('ROLLBACK');
+      await lock.end();
+    }
+    expect((await call('GET', url)).statusCode).toBe(200);
+  }, 60_000);
+
+  it.each(['/energy-guard/reviews?pageSize=1', '/energy-guard/held?status=reviewed&pageSize=1'])(
+    'the decisions (%s) give up in time too',
+    async (url) => {
+      const lock = new Client({ connectionString: fixture.dsn });
+      await lock.connect();
+      try {
+        await lock.query('BEGIN');
+        await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+        const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+        await new Promise((r) => setTimeout(r, 200));
+        expect((await call('GET', '/devices')).statusCode).toBe(200);
+        for (const r of await Promise.all(two)) {
+          expect(r.statusCode).toBe(503);
+          expect(r.json().message).toBe('Could not check for held energy readings.');
+        }
+      } finally {
+        await lock.query('ROLLBACK');
+        await lock.end();
+      }
+      expect((await call('GET', url)).statusCode).toBe(200);
+    },
+    60_000,
+  );
+
+  it('another failure of the lines for the screen is an error, not "Could not check"', async () => {
+    await db.query('ALTER TABLE ems_late_range RENAME TO ems_late_range_away');
+    try {
+      const r = await call(
+        'GET',
+        `/energy-guard/report-notes?deviceIds=d-main&from=${at(-60)}&to=${at(60)}`,
+      );
+      expect(r.statusCode).toBe(500);
+    } finally {
+      await db.query('ALTER TABLE ems_late_range_away RENAME TO ems_late_range');
+    }
   });
 
   it('says a decision is not in the totals yet, until the recount has run', async () => {
@@ -316,6 +420,15 @@ describe('held readings in reports (C-1)', () => {
     expect(await reportNotes('d-feed', at(-60), at(60))).toEqual(waiting);
     await db.query(`CALL ems_late_data_job(0, '{}'::jsonb)`);
     expect(await reportNotes('d-feed', at(-60), at(60))).toEqual([]);
+  });
+
+  it('takes four meters in one call', async () => {
+    const r = await call(
+      'GET',
+      `/energy-guard/report-notes?deviceIds=d-main,d-feed,d-quiet,d-gone&from=${at(-60)}&to=${at(60)}`,
+    );
+    expect(r.statusCode).toBe(200);
+    expect(r.json().notes).not.toEqual([]);
   });
 
   it('refuses a bad query', async () => {

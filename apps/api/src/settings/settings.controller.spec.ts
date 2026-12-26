@@ -45,6 +45,16 @@ describe('PUT site settings: who may change what', () => {
     });
   });
 
+  it('the audit entry names the tolerance the save replaced, not what an earlier read saw', async () => {
+    // the read before the save still saw 3; the save only passes if 2 is what was stored
+    const { put, record } = make('on', { energyGuardTolerance: 3 });
+    await put('admin', { energyGuardTolerance: 4, energyGuardToleranceWas: 2 });
+    expect(record.mock.calls[0]![1].detail).toEqual({
+      energyGuardTolerance: 4,
+      previous: { energyGuardTolerance: 2 },
+    });
+  });
+
   it.each([
     [
       {},

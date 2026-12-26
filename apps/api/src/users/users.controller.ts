@@ -76,14 +76,8 @@ export class UsersController {
     const parsed = CreateUserRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
     const user = await this.users
-      .create(parsed.data)
+      .create(req, parsed.data)
       .catch((err) => this.auditRejection(req, undefined, err));
-    await this.audit.record(req, {
-      action: 'user_create',
-      targetType: 'user',
-      targetId: user.id,
-      detail: { username: user.username, role: user.role },
-    });
     return toUserDto(user);
   }
 
@@ -96,14 +90,7 @@ export class UsersController {
   ): Promise<UserDto> {
     const parsed = UpdateUserRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const r = await this.users.update(req.user?.id ?? '', id, parsed.data);
-    await this.audit.record(req, {
-      action: 'user_update',
-      targetType: 'user',
-      targetId: id,
-      detail: { ...r.changes, sessionsRevoked: r.sessionsRevoked },
-    });
-    return toUserDto(r.user);
+    return toUserDto(await this.users.update(req, id, parsed.data));
   }
 
   @Post('users/:id/password')
@@ -116,15 +103,9 @@ export class UsersController {
   ): Promise<void> {
     const parsed = SetPasswordRequestSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(formatIssues(parsed.error));
-    const revoked = await this.users
-      .resetPassword(id, parsed.data.password)
+    await this.users
+      .resetPassword(req, id, parsed.data.password)
       .catch((err) => this.auditRejection(req, id, err));
-    await this.audit.record(req, {
-      action: 'user_password_reset',
-      targetType: 'user',
-      targetId: id,
-      detail: { sessionsRevoked: revoked },
-    });
   }
 
   @Delete('users/:id/sessions')
@@ -133,14 +114,7 @@ export class UsersController {
     @Param('id') id: string,
     @Req() req: AuthedRequest,
   ): Promise<RevokeSessionsResponse> {
-    const revoked = await this.users.revokeSessions(id);
-    await this.audit.record(req, {
-      action: 'user_sessions_revoke',
-      targetType: 'user',
-      targetId: id,
-      detail: { sessionsRevoked: revoked },
-    });
-    return { revoked };
+    return { revoked: await this.users.revokeSessions(req, id) };
   }
 
   @Get('audit')

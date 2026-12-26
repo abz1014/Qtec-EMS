@@ -494,6 +494,7 @@ paths:
         '400': { description: missing username or password }
         '401': { description: invalid credentials, locked, or too many attempts from this address }
         '403': { description: missing X-EMS-CSRF header }
+        '503': { description: the database is busy; try to sign in again }
   /auth/logout:
     post:
       summary: Revoke the current session and clear the cookie
@@ -550,6 +551,9 @@ paths:
         '400': { description: wrong current password or new password shorter than 10 characters }
         '401': { description: no valid session }
         '403': { description: missing X-EMS-CSRF header }
+        '409': { description: the account was changed while saving; the password was not changed }
+        '429': { description: too many wrong current passwords for this user }
+        '503': { description: the audit log could not be written; the password was not changed }
   /users:
     get:
       summary: List users (admin)
@@ -583,7 +587,7 @@ paths:
   /users/{id}:
     patch:
       summary: Change display name, role, disabled flag or clear a lockout (admin)
-      description: Changing the role or disabling revokes the user's sessions. You cannot change your own role or disabled flag, and the last active admin cannot be removed (409).
+      description: Changing the role or disabling revokes the user's sessions. You cannot change your own role or disabled flag, and the last active admin cannot be removed (409). `role` is sent with `roleWas` and `disabled` with `disabledWas`, the values they were changed from (400 without); another value stored by then is 409 and nothing is stored.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       requestBody:
@@ -601,7 +605,10 @@ paths:
         '401': { description: no valid session }
         '403': { description: not an admin, or missing X-EMS-CSRF header }
         '404': { description: unknown user }
-        '409': { description: self change or last admin }
+        '409':
+          {
+            description: 'self change, last admin, or role or disabled changed since (roleWas, disabledWas); nothing is stored',
+          }
   /users/{id}/password:
     post:
       summary: Reset a user's password (admin; revokes all their sessions, clears lockout)
@@ -873,8 +880,8 @@ paths:
         the total or the remainder have data and name the missing ones with the reason
         (`communication_lost` live only, `no_data` for the period, `no_energy_reading`, `setup_no_tag`, `setup_not_counter`, `setup_unit`); a meter with data for under 90% of the period is also listed missing (with its share `pct`, 0..1), one at 90 to 95% is listed in `low`, and either makes `unmeteredTotal` null (F-10); a retired meter counts only for time before its retirement date (never listed after it). A node without a
         Total meter is the sum of its measured children. With `deviceId` the call is device-only and
-        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date (whole hours: the
-        hour holding the date counts in full) and its device entry carries `countedUntil`. Type:
+        `nodes` is empty. A retired meter whose date falls inside the window is read up to that date, to the minute (retired at 10:30 counts
+        to 10:30) and its device entry carries `countedUntil`. Type:
         `NodeEnergy` in `@qtech-ems/contracts`.
 
         Each device also carries `coverage` (0..1, F-10): the share of the period it has data for, counted over
@@ -951,20 +958,56 @@ paths:
     get:
       summary: The one demand figure of a range, calculated from the kWh counters (F-2)
       description: |
-        Interval demand = the energy of a finished interval of the utility incomers (summed minute by minute) divided by the
-        interval length. The interval (15 or 30 minutes) and the method (fixed blocks aligned to the clock, or sliding)
-        are site settings; the default is 30-minute fixed blocks. Only incomers under a supply marked utility count (a
-        generator or solar supply never does) and only Total meters: a branch with meters but no Total meter is named in
-        `sources.unmetered` and no figure is given; a retired meter counts only
-        before its retirement date; import only (`e_act_del`). Only complete intervals count: a minute with an
-        estimated, reset or missing reading makes its interval not measured, and `intervals.skipped` and `text` say so
-        ("Max demand 512.0 kW (3 intervals not measured)"). `lastFinished` is the interval the demand alarm reads.
-        `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand interval, method and
-        clock. [from, to) is at most 32 days. Type: `DemandResult` in `@qtech-ems/contracts`.
+        Interval demand = the energy of a finished interval of the meters of a scope (summed minute by minute) divided by
+        the interval length. Scope: the site (default), a hierarchy node (`nodeId`) or one meter (`deviceId`). The site
+        counts only utility incomers (a generator or solar supply never does) and only Total meters: a place with meters
+        but no Total meter is named in `sources.unmetered` and no figure is given; an area or feeder asked for on its own
+        needs its own Total meter. A retired meter counts only before its retirement date. Import only (`e_act_del`).
+        The interval (15 or 30 minutes) and the method are site settings (default 30-minute fixed blocks). A fixed block
+        belongs to a window when it lies wholly inside it; a sliding window belongs to the window it ENDS in. Only
+        complete intervals count: a minute with an estimated, reset or missing reading makes its interval not measured
+        (`intervals.skipped`, `text`); one that ended under 10 minutes ago and has no figure yet is `intervals.pending`.
+        Counting starts at the first good kWh reading of the oldest meter of the scope (`countsFrom`, null when nothing
+        was read): earlier time is in no count. A rejected reading is not a reading. A retired
+        meter asked for alone ends at its retirement date. A fixed block that a `by` or `cuts` boundary falls inside is
+        in no bucket, and `warnings` says how many. A meter or node of another site is 404.
+        `lastFinished` is the last interval that is not pending (the demand alarm reads it). Show `warnings` whenever
+        `peak` is null. `meterCheck` is `not_comparable` until the meter templates can read the meter's own demand
+        interval, method and clock. [from, to) is at most 400 days (32 with `series`). Type: `DemandResult` in
+        `@qtech-ems/contracts`.
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - $ref: '#/components/parameters/From'
         - $ref: '#/components/parameters/To'
+        - {
+            name: nodeId,
+            in: query,
+            required: false,
+            schema: { type: string },
+            description: Not with deviceId,
+          }
+        - {
+            name: deviceId,
+            in: query,
+            required: false,
+            schema: { type: string },
+            description: Not with nodeId,
+          }
+        - name: by
+          in: query
+          required: false
+          schema: { type: string, enum: [hour, day, month] }
+          description: Peaks per calendar hour, day or month of the site clock (`buckets`); not with cuts.
+        - name: cuts
+          in: query
+          required: false
+          schema: { type: string }
+          description: Rising instants inside [from, to], comma separated; each neighbouring pair is one bucket (production days).
+        - name: series
+          in: query
+          required: false
+          schema: { type: string, enum: ['true', 'false'] }
+          description: Also return every finished interval.
       responses:
         '200': { description: DemandResult }
         '400': { $ref: '#/components/responses/Error' }
@@ -1012,7 +1055,8 @@ paths:
       description: |
         `contractMdiKw` and `emissionFactorKgPerKwh` are null when never set (never 0); `demandIntervalMin` (15 or 30,
         default 30) and `demandMethod` (`fixed` or `sliding`, default `fixed`) always have a value (F-2). Any
-        authenticated user may read. Type: `SiteSettings` in `@qtech-ems/contracts`.
+        authenticated user may read. `energyGuardTolerance` is null when never set (the guard then uses 1.5);
+        `energyGuardSupported: false` on SQL Server, which has no guard. Type: `SiteSettings` in `@qtech-ems/contracts`.
       parameters:
         - name: id
           in: path
@@ -1024,12 +1068,16 @@ paths:
     put:
       summary: Change site settings (limits admin, demand setup engineer)
       description: |
-        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?}` and the "Limits and targets"
+        Body `{contractMdiKw?, emissionFactorKgPerKwh?, demandIntervalMin?, demandMethod?, energyGuardTolerance?,
+        energyGuardToleranceWas?}` and the "Limits and targets"
         numbers: a positive number, or null to clear (not for the demand interval and method). Any limit needs an
         administrator; the demand interval and method alone need an engineer. Omitted keys are unchanged. Stored as `{"v": n}` in `app.site_setting`. Records a
         `settings_update` audit event. Returns the new `SiteSettings`.
         PostgreSQL: on a site with one utility connection `contractMdiKw` is its sanctioned load in force today. Saving it
         writes that load while there is at most one value from the beginning; with dated values the answer is 409.
+        `energyGuardTolerance` (1 to 10, or null) is sent together with `energyGuardToleranceWas`, the value it was
+        changed from (null when none was set); one without the other is 400. 409 when another value is stored by then.
+        PostgreSQL stores all values of one request in one transaction: after a 409 or an error none of them is stored.
       parameters:
         - name: id
           in: path
@@ -1227,6 +1275,11 @@ components:
                 allOf:
                   - $ref: '#/components/schemas/DataHealthNoData'
                 description: 'present when nothing has been received from this meter for over 15 minutes. A working meter that stopped keeps its pct (the outage lowers it; since = its last good reading); a meter on a site that never reported has pct null (since = the collector first start, or its enabled_at if later). Same rule as the site and node totals.'
+              note:
+                {
+                  type: string,
+                  description: "set when the meter at this place was replaced and the range is not the new meter's alone: the changes and how long there was no data. The line is named by the newest meter and runs over each meter's own time; the time between two meters counts as missing.",
+                }
     DataHealthNoData:
       type: object
       required: [since, cause, message]
@@ -1279,6 +1332,10 @@ components:
               deviceId: { type: string }
               tagKey: { type: string }
               unit: { type: string, nullable: true }
+              warnings:
+                type: array
+                items: { type: string }
+                description: replaced meters whose values are left out because of their unit; absent when none
               series:
                 type: array
                 items:
@@ -1464,6 +1521,8 @@ components:
         role: { type: string, enum: [viewer, operator, engineer, admin] }
         disabled: { type: boolean }
         unlock: { type: boolean, enum: [true] }
+        roleWas: { type: string, enum: [viewer, operator, engineer, admin] }
+        disabledWas: { type: boolean }
     SetPasswordRequest:
       type: object
       required: [password]

@@ -263,8 +263,8 @@ export const ENERGY_SETTLE_MIN = 2 * ENERGY_JOB_INTERVAL_MIN;
 /**
  * Share of the period a meter has data for, 0..1 (owner answers 18, 19): the minutes its buckets cover (estimated gap
  * minutes count as covered) over ALL the minutes of the period, so a day with no bucket at all counts as missing.
- * `window.until` is a retirement date inside the window: the meter is judged only up to the end of the hour that holds it
- * (the same whole hours its energy is read for; owner answer D4). `window.start` is when the meter starts to be measured (the later of its enabled_at and its first reading, the
+ * `window.until` is a retirement date inside the window: the meter is judged only up to that time, the same minute its
+ * energy is read to (owner answers D4 and 89). `window.start` is when the meter starts to be measured (the later of its enabled_at and its first reading, the
  * same start as data health, #286): earlier time is not counted. The hour in progress, and the hour that just ended for its first ENERGY_SETTLE_MIN minutes, are not judged (answer D2), and a
  * period that has not started, or lies inside the current hour, gives null (not judged). A bucket never counts more
  * than its own expected minutes, so energy spread into an hour from a gap that began before it is not credited twice.
@@ -277,7 +277,7 @@ export function coverageShare(
   // an hour is judged once it has settled: the hour in progress, and the hour that just ended for its first
   // ENERGY_SETTLE_MIN minutes, are not judged (owner answer D2)
   const settled = Math.floor((window.now - ENERGY_SETTLE_MIN * 60_000) / HOUR_MS) * HOUR_MS;
-  const stop = window.until != null ? Math.ceil(window.until / HOUR_MS) * HOUR_MS : window.to;
+  const stop = window.until != null ? Math.ceil(window.until / 60_000) * 60_000 : window.to;
   const end = Math.min(window.to, stop, settled);
   const expected = (end - from) / 60_000;
   if (!(expected > 0)) return null;

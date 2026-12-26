@@ -146,6 +146,7 @@ describe('fixture settings', () => {
       ...Object.fromEntries(LIMIT_NAMES.map((n) => [n, null])),
       siteId: 'site1',
       contractMdiKw: d.contractMdiKw,
+      energyGuardTolerance: null,
       emissionFactorKgPerKwh: 0.4,
       demandIntervalMin: 30,
       demandMethod: 'fixed',

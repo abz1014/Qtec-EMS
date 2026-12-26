@@ -205,6 +205,8 @@ test.describe('kiosk mode', () => {
       await page.setViewportSize({ width: w, height: h });
       await page.goto(KIOSK);
       await expect(exitButton(page)).toBeVisible();
+      // the exit button is drawn before the dashboard: axe would find no heading yet
+      await expect(page.locator('h1').first()).toBeAttached();
       const res = await new AxeBuilder({ page }).analyze();
       expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
     });

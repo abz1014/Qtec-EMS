@@ -122,7 +122,8 @@ jobs:
       - name: Restore into ems_restored
         run: |
           dump="$(ls "$RUNNER_TEMP"/backups/*.dump | tail -n 1)"
-          db/scripts/restore.sh -b "$dump" -a "$ADMIN_DSN" -t ems_restored
+          # the source of this job belongs to the administrator, so the login is named (-u)
+          db/scripts/restore.sh -b "$dump" -a "$ADMIN_DSN" -t ems_restored -u postgres
 
       - name: Compare source and restored
         run: |
@@ -144,6 +145,9 @@ jobs:
           grep -q '^app.rows+md5 audit_event = [1-9]' src.txt
           grep -q '^app.rows+md5 report_run = [1-9]' src.txt
           if grep -qi 'SECRETMARK' src.txt dst.txt; then echo '::error::a password hash leaked into the comparison output'; exit 1; fi
+
+      - name: A restored database still belongs to the application login
+        run: ADMIN_DSN="$ADMIN_DSN" db/tests/test-restore-ownership.sh
 
       - name: Backup prunes old dumps and rejects a corrupted one
         run: |

@@ -71,7 +71,7 @@ A stopped collector reads no meters: readings of the time it is stopped are not 
 
 **Do not install database version 0029 at a client unless the same release has the Max kW field (#334), the review API (MK-3) and the review screen with the note on totals (MK-5). The alarm for held readings and the tolerance setting belong in the same release.**
 
-**A release that brings the Max kW guard (database version 0029).** The guard holds an energy counter jump above Max kW x time x 1.5 out of the totals; a meter with no Max kW (and no CT primary and line voltage) counts as 5,000 kW. Max kW can only be entered after the upgrade, so:
+**A release that brings the Max kW guard (database version 0029).** The guard holds an energy counter jump above Max kW x time x the site's tolerance (1.5 unless an administrator changes it on "Limits and targets") out of the totals; a meter with no Max kW (and no CT primary and line voltage) counts as 5,000 kW. Max kW can only be entered after the upgrade, so:
 
 1. Before the upgrade, run the check from the new release folder (it only reads; it needs database version 0021 or later) and note the meters that really run high. The output can be many thousand lines, so send it to a file (`-o`) and read the summary at its top:
 

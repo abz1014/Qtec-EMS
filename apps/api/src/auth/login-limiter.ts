@@ -64,6 +64,13 @@ export class LoginLimiter {
     }
   }
 
+  /** Takes back the one failure recorded at `at`: an attempt that ended before any password was checked. */
+  takeBack(ip: string, at: number): void {
+    const list = this.failures.get(ip);
+    const i = list?.indexOf(at) ?? -1;
+    if (i >= 0) list!.splice(i, 1);
+  }
+
   clear(ip: string): void {
     this.failures.delete(ip);
   }

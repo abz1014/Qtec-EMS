@@ -31,6 +31,7 @@ import { DeleteRuleButton } from './DeleteRuleButton';
 import { RuleDocsSection } from './RuleDocs';
 import { PageHead } from '../v2/PageHead';
 import '../setup.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Plain-language label, unit and hint of every rule parameter. */
 const PARAM_UI: Record<string, { label: string; unit: string }> = {
@@ -189,6 +190,7 @@ function RuleCard({
     clearN !== rule.clearDelayS ||
     names.some((n) => (parsedParams[n] ?? null) !== (rule.params[n] ?? null));
 
+  const onceSave = useOneAtATime();
   const save = useMutation({
     mutationFn: () =>
       api.updateAlarmRule(
@@ -228,7 +230,7 @@ function RuleCard({
     e.preventDefault();
     setMsg(null);
     if (readOnly || error || delaysBad || !dirty) return;
-    save.mutate();
+    void onceSave(() => save.mutateAsync().catch(() => undefined));
   };
   const saveReason =
     readOnly ??
@@ -399,6 +401,7 @@ function AddRule({
   const [scope, setScope] = useState('');
   const [priority, setPriority] = useState<AlarmPriority>('high');
   const [msg, setMsg] = useState<string | null>(null);
+  const once = useOneAtATime();
   const create = useMutation({
     mutationFn: () =>
       api.createAlarmRule({
@@ -468,7 +471,7 @@ function AddRule({
         </Field>
         <Button
           variant="primary"
-          onClick={() => create.mutate()}
+          onClick={() => void once(() => create.mutateAsync().catch(() => undefined))}
           disabled={create.isPending}
           disabledReason={reason ?? undefined}
         >

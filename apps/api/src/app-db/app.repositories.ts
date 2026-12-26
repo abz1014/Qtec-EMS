@@ -5,6 +5,7 @@
  * LibraryRepository (A19) stores library items with a per-item revision.
  */
 
+import { ServiceUnavailableException } from '@nestjs/common';
 import type {
   AlarmDirection,
   AlarmKind,
@@ -39,18 +40,113 @@ export interface NewUser {
   passwordHash: string;
 }
 
+/** One save of a user: only the fields that are sent, each with the value it was changed from where it matters. */
+export interface UserFieldChange {
+  displayName?: string;
+  role?: { to: Role; was: Role };
+  disabled?: { to: boolean; was: boolean };
+  unlock?: boolean;
+}
+
+export interface AppliedUserChange {
+  before: UserRecord;
+  /** The row as written, read in the same transaction. */
+  user: UserRecord;
+  /** A new role or a changed disabled flag (either way) ends the sessions. */
+  sessionsRevoked: number;
+}
+
+/**
+ * `stale`: role or disabled flag is no longer what it was changed from. `last-admin`: it would leave no enabled
+ * administrator. Both store nothing. null: no such user.
+ */
+export type UserChangeResult = AppliedUserChange | 'stale' | 'last-admin' | null;
+
+export const changedSince = (now: UserRecord, c: UserFieldChange): boolean =>
+  (c.role !== undefined && c.role.was !== now.role) ||
+  (c.disabled !== undefined && c.disabled.was !== now.disabled);
+
+/** True when the change takes an enabled administrator away. */
+export const lowersAdmin = (now: UserRecord, c: UserFieldChange): boolean =>
+  now.role === 'admin' &&
+  !now.disabled &&
+  ((c.role !== undefined && c.role.to !== 'admin') || c.disabled?.to === true);
+
+/** True when the change must end the user's sessions. */
+export const endsSessions = (before: UserRecord, c: UserFieldChange): boolean =>
+  (c.role !== undefined && c.role.to !== before.role) ||
+  (c.disabled !== undefined && c.disabled.to !== before.disabled);
+
 /** Thrown by create operations when a unique key already exists. */
 export class DuplicateError extends Error {}
 
+/** The person who asked for an account change no longer holds the right to make it; nothing was written. */
+export class NotAllowedError extends Error {}
+
+/** The audit row of an account change could not be written, so the change was not made either. */
+export class AuditWriteError extends ServiceUnavailableException {
+  constructor() {
+    super('The audit log could not be written, so nothing was saved. Tell your administrator.');
+  }
+}
+
+/** Who asks for an account change, and the audit row that is written with it. */
+export interface AccountWrite<Facts> {
+  /** Must still be an enabled administrator when the change is written. Null: the server itself (CLI, AUTH=off). */
+  actorId: string | null;
+  audit: (facts: Facts) => AuditEvent;
+}
+
+/**
+ * On PostgreSQL every write that changes who may sign in (and each sign-in) takes one lock in its transaction, so what
+ * it checks still holds when it writes. On SQL Server (frozen) the same steps run one after another without it.
+ */
 export abstract class UserRepository {
-  /** Generates the id. Throws DuplicateError when the username is taken. */
-  abstract create(user: NewUser): Promise<UserRecord>;
+  /** Generates the id. Throws DuplicateError when the username is taken, NotAllowedError for `by`. */
+  abstract create(user: NewUser, by?: AccountWrite<UserRecord>): Promise<UserRecord>;
   abstract findById(id: string): Promise<UserRecord | null>;
   abstract findByUsername(username: string): Promise<UserRecord | null>;
   abstract list(): Promise<UserRecord[]>;
   abstract count(): Promise<number>;
   /** Number of enabled admins (the API refuses to start remote without one). */
   abstract countActiveAdmins(): Promise<number>;
+  /** Checks and writes in one transaction, one such save at a time, so two cannot both pass a check. */
+  abstract applyChange(
+    id: string,
+    change: UserFieldChange,
+    by?: AccountWrite<AppliedUserChange>,
+  ): Promise<UserChangeResult>;
+  /** New password, lockout cleared, every session ended, audit. Returns the sessions ended; null: no such user. */
+  abstract resetPassword(
+    id: string,
+    passwordHash: string,
+    by: AccountWrite<number>,
+  ): Promise<number | null>;
+  /** Ends every session, also for a sign-in still under way. Returns the count. */
+  abstract revokeSessions(id: string, by: AccountWrite<number>): Promise<number>;
+  abstract unlock(id: string, by: AccountWrite<void>): Promise<void>;
+  /** Take before a password is checked; `openSession` refuses when the sessions were revoked after it. */
+  abstract revocationMark(): number;
+  /**
+   * A session for a password that was found good: null (and nothing written) when the account was since disabled,
+   * locked, given another password or had its sessions revoked. Clears the count of failed sign-ins.
+   */
+  abstract openSession(
+    session: NewSession,
+    checked: { passwordHash: string; mark: number },
+  ): Promise<SessionRecord | null>;
+  /**
+   * The own password change: null (and nothing written) unless the stored hash is still the checked one, the user is
+   * enabled and not locked, and the asking session still exists. Ends every session and opens the new one.
+   */
+  abstract changeOwnPassword(
+    session: NewSession,
+    checked: { passwordHash: string; sessionId: string },
+    newPasswordHash: string,
+    audit: AuditEvent,
+  ): Promise<SessionRecord | null>;
+  /** Forgets the failed sign-ins of a lock that has run out by `now`; a lock set meanwhile stays. */
+  abstract clearExpiredLock(id: string, now: Date): Promise<void>;
   abstract setDisplayName(id: string, displayName: string): Promise<boolean>;
   abstract setRole(id: string, role: Role): Promise<boolean>;
   abstract setDisabled(id: string, disabled: boolean): Promise<boolean>;
@@ -108,6 +204,8 @@ export interface SettingRecord {
 }
 
 export abstract class SettingsRepository {
+  /** false where the database has no bad-reading guard to read its tolerance (SQL Server). */
+  abstract readonly supportsEnergyGuard: boolean;
   abstract get(siteId: string, key: string): Promise<SettingRecord | null>;
   abstract list(siteId: string): Promise<SettingRecord[]>;
   /** Insert or overwrite (last write wins; no revision). Throws unless value is an object or array. */
@@ -118,6 +216,17 @@ export abstract class SettingsRepository {
     value: unknown,
     by?: string | null,
   ): Promise<SettingRecord>;
+  /**
+   * The values of one save. PostgreSQL: all in one transaction, so a refusal or an error stores none of them.
+   * With `expect`, nothing is stored (false) unless that key's number is still `value` (null: none, as
+   * `settingNumber` reads it); the check is part of the same transaction, so two saves cannot both pass.
+   */
+  abstract save(
+    siteId: string,
+    values: { key: string; value: { v: unknown } }[],
+    by: string | null,
+    expect?: { key: string; value: number | null },
+  ): Promise<boolean>;
 }
 
 export interface AuditEvent {

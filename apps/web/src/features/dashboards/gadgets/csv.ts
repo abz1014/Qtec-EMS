@@ -19,6 +19,15 @@ function cell(c: CsvCell): string {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
+/** A sentence about the figures as a last row, with empty cells up to the columns so strict readers take the file. */
+export function withCsvNote(
+  rows: CsvCell[][],
+  columns: number,
+  note: string | null | undefined,
+): CsvCell[][] {
+  return note ? [...rows, [note, ...Array<string>(Math.max(0, columns - 1)).fill('')]] : rows;
+}
+
 /** RFC 4180 CSV (CRLF line endings). */
 export function toCsv(t: CsvTable): string {
   return [t.header, ...t.rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
