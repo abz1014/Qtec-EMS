@@ -205,6 +205,7 @@ if ($mode -eq 'DryRun') {
         exit 2
     }
     Write-Host "Checks passed. A real run also needs: -Run -ConfirmComputerName <this PC's name>, Administrator, the services installed."
+    Write-Host 'Not checked in a dry run: the database service, that the database is on this PC, other databases on the server. A real run checks them.'
     exit 0
 }
 
@@ -381,11 +382,16 @@ function Invoke-Sql([string]$sql) {
     $env:PGPASSWORD = (Get-Content -LiteralPath $DbPasswordFile -TotalCount 1).Trim()
     # psql ends by itself: it gives up connecting after 15 s, and the server stops a query after 10 min
     $env:PGCONNECT_TIMEOUT = '15'; $env:PGOPTIONS = '-c statement_timeout=600000'
+    # PGHOSTADDR would send psql to that address whatever -h says
+    $hostAddr = $env:PGHOSTADDR; Remove-Item Env:\PGHOSTADDR -ErrorAction SilentlyContinue
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
         $out = @(& $PsqlPath -h $DbHost -p $DbPort -U $DbUser -d $Database -X -w -A -t -F '|' -v ON_ERROR_STOP=1 -f $f 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD, Env:\PGCONNECT_TIMEOUT, Env:\PGOPTIONS -ErrorAction SilentlyContinue }
+    } finally {
+        $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD, Env:\PGCONNECT_TIMEOUT, Env:\PGOPTIONS -ErrorAction SilentlyContinue
+        if ($null -ne $hostAddr) { $env:PGHOSTADDR = $hostAddr }
+    }
     if ($code -ne 0) { throw "database query failed: $($out -join ' ')" }
     $rows = @()
     foreach ($l in $out) { if ($l.Trim()) { $rows += , @($l.Trim() -split '\|') } }
