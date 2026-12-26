@@ -144,13 +144,21 @@ describe('replaced meters: cost and reports', () => {
   };
 
   /** Site, one area; in it the incomer `current` as its total meter and the feeder `x`; `beside` keeps a node too. */
-  const tree = async (current: string, beside: string | null = null) => {
+  const tree = async (current: string, beside: string | null = null, total = true) => {
     await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1'`);
     const node = (id: string, parent: string | null, kind: string, meter: string | null = null) =>
       db.query(
         `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
          VALUES ('s1', $1, $2, $3, $1, $4, $5, $6, $7)`,
-        [id, parent, kind, meter, id === 'incomer', `/s1/${parent ?? ''}/${id}/`, parent ? 2 : 0],
+        [
+          id,
+          parent,
+          kind,
+          meter,
+          total && id === 'incomer',
+          `/s1/${parent ?? ''}/${id}/`,
+          parent ? 2 : 0,
+        ],
       );
     await node('root', null, 'site');
     await node('main', 'root', 'area');
@@ -349,5 +357,105 @@ describe('replaced meters: cost and reports', () => {
     expect(r.notes).toContain(
       'b: b has no reactive energy counter, so no power factor is worked out for the periods it was there.',
     );
+  });
+
+  it('a tree without a total meter: an old meter beside its place is not added a second time', async () => {
+    const [from, to] = [day('2026-10-31'), day('2026-11-12')];
+    const x: [string, number, number] = ['x', 0, Infinity];
+    for (const retire of [true, false]) {
+      await tree('c', 'b', false);
+      await links(CHAIN, retire);
+      await same(from, to, [...PLACE, x]);
+    }
+  });
+
+  it('the old meter\'s node after its end: no "comm lost" and no "no energy data"', async () => {
+    await tree('c', 'a');
+    await links(CHAIN, false);
+    const c = await cost(day('2026-11-05'), day('2026-11-06'), '&nodeIds=left');
+    expect(c.offpeakKwh ?? 0).toBe(0);
+    expect(c.warnings.filter((w: string) => /comm lost|no energy data|partial/i.test(w))).toEqual(
+      [],
+    );
+  });
+
+  it('after an undone link a report says nothing about a replaced meter', async () => {
+    await tree('c');
+    await links(CHAIN);
+    for (const newId of ['c', 'b'])
+      await db.query(
+        'UPDATE app.meter_replacement SET undone_at = now() WHERE new_device_id = $1',
+        [newId],
+      );
+    for (const template of ['energy_usage', 'demand_mdi', 'power_factor', 'co2']) {
+      const r = await report(template, day('2026-10-31'), day('2026-11-12'));
+      expect([template, r.notes.filter((n: string) => n.startsWith('Meter replaced'))]).toEqual([
+        template,
+        [],
+      ]);
+    }
+  });
+
+  describe('a new meter with no data before it takes over', () => {
+    const CHANGE = iso(at('2026-11-05T11:20:00+05:00'));
+
+    beforeAll(async () => {
+      await db.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ('n', 's1', 'n', 'generic', 9, 'tcp1', true)`,
+      );
+      await db.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('n', 'e_act_del', 'kWh', true)`,
+      );
+      // its first reading is at the change
+      await db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, i * 2, 0
+           FROM tag t CROSS JOIN generate_series(0, $2::int) AS i WHERE t.device_id = 'n'`,
+        [CHANGE, (DATA_TO - at(CHANGE)) / MIN],
+      );
+      await db.query(
+        `SELECT ems_compute_energy('2026-11-04T00:00:00Z'::timestamptz, '2026-11-13T00:00:00Z'::timestamptz)`,
+      );
+      for (const cagg of ['energy_1h', 'energy_1d'])
+        await db.query(`CALL refresh_continuous_aggregate('${cagg}', NULL, NULL)`);
+    });
+
+    const place = async () => {
+      await tree('n');
+      await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1' AND id = 'feeder'`);
+      await links([['a', 'n', CHANGE, CHANGE]]);
+    };
+
+    it('the average per production day counts the days of the old meter too', async () => {
+      await place();
+      const from = '2026-10-31T06:00:00+05:00';
+      const to = '2026-11-08T06:00:00+05:00';
+      const r = await report('energy_usage', from, to);
+      const total = num(kpi(r, 'Total energy'));
+      expect(total).toBe(15520);
+      expect(num(kpi(r, 'Average per production day'))).toBe(Math.round(total / 8));
+    });
+
+    it('a first reading at the change leaves no partial note', async () => {
+      await place();
+      const c = await cost(day('2026-11-05'), day('2026-11-06'));
+      expect(c.warnings.filter((w: string) => w.startsWith('The total is partial'))).toEqual([]);
+    });
+
+    it('the tariff preview prices a month before the change from the old meter', async () => {
+      await place();
+      // no other meter that has data for October
+      await db.query(`UPDATE device SET enabled = false WHERE id IN ('b', 'c', 'x')`);
+      const res = await send('POST', '/cost/tariff/versions/preview', {
+        action: 'create',
+        effectiveFrom: '2026-10-01',
+        tariff: { ...TARIFF, offPeakRatePerKwh: 30 },
+      });
+      expect(res.status).toBe(200);
+      const october = res.body.months.find((m: { month: string }) => m.month === '2026-10');
+      expect(october).toMatchObject({ incomplete: false });
+      expect(october.old.energy).toBeGreaterThan(0);
+    });
   });
 });
