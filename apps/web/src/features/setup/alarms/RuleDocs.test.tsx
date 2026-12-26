@@ -248,6 +248,67 @@ describe('editing a rule', () => {
     expect(screen.getByText(/Someone else changed this rule/)).toBeInTheDocument();
   });
 
+  it('says so when the newer version was saved under the same name', async () => {
+    seeded();
+    const { qc } = backend('engineer', (method) =>
+      method !== 'PUT'
+        ? undefined
+        : json(
+            {
+              statusCode: 409,
+              error: 'Conflict',
+              message: 'rule was changed by someone else (current revision 9); reload and retry',
+              details: { currentRevision: 9, savedByYou: true },
+            },
+            409,
+          ),
+    );
+    wrap(qc, <AlarmRulesPage />);
+    const c = await edit();
+    await within(c).findByRole('option', { name: 'v_an (V)' });
+    type(c, 'High (above) setpoint', '251');
+    fireEvent.click(within(c).getByRole('button', { name: 'Save rule: Voltage high, Whole site' }));
+    expect(
+      await screen.findByText(
+        'A newer version was saved under your name. Your change may already be stored. Review the differences.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Someone else/)).toBeNull();
+  });
+
+  it('a refused delete after a newer save of your own says the rule was not deleted', async () => {
+    seeded();
+    const { qc } = backend('engineer', (method) =>
+      method !== 'DELETE'
+        ? undefined
+        : json(
+            {
+              statusCode: 409,
+              error: 'Conflict',
+              message: 'rule was changed by someone else (current revision 9); reload and retry',
+              details: { currentRevision: 9, savedByYou: true },
+            },
+            409,
+          ),
+    );
+    wrap(qc, <AlarmRulesPage />);
+    const c = await edit();
+    fireEvent.click(
+      within(c).getByRole('button', { name: 'Delete rule: Voltage high, Whole site' }),
+    );
+    fireEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Delete this rule?' })).getByRole('button', {
+        name: 'Delete',
+      }),
+    );
+    expect(
+      await screen.findByText(
+        'A newer version was saved under your name. The rule was not deleted. Check it and delete it again if you still want to.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Your change may already be stored/)).toBeNull();
+  });
+
   it('asks before deleting, sends If-Match, and moves focus off the vanished button', async () => {
     seeded();
     const { qc, calls } = backend('engineer');
