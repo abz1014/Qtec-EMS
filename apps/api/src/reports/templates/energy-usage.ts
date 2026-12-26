@@ -91,6 +91,8 @@ export type CostTile =
   | { state: 'unset' }
   /** Every selected meter was retired before the period: nothing is counted, so no cost is expected. */
   | { state: 'notCounted' }
+  // a replaced meter picked alone: it has no node any more, so no cost can be worked out
+  | { state: 'gone' }
   /** Not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
   /** Server only: the cost port failed, so the tile says so instead of "Set tariff". Never in the golden. */
@@ -414,13 +416,15 @@ export function energyModelOf(
           value: '—',
           unit: 'PKR',
           note:
-            cost.state === 'notCounted'
-              ? RETIRED_NOT_COUNTED
-              : cost.state === 'unset'
-                ? 'Set tariff in Setup'
-                : cost.state === 'error'
-                  ? 'Cost not available right now'
-                  : 'Not available for unassigned meters',
+            cost.state === 'gone'
+              ? 'no cost: this meter is not in the plant tree any more'
+              : cost.state === 'notCounted'
+                ? RETIRED_NOT_COUNTED
+                : cost.state === 'unset'
+                  ? 'Set tariff in Setup'
+                  : cost.state === 'error'
+                    ? 'Cost not available right now'
+                    : 'Not available for unassigned meters',
         },
     {
       label: 'Carbon',
@@ -571,7 +575,7 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
       const { site, links } = placed;
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
-      const [data, cost] = await Promise.all([
+      const [data, tile] = await Promise.all([
         abortable(signal, async () =>
           // a production window's days and months are added up from hours (F-1c)
           shapeEnergy(
@@ -590,6 +594,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ),
         costTile(ports, scope, win.from, win.to, signal),
       ]);
+      const replaced = new Set(links.map((l) => UNASSIGNED_PREFIX + l.oldDeviceId));
+      const cost: CostTile =
+        tile.state === 'na' && scope.requested.every((id) => replaced.has(id))
+          ? { state: 'gone' }
+          : tile;
       throwIfAborted(signal);
       const average = await abortable(signal, () =>
         ports.energyAverage(

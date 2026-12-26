@@ -59,6 +59,11 @@ async function build(
     ...spareNotes(placed, params.sources, w),
   ];
 
+  // replaced meters that had left their place before the period: no energy is no lost link
+  const gone = new Set(
+    links.filter((l) => new Date(l.oldEndAt).getTime() <= w.from).map((l) => l.oldDeviceId),
+  );
+
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
     .emissionFactorKgPerKwh;
 
@@ -102,8 +107,13 @@ async function build(
             ...(hasData && dev?.coverage !== undefined ? { pct: dev.coverage } : {}),
           };
         })
-        .filter((m) => !snap.retiredBefore?.includes(m.id)),
+        .filter((m) => !snap.retiredBefore?.includes(m.id) && !(gone.has(m.id) && !m.hasData)),
     );
+    for (const id of ids.filter((d) => gone.has(d)))
+      if (!results[ids.indexOf(id)]?.device?.series.some((b) => b.energy !== null))
+        notes.push(
+          `${snap.devices.find((d) => d.id === id)?.name ?? id}: not at the place in this period.`,
+        );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);
     for (const r of results) {

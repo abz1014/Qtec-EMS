@@ -422,6 +422,21 @@ describe('replaced meters: cost and reports', () => {
     expect(later).not.toContain(said);
   });
 
+  it('an old meter without a node picked alone: the cost dash says why, and a later period too', async () => {
+    await tree('c');
+    await links(CHAIN);
+    const alone = [{ kind: 'device', id: 'a' }];
+    const usage = await report('energy_usage', day('2026-10-31'), day('2026-11-12'), alone);
+    expect(usage.kpis.find((k: { label: string }) => k.label === 'Energy cost')).toMatchObject({
+      value: '—',
+      note: 'no cost: this meter is not in the plant tree any more',
+    });
+    const later: string[] = (await report('co2', day('2026-11-05'), day('2026-11-08'), alone))
+      .notes;
+    expect(later).toContain('a: not at the place in this period.');
+    expect(later.filter((n) => /comm lost|partial/.test(n))).toEqual([]);
+  });
+
   describe('a new meter with no data before it takes over', () => {
     const CHANGE = iso(at('2026-11-05T11:20:00+05:00'));
 
