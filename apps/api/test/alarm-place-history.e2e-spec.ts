@@ -49,16 +49,7 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
          VALUES ($1, 's1', $2, 'generic', $3, 'tcp1', true)`,
         [id, `Meter ${id.toUpperCase()}`, 80 + i],
       );
-    for (const [name, [device, time]] of Object.entries(ALARMS)) {
-      const r = await db.query(
-        `INSERT INTO app.alarm (id, site_id, kind, level, device_id, priority, state, started_at, cleared_at,
-                                last_pickup_at, direction, category)
-         VALUES (gen_random_uuid(), 's1', 'threshold', 'hi', $1, 'high', 'cleared', $2::timestamptz,
-                 $2::timestamptz, $2::timestamptz, 'high', 'power_quality') RETURNING id`,
-        [device, at(time)],
-      );
-      ids.set(name, r.rows[0].id as string);
-    }
+    for (const [name, [device, time]] of Object.entries(ALARMS)) await insert(name, device, time);
     app = await createApp(
       {
         databaseUrl: fixture.dsn,
@@ -72,6 +63,50 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
     );
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
+  });
+
+  /** One alarm, by default ended and acknowledged when it started. */
+  async function insert(
+    name: string,
+    device: string,
+    time: string,
+    { active = false, acked = true, pickup = time } = {},
+  ) {
+    const r = await db.query(
+      `INSERT INTO app.alarm (id, site_id, kind, level, device_id, priority, state, started_at, cleared_at,
+                              acknowledged_at, last_pickup_at, direction, category)
+       VALUES (gen_random_uuid(), 's1', 'threshold', 'hi', $1, 'high', $2, $3, $4, $5, $6, 'high',
+               'power_quality') RETURNING id`,
+      [
+        device,
+        active ? 'active' : 'cleared',
+        at(time),
+        active ? null : at(time),
+        acked ? at(time) : null,
+        at(pickup),
+      ],
+    );
+    ids.set(name, r.rows[0].id as string);
+  }
+
+  /** Alarms of one test only. */
+  const extras: string[] = [];
+  const extra = async (
+    name: string,
+    device: string,
+    time: string,
+    over?: Parameters<typeof insert>[3],
+  ) => {
+    await insert(name, device, time, over);
+    ALARMS[name] = [device, time];
+    extras.push(name);
+  };
+  afterEach(async () => {
+    for (const name of extras.splice(0)) {
+      await db.query('DELETE FROM app.alarm WHERE id = $1', [ids.get(name)]);
+      ids.delete(name);
+      delete ALARMS[name];
+    }
   });
 
   afterAll(async () => {
@@ -123,6 +158,9 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
   };
   const listed = async (query = '') => (await list(query)).map((a) => nameOf(a.id)).sort();
 
+  /** The notes of the last report asked for. */
+  let notes: string[] = [];
+
   /** The meters and times in the table of the Alarm Summary report of that day. */
   const report = async (sources: Array<{ kind: string; id: string }> = []) => {
     const res = await app.inject({
@@ -141,6 +179,7 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
     expect([200, 201]).toContain(res.statusCode);
     const body = JSON.parse(res.body) as Body;
     const model = body.model ?? body;
+    notes = model.notes as string[];
     const rows = (model.table.rows as string[][]).map((r) => `${r[1]} ${r[0]!.slice(-5)}`).sort();
     expect(model.kpis[0].value).toBe(String(rows.length));
     return rows;
@@ -148,7 +187,7 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
   const rowsOf = (...names: string[]) =>
     names.map((n) => `Meter ${ALARMS[n]![0].toUpperCase()} ${ALARMS[n]![1]}`).sort();
 
-  // b0 is what b raised before it took over: not the place's
+  // b0 is what b raised before it took over and is over and acknowledged: not the place's
   const PLACE = ['a1', 'b1', 'z1'];
 
   it('a place lists the alarms of its earlier meters, each for its own time, and names the meter', async () => {
@@ -253,5 +292,81 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
     expect(await report([{ kind: 'device', id: 'b' }])).toEqual(rowsOf(...PLACE));
     expect(await report([{ kind: 'node', id: 'main' }])).toEqual(rowsOf(...PLACE, 'x1'));
     expect(await report([{ kind: 'node', id: 'n2' }])).toEqual(rowsOf('x1'));
+  });
+
+  it('an alarm on the minute of a change belongs to the meter that starts, list and report', async () => {
+    await setUp();
+    await extra('zAtEnd', 'z', '06:00');
+    await extra('aAtStart', 'a', '06:00');
+    await extra('aAtEnd', 'a', '10:30');
+    await extra('bAtStart', 'b', '10:50');
+    const expected = [...PLACE, 'aAtStart', 'bAtStart'].sort();
+    expect(await listed('&nodeId=n1')).toEqual(expected);
+    expect(await report([{ kind: 'node', id: 'n1' }])).toEqual(rowsOf(...expected));
+  });
+
+  it('an open alarm of the current meter counts at its place although it started before it took over', async () => {
+    await setUp();
+    await extra('bActive', 'b', '10:41', { active: true });
+    await extra('bUnacked', 'b', '10:42', { acked: false });
+    const expected = [...PLACE, 'bActive', 'bUnacked'].sort();
+    expect(await listed('&nodeId=n1')).toEqual(expected);
+    expect(await listed('&nodeId=main')).toEqual([...expected, 'x1'].sort());
+    expect(await listed('&nodeId=root')).toEqual([...expected, 'x1'].sort());
+    expect(await listed('&deviceId=b')).toEqual(expected);
+    expect(await report([{ kind: 'node', id: 'n1' }])).toEqual(rowsOf(...expected));
+    expect(await report([{ kind: 'device', id: 'b' }])).toEqual(rowsOf(...expected));
+  });
+
+  it('an open alarm of a spare from its old place does not show at its new one', async () => {
+    await setUp({ spare: true });
+    await extra('aOpen', 'a', '09:10', { active: true, acked: false });
+    expect(await listed('&nodeId=n3')).toEqual(['aLate']);
+    expect(await listed('&deviceId=a')).toEqual(['aLate']);
+    expect(await report([{ kind: 'node', id: 'n3' }])).toEqual(rowsOf('aLate'));
+    expect(await listed('&nodeId=n1')).toEqual([...PLACE, 'aOpen'].sort());
+  });
+
+  it('old meters named beside their successor add nothing: the list is the report', async () => {
+    await setUp();
+    for (const meters of [
+      ['a', 'b'],
+      ['z', 'a', 'b'],
+    ]) {
+      expect(await listed(`&deviceId=${meters.join(',')}`)).toEqual(PLACE);
+      expect(await report(meters.map((id) => ({ kind: 'device', id })))).toEqual(rowsOf(...PLACE));
+      expect(notes).toContain('Meter A is counted as part of its place.');
+      expect(notes.join(' ')).not.toContain('left out');
+    }
+  });
+
+  it('a replaced meter still on the tree but switched off is not in service', async () => {
+    await setUp({ spare: true });
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'a'`);
+    app.get(ScopeResolver).invalidate();
+    expect(await listed('&deviceId=a')).toEqual(['a1', 'aEarly', 'aLate']);
+    expect(await report([{ kind: 'device', id: 'a' }])).toEqual(rowsOf('a1', 'aEarly', 'aLate'));
+  });
+
+  it('a replaced meter switched on again but not on the tree is not in service', async () => {
+    await setUp();
+    await db.query(`UPDATE device SET enabled = true WHERE id = 'a'`);
+    app.get(ScopeResolver).invalidate();
+    expect(await listed('&deviceId=a')).toEqual(['a1', 'aEarly', 'aLate']);
+    expect(await report([{ kind: 'device', id: 'a' }])).toEqual(rowsOf('a1', 'aEarly', 'aLate'));
+    expect(await listed('&deviceId=a,b')).toEqual(PLACE);
+    expect(
+      await report([
+        { kind: 'device', id: 'a' },
+        { kind: 'device', id: 'b' },
+      ]),
+    ).toEqual(rowsOf(...PLACE));
+  });
+
+  it('names the location by the start of an alarm, not by its last pick-up', async () => {
+    await setUp({ spare: true });
+    await extra('aLong', 'a', '10:00', { pickup: '10:40' });
+    const item = (await list('&nodeId=n1')).find((a) => a.id === ids.get('aLong'));
+    expect(item.nodePath).toBe('Plant / Main / Incomer');
   });
 });

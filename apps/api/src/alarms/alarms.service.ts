@@ -39,11 +39,17 @@ import { MeterReplacementRepository } from '../app-db/meter-replacement.reposito
 import { placeLinks } from '../history/place-energy';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { AlarmEngineService } from './alarm-engine.service';
-import { locationMeter, placeTimes } from './alarm-places';
-import { incidentToDto, recordToDto, recordToW5, transitionToDto } from './alarm-mapper';
+import { locationMeter, placeIndex, placeTimes } from './alarm-places';
+import {
+  incidentToDto,
+  recordToDto,
+  recordToW5,
+  transitionToDto,
+  type DtoNames,
+} from './alarm-mapper';
 import { SYSTEM_RULE_IDS } from './engine/system-rules';
 import { systemRuleUuid } from './engine-map';
-import { ScopeResolver } from './scope-resolver';
+import { ScopeResolver, type SiteDir } from './scope-resolver';
 
 /** The v1 screens know the five W5 kinds only; v2 kinds never reach the W5 endpoints. */
 const isW5Kind = (k: string): boolean => (ALARM_KINDS as readonly string[]).includes(k);
@@ -134,8 +140,7 @@ export class AlarmsService {
   // ------------------------------------------------------------------------------------------- helpers
 
   /** Whether a meter of the site is in service on a tree node now. */
-  private async standing(siteId: string): Promise<(deviceId: string) => boolean> {
-    const dir = await this.resolver.directory(siteId);
+  private standing(dir: SiteDir): (deviceId: string) => boolean {
     return (id) => dir.devices.get(id)?.enabled === true && dir.nodeByDevice.has(id);
   }
 
@@ -144,20 +149,26 @@ export class AlarmsService {
     siteId: string,
     rows: readonly AlarmInstanceRecord[],
   ): Promise<AlarmV2Dto[]> {
-    const names = this.host.names(siteId);
     // F-11: what a replaced meter raised is shown under its place
     const links = rows.length ? await placeLinks(this.replacements) : [];
-    const standing = links.length ? await this.standing(siteId) : () => false;
-    const namesOf = (r: AlarmInstanceRecord) =>
-      links.length
-        ? {
-            ...names,
-            nodePath: (id: string) => {
-              const meter = locationMeter(id, r.startedAt, links, standing);
-              return meter === null ? null : names.nodePath(meter);
-            },
-          }
-        : names;
+    let namesOf: (r: AlarmInstanceRecord) => DtoNames;
+    if (links.length === 0) {
+      const names = this.host.names(siteId);
+      namesOf = () => names;
+    } else {
+      // the resolver's tree, not the engine's copy of it, which is loaded later after a save
+      const dir = await this.resolver.directory(siteId);
+      const places = placeIndex(links);
+      const standing = this.standing(dir);
+      namesOf = (r) => ({
+        deviceName: (id) => dir.devices.get(id)?.name ?? null,
+        knownDevice: (id) => dir.devices.has(id),
+        nodePath: (id) => {
+          const meter = locationMeter(id, r.startedAt, places, standing);
+          return meter === null ? null : this.resolver.nodePath(dir, meter);
+        },
+      });
+    }
     const cold = rows.filter((r) => !this.host.liveOf(r.id));
     // stored rows report the per-key count (the engine's number after a restart), like live alarms do
     const perKey = cold.length
@@ -269,7 +280,11 @@ export class AlarmsService {
     if (deviceIds) {
       const links = await placeLinks(this.replacements);
       if (links.length) {
-        const times = placeTimes(deviceIds, links, await this.standing(site));
+        const times = placeTimes(
+          deviceIds,
+          links,
+          this.standing(await this.resolver.directory(site)),
+        );
         deviceIds = times.filter((t) => !t.from && !t.to).map((t) => t.deviceId);
         deviceTimes = times.filter((t) => t.from || t.to);
       }
