@@ -403,7 +403,9 @@ export function HierarchyEditor({
           setSaveError(
             issues.length > 0
               ? 'The server rejected the hierarchy. Problems are marked on the tree.'
-              : errorText(e),
+              : e.body?.message
+                ? errorText(e)
+                : 'The server refused the change and gave no reason.',
           );
         } else if (e instanceof ApiError && e.status === 400) {
           setSaveError(`The server could not read the hierarchy: ${errorText(e)}`);

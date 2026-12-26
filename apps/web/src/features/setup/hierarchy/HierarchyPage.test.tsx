@@ -676,7 +676,7 @@ describe('a double click sends one save', () => {
 
 describe('a save refused with a sentence', () => {
   const SENTENCE =
-    '"PM-31" took over from another meter: its place (util-m1) must stay in the tree with it. Undo the replacement first.';
+    '"PM-31" took over from another meter: its place "Incomer" must stay in the tree with it. Undo the replacement first.';
   const refusing = (status: number, details?: unknown) =>
     backend('engineer', (method, path) =>
       method === 'PUT' && path === '/hierarchy'
@@ -703,6 +703,33 @@ describe('a save refused with a sentence', () => {
     // the edit is kept, and it can be tried again
     expect(node('Prod v2')).toBeInTheDocument();
     expect(isOff(btn('Save'))).toBe(false);
+  });
+
+  it.each([
+    ['no message', { statusCode: 422 }],
+    ['an empty message', { statusCode: 422, message: '' }],
+    ['no body at all', undefined],
+  ])('says that no reason was given for a 422 with %s', async (_, body) => {
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'PUT' && path === '/hierarchy'
+        ? body
+          ? json(body, 422)
+          : new Response(null, { status: 422 })
+        : undefined,
+    );
+    wrap(qc, <HierarchyPage />);
+    await editAndSave();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The server refused the change and gave no reason.',
+    );
+  });
+
+  it('shows the sentence when `issues` is not a list', async () => {
+    const { qc } = refusing(422, { issues: 'none' });
+    wrap(qc, <HierarchyPage />);
+    await editAndSave();
+    expect(await screen.findByRole('alert')).toHaveTextContent(SENTENCE);
+    expect(screen.queryByText(/Problems are marked/)).toBeNull();
   });
 
   it('shows it when a restore of an old revision is refused', async () => {
