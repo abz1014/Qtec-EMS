@@ -19,6 +19,8 @@ import {
   durationText,
   jumpText,
   limitSourceText,
+  OUTSIDE_LINE,
+  outsidePlace,
   totalsText,
   waitingSince,
   whenText,
@@ -143,6 +145,7 @@ function Waiting({ filter, filtered, page, onPage, onOpen, onMeters }: ListProps
               <tr key={h.id}>
                 <td data-label="Meter" className="hr-meter">
                   {meterName(h)}
+                  {outsidePlace(h) && <span className="hr-sub">{OUTSIDE_LINE}</span>}
                 </td>
                 <td data-label="Time (PKT)">{whenText(h.current.time)}</td>
                 <td data-label="Jump" className="num">
@@ -201,6 +204,7 @@ function Reviewed({ filter, filtered, page, onPage, onOpen }: Omit<ListProps, 'o
                 <td data-label="Who">{h.review!.reviewedBy}</td>
                 <td data-label="Meter and jump" className="hr-meter">
                   {meterName(h)}
+                  {outsidePlace(h) && <span className="hr-sub">{OUTSIDE_LINE}</span>}
                   <span className="hr-sub">
                     {jumpText(h)} at {whenText(h.current.time)}
                   </span>

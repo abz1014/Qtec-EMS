@@ -90,8 +90,28 @@ export const toleranceText = (h: HeldEnergy): string =>
 
 export const UPDATE_TIME = 'Totals are normally updated within about 15 minutes.';
 
+/** A replaced meter (F-11): none of the jump is in the meter's time at its place, as the server marks it. */
+export const outsidePlace = (h: HeldEnergy): boolean => h.place?.deviceId === null;
+
+export const OUTSIDE_TEXT =
+  'This reading is from a time when the meter was not at its place. It is in no total of the place, whatever you decide.';
+export const OUTSIDE_LINE = 'Not at its place then: not in its totals';
+
+/** The jump counts for its place, but some of its minutes are before the meter took over or after it left. */
+export function acrossChange(h: HeldEnergy): boolean {
+  if (!h.place?.deviceId) return false;
+  const { since, until } = h.place;
+  const lastMinute = Math.floor(Date.parse(h.current.time) / 60_000) * 60_000;
+  return (
+    (!!since && Date.parse(h.previous.time) < Date.parse(since)) ||
+    (!!until && lastMinute > Date.parse(until))
+  );
+}
+export const PART_TEXT = 'The part from its time at the place is added.';
+
 /** Whether the totals show a decision. "Include" only when the API says `updated`. */
 export function totalsText(h: HeldEnergy): string {
+  if (outsidePlace(h)) return OUTSIDE_TEXT;
   if (h.review?.decision === 'reject' && h.review.heldAgainOpen)
     return 'The wrong reading is out. The energy between the good readings is held again.';
   switch (h.review?.totals.status) {
