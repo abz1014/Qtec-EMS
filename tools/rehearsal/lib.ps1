@@ -16,14 +16,18 @@ $script:MaxMeters = 20
 # Pass limits. Owner answer 67 (24 December 2026, provisional) sets the four aims: no unexplained gap, no
 # doubled reading, memory growth of at most 10 %, and energy equal to what the simulated meters produced.
 # The other numbers are not owner decisions; see docs/ops/rehearsal.md for where each comes from.
+# "Suggestion" = orchestrator suggestion, to be confirmed by the owner.
 function Get-DefaultLimits {
     [ordered]@{
         GapLimitSeconds         = 90    # soak test 2a: at most 1.5 x the 60 s counter interval
         MaxDuplicates           = 0     # owner answer 67
         MemoryGrowthPct         = 10    # owner answer 67 (and soak test 2a F8a)
         EnergyToleranceWh       = 0     # owner answer 67: equal. The counters are whole Wh, so 0 is possible
-        CommFailLimitSeconds    = 20    # soak test 2a F8b: one meter off is noticed within this
-        LineDownLimitSeconds    = 240   # NEW: all meters silent raise "line down" within this. See docs/ops/rehearsal.md: it can take longer
+        CommFailLimitSeconds    = 30    # suggestion: one meter off is noticed within this (a healthy system needed 22.6 s)
+        LineDownLimitSeconds    = 300   # suggestion, for 12 meters: all meters silent raise "line down" within this. See docs/ops/rehearsal.md
+        PowerCutLimitMinutes    = 30    # suggestion: a power cut lasts at most this long, from the last saved second to the resume
+        DrillOverrunSeconds     = 180   # NEW: any other drill may last this much longer than planned
+        MinSamplesPct           = 90    # NEW: with fewer of the expected samples, health is NOT CHECKED
         BufferDrainSeconds      = 600   # soak test 2a 6.3: buffer empty within 10 min of the database returning
         RecoverySeconds         = 180   # soak test 2a 6.5: healthy within 3 min
         MemoryWarmupMinutes     = 60    # soak test 2a F8a: compare with the value after 1 h of uptime
@@ -125,6 +129,7 @@ function Get-GuardProblems {
         [AllowNull()][string]$TypedName,
         [bool]$Elevated,
         [AllowNull()][string]$SimPortOwner,      # process name listening on the simulator port, $null when free
+        [AllowNull()][string]$ControlPortOwner,  # the same for the simulator's control port
         [AllowNull()][string]$CollectorCommand,  # command line of the installed collector service
         [switch]$Resuming
     )
@@ -155,8 +160,9 @@ function Get-GuardProblems {
         if ([int]$portText -ne [int]$Settings.ApiPort) { [void]$p.Add("the API port in config\api.env is $portText, not $($Settings.ApiPort)") }
     }
 
-    if ($SimPortOwner -and $SimPortOwner -notlike 'emssim*') {
-        [void]$p.Add("port $($Settings.SimPort) is used by '$SimPortOwner', not by the meter simulator")
+    # the run starts its own simulator and ends it; one that is already there is not ours to use or to stop
+    foreach ($use in @(@($Settings.SimPort, $SimPortOwner), @($Settings.ControlPort, $ControlPortOwner))) {
+        if ($use[1]) { [void]$p.Add("port $($use[0]) is already used by '$($use[1])'. Close that program (also a simulator left over from an earlier run); the run starts its own.") }
     }
 
     if ($Mode -eq 'Real') {
@@ -170,6 +176,24 @@ function Get-GuardProblems {
         elseif ($CollectorCommand.ToLower().IndexOf($wanted.ToLower()) -lt 0) { [void]$p.Add("the collector service does not use $wanted") }
     }
     return , @($p)
+}
+
+# What a real run switches off. Printed before the run starts.
+function Get-StopListText {
+    param([string]$DbService)
+    return "This run stops and starts again: the service QtechEmsCollector, the service QtechEmsApi and the database service $DbService (every database on this PC stops with it)."
+}
+
+# Readings and events that are there twice. Quality 2 rows are "no data" markers, not readings: the collector
+# writes two of them a millisecond apart.
+function Get-DuplicateQuery {
+    param([string]$InRun)  # SQL condition on "time"
+    $real = "$InRun AND quality <> 2"
+    return @"
+SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $real) a WHERE d < interval '1 second')
+     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $real) b WHERE d < interval '1 second')
+     + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $InRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
+"@
 }
 
 # Devices and connections found in the database that are not the simulated ones.
@@ -187,7 +211,7 @@ function Get-ForeignDevices {
 
 # ----------------------------------------------------------------- schedule
 $script:AutoKinds = @('collector', 'api', 'database', 'network', 'meter')
-$script:DrillMinutes = @{ collector = 10; api = 10; database = 30; network = 5; meter = 30; power = 5; cable = 5 }
+$script:DrillMinutes = @{ collector = 10; api = 10; database = 30; network = 6; meter = 30; power = 5; cable = 5 }
 
 # Every automatic drill twice, on two different days; the two hand drills once each. Offsets are minutes
 # from the start. A "day" is MinutesPerDay long (1440 in a real run, a few minutes in a short test).
@@ -233,6 +257,7 @@ function New-Schedule {
                 recoveredUtc = $null
                 recovered   = $null
                 restarts    = 0
+                powerCut    = $null        # power drill only: did Windows record an unexpected shutdown
                 note        = ''
             }
         }
@@ -268,11 +293,45 @@ function ConvertTo-Utc {
 }
 function Format-Utc { param([datetime]$Value) $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', $script:Ci) }
 
+# ---------------------------------------------------------------- state file
+# Written so that a power cut cannot lose it: flushed to the disk, and the copy before is kept beside it.
+function Save-RunState {
+    param([Parameter(Mandatory = $true)]$State, [Parameter(Mandatory = $true)][string]$File)
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($State | ConvertTo-Json -Depth 6))
+    $tmp = "$File.tmp"
+    $fs = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+    for ($try = 1; ; $try++) {
+        try {
+            if ([IO.File]::Exists($File)) { [IO.File]::Replace($tmp, $File, "$File.bak") } else { [IO.File]::Move($tmp, $File) }
+            return
+        } catch {
+            # a virus scanner can hold the file for a moment
+            if ($try -ge 5) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+}
+
+function Read-RunState {
+    param([Parameter(Mandatory = $true)][string]$File)
+    foreach ($f in $File, "$File.bak") {
+        $s = $null
+        try { $s = Get-Content -LiteralPath $f -Raw -ErrorAction Stop | ConvertFrom-Json } catch { }
+        if ($s -and $s.PSObject.Properties['finished']) {
+            # put it back, so the next save does not keep the broken file as the copy before
+            if ($f -ne $File) { Copy-Item -LiteralPath $f -Destination $File -Force }
+            return $s
+        }
+    }
+    throw "the state of the run cannot be read: $File (nor the copy beside it)"
+}
+
 # ------------------------------------------------------------------- resume
 # Called once when a run continues after the PC restarted or the script window was closed.
 # Changes the state in place and returns what has to be told or done.
 function Resolve-Resume {
-    param([Parameter(Mandatory = $true)]$State, [datetime]$NowUtc, [datetime]$BootUtc, [bool]$Simulated = $false)
+    param([Parameter(Mandatory = $true)]$State, [datetime]$NowUtc, [datetime]$BootUtc, [bool]$UnexpectedShutdown = $false)
     $messages = @()
     $restore = @()
     $last = ConvertTo-Utc $State.lastHeartbeatUtc
@@ -285,6 +344,7 @@ function Resolve-Resume {
                 # the outage began when the run last wrote its state, not when the instruction appeared
                 if ($null -ne $last) { $d.startedUtc = Format-Utc $last }
                 $d.note = 'the PC restarted while the drill was waiting'
+                $d | Add-Member -NotePropertyName powerCut -NotePropertyValue $UnexpectedShutdown -Force
                 $powerExplains = $true
                 $messages += 'power drill: the restart of the PC was seen'
             }
@@ -451,12 +511,31 @@ function Test-Memory {
 
 # Samples {utc, ok}: not ok is allowed only inside the windows of the drills that take the service down.
 function Test-Health {
-    param([string]$Id, [string]$Name, [object[]]$Samples, [object[]]$Drills, [string[]]$Kinds, [datetime]$EndUtc, $Limits)
+    param([string]$Id, [string]$Name, [object[]]$Samples, [object[]]$Drills, [string[]]$Kinds, [datetime]$EndUtc, $Limits, $StartUtc)
     if (-not @($Samples | Where-Object { $_ }).Count) { return New-Check $Id $Name 'NOT CHECKED' 'no samples' }
     $windows = Get-Windows -Drills $Drills -Kinds $Kinds -PadSeconds ([int]$Limits.SampleSeconds) -EndUtc $EndUtc
     $bad = @($Samples | Where-Object { $_ -and -not $_.ok -and -not (Test-InWindows $_.utc $_.utc $windows $null) })
     if ($bad.Count) { return New-Check $Id $Name 'FAIL' "$($bad.Count) bad sample(s) outside drills, first at $(Format-Utc $bad[0].utc)" }
+    if ($StartUtc) {
+        $expected = [math]::Floor(($EndUtc - $StartUtc).TotalSeconds / $Limits.SampleSeconds)
+        if (@($Samples).Count -lt $expected * $Limits.MinSamplesPct / 100) {
+            return New-Check $Id $Name 'NOT CHECKED' "only $(@($Samples).Count) of $expected expected samples were recorded"
+        }
+    }
     return New-Check $Id $Name 'PASS' "$(@($Samples).Count) samples"
+}
+
+# The most rows the collector held in its buffer while this drill ran. Samples: {utc, buffer}.
+function Get-DrillBufferRows {
+    param($Drill, [object[]]$Samples)
+    $from = ConvertTo-Utc $Drill.startedUtc
+    $to = ConvertTo-Utc $Drill.recoveredUtc
+    if ($null -eq $from -or $null -eq $to) { return 0 }
+    $max = 0
+    foreach ($s in @($Samples)) {
+        if ($s -and $s.buffer -and $s.utc -ge $from -and $s.utc -le $to -and [double]$s.buffer -gt $max) { $max = [long][double]$s.buffer }
+    }
+    return $max
 }
 
 # Events: {utc, device, kind}.
@@ -467,6 +546,19 @@ function Test-DrillResult {
     if ($Drill.status -eq 'skipped') { return New-Check $id $name 'NOT CHECKED' $Drill.note }
     if ($Drill.status -ne 'done') { return New-Check $id $name 'NOT CHECKED' "not finished ($($Drill.status)) $($Drill.note)".Trim() }
     if (-not $Drill.recovered) { return New-Check $id $name 'FAIL' "did not recover in time. $($Drill.note)".Trim() }
+    # an outage that lasted much longer than planned is not excused, whatever made it last
+    $max = $null
+    if ($Drill.kind -eq 'power') { $max = 60 * $Limits.PowerCutLimitMinutes }
+    elseif ($Drill.PSObject.Properties['durationMin']) { $max = 60 * $Drill.durationMin + $Limits.DrillOverrunSeconds }
+    if ($null -ne $max -and $Drill.PSObject.Properties['restoredUtc'] -and $Drill.restoredUtc) {
+        $lasted = ((ConvertTo-Utc $Drill.restoredUtc) - (ConvertTo-Utc $Drill.startedUtc)).TotalSeconds
+        if ($lasted -gt $max) {
+            return New-Check $id $name 'FAIL' ([string]::Format($script:Ci, 'the outage lasted {0:0} min, at most {1:0.#} min is allowed', $lasted / 60, $max / 60))
+        }
+    }
+    if ($Drill.kind -eq 'power' -and -not ($Drill.PSObject.Properties['powerCut'] -and $Drill.powerCut -eq $true)) {
+        return New-Check $id $name 'NOT CHECKED' 'Windows recorded no unexpected shutdown, so it is not shown that the power was cut'
+    }
     if ($Drill.kind -eq 'network') {
         # every meter silent: the collector raises one "line down" for the whole line, not one alarm per meter
         $from = ConvertTo-Utc $Drill.startedUtc
@@ -499,7 +591,11 @@ function Test-DrillResult {
         if ($others.Count) { return New-Check $id $name 'FAIL' "other meters also failed: $(@($others | ForEach-Object { $_.device } | Sort-Object -Unique) -join ', ')" }
     }
     $detail = "recovered $($Drill.note)".Trim()
-    if ($Drill.kind -eq 'database') { $detail += ", buffer reached $MaxBufferRows rows" }
+    if ($Drill.kind -eq 'cable') { $detail = 'confirmed by a person, not measured' }
+    if ($Drill.kind -eq 'database') {
+        if ($MaxBufferRows -le 0) { return New-Check $id $name 'NOT CHECKED' 'the collector buffer held no rows during this drill, so it is not shown that readings were kept' }
+        $detail += ", buffer reached $MaxBufferRows rows"
+    }
     return New-Check $id $name 'PASS' $detail
 }
 

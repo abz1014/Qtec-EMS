@@ -7,7 +7,7 @@ function At([double]$minutes) { $script:T0.AddMinutes($minutes) }
 
 function New-Settings([hashtable]$Change) {
     $s = @{ Database = 'ems_rehearsal'; Meters = 12; Days = 7; ApiPort = 3000; InstallFolder = 'C:\ProgramData\QtecEMS'
-        DbHost = '127.0.0.1'; DbPort = 5432; DbUser = 'ems'; DbPasswordFile = 'C:\ProgramData\QtecEMS\secrets\db-password.txt'; SimPort = 5020; HealthPort = 9108 }
+        DbHost = '127.0.0.1'; DbPort = 5432; DbUser = 'ems'; DbPasswordFile = 'C:\ProgramData\QtecEMS\secrets\db-password.txt'; SimPort = 5020; ControlPort = 5021; HealthPort = 9108 }
     if ($Change) { foreach ($k in $Change.Keys) { $s[$k] = $Change[$k] } }
     return $s
 }
@@ -18,7 +18,7 @@ function Get-Problems([hashtable]$Change, [hashtable]$Settings) {
     $s = New-Settings $Settings
     $a = @{ Mode = 'Real'; Settings = $s; SiteYaml = (Get-GoodSite $s)
         ApiEnv = "DATABASE_URL=postgres://ems@127.0.0.1:5432/$($s.Database)`nAPI_PORT=3000`n"
-        ComputerName = 'CLEANPC'; TypedName = 'CLEANPC'; Elevated = $true; SimPortOwner = $null
+        ComputerName = 'CLEANPC'; TypedName = 'CLEANPC'; Elevated = $true; SimPortOwner = $null; ControlPortOwner = $null
         CollectorCommand = '"C:\ProgramData\QtecEMS\bin\collector.exe" run -config "C:\ProgramData\QtecEMS\config\site.yaml"' }
     if ($Change) { foreach ($k in $Change.Keys) { $a[$k] = $Change[$k] } }
     return (Get-GuardProblems @a) -join ' | '
@@ -59,9 +59,22 @@ Describe 'guards' {
         Get-Problems @{ ApiEnv = 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_site' } | Should Match 'does not use database'
         Get-Problems @{ ApiEnv = "DATABASE_URL=postgres://ems@h:5432/ems_rehearsal`nAPI_PORT=3001" } | Should Match 'API port'
     }
-    It 'refuses when the simulator port belongs to another program' {
-        Get-Problems @{ SimPortOwner = 'ModbusSlave' } | Should Match 'not by the meter simulator'
-        Get-Problems @{ SimPortOwner = 'emssim-windows-amd64' } | Should Be ''
+    It 'refuses when the simulator port or the control port is in use, also by a simulator' {
+        foreach ($owner in 'ModbusSlave', 'emssim') {
+            Get-Problems @{ SimPortOwner = $owner } | Should Match "port 5020 is already used by '$owner'"
+            Get-Problems @{ ControlPortOwner = $owner } | Should Match "port 5021 is already used by '$owner'"
+        }
+    }
+    It 'says which services it stops, and that every database on the PC stops' {
+        $t = Get-StopListText 'postgresql-x64-17'
+        $t | Should Match 'QtechEmsCollector'
+        $t | Should Match 'QtechEmsApi'
+        $t | Should Match 'postgresql-x64-17 \(every database on this PC stops with it\)'
+    }
+    It 'leaves the no data markers out of the duplicate readings' {
+        $q = Get-DuplicateQuery "time >= 'a'"
+        $q | Should Match "FROM counter_reading WHERE time >= 'a' AND quality <> 2"
+        $q | Should Match "FROM sample WHERE time >= 'a' AND quality <> 2"
     }
     It 'needs 10 to 20 meters and at least 2 days' {
         Get-Problems -Settings @{ Meters = 9 } | Should Match 'meters must be'
@@ -104,7 +117,7 @@ Describe 'schedule' {
         $short = New-Schedule -Days 2 -MinutesPerDay 20 -Meters 10
         foreach ($d in $short) { ($d.durationMin -gt 1) | Should Be $true }
         foreach ($d in @($short | Where-Object { $_.kind -eq 'network' })) { ($d.durationMin -ge 2) | Should Be $true }
-        @((New-Schedule -Days 7) | Where-Object { $_.kind -eq 'network' })[0].durationMin | Should Be 5
+        @((New-Schedule -Days 7) | Where-Object { $_.kind -eq 'network' })[0].durationMin | Should Be 6
     }
     It 'takes different meters off' {
         $u = @($s | Where-Object { $_.kind -eq 'meter' } | ForEach-Object { $_.unit })
@@ -136,6 +149,13 @@ Describe 'resume after a restart' {
         $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
         $st.drills[0].status | Should Be 'waiting'
     }
+    It 'notes whether Windows saw an unexpected shutdown, so a plain restart is no power cut' {
+        foreach ($seen in $true, $false) {
+            $st = New-State (New-Drill 'power' 'waiting')
+            $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105) -UnexpectedShutdown $seen
+            $st.drills[0].powerCut | Should Be $seen
+        }
+    }
     It 'records a restart nobody asked for' {
         $st = New-State (New-Drill 'meter' 'done')
         $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 105)
@@ -156,6 +176,24 @@ Describe 'resume after a restart' {
         $st = New-State @((New-Drill 'api' 'done'), (New-Drill 'database' 'pending')) | ConvertTo-Json -Depth 5 | ConvertFrom-Json
         $null = Resolve-Resume -State $st -NowUtc (At 110) -BootUtc (At 1)
         ($st.drills | ForEach-Object { $_.status }) -join ',' | Should Be 'done,pending'
+    }
+}
+
+Describe 'state file' {
+    It 'falls back to the copy before when the last one is lost or cut short' {
+        $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
+        $f = Join-Path $d 'state.json'
+        Save-RunState ([pscustomobject]@{ finished = $false; n = 1 }) $f
+        (Read-RunState $f).n | Should Be 1
+        Save-RunState ([pscustomobject]@{ finished = $false; n = 2 }) $f
+        (Read-RunState $f).n | Should Be 2
+        foreach ($broken in '', '{"finished": fal', ([string][char]0 * 40)) {
+            [IO.File]::WriteAllText($f, $broken)
+            (Read-RunState $f).n | Should Be 1
+        }
+        Remove-Item -LiteralPath $f
+        (Read-RunState $f).n | Should Be 1
+        Remove-Item -LiteralPath $d -Recurse -Force
     }
 }
 
@@ -274,6 +312,58 @@ Describe 'verdict: memory, health, counts, drills, overall' {
     It 'passes a meter drill with comm_fail in time and comm_restored' {
         (Test-DrillResult -Drill $meterDrill -Events @((Ev 10.2 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored')) -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
     }
+    It 'allows 30 s for one meter: a healthy system needed 22.6 s' {
+        $ev = @((Ev (10 + 22.6 / 60) 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored'))
+        (Test-DrillResult -Drill $meterDrill -Events $ev -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+    }
+    It 'has the provisional limits for line down, one meter and a power cut' {
+        $lim.LineDownLimitSeconds | Should Be 300
+        $lim.CommFailLimitSeconds | Should Be 30
+        $lim.PowerCutLimitMinutes | Should Be 30
+    }
+    function New-Outage($kind, $planned, $lasted, $powerCut) {
+        $d = [pscustomobject]@{ id = 1; day = 1; kind = $kind; unit = $null; status = 'done'; recovered = $true; note = ''; durationMin = $planned
+            startedUtc = (Format-Utc (At 10)); restoredUtc = (Format-Utc (At (10 + $lasted))); recoveredUtc = (Format-Utc (At (11 + $lasted))) }
+        if ($null -ne $powerCut) { $d | Add-Member -NotePropertyName powerCut -NotePropertyValue $powerCut }
+        return $d
+    }
+    It 'fails an outage that lasted much longer than planned' {
+        (Test-DrillResult -Drill (New-Outage 'collector' 10 11 $null) -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+        $r = Test-DrillResult -Drill (New-Outage 'collector' 10 540 $null) -Events @() -MaxBufferRows 0 -Limits $lim
+        $r.verdict | Should Be 'FAIL'
+        $r.detail | Should Match 'lasted 540 min'
+    }
+    It 'allows a power cut of 30 minutes, not one of 3 days' {
+        (Test-DrillResult -Drill (New-Outage 'power' 5 29 $true) -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'PASS'
+        (Test-DrillResult -Drill (New-Outage 'power' 5 4320 $true) -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'does not take a restart without an unexpected shutdown for a power cut' {
+        foreach ($cut in $false, $null) {
+            $r = Test-DrillResult -Drill (New-Outage 'power' 5 8 $cut) -Events @() -MaxBufferRows 0 -Limits $lim
+            $r.verdict | Should Be 'NOT CHECKED'
+            $r.detail | Should Match 'unexpected shutdown'
+        }
+    }
+    It 'says that the cable drill is confirmed by a person, not measured' {
+        $d = New-Outage 'cable' 5 0 $null; $d.note = 'confirmed by a person'
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).detail | Should Be 'confirmed by a person, not measured'
+    }
+    It 'judges the buffer only by the rows of the database drill itself' {
+        $d = New-Outage 'database' 30 30 $null
+        $samples = @([pscustomobject]@{ utc = (At 5); buffer = '900' }, [pscustomobject]@{ utc = (At 20); buffer = '0' }, [pscustomobject]@{ utc = (At 25); buffer = '35' }, [pscustomobject]@{ utc = (At 50); buffer = '700' })
+        Get-DrillBufferRows $d $samples | Should Be 35
+        Get-DrillBufferRows $d @($samples[0], $samples[1]) | Should Be 0
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 35 -Limits $lim).verdict | Should Be 'PASS'
+        (Test-DrillResult -Drill $d -Events @() -MaxBufferRows 0 -Limits $lim).verdict | Should Be 'NOT CHECKED'
+    }
+    It 'does not pass the API health when most samples are missing' {
+        $some = { param($n) @(1..$n | ForEach-Object { [pscustomobject]@{ utc = (At $_); ok = $true } }) }
+        $a = @{ Id = 'a'; Name = 'a'; Drills = @(); Kinds = @('api'); StartUtc = (At 0); EndUtc = (At 100); Limits = $lim }
+        (Test-Health @a -Samples (& $some 98)).verdict | Should Be 'PASS'
+        $r = Test-Health @a -Samples (& $some 50)
+        $r.verdict | Should Be 'NOT CHECKED'
+        $r.detail | Should Match '50 of 100'
+    }
     It 'fails a meter drill that is late, never restored, or hits other meters' {
         foreach ($ev in @(), @((Ev 12 'mtr-11' 'comm_fail')), @((Ev 10.1 'mtr-11' 'comm_fail')),
             @((Ev 10.1 'mtr-11' 'comm_fail'), (Ev 39 'mtr-11' 'comm_restored'), (Ev 11 'mtr-12' 'comm_fail'))) {
@@ -362,6 +452,37 @@ Describe 'the script itself' {
     }
 }
 
+Describe 'the script and ports in use' {
+    $script = Join-Path $PSScriptRoot 'rehearsal.ps1'
+    It 'refuses and sends nothing when something already listens on the control port' {
+        $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path "$d\config"
+        Set-Content -LiteralPath "$d\config\api.env" -Value 'DATABASE_URL=postgres://ems@127.0.0.1:5432/ems_rehearsal'
+        $other = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 39421)
+        $other.Start()
+        try {
+            $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Database ems_rehearsal -InstallFolder $d -SimPort 39420 -ControlPort 39421) -join "`n"
+            $LASTEXITCODE | Should Be 2
+            $out | Should Match 'port 39421 is already used'
+            $other.Pending() | Should Be $false
+        } finally { $other.Stop(); Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+    It 'returns the saved result of a finished run, not 0' {
+        $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
+        Set-Content -LiteralPath "$d\state.json" -Value '{"finished": true}'
+        try {
+            foreach ($case in @(@('FAIL', 1), @('INCOMPLETE', 1), @('PASS', 0))) {
+                Set-Content -LiteralPath "$d\result.json" -Value "{`"overall`": `"$($case[0])`"}"
+                $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume -RunFolder $d) -join "`n"
+                $LASTEXITCODE | Should Be $case[1]
+                $out | Should Match $case[0]
+            }
+            Remove-Item -LiteralPath "$d\result.json"
+            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume -RunFolder $d
+            $LASTEXITCODE | Should Be 1
+        } finally { Remove-Item -LiteralPath $d -Recurse -Force }
+    }
+}
+
 Describe 'the script ends by itself' {
     $lib = Join-Path $PSScriptRoot 'lib.ps1'
     $script = Join-Path $PSScriptRoot 'rehearsal.ps1'
@@ -431,48 +552,95 @@ Describe 'the script ends by itself' {
         Remove-Item -LiteralPath $d -Recurse -Force
     }
 
-    # The run that was found using 62 GB: a hand step nobody confirms, another hand drill behind it, no end.
-    function Start-BadRun([double]$maxRunMinutes) {
-        $d = New-Temp
-        # stands in for the meter simulator on both its ports; notes the commands it got
-        $sim = Start-TestShell $d 'sim' @"
-`$b = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 39431); `$b.Start()
-Set-Content '$d\ready' 1
-`$until = (Get-Date).AddSeconds(90)
-while ((Get-Date) -lt `$until) {
-    if (-not `$b.Pending()) { Start-Sleep -Milliseconds 50; continue }
-    `$c = `$b.AcceptTcpClient(); `$s = `$c.GetStream()
-    `$line = (New-Object IO.StreamReader(`$s)).ReadLine(); Add-Content '$d\sim-commands' `$line
-    `$w = New-Object IO.StreamWriter(`$s); `$w.WriteLine('ok'); `$w.Flush(); `$c.Close()
+    # Stand-ins for the meter simulator (notes the commands it got) and for psql, so a run can be continued
+    # with no database, API or collector. All of it is on ports of 127.0.0.1 that nothing else uses.
+    $tools = New-Temp
+    Add-Type -OutputType ConsoleApplication -OutputAssembly "$tools\fakesim.exe" -TypeDefinition @'
+using System; using System.IO; using System.Net; using System.Net.Sockets; using System.Threading;
+class Program {
+    static void Main(string[] a) {
+        string control = "", state = "";
+        for (int i = 0; i + 1 < a.Length; i++) { if (a[i] == "-control") control = a[i + 1]; if (a[i] == "-state") state = a[i + 1]; }
+        string log = Path.Combine(Path.GetDirectoryName(state), "sim-commands");
+        TcpListener l = new TcpListener(IPAddress.Loopback, int.Parse(control.Split(':')[1])); l.Start();
+        DateTime until = DateTime.UtcNow.AddSeconds(90);
+        while (DateTime.UtcNow < until) {
+            if (!l.Pending()) { Thread.Sleep(50); continue; }
+            using (TcpClient c = l.AcceptTcpClient()) {
+                string line = new StreamReader(c.GetStream()).ReadLine();
+                File.AppendAllText(log, line + Environment.NewLine);
+                StreamWriter w = new StreamWriter(c.GetStream()); w.Write("ok\n"); w.Flush();
+                if (line == "q") return;
+            }
+        }
+    }
 }
-"@
-        for ($i = 0; $i -lt 100 -and -not (Test-Path "$d\ready"); $i++) { Start-Sleep -Milliseconds 200 }
+'@
+    Add-Type -OutputType ConsoleApplication -OutputAssembly "$tools\fakepsql.exe" -TypeDefinition @'
+using System; using System.IO;
+class Program {
+    static void Main(string[] a) {
+        if (File.ReadAllText(a[Array.IndexOf(a, "-f") + 1]).Contains("count(")) Console.WriteLine("0");
+    }
+}
+'@
+
+    function New-CaseDrill($id, $kind, $status, $started) {
+        [ordered]@{ id = $id; kind = $kind; day = 1; offsetMin = 0; durationMin = 60; manual = ($kind -eq 'cable'); status = $status; startedUtc = $started; restoredUtc = $null; recoveredUtc = $null; recovered = $false; note = ''; unit = $null; powerCut = $null }
+    }
+    # writes a run that is under way into a new folder and continues it with -Resume
+    function Start-Case([object[]]$Drills, [double]$MaxRunMinutes, [double]$MinutesPerDay = 0.1, $EndUtc, [string]$ServiceHook) {
+        $d = New-Temp
         $null = New-Item -ItemType Directory -Path "$d\install\config"
         Set-Content -LiteralPath "$d\install\config\site.yaml" -Value (New-SiteConfigText -InstallFolder "$d\install" -Database ems_rehearsal -DbHost 127.0.0.1 -DbPort 39434 -DbUser ems -DbPasswordFile "$d\db-password.txt" -Meters 10 -SimPort 39430 -HealthPort 39433) -Encoding UTF8
         Set-Content -LiteralPath "$d\install\config\api.env" -Value "DATABASE_URL=postgres://ems@127.0.0.1:39434/ems_rehearsal`nAPI_PORT=39432"
+        Set-Content -LiteralPath "$d\db-password.txt" -Value 'not-a-password'
         $now = [datetime]::UtcNow
-        $drill = { param($id, $status, $started) [ordered]@{ id = $id; kind = 'cable'; day = 1; offsetMin = 0; durationMin = 1; manual = $true; status = $status; startedUtc = $started; restoredUtc = $null; recoveredUtc = $null; recovered = $false; note = ''; unit = $null } }
-        $state = [ordered]@{ mode = 'Simulated'; computerName = $env:COMPUTERNAME; startUtc = (Format-Utc $now.AddHours(-1)); endUtc = $null; finished = $false
-            lastHeartbeatUtc = (Format-Utc $now); markA = [ordered]@{ done = $true }; markB = $null; unplannedRestarts = @()
+        $hook = ''
+        if ($ServiceHook) { $hook = "$d\hook.ps1"; Set-Content -LiteralPath $hook -Value $ServiceHook.Replace('LOG', "$d\hook.log") }
+        $state = [ordered]@{ mode = 'Simulated'; computerName = $env:COMPUTERNAME; startUtc = (Format-Utc $now.AddHours(-1)); endUtc = $EndUtc; finished = $false
+            lastHeartbeatUtc = (Format-Utc $now); markA = [ordered]@{ done = $true; wh = $null }; markB = [ordered]@{ done = $true; wh = $null }; unplannedRestarts = @()
             settings = [ordered]@{ Database = 'ems_rehearsal'; InstallFolder = "$d\install"; Days = 2; Meters = 10; ApiPort = 39432; HealthPort = 39433; SimPort = 39430; ControlPort = 39431
-                SimExe = "$env:windir\System32\PING.EXE"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; MinutesPerDay = 0.1; MaxRunMinutes = $maxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 39434 }
+                SimExe = "$tools\fakesim.exe"; PsqlPath = "$tools\fakepsql.exe"; DbHost = '127.0.0.1'; DbUser = 'ems'; DbPasswordFile = "$d\db-password.txt"; ServiceHook = $hook
+                MinutesPerDay = $MinutesPerDay; MaxRunMinutes = $MaxRunMinutes; MaxMemoryMB = 1024; StepTimeoutSeconds = 60; DbPort = 39434 }
             limits = [ordered]@{ SettleMinutes = 0; SampleSeconds = 2 }
-            drills = @((& $drill 1 'waiting' (Format-Utc $now.AddHours(-1))), (& $drill 2 'pending' $null)) }
+            drills = @($Drills) }
+        if (-not $EndUtc) { $state.markB = $null }
         Set-Content -LiteralPath (Join-Path $d 'state.json') -Value ($state | ConvertTo-Json -Depth 6) -Encoding UTF8
-        $run = Start-TestShell $d 'run' "& '$script' -Resume -RunFolder '$d'; exit `$LASTEXITCODE"
-        return @{ Dir = $d; Sim = $sim; Run = $run }
+        Set-Content -LiteralPath (Join-Path $d 'api-login.dat') -Value 'stands-for-the-saved-login'
+        return @{ Dir = $d; Run = (Start-TestShell $d 'run' "& '$script' -Resume -RunFolder '$d'; exit `$LASTEXITCODE") }
     }
+    function Remove-Case($c) {
+        if (-not $c.Run.HasExited) { $c.Run.Kill(); $c.Run.WaitForExit() }
+        Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath $c.Dir -Recurse -Force
+    }
+    # The run that was found using 62 GB: a hand step nobody confirms, another hand drill behind it, no end.
     It 'the run with a hand step nobody confirms skips it and ends at the total time limit' {
-        $b = Start-BadRun -maxRunMinutes 60.25
+        $c = Start-Case -Drills @((New-CaseDrill 1 'cable' 'waiting' (Format-Utc ([datetime]::UtcNow.AddHours(-1)))), (New-CaseDrill 2 'cable' 'pending' $null)) -MaxRunMinutes 60.25
         try {
-            Wait-Exit $b.Run 90 | Should Be 3
-            $log = Get-Content -LiteralPath (Join-Path $b.Dir 'rehearsal.log') -Raw
+            Wait-Exit $c.Run 90 | Should Be 3
+            $log = Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw
             $log | Should Match 'drill 1: skipped, nobody confirmed'
             $log | Should Match 'total time limit'
-            @(Get-Content -LiteralPath (Join-Path $b.Dir 'sim-commands')) -contains 'q' | Should Be $true
-        } finally {
-            if (-not $b.Sim.HasExited) { $b.Sim.Kill(); $b.Sim.WaitForExit() }
-            Start-Sleep -Milliseconds 500; Remove-Item -LiteralPath $b.Dir -Recurse -Force
-        }
+            @(Get-Content -LiteralPath (Join-Path $c.Dir 'sim-commands')) -contains 'q' | Should Be $true
+        } finally { Remove-Case $c }
     }
+    It 'starts a stopped service again when the run ends early, and said first what it stops' {
+        $c = Start-Case -Drills @((New-CaseDrill 1 'collector' 'pending' $null)) -MaxRunMinutes 0.001 -MinutesPerDay 0.25 `
+            -ServiceHook 'param($what, $kind) Add-Content -LiteralPath ''LOG'' -Value "$what $kind"; $true'
+        try {
+            Wait-Exit $c.Run 90 | Should Be 3
+            (@(Get-Content -LiteralPath (Join-Path $c.Dir 'hook.log')) -join ', ') | Should Be 'stop collector, start collector'
+            Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw | Should Match 'every database on this PC stops with it'
+        } finally { Remove-Case $c }
+    }
+    It 'deletes the saved login when the run is finished' {
+        $c = Start-Case -Drills @() -MaxRunMinutes 120 -EndUtc (Format-Utc ([datetime]::UtcNow))
+        try {
+            Wait-Exit $c.Run 90 | Should Be 1
+            Test-Path -LiteralPath (Join-Path $c.Dir 'result.md') | Should Be $true
+            Test-Path -LiteralPath (Join-Path $c.Dir 'api-login.dat') | Should Be $false
+        } finally { Remove-Case $c }
+    }
+    Remove-Item -LiteralPath $tools -Recurse -Force
 }

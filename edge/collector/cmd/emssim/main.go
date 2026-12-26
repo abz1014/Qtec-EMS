@@ -215,6 +215,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if err != nil {
 			logf(out, "state: %v (starting from defaults)", err)
 		} else if loaded {
+			sim.AdvanceRestored()
 			logf(out, "state: counters restored from %s", p)
 		}
 		defer func() {
@@ -223,7 +224,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			}
 		}()
 		go func() {
-			t := time.NewTicker(10 * time.Second)
+			t := time.NewTicker(time.Second)
 			defer t.Stop()
 			for {
 				select {

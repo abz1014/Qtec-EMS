@@ -81,7 +81,7 @@ function Get-LatestRunFolder {
 # ------------------------------------------------------------ small modes
 if ($ConfirmStep) {
     if (-not $RunFolder) { $RunFolder = Get-LatestRunFolder }
-    if (-not (Test-Path -LiteralPath (Join-Path $RunFolder 'state.json'))) { throw "no run in $RunFolder" }
+    if (-not (Test-Path -LiteralPath (Join-Path $RunFolder 'state.json')) -and -not (Test-Path -LiteralPath (Join-Path $RunFolder 'state.json.bak'))) { throw "no run in $RunFolder" }
     Set-Content -LiteralPath (Join-Path $RunFolder 'confirm.flag') -Value (Format-Utc ([datetime]::UtcNow)) -Encoding ascii
     Write-Host 'Noted. The rehearsal picks it up within a few seconds.'
     exit 0
@@ -90,8 +90,14 @@ if ($ConfirmStep) {
 $state = $null
 if ($Resume) {
     if (-not $RunFolder) { $RunFolder = Get-LatestRunFolder }
-    $state = Get-Content -LiteralPath (Join-Path $RunFolder 'state.json') -Raw | ConvertFrom-Json
-    if ($state.finished) { Write-Host "That run is finished. Result: $(Join-Path $RunFolder 'result.md')"; exit 0 }
+    $state = Read-RunState (Join-Path $RunFolder 'state.json')
+    if ($state.finished) {
+        $overall = $null
+        try { $overall = (Get-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Raw -ErrorAction Stop | ConvertFrom-Json).overall } catch { }
+        $said = if ($overall) { "$overall" } else { 'no result file' }
+        Write-Host "That run is finished: $said. Result: $(Join-Path $RunFolder 'result.md')"
+        exit $(if ($overall -eq 'PASS') { 0 } else { 1 })
+    }
     # the settings of a run never change while it runs
     foreach ($p in $state.settings.PSObject.Properties) { Set-Variable -Name $p.Name -Value $p.Value }
     $Run = $true
@@ -129,20 +135,26 @@ function Get-PortOwner([int]$port) {
     if ($p) { return $p }
     return $null
 }
+# The name of the program listening on a port, $null when the port is free.
+function Get-PortUser([int]$port) {
+    if (-not @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count) { return $null }
+    $p = Get-PortOwner $port
+    if ($p) { return $p.ProcessName }
+    return 'another program'
+}
 function Get-GuardList {
-    $owner = Get-PortOwner $SimPort
     $cmd = $null
     if ($mode -ne 'Simulated') {
         $svc = Get-CimInstance Win32_Service -Filter "Name='QtechEmsCollector'" -ErrorAction SilentlyContinue
         if ($svc) { $cmd = $svc.PathName }
     }
     $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-    $settings = $siteArgs.Clone(); $settings.Days = $Days; $settings.ApiPort = $ApiPort
+    $settings = $siteArgs.Clone(); $settings.Days = $Days; $settings.ApiPort = $ApiPort; $settings.ControlPort = $ControlPort
     $a = @{ Mode = $mode; Settings = $settings
         SiteYaml = (Read-IfPresent (Join-Path $InstallFolder 'config\site.yaml'))
         ApiEnv = (Read-IfPresent (Join-Path $InstallFolder 'config\api.env'))
         ComputerName = $env:COMPUTERNAME; TypedName = $ConfirmComputerName; Elevated = $elevated
-        SimPortOwner = $(if ($owner) { $owner.ProcessName } else { $null }); CollectorCommand = $cmd; Resuming = [bool]$Resume }
+        SimPortOwner = (Get-PortUser $SimPort); ControlPortOwner = (Get-PortUser $ControlPort); CollectorCommand = $cmd; Resuming = [bool]$Resume }
     $list = Get-GuardProblems @a
     if ($Resume -and $state.computerName -ne $env:COMPUTERNAME) { $list += 'this run was started on another PC' }
     return , $list
@@ -214,14 +226,13 @@ function Set-Step([string]$name, [double]$seconds = $StepTimeoutSeconds) {
 }
 $script:LimitHit = $null
 
-function Save-State {
-    $tmp = "$StateFile.tmp"
-    [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
-    Move-Item -LiteralPath $tmp -Destination $StateFile -Force
-}
+function Save-State { Save-RunState $state $StateFile }
 
 # ---------------------------------------------------------------- simulator
+# Only the simulator this run started is ever commanded.
+$script:SimProcess = $null
 function Send-Sim([string]$command) {
+    if (-not $script:SimProcess -or $script:SimProcess.HasExited) { throw 'simulator: the one this run started is not running' }
     $c = New-Object Net.Sockets.TcpClient
     try {
         if (-not $c.ConnectAsync('127.0.0.1', $ControlPort).Wait(5000)) { throw 'simulator: no answer on the control port' }
@@ -236,17 +247,21 @@ function Send-Sim([string]$command) {
     } finally { $c.Close() }
 }
 function Start-Sim {
-    if (Get-PortOwner $SimPort) { $null = Send-Sim 'allon'; return }
+    foreach ($port in $SimPort, $ControlPort) {
+        if (Get-PortUser $port) { throw "port $port is already used: the run starts its own simulator" }
+    }
     if (-not (Test-Path -LiteralPath $SimExe)) { throw "the simulator is missing: $SimExe" }
     $units = (Get-UnitIds $Meters) -join ','
     $a = @('-listen', "127.0.0.1:$SimPort", '-units', $units, '-control', "127.0.0.1:$ControlPort", '-state', "`"$(Join-Path $RunFolder 'sim-state.json')`"")
     $p = Start-Process -FilePath $SimExe -ArgumentList $a -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $RunFolder 'sim.log') -RedirectStandardError (Join-Path $RunFolder 'sim.err.log')
+    $script:SimProcess = $p
     Log "started the meter simulator (process $($p.Id), units $units)"
     for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 500; try { $null = Send-Sim 's'; return } catch { } }
     throw 'the simulator did not answer on its control port (see sim.err.log)'
 }
 function Stop-Sim {
+    if (-not $script:SimProcess) { return }
     try { $null = Send-Sim 'q' } catch { }
 }
 function Set-SimLoad([string]$load) { foreach ($u in (Get-UnitIds $Meters)) { $null = Send-Sim "load $u $load" } }
@@ -489,9 +504,9 @@ function Get-Checks {
             [pscustomobject]@{ utc = ConvertTo-Utc $_.utc; up = ($_.up -eq '1'); start = $_.start; rss = $_.rss; buffer = $_.buffer; dropped = $_.dropped; api = ($_.api -eq '1'); apipid = $_.apipid; apirss = $_.apirss }
         } | Where-Object { $_.utc -ge $start -and $_.utc -le $end })
 
-    $checks += Test-Health -Id 'collector' -Name 'Collector answering outside the drills' -EndUtc $end -Limits $lim -Drills $drills -Kinds @('collector', 'power') `
+    $checks += Test-Health -Id 'collector' -Name 'Collector answering outside the drills' -StartUtc $start -EndUtc $end -Limits $lim -Drills $drills -Kinds @('collector', 'power') `
         -Samples @($samples | ForEach-Object { [pscustomobject]@{ utc = $_.utc; ok = $_.up } })
-    $checks += Test-Health -Id 'api' -Name 'API healthy outside the drills' -EndUtc $end -Limits $lim -Drills $drills -Kinds @('api', 'database', 'power') `
+    $checks += Test-Health -Id 'api' -Name 'API healthy outside the drills' -StartUtc $start -EndUtc $end -Limits $lim -Drills $drills -Kinds @('api', 'database', 'power') `
         -Samples @($samples | ForEach-Object { [pscustomobject]@{ utc = $_.utc; ok = $_.api } })
 
     # restarts nobody asked for
@@ -501,7 +516,6 @@ function Get-Checks {
     $v = if ($procs -le $asked -and $unplanned -eq 0) { 'PASS' } else { 'FAIL' }
     $checks += New-Check 'restarts' 'No restart of the collector or the PC that no drill asked for' $v "collector processes $procs (at most $asked), unplanned PC restarts $unplanned"
 
-    $maxBuf = [long](@($samples | Where-Object { $_.buffer } | ForEach-Object { [double]$_.buffer }) + 0 | Measure-Object -Maximum).Maximum
     $dropped = [long](@($samples | Where-Object { $_.dropped } | ForEach-Object { [double]$_.dropped }) + 0 | Measure-Object -Maximum).Maximum
     $lastBuf = @($samples | Where-Object { $_.up }) | Select-Object -Last 1
     $checks += Test-Count 'buffer-dropped' 'Buffer lost no rows' $dropped $lim.MaxDroppedBufferRows
@@ -516,13 +530,7 @@ function Get-Checks {
     $foreign = Get-ForeignList
     $checks += Test-Count 'meters' 'Only simulated meters in the database' $foreign.Count 0
 
-    # quality 2 rows are "no data" markers, not readings: the collector writes two of them a millisecond apart
-    $real = "$inRun AND quality <> 2"
-    $dup = Invoke-Sql @"
-SELECT (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM counter_reading WHERE $real) a WHERE d < interval '1 second')
-     + (SELECT count(*) FROM (SELECT time - lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS d FROM sample WHERE $real) b WHERE d < interval '1 second')
-     + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $inRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
-"@
+    $dup = Invoke-Sql (Get-DuplicateQuery $inRun)
     $checks += Test-Count 'duplicates' 'No duplicate readings or events' ([long]$dup[0][0]) $lim.MaxDuplicates
 
     $readings = "SELECT t.device_id, c.tag_id, c.time FROM counter_reading c JOIN tag t ON t.id = c.tag_id WHERE t.key = 'e_act_del' AND c.quality = 0"
@@ -558,8 +566,18 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
 
     $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun ORDER BY time LIMIT 100000;"
     $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
-    foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -MaxBufferRows $maxBuf -Limits $lim }
+    foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -MaxBufferRows (Get-DrillBufferRows $d $samples) -Limits $lim }
     return , $checks
+}
+
+# Did Windows note, when it started, that it had not been shut down properly (event 6008 or Kernel-Power 41)?
+# Read only. Anything else, also a log that cannot be read, is "no".
+function Test-UnexpectedShutdown([datetime]$BootUtc) {
+    foreach ($filter in @(@{ ProviderName = 'EventLog'; Id = 6008 }, @{ ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41 })) {
+        $filter.LogName = 'System'; $filter.StartTime = $BootUtc.AddMinutes(-5).ToLocalTime()
+        try { if (@(Get-WinEvent -FilterHashtable $filter -MaxEvents 1 -ErrorAction Stop).Count) { return $true } } catch { }
+    }
+    return $false
 }
 
 # --------------------------------------------------------------------- run
@@ -570,6 +588,7 @@ try {
         foreach ($n in 'Database', 'InstallFolder', 'Days', 'Meters', 'ApiPort', 'HealthPort', 'SimPort', 'ControlPort', 'DbHost', 'DbPort', 'DbUser',
             'DbPasswordFile', 'DbService', 'PsqlPath', 'SimExe', 'ApiUser', 'ApiPasswordFile', 'ServiceHook', 'MinutesPerDay', 'MaxRunMinutes', 'MaxMemoryMB', 'StepTimeoutSeconds') { $settings[$n] = Get-Variable -Name $n -ValueOnly }
         Log "rehearsal ($mode) in $RunFolder"
+        Log (Get-StopListText $DbService)
         Set-Step 'start of the run'
         Start-Sim
         # a short test compares whole hours that begin before the first mark, so the meters stay still from the start
@@ -592,7 +611,7 @@ try {
             lastHeartbeatUtc = Format-Utc $now; markA = (New-EnergyMark -NowUtc $now -Short ($MinutesPerDay -ne 1440)); markB = $null; unplannedRestarts = @(); settings = $settings; limits = $lim; drills = $schedule
         }
         Save-State
-        $state = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
+        $state = Read-RunState $StateFile
         if ($mode -eq 'Real') {
             # continue by itself when the same user signs in again after a restart
             $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoExit -NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Resume -RunFolder `"$RunFolder`""
@@ -605,8 +624,9 @@ try {
     } else {
         Set-Step 'continuing the run'
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
-        $r = Resolve-Resume -State $state -NowUtc ([datetime]::UtcNow) -BootUtc $boot
+        $r = Resolve-Resume -State $state -NowUtc ([datetime]::UtcNow) -BootUtc $boot -UnexpectedShutdown (Test-UnexpectedShutdown $boot)
         Log 'rehearsal continues'
+        Log (Get-StopListText $DbService)
         foreach ($msg in $r.Messages) { Log $msg }
         Start-Sim
         Restore-All $r.Restore

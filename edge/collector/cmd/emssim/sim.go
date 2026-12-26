@@ -79,6 +79,8 @@ type meter struct {
 // concurrent use (Tick from the ticker goroutine, Apply from stdin).
 type Sim struct {
 	mu sync.Mutex
+	// saveMu lets the periodic save and the save on exit share one temp file.
+	saveMu sync.Mutex
 	// Variation is the relative amplitude of the sine variation (0 disables).
 	Variation float64
 
