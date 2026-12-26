@@ -727,6 +727,7 @@ Describe 'the script itself' {
             $code = $LASTEXITCODE
             $code | Should Be 0
             $out | Should Match 'DRY RUN'
+            $out | Should Match 'Not checked in a dry run: the database service, that the database is on this PC, other databases on the server'
             (Get-Snapshot $root) | Should Be $before
             (Get-ServiceStates) | Should Be $services
             @(Get-NetTCPConnection -LocalPort 39420 -ErrorAction SilentlyContinue).Count | Should Be 0
@@ -750,11 +751,202 @@ Describe 'the script itself' {
     }
 }
 
+Describe 'the words of the guide' {
+    It 'asks for the words that the result file uses' {
+        $g = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\docs\ops\rehearsal.md') -Raw -Encoding UTF8
+        $g | Should Match 'Rehearsal result: PASS'
+        $g | Should Not Match '`OVERALL` is `PASS`'
+        $g | Should Match 'or to work out the result again after the end of the run'
+    }
+}
+
 Describe 'the examples' {
     It 'never fill in the PC name for the person, in the script or in the guide' {
         foreach ($f in 'rehearsal.ps1', '..\..\docs\ops\rehearsal.md') {
             Get-Content -LiteralPath (Join-Path $PSScriptRoot $f) -Raw -Encoding UTF8 | Should Not Match '-ConfirmComputerName\s+\$'
         }
+    }
+}
+
+Describe 'continuing a run' {
+    It 'marks a continuation after the end of the run apart from one during it' {
+        $lim = Get-DefaultLimits
+        foreach ($case in @(@($null, $false), @((Format-Utc (At 50)), $true))) {
+            $state = [pscustomobject]@{ lastHeartbeatUtc = (Format-Utc (At 55)); drills = @(); unplannedRestarts = @(); endUtc = $case[0] }
+            $null = Resolve-Resume -State $state -NowUtc (At 60) -BootUtc (At 0)
+            $state.resumes[0].afterEnd | Should Be $case[1]
+        }
+        $r = @([pscustomobject]@{ utc = (Format-Utc (At 20)); awaySeconds = 120; afterEnd = $false }, [pscustomobject]@{ utc = (Format-Utc (At 90)); awaySeconds = 600; afterEnd = $true })
+        $t = New-ResultText -Checks @(New-Check a a 'PASS') -Info @{ Mode = 'Real'; Resumes = $r } -Limits $lim
+        $t | Should Match 'continued after 2 min away, during the run'
+        $t | Should Match 'continued after 10 min away, after the end of the run, to work out the result again'
+    }
+    It 'asks for another database once the database answers, before any service is stopped' {
+        $script:asked = 0
+        $names = { $script:asked++; if ($script:asked -lt 3) { throw 'starting up' }; 'postgres'; 'ems_rehearsal'; 'shop' }
+        $a = @{ Mode = 'Real'; Ended = $false; Database = 'ems_rehearsal'; Names = $names; ServiceProblem = { $null }; Tries = 5; WaitSeconds = 0 }
+        Get-ResumeServerProblem @a | Should Match 'also holds shop'
+        $script:asked | Should Be 3
+        $a.Names = { 'postgres'; 'ems_rehearsal' }
+        Get-ResumeServerProblem @a | Should Be $null
+        $a.ServiceProblem = { 'wrong service' }
+        Get-ResumeServerProblem @a | Should Be 'wrong service'
+        $a.Names = { throw 'down' }
+        { Get-ResumeServerProblem @a } | Should Throw 'down'
+    }
+    It 'says that it waits for the database, before the first ask and after each failed one' {
+        $script:asked = 0; $script:waits = @()
+        $null = Get-ResumeServerProblem -Mode Real -Ended $false -Database ems_rehearsal -ServiceProblem { $null } -Tries 5 -WaitSeconds 0 `
+            -Names { $script:asked++; if ($script:asked -lt 3) { throw 'starting up' }; 'ems_rehearsal' } -OnWait { param($try) $script:waits += $try }
+        ($script:waits -join ',') | Should Be '0,1,2'
+        Get-Content -LiteralPath (Join-Path $PSScriptRoot 'rehearsal.ps1') -Raw | Should Match 'waiting for the database. Do not close this window'
+    }
+    It 'does not ask in a simulated run, or once no service will be stopped any more' {
+        $a = @{ Mode = 'Simulated'; Ended = $false; Database = 'ems_rehearsal'; Names = { throw 'asked' }; ServiceProblem = { 'asked' }; Tries = 1; WaitSeconds = 0 }
+        Get-ResumeServerProblem @a | Should Be $null
+        $a.Mode = 'Real'; $a.Ended = $true
+        Get-ResumeServerProblem @a | Should Be $null
+    }
+    It 'makes that check in the script after the services are put back and before the first drill' {
+        $s = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'rehearsal.ps1') -Raw
+        $put = $s.IndexOf('Restore-All $r.Restore')
+        $ask = $s.IndexOf('Get-ResumeServerProblem -Mode')
+        # the only place that stops a service is in the drill steps, which the loop calls
+        $stop = $s.IndexOf('while ($true)')
+        $put | Should BeGreaterThan 0
+        $ask | Should BeGreaterThan $put
+        $stop | Should BeGreaterThan $ask
+        $s | Should Match 'if \(\$problem\) \{ throw \$problem \}'
+    }
+}
+
+# The next tests run pieces of the script itself, taken out of it, with stand-ins for everything they would read.
+# Nothing is started, stopped or asked on this PC.
+Describe 'the script makes its checks and obeys them' {
+    $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'rehearsal.ps1'), [ref]$null, [ref]$null)
+    function Find-InScript([scriptblock]$Where) { @($ast.FindAll($Where, $true)) }
+
+    function Invoke-GuardList([string]$Mode, [bool]$Resume, [string]$StartedOn) {
+        $f = @(Find-InScript { param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-GuardList' })[0]
+        . ([scriptblock]::Create($f.Extent.Text))
+        function Get-CimInstance { }
+        function Get-PortUser { }
+        function Read-IfPresent { }
+        function Get-ThisServiceProblem { 'the stand-in service problem' }
+        $mode = $Mode; $state = [pscustomobject]@{ computerName = $StartedOn }
+        $siteArgs = New-Settings; $Days = 7; $ConfirmComputerName = $env:COMPUTERNAME; $ApiPort = 3000; $ControlPort = 5021; $SimPort = 5020; $InstallFolder = 'C:\no\such\folder'
+        (Get-GuardList) -join ' | '
+    }
+    It 'asks for the service check on the first start of a real run, and takes its answer' {
+        Invoke-GuardList Real $false $env:COMPUTERNAME | Should Match 'the stand-in service problem'
+    }
+    It 'refuses -Resume on another PC than the one the run started on' {
+        Invoke-GuardList Real $true 'ANOTHER-PC' | Should Match 'this run was started on another PC'
+        Invoke-GuardList Real $true $env:COMPUTERNAME | Should Not Match 'another PC'
+    }
+
+    function Invoke-FirstStartCheck([string[]]$Databases) {
+        $if = @(Find-InScript { param($n) $n -is [Management.Automation.Language.IfStatementAst] -and
+                $n.Clauses[0].Item1.Extent.Text -eq '$mode -eq ''Real''' -and $n.Extent.Text -match 'Get-OtherDatabaseProblem' })
+        $if.Count | Should Be 1
+        function Invoke-Sql { $rows = @(); foreach ($d in $Databases) { $rows += , @($d) }; return , $rows }
+        $mode = 'Real'; $Database = 'ems_rehearsal'
+        . ([scriptblock]::Create($if[0].Extent.Text))
+    }
+    It 'refuses to start when the server holds another database, before the simulator is started' {
+        { Invoke-FirstStartCheck 'postgres', 'ems_rehearsal', 'shop' } | Should Throw 'also holds shop'
+        { Invoke-FirstStartCheck 'postgres', 'ems_rehearsal' } | Should Not Throw
+        $s = $ast.Extent.Text
+        $ask = $s.IndexOf('Get-OtherDatabaseProblem $names')
+        $ask | Should BeGreaterThan 0
+        $s.IndexOf('        Start-Sim', $ask) | Should BeGreaterThan $ask
+    }
+
+    function Invoke-ResumeCheck([string]$ServiceAnswer, [string[]]$Databases, $EndUtc) {
+        $set = @(Find-InScript { param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Right.Extent.Text -match '^Get-ResumeServerProblem' })
+        $set.Count | Should Be 1
+        $use = @(Find-InScript { param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$problem' })
+        $use.Count | Should Be 1
+        function Invoke-Sql { $rows = @(); foreach ($d in $Databases) { $rows += , @($d) }; return , $rows }
+        function Get-ThisServiceProblem { $ServiceAnswer }
+        function Log { }
+        $mode = 'Real'; $Database = 'ems_rehearsal'; $state = [pscustomobject]@{ startUtc = '2027-01-01T09:00:00.000Z'; endUtc = $EndUtc }
+        . ([scriptblock]::Create($set[0].Extent.Text + "`n" + $use[0].Extent.Text))
+    }
+    It 'asks for the service and the other databases again on -Resume, and stops on either answer' {
+        { Invoke-ResumeCheck 'the stand-in service problem' 'ems_rehearsal' $null } | Should Throw 'the stand-in service problem'
+        { Invoke-ResumeCheck '' @('ems_rehearsal', 'shop') $null } | Should Throw 'also holds shop'
+        { Invoke-ResumeCheck '' 'ems_rehearsal' $null } | Should Not Throw
+    }
+
+    # the script's own function for one query, with a stand-in psql that writes down what it was given
+    function Invoke-ScriptSql([string]$Dir) {
+        $f = @(Find-InScript { param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Invoke-Sql' })[0]
+        . ([scriptblock]::Create($f.Extent.Text))
+        Set-Content -LiteralPath "$Dir\psql.ps1" -Value "Set-Content -LiteralPath '$Dir\seen' -Value `"hostaddr=`$env:PGHOSTADDR`"; exit 0"
+        Set-Content -LiteralPath "$Dir\pw" -Value 'x'
+        $RunFolder = $Dir; $DbPasswordFile = "$Dir\pw"; $PsqlPath = "$Dir\psql.ps1"; $DbHost = '127.0.0.1'; $DbPort = 5432; $DbUser = 'ems'; $Database = 'ems_rehearsal'
+        $null = Invoke-Sql 'SELECT 1;'
+        Get-Content -LiteralPath "$Dir\seen"
+    }
+    It 'does not let PGHOSTADDR send a query to another server, and puts it back' {
+        $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
+        $old = $env:PGHOSTADDR
+        try {
+            $env:PGHOSTADDR = '192.0.2.1'
+            Invoke-ScriptSql $d | Should Be 'hostaddr='
+            $env:PGHOSTADDR | Should Be '192.0.2.1'
+            Remove-Item Env:\PGHOSTADDR
+            Invoke-ScriptSql $d | Should Be 'hostaddr='
+            (Test-Path Env:\PGHOSTADDR) | Should Be $false
+        } finally {
+            if ($null -eq $old) { Remove-Item Env:\PGHOSTADDR -ErrorAction SilentlyContinue } else { $env:PGHOSTADDR = $old }
+            Remove-Item -LiteralPath $d -Recurse -Force
+        }
+    }
+}
+
+Describe 'the database service and the database port' {
+    $parents = @{ 7152 = 5008; 23 = 16; 16 = 5008; 5008 = 1372; 900 = 1; 1 = 900 }
+    $of = { param($id) $parents[[int]$id] }
+    $a = @{ Name = 'pg'; Port = 5432; ServiceProcessId = 5008; ParentOf = $of }
+    It 'accepts the service whose process started the listener, also through a command shell' {
+        Get-DbServiceProblem @a -ListenerIds 7152 | Should Be $null
+        Get-DbServiceProblem @a -ListenerIds 23 | Should Be $null
+    }
+    It 'refuses another server, a service that is not running and a port nobody listens on' {
+        Get-DbServiceProblem @a -ListenerIds 900 | Should Match "'pg' is not the database server on port 5432"
+        Get-DbServiceProblem @a -ListenerIds @() | Should Match 'nothing listens on port 5432'
+        Get-DbServiceProblem -Name pg -Port 5432 -ServiceProcessId 0 -ListenerIds 7152 -ParentOf $of | Should Match "no running Windows service 'pg'"
+    }
+    It 'refuses when any listener on the port is another server' {
+        Get-DbServiceProblem @a -ListenerIds 7152, 900 | Should Match 'is not the database server'
+        Get-DbServiceProblem @a -ListenerIds 7152, 23 | Should Be $null
+    }
+    # the script's own function, taken out of the script, under strict mode; it only reads services, ports and processes
+    function Invoke-ThisServiceCheck([string]$DbService, [int]$DbPort) {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'rehearsal.ps1'), [ref]$null, [ref]$null)
+        $f = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ThisServiceProblem' }, $true))[0]
+        . ([scriptblock]::Create($f.Extent.Text))
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        Get-ThisServiceProblem
+    }
+    It 'says in plain words that a service which does not exist is not there' {
+        Invoke-ThisServiceCheck 'no-such-service-e2a' 5432 | Should Match "no running Windows service 'no-such-service-e2a'"
+    }
+    It 'refuses a port that another server listens on' {
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+        $l.Start()
+        try { Invoke-ThisServiceCheck 'RpcSs' $l.LocalEndpoint.Port | Should Match "'RpcSs' is not the database server on port" }
+        finally { $l.Stop() }
+    }
+    It 'refuses a real run against a database on another computer' {
+        foreach ($h in '127.0.0.1', 'localhost') { Get-Problems -Settings @{ DbHost = $h } | Should Not Match 'this PC' }
+        Get-Problems -Settings @{ DbHost = 'dbserver.example.invalid' } | Should Match "the database must be on this PC \(-DbHost 127.0.0.1 or localhost\), not 'dbserver.example.invalid'"
+    }
+    It 'refuses a real run for it' {
+        Get-Problems -Change @{ DbServiceProblem = 'the service is another one' } | Should Match 'the service is another one'
     }
 }
 

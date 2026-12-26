@@ -135,19 +135,21 @@ Use this when the installer says the services are left stopped and you want to g
        -Target <database>_restored -PasswordFile <file with the administrator password>
    ```
    After a failed `install.ps1` there is no `previous` folder: use `db\scripts` of the release that matches the database in the backup (the one that was installed when it was taken).
-4. Give the restored database to the application login and swap the names.
+4. Check the owner, then swap the names.
 
-   **Warning: do not start the services on a restored database until `check-ownership.sql` prints `OK: everything belongs to ems`.** `restore.ps1` uses `--no-owner`, so the restored tables belong to the administrator. Tried on a test server: the collector's readings are then refused (`permission denied for table counter_reading`), the next upgrade's migration fails and database jobs fail, while health, sign-in and screens still look fine. `ALTER DATABASE ... OWNER TO ems` alone is **not** enough.
+   **Do not start the services on a restored database until the check says `OK: everything belongs to the application login ems`** (or the login your site uses). A database that belongs to the administrator looks fine on screen, but the collector's readings are refused, database jobs fail and the next upgrade fails.
 
-   In `psql` as the administrator, swap the names:
+   A current `restore.ps1` keeps the owners and ends with `RESULT: ready to start the services`. An older one (the copy in `previous\<time>` can be older) does not say this, and gives everything to the administrator. In that case, or if it says `do not start the services`, run the repair and then the check, with the two files from the `db\scripts` folder of the newest release you have:
+   ```powershell
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database>_restored -v ON_ERROR_STOP=1 -f repair-ownership.sql
+   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database>_restored -f check-ownership.sql
+   ```
+   Details: [ops/restore-ownership.md](ops/restore-ownership.md).
+
+   Then, in `psql` as the administrator, swap the names:
    ```sql
    ALTER DATABASE <database> RENAME TO <database>_failed;
    ALTER DATABASE <database>_restored RENAME TO <database>;
-   ```
-   Then give everything back to `ems` and check, with the two files in `db\scripts` (they come with a separate change, the one that fixes the restore scripts; a release without them must not be started on a restored database, ask the developer):
-   ```powershell
-   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -v ON_ERROR_STOP=1 -f repair-ownership.sql
-   & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database> -f check-ownership.sql
    ```
 5. Put the old program files back: delete `bin`, `api`, `web`, `db` (and `node` if `previous` has one) in the install folder, move the folders from `previous\<time>` there, copy the content of `previous\<time>\templates` over `templates`, and copy `previous\<time>\VERSION.json` over `VERSION.json`. If `previous\upgrade-in-progress.json` exists, delete it (else the next upgrade tries to finish or repair the upgrade you have just undone).
 6. Set both services back to start automatically, or nothing starts after the next restart of Windows, then start them and check both health addresses:
@@ -170,10 +172,10 @@ db/scripts/restore.sh -b ems_dev-20261201-020000.dump -a postgres://postgres@loc
 ```
 
 Steps: verify the `.sha256` (skip: `-SkipChecksum` / `-C`) -> create `<Target>` (fails if it exists; `-Force` / `-f` drops it first)
--> `CREATE EXTENSION timescaledb` -> `timescaledb_pre_restore()` -> `pg_restore -Fc --no-owner` (no `-j`; parallel restore is not supported for TimescaleDB)
--> `timescaledb_post_restore()` -> check `schema_migrations` is clean and equals the highest `db/migrations` file (skip: `-SkipVersionCheck` / `-S`, only when restoring an older backup on purpose).
+-> check that every login named in the dump exists -> `CREATE EXTENSION timescaledb` -> `timescaledb_pre_restore()` -> `pg_restore -Fc`, keeping the owners (no `-j`; parallel restore is not supported for TimescaleDB)
+-> `timescaledb_post_restore()` -> the database is given to the owner of schema `app` -> check `schema_migrations` is clean and equals the highest `db/migrations` file (skip: `-SkipVersionCheck` / `-S`, only when restoring an older backup on purpose).
 `pg_restore` errors are filtered: only `extension "timescaledb" already exists` (and its comment) is tolerated; anything else fails.
-`--no-owner` means all objects belong to the restoring role. **Do not start the services on a restored database until `check-ownership.sql` (in `db\scripts`, with `repair-ownership.sql`; both come with a separate change) prints `OK: everything belongs to ems`**; `ALTER DATABASE ... OWNER TO ems` alone is not enough.
+Owners are kept, so the restored database belongs to the same login as the original (usually `ems`). The administrator must be a superuser, and the logins must exist on the server first. The script ends with `ready to start the services` or `do not start the services`: see [ops/restore-ownership.md](ops/restore-ownership.md), which also repairs a copy restored by an older script.
 The restore is always into a new database name; to replace production, stop the collector, restore under a new name, verify, then rename databases (`ALTER DATABASE ... RENAME`) or point the DSN at it.
 
 ### If a restore fails
