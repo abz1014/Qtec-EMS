@@ -390,6 +390,47 @@ describe('replaced meters: demand and bill incomers', () => {
     }
   });
 
+  it('does not start the place at a reading a meter made after it left', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', t('1:00'), t('1:00')],
+      ['b', 'c', t('2:00'), t('2:00')],
+    ]);
+    const readings = (device: string, step: number) =>
+      db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $2::timestamptz + i * INTERVAL '1 minute', id, i * ${step}, 0
+           FROM generate_series(0, 360) i, tag
+          WHERE device_id = $1 AND is_counter
+         ON CONFLICT DO NOTHING`,
+        [device, t('0:00')],
+      );
+    const drop = (device: string, before: string) =>
+      db.query(
+        `DELETE FROM counter_reading WHERE time < $2
+            AND tag_id = (SELECT id FROM tag WHERE device_id = $1 AND is_counter)`,
+        [device, before],
+      );
+    const countsFrom = async (extra = '') =>
+      (await demand(`from=${t('0:00')}&to=${t('4:00')}${extra}`)).countsFrom;
+    try {
+      // a never read at the place; its first reading is from after it left
+      await drop('a', t('1:30'));
+      expect(await countsFrom()).toBe(t('1:00'));
+      expect((await series('0:00', '2:00'))['01:00']).toBe(120);
+      expect(await countsFrom('&deviceId=a')).toBeNull();
+      // the same for a later meter: c starts late, b's reading from after it left does not count
+      await drop('a', t('7:00'));
+      await drop('b', t('2:30'));
+      await drop('c', t('3:00'));
+      expect(await countsFrom()).toBe(t('3:00'));
+    } finally {
+      await readings('a', 1000);
+      await readings('b', 2000);
+      await readings('c', 3000);
+    }
+  });
+
   it('leaves a swap done the old way beside the place as it was', async () => {
     await tree('b');
     await db.query(

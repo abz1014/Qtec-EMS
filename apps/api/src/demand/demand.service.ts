@@ -281,16 +281,35 @@ export class DemandService {
     // of a place it is the oldest meter that says since when: what a later meter read before it took over (on a
     // bench, or beside the old one) is not part of the place
     const all = [...new Set([...ever, ...before])];
-    const counted = all
-      .filter((d) => !links.some((l) => l.newDeviceId === d && all.includes(l.oldDeviceId)))
-      .flatMap((d) => counters.get(d)?.id ?? []);
-    const firstOf = async (ids: number[]) => {
-      const first = await this.history.firstCounterReading(ids);
-      return first ? Math.floor(first.getTime() / 60_000) * 60_000 : null;
+    const oldest = all.filter(
+      (d) => !links.some((l) => l.newDeviceId === d && all.includes(l.oldDeviceId)),
+    );
+    const counted = oldest.flatMap((d) => counters.get(d)?.id ?? []);
+    // a reading a meter made after it left its place says nothing about the place
+    const leftAt = (d: string) => {
+      const link = links.find((l) => l.oldDeviceId === d);
+      return link ? new Date(link.oldEndAt).getTime() : Infinity;
     };
-    const first = await firstOf(counted);
+    const firstOf = async (ids: number[], before = Infinity) => {
+      const first = await this.history.firstCounterReading(ids);
+      return first && first.getTime() < before
+        ? Math.floor(first.getTime() / 60_000) * 60_000
+        : null;
+    };
+    // the meters still at their place are asked together, one that left on its own
+    const firsts = [
+      await firstOf(
+        oldest.filter((d) => leftAt(d) === Infinity).flatMap((d) => counters.get(d)?.id ?? []),
+      ),
+    ];
+    for (const d of oldest) {
+      const id = counters.get(d)?.id;
+      if (id !== undefined && leftAt(d) !== Infinity) firsts.push(await firstOf([id], leftAt(d)));
+    }
+    const known = firsts.filter((f) => f !== null);
+    const first = known.length > 0 ? Math.min(...known) : null;
     let firstMs = first ?? (counted.length === 0 ? -Infinity : Infinity);
-    // an old meter that never read anything must not take the demand of its place with it: then each later meter
+    // an old meter that never read anything at its place must not take the demand of its place with it: then each later meter
     // says it, from its first reading, but not before it took over
     if (first === null) {
       const later: number[] = [];
@@ -298,7 +317,7 @@ export class DemandService {
         const id = counters.get(l.newDeviceId)?.id;
         if (id === undefined || !all.includes(l.newDeviceId) || !all.includes(l.oldDeviceId))
           continue;
-        const own = await firstOf([id]);
+        const own = await firstOf([id], leftAt(l.newDeviceId));
         if (own !== null) later.push(Math.max(own, new Date(l.newStartAt).getTime()));
       }
       if (later.length > 0) firstMs = Math.min(...later);
