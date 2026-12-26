@@ -56,6 +56,12 @@ export function demandText(
   return `${label} ${v} (${skipped} ${skipped === 1 ? "interval" : "intervals"} not measured)`;
 }
 
+/**
+ * The tags a meter's demand value is read from, in the order they are taken: its demand register, its peak register,
+ * its instantaneous power. One list for the cost, the Demand / MDI report, the dashboard gadget and replaced meters.
+ */
+export const DEMAND_REGISTER_KEYS = ["p_dmd_present", "p_dmd_peak", "p_total"] as const;
+
 export interface DemandSources {
   /** The Total meters whose sum is the billing demand. */
   utility: string[];
