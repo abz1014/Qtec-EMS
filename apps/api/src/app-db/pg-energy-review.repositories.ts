@@ -133,7 +133,7 @@ const itemId = (a: string) =>
  */
 const spanning = (
   table: string,
-  rank: number,
+  rank: string,
 ) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time <= v.prev_time AND x.cur_time >= v.cur_time
@@ -145,12 +145,16 @@ const spanning = (
  */
 const overlapping = (
   table: string,
-  rank: number,
+  rank: string,
 ) => `SELECT ${rank} AS rank, x.prev_time, x.cur_time, ${itemId('x')} AS id
   FROM public.${table} x
  WHERE x.tag_id = v.tag_id AND x.prev_time < v.cur_time AND x.cur_time > v.prev_time
    AND (x.prev_time, x.cur_time, x.prev_value, x.cur_value)
        IS DISTINCT FROM (v.prev_time, v.cur_time, v.prev_value, v.cur_value) AND v.decision = 'accept'`;
+
+/** 1: the held jump x still waits for a decision (energy_held has one row per counter and earlier reading). */
+const HELD_RANK = `CASE WHEN EXISTS (SELECT 1 FROM public.energy_held_open o
+    WHERE o.tag_id = x.tag_id AND o.prev_time = x.prev_time) THEN 1 ELSE 2 END`;
 
 const first = (arms: string[]) =>
   `(SELECT a.id, a.rank FROM (${arms.join(' UNION ALL ')}) a ORDER BY a.rank, a.prev_time, a.cur_time DESC LIMIT 1)`;
@@ -169,11 +173,9 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
     coalesce(again.rank = 1, false) AS held_again_open
   FROM public.energy_guard_review v ${METER_JOIN('v')}
   LEFT JOIN LATERAL ${first([
-    spanning('energy_held_open', 1),
-    spanning('energy_held', 2),
-    spanning('energy_guard_review', 3),
-    overlapping('energy_held_open', 1),
-    overlapping('energy_held', 2),
+    spanning('energy_held', HELD_RANK),
+    spanning('energy_guard_review', '3'),
+    overlapping('energy_held', HELD_RANK),
   ])} again ON true
   LEFT JOIN public.energy_held h ON h.tag_id = v.tag_id AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
     AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value`;

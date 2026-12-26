@@ -205,7 +205,7 @@ describe('the list of decisions (C-1)', () => {
     expect([await page(0), await page(1)]).toEqual([ids[1], ids[0]]);
   });
 
-  it('lists 100 decisions of a counter with 43,200 held readings within the limit', async () => {
+  it('lists 200 decisions, oldest first, of a counter with 43,200 held readings within the limit', async () => {
     const tag = await counter('busy');
     await db.query(
       `INSERT INTO energy_held (tag_id, prev_time, cur_time, prev_value, cur_value, delta, span_minutes,
@@ -217,18 +217,18 @@ describe('the list of decisions (C-1)', () => {
     );
     await db.query(
       `INSERT INTO energy_guard_review (tag_id, device_id, decision, prev_time, prev_value, cur_time,
-         cur_value, jump_kwh, limit_kw, tolerance, reviewed_by, note)
+         cur_value, jump_kwh, limit_kw, tolerance, reviewed_by, reviewed_at, note)
        SELECT tag_id, 'busy', 'accept', prev_time, prev_value, cur_time, cur_value, jump_kwh, limit_kw,
-              tolerance, 'x', 'x'
-         FROM energy_held WHERE tag_id = $1 ORDER BY prev_time LIMIT 100`,
+              tolerance, 'x', timestamptz '2026-04-01' + prev_value * interval '1 second', 'x'
+         FROM energy_held WHERE tag_id = $1 ORDER BY prev_time LIMIT 200`,
       [tag],
     );
     await db.query('ANALYZE');
     // out of time, this is refused with "Could not check for held energy readings."
     const got = await app
       .get(EnergyGuardService)
-      .listInTime('reviewed', 'reviewed_at', { deviceId: 'busy' }, 1, 100);
-    expect(got.total).toBe(100);
-    expect(got.items).toHaveLength(100);
+      .listInTime('reviewed', 'reviewed_at', { deviceId: 'busy' }, 1, 200);
+    expect(got.total).toBe(200);
+    expect(got.items).toHaveLength(200);
   }, 120_000);
 });
