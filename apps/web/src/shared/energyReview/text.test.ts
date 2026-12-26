@@ -1,6 +1,7 @@
 import type { HeldEnergy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  acrossChange,
   allowedText,
   heldFileText,
   heldNoteText,
@@ -46,6 +47,17 @@ describe('held energy wording', () => {
       /^Energy held for review when this file was made: 1 reading needed review \(.+\)\. It was not counted\. 1 decision was not in the totals yet\.$/,
     );
     expect(heldFileText([], [], { amounts: true })).toBeNull();
+  });
+
+  it('takes a jump that ends in the minute of the change as not across it', () => {
+    const ends = (time: string) =>
+      held({
+        previous: { time: '2026-12-24T08:50:00Z', value: 1 },
+        current: { time, value: 2 },
+        place: { deviceId: 'm1', since: null, until: '2026-12-24T09:00:00Z' },
+      });
+    expect(acrossChange(ends('2026-12-24T09:00:30Z'))).toBe(false);
+    expect(acrossChange(ends('2026-12-24T09:01:00Z'))).toBe(true);
   });
 
   it('says "include" only for updated', () => {

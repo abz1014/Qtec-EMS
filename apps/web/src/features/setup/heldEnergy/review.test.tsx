@@ -462,6 +462,16 @@ describe('a note at a place with replaced meters', () => {
     },
   );
 
+  it('leaves the old meter out of a period that begins at the change, for a jump across it', async () => {
+    const jump = old(left + 20 * MIN, {
+      previous: { time: iso(left - 10 * MIN), value: 1 },
+    });
+    const { qc } = backend('engineer', list([jump]).override);
+    wrap(qc, <HeldEnergyNote deviceIds={['mtr-1']} from={left} to={NOW} />);
+    await settled(qc);
+    expect(screen.queryByTestId('held-note')).toBeNull();
+  });
+
   it('counts a whole site by the places in the tree', async () => {
     await shown({ mainIds: ['mtr-1'], treeIds: ['mtr-1'] });
     expect(note()).toHaveTextContent(
@@ -587,6 +597,23 @@ describe('a reading from outside, or across, the time of a replaced meter', () =
     expect(dialog).toHaveTextContent(REJECTING);
     expect(dialog).toHaveTextContent('will be ignored');
     expect(dialog).not.toHaveTextContent('Energy will be counted');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, reject' }));
+    // a rejection can move a total: the message must not say that it is in none
+    expect(await screen.findByText('Saved. The totals include this decision.')).toBeInTheDocument();
+    expect(screen.queryByText(`Saved. ${OUTSIDE}`)).toBeNull();
+  });
+
+  it.each(outside)('marks such a reading of %s in the decided list too', async (_n, h) => {
+    const decided = (x: HeldEnergy): HeldEnergy => ({
+      ...x,
+      status: 'reviewed',
+      review: review(NOW, 'updated'),
+    });
+    const { qc } = backend('engineer', list([], [decided(h())]).override);
+    wrap(qc, <HeldEnergyPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Decided' }));
+    await screen.findByText('sara');
+    expect(screen.getByRole('table')).toHaveTextContent(LINE);
   });
 
   it.each(across)('adds only a part, for a jump of %s across the change', async (_n, h) => {

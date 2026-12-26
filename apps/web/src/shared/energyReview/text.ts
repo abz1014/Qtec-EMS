@@ -114,7 +114,8 @@ export const PART_TEXT = 'The part from its time at the place is added.';
 
 /** Whether the totals show a decision. "Include" only when the API says `updated`. */
 export function totalsText(h: HeldEnergy): string {
-  if (outsidePlace(h)) return OUTSIDE_TEXT;
+  // a rejection can move a total of the place, so it is told like any other decision
+  if (outsidePlace(h) && h.review?.decision !== 'reject') return OUTSIDE_TEXT;
   if (h.review?.decision === 'reject' && h.review.heldAgainOpen)
     return 'The wrong reading is out. The energy between the good readings is held again.';
   switch (h.review?.totals.status) {
