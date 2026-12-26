@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyNode,
@@ -57,6 +57,7 @@ import {
   endsSessions,
 } from './app.repositories';
 import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
+import { isUnanswered } from '../db/pg-client';
 
 interface UserRow {
   id: string;
@@ -148,6 +149,16 @@ const isUniqueViolation = (err: unknown): boolean => (err as { code?: string }).
 const ACCOUNT_LOCK = `SELECT pg_advisory_xact_lock(hashtextextended('app_user_change', 0))`;
 const ACCOUNT_LOCK_SHARED = `SELECT pg_advisory_xact_lock_shared(hashtextextended('app_user_change', 0))`;
 
+/** The account lock; when it does not come free within the statement limit, `busy` is what the person reads. */
+async function lockAccounts(tx: AppTx, lock: string, busy: string): Promise<void> {
+  try {
+    await tx.query(lock);
+  } catch (err) {
+    if ((err as { code?: string }).code === '57014') throw new ServiceUnavailableException(busy);
+    throw err;
+  }
+}
+
 const SET_PASSWORD = `UPDATE app_user SET password_hash = $2, password_changed_at = now(),
         failed_count = 0, locked_until = NULL
   WHERE id = $1`;
@@ -165,6 +176,7 @@ async function auditInChange(tx: AppTx, e: AuditEvent): Promise<void> {
   try {
     await insertAudit(tx, e);
   } catch (err) {
+    if (isUnanswered(err)) throw err; // the line, not the audit log; and nothing more can be asked over it
     new Logger('Audit').error(`audit write failed (${e.action}): ${(err as Error).message}`);
     throw new AuditWriteError();
   }
@@ -183,7 +195,7 @@ export class PgUserRepository implements UserRepository {
   /** One account change: the lock, then the actor's right as it is now, then `fn`. */
   private change<R>(actorId: string | null, fn: (tx: AppTx) => Promise<R>): Promise<R> {
     return this.db.transaction(async (tx) => {
-      await tx.query(ACCOUNT_LOCK);
+      await lockAccounts(tx, ACCOUNT_LOCK, 'The database is busy, nothing was saved.');
       await assertStillAdmin(tx, actorId);
       return fn(tx);
     });
@@ -277,7 +289,10 @@ export class PgUserRepository implements UserRepository {
         if (change.disabled !== undefined) this.mark(id);
         sessionsRevoked = await endSessions(tx, id);
       }
-      const applied = { before, sessionsRevoked };
+      const after = await tx.query<UserRow>(`SELECT ${USER_COLS} FROM app_user WHERE id = $1`, [
+        id,
+      ]);
+      const applied = { before, user: toUser(after[0]!), sessionsRevoked };
       if (by) await auditInChange(tx, by.audit(applied));
       return applied;
     });
@@ -327,7 +342,7 @@ export class PgUserRepository implements UserRepository {
     checked: { passwordHash: string; mark: number },
   ): Promise<SessionRecord | null> {
     return this.db.transaction(async (tx) => {
-      await tx.query(ACCOUNT_LOCK_SHARED);
+      await lockAccounts(tx, ACCOUNT_LOCK_SHARED, 'The database is busy. Try to sign in again.');
       if ((this.revoked.get(session.userId) ?? 0) > checked.mark) return null;
       // one statement: the row is only counted as signed in while everything checked still holds
       const good = await tx.execute(

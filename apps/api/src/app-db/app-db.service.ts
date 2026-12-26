@@ -31,6 +31,8 @@ export class AppDbService implements OnModuleDestroy {
       idleTimeoutMillis: 30000,
       statement_timeout: 10000,
       query_timeout: QUERY_TIMEOUT_MS,
+      // over a silent line the server never hears that a transaction was given up: it must end it (and its locks) itself
+      idle_in_transaction_session_timeout: QUERY_TIMEOUT_MS,
       application_name: 'qtech-ems-api-app',
       options: '-c search_path=app',
     });

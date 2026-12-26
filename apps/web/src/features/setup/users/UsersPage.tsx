@@ -23,7 +23,7 @@ import {
   TextInput,
 } from '@/design';
 import { api } from '@/shared/api/client';
-import { errorText } from '@/features/account/errors';
+import { writeErrorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
 
 const KEY = ['auth', 'users'] as const;
@@ -72,7 +72,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
       setRole('viewer');
       onClose();
     },
-    onError: (e) => setErr(errorText(e)),
+    onError: (e) => setErr(writeErrorText(e)),
   });
   const userOk = USERNAME_PATTERN.test(username);
   const valid = userOk && displayName.trim() && password.length >= PASSWORD_MIN_LENGTH_FLOOR;
@@ -159,7 +159,7 @@ function EditDialog({
       onClose();
     },
     onError: (e) => {
-      setErr(errorText(e));
+      setErr(writeErrorText(e));
       // the list behind the window shows what is stored now
       void qc.invalidateQueries({ queryKey: KEY });
     },
@@ -222,7 +222,7 @@ function PasswordDialog({ user, onClose }: { user: UserDto; onClose: () => void 
   const m = useMutation({
     mutationFn: () => api.setUserPassword(user.id, { password }),
     onSuccess: onClose,
-    onError: (e) => setErr(errorText(e)),
+    onError: (e) => setErr(writeErrorText(e)),
   });
   const valid = password.length >= PASSWORD_MIN_LENGTH_FLOOR;
   return (
@@ -272,7 +272,7 @@ export function UsersPage({ v2 = false }: { v2?: boolean } = {}) {
       setNote(`Signed ${u.username} out of ${revoked} session${revoked === 1 ? '' : 's'}.`);
       void qc.invalidateQueries({ queryKey: KEY });
     },
-    onError: (e) => setNote(errorText(e)),
+    onError: (e) => setNote(writeErrorText(e)),
   });
   const close = () => setModal(null);
 

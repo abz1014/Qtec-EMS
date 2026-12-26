@@ -50,6 +50,8 @@ export interface UserFieldChange {
 
 export interface AppliedUserChange {
   before: UserRecord;
+  /** The row as written, read in the same transaction. */
+  user: UserRecord;
   /** A new role or a changed disabled flag (either way) ends the sessions. */
   sessionsRevoked: number;
 }

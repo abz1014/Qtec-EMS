@@ -506,6 +506,69 @@ describe('account changes made at the same moment e2e', () => {
     expect((await ownChange({ ...u, cookie }, RESET_PW)).statusCode).toBe(204);
   });
 
+  // ---- the turn at the lockout ----
+  it.each(['sign-in', 'own password change'])(
+    'a password check that fails with an error gives its turn back: %s',
+    async (what) => {
+      const u = await signedIn('operator');
+      const attempt = () => (what === 'sign-in' ? signIn(u.name) : ownChange(u));
+      const broken = jest.spyOn(passwords, 'verify').mockRejectedValue(new Error('no memory'));
+      for (let i = 0; i < 5; i += 1) expect((await attempt()).statusCode).toBe(500);
+      broken.mockRestore();
+      const last = attempt();
+      let ended = false;
+      void last.finally(() => (ended = true));
+      await until(() => ended);
+      expect((await last).statusCode).toBeLessThan(300);
+    },
+  );
+
+  it("a right current password forgets the user's wrong ones", async () => {
+    const u = await signedIn('operator');
+    for (let i = 0; i < 19; i += 1) await ownChange(u, WRONG);
+    await users.recordSuccess(u.id); // the account lock only: the count of the last 15 minutes stays
+    const right = await ownChange(u);
+    expect(right.statusCode).toBe(204);
+    const cookie = String(right.headers['set-cookie']).split(';')[0]!;
+    expect((await ownChange({ ...u, cookie }, WRONG)).statusCode).toBe(400);
+  });
+
+  it('clearing a lock that has run out leaves one set meanwhile', async () => {
+    const u = await add('operator');
+    await users.recordFailure(u.id, new Date(Date.now() + 600_000), 1);
+    await users.clearExpiredLock(u.id, new Date());
+    expect((await stored(u.id)).lockedUntil).not.toBeNull();
+  });
+
+  it('answers a saved change although the account cannot be read afterwards', async () => {
+    const u = await signedIn('operator');
+    const real = users.applyChange.bind(users);
+    jest.spyOn(users, 'applyChange').mockImplementation(async (...args) => {
+      const saved = await real(...args);
+      jest.spyOn(users, 'findById').mockRejectedValue(new Error('read failed'));
+      return saved;
+    });
+    const res = await patch(root, u.id, DISABLE);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().disabled).toBe(true);
+  });
+
+  it('says that the database is busy when the account lock does not come free', async () => {
+    const u = await signedIn('operator');
+    await lockAccounts();
+    const [change, login] = await Promise.all([patch(root, u.id, DISABLE), signIn(u.name)]);
+    await unlockAccounts();
+    expect([change.statusCode, change.json().message]).toEqual([
+      503,
+      'The database is busy, nothing was saved.',
+    ]);
+    expect([login.statusCode, login.json().message]).toEqual([
+      503,
+      'The database is busy. Try to sign in again.',
+    ]);
+    expect((await stored(u.id)).disabled).toBe(false);
+  }, 30_000);
+
   // ---- 5 ----
   it('records wrong guesses in the own password change, and the lock they cause', async () => {
     const u = await signedIn('operator');
@@ -571,6 +634,7 @@ describe('account changes made at the same moment e2e', () => {
       ['a role change', (id) => patch(root, id, { role: 'viewer', roleWas: 'operator' })],
       ['disabling', (id) => patch(root, id, DISABLE)],
       ['a password reset', (id) => reset(root, id)],
+      ['ending the sessions', (id) => call('DELETE', `/users/${id}/sessions`, root)],
     ])('%s changes nothing and ends no session', async (_what, change) => {
       const u = await signedIn('operator');
       const res = await change(u.id);

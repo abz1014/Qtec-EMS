@@ -175,3 +175,51 @@ describe('AccountPage', () => {
     expect(await screen.findByText('Current password is incorrect')).toBeInTheDocument();
   });
 });
+
+describe('a change whose answer does not say whether it was saved', () => {
+  const MAY =
+    'Database unavailable. It may have been saved. Check before you try again; if you changed your password, try the new one.';
+  /** The mock backend, with every write answering as when the database line breaks at the commit. */
+  const lost = () => {
+    const qc = backend('admin');
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? 'GET') === 'GET'
+        ? real(input, init)
+        : Promise.resolve(
+            new Response(JSON.stringify({ statusCode: 503, message: 'Database unavailable' }), {
+              status: 503,
+            }),
+          ),
+    );
+    return qc;
+  };
+
+  it('Users says that it may have been saved', async () => {
+    wrap(lost(), <UsersPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Add user' });
+    fireEvent.change(within(dlg).getByLabelText('Username'), { target: { value: 'new.person' } });
+    fireEvent.change(within(dlg).getByLabelText('Display name'), { target: { value: 'New' } });
+    fireEvent.change(within(dlg).getByLabelText('Initial password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add user' }));
+    expect(await within(dlg).findByText(MAY)).toBeInTheDocument();
+  });
+
+  it('so does Change password', async () => {
+    wrap(lost(), <AccountPage />);
+    fireEvent.change(await screen.findByLabelText('Current password'), {
+      target: { value: MOCK_PASSWORD },
+    });
+    fireEvent.change(screen.getByLabelText('New password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.change(screen.getByLabelText('Repeat new password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(await screen.findByText(MAY)).toBeInTheDocument();
+  });
+});

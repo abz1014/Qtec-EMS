@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { NotImplementedException } from '@nestjs/common';
+import { Logger, NotImplementedException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyIcon,
@@ -154,8 +154,13 @@ export class MssqlUserRepository implements UserRepository {
     if (!actor || actor.role !== 'admin' || actor.disabled) throw new NotAllowedError();
   }
 
-  private audit(e: AuditEvent): Promise<void> {
-    return new MssqlAuditRepository(this.db).record(e);
+  /** Best effort, as it was here: the change is already written when the row is. */
+  private async audit(e: AuditEvent): Promise<void> {
+    try {
+      await new MssqlAuditRepository(this.db).record(e);
+    } catch (err) {
+      new Logger('Audit').warn(`audit write failed (${e.action}): ${(err as Error).message}`);
+    }
   }
 
   async resetPassword(

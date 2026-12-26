@@ -152,7 +152,8 @@ export class UsersService {
     if (saved === 'stale') throw new ConflictException(CHANGED_SINCE);
     if (saved === 'last-admin') throw new ConflictException('Cannot remove the last active admin');
     if (saved.sessionsRevoked > 0) await this.live.revalidateSessions();
-    return this.find(id);
+    // not read again: a failure there would call a saved change unavailable
+    return saved.user;
   }
 
   /** Admin password reset: also clears any lockout and revokes every session. */
