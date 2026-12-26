@@ -65,6 +65,14 @@ describe('power factor at a place with a change of meter', () => {
     expect(count(exact(t0 + HOUR, t0 + 2 * HOUR))).toBe(1);
   });
 
+  it('counts a change inside the last interval, which has no next start', () => {
+    const last = {
+      ...kvarh,
+      noCounter: [{ from: iso(t0 + 2 * HOUR + 60_000), to: iso(t0 + 3 * HOUR), deviceId: 'b' }],
+    };
+    expect(pfSums(['b'], energy(kwh), energy(last), buckets).leftOut[0]!.intervals).toBe(1);
+  });
+
   it('counts only the intervals shown, and a later change does not reach back into the last one', () => {
     const later = {
       ...kvarh,

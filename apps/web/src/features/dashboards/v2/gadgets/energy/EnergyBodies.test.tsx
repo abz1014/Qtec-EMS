@@ -219,6 +219,28 @@ describe('energy gadgets', () => {
     ]);
   });
 
+  it('energy_pf_combo: the note counts the intervals that have begun, not the whole period', async () => {
+    stubApi(null);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.searchParams.get('tagKey') !== 'e_react_del') return res;
+      const body = await res.json();
+      body.devices[0].noCounter = [
+        { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
+      ];
+      return json(body);
+    });
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }));
+    // 1 to 3 December have begun; with no figure at all nothing is said about a used part
+    expect(
+      await screen.findByText(
+        'a left out in 3 of 3 intervals: the new meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
     stubApi(null, ['a', 'b']);
     mount(doc({ type: 'demand_mdi', period: 'last_7d' }));

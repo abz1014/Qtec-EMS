@@ -124,21 +124,22 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     // that have begun are counted, and the average then takes the hours with both energies
     const begun = hours.filter((t) => t < now).length;
     const used = pfSums(withEnergy, today.data, react.data, hours, begun);
-    const pfNotes = leftOutNotes(
-      used.leftOut,
-      begun,
-      (id) => names.get(id) ?? id,
-      withEnergy.length > 1,
-      { unit: 'hours', tail: 'The power factor covers only the used part.' },
-    );
     const both = used.kwh.flatMap((v, i) => {
       const w = used.kvarh[i] ?? null;
       return v === null || w === null ? [] : [[v, w] as const];
     });
-    const pfHours = pfNotes.length ? both.length : null;
-    const pfAvg = pfNotes.length
+    const left = used.leftOut.length > 0;
+    const pfHours = left ? both.length : null;
+    const pfAvg = left
       ? pfOfEnergy(totalOf(both.map((h) => h[0])), totalOf(both.map((h) => h[1])))
       : pfOfEnergy(kwh, kvarh);
+    const pfNotes = leftOutNotes(
+      used.leftOut,
+      begun,
+      (id) => names.get(id) ?? id,
+      pfAvg !== null && withEnergy.length > 1,
+      { unit: 'hours', tail: 'The power factor covers only the used part.' },
+    );
     // yesterday up to the same time since the day start
     const ey = proratedTotal(
       sumOf(yesterday.data, prevStart, prevLen),
@@ -306,7 +307,9 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
           {model.pfAvg === null
             ? 'Today average not available'
             : `Today average ${fmtNumber(model.pfAvg, 2)} (energy-weighted${
-                model.pfHours === null ? '' : `, over ${model.pfHours} hours`
+                model.pfHours === null
+                  ? ''
+                  : `, over ${model.pfHours} ${model.pfHours === 1 ? 'hour' : 'hours'}`
               })`}
           {model.pfNotes.map((n) => (
             <div key={n}>{n}</div>

@@ -136,7 +136,14 @@ export function placeWithoutCounter(
   const meters = new Map<string, RetirementLike>(
     devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retired_at }]),
   );
-  const has = new Set(tag.members.map((m) => m.device_id));
+  // a counter whose unit cannot be added is no counter: its amounts are not in the series. When the newest meter's own
+  // unit is the odd one, every meter keeps counting, as before
+  const readable =
+    NODE_ENERGY_COUNTER_UNITS[tag.unit ?? '']?.[1] ===
+    (tag.key.includes('react') ? 'kvarh' : 'kWh');
+  const has = new Set(
+    tag.members.filter((m) => !readable || scaleOf(m, tag) !== null).map((m) => m.device_id),
+  );
   return placeSegments(tag.device_id, links, meters, from, to)
     .filter((s) => !has.has(s.deviceId))
     .map((s) => ({ from: s.from.toISOString(), to: s.to.toISOString(), deviceId: s.deviceId }));

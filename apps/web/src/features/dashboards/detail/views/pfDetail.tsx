@@ -3,6 +3,7 @@ import { useSiteSettings } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy';
 import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
+import { alignEnergy, sumBuckets } from '../../gadgets/model';
 import { buildPowerFactor } from '../../gadgets/PowerFactor';
 import { leftOutNotes, pfSums } from '../../gadgets/pfPlaces';
 import { buildDetailLine } from '../charts';
@@ -46,12 +47,19 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
   const buckets = period.buckets.slice(0, upTo);
   const names = new Map(devices.map((x) => [x.id, x.name]));
-  const notesOf = (sums: ReturnType<typeof pfSums>) =>
-    leftOutNotes(sums.leftOut, buckets.length, (id) => names.get(id) ?? id, ids.length > 1);
-  // the used part: what the chart, the table and the CSV show
+  // `figures`: whether there is any power factor to say "only the used part" about
+  const notesOf = (sums: ReturnType<typeof pfSums>, total: number, figures: boolean) =>
+    leftOutNotes(sums.leftOut, total, (id) => names.get(id) ?? id, figures && ids.length > 1);
+  const full = (e: typeof act.data) =>
+    sumBuckets(
+      ids.map((id) => alignEnergy(e, id, buckets)),
+      buckets.length,
+    );
+  // the used part: what the power factor is made from
   const sums = pfSums(ids, act.data, rea.data, period.buckets, upTo);
-  const notes = notesOf(sums);
   const head = buildPowerFactor(ids, act.data, rea.data, period.buckets, upTo);
+  const notes = notesOf(sums, buckets.length, head.pf !== null);
+  const leftOut = sums.leftOut.length > 0;
   if (head.pf === null)
     return {
       state: 'empty',
@@ -77,7 +85,8 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         pfOf(before.kwh[i] ?? null, before.kvarh[i] ?? null),
       ]);
     const label = period.previous.label;
-    beforeNotes = notesOf(before).map((n) => `${label}: ${n}`);
+    const figures = compare.some((c) => c[1] !== null);
+    beforeNotes = notesOf(before, Math.min(upTo, all.length), figures).map((n) => `${label}: ${n}`);
   }
   const stats = seriesStats(points);
   const below = points.filter((p) => p[1] !== null && (p[1] as number) < target).length;
@@ -106,6 +115,8 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   });
 
   const lowest = stats.min;
+  const fullKwh = full(act.data);
+  const fullKvarh = full(rea.data);
   return {
     state: 'ready',
     data: {
@@ -139,18 +150,18 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         {
           label: 'Active energy',
           value: fmtDigits(head.activeKwh, 0, 'kWh'),
-          note: notes.length ? 'used part only' : undefined,
+          note: leftOut ? 'used part only' : undefined,
         },
         {
           label: 'Reactive energy',
           value: fmtDigits(head.reactiveKvarh, 0, 'kvarh'),
-          note: notes.length ? 'used part only' : undefined,
+          note: leftOut ? 'used part only' : undefined,
         },
         {
           label: 'Data quality',
           value: fmtQuality(stats.qualityPct),
           note: `${stats.present} of ${stats.total} intervals with both energies${
-            notes.length && ids.length > 1 ? ', not from every meter' : ''
+            leftOut && ids.length > 1 ? ', not from every meter' : ''
           }`,
         },
       ],
@@ -166,6 +177,12 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           { label: period.grain === 'hour' ? 'Hour (Asia/Karachi)' : 'Day' },
           { label: 'Active (kWh)', numeric: true, digits: 1 },
           { label: 'Reactive (kvarh)', numeric: true, digits: 1 },
+          ...(leftOut
+            ? [
+                { label: 'Active used for power factor (kWh)', numeric: true, digits: 1 },
+                { label: 'Reactive used for power factor (kvarh)', numeric: true, digits: 1 },
+              ]
+            : []),
           { label: 'Power factor', numeric: true, digits: 3 },
           ...(compare && period.previous
             ? [{ label: `${period.previous.label} power factor`, numeric: true, digits: 3 }]
@@ -173,11 +190,13 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         ],
         rows: buckets.map((t, i) => [
           period.grain === 'hour' ? fmtSiteDateTime(t) : fmtSiteDateTime(t).slice(0, 10),
-          sums.kwh[i] ?? null,
-          sums.kvarh[i] ?? null,
+          fullKwh[i] ?? null,
+          fullKvarh[i] ?? null,
+          ...(leftOut ? [sums.kwh[i] ?? null, sums.kvarh[i] ?? null] : []),
           points[i]![1],
           ...(compare ? [compare[i]?.[1] ?? null] : []),
         ]),
+        ...(leftOut || beforeNotes.length ? { csvNote: [...notes, ...beforeNotes].join(' ') } : {}),
       },
     },
   };

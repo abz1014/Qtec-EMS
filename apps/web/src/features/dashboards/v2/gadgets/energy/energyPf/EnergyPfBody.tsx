@@ -46,9 +46,15 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
     const pf = kwh.map(() => null) as Array<number | null>;
     if (same) pfSeries(used.kwh, used.kvarh).forEach((v, i) => (pf[i] = v));
     const names = new Map(devices.map((d) => [d.id, d.name]));
-    const notes = leftOutNotes(used.leftOut, upTo, (id) => names.get(id) ?? id, ids.length > 1, {
-      tail: 'The power factor covers only the used part.',
-    });
+    const notes = leftOutNotes(
+      used.leftOut,
+      upTo,
+      (id) => names.get(id) ?? id,
+      ids.length > 1 && pf.some((v) => v !== null),
+      {
+        tail: 'The power factor covers only the used part.',
+      },
+    );
     return { kwh, kvarh, same, pf, used, notes };
   }, [kwhQ.data, kvarhQ.data, ids, devices, period.buckets, upTo]);
 

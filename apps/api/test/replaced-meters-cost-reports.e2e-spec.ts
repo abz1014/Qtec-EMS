@@ -454,6 +454,29 @@ describe('replaced meters: cost and reports', () => {
     expect(await read('e_act_del')).not.toHaveProperty('noCounter');
   });
 
+  it('a kvarh counter in a unit that cannot be added is no counter for the screens either', async () => {
+    await tree('b');
+    const change = iso(at('2026-11-05T12:00:00+05:00'));
+    const [from, to] = [day('2026-11-04'), day('2026-11-07')];
+    await links([['a', 'b', change, change]]);
+    // the new meter has a counter of its own here, so the old one's unit is the odd one
+    await db.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('b', 'e_react_del', 'kvarh', true)`,
+    );
+    await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'a' AND key = 'e_react_del'`);
+    try {
+      const read = await get(
+        `/energy/nodes?grain=day&tagKey=e_react_del&deviceId=b&${q(from, to)}`,
+      );
+      expect(read.devices[0].noCounter).toEqual([
+        { from: iso(at(from)), to: change, deviceId: 'a' },
+      ]);
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'a' AND key = 'e_react_del'`);
+      await db.query(`DELETE FROM tag WHERE device_id = 'b' AND key = 'e_react_del'`);
+    }
+  });
+
   it('a place changed twice, the middle meter picked alone: before it came it is not there, and its own time is whole', async () => {
     await tree('c');
     await links([
