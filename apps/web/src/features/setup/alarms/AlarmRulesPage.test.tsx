@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '../testBackend';
 import { AlarmRulesPage } from './AlarmRulesPage';
@@ -161,5 +161,40 @@ describe('AlarmRulesPage', () => {
       'section',
     ) as HTMLElement;
     panel.querySelectorAll('select').forEach((el) => expect(el).toBeEnabled());
+  });
+});
+
+describe('adding a rule for part of the plant', () => {
+  it('sends one rule for a double click', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const panel = (await screen.findByText('Add a rule for part of the plant')).closest(
+      'section',
+    ) as HTMLElement;
+    const scope = within(panel).getByRole('combobox', { name: 'Applies to' });
+    await waitFor(() => expect(scope.querySelectorAll('option').length).toBeGreaterThan(1));
+    fireEvent.change(scope, { target: { value: scope.querySelectorAll('option')[1]!.value } });
+    const yes = within(panel).getByRole('button', { name: 'Add rule' });
+    await act(async () => {
+      fireEvent.click(yes);
+      fireEvent.click(yes);
+    });
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1);
+  });
+});
+
+describe('"Save rule"', () => {
+  it('sends one save for a double click', async () => {
+    const { qc, calls } = backend('engineer');
+    wrap(qc, <AlarmRulesPage />);
+    const c = await screen.findByRole('region', { name: 'Phase voltage rule, Whole site' });
+    fireEvent.click(within(c).getByRole('checkbox', { name: /enabled|on/i }));
+    const yes = within(c).getByRole('button', { name: 'Save rule: Phase voltage, Whole site' });
+    await waitFor(() => expect(off(yes)).toBe(false));
+    await act(async () => {
+      fireEvent.click(yes);
+      fireEvent.click(yes);
+    });
+    expect(calls.filter((x) => x.method === 'PUT' || x.method === 'PATCH')).toHaveLength(1);
   });
 });

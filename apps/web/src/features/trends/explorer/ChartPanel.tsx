@@ -19,6 +19,7 @@ import {
   productionDayParam,
 } from '@/shared/api/energyQueries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { HeldEnergyNote } from '@/shared/energyReview';
 import type { MeterHealth } from '@/shared/live/meterState';
 import { LIVE_MS, useLiveTrendBatch, useNow } from '../v2/batch';
 import {
@@ -33,7 +34,7 @@ import {
   trendRange,
   type TrendPeriodId,
 } from '../v2/model';
-import { csvNum, isZoomed, Legend, saveCsv, Toolbar, type CsvData } from '../v2/parts';
+import { csvNum, isZoomed, Legend, saveCsv, Toolbar, withNote, type CsvData } from '../v2/parts';
 import { energyGrid } from '../v2/stack';
 import { seriesName, systemTrend } from '../v2/systemTrends';
 import { exploreOption, pointsOf, stepOf, type ExploreSeries, type XY } from './chart';
@@ -320,7 +321,9 @@ export function ChartPanel(p: ChartPanelProps) {
         ? 'Energy cannot be saved together with other parameters.'
         : null;
 
-  const csv = (): CsvData => {
+  const [heldText, setHeldText] = useState<string | null>(null);
+  const csv = (): CsvData => withNote(table(), heldText);
+  const table = (): CsvData => {
     const times = [...new Set(data.flatMap((r) => r.points.map((x) => x.t)))].sort((a, b) => a - b);
     const at = data.map((r) => new Map(r.points.map((x) => [x.t, x.v])));
     return {
@@ -436,11 +439,20 @@ export function ChartPanel(p: ChartPanelProps) {
           )}
         </div>
       )}
+      {energyMode && energyTags.length > 0 && energyIds.length > 0 && !blocker && (
+        <HeldEnergyNote
+          from={range.from}
+          to={range.to}
+          deviceIds={energyIds}
+          counters={[PLOTTED_ENERGY_TAG]}
+          onText={setHeldText}
+        />
+      )}
       {blocker ? (
         <div className="trends-empty" role="status">
           {blocker}
         </div>
-      ) : active.isError ? (
+      ) : active.isError && !active.data ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>

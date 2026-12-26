@@ -139,6 +139,43 @@ test.describe('shelve', () => {
   }
 });
 
+test('a message that stays and a short one do not cover each other at 390 px', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/alarms/active?${Q}&mockRole=operator`);
+  await expect(rows(page)).toHaveCount(6);
+  await shelveVia(page, MSG, 'meter being serviced');
+  const chip = page.getByRole('button', { name: 'Shelved (1)' });
+  await chip.click();
+  // the mock reads its own failure hook at load only, so the unshelve is refused here
+  await page.evaluate(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (input, init) =>
+      init?.method === 'DELETE'
+        ? new Response('{"message":"refused"}', { status: 409 })
+        : real(input, init);
+  });
+  await rowOf(page, MSG)
+    .getByRole('button', { name: /^More actions for/ })
+    .click();
+  await page.getByRole('menuitem', { name: /^Unshelve/ }).click();
+  const stays = page.locator('.alarms-toast-stays');
+  await expect(stays).toContainText('Could not unshelve');
+  await chip.click();
+  const other = rows(page)
+    .first()
+    .getByRole('button', { name: /^More actions for/ });
+  await other.click();
+  await page.getByRole('menuitem', { name: /^Shelve/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Shelve alarm' });
+  await dlg.getByLabel('Note (required)').fill('a second one');
+  await dlg.getByRole('button', { name: 'Shelve', exact: true }).click();
+  const short = page.locator('.alarms-toast[role="status"]');
+  await expect(short).toContainText('Shelved');
+  const a = (await stays.boundingBox())!;
+  const b = (await short.boundingBox())!;
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y);
+});
+
 /** An empty note is refused with a message and nothing is sent; the dialog stays for the real one. */
 async function rowRequiresNote(page: Page) {
   await rowOf(page, MSG)

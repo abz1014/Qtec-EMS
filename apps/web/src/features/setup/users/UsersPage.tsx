@@ -4,6 +4,7 @@ import {
   ROLES,
   USERNAME_PATTERN,
   type Role,
+  type UpdateUserRequest,
   type UserDto,
 } from '@qtech-ems/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,6 +25,7 @@ import {
 import { api } from '@/shared/api/client';
 import { errorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const KEY = ['auth', 'users'] as const;
 
@@ -61,6 +63,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const [role, setRole] = useState<Role>('viewer');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const once = useOneAtATime();
   const m = useMutation({
     mutationFn: () => api.createUser({ username, displayName, role, password }),
     onSuccess: async () => {
@@ -78,7 +81,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
-    if (valid) m.mutate();
+    if (valid) void once(() => m.mutateAsync().catch(() => undefined));
   };
   return (
     <Dialog open={open} title="Add user" onClose={onClose}>
@@ -133,22 +136,35 @@ function EditDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  // the user as the window was opened: only what differs from it is sent
+  const [opened] = useState(user);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [role, setRole] = useState<Role>(user.role);
   const [active, setActive] = useState(!user.disabled);
   const [err, setErr] = useState<string | null>(null);
+  const name = displayName.trim();
+  // Only what was changed here. Role and account state go with the value they were changed from, so the server can
+  // refuse when someone else changed it meanwhile.
+  const changes: UpdateUserRequest = {
+    ...(name !== opened.displayName ? { displayName: name } : {}),
+    ...(!self && role !== opened.role ? { role, roleWas: opened.role } : {}),
+    ...(!self && active === opened.disabled
+      ? { disabled: !active, disabledWas: opened.disabled }
+      : {}),
+  };
+  const unchanged = Object.keys(changes).length === 0;
   const m = useMutation({
     mutationFn: (unlock?: true) =>
-      api.updateUser(user.id, {
-        displayName: displayName.trim(),
-        ...(self ? {} : { role, disabled: !active }),
-        ...(unlock ? { unlock } : {}),
-      }),
+      api.updateUser(user.id, { ...changes, ...(unlock ? { unlock } : {}) }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: KEY });
       onClose();
     },
-    onError: (e) => setErr(errorText(e)),
+    onError: (e) => {
+      setErr(errorText(e));
+      // the list behind the window shows what is stored now
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
   });
   const selfNote = 'You cannot change your own role or access';
   return (
@@ -157,7 +173,7 @@ function EditDialog({
         onSubmit={(e) => {
           e.preventDefault();
           setErr(null);
-          if (displayName.trim()) m.mutate(undefined);
+          if (name && !unchanged) m.mutate(undefined);
         }}
         className="grid gap-3"
       >
@@ -187,7 +203,13 @@ function EditDialog({
         <FormError text={err} />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={m.isPending}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={m.isPending}
+            stableTree
+            disabledReason={unchanged ? 'No changes to save' : ''}
+          >
             Save
           </Button>
         </div>
