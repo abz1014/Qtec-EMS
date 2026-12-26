@@ -5,6 +5,7 @@ import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
 import { alignEnergy, sumBuckets } from '../../gadgets/model';
 import { buildPowerFactor } from '../../gadgets/PowerFactor';
+import { pfSums } from '../../gadgets/pfPlaces';
 import { buildDetailLine } from '../charts';
 import { fmtDigits, fmtQuality, fmtSiteDateTime, seriesStats } from '../model';
 import type { DetailCtx, DetailResult } from '../types';
@@ -56,18 +57,25 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   if (head.pf === null)
     return {
       state: 'empty',
-      reason:
-        head.quality === 4
+      reason: head.why
+        ? `${head.why}.`
+        : head.quality === 4
           ? 'These meters do not measure both active and reactive energy.'
           : 'No interval has both active and reactive energy in this period.',
     };
-  const points: Point[] = buckets.map((t, i) => [t, pfOf(a[i] ?? null, r[i] ?? null)]);
+  const sums = pfSums(ids, act.data, rea.data, buckets);
+  const points: Point[] = buckets.map((t, i) => [
+    t,
+    pfOf(sums.kwh[i] ?? null, sums.kvarh[i] ?? null),
+  ]);
   let compare: Point[] | null = null;
   if (prevRange && period.previous) {
     const pb = periodBucketStarts(period, period.previous).slice(0, upTo);
-    const pa = align(pAct.data, pb);
-    const pr = align(pRea.data, pb);
-    compare = pb.map((t, i): Point => [t + period.shiftMs, pfOf(pa[i] ?? null, pr[i] ?? null)]);
+    const before = pfSums(ids, pAct.data, pRea.data, pb);
+    compare = pb.map((t, i): Point => [
+      t + period.shiftMs,
+      pfOf(before.kwh[i] ?? null, before.kvarh[i] ?? null),
+    ]);
   }
   const stats = seriesStats(points);
   const below = points.filter((p) => p[1] !== null && (p[1] as number) < target).length;
@@ -137,6 +145,7 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
       notes: [
         'Per interval: kWh ÷ √(kWh² + kvarh²). The period figure weights each interval by its energy.',
         'An interval missing either energy is left empty, never drawn as 1 or 0.',
+        ...(head.why ? [`${head.why}.`] : []),
       ],
       table: {
         caption: `Power factor, ${period.current.label}`,

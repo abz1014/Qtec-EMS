@@ -3,7 +3,8 @@ import { toSiteIso } from '@qtech-ems/contracts';
 import { QualityValue, Tooltip } from '@/design';
 import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
-import { alignEnergy, sumBuckets } from './model';
+import { alignEnergy } from './model';
+import { pfSums } from './pfPlaces';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -25,6 +26,8 @@ export interface PowerFactorData {
   /** Intervals where both energies were present / intervals so far. */
   usedBuckets: number;
   totalBuckets: number;
+  /** A meter change left a place out of some intervals (see `pfSums`); absent otherwise. */
+  why?: string;
 }
 
 /**
@@ -40,8 +43,7 @@ export function buildPowerFactor(
   const a = ids.map((id) => alignEnergy(active, id, buckets));
   const r = ids.map((id) => alignEnergy(reactive, id, buckets));
   const reactiveMeasured = r.some((x) => x.measured);
-  const sumA = sumBuckets(a, buckets.length);
-  const sumR = sumBuckets(r, buckets.length);
+  const { kwh: sumA, kvarh: sumR, why } = pfSums(ids, active, reactive, buckets);
   let kwh = 0;
   let kvarh = 0;
   let used = 0;
@@ -57,6 +59,7 @@ export function buildPowerFactor(
     reactiveKvarh: null,
     usedBuckets: 0,
     totalBuckets: buckets.length,
+    ...(why ? { why } : {}),
   };
   if (!a.some((x) => x.measured)) return { pf: null, quality: 4, ...none };
   if (!reactiveMeasured) return { pf: null, quality: 4, ...none };
@@ -69,6 +72,7 @@ export function buildPowerFactor(
     reactiveKvarh: kvarh,
     usedBuckets: used,
     totalBuckets: buckets.length,
+    ...(why ? { why } : {}),
   };
 }
 
@@ -120,6 +124,7 @@ function View({ data, ctx }: { data: PowerFactorData; ctx: GadgetContext<Options
           Based on {data.usedBuckets} of {data.totalBuckets} intervals with both energies
         </p>
       )}
+      {data.why && <p className="gx-note">{data.why}</p>}
     </div>
   );
 }

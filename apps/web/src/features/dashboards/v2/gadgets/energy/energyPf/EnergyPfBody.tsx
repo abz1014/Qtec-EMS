@@ -8,6 +8,7 @@ import {
   useSourceDevices,
 } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets } from '@/features/dashboards/gadgets/model';
+import { pfSums } from '@/features/dashboards/gadgets/pfPlaces';
 import type { GadgetContext } from '@/features/dashboards/gadgets/types';
 import type { V2GadgetProps } from '../../registry';
 import {
@@ -39,7 +40,9 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
     const kwh = sumBuckets(kwhDev, n);
     const kvarh = sumBuckets(kvarhDev, n);
     const same = sameMeasured(kwhDev, kvarhDev);
-    return { kwh, kvarh, same, pf: same ? pfSeries(kwh, kvarh) : kwh.map(() => null) };
+    const used = pfSums(ids, kwhQ.data, kvarhQ.data, period.buckets);
+    const pf = same ? pfSeries(used.kwh, used.kvarh) : kwh.map(() => null);
+    return { kwh, kvarh, same, pf, why: used.why };
   }, [kwhQ.data, kvarhQ.data, ids, period.buckets]);
 
   const csv = useMemo(
@@ -88,6 +91,7 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
           Power factor needs kWh and kvarh from the same meters.
         </p>
       )}
+      {model.why && <p className="en-note en-warn">{model.why}</p>}
       <div className="chart" data-fidelity="chart">
         <PresetChart
           preset="lineOverlayBar"

@@ -211,3 +211,45 @@ describe('F-10: Site now notes', () => {
     expect(screen.queryByTestId('coverage-note')).toBeNull();
   });
 });
+
+describe('Site now: a place whose new meter has no kvarh counter', () => {
+  it('gives no power factor for today and says why', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': (u) => {
+        const body = energyResponse(u, () => 1000) as {
+          devices: Array<{ noCounter?: unknown }>;
+        };
+        if (u.searchParams.get('tagKey') === 'e_react_del')
+          body.devices[0]!.noCounter = [
+            { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
+          ];
+        return body;
+      },
+    });
+    const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <SiteNowBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={{ deviceIds: ['a'], groups: null }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(
+        'Today average not available: The new meter does not measure reactive energy',
+      ),
+    ).toBeInTheDocument();
+  });
+});

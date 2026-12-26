@@ -41,6 +41,7 @@ import {
   placeStarts,
   placeUnallocated,
   placeUnitWarnings,
+  placeWithoutCounter,
   metersOf,
 } from '../history/place-energy';
 import { hourChunks } from '../cost/cost.chunks';
@@ -445,6 +446,7 @@ export class NodeEnergyService {
             });
       if (share !== null) shareOf.set(u.deviceId, share);
       amounts.set(u.deviceId, { total, complete, ...(share !== null ? { coverage: share } : {}) });
+      const noCounter = placeWithoutCounter(tag, links, all, q.from, q.to);
       devices.push({
         deviceId: u.deviceId,
         tagKey: q.tagKey,
@@ -455,6 +457,7 @@ export class NodeEnergyService {
         ...cutAt(u.deviceId),
         ...(share !== null ? { coverage: round(share, 4) } : {}),
         ...(unalloc.has(u.deviceId) ? { unallocated: unalloc.get(u.deviceId)! } : {}),
+        ...(noCounter.length > 0 ? { noCounter } : {}),
       });
     }
     devices.sort((a, b) => (a.deviceId < b.deviceId ? -1 : a.deviceId > b.deviceId ? 1 : 0));

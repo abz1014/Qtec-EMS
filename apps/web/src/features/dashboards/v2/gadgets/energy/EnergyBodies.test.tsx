@@ -182,6 +182,33 @@ describe('energy gadgets', () => {
     });
   });
 
+  it('energy_pf_combo: no power factor where the meter of a place had no kvarh counter', async () => {
+    stubApi(null);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.searchParams.get('tagKey') !== 'e_react_del') return res;
+      const body = await res.json();
+      const from = body.devices[0].series[1].ts;
+      body.devices[0].noCounter = [{ from, to: u.searchParams.get('to'), deviceId: 'a' }];
+      return json(body);
+    });
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }));
+    expect(
+      await screen.findByText('The new meter does not measure reactive energy'),
+    ).toBeInTheDocument();
+    const d = chart.calls.at(-1)!.data as {
+      bars: Array<{ data: Array<number | null> }>;
+      lines: Array<{ data: Array<number | null> }>;
+    };
+    expect([d.bars[0]!.data[1], d.lines[0]!.data[0], d.lines[0]!.data[1]]).toEqual([
+      800,
+      0.8,
+      null,
+    ]);
+  });
+
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
     stubApi(null, ['a', 'b']);
     mount(doc({ type: 'demand_mdi', period: 'last_7d' }));

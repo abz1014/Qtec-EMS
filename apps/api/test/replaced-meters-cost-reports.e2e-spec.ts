@@ -437,6 +437,22 @@ describe('replaced meters: cost and reports', () => {
     expect(later.filter((n) => /comm lost|partial/.test(n))).toEqual([]);
   });
 
+  it('the screens are told when the meter of a place had no reactive energy counter', async () => {
+    await tree('b');
+    const change = iso(at('2026-11-05T12:00:00+05:00'));
+    const [from, to] = [day('2026-11-04'), day('2026-11-07')];
+    const read = async (tag: string) =>
+      (await get(`/energy/nodes?grain=day&tagKey=${tag}&deviceId=b&${q(from, to)}`)).devices[0];
+    await links([['a', 'b', change, change]]);
+    expect((await read('e_react_del')).noCounter).toEqual([
+      { from: change, to: iso(at(to)), deviceId: 'b' },
+    ]);
+    expect(await read('e_act_del')).not.toHaveProperty('noCounter');
+    // without a change of meter the answer has no such field
+    await links([]);
+    expect(await read('e_act_del')).not.toHaveProperty('noCounter');
+  });
+
   describe('a new meter with no data before it takes over', () => {
     const CHANGE = iso(at('2026-11-05T11:20:00+05:00'));
 

@@ -10,6 +10,7 @@ import {
   metersBefore,
   NODE_ENERGY_COUNTER_UNITS,
   placeSegments,
+  type NoCounterTime,
   type PlaceLink,
   type RetirementLike,
 } from '@qtech-ems/contracts';
@@ -118,6 +119,27 @@ export function placeUnitWarnings(
 }
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+/**
+ * The times of `[from, to)` in which the meter at the place of `tag` had no counter for it. None for a meter that
+ * stands for itself only.
+ */
+export function placeWithoutCounter(
+  tag: PlaceTag,
+  links: readonly PlaceLink[],
+  devices: readonly DeviceRecord[],
+  from: Date,
+  to: Date,
+): NoCounterTime[] {
+  if (metersOf(tag.device_id, links).length < 2) return [];
+  const meters = new Map<string, RetirementLike>(
+    devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retired_at }]),
+  );
+  const has = new Set(tag.members.map((m) => m.device_id));
+  return placeSegments(tag.device_id, links, meters, from, to)
+    .filter((s) => !has.has(s.deviceId))
+    .map((s) => ({ from: s.from.toISOString(), to: s.to.toISOString(), deviceId: s.deviceId }));
+}
+
 /** `10 Nov 15:30`, site time. */
 const siteTime = (at: Date): string => {
   const d = new Date(at.getTime() + SITE_OFFSET_MS);

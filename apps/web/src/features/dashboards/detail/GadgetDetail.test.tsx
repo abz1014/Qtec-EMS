@@ -454,6 +454,32 @@ describe('Power factor detail', () => {
     );
   });
 
+  it('a place whose new meter has no kvarh counter: no figure, and it says why', async () => {
+    const routes = pfRoutes(8000, 6000);
+    stubApi({
+      ...routes,
+      '/energy/nodes': (u) => {
+        const body = routes['/energy/nodes']!(u) as {
+          devices: Array<{ deviceId: string; noCounter?: unknown }>;
+        };
+        if (u.searchParams.get('tagKey') === 'e_react_del')
+          for (const d of body.devices)
+            d.noCounter = [
+              {
+                from: u.searchParams.get('from'),
+                to: u.searchParams.get('to'),
+                deviceId: d.deviceId,
+              },
+            ];
+        return body;
+      },
+    });
+    renderDetail(pf());
+    expect(
+      await screen.findByText(/The new meter does not measure reactive energy/),
+    ).toBeInTheDocument();
+  });
+
   it('no-data path: a meter that does not measure the reactive energy has no power factor, not 1', async () => {
     stubApi(pfRoutes(8000, 6000, ['a']));
     renderDetail(pf());
