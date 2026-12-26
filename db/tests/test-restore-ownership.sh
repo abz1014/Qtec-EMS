@@ -82,6 +82,10 @@ rights() { q "$1" -c "SELECT p.oid::regprocedure::text || ' ' || coalesce(p.proa
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
   UNION ALL SELECT c.oid::regclass::text || ' ' || coalesce(c.relacl::text, '-') || ' false' FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'app') ORDER BY 1"; }
+# the database rules as the restore drill compares them: its own query, so a migration with a rule that a restore
+# writes down differently fails here and not at a site
+drill_sql="$(tr -d '\r' < "$here/../../tools/rehearsal/restore-drill.ps1" | sed -n '/function Get-Rules/,/^"@$/p' | sed '1,/@"$/d; /^"@$/d; s/\$Scope/all/')"
+rules() { q "$1" -c 'SET search_path = pg_catalog' -c "$drill_sql"; }
 check() { q "$1" -v allow_nologin=1 -f "$scripts/check-ownership.sql" >"$work/out"; }
 # what the collector, the next upgrade and the job scheduler do, as the application login
 works_as_app() { # <db>
@@ -115,6 +119,8 @@ restore "$dump" "$dst" || fail "restore failed"
 said "ready to start the services that sign in as $app" || fail "the restore did not say for which login it is ready"
 said "TEST SWITCH: NOLOGIN is allowed" || fail "the test switch is on without a word"
 [ "$(rights "$dst")" = "$(rights "$src")" ] || fail "rights on functions or tables differ from the source"
+diff <(rules "$src") <(rules "$dst") >"$work/out" || fail "the restore drill would call the database rules of this copy different"
+grep -q meter_replacement_text_chk <(rules "$dst") || fail "the database rules of the restore drill were not read"
 works_as_app "$dst"
 said "ready" || true
 q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
