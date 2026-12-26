@@ -53,7 +53,8 @@ paths:
                         deviceId: { type: string, nullable: true }
                         unit: { type: string, nullable: true }
                         note: { type: string }
-                        error: { type: string, enum: [not_found, no_total_meter, several_main_meters] }
+                        error:
+                          { type: string, enum: [not_found, no_total_meter, several_main_meters] }
                         points:
                           type: array
                           items:
