@@ -98,7 +98,7 @@ export class EnergyGuardController {
     if (from && to && from >= to) q.fail('from must be earlier than to');
     q.done();
     return this.guard
-      .reportNotes({ deviceIds, tagKeys: ['e_act_del'], from: from!, to: to! })
+      .reportNotesInTime({ deviceIds, tagKeys: ['e_act_del'], from: from!, to: to! })
       .then((notes) => ({ notes }));
   }
 

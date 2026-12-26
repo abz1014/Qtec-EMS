@@ -1,4 +1,6 @@
 import type { ReportModel, ReportParams } from '@qtech-ems/contracts';
+import { APP_POOL_WAIT_MS } from '../../app-db/app-db.service';
+import { HELD_CHECK_LIMIT_MS } from '../../energy-guard/held-check-limit';
 import { HELD_NOTE_FAILED } from '../../energy-guard/held-report-note';
 import { renderPdf } from '../render/pdf';
 import { co2Template } from './co2';
@@ -27,6 +29,11 @@ const ports = (lines: string[] | null, asked: Query[] = []): ReportDataPorts => 
         },
       }
     : {}),
+});
+
+// a check that keeps a connection longer than others wait for one makes them fail
+it('the held check gives up before a wait for an app database connection does', () => {
+  expect(HELD_CHECK_LIMIT_MS).toBeLessThan(APP_POOL_WAIT_MS);
 });
 
 describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) => {
@@ -67,6 +74,34 @@ describe.each(TEMPLATES)('held readings in the %s report', (id, template, tags) 
       },
     };
     await expect(template.build(x, p, stop.signal)).rejects.toThrow();
+  });
+
+  it('a check that never answers is stopped after 2 s and said in the report', async () => {
+    let asked: AbortSignal | undefined;
+    const m = await build({
+      ...fakePorts(),
+      heldNotes: (_q, s) => {
+        asked = s;
+        return new Promise<string[]>(() => undefined);
+      },
+    });
+    expect(m.notes[0]).toBe(HELD_NOTE_FAILED);
+    // the port is told to stop, so the database query is cancelled
+    expect(asked!.aborted).toBe(true);
+  }, 8000);
+
+  it('a report cancelled while the check hangs is cancelled, not given the line', async () => {
+    const stop = new AbortController();
+    const x: ReportDataPorts = {
+      ...fakePorts(),
+      heldNotes: () => {
+        setTimeout(() => stop.abort(), 20);
+        return new Promise<string[]>(() => undefined);
+      },
+    };
+    const started = Date.now();
+    await expect(template.build(x, p, stop.signal)).rejects.toThrow();
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it('with nothing held the model and the PDF are what they were', async () => {
