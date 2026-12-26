@@ -7,6 +7,9 @@ export interface LineProxy {
   /** `up`: passes everything. `cut`: ends every connection, refuses new ones. `silent`: passes nothing, ends nothing.
    * `full`: open connections work, a new one is refused as by a server with no free connection (53300). */
   set(state: 'up' | 'cut' | 'silent' | 'full'): void;
+  /** From the first statement holding `text` on, that one connection passes nothing and the server is not told when
+   * the API gives it up. Other connections work as before. */
+  silenceAt(text: string): void;
   close(): Promise<void>;
 }
 
@@ -18,6 +21,7 @@ export async function lineProxy(databaseDsn: string): Promise<LineProxy> {
   const target = new URL(databaseDsn);
   const sockets = new Set<Socket>();
   let state: 'up' | 'cut' | 'silent' | 'full' = 'up';
+  let marker: string | undefined;
   const cut = () => {
     for (const s of sockets) s.destroy();
     sockets.clear();
@@ -29,18 +33,23 @@ export async function lineProxy(databaseDsn: string): Promise<LineProxy> {
       return void client.once('data', () => client.end(TOO_MANY));
     }
     const db = connect(Number(target.port || 5432), target.hostname);
+    let dead = false;
     for (const [from, to] of [
       [client, db],
       [db, client],
     ]) {
       sockets.add(from);
       from.on('data', (data) => {
-        if (state !== 'silent') to.write(data);
+        if (marker && from === client && data.includes(marker)) {
+          dead = true;
+          marker = undefined;
+        }
+        if (state !== 'silent' && !dead) to.write(data);
       });
       from.on('error', () => undefined);
       from.on('close', () => {
         sockets.delete(from);
-        to.destroy();
+        if (!dead) to.destroy();
       });
     }
   });
@@ -53,6 +62,9 @@ export async function lineProxy(databaseDsn: string): Promise<LineProxy> {
     set: (next) => {
       state = next;
       if (next === 'cut') cut();
+    },
+    silenceAt: (text) => {
+      marker = text;
     },
     close: async () => {
       cut();

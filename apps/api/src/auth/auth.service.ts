@@ -1,6 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import {
+  AuditEvent,
+  NewSession,
   SessionRecord,
   SessionRepository,
   UserRecord,
@@ -10,6 +12,7 @@ import { SecurityRepository } from '../app-db/security.repositories';
 import { AppConfig, DEFAULT_SESSION_ABSOLUTE_MS, DEFAULT_SESSION_IDLE_MS } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
+import { AttemptGate } from './attempt-gate';
 import { LoginLimiter } from './login-limiter';
 import { PasswordPolicyService } from './password-policy.service';
 import { PasswordService } from './password.service';
@@ -37,17 +40,24 @@ export type LoginResult =
   | { ok: true; token: string; user: UserRecord; session: SessionRecord }
   | {
       ok: false;
-      reason: 'invalid' | 'locked' | 'throttled' | 'disabled';
+      /** `changed`: the password was right, but the account changed before the session could be opened. */
+      reason: 'invalid' | 'locked' | 'throttled' | 'disabled' | 'changed';
       user?: UserRecord;
       /** True when this very failure triggered the lockout. */
       lockedNow?: boolean;
     };
+
+export type ChangePasswordResult =
+  | { ok: true; token: string; session: SessionRecord }
+  | { ok: false; reason: 'throttled' | 'changed' }
+  | { ok: false; reason: 'bad_current'; user?: UserRecord; locked?: boolean };
 
 /** Local-account authentication with opaque server-side sessions (AD-A3). */
 @Injectable()
 export class AuthService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Auth');
   readonly limiter: LoginLimiter;
+  private readonly gate = new AttemptGate();
   private purgeTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -120,6 +130,55 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** This account's turn to have a password checked; refused while it is locked. */
+  private async turn(userId: string, meanwhile?: () => Promise<void>) {
+    const { maxFailures } = await this.lockout();
+    return this.gate.enter(
+      userId,
+      async () => {
+        let user = await this.users.findById(userId);
+        const now = new Date();
+        if (user?.lockedUntil && user.lockedUntil <= now) {
+          await this.users.clearExpiredLock(userId, now); // lock expired: start counting from zero
+          user = await this.users.findById(userId);
+        }
+        if (!user) return null;
+        if (user.lockedUntil) return { value: user, refused: true as const };
+        return { value: user, left: maxFailures - user.failedCount };
+      },
+      meanwhile,
+    );
+  }
+
+  /** Counts a wrong password. The increment and the lock decision are one atomic statement. */
+  private async countFailure(user: UserRecord): Promise<boolean> {
+    const { maxFailures, lockMs } = await this.lockout();
+    const count = await this.users.recordFailure(
+      user.id,
+      new Date(Date.now() + lockMs),
+      maxFailures,
+    );
+    const lockedNow = count >= maxFailures;
+    if (lockedNow) this.log.warn(`account "${user.username}" locked after repeated failures`);
+    return lockedNow;
+  }
+
+  /** Charges one attempt to an address or a user; false when it has used up its attempts. */
+  private async charge(ipKey: string): Promise<boolean> {
+    await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
+    if (this.limiter.isBlocked(ipKey)) return false;
+    // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a right
+    // password refunds it.
+    this.limiter.recordFailure(ipKey);
+    await this.limiter.persistFailure(ipKey);
+    return true;
+  }
+
+  private async refund(ipKey: string): Promise<void> {
+    this.limiter.clear(ipKey);
+    await this.limiter.persistClear(ipKey);
+  }
+
   async login(
     username: string,
     password: string,
@@ -127,66 +186,61 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     userAgent: string | null,
   ): Promise<LoginResult> {
     const ipKey = ip ?? 'unknown';
-    await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
-    if (this.limiter.isBlocked(ipKey)) return { ok: false, reason: 'throttled' };
-    // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a successful
-    // login refunds it below.
-    this.limiter.recordFailure(ipKey);
-    await this.limiter.persistFailure(ipKey);
+    if (!(await this.charge(ipKey))) return { ok: false, reason: 'throttled' };
 
-    const user = await this.users.findByUsername(username);
-    if (!user) {
+    // taken before the password is checked: a revocation after this refuses the session
+    const mark = this.users.revocationMark();
+    const found = await this.users.findByUsername(username);
+    const turn = found
+      ? await this.turn(found.id, () => this.passwords.verifyDummy(password))
+      : null;
+    if (!turn) {
       await this.passwords.verifyDummy(password);
       return { ok: false, reason: 'invalid' };
     }
-
-    const now = new Date();
-    if (user.lockedUntil) {
-      if (user.lockedUntil > now) {
-        await this.passwords.verifyDummy(password);
-        return { ok: false, reason: 'locked', user };
+    // the stand-in check of a refused request has been made by then
+    if ('refused' in turn) return { ok: false, reason: 'locked', user: turn.value };
+    const user = turn.value;
+    try {
+      if (!(await this.passwords.verify(user.passwordHash, password))) {
+        const lockedNow = await this.countFailure(user);
+        return { ok: false, reason: 'invalid', user, lockedNow };
       }
-      await this.users.recordSuccess(user.id); // lock expired: start counting from zero
-    }
-
-    const good = await this.passwords.verify(user.passwordHash, password);
-    if (!good) {
-      // The increment and the lock decision are one atomic statement, so parallel guesses cannot
-      // all read "0 failures" and slip past the threshold.
-      const { maxFailures, lockMs } = await this.lockout();
-      const count = await this.users.recordFailure(
-        user.id,
-        new Date(Date.now() + lockMs),
-        maxFailures,
-      );
-      const lockedNow = count >= maxFailures;
-      if (lockedNow) this.log.warn(`account "${user.username}" locked after repeated failures`);
-      return { ok: false, reason: 'invalid', user, lockedNow };
+    } finally {
+      turn.done();
     }
     // Disabled accounts get the same answer as a wrong password.
     if (user.disabled) return { ok: false, reason: 'disabled', user };
 
-    await this.users.recordSuccess(user.id);
-    this.limiter.clear(ipKey);
-    await this.limiter.persistClear(ipKey);
-    return { ok: true, ...(await this.openSession(user, ip, userAgent, now)) };
+    const { token, row } = await this.newSession(user.id, ip, userAgent);
+    const session = await this.users.openSession(row, {
+      passwordHash: user.passwordHash,
+      mark,
+    });
+    if (!session) return { ok: false, reason: 'changed', user };
+    await this.refund(ipKey);
+    // the right password: the wrong ones counted against this user's own password change are forgotten too
+    await this.refund(`own:${user.id}`);
+    return { ok: true, token, user, session };
   }
 
-  private async openSession(
-    user: UserRecord,
+  private async newSession(
+    userId: string,
     ip: string | null,
     userAgent: string | null,
-    now: Date,
-  ): Promise<{ token: string; user: UserRecord; session: SessionRecord }> {
+  ): Promise<{ token: string; row: NewSession }> {
     const token = randomBytes(32).toString('base64url');
-    const session = await this.sessions.create({
-      tokenHash: hashToken(token),
-      userId: user.id,
-      expiresAt: new Date(now.getTime() + Math.min(await this.effectiveIdleMs(), this.absoluteMs)),
-      ip,
-      userAgent: userAgent?.slice(0, 300) ?? null,
-    });
-    return { token, user, session };
+    const life = Math.min(await this.effectiveIdleMs(), this.absoluteMs);
+    return {
+      token,
+      row: {
+        tokenHash: hashToken(token),
+        userId,
+        expiresAt: new Date(Date.now() + life),
+        ip,
+        userAgent: userAgent?.slice(0, 300) ?? null,
+      },
+    };
   }
 
   /**
@@ -240,33 +294,49 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   /**
    * Self-service password change: needs the current password. Every session of the user is revoked
    * (including this one) and a fresh session token is issued, so a token that leaked before the
-   * change is dead and the caller keeps working with the new one. 'bad_current' when the current
-   * password is wrong.
+   * change is dead and the caller keeps working with the new one. `audit` is written with the change.
+   * `bad_current`: wrong current password or a locked account. `changed`: the account changed meanwhile.
    */
   async changePassword(
     userId: string,
+    sessionId: string,
     currentPassword: string,
     newPassword: string,
     ip: string | null,
     userAgent: string | null,
-  ): Promise<{ ok: true; token: string; session: SessionRecord } | { ok: false }> {
-    const user = await this.users.findById(userId);
-    if (!user) return { ok: false };
+    audit: AuditEvent,
+  ): Promise<ChangePasswordResult> {
+    // counted for the user, not the address: these must not stop others behind the same address from signing in
+    const key = `own:${userId}`;
+    if (!(await this.charge(key))) return { ok: false, reason: 'throttled' };
     // A stolen session must not be a free oracle for the current password: wrong guesses count
     // against the same lockout as login, and a locked account cannot change its password.
-    if (user.lockedUntil && user.lockedUntil > new Date()) return { ok: false };
-    if (!(await this.passwords.verify(user.passwordHash, currentPassword))) {
-      const { maxFailures, lockMs } = await this.lockout();
-      await this.users.recordFailure(user.id, new Date(Date.now() + lockMs), maxFailures);
-      return { ok: false };
+    const turn = await this.turn(userId);
+    if (!turn) return { ok: false, reason: 'bad_current' };
+    if ('refused' in turn)
+      return { ok: false, reason: 'bad_current', user: turn.value, locked: true };
+    const user = turn.value;
+    try {
+      if (!(await this.passwords.verify(user.passwordHash, currentPassword))) {
+        const locked = await this.countFailure(user);
+        return { ok: false, reason: 'bad_current', user, locked };
+      }
+    } finally {
+      turn.done();
     }
+    await this.refund(key);
     // after the current password is proven (no oracle): length, deny list and reuse; throws 400 with the reason
     await this.policy.assertAllowed(newPassword, user);
     const newHash = await this.passwords.hash(newPassword);
-    await this.users.setPassword(userId, newHash);
+    const { token, row } = await this.newSession(userId, ip, userAgent);
+    const session = await this.users.changeOwnPassword(
+      row,
+      { passwordHash: user.passwordHash, sessionId },
+      newHash,
+      audit,
+    );
+    if (!session) return { ok: false, reason: 'changed' };
     await this.policy.remember(userId, newHash);
-    await this.sessions.deleteForUser(userId);
-    const { token, session } = await this.openSession(user, ip, userAgent, new Date());
     return { ok: true, token, session };
   }
 

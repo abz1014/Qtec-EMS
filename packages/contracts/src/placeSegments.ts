@@ -90,3 +90,88 @@ export function placeSegments(
   }
   return out;
 }
+
+const live = (links: Iterable<PlaceLink>): PlaceLink[] =>
+  [...links].filter((l) => !l.undoneAt);
+
+/** Every instant at which the meter at some place changes: the ends and the starts of the links, oldest first. */
+export function placeCuts(links: Iterable<PlaceLink>): number[] {
+  const all = live(links).flatMap((l) => [ms(l.oldEndAt), ms(l.newStartAt)]);
+  return [...new Set(all)].sort((a, b) => a - b);
+}
+
+/** The meters that were at the place of `deviceId` before it, newest first. */
+export function metersBefore(
+  deviceId: string,
+  links: Iterable<PlaceLink>,
+): string[] {
+  const startedBy = new Map(live(links).map((l) => [l.newDeviceId, l]));
+  const out: string[] = [];
+  let link = startedBy.get(deviceId);
+  while (
+    link &&
+    link.oldDeviceId !== deviceId &&
+    !out.includes(link.oldDeviceId)
+  ) {
+    out.push(link.oldDeviceId);
+    link = startedBy.get(link.oldDeviceId);
+  }
+  return out;
+}
+
+/** True when `t` lies between two meters of the place whose current meter is `deviceId`: no meter was there. */
+export function inPlaceGap(
+  deviceId: string,
+  links: Iterable<PlaceLink>,
+  t: number,
+): boolean {
+  const list = live(links);
+  const chain = new Set([deviceId, ...metersBefore(deviceId, list)]);
+  return list.some(
+    (l) =>
+      chain.has(l.newDeviceId) && t >= ms(l.oldEndAt) && t < ms(l.newStartAt),
+  );
+}
+
+export interface PlacesAt<N> {
+  /** The tree with, at every place, the meter that was there. */
+  nodes: N[];
+  /** Old meters now standing at a place: in service there, whatever their own record says. */
+  standing: string[];
+  /** Current meters whose place has no meter in this time (between two): still expected, and not measured. */
+  gaps: string[];
+}
+
+/**
+ * The tree as it was in `[from, to)`, a window that holds none of `placeCuts(links)` and none of the retirement
+ * dates. A meter node holds the newest meter of its place; a node whose meter no link leads to is left as it is.
+ * Without links the same nodes come back.
+ */
+export function nodesAt<N extends { kind: string; deviceId?: string | null }>(
+  nodes: readonly N[],
+  links: Iterable<PlaceLink>,
+  retirement: ReadonlyMap<string, RetirementLike>,
+  from: number,
+  to: number,
+): PlacesAt<N> {
+  const list = live(links);
+  const ended = new Set(list.map((l) => l.oldDeviceId));
+  const current = new Set(
+    list.map((l) => l.newDeviceId).filter((d) => !ended.has(d)),
+  );
+  const standing: string[] = [];
+  const gaps: string[] = [];
+  const out = nodes.map((n) => {
+    const id = n.kind === "meter" ? n.deviceId : null;
+    if (!id || !current.has(id)) return n;
+    const there = placeSegments(id, list, retirement, from, to)[0]?.deviceId;
+    if (there === undefined) {
+      if (inPlaceGap(id, list, from)) gaps.push(id);
+      return n;
+    }
+    if (there === id) return n;
+    standing.push(there);
+    return { ...n, deviceId: there };
+  });
+  return { nodes: out, standing, gaps };
+}

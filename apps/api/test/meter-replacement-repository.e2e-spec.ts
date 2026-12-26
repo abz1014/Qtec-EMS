@@ -107,12 +107,14 @@ describe('meter replacement repository', () => {
     await sql('ALTER TABLE app.meter_replacement RENAME TO meter_replacement_gone');
     // the missing table is asked about, never read, so the server logs no error
     const query = jest.spyOn(db, 'query');
-    expect(await repo.list('s1')).toBe('not_available');
+    // as after a restart: a repository that saw the table does not ask again
+    const older = new PgMeterReplacementRepository(db);
+    expect(await older.list('s1')).toBe('not_available');
     expect(query.mock.calls.map(([text]) => text)).toEqual([
       expect.stringContaining('to_regclass'),
     ]);
     query.mockRestore();
     await sql('CREATE TABLE app.meter_replacement (site_id text)');
-    await expect(repo.list('s1')).rejects.toMatchObject({ code: '42703' });
+    await expect(older.list('s1')).rejects.toMatchObject({ code: '42703' });
   });
 });

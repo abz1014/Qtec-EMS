@@ -15,6 +15,12 @@ import { z } from "zod";
 import type { BillingPeriod, BillingSettings } from "./billingPeriods";
 import { utilityIncomerDeviceIds } from "./demand";
 import type { HierarchyNode, SupplyType } from "./hierarchy";
+import {
+  metersBefore,
+  nodesAt,
+  placeCuts,
+  type PlaceLink,
+} from "./placeSegments";
 import { calendarDateProblem } from "./productionCalendar";
 import { retiredIdsForWindow } from "./retirement";
 import { MDI_MAX_KW } from "./settings";
@@ -130,6 +136,32 @@ export function unassignedIncomerDeviceIds(
   return utilityIncomers.filter((d) => !assigned.has(d));
 }
 
+/**
+ * An assignment means the place (F-11, R5-3): a meter that took over, or gave way, belongs to the same bill as the
+ * meter of its place that is assigned. A meter assigned in its own name keeps that; of several assigned meters of one
+ * place the newest passes it on. Without links the same assignments come back.
+ */
+export function assignedByPlace<
+  C extends { assignedDeviceIds: readonly string[] },
+>(connections: readonly C[], links: readonly PlaceLink[]): C[] {
+  const ended = new Set(
+    links.filter((l) => !l.undoneAt).map((l) => l.oldDeviceId),
+  );
+  const chains = links
+    .filter((l) => !l.undoneAt && !ended.has(l.newDeviceId))
+    .map((l) => [l.newDeviceId, ...metersBefore(l.newDeviceId, links)]);
+  const own = new Set(connections.flatMap((c) => c.assignedDeviceIds));
+  return connections.map((c) => {
+    const ids = [...c.assignedDeviceIds];
+    for (const chain of chains) {
+      const holder = chain.find((d) => own.has(d));
+      if (holder && c.assignedDeviceIds.includes(holder))
+        ids.push(...chain.filter((d) => !own.has(d)));
+    }
+    return { ...c, assignedDeviceIds: ids };
+  });
+}
+
 type Nodes = Parameters<typeof utilityIncomerDeviceIds>[0];
 
 /** What the incomer rules need of a meter. */
@@ -144,27 +176,39 @@ export interface IncomerDevice {
  * utility supply), cut at each retirement date inside the window as the demand figure is. A meter changed part-way
  * through is therefore listed with the one that took over: each counts for its own part only, so B5 cuts there too.
  * `unmetered` are the places with meters but no Total meter; they are in no bill.
+ * With `links` (F-11) an incomer means the place: the period lists the meter that was there in each part of it.
  */
 export function incomersInWindow(
   nodes: Nodes,
   devices: readonly IncomerDevice[],
   from: number,
   to: number,
+  links: readonly PlaceLink[] = [],
 ): { utility: string[]; unmetered: string[] } {
+  const meters = new Map(devices.map((d) => [d.id, d]));
   const retiring = new Set(
     devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id),
   );
-  const cuts = devices
-    .filter((d) => retiring.has(d.id))
-    .map((d) => Date.parse(d.retiredAt!))
-    .filter((t) => t > from && t < to);
+  const cuts = [
+    ...devices
+      .filter((d) => retiring.has(d.id))
+      .map((d) => Date.parse(d.retiredAt!)),
+    ...placeCuts(links),
+  ].filter((t) => t > from && t < to);
   const edges = [from, ...[...new Set(cuts)].sort((a, b) => a - b), to];
   const utility = new Set<string>();
   const unmetered = new Set<string>();
   for (let i = 0; i + 1 < edges.length; i++) {
     const gone = retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!);
-    const src = utilityIncomerDeviceIds(nodes, gone, retiring);
-    for (const d of src.utility) utility.add(d);
+    const at = nodesAt(nodes, links, meters, edges[i]!, edges[i + 1]!);
+    for (const d of [...at.standing, ...at.gaps]) gone.delete(d);
+    // as in the demand figure: a standing meter takes no turn from a total retired beside the place
+    const leaving = new Set(
+      [...retiring].filter((d) => !at.standing.includes(d)),
+    );
+    const src = utilityIncomerDeviceIds(at.nodes, gone, leaving);
+    // a place between two meters has no meter to list
+    for (const d of src.utility) if (!at.gaps.includes(d)) utility.add(d);
     for (const u of src.unmetered) unmetered.add(u.name);
   }
   return { utility: [...utility].sort(), unmetered: [...unmetered].sort() };
@@ -178,6 +222,7 @@ export function incomersInWindow(
 export function siteIncomers(
   nodes: Nodes,
   devices: readonly IncomerDevice[],
+  links: readonly PlaceLink[] = [],
 ): {
   deviceId: string;
   supplyType: SupplyType;
@@ -191,20 +236,31 @@ export function siteIncomers(
     .map((d) => Date.parse(d.retiredAt!));
   const edges = [
     0,
-    ...[...new Set(dates)].sort((a, b) => a - b),
+    ...[...new Set([...dates, ...placeCuts(links)])].sort((a, b) => a - b),
     Number.MAX_SAFE_INTEGER,
   ];
+  const meters = new Map(devices.map((d) => [d.id, d]));
+  /** An old meter of a place ends where its link says, whatever its own record says. */
+  const ends = new Map(
+    links
+      .filter((l) => !l.undoneAt)
+      .map((l) => [l.oldDeviceId, new Date(l.oldEndAt).toISOString()]),
+  );
   const found = new Map<string, SupplyType>();
-  const take = (gone: ReadonlySet<string>, only?: string) => {
-    const src = utilityIncomerDeviceIds(nodes, gone, retiring);
+  const take = (gone: ReadonlySet<string>, only?: string, tree = nodes) => {
+    const src = utilityIncomerDeviceIds(tree, gone, retiring);
     for (const e of src.excluded)
       if (!only || e.deviceId === only)
         found.set(e.deviceId, e.supplyType as SupplyType);
     for (const d of src.utility)
       if ((!only || d === only) && !found.has(d)) found.set(d, "utility");
   };
-  for (let i = 0; i + 1 < edges.length; i++)
-    take(retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!));
+  for (let i = 0; i + 1 < edges.length; i++) {
+    const gone = retiredIdsForWindow(devices, edges[i]!, edges[i + 1]!);
+    const at = nodesAt(nodes, links, meters, edges[i]!, edges[i + 1]!);
+    for (const d of [...at.standing, ...at.gaps]) gone.delete(d);
+    take(gone, undefined, at.nodes);
+  }
 
   const undated = devices
     .filter((d) => !d.enabled && !d.retiredAt)
@@ -228,7 +284,9 @@ export function siteIncomers(
   return [...found.keys()].sort().map((deviceId) => ({
     deviceId,
     supplyType: found.get(deviceId)!,
-    retiredAt: retiring.has(deviceId) ? retiredAt.get(deviceId)! : null,
+    retiredAt:
+      ends.get(deviceId) ??
+      (retiring.has(deviceId) ? retiredAt.get(deviceId)! : null),
   }));
 }
 

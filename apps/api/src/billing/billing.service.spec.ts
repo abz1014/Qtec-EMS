@@ -6,6 +6,7 @@ import {
 import type { HierarchyRepository } from '../app-db/app.repositories';
 import type { HistoryRepository } from '../history/history.repository';
 import { BillingService } from './billing.service';
+import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 
 /** SQL Server (frozen, OD-09): every billing call is a clean 409, never a 500. */
 describe('utility connections on SQL Server', () => {
@@ -15,6 +16,7 @@ describe('utility connections on SQL Server', () => {
       listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
     } as unknown as HierarchyRepository,
     {} as HistoryRepository,
+    new UnsupportedMeterReplacementRepository(),
   );
 
   it.each([
@@ -82,6 +84,7 @@ describe('the meters of the running bill', () => {
         device('fd1', null),
       ],
     } as unknown as HistoryRepository,
+    new UnsupportedMeterReplacementRepository(),
   );
 
   it.each([
@@ -130,6 +133,7 @@ describe('what the warnings and today are read from', () => {
           { id: 'd', name: 'd', enabled: supplyType === undefined, retired_at: null },
         ],
       } as unknown as HistoryRepository,
+      new UnsupportedMeterReplacementRepository(),
     );
   const at = Date.parse('2026-06-15T07:00:00Z');
 
@@ -180,6 +184,7 @@ describe('a refusal of the database', () => {
         listSites: async () => [{ id: 's1', timezone: 'Asia/Karachi' }],
       } as unknown as HierarchyRepository,
       {} as HistoryRepository,
+      new UnsupportedMeterReplacementRepository(),
     );
 
   it.each([
@@ -231,6 +236,7 @@ describe('a moved meter with no retirement date', () => {
     {
       listDevices: async () => [{ id: 'd', name: 'Grid B', enabled: false, retired_at: null }],
     } as unknown as HistoryRepository,
+    new UnsupportedMeterReplacementRepository(),
   );
 
   it('is reported as still in the hierarchy, not as missing a date', async () => {

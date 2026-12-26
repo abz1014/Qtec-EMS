@@ -44,6 +44,7 @@ export class PgStatsRepository extends StatsRepository {
               min(s.min) AS min,
               max(s.max) AS max,
               sum(s.avg * s.n_good) / NULLIF(sum(s.n_good), 0) AS avg,
+              sum(s.n_good)::float8 AS n,
               (array_agg(s.bucket ORDER BY s.min ASC, s.bucket ASC))[1] AS min_at,
               (array_agg(s.bucket ORDER BY s.max DESC, s.bucket ASC))[1] AS max_at
          FROM ${table} s
