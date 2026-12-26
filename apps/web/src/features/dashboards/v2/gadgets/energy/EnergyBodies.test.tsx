@@ -182,6 +182,123 @@ describe('energy gadgets', () => {
     });
   });
 
+  it('energy_pf_combo: no power factor where the meter of a place had no kvarh counter', async () => {
+    stubApi(null);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.searchParams.get('tagKey') !== 'e_react_del') return res;
+      const body = await res.json();
+      const from = body.devices[0].series[1].ts;
+      body.devices[0].noCounter = [{ from, to: u.searchParams.get('to'), deviceId: 'a' }];
+      return json(body);
+    });
+    const register = vi.fn();
+    mount(doc({ type: 'energy_pf_combo', period: 'last_7d' }), register);
+    expect(
+      await screen.findByText(
+        'a left out in 6 of 7 intervals: the new meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+    const table = register.mock.calls.at(-1)![1] as { headers: string[]; rows: unknown[][] };
+    expect(table.headers.slice(4)).toEqual([
+      'kWh used for power factor',
+      'kvarh used for power factor',
+    ]);
+    expect(table.rows[0]!.slice(1)).toEqual([800, 600, 0.8, 800, 600]);
+    expect(table.rows[1]!.slice(1)).toEqual([800, 600, null, null, null]);
+    const d = chart.calls.at(-1)!.data as {
+      bars: Array<{ data: Array<number | null> }>;
+      lines: Array<{ data: Array<number | null> }>;
+    };
+    expect([d.bars[0]!.data[1], d.lines[0]!.data[0], d.lines[0]!.data[1]]).toEqual([
+      800,
+      0.8,
+      null,
+    ]);
+  });
+
+  it('energy_pf_combo: the note counts the intervals that have begun, not the whole period', async () => {
+    stubApi(null);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.searchParams.get('tagKey') !== 'e_react_del') return res;
+      const body = await res.json();
+      body.devices[0].noCounter = [
+        { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
+      ];
+      return json(body);
+    });
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }));
+    // 1 to 3 December have begun; with no figure at all nothing is said about a used part
+    expect(
+      await screen.findByText(
+        'a left out in 3 of 3 intervals: the new meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('energy_pf_combo: several places and no figure: no word about a used part', async () => {
+    stubApi(null, ['a', 'b']);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.pathname !== '/api/v1/energy/nodes') return res;
+      const body = await res.json();
+      const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+      const [a] = body.devices;
+      // B has kWh and no kvarh reading; A is left out all the time
+      body.devices = [a, { ...a, deviceId: 'b', series: reactive ? [] : a.series }];
+      if (reactive)
+        a.noCounter = [
+          { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
+        ];
+      return json(body);
+    });
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }));
+    expect(
+      await screen.findByText(
+        'a left out in 3 of 3 intervals: the new meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('energy_pf_combo: the kvarh column keeps what the other meter measured while one is left out', async () => {
+    stubApi(null, ['a', 'b']);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.pathname !== '/api/v1/energy/nodes') return res;
+      const body = await res.json();
+      const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+      const [a] = body.devices;
+      const b = { ...a, deviceId: 'b' };
+      body.devices = [a, b];
+      if (reactive) {
+        // A had no kvarh counter on the first day, so the API sends no kvarh for it there
+        const [first, second] = a.series;
+        a.series = [{ ...first, energy: null }, second];
+        a.noCounter = [{ from: first.ts, to: second.ts, deviceId: 'a' }];
+      }
+      return json(body);
+    });
+    const register = vi.fn();
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }), register);
+    await vi.waitFor(() => expect(register.mock.calls.at(-1)?.[1]).toBeTruthy());
+    const table = register.mock.calls.at(-1)![1] as {
+      headers: string[];
+      rows: Array<Array<number | string | null>>;
+    };
+    expect(table.headers[2]).toBe('kvarh');
+    // the first day is B's 600 kvarh alone, the second both
+    expect(table.rows.slice(0, 3).map((r) => r[2])).toEqual([600, 1200, null]);
+  });
+
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
     stubApi(null, ['a', 'b']);
     mount(doc({ type: 'demand_mdi', period: 'last_7d' }));

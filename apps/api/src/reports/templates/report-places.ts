@@ -225,10 +225,11 @@ export async function noReactive(
     const meters = new Map<string, RetirementLike>(
       snap.devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retiredAt ?? null }]),
     );
-    const all = places.flatMap((id) => [id, ...metersBefore(id, links)]);
-    const has = new Set(await abortable(signal, () => ports.countersOf!(all, tagKey, signal)));
     const name = nameOf(snap);
     for (const id of places) {
+      // the meters of this place, the newest first
+      const mine = [id, ...metersBefore(id, links)];
+      const has = new Set(await abortable(signal, () => ports.countersOf!(mine, tagKey, signal)));
       const parts = placeSegments(id, links, meters, win.from, win.to);
       const without = parts.filter((p) => !has.has(p.deviceId));
       if (without.length === 0 || without.length === parts.length) continue;
