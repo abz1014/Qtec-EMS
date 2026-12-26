@@ -96,13 +96,27 @@ Describe 'guards' {
         $lim.ClosePairSeconds | Should Be 5
         Get-ClosePairQuery "time >= 'a'" $lim.ClosePairSeconds | Should Match "time > p AND time - p < interval '5 seconds'"
         $pairs = @(, @('mtr-10', 'e_act_del', '1798261239.557', '0.771', '22'))
-        $c = New-DuplicateCheck -Doubled 0 -Pairs $pairs -Limits $lim
+        $c = New-DuplicateCheck -Doubled 0 -Pairs $pairs -Drills @() -EndUtc (At 60) -Limits $lim
         $c.verdict | Should Be 'PASS'
         $c.detail | Should Match 'found 0, allowed 0'
         $c.detail | Should Match 'Note, not a fail: 22 pair\(s\) of readings less than 5 s apart'
         $c.detail | Should Match 'mtr-10 e_act_del at 2026-12-26T05:00:39.557Z \(0.771 s\)'
-        (New-DuplicateCheck -Doubled 0 -Pairs @() -Limits $lim).detail | Should Be 'found 0, allowed 0'
-        (New-DuplicateCheck -Doubled 1 -Pairs @() -Limits $lim).verdict | Should Be 'FAIL'
+        (New-DuplicateCheck -Doubled 0 -Pairs @() -Drills @() -EndUtc (At 60) -Limits $lim).detail | Should Be 'found 0, allowed 0'
+        (New-DuplicateCheck -Doubled 1 -Pairs @() -Drills @() -EndUtc (At 60) -Limits $lim).verdict | Should Be 'FAIL'
+        Get-ClosePairQuery "time >= 'a'" 5 | Should Not Match 'LIMIT 5;'
+    }
+    It 'says in the note how many close pairs are far from any drill' {
+        $lim = Get-DefaultLimits
+        $epoch = { param($m) [string]([long]((At $m) - [datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).TotalSeconds) }
+        $d = [pscustomobject]@{ kind = 'meter'; unit = 11; status = 'done'; startedUtc = (Format-Utc (At 10)); restoredUtc = (Format-Utc (At 40)); recoveredUtc = (Format-Utc (At 41)) }
+        # in the drill, just after it, far from it, and another meter while mtr-11's drill ran
+        $pairs = @(@('mtr-11', 'e', (& $epoch 40), '0.7', '4'), @('mtr-11', 'e', (& $epoch 42), '0.7', '4'), @('mtr-11', 'e', (& $epoch 50), '0.7', '4'), @('mtr-12', 'e', (& $epoch 20), '0.7', '4'))
+        $c = New-DuplicateCheck -Doubled 0 -Pairs $pairs -Drills @($d) -EndUtc (At 60) -Limits $lim
+        $c.verdict | Should Be 'PASS'
+        $c.detail | Should Match '4 pair\(s\) of readings less than 5 s apart'
+        $c.detail | Should Match '2 of them far from any drill'
+        # those far from a drill are named first
+        $c.detail | Should Match 'for example mtr-11 e at 2027-01-01T09:50:00.000Z \(0.7 s\), mtr-12 e'
     }
     It 'says in words when the only FAIL is that no timed job ran' {
         $lim = Get-DefaultLimits
@@ -112,7 +126,11 @@ Describe 'guards' {
         $t | Should Match '# Rehearsal result: FAIL'
         $t | Should Match $words
         $t | Should Match 'no free background workers'
+        $t | Should Not Match 'real fault'
         New-ResultText -Checks @($jobs, (New-Check a a 'FAIL')) -Info @{ Mode = 'Real' } -Limits $lim | Should Not Match $words
+        $real = New-ResultText -Checks @($jobs) -Info @{ Mode = 'Real' } -Limits $lim
+        $real | Should Match 'On the rehearsal PC this is a real fault\.'
+        $real | Should Not Match 'free background workers'
         $jobs.detail = 'a (job 1) is switched off; b (job 2) never ran during the run'
         New-ResultText -Checks @($jobs) -Info @{ Mode = 'Real' } -Limits $lim | Should Not Match $words
     }
@@ -583,6 +601,27 @@ Describe 'verdict: memory, health, counts, drills, overall' {
         (Test-DrillAlarm -Drill $off -Alarms @($a) -Limits $lim).verdict | Should Be 'PASS'
         $a.kind = 'stale'
         (Test-DrillAlarm -Drill $off -Alarms @($a) -Limits $lim).verdict | Should Be 'FAIL'
+    }
+    It 'fails an alarm raised too late: after the notice limit and the slack, or after the meter answered' {
+        $s = { param($raised) (Test-DrillAlarm -Drill $off -Alarms @(New-Alarm 'sys.comm_lost' 'mtr-11' $raised 41.5) -Limits $lim) }
+        # 30 s to notice and 120 s slack after the meter went silent at minute 10; it answers again at minute 40
+        (& $s (10 + 149 / 60)).verdict | Should Be 'PASS'
+        (& $s (10 + 151 / 60)).verdict | Should Be 'FAIL'
+        $late = & $s 39
+        $late.verdict | Should Be 'FAIL'
+        $late.detail | Should Match 'more than 150 s after'
+        $short = $off.PSObject.Copy(); $short.restoredUtc = Format-Utc (At 11); $short.recoveredUtc = Format-Utc (At 12)
+        $after = Test-DrillAlarm -Drill $short -Alarms @(New-Alarm 'sys.comm_lost' 'mtr-11' 11.5 12.5) -Limits $lim
+        $after.verdict | Should Be 'FAIL'
+        $after.detail | Should Match 'after the meters were answering again'
+    }
+    It 'fails a line down alarm raised too late' {
+        $n = $off.PSObject.Copy(); $n.kind = 'network'; $n.unit = $null
+        $s = { param($raised) (Test-DrillAlarm -Drill $n -Alarms @(New-Alarm 'sys.line_down' '' $raised 41.5) -Limits $lim) }
+        (& $s (10 + 419 / 60)).verdict | Should Be 'PASS'
+        (& $s (10 + 421 / 60)).verdict | Should Be 'FAIL'
+        $n.restoredUtc = Format-Utc (At 16); $n.recoveredUtc = Format-Utc (At 17)
+        (Test-DrillAlarm -Drill $n -Alarms @(New-Alarm 'sys.line_down' '' 16.5 17.5) -Limits $lim).verdict | Should Be 'FAIL'
     }
     It 'wants the line down alarm in the network drill' {
         $n = $off.PSObject.Copy(); $n.kind = 'network'; $n.unit = $null

@@ -211,27 +211,35 @@ SELECT (SELECT count(*) FROM (SELECT 1 FROM ($(Get-RunReadings $InRun)) r JOIN t
      + (SELECT count(*) FROM (SELECT 1 FROM event WHERE $InRun GROUP BY device_id, kind, time HAVING count(*) > 1) c);
 "@
 }
-# Readings of one value close together but not at the same time: the first 5, each with the number of all of them.
+# Readings of one value close together but not at the same time, each with the number of all of them.
 function Get-ClosePairQuery {
     param([string]$InRun, [int]$Seconds)
     return @"
 SELECT t.device_id, t.key, extract(epoch FROM p), extract(epoch FROM time - p), count(*) OVER () FROM (
   SELECT tag_id, time, lag(time) OVER (PARTITION BY tag_id ORDER BY time) AS p FROM ($(Get-RunReadings $InRun)) r) g
   JOIN tag t ON t.id = g.tag_id
- WHERE time > p AND time - p < interval '$Seconds seconds' ORDER BY p, t.device_id, t.key LIMIT 5;
+ WHERE time > p AND time - p < interval '$Seconds seconds' ORDER BY p, t.device_id, t.key LIMIT 10000;
 "@
 }
 function New-DuplicateCheck {
-    param([long]$Doubled, [AllowEmptyCollection()][object[]]$Pairs, $Limits)  # pairs: @(device, key, epoch, seconds, total)
+    # pairs: @(device, key, epoch, seconds, total). "Far from any drill": not between the start and the recovery of a
+    # drill of that meter, widened by the gap limit. The count is only told, it changes no verdict.
+    param([long]$Doubled, [AllowEmptyCollection()][object[]]$Pairs, [AllowEmptyCollection()][object[]]$Drills, [datetime]$EndUtc, $Limits)
     $c = Test-Count 'duplicates' 'No duplicate readings or events' $Doubled $Limits.MaxDuplicates
     $rows = @($Pairs | Where-Object { $_ })
     if ($rows.Count) {
         $inv = [Globalization.CultureInfo]::InvariantCulture
-        $named = @($rows | ForEach-Object {
-                $at = ([datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).AddTicks([long]([decimal]::Parse($_[2], $inv) * 10000000))
-                "$($_[0]) $($_[1]) at $(Format-Utc $at) ($([math]::Round([double]::Parse($_[3], $inv), 3).ToString($inv)) s)"
-            })
-        $c.detail += ". Note, not a fail: $($rows[0][4]) pair(s) of readings less than $($Limits.ClosePairSeconds) s apart (two readings, not a doubled one), for example $($named -join ', ')"
+        $windows = Get-Windows -Drills $Drills -Kinds @('collector', 'api', 'database', 'network', 'meter', 'power', 'cable') -PadSeconds ([int]$Limits.GapLimitSeconds) -EndUtc $EndUtc
+        $far = @(); $near = @()
+        foreach ($r in $rows) {
+            $at = ([datetime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).AddTicks([long]([decimal]::Parse($r[2], $inv) * 10000000))
+            $text = "$($r[0]) $($r[1]) at $(Format-Utc $at) ($([math]::Round([double]::Parse($r[3], $inv), 3).ToString($inv)) s)"
+            if (Test-InWindows $at $at $windows ($r[0] -replace '^mtr-', '')) { $near += $text } else { $far += $text }
+        }
+        $total = [long]$rows[0][4]
+        $of = if ($total -gt $rows.Count) { " of the first $($rows.Count)" } else { ' of them' }
+        $named = @(@($far) + @($near) | Select-Object -First 5)
+        $c.detail += ". Note, not a fail: $total pair(s) of readings less than $($Limits.ClosePairSeconds) s apart (two readings, not a doubled one), $($far.Count)$of far from any drill, for example $($named -join ', ')"
     }
     return $c
 }
@@ -708,6 +716,7 @@ function Test-DrillAlarm {
     $slack = $Limits.AlarmSlackSeconds
     $from = ConvertTo-Utc $Drill.startedUtc
     $back = ConvertTo-Utc $Drill.restoredUtc
+    $notice = [int]$(if ($Drill.kind -eq 'meter') { $Limits.CommFailLimitSeconds } else { $Limits.LineDownLimitSeconds }) + [int]$slack
     $until = (ConvertTo-Utc $Drill.recoveredUtc).AddSeconds($slack)
     # "Communication lost" comes from whichever rule of that kind is in force: the built-in one, or the
     # "Communication loss" rule in the database, which replaces it.
@@ -720,6 +729,10 @@ function Test-DrillAlarm {
         return New-Check $id $name 'FAIL' 'no alarm was raised'
     }
     if ($rows.Count -gt 1) { return New-Check $id $name 'FAIL' "$($rows.Count) alarms instead of one" }
+    # provisional: raised within the notice limit of the drill plus the slack, and while the meters were silent
+    $raised = $rows[0].startedUtc
+    if (($raised - $from).TotalSeconds -gt $notice) { return New-Check $id $name 'FAIL' "the alarm was raised only at $(Format-Utc $raised), more than $notice s after the meters stopped answering" }
+    if ($raised -gt $back) { return New-Check $id $name 'FAIL' "the alarm was raised at $(Format-Utc $raised), after the meters were answering again" }
     $cleared = $rows[0].clearedUtc
     if ($null -eq $cleared) { return New-Check $id $name 'FAIL' 'the alarm was never cleared' }
     if ($cleared -lt $back) { return New-Check $id $name 'FAIL' "the alarm was cleared at $(Format-Utc $cleared), while the meters were still silent" }
@@ -864,7 +877,9 @@ function New-ResultText {
     $t = @("# Rehearsal result: $overall", '', "**What to do next:** $($next[$overall])", '', 'All times are UTC.', '')
     # said in words, because a server without free background workers fails only this, whatever the EMS does
     $failed = @($Checks | Where-Object { $_.verdict -eq 'FAIL' })
-    if ($failed.Count -eq 1 -and $failed[0].id -eq 'jobs' -and -not @($failed[0].detail -split '; ' | Where-Object { $_ -notmatch 'never ran during the run$' }).Count) {
+    if ($Info.Mode -eq 'Real') {
+        if (@($failed | Where-Object { $_.id -eq 'jobs' }).Count) { $t += @('Timed jobs failed. On the rehearsal PC this is a real fault.', '') }
+    } elseif ($failed.Count -eq 1 -and $failed[0].id -eq 'jobs' -and -not @($failed[0].detail -split '; ' | Where-Object { $_ -notmatch 'never ran during the run$' }).Count) {
         $t += @('The only FAIL is the timed jobs: the jobs named below never ran during the run. A database server with no free background workers does that (the shared test server of the developers is one). Every other check passed or is marked NOT CHECKED.', '')
     }
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }

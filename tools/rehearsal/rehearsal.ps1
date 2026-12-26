@@ -572,7 +572,7 @@ function Get-Checks {
 
     $dup = Invoke-Sql (Get-DuplicateQuery $inRun)
     $pairRows = Invoke-Sql (Get-ClosePairQuery $inRun $lim.ClosePairSeconds)
-    $checks += New-DuplicateCheck -Doubled ([long]$dup[0][0]) -Pairs $pairRows -Limits $lim
+    $checks += New-DuplicateCheck -Doubled ([long]$dup[0][0]) -Pairs $pairRows -Drills $drills -EndUtc $end -Limits $lim
 
     foreach ($g in @(@{ table = 'counter_reading'; key = 'e_act_del'; id = 'gaps'; name = 'No gaps in the energy counters outside the drills' },
             @{ table = 'sample'; key = 'p_total'; id = 'gaps-power'; name = 'No gaps in the power readings outside the drills' })) {
