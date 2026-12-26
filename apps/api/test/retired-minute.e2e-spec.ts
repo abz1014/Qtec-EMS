@@ -227,6 +227,33 @@ describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
     expect(old[0]![1]).toBeCloseTo(40, 6);
   });
 
+  /** kWh of one meter that starts at `start`, over one period. */
+  const since = async (id: number, start: string, from: string, to: string) =>
+    (await repo.readSpans([{ id, start: z(start) }], z(from), z(to), 'hour')).reduce(
+      (a, r) => a + Number(r.energy) / 1000,
+      0,
+    );
+
+  it('a start on a whole hour splits a one-row gap too', async () => {
+    // of the gap row, 50 kWh lie after 10:00, and 10 kWh were read from 10:50 to 11:00
+    expect(await since(oldId, '10:00', '04:00', '11:00')).toBeCloseTo(60, 6);
+  });
+
+  it('periods in a row add up when a one-row gap reaches over their end', async () => {
+    const whole = await since(oldId, '08:00', '04:00', '14:00');
+    const first = await since(oldId, '08:00', '04:00', '10:00');
+    const second = await since(oldId, '08:00', '10:00', '14:00');
+    expect(first + second).toBeCloseTo(whole, 6);
+  });
+
+  it('periods split at the start itself add up over a one-row gap', async () => {
+    const whole = await since(oldId, '10:00', '04:00', '14:00');
+    const first = await since(oldId, '10:00', '04:00', '10:00');
+    const second = await since(oldId, '10:00', '10:00', '14:00');
+    expect(first).toBe(0);
+    expect(second).toBeCloseTo(whole, 6);
+  });
+
   it('a late reading inside the cut hour changes the figure as anywhere else', async () => {
     const id = await addMeter('m-late');
     await run(id, z('04:00'), 360);

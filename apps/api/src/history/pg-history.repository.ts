@@ -214,7 +214,7 @@ function splitSpans(
   for (const span of spans) {
     const start = span.start ? minuteCeil(span.start.getTime()) : undefined;
     const end = span.end ? minuteCeil(span.end.getTime()) : undefined;
-    const startCut = start !== undefined && start > hourFloor(f) ? start : undefined;
+    const startCut = start !== undefined && start >= hourFloor(f) ? start : undefined;
     const endCut = end !== undefined && end < hourCeil(t) ? end : undefined;
     const lo = Math.max(f, startCut ?? f);
     const stop = endCut ?? t;
@@ -226,7 +226,7 @@ function splitSpans(
     const wholeFrom = startCut === undefined ? f : hourCeil(startCut);
     const wholeTo = endCut === undefined ? t : hourFloor(endCut);
     const parts: CutSpan['parts'] = [];
-    if (startCut !== undefined && startCut < wholeFrom)
+    if (startCut !== undefined)
       parts.push({ a: startCut, b: Math.min(wholeFrom, stop), head: true });
     // the part hour at the end, unless the part at the start already reaches it
     let tail = stop;
@@ -239,7 +239,8 @@ function splitSpans(
       id: span.id,
       wholeFrom,
       wholeTo: Math.max(wholeFrom, wholeTo),
-      stop,
+      // only an end date cuts a row: a gap over the end of the period stays whole
+      stop: endCut ?? Date.UTC(9999, 0, 1),
       tail,
       from: lo,
       countedTo: Math.min(stop, t),
