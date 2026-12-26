@@ -152,6 +152,14 @@ function Get-PortUser([int]$port) {
     if ($p) { return $p.ProcessName }
     return 'another program'
 }
+function Get-ThisServiceProblem {
+    $svc = @(Get-CimInstance Win32_Service -Filter "Name='$DbService'" -ErrorAction SilentlyContinue)
+    $servicePid = 0
+    if ($svc.Count) { $servicePid = [int]$svc[0].ProcessId }
+    $ids = @(Get-NetTCPConnection -LocalPort $DbPort -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.OwningProcess })
+    Get-DbServiceProblem -Name $DbService -Port $DbPort -ServiceProcessId $servicePid -ListenerIds $ids `
+        -ParentOf { param($id) $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue; if ($p) { $p.ParentProcessId } else { 0 } }
+}
 function Get-GuardList {
     $cmd = $null
     if ($mode -ne 'Simulated') {
@@ -160,7 +168,10 @@ function Get-GuardList {
     }
     $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $settings = $siteArgs.Clone(); $settings.Days = $Days; $settings.ApiPort = $ApiPort; $settings.ControlPort = $ControlPort
-    $a = @{ Mode = $mode; Settings = $settings
+    # on -Resume the database may still be stopped: it is asked after the services are put back
+    $service = $null
+    if ($mode -eq 'Real' -and -not $Resume) { $service = Get-ThisServiceProblem }
+    $a = @{ Mode = $mode; Settings = $settings; DbServiceProblem = $service
         SiteYaml = (Read-IfPresent (Join-Path $InstallFolder 'config\site.yaml'))
         ApiEnv = (Read-IfPresent (Join-Path $InstallFolder 'config\api.env'))
         ComputerName = $env:COMPUTERNAME; TypedName = $ConfirmComputerName; Elevated = $elevated
@@ -194,6 +205,7 @@ if ($mode -eq 'DryRun') {
         exit 2
     }
     Write-Host "Checks passed. A real run also needs: -Run -ConfirmComputerName <this PC's name>, Administrator, the services installed."
+    Write-Host 'Not checked in a dry run: the database service, that the database is on this PC, other databases on the server. A real run checks them.'
     exit 0
 }
 
@@ -370,11 +382,16 @@ function Invoke-Sql([string]$sql) {
     $env:PGPASSWORD = (Get-Content -LiteralPath $DbPasswordFile -TotalCount 1).Trim()
     # psql ends by itself: it gives up connecting after 15 s, and the server stops a query after 10 min
     $env:PGCONNECT_TIMEOUT = '15'; $env:PGOPTIONS = '-c statement_timeout=600000'
+    # PGHOSTADDR would send psql to that address whatever -h says
+    $hostAddr = $env:PGHOSTADDR; Remove-Item Env:\PGHOSTADDR -ErrorAction SilentlyContinue
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try {
         $out = @(& $PsqlPath -h $DbHost -p $DbPort -U $DbUser -d $Database -X -w -A -t -F '|' -v ON_ERROR_STOP=1 -f $f 2>&1 | ForEach-Object { "$_" })
         $code = $LASTEXITCODE
-    } finally { $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD, Env:\PGCONNECT_TIMEOUT, Env:\PGOPTIONS -ErrorAction SilentlyContinue }
+    } finally {
+        $ErrorActionPreference = $prev; Remove-Item Env:\PGPASSWORD, Env:\PGCONNECT_TIMEOUT, Env:\PGOPTIONS -ErrorAction SilentlyContinue
+        if ($null -ne $hostAddr) { $env:PGHOSTADDR = $hostAddr }
+    }
     if ($code -ne 0) { throw "database query failed: $($out -join ' ')" }
     $rows = @()
     foreach ($l in $out) { if ($l.Trim()) { $rows += , @($l.Trim() -split '\|') } }
@@ -698,6 +715,12 @@ try {
         foreach ($msg in $r.Messages) { Log $msg }
         Start-Sim
         Restore-All $r.Restore
+        # asked again: a database may have been added since the start, and a later drill stops the whole server
+        $problem = Get-ResumeServerProblem -Mode $mode -Ended ([bool]$state.endUtc) -Database $Database -Tries 60 -WaitSeconds 5 `
+            -Names { $rows = Invoke-Sql 'SELECT datname FROM pg_database WHERE NOT datistemplate;'; $rows | ForEach-Object { $_[0] } } `
+            -ServiceProblem { Get-ThisServiceProblem } `
+            -OnWait { param($try) if ($try % 6 -eq 0) { Log 'waiting for the database. Do not close this window.' } }
+        if ($problem) { throw $problem }
         Save-State
     }
     # registered again on every -Resume, so the next restart is still followed by a continuation
