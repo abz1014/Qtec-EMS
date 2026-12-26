@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ALARM_KIND_INFO,
@@ -24,11 +24,37 @@ import {
   eventTimeLabel,
   fmtDuration,
   healthColour,
+  healthCsv,
   healthRows,
   pointLabel,
 } from './model';
 import { OpsState, foldState, useDeviceNames, useBodyCsv, useResolvedPeriod } from './shared';
 import './operations.css';
+
+/** Bars closer together than this (px) have value labels that run into each other. */
+const MIN_BAR_PITCH = 12;
+/** The height of the chart that is not bars: its margins and the labels of the value axis (px). */
+const CHART_MARGINS = 44;
+
+/** True when the chart has room for a value beside every bar; also while its height is not known yet. */
+const barLabelsFit = (height: number, bars: number) =>
+  height === 0 || bars === 0 || (height - CHART_MARGINS) / bars >= MIN_BAR_PITCH;
+
+/** The height of an element, followed as it is resized; 0 until it is there. */
+function useHeight() {
+  const [el, ref] = useState<HTMLElement | null>(null);
+  const [height, setHeight] = useState(0);
+  useEffect(() => {
+    if (!el) return;
+    const read = () => setHeight(el.clientHeight);
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [ref, height] as const;
+}
 
 /** Data health of every active meter over the period, worst first (mockup "Data Health by Meter"). */
 export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
@@ -44,24 +70,8 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
     refetchInterval: 60_000,
   });
   const rows = useMemo(() => healthRows(q.data?.devices ?? [], names), [q.data, names]);
-  useBodyCsv(
-    q.data
-      ? {
-          headers: ['Meter', 'Data health %'],
-          rows: rows.map((r) => [
-            r.name,
-            r.noData
-              ? r.pct === null
-                ? noDataText(r.noData)
-                : `${+r.pct.toFixed(2)} (${noDataText(r.noData)})`
-              : r.pct === null
-                ? 'Collecting data'
-                : +r.pct.toFixed(2),
-          ]),
-          filename: 'data-health',
-        }
-      : null,
-  );
+  useBodyCsv(q.data ? { ...healthCsv(rows), filename: 'data-health' } : null);
+  const [chartBox, chartHeight] = useHeight();
   const state = foldState([q, devicesQ]);
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
@@ -82,6 +92,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
   const scored = rows.filter((r): r is typeof r & { pct: number } => r.pct !== null);
   const collecting = rows.filter((r) => r.pct === null && !r.noData);
   const noDataRows = rows.filter((r) => r.noData);
+  const replaced = rows.filter((r) => r.note);
   // the count is over every enabled meter, as on the other tiles; the chart only has meters with analog readings
   const meters = [...names.keys()];
   const online = meters.filter((id) => live.data?.devices.find((d) => d.id === id)?.online).length;
@@ -101,7 +112,7 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
         {q.data.noData && <small>{q.data.noData.message}</small>}
         <small>{metersOnlineText(online, meters.length)}</small>
       </div>
-      <div className="op-hl-chart">
+      <div className="op-hl-chart" ref={chartBox}>
         <Fill
           preset="hbar"
           ariaLabel="Data health by meter"
@@ -110,26 +121,41 @@ export function FleetHealthBody({ doc, period: preset }: V2GadgetProps) {
             values: scored.map((r) => +r.pct.toFixed(1)),
             unit: '%',
             colors: scored.map((r) => tone[healthColour(r.pct)]),
+            // in a low card the values are read from the tooltip and the CSV
+            labels: barLabelsFit(chartHeight, scored.length),
           }}
         />
       </div>
-      {noDataRows.length > 0 && (
-        <ul className="op-hl-collecting" aria-label="Meters with no data">
-          {noDataRows.map((r) => (
-            <li key={r.id}>
-              <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {collecting.length > 0 && (
-        <ul className="op-hl-collecting" aria-label="Meters still collecting data">
-          {collecting.map((r) => (
-            <li key={r.id}>
-              <span>{r.name}</span> <span>Collecting data</span>
-            </li>
-          ))}
-        </ul>
+      {noDataRows.length + replaced.length + collecting.length > 0 && (
+        <div className="op-hl-notes" role="group" aria-label="Notes on meters" tabIndex={0}>
+          {noDataRows.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Meters with no data">
+              {noDataRows.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>{noDataText(r.noData!)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {replaced.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Replaced meters">
+              {replaced.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>{r.note}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {collecting.length > 0 && (
+            <ul className="op-hl-collecting" aria-label="Meters still collecting data">
+              {collecting.map((r) => (
+                <li key={r.id}>
+                  <span>{r.name}</span> <span>Collecting data</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

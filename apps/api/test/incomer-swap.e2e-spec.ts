@@ -182,7 +182,8 @@ const PINS: Record<string, string[]> = {
     'live: newm = 120',
     'demand: main+newm 120 then 120 []',
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
-    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+    // screens follow the saved change (old 240 + new 240 = 480); cost does not yet (R5-4)
+    'all: node 480/384/96 | balance newm 480/384/96 | cost 240 kWh, MDI 120 | says []',
   ],
   'beside | 4b by hand: old node deleted, new Total': [
     'live: newm = 120',
@@ -242,7 +243,8 @@ const PINS: Record<string, string[]> = {
     'live: newm = 120',
     'demand: main+newm 120 then 120 []',
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
-    'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+    // screens follow the saved change (old 240 + new 240 = 480); cost does not yet (R5-4)
+    'all: node 480/384/96 | balance newm 480/384/96 | cost 240 kWh, MDI 120 | says []',
   ],
   'below | 4b by hand: old node deleted, new Total': [
     'live: newm = 120',

@@ -33,3 +33,6 @@ apps/web/e2e/qa-report-*/
 
 # built collector binaries under edge/collector/cmd (emssim.exe is already tracked)
 edge/collector/cmd/*/*.exe
+
+# rehearsal simulator built locally (docs/ops/rehearsal.md)
+tools/rehearsal/*.exe

@@ -34,6 +34,20 @@ import {
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import {
+  findPlaceTags,
+  inAnyLink,
+  placeEnd,
+  placeEnergy,
+  placeLinks,
+  placeRetired,
+  placeSpareWarnings,
+  placeStarts,
+  placeUnallocated,
+  placeUnitWarnings,
+  metersOf,
+} from '../history/place-energy';
+import { hourChunks } from '../cost/cost.chunks';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
@@ -68,6 +82,11 @@ export interface NodeEnergyQuery {
    * buckets of several calls itself and asks once (cost, F-10). Default true.
    */
   lookups?: boolean;
+  /**
+   * true = the current meter of a place means the place with its replaced meters (F-11, R5-2). The energy screens ask
+   * for it; cost and reports do not yet (R5-4).
+   */
+  places?: boolean;
 }
 
 export function parseNodeEnergyQuery(q: Record<string, unknown>): NodeEnergyQuery {
@@ -131,12 +150,49 @@ export class NodeEnergyService {
     deviceIds: string[];
     from: Date;
     to: Date;
+    places?: boolean;
   }): Promise<DataHourRecord[]> {
-    const known = new Set((await this.history.listDevices()).map((d) => d.id));
+    const devices = await this.history.listDevices();
+    const known = new Set(devices.map((d) => d.id));
     const wanted = q.deviceIds.filter((d) => known.has(d));
-    const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
-    const ids = tags.filter((t) => t.is_counter && t.unit && UNITS[t.unit]).map((t) => t.id);
-    return ids.length > 0 ? this.history.dataHours(ids, q.from, q.to) : [];
+    const links = q.places ? await placeLinks(this.replacements) : [];
+    const tags = (
+      await findPlaceTags(
+        this.history,
+        links,
+        wanted.map((d) => [d, q.tagKey] as const),
+      )
+    ).filter((t) => t.is_counter && t.unit && UNITS[t.unit]);
+    const linked = tags.filter((t) => inAnyLink(t.device_id, links));
+    const ids = tags.filter((t) => !linked.includes(t)).map((t) => t.id);
+    const hours = ids.length > 0 ? await this.history.dataHours(ids, q.from, q.to) : [];
+    if (linked.length === 0) return hours;
+    // a place's hour is the sum of its meters' minutes; the best meter or place of the hour counts, as before
+    const best = new Map(hours.map((h) => [h.ts.getTime(), h]));
+    const from = q.from.getTime();
+    const to = q.to.getTime();
+    for (const { s, e } of hourChunks(from, to)) {
+      const rows = await placeEnergy(
+        this.history,
+        links,
+        linked,
+        devices,
+        new Date(s),
+        new Date(e),
+        'hour',
+      );
+      for (const r of rows) {
+        const at = r.ts.getTime();
+        const inside = (Math.min(at + HOUR_MS, to) - Math.max(at, from)) / 60_000;
+        const minutes = Math.min(Number(r.minutes), inside);
+        if (r.energy === null || !(minutes > 0)) continue;
+        const estimated = Math.min(Number(r.n_gap), minutes);
+        const had = best.get(at);
+        if (!had || minutes > had.minutes || (minutes === had.minutes && estimated < had.estimated))
+          best.set(at, { ts: r.ts, minutes, estimated });
+      }
+    }
+    return [...best.values()].sort((a, b) => a.ts.getTime() - b.ts.getTime());
   }
 
   /** The production calendar of a site; a meter of no site is cut with the default calendar. */
@@ -281,7 +337,12 @@ export class NodeEnergyService {
       wanted = [...new Set([...all.filter((d) => d.enabled).map((d) => d.id), ...placed])];
     }
 
-    const tags = await this.history.findTags(wanted.map((d) => [d, q.tagKey] as const));
+    const links = q.places ? await placeLinks(this.replacements) : [];
+    const tags = await findPlaceTags(
+      this.history,
+      links,
+      wanted.map((d) => [d, q.tagKey] as const),
+    );
     const byDevice = new Map(tags.map((t) => [t.device_id, t]));
     let unit: NodeEnergyUnit = 'kWh';
     let unitSet = false;
@@ -325,12 +386,24 @@ export class NodeEnergyService {
     // production days are added up from the hour rows below, after totals and coverage are taken from them
     const rows =
       usable.size > 0
-        ? await this.history.energy([...usable.keys()], q.from, q.to, q.dayCut ? 'hour' : q.grain)
+        ? await placeEnergy(
+            this.history,
+            links,
+            tags.filter((t) => usable.has(t.id)),
+            all,
+            q.from,
+            q.to,
+            q.dayCut ? 'hour' : q.grain,
+          )
         : [];
     const series = new Map<string, EnergyBucket[]>();
+    // an old meter asked together with its place is already in that place's history: no figures of its own
+    const answered = new Set(
+      [...usable.values()].flatMap((u) => metersOf(u.deviceId, links).slice(1)),
+    );
     for (const r of rows) {
       const u = usable.get(r.tag_id);
-      if (!u) continue;
+      if (!u || answered.has(u.deviceId)) continue;
       const tag = tags.find((t) => t.id === r.tag_id)!;
       const b: EnergyBucket = {
         ts: r.ts.toISOString(),
@@ -349,29 +422,46 @@ export class NodeEnergyService {
       series.set(u.deviceId, list);
     }
 
+    warnings.push(
+      ...placeUnitWarnings(
+        links,
+        tags.filter((t) => usable.has(t.id)),
+        q.from,
+        q.to,
+      ),
+      ...placeSpareWarnings(links, all, nodes, q.from, q.to),
+    );
+
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
     // energy of gaps over 7 days: in no bucket, so in no total; shown beside it (C-2, owner answer 172)
     const unalloc = new Map<string, number>();
     if (usable.size > 0) {
-      for (const r of await this.history.unallocated([...usable.keys()], q.from, q.to)) {
+      for (const r of await placeUnallocated(
+        this.history,
+        links,
+        tags.filter((t) => usable.has(t.id)),
+        q.from,
+        q.to,
+      )) {
         const u = usable.get(r.tag_id);
-        if (!u || !(Number(r.energy) > 0)) continue;
+        if (!u || answered.has(u.deviceId) || !(Number(r.energy) > 0)) continue;
         unalloc.set(u.deviceId, round(Number(r.energy) * u.factor));
       }
     }
     // retirement date of a retired meter that falls inside the window (its energy stops there)
     const cutAt = (id: string): { countedUntil?: string } => {
       const d = all.find((x) => x.id === id);
-      const at = d && !d.enabled && d.retired_at ? new Date(d.retired_at) : null;
+      const at = d ? placeEnd(id, links, d.retired_at, d.enabled) : null;
       return at && at < q.to ? { countedUntil: at.toISOString() } : {};
     };
     const shareOf = new Map<string, number>();
     const lookups = q.lookups !== false;
     // each meter is measured from the later of its enabled_at and its first reading, as data health does (#286)
     const starts = lookups
-      ? await measuredFrom(
+      ? await placeStarts(
           this.history,
+          links,
           [...usable.values()].map((u) => u.deviceId),
           q.to,
         )
@@ -415,8 +505,15 @@ export class NodeEnergyService {
 
     // A retired (disabled) meter counts only for time before its retirement date (OD-05, C-4); with no known date,
     // or when it was retired before the window, it is not counted. The energy read itself stops at the date.
-    const retired = retiredIdsForWindow(
-      all.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+    const retired = placeRetired(
+      retiredIdsForWindow(
+        all.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+        q.from,
+        q.to,
+      ),
+      links,
+      all,
+      nodes,
       q.from,
       q.to,
     );

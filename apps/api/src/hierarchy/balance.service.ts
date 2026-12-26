@@ -26,11 +26,22 @@ import {
   retiredIdsForWindow,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import {
+  findPlaceTags,
+  placeEnd,
+  placeEnergy,
+  placeLinks,
+  placeRetired,
+  placeSpareWarnings,
+  placeStarts,
+  placeUnitWarnings,
+} from '../history/place-energy';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
-import { measuredFrom, missingReasons, onlineThresholdMs } from './coverage-reasons';
+import { missingReasons, onlineThresholdMs } from './coverage-reasons';
 import { coverageShare, NodeEnergyService } from './node-energy.service';
 import { HierarchyService } from './hierarchy.service';
 import { AppConfig } from '../config';
@@ -74,6 +85,7 @@ export class BalanceService {
     private readonly repo: HierarchyRepository,
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
     @Optional() private readonly energy?: NodeEnergyService,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
@@ -95,21 +107,31 @@ export class BalanceService {
     }
     // A retired meter counts only for time before its retirement date (OD-05, C-4); no known date = not counted.
     const allDevices = await this.history.listDevices();
-    const retired = retiredIdsForWindow(
-      allDevices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+    // the current meter of a place means the place with its replaced meters (F-11, R5-2)
+    const links = await placeLinks(this.replacements);
+    const retired = placeRetired(
+      retiredIdsForWindow(
+        allDevices.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at })),
+        q.from,
+        q.to,
+      ),
+      links,
+      allDevices,
+      nodes,
       q.from,
       q.to,
     );
-    const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
-    const plan = planBalance(nodes, nodeId, { retired })!;
-    // where an incomer is missing the screen shows the feeders' sum, and says so (owner decision 2026-12-26)
-    const fromFeeders = lostIncomers(nodes, nodeId, retired).map((n) => fromFeedersNote(n.name));
-    // an incomer of this node or below it that stops inside the period (F-11)
     const below = new Set([nodeId]);
     for (let size = 0; size !== below.size;) {
       size = below.size;
       for (const n of nodes) if (n.parentId && below.has(n.parentId)) below.add(n.id);
     }
+    const spare = placeSpareWarnings(links, allDevices, nodes, q.from, q.to, below);
+    const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
+    const plan = planBalance(nodes, nodeId, { retired })!;
+    // where an incomer is missing the screen shows the feeders' sum, and says so (owner decision 2026-12-26)
+    const fromFeeders = lostIncomers(nodes, nodeId, retired).map((n) => fromFeedersNote(n.name));
+    // an incomer of this node or below it that stops inside the period (F-11)
     const stopped =
       (await this.energy?.stoppedNotes(
         siteId,
@@ -133,7 +155,7 @@ export class BalanceService {
         series: [],
         summary: summarize([]),
         warnings: [
-          `node "${nodeId}" has no live child nodes to balance`,
+          ...(spare.length > 0 ? spare : [`node "${nodeId}" has no live child nodes to balance`]),
           ...fromFeeders,
           ...stopped,
         ],
@@ -154,7 +176,11 @@ export class BalanceService {
         ...plan.children.flatMap((c) => c.deviceIds),
       ]),
     ];
-    const tags = await this.history.findTags(deviceIds.map((d) => [d, q.tagKey] as const));
+    const tags = await findPlaceTags(
+      this.history,
+      links,
+      deviceIds.map((d) => [d, q.tagKey] as const),
+    );
     const usable = new Map<string, { id: number; factor: number }>();
     // meters left out by their setup: "setup incomplete", never "communication lost" (owner answer 22)
     const setup = new Map<string, MissingReason>();
@@ -174,13 +200,27 @@ export class BalanceService {
       }
     }
 
+    warnings.push(
+      ...placeUnitWarnings(
+        links,
+        tags.filter((t) => [...usable.values()].some((u) => u.id === t.id)),
+        q.from,
+        q.to,
+      ),
+      ...spare,
+    );
+
     // device -> bucket -> value
     const perDevice = new Map<string, Map<string, Cell>>();
     const minutesOf = new Map<string, { ts: Date; minutes: number; expectedMinutes: number }[]>();
     const bucketSet = new Set<string>();
     if (usable.size > 0) {
-      const rows = await this.history.energy(
-        [...usable.values()].map((u) => u.id),
+      const ids = new Set([...usable.values()].map((u) => u.id));
+      const rows = await placeEnergy(
+        this.history,
+        links,
+        tags.filter((t) => ids.has(t.id)),
+        allDevices,
         q.from,
         q.to,
         q.grain,
@@ -283,11 +323,12 @@ export class BalanceService {
     // share of the period with data, per meter (estimated gap minutes count as covered, owner answer 19); a meter
     // retired inside the window is judged up to its retirement date (owner answer D4)
     const dated = new Map<string, number>(
-      allDevices
-        .filter((d) => !d.enabled && d.retired_at && new Date(d.retired_at) < q.to)
-        .map((d) => [d.id, new Date(d.retired_at!).getTime()] as const),
+      allDevices.flatMap((d) => {
+        const end = placeEnd(d.id, links, d.retired_at, d.enabled);
+        return end && end < q.to ? [[d.id, end.getTime()] as const] : [];
+      }),
     );
-    const starts = await measuredFrom(this.history, [...meters.keys()], q.to);
+    const starts = await placeStarts(this.history, links, [...meters.keys()], q.to);
     const shareOf = new Map<string, number>();
     for (const d of meters.keys()) {
       const sh = !hasData(d)

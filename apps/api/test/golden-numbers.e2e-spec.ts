@@ -68,6 +68,8 @@ const METERS = [
   'job',
   'edge',
   'mid',
+  'swap-old',
+  'swap-new',
 ];
 
 describe('golden numbers (E-1)', () => {
@@ -252,6 +254,10 @@ describe('golden numbers (E-1)', () => {
       // 22: a steady 60 kW from 10:00 to 11:00 on 26 November; retired at 10:30
       await run('mid', at(26, '10:00'), 60, 0, 1000);
 
+      // 23: the old and the new meter both send a steady 60 kW from 10:00 to 11:00 on 27 November
+      await run('swap-old', at(27, '10:00'), 60, 0, 1000);
+      await run('swap-new', at(27, '10:00'), 60, 0, 1000);
+
       // the gap rule starts at the migration's own time; this data may be older, so move it back
       await c.query(`UPDATE ems_gap_spread_setting SET effective_from = '2000-01-01+00'`);
       await c.query(`SELECT ems_compute_energy($1, $2)`, [
@@ -272,6 +278,12 @@ describe('golden numbers (E-1)', () => {
       await c.query(
         `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('retired', $1)`,
         [at(11, '00:00')],
+      );
+      // 23: the old meter counted to 10:30, the new one from 10:50
+      await c.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's1', 'n-swap', 'swap-old', 'swap-new', $1, $2)`,
+        [at(27, '10:30'), at(27, '10:50')],
       );
     } finally {
       await c.end();
@@ -467,6 +479,18 @@ describe('golden numbers (E-1)', () => {
     const c = await cost('n-mid', at(26, '00:00'), at(27, '00:00'));
     expect(c).toMatchObject({ offpeakKwh: 30, peakKwh: 0 });
     expect(c.totals.offpeak).toBe(1050);
+  });
+
+  it('23. a replaced meter, 60 kW, old to 10:30 and new from 10:50: 40 kWh in 40 of 60 minutes', async () => {
+    const hour = await energy('swap-new', at(27, '10:00'), at(27, '11:00'), 'hour');
+    expect(hour.series).toEqual([
+      expect.objectContaining({
+        energyKwh: 40,
+        minutes: 40,
+        expectedMinutes: 60,
+        complete: false,
+      }),
+    ]);
   });
 
   it('6. a rate change: fixed charge and MDI are shared by days, one MDI for the month', async () => {

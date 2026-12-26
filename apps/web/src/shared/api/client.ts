@@ -71,6 +71,8 @@ export interface DataHealth {
     lastGood: string | null;
     collecting?: boolean;
     noData?: { since: string; cause: string; message: string; overLookback?: boolean };
+    /** The meter at this place was replaced (F-11): when, which meters and how long there was no data. */
+    note?: string;
   }[];
   /** True when pct is null only because under 10 minutes of history exist (new install): show "Collecting data". */
   collecting?: boolean;

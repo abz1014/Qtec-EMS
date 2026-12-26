@@ -23,7 +23,7 @@
 //
 // -control <loopback addr> (default off) serves the same commands over TCP, one
 // line per command, one reply line "ok ..." or "err ...". -state <file>
-// persists the energy counters every 10 s and on exit and loads them at start.
+// persists the energy counters every second and on exit and loads them at start.
 //
 // -incomer <unit> (default off) makes that unit the site incomer: its kW and
 // energy follow the other units so they are always 95-97 % of it (3-5 % losses).
@@ -215,6 +215,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if err != nil {
 			logf(out, "state: %v (starting from defaults)", err)
 		} else if loaded {
+			sim.AdvanceRestored()
 			logf(out, "state: counters restored from %s", p)
 		}
 		defer func() {
@@ -223,7 +224,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 			}
 		}()
 		go func() {
-			t := time.NewTicker(10 * time.Second)
+			t := time.NewTicker(time.Second)
 			defer t.Stop()
 			for {
 				select {
@@ -270,6 +271,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		case now := <-tk.C:
 			sim.Tick(now.Sub(last))
 			last = now
+			// the server keeps every request for tests; nobody reads them here, and a week of polling
+			// would fill the memory
+			srv.ResetRequests()
 		case <-st.C:
 			logf(out, "status\n%s", sim.Status())
 		case line := <-lines:
