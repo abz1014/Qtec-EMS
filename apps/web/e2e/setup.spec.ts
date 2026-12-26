@@ -258,3 +258,12 @@ test.describe('v1 SetupLayout (?ui=v1)', () => {
     await expect(page.getByRole('heading', { level: 1 }).first()).toHaveText('Users');
   });
 });
+
+// opened directly (a bookmark, a reload), the page must not depend on another page having loaded the card styles
+test('the audit log table stands on a white card when the page is opened directly', async ({
+  page,
+}) => {
+  await page.goto('/setup/audit?mockRole=admin');
+  const card = page.locator('.gadget').filter({ has: page.getByRole('table') });
+  await expect(card).toHaveCSS('background-color', /^rgba?\(255, 255, 255/);
+});
