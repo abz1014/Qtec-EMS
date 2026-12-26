@@ -309,6 +309,9 @@ describe('alarm shelve API e2e', () => {
   it('a queue that does not store in time is 503, and the applied shelve is still audited (stored: false)', async () => {
     const cur = (await viewer.get('/alarms?siteId=s1&kind=threshold&shelved=include')).body
       .items[0];
+    // The store takes a second shelve at the same instant for a repeat of the first and skips it, and the test clock
+    // stands still: move it on from the shelve of the test before, whoever won that one.
+    await tick();
     const real = host.flush.bind(host);
     host.storeWaitMs = 60;
     jest
