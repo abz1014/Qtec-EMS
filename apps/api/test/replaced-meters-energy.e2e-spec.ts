@@ -208,6 +208,32 @@ describe('replaced meters: energy readers', () => {
     }
   });
 
+  it('a place whose current meter is retired too keeps the old meter and stops at the date', async () => {
+    await tree('b');
+    await links([['a', 'b', t('10:30'), t('10:50')]]);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'b'`);
+    const window = [t('10:00'), t('12:00')] as const;
+    // no date: the new meter counts for nothing, the old one still counts up to its end
+    await db.query(`DELETE FROM app.device_retirement WHERE device_id = 'b'`);
+    expect(totalOf(await nodes(...window), 'root')).toBe(30);
+    await db.query(`INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('b', $1)`, [
+      t('11:30'),
+    ]);
+    const r = await nodes(...window);
+    expect(totalOf(r, 'root')).toBe(70);
+    expect(
+      r.devices
+        .find((d: { deviceId: string }) => d.deviceId === 'b')
+        .series.map((p: { minutes: number; expectedMinutes: number }) => [
+          p.minutes,
+          p.expectedMinutes,
+        ]),
+    ).toEqual([
+      [40, 60],
+      [30, 30],
+    ]);
+  });
+
   it('an undone link changes nothing', async () => {
     const [from, to] = hourAt10();
     await tree('b');
