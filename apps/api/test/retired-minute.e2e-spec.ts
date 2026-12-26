@@ -385,6 +385,56 @@ describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
     }
   });
 
+  /** Silent from 09:49 to 10:50 and kept as one row, as `m-old` is (later tests compute that one again). */
+  const oneRowGap = async (name: string) => {
+    const id = await addMeter(name);
+    await run(id, z('04:00'), 349);
+    await run(id, z('10:50'), 190, 410_000);
+    await sql(`UPDATE ems_gap_spread_setting SET enabled = false`);
+    await compute(`id = ${id}`);
+    await sql(`UPDATE ems_gap_spread_setting SET enabled = true`);
+    await retire(name, z('10:30'));
+    return id;
+  };
+
+  it('periods add up when a one-row gap reaches over their end and over the date', async () => {
+    const id = await oneRowGap('m-row');
+    const kwhIn = async (from: string, to: string) =>
+      (await repo.energy([id], z(from), z(to), 'hour')).reduce(
+        (a, r) => a + Number(r.energy) / 1000,
+        0,
+      );
+    expect(await kwhIn('04:00', '14:00')).toBeCloseTo(390, 6);
+    expect((await kwhIn('04:00', '10:00')) + (await kwhIn('10:00', '14:00'))).toBeCloseTo(390, 6);
+  });
+
+  it('cost: the same gap over the edge of a piece of 62 days', async () => {
+    await oneRowGap('m-row-cost');
+    const revision = (await app.inject({ method: 'GET', url: '/api/v1/hierarchy' })).json()
+      .revision;
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: { 'if-match': String(revision), 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        siteId: 's1',
+        nodes: [
+          { id: 'plant', parentId: null, kind: 'site', name: 'Plant' },
+          { id: 'n-row', parentId: 'plant', kind: 'meter', name: 'Row', deviceId: 'm-row-cost' },
+        ],
+      }),
+    });
+    expect(put.statusCode).toBe(200);
+    // the first piece of this period ends at 10:00 on the day of the gap
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/cost?nodeIds=n-row&from=2025-01-07T10:00:00.000Z&to=${z('14:00').toISOString()}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const r = res.json() as { offpeakKwh: number; peakKwh: number };
+    expect(r.offpeakKwh + r.peakKwh).toBeCloseTo(390, 6);
+  });
+
   it('data hours over many months, read in pieces, add up the same', async () => {
     await retire('m-cut', z('10:30'));
     const hours = await repo.dataHours(

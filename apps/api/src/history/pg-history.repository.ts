@@ -219,7 +219,7 @@ function splitSpans(
     const lo = Math.max(f, startCut ?? f);
     const stop = endCut ?? t;
     if ((end !== undefined && end <= f) || (startCut !== undefined && startCut >= stop)) continue;
-    if (startCut === undefined && endCut === undefined) {
+    if (startCut === undefined && end === undefined) {
       plain.push(span.id);
       continue;
     }
@@ -229,7 +229,7 @@ function splitSpans(
     if (startCut !== undefined)
       parts.push({ a: startCut, b: Math.min(wholeFrom, stop), head: true });
     // the part hour at the end, unless the part at the start already reaches it
-    let tail = stop;
+    let tail = endCut ?? hourCeil(t);
     if (endCut !== undefined) {
       tail = Math.max(wholeTo, hourFloor(f));
       if (tail < endCut && !(parts[0] && parts[0].b >= endCut))
@@ -239,8 +239,8 @@ function splitSpans(
       id: span.id,
       wholeFrom,
       wholeTo: Math.max(wholeFrom, wholeTo),
-      // only an end date cuts a row: a gap over the end of the period stays whole
-      stop: endCut ?? Date.UTC(9999, 0, 1),
+      // only an end date cuts a row, also one after the period: a gap over the end of the period stays whole
+      stop: endCut ?? end ?? Date.UTC(9999, 0, 1),
       tail,
       from: lo,
       countedTo: Math.min(stop, t),
@@ -338,8 +338,9 @@ export class PgHistoryRepository extends HistoryRepository {
    * all (`retiredIdsForWindow`); this only cuts the end.
    */
   async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
-    // the hour that holds `to` is read whole, so a date up to the end of that hour still cuts it
-    const cuts = await this.retirementCuts(tagIds, new Date(hourCeil(to.getTime())));
+    // every date, also one after the period: a gap kept as one row can reach over the end of the period and the date
+    const cuts = await this.retirementCuts(tagIds, new Date(Date.UTC(9999, 0, 1)));
+    await this.dropUnreachedDates(cuts, from, to);
     return this.readSpans(
       tagIds.map((id) => {
         const end = cuts.get(id);
@@ -605,6 +606,34 @@ export class PgHistoryRepository extends HistoryRepository {
 
   /** tag id -> ISO end for the tags of retired devices whose date is before `to`
    * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
+  /**
+   * A date after the period matters only where the meter's last stored row of the period reaches over it. The other
+   * meters are dropped from `cuts` and read like any meter, which is several times faster for many meters.
+   */
+  private async dropUnreachedDates(cuts: Map<number, string>, from: Date, to: Date): Promise<void> {
+    const end = hourCeil(to.getTime());
+    const later = [...cuts].filter(([, at]) => minuteCeil(Date.parse(at)) >= end);
+    if (later.length === 0) return;
+    const rows = await this.db.query<{ id: number }>(
+      `SELECT u.id
+         FROM unnest($1::integer[], $2::timestamptz[]) AS u(id, at)
+        CROSS JOIN LATERAL (
+          SELECT m.bucket, m.span_minutes FROM energy_1m m
+           WHERE m.tag_id = u.id AND m.bucket >= $3::timestamptz AND m.bucket < $4::timestamptz
+           ORDER BY m.bucket DESC LIMIT 1
+        ) e
+        WHERE e.bucket + e.span_minutes * INTERVAL '1 minute' > u.at`,
+      [
+        later.map(([id]) => id),
+        later.map(([, at]) => new Date(minuteCeil(Date.parse(at))).toISOString()),
+        new Date(hourFloor(from.getTime())).toISOString(),
+        new Date(end).toISOString(),
+      ],
+    );
+    const reached = new Set(rows.map((r) => Number(r.id)));
+    for (const [id] of later) if (!reached.has(id)) cuts.delete(id);
+  }
+
   private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {
     if (tagIds.length === 0) return new Map();
     const rows = await this.db.query<{ id: number; retired_at: Date }>(
