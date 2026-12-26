@@ -346,6 +346,64 @@ describe('held readings in reports (C-1)', () => {
     expect(await reportNotes('d-main', at(-60), at(60))).toEqual([one('Main')]);
   }, 60_000);
 
+  it('the list of held readings gives up in time and leaves other requests working', async () => {
+    const lock = new Client({ connectionString: fixture.dsn });
+    await lock.connect();
+    const url = '/energy-guard/held?status=open&pageSize=1';
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+      const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await call('GET', '/devices')).statusCode).toBe(200);
+      for (const r of await Promise.all(two)) {
+        expect(r.statusCode).toBe(503);
+        expect(r.json().message).toBe('Could not check for held energy readings.');
+      }
+    } finally {
+      await lock.query('ROLLBACK');
+      await lock.end();
+    }
+    expect((await call('GET', url)).statusCode).toBe(200);
+  }, 60_000);
+
+  it.each(['/energy-guard/reviews?pageSize=1', '/energy-guard/held?status=reviewed&pageSize=1'])(
+    'the decisions (%s) give up in time too',
+    async (url) => {
+      const lock = new Client({ connectionString: fixture.dsn });
+      await lock.connect();
+      try {
+        await lock.query('BEGIN');
+        await lock.query('LOCK TABLE energy_held IN ACCESS EXCLUSIVE MODE');
+        const two = [call('GET', url), call('GET', url)].map((r) => Promise.resolve(r));
+        await new Promise((r) => setTimeout(r, 200));
+        expect((await call('GET', '/devices')).statusCode).toBe(200);
+        for (const r of await Promise.all(two)) {
+          expect(r.statusCode).toBe(503);
+          expect(r.json().message).toBe('Could not check for held energy readings.');
+        }
+      } finally {
+        await lock.query('ROLLBACK');
+        await lock.end();
+      }
+      expect((await call('GET', url)).statusCode).toBe(200);
+    },
+    60_000,
+  );
+
+  it('another failure of the lines for the screen is an error, not "Could not check"', async () => {
+    await db.query('ALTER TABLE ems_late_range RENAME TO ems_late_range_away');
+    try {
+      const r = await call(
+        'GET',
+        `/energy-guard/report-notes?deviceIds=d-main&from=${at(-60)}&to=${at(60)}`,
+      );
+      expect(r.statusCode).toBe(500);
+    } finally {
+      await db.query('ALTER TABLE ems_late_range_away RENAME TO ems_late_range');
+    }
+  });
+
   it('says a decision is not in the totals yet, until the recount has run', async () => {
     const items = (await call('GET', '/energy-guard/held?deviceId=d-feed')).json().items;
     expect(items).toHaveLength(1);

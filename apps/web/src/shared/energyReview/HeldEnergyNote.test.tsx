@@ -64,6 +64,21 @@ describe('the sentence a CSV gets (C-1)', () => {
   });
 });
 
+describe('the CSV when only one list could be read (C-1)', () => {
+  it('says it could not check, and then what it has', async () => {
+    const { qc } = backend('engineer', (_m, path) =>
+      path === '/energy-guard/held' ? json({ message: 'late' }, 503) : undefined,
+    );
+    const said: Array<string | null> = [];
+    wrap(qc, <HeldEnergyNote onText={(t) => said.push(t)} />);
+    await waitFor(() =>
+      expect(said.at(-1)).toMatch(
+        /^Could not check for held energy readings when this file was made, so this total may leave energy out\. .*not in the totals/,
+      ),
+    );
+  });
+});
+
 describe('the note with many meters (C-1)', () => {
   const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
 
