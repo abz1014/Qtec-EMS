@@ -36,6 +36,7 @@ import {
   type ReportView,
 } from './view';
 import './reports-v2.css';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Parameters survive switching between templates and tabs for the session (mockup `state[tplId]`). */
 const memory = new Map<string, FormState>();
@@ -87,6 +88,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const dl = useReportDownload(useMemo(() => reportParams(tpl, run, siteId), [tpl, run, siteId]));
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
+  const once = useOneAtATime();
   const savedFor = useRef(0);
   const [tooBig, setTooBig] = useState(false);
   // Save was asked for (the card's Save button, or the button before the cost answered): done once the cost is known.
@@ -110,7 +112,7 @@ function EnergyRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     };
     const big = tooLargeToSave(body);
     setTooBig(big);
-    if (!big) create.mutate(body);
+    if (!big) void once(() => create.mutateAsync(body).catch(() => undefined));
   };
   useEffect(() => {
     if (!doc || !costKnown || !wanted || !mayStore || savedFor.current === run.id) return;
@@ -266,6 +268,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
   const dl = useReportDownload(rep.state === 'ready' ? rep.params : null);
   const create = useCreateLibraryItem();
   const mayStore = can('library.write.private');
+  const once = useOneAtATime();
   const savedFor = useRef(0);
   const [tooBig, setTooBig] = useState(false);
   const ready = rep.state === 'ready' ? rep : null;
@@ -290,7 +293,7 @@ function ServerRun({ tpl, run, onBack }: { tpl: ReportTemplate; run: Run; onBack
     };
     const big = tooLargeToSave(body);
     setTooBig(big);
-    if (!big) create.mutate(body);
+    if (!big) void once(() => create.mutateAsync(body).catch(() => undefined));
   };
   useEffect(() => {
     if (!ready || !run.saveAfter || !mayStore || savedFor.current === run.id) return;

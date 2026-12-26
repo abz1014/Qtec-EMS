@@ -7,6 +7,8 @@ const FIGURES = new Set([
   'energy-balance',
   'cost',
   'device-energy',
+  // summed from the same stored minutes (F-2)
+  'demand',
   'trends-v2-energy',
   'trends-v2-builder-energy',
   'trends-v2-saved-energy',

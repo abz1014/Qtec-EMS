@@ -29,5 +29,7 @@ export function useSaveKpiInputs(siteId: string) {
         },
       ),
     onSuccess: (res) => qc.setQueryData([...kpiKey, siteId], res),
+    // the table behind the window shows what is stored now
+    onError: () => void qc.invalidateQueries({ queryKey: kpiKey }),
   });
 }

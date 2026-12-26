@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { isEnergyFigure } from './figures';
+import { describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { isEnergyFigure, readFiguresAgain } from './figures';
 
 /** Where the screens with a held note get their queries from. */
 const sources = import.meta.glob<string>(
@@ -55,6 +56,19 @@ describe('the queries read again before a held note goes (C-1)', () => {
         : !NAMED.includes(u.named!),
     );
     expect(unknown).toEqual([]);
+  });
+
+  it('reads a demand figure on screen again: it is summed from the same stored minutes (F-2)', async () => {
+    const qc = new QueryClient();
+    const read = vi.fn(async () => 1);
+    const stop = new QueryObserver(qc, {
+      queryKey: ['demand', { from: 'a' }],
+      queryFn: read,
+    }).subscribe(() => undefined);
+    await vi.waitFor(() => expect(qc.getQueryData(['demand', { from: 'a' }])).toBe(1));
+    await readFiguresAgain(qc);
+    expect(read).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it('reads cost figures again, not the tariff', () => {

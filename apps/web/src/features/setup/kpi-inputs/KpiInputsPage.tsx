@@ -34,6 +34,8 @@ type Modal =
 const EDIT_REASON = 'Engineers and admins can change this';
 const ADJ: Record<KpiPeriodGrain, string> = { day: 'daily', month: 'monthly', year: 'yearly' };
 
+const wasOf = ({ name, unit, value }: KpiDenominator) => ({ name, unit, value });
+
 function EntryDialog({
   siteId,
   entry,
@@ -117,6 +119,8 @@ function EntryDialog({
             periodGrain: editing ? entry.periodGrain : period.grain,
             periodStart: editing ? entry.periodStart : periodRes.iso,
             value: valueRes.value,
+            // what this window replaces: the server refuses when it is something else by now
+            was: editing ? wasOf(entry) : existing ? wasOf(existing) : null,
           },
         ],
       },
@@ -287,7 +291,7 @@ function RemoveDialog({
     if (save.isPending) return;
     setErr(null);
     save.mutate(
-      { remove: [{ id: entry.id, periodStart: entry.periodStart }] },
+      { remove: [{ id: entry.id, periodStart: entry.periodStart, was: wasOf(entry) }] },
       { onSuccess: onDone, onError: (er) => setErr(errorText(er)) },
     );
   };
