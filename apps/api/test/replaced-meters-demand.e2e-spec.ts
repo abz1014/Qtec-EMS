@@ -453,15 +453,25 @@ describe('replaced meters: demand and bill incomers', () => {
   };
 
   // the demand register of one meter is not comparable with the plain power of the other: meter first, then highest
+  // `unreadable`: the newest meter's tags cannot be read as power, so no entry of the answer is usable as it stands
   it.each([
-    ['only the old meter', { a: 66 }, {}, 130],
-    ['only the new meter', { b: 90 }, { '0:45': 150 }, 150],
-    ['both, the new one higher', { a: 66, b: 90 }, { '0:45': 150 }, 90],
-    ['both, the old one higher', { a: 66, b: 40 }, {}, 66],
-    ['neither', {}, {}, 130],
+    ['only the old meter', { a: 66 }, {}, 130, '1:45', undefined],
+    ['only the new meter', { b: 90 }, { '0:45': 150 }, 150, '0:45', undefined],
+    ['both, the new one higher', { a: 66, b: 90 }, { '0:45': 150 }, 90, '1:30', undefined],
+    ['both, the old one higher', { a: 66, b: 40 }, {}, 66, '0:30', undefined],
+    ['neither', {}, {}, 130, '1:45', undefined],
+    ['the old meter, the new one in A', { a: 66 }, {}, 66, '0:30', { unit: 'A', value: 5 }],
+    ['the old meter, the new one empty', { a: 66 }, {}, 66, '0:30', { unit: null, value: null }],
   ])(
     'takes the highest of each meter own best demand value: register on %s',
-    async (_name, registers: { a?: number; b?: number }, spikes: Record<string, number>, kw) => {
+    async (
+      _name,
+      registers: { a?: number; b?: number },
+      spikes: Record<string, number>,
+      kw,
+      at,
+      unreadable: { unit: string | null; value: number | null } | undefined,
+    ) => {
       await tree('b');
       await links([['a', 'b', t('1:00'), t('1:00')]]);
       if (!(await send('GET', '/cost/tariff/versions')).body.versions.length)
@@ -487,8 +497,17 @@ describe('replaced meters: demand and bill incomers', () => {
             device === 'a' ? value! * 1000 : value!,
           );
         }
-        for (const [at, value] of Object.entries(spikes))
-          await put('a', 'p_total', t(at), value * 1000);
+        for (const [time, value] of Object.entries(spikes))
+          await put('a', 'p_total', t(time), value * 1000);
+        if (unreadable) {
+          await db.query(`UPDATE tag SET unit = 'A' WHERE device_id = 'b' AND key = 'p_total'`);
+          await db.query(
+            `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('b', 'p_dmd_present', $1, false)`,
+            [unreadable.unit],
+          );
+          if (unreadable.value !== null)
+            await put('b', 'p_dmd_present', t('1:30'), unreadable.value);
+        }
         await refresh();
 
         const report = await send('POST', '/reports/preview', {
@@ -509,9 +528,10 @@ describe('replaced meters: demand and bill incomers', () => {
           `/devices/b/stats?keys=p_dmd_present,p_dmd_peak,p_total&from=${t('0:00')}&to=${t('3:00')}`,
         );
         const taken = (
-          route.body.stats as { unit: string; max: number | null; error?: string }[]
+          route.body.stats as { unit: string; max: number | null; maxAt: string }[]
         ).find((x) => x.max !== null)!;
         expect(taken.unit === 'W' ? taken.max! / 1000 : taken.max).toBe(kw);
+        expect(Date.parse(taken.maxAt)).toBe(Date.parse(t(at)));
 
         const preview = await send('POST', '/cost/tariff/versions/preview', {
           action: 'create',
@@ -530,6 +550,7 @@ describe('replaced meters: demand and bill incomers', () => {
           [t('0:45')],
         );
         await db.query(`DELETE FROM tag WHERE key = 'p_dmd_present'`);
+        await db.query(`UPDATE tag SET unit = 'kW' WHERE device_id = 'b' AND key = 'p_total'`);
         await refresh();
       }
     },
