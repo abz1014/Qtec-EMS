@@ -27,6 +27,7 @@ import type { FastifyReply } from 'fastify';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { formatIssues } from '../common/zod';
+import { LiveRelayService } from '../live/live-relay.service';
 import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
 import { AuthService } from './auth.service';
@@ -38,6 +39,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly audit: AuditService,
+    private readonly live: LiveRelayService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -108,6 +110,7 @@ export class AuthController {
   ): Promise<void> {
     if (req.session) {
       await this.auth.logout(req.session.id);
+      void this.live.revalidateSessions(); // the other tabs of this session must not go on showing live data
       await this.audit.record(req, {
         action: 'logout',
         targetType: 'session',
@@ -145,6 +148,7 @@ export class AuthController {
     if (!req.user || !(await this.auth.revokeOwn(req.user.id, id))) {
       throw new NotFoundException('Session not found');
     }
+    void this.live.revalidateSessions();
     await this.audit.record(req, { action: 'session_revoke', targetType: 'session', targetId: id });
   }
 
@@ -211,6 +215,10 @@ export class AuthController {
       }
       throw new BadRequestException('Current password is incorrect');
     }
+    // Live views of the ended sessions close now, without holding up this answer. Those of the asking session close
+    // when the new one is first used: only then is it sure that the browser has its cookie and can connect again.
+    void this.live.revalidateSessions(req.session.tokenHash);
+    this.auth.onFirstUse(r.token, () => void this.live.revalidateSessions());
     this.setSessionCookie(reply, r.token);
     reply.header('cache-control', 'no-store');
   }

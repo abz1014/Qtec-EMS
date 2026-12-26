@@ -494,6 +494,7 @@ paths:
         '400': { description: missing username or password }
         '401': { description: invalid credentials, locked, or too many attempts from this address }
         '403': { description: missing X-EMS-CSRF header }
+        '503': { description: the database is busy; try to sign in again }
   /auth/logout:
     post:
       summary: Revoke the current session and clear the cookie
