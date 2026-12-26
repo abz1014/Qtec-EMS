@@ -26,6 +26,7 @@ import {
   type NodeEnergyDevice,
   type PeriodCut,
   type PeriodGrain,
+  type PlaceLink,
   type ReportModel,
   type ReportParams,
   retirementShare,
@@ -132,6 +133,10 @@ export interface AlarmPage {
 }
 
 export interface ScopePorts extends ReportPorts {
+  /** The site's replaced meters (F-11), undone links left out. Absent or empty = no place has earlier meters. */
+  places?(siteId: string, signal: AbortSignal): Promise<PlaceLink[]>;
+  /** Which of these meters have this counter in an energy unit. */
+  countersOf?(deviceIds: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]>;
   /** The site (the only one when `siteId` is absent) with its name, devices and tree. */
   hierarchy(siteId: string | undefined, signal: AbortSignal): Promise<HierarchySnapshot>;
 }

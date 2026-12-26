@@ -19,7 +19,10 @@ import {
   type TariffDoc,
   type TariffSlice,
 } from '@qtech-ems/contracts';
-import { BadRequestException, GoneException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, GoneException, NotFoundException, Optional } from '@nestjs/common';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { HistoryRepository } from '../history/history.repository';
+import { placeEnd, placeLinks, placeRetired, placeStarts } from '../history/place-energy';
 import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
@@ -168,6 +171,8 @@ export class CostService {
     private readonly versions: TariffVersionsService,
     private readonly audit: AuditService,
     private readonly calendar: ProductionCalendarService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
+    @Optional() private readonly history?: HistoryRepository,
   ) {}
 
   /** The tariff in force now (the newest version that has started). */
@@ -242,7 +247,28 @@ export class CostService {
     }
     // OD-05 (C-4): a retired meter counts for time before its retirement date; only one that counts for no part of
     // the window is treated as retired here. The energy read stops at the date (history repository).
-    const retiredNow = state.retired.filter((r) => retiredForWindow(r, q.from, q.to));
+    // replaced meters (F-11, R5-4): a place counts once, each of its meters only for its own time there, as on the
+    // energy screens. `endOf` is up to when a meter is judged: an old meter's end at its place, else its retirement date
+    const links = this.history ? await placeLinks(this.replacements) : [];
+    const endOf = new Map(
+      state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : [])),
+    );
+    let retiredNow: { id: string }[] = state.retired.filter((r) =>
+      retiredForWindow(r, q.from, q.to),
+    );
+    if (links.length > 0) {
+      for (const l of links)
+        endOf.set(l.oldDeviceId, placeEnd(l.oldDeviceId, links, null, true)!.getTime());
+      const adjusted = placeRetired(
+        new Set(retiredNow.map((r) => r.id)),
+        links,
+        await this.history!.listDevices(),
+        state.nodes,
+        q.from,
+        q.to,
+      );
+      retiredNow = [...adjusted].map((id) => ({ id }));
+    }
     const sel = resolveCostDevices(state.nodes, retiredNow, q.nodeIds);
     if (sel.droppedIds.length > 0) {
       warnings.push(
@@ -253,10 +279,7 @@ export class CostService {
     // for the whole period, so it is reported as not counted, with no "no data" or "incomplete" warnings.
     const afterDate =
       sel.deviceIds.length > 0 &&
-      sel.deviceIds.every((d) => {
-        const at = state.retired.find((r) => r.id === d)?.retiredAt;
-        return !!at && Date.parse(at) <= q.from.getTime();
-      });
+      sel.deviceIds.every((d) => (endOf.get(d) ?? Infinity) <= q.from.getTime());
     warnings.push(
       ...(afterDate
         ? sel.warnings.map((w) =>
@@ -274,21 +297,23 @@ export class CostService {
       q.from,
       q.to,
       warnings,
-      new Map(state.retired.flatMap((r) => (r.retiredAt ? [[r.id, Date.parse(r.retiredAt)]] : []))),
+      endOf,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
     // total (the cost itself is unchanged): a cost built on partial data says so (owner answers 28, 200)
     // one share and one reason per meter over the whole period (the 62-day chunks are added up first), measured from
     // the same start as data health (#286)
-    const starts = await this.energy.startsFor(sel.deviceIds, q.to);
+    const starts =
+      links.length > 0
+        ? await placeStarts(this.history!, links, sel.deviceIds, q.to)
+        : await this.energy.startsFor(sel.deviceIds, q.to);
     const shareOf = new Map<string, number>();
     for (const id of sel.deviceIds) {
       // whole hours only, as the cost counts them (see `energyIn`)
       // a meter retired inside the window is judged up to its retirement date (owner answer D4)
-      const retiredAt = state.retired.find((r) => r.id === id)?.retiredAt;
-      const until =
-        retiredAt && Date.parse(retiredAt) < q.to.getTime() ? Date.parse(retiredAt) : null;
+      const end = endOf.get(id);
+      const until = end !== undefined && end < q.to.getTime() ? end : null;
       const pct = withData.has(id)
         ? coverageShare(shares.get(id) ?? [], {
             from: Math.ceil(from / HOUR_MS) * HOUR_MS,
@@ -401,6 +426,7 @@ export class CostService {
           to: new Date(t.e),
           grain: 'hour',
           deviceIds: [t.deviceId],
+          places: true,
           lookups: false, // the buckets of every chunk are added first, then each meter is asked about once
         });
       } catch (err) {

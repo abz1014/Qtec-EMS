@@ -60,6 +60,7 @@ import {
   type ScopeSource,
   heldNotesFor,
 } from './report-scope';
+import { placedSite, replacedNotes } from './report-places';
 
 const DAY = 86_400_000;
 const sumOrNull = (xs: (number | null)[]): number | null => {
@@ -561,10 +562,15 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const site = snapshotForWindow(
-        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-        win.from,
-        win.to,
+      const { site, links } = await placedSite(
+        ports,
+        snapshotForWindow(
+          await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+          win.from,
+          win.to,
+        ),
+        win,
+        signal,
       );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
@@ -621,7 +627,11 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         ...input,
         notice: win.notice,
         longPeriodNotes: win.longPeriodNotes,
-        heldNotes: await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal),
+        // shown like the held readings, whether or not the quality notes are on
+        heldNotes: [
+          ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal)),
+          ...replacedNotes(site, links, scope.deviceIds, win, now),
+        ],
       });
     },
   };

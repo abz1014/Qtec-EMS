@@ -32,6 +32,7 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
+import { placedSite, replacedNotes } from './report-places';
 
 /** How the Demand report is cut: the calendar month, the billing period until bill dates are used (F-4). */
 export const DEMAND_MONTH_NOTE =
@@ -74,10 +75,15 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const site = snapshotForWindow(
-        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-        win.from,
-        win.to,
+      const { site, links } = await placedSite(
+        ports,
+        snapshotForWindow(
+          await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
+          win.from,
+          win.to,
+        ),
+        win,
+        signal,
       );
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
@@ -193,6 +199,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         DEMAND_MONTH_NOTE,
         ...(win.notice ? [win.notice] : []),
         ...scopeNotes(scope),
+        ...replacedNotes(site, links, devices, win, now),
         ...(devices.length === 0 ? ['The selection has no active meter.'] : []),
         ...(multi
           ? [
