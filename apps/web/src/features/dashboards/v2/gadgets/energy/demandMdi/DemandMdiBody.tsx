@@ -206,12 +206,16 @@ export function DemandMdiBody({ doc, period: preset, sources }: V2GadgetProps) {
       ]
     : [{ name: 'Peak demand', data: model.current.peak.map(round), color: base }];
   const peak = overallPeak(model.current);
+  const bound =
+    curMax.ids.length > 1
+      ? `Sum of the ${curMax.ids.length} meters’ peaks: an upper bound of the coincident peak.`
+      : null;
   return (
     <>
-      {curMax.note && <p className="en-note">{curMax.note}</p>}
-      {curMax.ids.length > 1 && (
-        <p className="en-note" data-testid="demand-bound">
-          Sum of the {curMax.ids.length} meters’ peaks: an upper bound of the coincident peak.
+      {/* one line of notes: two would be drawn on top of each other */}
+      {(curMax.note || bound) && (
+        <p className="en-note" data-testid={bound ? 'demand-bound' : undefined}>
+          {[curMax.note, bound].filter(Boolean).join(' ')}
         </p>
       )}
       <div className="chart" data-fidelity="chart">

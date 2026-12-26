@@ -10,6 +10,7 @@ import {
   gadgetDoc,
   stubApi,
 } from '@/features/dashboards/gadgets/test-utils';
+import { TODAY_GAP, twoPlaces } from '@/features/dashboards/gadgets/pfPlaces.fixtures';
 import { SiteNowBody } from './SiteNowBody';
 
 const hier: HierarchyResponse = {
@@ -209,6 +210,98 @@ describe('F-10: Site now notes', () => {
     renderIt(['a', 'b']);
     await screen.findByText('12');
     expect(screen.queryByTestId('coverage-note')).toBeNull();
+  });
+});
+
+describe('Site now: a place left out of the power factor', () => {
+  const DAY_END = DAY_START + 86_400_000;
+  const lastHour = Date.parse('2026-12-02T11:00:00Z');
+  const renderIt = (ids: string[], energy: (u: URL) => unknown) => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A'), device('b', 'Feeder B')],
+      '/settings/site/s1': () => ({ contractMdiKw: null }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': energy,
+    });
+    const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <SiteNowBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={{ deviceIds: ids, groups: null }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('averages the hours with both energies only, says how many, and names the place', async () => {
+    // the last hour has no kvarh for A and a very large kWh: with it the average would read 1.00
+    renderIt(['a', 'b'], (u) =>
+      twoPlaces(u, TODAY_GAP, (t, id, reactive) => {
+        if (id === 'b') return reactive ? 0 : 12_000;
+        if (t === lastHour) return reactive ? null : 800_000;
+        return reactive ? 6000 : 8000;
+      }),
+    );
+    expect(
+      await screen.findByText('Today average 0.98 (energy-weighted, over 10 hours)'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Feeder A left out in 4 of 11 hours: the old meter does not measure reactive energy. The power factor covers only the used part.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('without a change of meter the average is made as before, and says no hours', async () => {
+    // the last hour has kWh and no kvarh: the average has always taken every hour of each energy
+    renderIt(['a'], (u) =>
+      energyResponse(u, (t) => {
+        const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+        if (t === lastHour) return reactive ? null : 800_000;
+        return reactive ? 6000 : 8000;
+      }),
+    );
+    expect(await screen.findByText('Today average 1.00 (energy-weighted)')).toBeInTheDocument();
+  });
+
+  it('several places and no average: no word about a used part', async () => {
+    renderIt(['a', 'b'], (u) =>
+      twoPlaces(u, [{ from: DAY_START, to: DAY_END }], (_t, id, reactive) =>
+        id === 'b' && reactive ? null : 8000,
+      ),
+    );
+    expect(await screen.findByText('Today average not available')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Feeder A left out in 11 of 11 hours: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says "1 hour" for one hour', async () => {
+    renderIt(['a'], (u) => twoPlaces(u, [{ from: DAY_START, to: lastHour }]));
+    expect(
+      await screen.findByText('Today average 0.80 (energy-weighted, over 1 hour)'),
+    ).toBeInTheDocument();
+  });
+
+  it('one place left out all day: no average, and no word about a used part', async () => {
+    renderIt(['a'], (u) => twoPlaces(u, [{ from: DAY_START, to: DAY_END }]));
+    expect(await screen.findByText('Today average not available')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Feeder A left out in 11 of 11 hours: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
   });
 });
 

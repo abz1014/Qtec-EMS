@@ -10,6 +10,7 @@ import {
   metersBefore,
   NODE_ENERGY_COUNTER_UNITS,
   placeSegments,
+  type NoCounterTime,
   type PlaceLink,
   type RetirementLike,
 } from '@qtech-ems/contracts';
@@ -118,6 +119,42 @@ export function placeUnitWarnings(
           `the ${tag.key} of "${m.device_id}" is in ${m.unit} and cannot be added to ${tag.unit}; it is not counted for "${tag.device_id}"`,
       ),
   );
+}
+
+/**
+ * The meters of a place whose counter counts: one whose unit cannot be added to the newest one's is no counter, as its
+ * amounts are not in the place's series. When the newest meter's own unit is the odd one, every meter keeps counting.
+ */
+export function metersWithCounter(tag: Pick<PlaceTag, 'key' | 'unit' | 'members'>): Set<string> {
+  const readable =
+    NODE_ENERGY_COUNTER_UNITS[tag.unit ?? '']?.[1] ===
+    (tag.key.includes('react') ? 'kvarh' : 'kWh');
+  return new Set(
+    tag.members
+      .filter((m) => !readable || scaleOf(m, tag as PlaceTag) !== null)
+      .map((m) => m.device_id),
+  );
+}
+
+/**
+ * The times of `[from, to)` in which the meter at the place of `tag` had no counter for it. None for a meter that
+ * stands for itself only.
+ */
+export function placeWithoutCounter(
+  tag: PlaceTag,
+  links: readonly PlaceLink[],
+  devices: readonly DeviceRecord[],
+  from: Date,
+  to: Date,
+): NoCounterTime[] {
+  if (metersOf(tag.device_id, links).length < 2) return [];
+  const meters = new Map<string, RetirementLike>(
+    devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retired_at }]),
+  );
+  const has = metersWithCounter(tag);
+  return placeSegments(tag.device_id, links, meters, from, to)
+    .filter((s) => !has.has(s.deviceId))
+    .map((s) => ({ from: s.from.toISOString(), to: s.to.toISOString(), deviceId: s.deviceId }));
 }
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');

@@ -17,6 +17,7 @@ import { CoverageNote } from '@/shared/ui';
 import { NO_SOURCES, useGadgetEnergy } from '@/features/dashboards/gadgets/data';
 import { maxDemandScope } from '@/features/dashboards/gadgets/DemandMdi';
 import { alignEnergy, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
+import { leftOutNotes, pfSums } from '@/features/dashboards/gadgets/pfPlaces';
 import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
 import { FROM_FEEDERS } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
@@ -124,6 +125,26 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     const coverage: MeterCoverage | null = isIncomplete(cov) ? cov : null;
     const unalloc = unallocatedOfEnergy(today.data, mine);
     const kvarh = totalOf(sumOf(react.data, day, dayLen));
+    // a place whose meter had no kvarh counter is left out of the hours it was there, as in the report; only hours
+    // that have begun are counted, and the average then takes the hours with both energies
+    const begun = hours.filter((t) => t < now).length;
+    const used = pfSums(withEnergy, today.data, react.data, hours, begun);
+    const both = used.kwh.flatMap((v, i) => {
+      const w = used.kvarh[i] ?? null;
+      return v === null || w === null ? [] : [[v, w] as const];
+    });
+    const left = used.leftOut.length > 0;
+    const pfHours = left ? both.length : null;
+    const pfAvg = left
+      ? pfOfEnergy(totalOf(both.map((h) => h[0])), totalOf(both.map((h) => h[1])))
+      : pfOfEnergy(kwh, kvarh);
+    const pfNotes = leftOutNotes(
+      used.leftOut,
+      begun,
+      (id) => names.get(id) ?? id,
+      pfAvg !== null && withEnergy.length > 1,
+      { unit: 'hours', tail: 'The power factor covers only the used part.' },
+    );
     // yesterday up to the same time since the day start
     const ey = proratedTotal(
       sumOf(yesterday.data, prevStart, prevLen),
@@ -178,7 +199,9 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
       kw,
       pf,
       peak,
-      pfAvg: pfOfEnergy(kwh, kvarh),
+      pfAvg,
+      pfNotes,
+      pfHours,
     };
   }, [
     today.data,
@@ -293,7 +316,14 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         <div className="op-ts">
           {model.pfAvg === null
             ? 'Today average not available'
-            : `Today average ${fmtNumber(model.pfAvg, 2)} (energy-weighted)`}
+            : `Today average ${fmtNumber(model.pfAvg, 2)} (energy-weighted${
+                model.pfHours === null
+                  ? ''
+                  : `, over ${model.pfHours} ${model.pfHours === 1 ? 'hour' : 'hours'}`
+              })`}
+          {model.pfNotes.map((n) => (
+            <div key={n}>{n}</div>
+          ))}
         </div>
       </div>
     </div>

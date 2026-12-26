@@ -336,12 +336,12 @@ describe("notesOfTotal", () => {
     expect(notesOfTotal([line("F")], nodes, ["a"], new Set(["f"]))).toEqual([line("F")]);
   });
 
-  it("keeps it where the total used that meter", () => {
-    const out = new Set(["main", "f"]);
-    expect(notesOfTotal([line("MAIN"), line("F")], nodes, [], out)).toEqual([
-      line("MAIN"),
-      line("F"),
-    ]);
-    expect(notesOfTotal([line("MAIN")], nodes, ["a"], out)).toEqual([]);
+  it("both retired inside the period: nothing is out, the site total is the main meter", () => {
+    expect(notesOfTotal([line("MAIN"), line("F")], nodes, [], new Set())).toEqual([line("MAIN")]);
+  });
+
+  it("main meter out for the whole period: the total used the area's meter", () => {
+    expect(notesOfTotal([line("F")], nodes, [], new Set(["main"]))).toEqual([line("F")]);
+    expect(notesOfTotal([line("MAIN")], nodes, ["a"], new Set(["main"]))).toEqual([]);
   });
 });

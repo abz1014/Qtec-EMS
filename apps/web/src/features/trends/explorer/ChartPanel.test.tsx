@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fromFeedersNote } from '@qtech-ems/contracts';
+import { fromFeedersNote, parseTrendSeriesParam } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { indexHierarchy } from '@/shared/hierarchy/model';
 import type { TrendBatchResponse } from '@qtech-ems/contracts';
@@ -18,6 +18,8 @@ vi.mock('../v2/batch', async (orig) => ({
   // the incomer's own readings up to its retirement date
   useTrendBatch: (series: string) => {
     if (series) calls.push(series);
+    if (series && !parseTrendSeriesParam(series))
+      return { data: undefined, isLoading: false, isError: true };
     return { data: series ? batch.data : undefined, isLoading: false, isError: false };
   },
 }));
@@ -407,7 +409,7 @@ describe('a node that lost its incomer (F-11)', () => {
     });
     show({ entities: [site], preset: findPreset('demand-mdi') });
     expect(screen.getByText(/Up to .* Incomer missing after that/)).toBeInTheDocument();
-    expect(calls).toContain('device:d-main:p_total');
+    expect(calls).toContain('dev:d-main:p_total');
   });
 
   it('has no extra line where nothing is missing', () => {

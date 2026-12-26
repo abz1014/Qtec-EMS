@@ -261,8 +261,8 @@ export function notesOfScope(
 
 /**
  * For a report's total: the "stops" line of a meter the total of these nodes does not use is left out, as it would
- * read as if that total were short (an area's incomer below a working main meter). No ids = the site. `retired`: every
- * meter out of service.
+ * read as if that total were short (an area's incomer below a working main meter). No ids = the site. `retired`: the
+ * meters that count for no part of the report's period (not those retired inside it: they are part of its total).
  */
 export function notesOfTotal(
   notes: readonly string[],

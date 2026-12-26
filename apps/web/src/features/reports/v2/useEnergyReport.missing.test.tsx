@@ -12,8 +12,10 @@ const DAY = 86_400_000;
 const FROM = Date.parse('2026-11-01T00:00:00+05:00');
 const stops = 'Main was retired on 10 Nov 00:00; nothing is counted for it after that.';
 
+const gone = (out: string) => (out === 'both' ? ['Main', 'A0'] : [out]);
+
 /** Site: Main (Total), area Alpha with A1. Main is retired on the date given. */
-function stub(retiredAt: string, out: 'Main' | 'A0' = 'Main') {
+function stub(retiredAt: string, out: 'Main' | 'A0' | 'both' = 'Main') {
   const node = (id: string, parentId: string | null, kind: string, more = {}) => ({
     id,
     parentId,
@@ -38,12 +40,18 @@ function stub(retiredAt: string, out: 'Main' | 'A0' = 'Main') {
             node('Main', 'site', 'meter', { deviceId: 'main', isTotal: true }),
             node('Alpha', 'site', 'area'),
             node('A1', 'Alpha', 'meter', { deviceId: 'a1' }),
-            ...(out === 'A0'
+            ...(out !== 'Main'
               ? [node('A0', 'Alpha', 'meter', { deviceId: 'a0', isTotal: true })]
               : []),
           ],
           unassigned: [],
-          retired: [{ id: out.toLowerCase(), name: out, enabled: false, nodeId: out, retiredAt }],
+          retired: gone(out).map((id) => ({
+            id: id.toLowerCase(),
+            name: id,
+            enabled: false,
+            nodeId: id,
+            retiredAt,
+          })),
         });
       if (p.endsWith('/energy/average'))
         return json({ unit: 'day', dataUnits: 3, periodUnits: 30, estimatedMinutes: 0 });
@@ -57,9 +65,10 @@ function stub(retiredAt: string, out: 'Main' | 'A0' = 'Main') {
           unit: 'kWh',
           nodes: [],
           unassigned: [],
-          warnings: [stops.replace('Main', out)],
+          warnings: gone(out).map((n) => stops.replace('Main', n)),
           devices: ['main', 'a1'].map((deviceId) => ({
             deviceId,
+            ...(deviceId === 'main' ? { countedUntil: retiredAt } : {}),
             tagKey: 'e_act_del',
             unit: 'Wh',
             series: [],
@@ -72,7 +81,7 @@ function stub(retiredAt: string, out: 'Main' | 'A0' = 'Main') {
   );
 }
 
-async function report(retiredAt: string, selection: string[] = [], out?: 'A0') {
+async function report(retiredAt: string, selection: string[] = [], out?: 'A0' | 'both') {
   stub(retiredAt, out);
   const run: RunParams = {
     id: 1,
@@ -108,6 +117,12 @@ describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
     expect(doc.notes).not.toContain(fromFeedersNote('site'));
   });
 
+  it('the days after the date are not called days with no data', async () => {
+    const doc = await report('2026-11-10T00:00:00+05:00');
+    // nine days up to the date have no reading in this stub
+    expect(doc.sources[0]!.missingBuckets).toBe(9);
+  });
+
   it('a period after the date reads the feeders and says so', async () => {
     const doc = await report('2026-10-10T00:00:00+05:00');
     expect(doc.sources.map((s) => s.meterCount)).toEqual([1]);
@@ -121,6 +136,12 @@ describe('Energy Usage report on screen with a lost incomer (F-11)', () => {
     expect(site.notes).not.toContain(line);
     const area = await report('2026-11-10T00:00:00+05:00', ['Alpha'], 'A0');
     expect(area.notes).toContain(line);
+  });
+
+  it('main and area meter retired inside the period: the site report names the main one only', async () => {
+    const doc = await report('2026-11-10T00:00:00+05:00', [], 'both');
+    expect(doc.notes).toContain(stops);
+    expect(doc.notes).not.toContain(stops.replace('Main', 'A0'));
   });
 
   it('a report on an area below the lost meter does not name it', async () => {

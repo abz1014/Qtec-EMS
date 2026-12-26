@@ -11,6 +11,7 @@ import {
   isFromFeedersNote,
   isNoMoneyNote,
   notesOfTotal,
+  retiredIdsForWindow,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
@@ -314,8 +315,8 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
     });
     built.period.label = presetText(run.preset);
     const picked = run.selection.length > 0 ? sources.map((s) => s.selectionId) : [];
-    // every meter out of service, the counted incomers included
-    const out = hier.index?.retiredDeviceIds ?? index.retiredDeviceIds;
+    // the meters that count for no part of the period, as the server's report leaves them out
+    const out = retiredIdsForWindow((hier.index ?? index).retired, run.from, run.to);
     built.notes = [
       ...heldNotes,
       ...withFeederNotes(

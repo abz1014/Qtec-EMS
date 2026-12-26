@@ -633,6 +633,49 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     }
   });
 
+  it('live demand rule: a saved change of meter and it is evaluated again, old node left or not', async () => {
+    const billing = app.get(BillingService);
+    // a later start replaces the earlier load
+    const contract = async (kw: number, startDate: string) => {
+      const [connection] = (await billing.get('s1')).connections;
+      await billing.addLoad(
+        's1',
+        connection!.id,
+        { revision: connection!.revision, startDate, kw },
+        null,
+      );
+    };
+    const saved4a = STATES.find((s) => s.link)!;
+    const stale: State = {
+      key: 'stale tree',
+      incomers: [
+        ['main', true],
+        ['newm', false],
+      ],
+      oldOut: 'dated',
+      link: true,
+      running: 'newm',
+    };
+    for (const [kw, startDate, raised] of [
+      [150, '2026-01-01', false],
+      [125, '2026-02-01', true],
+    ] as const) {
+      await contract(kw, startDate);
+      // raised once only: the engine keeps the alarm, so a second case would find it already there
+      for (const state of raised ? [stale] : [saved4a, stale]) {
+        const rows = await alarmAfter('beside', state);
+        const resolver = app.get(ScopeResolver);
+        expect(resolver.demandSources(await resolver.directory('s1'), null, undefined)).toEqual({
+          ids: ['newm'],
+          mode: 'sum',
+        });
+        expect(JSON.stringify(rows)).not.toContain('is disabled or retired');
+        // 120 of 125 kW is over the 90 % of the seeded rule
+        expect([state.key, demandAlarms(rows).length > 0]).toEqual([state.key, raised]);
+      }
+    }
+  });
+
   it('the reports get the same note, by site and by meter', async () => {
     await setUp('beside', STATES[2]!);
     const ports = app.get(ReportPortsService);

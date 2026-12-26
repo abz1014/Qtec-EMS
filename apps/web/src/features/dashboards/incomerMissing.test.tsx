@@ -244,6 +244,44 @@ describe('the peak cards stop at the retirement date', () => {
   });
 });
 
+describe('the Peak Demand card with two notes', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('writes them as one line, so neither covers the other', async () => {
+    const since = Date.parse('2026-12-01T05:00:00Z');
+    stubApi({
+      ...routes,
+      '/devices/d1/stats': () => ({
+        stats: [{ key: 'p_dmd_present', max: 5, unit: 'kW', maxAt: null }],
+      }),
+      '/devices/d2/stats': () => ({
+        stats: [{ key: 'p_dmd_present', max: 5, unit: 'kW', maxAt: null }],
+      }),
+    });
+    mount(gadgetDoc({ type: 'demand_mdi', period: 'last_7d' }), {
+      deviceIds: ['d1'],
+      groups: [
+        {
+          selectionId: 's',
+          label: 'Plant',
+          mode: 'sum',
+          deviceIds: ['d1'],
+          meterCount: 1,
+          retiredDeviceIds: [],
+          incomerMissing: { since, beforeIds: ['d1', 'd2'] },
+        },
+      ],
+    });
+    const note = await screen.findByTestId('demand-bound');
+    expect(note.textContent).toMatch(/^Up to .* given\. Sum of the 2 meters’ peaks/);
+    expect(document.querySelectorAll('.en-note')).toHaveLength(1);
+  });
+});
+
 describe('the cost gadget', () => {
   const sentence = noMoneyNote('Plant', null, 'Asia/Karachi');
   const nothing = { offpeak: null, peak: null, mdi: null, fixed: null, total: null };

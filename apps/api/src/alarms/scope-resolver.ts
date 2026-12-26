@@ -6,10 +6,11 @@
  * cover its node (`coveringTotals`) or reads one pinned meter. The directory per site is cached and
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import {
   incomerDeviceIds,
   missingIncomer,
+  successorsAsTotals,
   type DemandSource,
   type HierarchyNode,
 } from '@qtech-ems/contracts';
@@ -17,6 +18,7 @@ import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import type { AlarmRuleRecord } from '../app-db/alarm.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 
 export const SCOPE_CACHE_TTL_MS = 60_000;
 
@@ -31,6 +33,8 @@ export interface SiteDir {
   enabledIds: readonly string[];
   /** Devices disabled by collector sync (retired), placed or not. */
   retiredIds: readonly string[];
+  /** F-11: the old meter of every replacement that is not undone (a chain has several); it may be in use again. */
+  replacedIds: readonly string[];
   loadedAt: number;
 }
 
@@ -49,6 +53,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly repo: HierarchyRepository,
     private readonly hierarchy: HierarchyService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {}
 
   onModuleInit(): void {
@@ -80,20 +85,30 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     const hit = this.cache.get(siteId);
     if (hit && this.now() - hit.loadedAt < SCOPE_CACHE_TTL_MS) return hit;
     const generation = this.generation;
-    const [state, devices] = await Promise.all([
+    const [state, devices, links] = await Promise.all([
       this.repo.getCurrent(siteId),
       this.repo.listSiteDevices(siteId),
+      this.replacements?.list(siteId),
     ]);
+    // SQL Server keeps no links (`not_available`)
+    const saved = Array.isArray(links) ? links.filter((l) => !l.undoneAt) : [];
+    // F-11: a successor beside the old meter's node holds its Total, so the incomer is not missing
+    const nodes = successorsAsTotals(
+      state.nodes,
+      saved,
+      new Set(devices.filter((d) => !d.enabled).map((d) => d.id)),
+    );
     const nodeByDevice = new Map<string, HierarchyNode>();
-    for (const n of state.nodes) if (n.deviceId) nodeByDevice.set(n.deviceId, n);
+    for (const n of nodes) if (n.deviceId) nodeByDevice.set(n.deviceId, n);
     const dir: SiteDir = {
       siteId,
-      nodes: state.nodes,
-      nodeById: new Map(state.nodes.map((n) => [n.id, n])),
+      nodes,
+      nodeById: new Map(nodes.map((n) => [n.id, n])),
       nodeByDevice,
       devices: new Map(devices.map((d) => [d.id, d])),
       enabledIds: devices.filter((d) => d.enabled).map((d) => d.id),
       retiredIds: devices.filter((d) => !d.enabled).map((d) => d.id),
+      replacedIds: saved.map((l) => l.oldDeviceId),
       loadedAt: this.now(),
     };
     // A save landed while this load was reading: the result may predate it, so hand it out once but do not cache it.

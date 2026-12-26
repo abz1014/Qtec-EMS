@@ -2,8 +2,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fromFeedersNote, type HierarchyResponse } from '@qtech-ems/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  fromFeedersNote,
+  parseTrendSeriesParam,
+  type HierarchyResponse,
+} from '@qtech-ems/contracts';
 import { NOW, energyResponse, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { indexHierarchy } from '@/shared/hierarchy/model';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
@@ -96,34 +100,40 @@ describe('the trend pages where an incomer is missing (F-11)', () => {
 });
 
 describe('maximum demand with an incomer retired inside the period (F-11)', () => {
+  const H = 3_600_000;
+  // half past an hour, so one hour bucket holds the date
+  const since = Math.floor(NOW / H) * H - 5 * H + H / 2;
+  const bucket = since - H / 2;
   const out = (retiredAt: string) => ({
     ...testHierarchy(),
     retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main', retiredAt }],
   });
+  /** Answers as the API: its own series syntax, buckets given whole; the cut hour's maximum is from after the date. */
+  const trends = (u: URL) => {
+    const parsed = parseTrendSeriesParam(u.searchParams.get('series')!);
+    if (!parsed) return new Response('{"message":"bad series"}', { status: 400 });
+    const fine =
+      Date.parse(u.searchParams.get('to')!) - Date.parse(u.searchParams.get('from')!) < H;
+    const at = (ts: number, max: number) => ({ ...point, ts: new Date(ts).toISOString(), max });
+    return {
+      resolution: fine ? '1m' : '1h',
+      from: '',
+      to: '',
+      series: parsed.map((s) => ({
+        source: s.source,
+        tagKey: s.tagKey,
+        unit: 'kW',
+        points: fine
+          ? [at(bucket, 130), at(bucket + 60_000, 110)]
+          : [at(bucket - H, 120), at(bucket, 999)],
+      })),
+    };
+  };
   const read = () => {
     const calls = stubApi({
       '/sites': () => [{ id: 's', name: 'Plant' }],
       '/settings/site/s': () => ({ contractMdiKw: 100 }),
-      '/trends': (u) => {
-        const to = Date.parse(u.searchParams.get('to')!);
-        return {
-          resolution: '1h',
-          from: '',
-          to: '',
-          series: [
-            {
-              source: { kind: 'device', id: 'd-main' },
-              tagKey: 'p_total',
-              unit: 'kW',
-              // the bucket an hour before the end of the request: after the retirement date
-              points: [
-                { ...point, ts: '2000-01-01T00:00:00Z', max: 120 },
-                { ...point, ts: new Date(to - 3_600_000).toISOString(), max: 999 },
-              ],
-            },
-          ],
-        };
-      },
+      '/trends': trends,
     });
     render(
       <QueryClientProvider
@@ -136,20 +146,61 @@ describe('maximum demand with an incomer retired inside the period (F-11)', () =
     );
     return calls;
   };
-
-  it('draws the incomer up to its date, says so, and puts both in the CSV', async () => {
-    hier = out(new Date(Date.now() - 2 * 3_600_000).toISOString());
-    const calls = read();
-    expect(note()).toMatch(/^Up to .* Incomer missing after that/);
+  const csvText = async () => {
     const button = await screen.findByRole('button', { name: /CSV/ });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
-    const text = JSON.stringify(saved.mock.calls.at(-1));
+    return JSON.stringify(saved.mock.calls.at(-1));
+  };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+
+  it('draws the incomer up to its date, the cut hour by its minutes, note in the CSV', async () => {
+    hier = out(new Date(since).toISOString());
+    const calls = read();
+    expect(note()).toMatch(/^Up to .* Incomer missing after that/);
+    const text = await csvText();
     expect(text).toContain('Incomer missing after that');
     expect(text).toContain('120');
+    expect(text).toContain('130');
     expect(text).not.toContain('999');
-    const series = calls.find((u) => u.pathname.endsWith('/trends'))!.searchParams.get('series');
-    expect(series).toBe('device:d-main:p_total');
+    const asked = calls.filter((u) => u.pathname.endsWith('/trends'));
+    expect(asked.map((u) => u.searchParams.get('series'))).toContain('dev:d-main:p_total');
+    // nothing after the date is asked for
+    expect(Math.max(...asked.map((u) => Date.parse(u.searchParams.get('to')!)))).toBe(since);
+  });
+
+  it('two incomers: their peaks added, and called an upper bound', async () => {
+    const h = testHierarchy();
+    const n = (id: string, parentId: string, kind: string, deviceId: string | null = null) => ({
+      ...h.nodes[0]!,
+      id,
+      parentId,
+      kind: kind as 'meter',
+      name: id,
+      deviceId,
+      isTotal: id.startsWith('main'),
+      path: `/${id}/`,
+    });
+    hier = {
+      ...out(new Date(since).toISOString()),
+      nodes: [
+        h.nodes[0]!,
+        n('t1', 's', 'transformer'),
+        n('main', 't1', 'meter', 'd-main'),
+        n('f1', 't1', 'meter', 'd1'),
+        n('t2', 's', 'transformer'),
+        n('main2', 't2', 'meter', 'd-m2'),
+      ],
+    };
+    read();
+    await waitFor(() => expect(note()).toContain('Sum of the 2 meters’ peaks: an upper bound'));
+    const text = await csvText();
+    expect(text).toContain('240');
+    expect(text).toContain('260');
+    expect(text).not.toContain('999');
   });
 
   it('a date before the period: no figure and nothing read', () => {
