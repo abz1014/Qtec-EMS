@@ -2,6 +2,7 @@ import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { DataHealthService } from '../src/history/data-health.service';
+import { HistoryRepository } from '../src/history/history.repository';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -202,6 +203,135 @@ describe('replaced meters: data health', () => {
     expect(r.devices.map((d: { pct: number }) => d.pct)).toEqual([100, 100]);
     // the place 60 minutes, the spare the 30 after it gave way
     expect(figures(r)).toEqual([180, 180]);
+  });
+
+  it('counts an old meter used at another node and retired there only from its end at the place', async () => {
+    await links([['a', 'b', 30, 30]], false);
+    await only('b');
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s9', 'n2', 'area9', 'meter', 'n2', 'a', false, '/s9/plant9/area9/n2/', 3)`,
+    );
+    try {
+      await retire('a', t(50));
+      const r = await health();
+      // the place 60 minutes, a at n2 from 00:30 to 00:50
+      expect(figures(r)).toEqual([160, 160]);
+      expect(r.devices.map((d: { pct: number }) => d.pct)).toEqual([100, 100]);
+    } finally {
+      await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's9' AND id = 'n2'`);
+    }
+  });
+
+  it('does not start the place at a reading the old meter made after it left', async () => {
+    await links([['a', 'b', 30, 30]]);
+    await only('b');
+    await db.query(`DELETE FROM sample_1m WHERE tag_id IN (SELECT id FROM tag WHERE device_id = 'a')
+      AND bucket < '2025-03-10T00:50:00Z'`);
+    // the old meter never read while it was at the place: the place starts where the next one starts to count
+    expect(figures(await health())).toEqual([60, 60]);
+    // the same for a meter in the middle of a chain
+    await db.query('DELETE FROM app.meter_replacement');
+    await db.query('DELETE FROM app.device_retirement');
+    await links([
+      ['a', 'b', 20, 20],
+      ['b', 'd', 30, 30],
+    ]);
+    await db.query(`UPDATE device SET enabled = true WHERE id = 'd'`);
+    await only('d');
+    await db.query(`DELETE FROM sample_1m WHERE tag_id IN (SELECT id FROM tag WHERE device_id = 'b')
+      AND bucket < '2025-03-10T00:50:00Z'`);
+    await db.query(
+      `UPDATE app.hierarchy_node SET device_id = 'd' WHERE site_id = 's9' AND id = 'place'`,
+    );
+    try {
+      expect(figures(await health())).toEqual([60, 60]);
+      // with no reading of the newest either, the middle meter's late one is no start: nothing to judge
+      await db.query(
+        `DELETE FROM sample_1m WHERE tag_id IN (SELECT id FROM tag WHERE device_id = 'd')`,
+      );
+      const none = await health();
+      expect(none.devices[0]).toMatchObject({ pct: null, collecting: true });
+    } finally {
+      await db.query(
+        `UPDATE app.hierarchy_node SET device_id = 'b' WHERE site_id = 's9' AND id = 'place'`,
+      );
+    }
+  });
+
+  it('ignores a link that was undone', async () => {
+    await links([['a', 'b', 30, 40]], false);
+    await db.query('UPDATE app.meter_replacement SET undone_at = now()');
+    await only('a', 'b');
+    const r = await health();
+    expect(ids(r)).toEqual(['a', 'b']);
+    expect(figures(r)).toEqual([240, 240]);
+  });
+
+  it('does not take the newest meter as new at a place because it was switched on late', async () => {
+    await links([['a', 'b', 30, 40]]);
+    await only('b');
+    await db.query(`UPDATE device SET enabled_at = $1 WHERE id = 'b'`, [t(55)]);
+    expect(figures(await health())).toEqual([100, 120]);
+  });
+
+  it("takes a stored last reading only from the meter's time at the place", async () => {
+    await links([['a', 'b', 30, 40]]);
+    await only('b');
+    const stored = async (a: number, b: number) => {
+      await db.query(`DELETE FROM device_last_good WHERE device_id IN ('a', 'b')`);
+      await db.query(
+        `INSERT INTO device_last_good (device_id, last_good_at) VALUES ('a', $1), ('b', $2)`,
+        [t(a), t(b)],
+      );
+      // a range after all samples: only the stored readings can say anything
+      return (await health(100, 120)).devices[0].lastGood;
+    };
+    // b's was read on the bench, before it took over
+    expect(await stored(29, 35)).toBe(t(29));
+    // and a's after it had left
+    expect(await stored(45, 35)).toBeNull();
+    expect(await stored(29, 45)).toBe(t(45));
+  });
+
+  it('writes a long time without data in days, hours and minutes', async () => {
+    await links([['a', 'b', 30, 30]]);
+    await only('b');
+    const note = async (start: string) => {
+      await db.query('UPDATE app.meter_replacement SET new_start_at = $1', [start]);
+      app.get(DataHealthService).clearCache();
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/v1/data-health?siteId=s9&from=${t(0)}&to=2025-03-25T00:00:00.000Z`,
+      });
+      return res.json().devices[0].note as string;
+    };
+    expect(await note('2025-03-20T00:00:00.000Z')).toContain('no data for 9 days 23 h 30 min.');
+    expect(await note('2025-03-11T00:30:00.000Z')).toContain('no data for 1 day.');
+    expect(await note(t(91))).toContain('no data for 1 h 1 min.');
+    expect(await note(t(31))).toContain('no data for 1 minute.');
+  });
+
+  it('asks for the tags of all old meters in one query', async () => {
+    await links([
+      ['a', 'b', 20, 20],
+      ['b', 'd', 30, 30],
+    ]);
+    await only('d');
+    await db.query(
+      `UPDATE app.hierarchy_node SET device_id = 'd' WHERE site_id = 's9' AND id = 'place'`,
+    );
+    const repo = app.get(HistoryRepository);
+    const list = jest.spyOn(repo, 'listTags');
+    try {
+      await health();
+      expect(list).not.toHaveBeenCalled();
+    } finally {
+      list.mockRestore();
+      await db.query(
+        `UPDATE app.hierarchy_node SET device_id = 'b' WHERE site_id = 's9' AND id = 'place'`,
+      );
+    }
   });
 
   it('starts the place with the first reading of the oldest meter, not before', async () => {

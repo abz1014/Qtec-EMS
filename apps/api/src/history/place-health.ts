@@ -30,6 +30,21 @@ function when(at: string | Date): string {
   return `${two(p.d)} ${MONTHS[p.m]} ${two(p.h)}:${two(new Date(ms).getUTCMinutes())}`;
 }
 
+/** "1 minute", "45 minutes", "1 h 30 min", "9 days 23 h 30 min". */
+function duration(minutes: number): string {
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  const days = Math.floor(minutes / 1440);
+  const h = Math.floor(minutes / 60) % 24;
+  const min = minutes % 60;
+  return [
+    days ? `${days} ${days === 1 ? 'day' : 'days'}` : '',
+    h ? `${h} h` : '',
+    min ? `${min} min` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** The note of a place's line: each change with both meters, and how long there was no meter in the range. */
 export function replacementNote(
   changes: readonly PlaceLink[],
@@ -39,7 +54,6 @@ export function replacementNote(
   const parts = changes.map(
     (l) => `on ${when(l.oldEndAt)}: ${name(l.oldDeviceId)} by ${name(l.newDeviceId)}`,
   );
-  const gap =
-    gapMinutes > 0 ? `; no data for ${gapMinutes} ${gapMinutes === 1 ? 'minute' : 'minutes'}` : '';
+  const gap = gapMinutes > 0 ? `; no data for ${duration(gapMinutes)}` : '';
   return `Meter replaced ${parts.join('; ')}${gap}.`;
 }

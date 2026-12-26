@@ -309,6 +309,30 @@
   color: var(--ink);
 }
 
+/* the lists under the health chart: at most about a third of the card, scrolled, so the chart keeps its room */
+.op-hl {
+  overflow: auto;
+}
+.op-hl .op-hl-chart {
+  min-height: 120px;
+}
+.op-hl-notes {
+  flex: 0 1 auto;
+  max-height: 30%;
+  min-height: 40px;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.op-hl-notes span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 360px) {
+  .op-hl-notes li {
+    flex-direction: column;
+    gap: 0;
+  }
+}
 .op-hl-collecting {
   list-style: none;
   margin: 8px 0 0;

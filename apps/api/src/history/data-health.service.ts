@@ -218,12 +218,17 @@ export class DataHealthService {
       ...(n.overLookback ? { overLookback: true as const } : {}),
     });
 
+    // an old meter used at another node afterwards and retired there: its time at the place is the place's
+    const since = (id: string) => {
+      const end = endedAt.get(id);
+      return end && end > q.from ? end : q.from;
+    };
     const retiredRows = new Map(
       await Promise.all(
         retired
           .filter((r) => !placed.has(r.id))
           .map(async (r) => {
-            const [row] = await this.repo.dataHealth([r.id], q.from, new Date(r.until));
+            const [row] = await this.repo.dataHealth([r.id], since(r.id), new Date(r.until));
             return [r.id, row] as const;
           }),
       ),
@@ -233,7 +238,7 @@ export class DataHealthService {
       ...retired.map((r) => ({
         id: r.id,
         tags: r.tags,
-        mins: minutesInRange(q.from, new Date(r.until)),
+        mins: minutesInRange(since(r.id), new Date(r.until)),
       })),
     ];
     const retiredIds = new Set(retired.map((r) => r.id));
@@ -300,23 +305,27 @@ export class DataHealthService {
     const shown = [...places].filter(([newest]) => scope.has(newest));
     if (shown.length === 0) return new Map();
     const devices = new Map((await this.repo.listDevices()).map((d) => [d.id, d] as const));
+    const olds = shown.flatMap(([, chain]) => chain.map((l) => l.oldDeviceId));
+    const oldTags = new Map(
+      (await this.repo.analogTagCountsOf(olds)).map((t) => [t.device_id, t.tags] as const),
+    );
     const lines = await Promise.all(
       shown.map(async ([newest, chain]) => {
         const own = scope.get(newest)!;
-        const tags = new Map([[newest, own.tags]]);
-        await Promise.all(
-          chain.map(async (l) => {
-            const all = await this.repo.listTags(l.oldDeviceId);
-            tags.set(l.oldDeviceId, all.filter((t) => !t.is_counter).length);
-          }),
-        );
-        // the oldest meter says since when; without any reading of it, the later ones, not before they took over
+        const tags = new Map([...oldTags, [newest, own.tags]]);
+        // the oldest meter says since when; without a reading of it from its time at the place, the later ones, not
+        // before they took over. A reading a meter made after it left is not the place's.
+        const leaves = new Map(chain.map((l) => [l.oldDeviceId, new Date(l.oldEndAt).getTime()]));
+        const there = (id: string) => {
+          const f = firsts.get(id);
+          return f && f.getTime() < (leaves.get(id) ?? Infinity) ? f : undefined;
+        };
         const later = chain.flatMap((l) => {
-          const f = firsts.get(l.newDeviceId);
+          const f = there(l.newDeviceId);
           return f ? [Math.max(f.getTime(), new Date(l.newStartAt).getTime())] : [];
         });
         const first =
-          firsts.get(chain[0]!.oldDeviceId) ??
+          there(chain[0]!.oldDeviceId) ??
           (later.length > 0 ? new Date(Math.min(...later)) : undefined);
         const start = first && first > from ? first : from;
         const newestDevice = devices.get(newest)!;

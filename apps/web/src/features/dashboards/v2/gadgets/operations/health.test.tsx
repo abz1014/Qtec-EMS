@@ -64,6 +64,12 @@ describe('Data Health by Meter', () => {
     expect(await screen.findByText('Meters online 1/3')).toBeInTheDocument();
     expect(screen.getByText('No data received in the last 30 days')).toBeInTheDocument();
     // a replaced meter's place says so (F-11)
-    expect(screen.getByText('Meter replaced on 10 Mar 05:30: old by a.')).toBeInTheDocument();
+    const note = screen.getByText('Meter replaced on 10 Mar 05:30: old by a.');
+    // the lists under the chart scroll in one region that the keyboard reaches, so that they never push the chart away
+    const region = screen.getByRole('group', { name: 'Notes on meters' });
+    expect(region).toHaveClass('op-hl-notes');
+    expect(region).toHaveAttribute('tabindex', '0');
+    expect(region).toContainElement(note);
+    expect(region).toContainElement(screen.getByText('No data received in the last 30 days'));
   });
 });
