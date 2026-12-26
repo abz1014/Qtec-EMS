@@ -63,6 +63,8 @@ Run `install\upgrade.ps1` of the new release as in [install.md, Upgrade](../ops/
 
 `psql` must be on the PATH. Set the database password as in the Passwords note in [README.md](README.md):
 
+If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](../ops/restore-ownership.md)).
+
 ```powershell
 psql -h 127.0.0.1 -U <db-user> -d <database-name> -v ON_ERROR_STOP=1 -1 -f db\migrations\0026_device_last_good.down.sql -f db\migrations\0026_device_last_good.up.sql
 ```
@@ -74,6 +76,8 @@ A stopped collector reads no meters: readings of the time it is stopped are not 
 **A release that brings the Max kW guard (database version 0029).** The guard holds an energy counter jump above Max kW x time x the site's tolerance (1.5 unless an administrator changes it on "Limits and targets") out of the totals; a meter with no Max kW (and no CT primary and line voltage) counts as 5,000 kW. Max kW can only be entered after the upgrade, so:
 
 1. Before the upgrade, run the check from the new release folder (it only reads; it needs database version 0021 or later) and note the meters that really run high. The output can be many thousand lines, so send it to a file (`-o`) and read the summary at its top:
+
+   If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](../ops/restore-ownership.md)).
 
    ```powershell
    psql -h 127.0.0.1 -U <db-user> -d <database-name> -f .\db\scripts\energy_guard_precheck.sql -o precheck.txt

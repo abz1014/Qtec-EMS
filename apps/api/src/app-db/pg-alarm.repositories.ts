@@ -826,7 +826,8 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     const lim = add(limit + 1);
     const rows = await this.db.query<TransitionRow>(
       `SELECT ${TRANSITION_COLS} FROM alarm_transition
-        WHERE ${where.join(' AND ')} ORDER BY time DESC, id DESC LIMIT ${lim}`,
+        WHERE ${where.join(' AND ')}
+        ORDER BY time DESC, alarm_transition.id DESC LIMIT ${lim}`, // a bare `id` is the text column
       params,
     );
     const items = rows.slice(0, limit).map(toTransitionRecord);

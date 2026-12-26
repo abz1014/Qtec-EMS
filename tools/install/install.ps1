@@ -154,7 +154,11 @@ $taskPlan = $null; $backupLogin = $null; $copyPlan = $null; $copyCred = $null; $
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
 $givenOptions = @($PSBoundParameters.Keys)   # which options were typed (the others are defaults)
 
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says:
+# cleared for this run, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+    $env:PGHOSTADDR = $null; $env:PGSERVICE = $null
     if (-not $WhatIfPreference -and -not (Test-Elevated)) {
         Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview without elevation.' -ForegroundColor Red
         exit 1
@@ -610,6 +614,7 @@ GRANT ems_app_rw TO $uq;
         if ($intact -and $run.SetByHand.Count) { $auto = Restore-ServicesStartAutomatic -Names $run.SetByHand; if ($auto) { Set-Result 'Start type' $auto } }
     }
 } finally {
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
     $adminPw = $null; $dbPw = $null
     if (-not $WhatIfPreference) { $t = Get-ManualStartNote $InstallRoot; if ($t) { $results['Start by hand'] = $t } }
     $t = Get-FutureDumpNote @($BackupDir, $BackupCopyTo); if ($t) { $results['Future dumps'] = $t }
