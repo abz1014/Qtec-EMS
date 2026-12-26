@@ -5,7 +5,7 @@ import { fmtNumber } from '@/shared/lib/format';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices, readAt } from './data';
 import { withCsvNote } from './csv';
 import { alignEnergy, sumBuckets, totalOf } from './model';
-import { leftOutNotes, pfSums, type LeftOut } from './pfPlaces';
+import { fullKvarh, leftOutNotes, pfSums, type LeftOut } from './pfPlaces';
 import { defineGadget, type GadgetContext, type GadgetResult } from './types';
 
 const optionsSchema = z.object({
@@ -56,7 +56,7 @@ export function buildPowerFactor(
     ? {
         leftOut,
         fullKwh: totalOf(sumBuckets(a, shown.length)),
-        fullKvarh: totalOf(sumBuckets(r, shown.length)),
+        fullKvarh: totalOf(fullKvarh(ids, reactive, buckets, upTo)),
       }
     : {};
   let kwh = 0;

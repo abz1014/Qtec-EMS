@@ -56,8 +56,24 @@ describe('Power factor card with a place left out', () => {
     expect(lines[0]).toBe(
       'Power factor,Active (kWh),Reactive (kvarh),Intervals used,Intervals,Active used for power factor (kWh),Reactive used for power factor (kvarh)',
     );
-    expect(lines[1]!.split(',').slice(1)).toEqual(['220', '66', '11', '11', '188', '42']);
+    expect(lines[1]!.split(',').slice(1)).toEqual(['220', '42', '11', '11', '188', '42']);
     expect(lines[2]).toContain(NOTE);
+  });
+
+  it('CSV: the reactive column keeps what the other places measured while one is left out', async () => {
+    stubApi(
+      routes((u) =>
+        twoPlaces(u, TODAY_GAP, (_t, id, reactive) =>
+          id === 'b' ? (reactive ? 3000 : 12_000) : reactive ? 6000 : 8000,
+        ),
+      ),
+    );
+    card();
+    await screen.findByText(NOTE);
+    fireEvent.click(screen.getByRole('button', { name: 'Power factor actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export CSV' }));
+    // B alone for 4 hours (3 kvarh), both for 7 (9 kvarh)
+    expect(downloads.csv[0]!.split('\r\n')[1]!.split(',')[2]).toBe('75');
   });
 
   it('with no figure: no "No communication" for a meter that communicates, and no word about a used part', async () => {

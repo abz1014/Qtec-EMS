@@ -261,6 +261,32 @@ describe('Site now: a place left out of the power factor', () => {
     ).toBeInTheDocument();
   });
 
+  it('without a change of meter the average is made as before, and says no hours', async () => {
+    // the last hour has kWh and no kvarh: the average has always taken every hour of each energy
+    renderIt(['a'], (u) =>
+      energyResponse(u, (t) => {
+        const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+        if (t === lastHour) return reactive ? null : 800_000;
+        return reactive ? 6000 : 8000;
+      }),
+    );
+    expect(await screen.findByText('Today average 1.00 (energy-weighted)')).toBeInTheDocument();
+  });
+
+  it('several places and no average: no word about a used part', async () => {
+    renderIt(['a', 'b'], (u) =>
+      twoPlaces(u, [{ from: DAY_START, to: DAY_END }], (_t, id, reactive) =>
+        id === 'b' && reactive ? null : 8000,
+      ),
+    );
+    expect(await screen.findByText('Today average not available')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Feeder A left out in 11 of 11 hours: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('says "1 hour" for one hour', async () => {
     renderIt(['a'], (u) => twoPlaces(u, [{ from: DAY_START, to: lastHour }]));
     expect(

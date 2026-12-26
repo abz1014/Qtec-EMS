@@ -5,7 +5,7 @@ import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
 import { alignEnergy, sumBuckets } from '../../gadgets/model';
 import { buildPowerFactor } from '../../gadgets/PowerFactor';
-import { leftOutNotes, pfSums } from '../../gadgets/pfPlaces';
+import { fullKvarh, leftOutNotes, pfSums } from '../../gadgets/pfPlaces';
 import { buildDetailLine } from '../charts';
 import { fmtDigits, fmtQuality, fmtSiteDateTime, seriesStats } from '../model';
 import type { DetailCtx, DetailResult } from '../types';
@@ -50,11 +50,6 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   // `figures`: whether there is any power factor to say "only the used part" about
   const notesOf = (sums: ReturnType<typeof pfSums>, total: number, figures: boolean) =>
     leftOutNotes(sums.leftOut, total, (id) => names.get(id) ?? id, figures && ids.length > 1);
-  const full = (e: typeof act.data) =>
-    sumBuckets(
-      ids.map((id) => alignEnergy(e, id, buckets)),
-      buckets.length,
-    );
   // the used part: what the power factor is made from
   const sums = pfSums(ids, act.data, rea.data, period.buckets, upTo);
   const head = buildPowerFactor(ids, act.data, rea.data, period.buckets, upTo);
@@ -115,8 +110,12 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   });
 
   const lowest = stats.min;
-  const fullKwh = full(act.data);
-  const fullKvarh = full(rea.data);
+  // all the energy there is, the places left out too
+  const allKwh = sumBuckets(
+    ids.map((id) => alignEnergy(act.data, id, buckets)),
+    buckets.length,
+  );
+  const allKvarh = fullKvarh(ids, rea.data, period.buckets, upTo);
   return {
     state: 'ready',
     data: {
@@ -190,8 +189,8 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         ],
         rows: buckets.map((t, i) => [
           period.grain === 'hour' ? fmtSiteDateTime(t) : fmtSiteDateTime(t).slice(0, 10),
-          fullKwh[i] ?? null,
-          fullKvarh[i] ?? null,
+          allKwh[i] ?? null,
+          allKvarh[i] ?? null,
           ...(leftOut ? [sums.kwh[i] ?? null, sums.kvarh[i] ?? null] : []),
           points[i]![1],
           ...(compare ? [compare[i]?.[1] ?? null] : []),

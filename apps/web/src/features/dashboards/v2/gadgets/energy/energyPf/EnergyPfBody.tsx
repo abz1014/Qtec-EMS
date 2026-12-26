@@ -8,7 +8,7 @@ import {
   useSourceDevices,
 } from '@/features/dashboards/gadgets/data';
 import { alignEnergy, sumBuckets } from '@/features/dashboards/gadgets/model';
-import { leftOutNotes, pfSums } from '@/features/dashboards/gadgets/pfPlaces';
+import { fullKvarh, leftOutNotes, pfSums } from '@/features/dashboards/gadgets/pfPlaces';
 import type { GadgetContext } from '@/features/dashboards/gadgets/types';
 import type { V2GadgetProps } from '../../registry';
 import {
@@ -40,7 +40,7 @@ export function EnergyPfBody({ doc, period: preset, sources }: V2GadgetProps) {
     const kwhDev = ids.map((id) => alignEnergy(kwhQ.data, id, period.buckets));
     const kvarhDev = ids.map((id) => alignEnergy(kvarhQ.data, id, period.buckets));
     const kwh = sumBuckets(kwhDev, n);
-    const kvarh = sumBuckets(kvarhDev, n);
+    const kvarh = fullKvarh(ids, kvarhQ.data, period.buckets);
     const same = sameMeasured(kwhDev, kvarhDev);
     const used = pfSums(ids, kwhQ.data, kvarhQ.data, period.buckets, upTo);
     const pf = kwh.map(() => null) as Array<number | null>;

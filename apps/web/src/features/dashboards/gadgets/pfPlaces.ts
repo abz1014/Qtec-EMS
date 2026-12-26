@@ -21,6 +21,45 @@ export interface PfSums {
   leftOut: LeftOut[];
 }
 
+type NoCounter = NonNullable<Energy['tags'][number]['noCounter']>;
+
+/** The marked times of one place that touch the bucket `i`; the last bucket needs no end. */
+const touching = (gaps: NoCounter, buckets: number[], i: number): NoCounter =>
+  gaps.filter(
+    (g) => Date.parse(g.from) < (buckets[i + 1] ?? Infinity) && Date.parse(g.to) > buckets[i]!,
+  );
+
+const noCounterOf = (reactive: Energy | undefined, id: string): NoCounter =>
+  reactive?.tags.find((t) => t.deviceId === id)?.noCounter ?? [];
+
+/**
+ * The reactive energy of all the places, for the columns that show what there is: a place that is marked as having no
+ * counter in an interval adds what it did measure there, and nothing otherwise. A value missing for any other reason
+ * leaves the interval empty, as `sumBuckets` does.
+ */
+export function fullKvarh(
+  ids: string[],
+  reactive: Energy | undefined,
+  buckets: number[],
+  upTo = buckets.length,
+): Array<number | null> {
+  const shown = buckets.slice(0, upTo);
+  const places = ids.map((id) => ({
+    of: alignEnergy(reactive, id, shown),
+    gaps: noCounterOf(reactive, id),
+  }));
+  return shown.map((_, i) => {
+    let sum: number | null = null;
+    for (const p of places) {
+      if (!p.of.measured) continue;
+      const v = p.of.values[i] ?? null;
+      if (v !== null) sum = (sum ?? 0) + v;
+      else if (touching(p.gaps, buckets, i).length === 0) return null;
+    }
+    return sum;
+  });
+}
+
 /**
  * `buckets` are all the bucket starts of the period, in order; the first `upTo` are shown. A bucket ends where the next
  * one starts, and the API clips its times to the range, so the last one needs no end.
@@ -35,7 +74,7 @@ export function pfSums(
   const shown = buckets.slice(0, upTo);
   const a = ids.map((id) => alignEnergy(active, id, shown));
   const r = ids.map((id) => alignEnergy(reactive, id, shown));
-  const gaps = ids.map((id) => reactive?.tags.find((t) => t.deviceId === id)?.noCounter ?? []);
+  const gaps = ids.map((id) => noCounterOf(reactive, id));
   if (gaps.every((g) => g.length === 0))
     return {
       kwh: sumBuckets(a, shown.length),
@@ -44,10 +83,9 @@ export function pfSums(
     };
 
   const out = new Map<string, LeftOut>();
-  const sums = shown.map((start, i) => {
-    const end = buckets[i + 1] ?? Infinity;
+  const sums = shown.map((_, i) => {
     const kept = ids.flatMap((id, k) => {
-      const hit = gaps[k]!.filter((g) => Date.parse(g.from) < end && Date.parse(g.to) > start);
+      const hit = touching(gaps[k]!, buckets, i);
       if (hit.length === 0) return [k];
       const place = out.get(id) ?? { deviceId: id, intervals: 0, old: false, new: false };
       place.intervals += 1;

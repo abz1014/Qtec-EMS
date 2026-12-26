@@ -241,6 +241,32 @@ describe('energy gadgets', () => {
     ).toBeInTheDocument();
   });
 
+  it('energy_pf_combo: several places and no figure: no word about a used part', async () => {
+    stubApi(null, ['a', 'b']);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.pathname !== '/api/v1/energy/nodes') return res;
+      const body = await res.json();
+      const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+      const [a] = body.devices;
+      // B has kWh and no kvarh reading; A is left out all the time
+      body.devices = [a, { ...a, deviceId: 'b', series: reactive ? [] : a.series }];
+      if (reactive)
+        a.noCounter = [
+          { from: u.searchParams.get('from'), to: u.searchParams.get('to'), deviceId: 'a' },
+        ];
+      return json(body);
+    });
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }));
+    expect(
+      await screen.findByText(
+        'a left out in 3 of 3 intervals: the new meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
     stubApi(null, ['a', 'b']);
     mount(doc({ type: 'demand_mdi', period: 'last_7d' }));

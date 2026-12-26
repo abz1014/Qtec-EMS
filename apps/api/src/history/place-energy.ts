@@ -122,6 +122,21 @@ export function placeUnitWarnings(
 }
 
 /**
+ * The meters of a place whose counter counts: one whose unit cannot be added to the newest one's is no counter, as its
+ * amounts are not in the place's series. When the newest meter's own unit is the odd one, every meter keeps counting.
+ */
+export function metersWithCounter(tag: Pick<PlaceTag, 'key' | 'unit' | 'members'>): Set<string> {
+  const readable =
+    NODE_ENERGY_COUNTER_UNITS[tag.unit ?? '']?.[1] ===
+    (tag.key.includes('react') ? 'kvarh' : 'kWh');
+  return new Set(
+    tag.members
+      .filter((m) => !readable || scaleOf(m, tag as PlaceTag) !== null)
+      .map((m) => m.device_id),
+  );
+}
+
+/**
  * The times of `[from, to)` in which the meter at the place of `tag` had no counter for it. None for a meter that
  * stands for itself only.
  */
@@ -136,14 +151,7 @@ export function placeWithoutCounter(
   const meters = new Map<string, RetirementLike>(
     devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retired_at }]),
   );
-  // a counter whose unit cannot be added is no counter: its amounts are not in the series. When the newest meter's own
-  // unit is the odd one, every meter keeps counting, as before
-  const readable =
-    NODE_ENERGY_COUNTER_UNITS[tag.unit ?? '']?.[1] ===
-    (tag.key.includes('react') ? 'kvarh' : 'kWh');
-  const has = new Set(
-    tag.members.filter((m) => !readable || scaleOf(m, tag) !== null).map((m) => m.device_id),
-  );
+  const has = metersWithCounter(tag);
   return placeSegments(tag.device_id, links, meters, from, to)
     .filter((s) => !has.has(s.deviceId))
     .map((s) => ({ from: s.from.toISOString(), to: s.to.toISOString(), deviceId: s.deviceId }));

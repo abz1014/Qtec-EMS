@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Energy } from '@/shared/api/types';
 import { buildPowerFactor } from './PowerFactor';
-import { leftOutNotes, pfSums } from './pfPlaces';
+import { fullKvarh, leftOutNotes, pfSums } from './pfPlaces';
 
 const HOUR = 3_600_000;
 const t0 = Date.parse('2026-11-05T00:00:00Z');
@@ -103,5 +103,48 @@ describe('power factor at a place with a change of meter', () => {
       usedBuckets: 2,
       totalBuckets: 3,
     });
+  });
+});
+
+describe('the reactive energy of all places while one is left out', () => {
+  const marked = (values: Array<number | null>): Tag => ({
+    ...tag('b', 'kvarh', values),
+    noCounter: [{ from: iso(t0), to: iso(t0 + HOUR), deviceId: 'a' }],
+  });
+
+  it('sums what was measured where the missing place is marked', () => {
+    const e = energy(marked([null, 3, 3]), tag('x', 'kvarh', [5, 5, 5]));
+    expect(fullKvarh(['b', 'x'], e, buckets)).toEqual([5, 8, 8]);
+  });
+
+  it('keeps an interval empty when a value is missing for another reason', () => {
+    const e = energy(marked([null, null, 3]), tag('x', 'kvarh', [5, 5, null]));
+    expect(fullKvarh(['b', 'x'], e, buckets)).toEqual([5, null, null]);
+  });
+
+  it('is empty where nothing at all was measured', () => {
+    expect(fullKvarh(['b'], energy(marked([null, 3, 3])), buckets)).toEqual([null, 3, 3]);
+  });
+});
+
+describe('the card figure when there is none', () => {
+  const zero = (unit: string) => tag('b', unit, [0, 0, 0]);
+  const marked = (t: Tag): Tag => ({
+    ...t,
+    noCounter: [{ from: iso(t0), to: iso(t0 + 3 * HOUR), deviceId: 'b' }],
+  });
+
+  it('without a change of meter is as before: zero energy reads "no communication"', () => {
+    const d = buildPowerFactor(['b'], energy(zero('kWh')), energy(zero('kvarh')), buckets);
+    expect(d).toMatchObject({ pf: null, quality: 2 });
+  });
+
+  it('with a place left out depends on whether the meter was read at all', () => {
+    const none = tag('b', 'kWh', [null, null, null]);
+    const kvarh = energy(marked(tag('b', 'kvarh', [null, null, null])));
+    expect(buildPowerFactor(['b'], energy(none), kvarh, buckets).quality).toBe(2);
+    expect(
+      buildPowerFactor(['b'], energy(tag('b', 'kWh', [4, 4, 4])), kvarh, buckets).quality,
+    ).toBe(0);
   });
 });

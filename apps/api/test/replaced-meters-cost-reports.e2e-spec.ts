@@ -477,6 +477,46 @@ describe('replaced meters: cost and reports', () => {
     }
   });
 
+  it('an old kvarh counter in an energy unit of another kind: the report gives that time no power factor', async () => {
+    // x has a kvarh counter and readings of its own: it takes over here, and leaves its feeder node
+    await tree('b');
+    await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1' AND id = 'feeder'`);
+    await db.query(
+      `UPDATE app.hierarchy_node SET device_id = 'x' WHERE site_id = 's1' AND id = 'incomer'`,
+    );
+    const change = iso(at('2026-11-05T12:00:00+05:00'));
+    await links([['a', 'x', change, change]]);
+    await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'a' AND key = 'e_react_del'`);
+    try {
+      const r = await report('power_factor', day('2026-11-04'), day('2026-11-07'));
+      expect(r.notes).toContain(
+        'x: a has no reactive energy counter, so no power factor is worked out for the periods it was there.',
+      );
+      // only the day after the change is left: kvarh is 0.75 of the kWh there
+      expect(kpi(r, 'Average power factor')).toBe('0.800');
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'a' AND key = 'e_react_del'`);
+    }
+  });
+
+  it('the newest meter with a unit of another kind: every meter keeps counting, as before', async () => {
+    await tree('b');
+    const change = iso(at('2026-11-05T12:00:00+05:00'));
+    const [from, to] = [day('2026-11-04'), day('2026-11-07')];
+    await links([['a', 'b', change, change]]);
+    await db.query(
+      `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ('b', 'e_react_del', 'kWh', true)`,
+    );
+    try {
+      const read = await get(
+        `/energy/nodes?grain=day&tagKey=e_react_del&deviceId=b&${q(from, to)}`,
+      );
+      expect(read.devices[0]).not.toHaveProperty('noCounter');
+    } finally {
+      await db.query(`DELETE FROM tag WHERE device_id = 'b' AND key = 'e_react_del'`);
+    }
+  });
+
   it('a place changed twice, the middle meter picked alone: before it came it is not there, and its own time is whole', async () => {
     await tree('c');
     await links([

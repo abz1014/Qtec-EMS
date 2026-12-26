@@ -501,8 +501,8 @@ describe('Power factor detail', () => {
     expect(lines[0]).toBe(
       'Hour (Asia/Karachi),Active (kWh),Reactive (kvarh),Active used for power factor (kWh),Reactive used for power factor (kvarh),Power factor,Yesterday power factor',
     );
-    // the full energies of both places, then what the power factor was made from
-    expect(lines[1]!.split(',').slice(1, 6)).toEqual(['20', '6', '12', '0', '1']);
+    // the full energies of both places (A has no kvarh in that hour, B measured 0), then what the figure was made from
+    expect(lines[1]!.split(',').slice(1, 6)).toEqual(['20', '0', '12', '0', '1']);
     expect(lines.at(-2)).toContain(NOTE);
   });
 
@@ -543,6 +543,25 @@ describe('Power factor detail', () => {
     expect(before[10][1]).toBeCloseTo(20 / Math.hypot(20, 6));
     expect(screen.getByText(`Yesterday: ${NOTE}`)).toBeInTheDocument();
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(csv()[1].split('\r\n').at(-2)).toContain(`Yesterday: ${NOTE}`);
+  });
+
+  it('a comparison with no figure at all does not speak of a used part', async () => {
+    const todayStart = Date.parse('2026-12-02T01:00:00Z');
+    stubApi({
+      ...base,
+      '/energy/nodes': (u) =>
+        twoPlaces(u, [{ from: 0, to: todayStart }], (t, id, reactive) =>
+          t >= todayStart ? (reactive ? 6000 : 8000) : id === 'b' ? null : 8000,
+        ),
+    });
+    renderDetail(both());
+    await summaryList();
+    expect(
+      screen.getByText(
+        'Yesterday: Feeder A left out in 11 of 11 intervals: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('no-data path: a meter that does not measure the reactive energy has no power factor, not 1', async () => {

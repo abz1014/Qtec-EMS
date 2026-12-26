@@ -17,7 +17,10 @@ export const YESTERDAY_GAPS: Gap[] = [
   { from: DAY_START - DAY + 11 * 3_600_000, to: DAY_START },
 ];
 
-/** `/energy/nodes`: A uses 8 kWh and 6 kvarh an hour, B 12 kWh and none. */
+/**
+ * `/energy/nodes`: A uses 8 kWh and 6 kvarh an hour, B 12 kWh and none. As the API does, A has no kvarh at all for a
+ * time in which its meter had no counter.
+ */
 export function twoPlaces(
   u: URL,
   gaps: Gap[],
@@ -25,7 +28,9 @@ export function twoPlaces(
     id === 'a' ? (reactive ? 6000 : 8000) : reactive ? 0 : 12_000,
 ) {
   const reactive = u.searchParams.get('tagKey') === 'e_react_del';
-  const body = energyResponse(u, (t, id) => value(t, id, reactive)) as {
+  const without = (t: number, id: string) =>
+    reactive && id === 'a' && gaps.some((g) => t >= g.from && t < g.to);
+  const body = energyResponse(u, (t, id) => (without(t, id) ? null : value(t, id, reactive))) as {
     devices: Array<{ deviceId: string; noCounter?: unknown }>;
   };
   const from = Date.parse(u.searchParams.get('from')!);
