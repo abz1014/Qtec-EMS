@@ -29,7 +29,8 @@ const PHASES: Record<string, readonly string[]> = {
 const isVirtual = (k: string) => (VIRTUAL_TAG_KEYS as readonly string[]).includes(k);
 
 type Resolved =
-  { deviceId: string } | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' };
+  | { deviceId: string }
+  | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' };
 
 function resolveNode(id: string): Resolved {
   const nodes = mockHierarchy().nodes;
@@ -55,6 +56,7 @@ function resolveNode(id: string): Resolved {
     );
     const below = singleMainMeter(nodes, id, off);
     if (below === 'several') return { error: 'several_main_meters' };
+    if (below === 'part') return { error: 'no_single_main_meter' };
     return below ?? { error: 'no_total_meter' };
   }
   if (!meter?.deviceId) return { error: 'no_total_meter' };

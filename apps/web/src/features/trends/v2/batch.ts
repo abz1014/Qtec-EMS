@@ -136,8 +136,10 @@ export interface Aligned {
   units: Array<string | null>;
   /** True per series that came back with an error (unknown tag, no total meter). */
   failed: boolean[];
-  /** Error code per series (`no_total_meter`, `several_main_meters`, `not_found`), null when it answered. */
-  errors: Array<'not_found' | 'no_total_meter' | 'several_main_meters' | null>;
+  /** Error code per series (`no_total_meter`, `several_main_meters`, `no_single_main_meter`, `not_found`), null when it answered. */
+  errors: Array<
+    'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' | null
+  >;
 }
 
 /** Aligns the series of a batch response on one time axis. `field` picks avg (default) or max per series. */
@@ -174,13 +176,20 @@ export function alignBatch(
   };
 }
 
-export const SEVERAL_MAIN_METERS = 'several main meters, pick one';
+const WAY = 'open + New trend and choose';
 
-/** Text for a trend with nothing to draw: no total meter, several main meters, or just no data in the period. */
+/** Why a node has no single line although meters measure it, and where to see one meter. By `/trends` error code. */
+export const NO_SINGLE_LINE: Partial<Record<string, string>> = {
+  several_main_meters: `several main meters, so there is no single line. To see one of them, ${WAY} the meter.`,
+  no_single_main_meter: `no one meter measures all of it, so there is no single line. To see one meter, ${WAY} it.`,
+};
+
+/** Text for a trend with nothing to draw: why it has no single line, no total meter, or just no data in the period. */
 export function emptyMessage(a: Pick<Aligned, 'errors'>): string {
   const some = a.errors.length > 0;
-  if (some && a.errors.every((e) => e === 'several_main_meters'))
-    return 'Several main meters, pick one';
+  const first = a.errors[0];
+  const why = first ? NO_SINGLE_LINE[first] : undefined;
+  if (why && a.errors.every((e) => e === first)) return why.charAt(0).toUpperCase() + why.slice(1);
   return some && a.errors.every((e) => e === 'no_total_meter')
     ? 'No site total meter configured'
     : 'No data in this period.';

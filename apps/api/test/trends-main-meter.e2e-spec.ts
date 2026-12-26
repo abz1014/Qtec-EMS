@@ -102,15 +102,50 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     expect(await read('area')).toEqual(all('no_total_meter'));
   });
 
-  it('one main meter below an area: the area reads it', async () => {
+  it.each<[string, Node[], string[]]>([
+    [
+      'a transformer without a meter beside an area of an area',
+      [
+        ...DEEP.slice(0, 3),
+        ['a', 'site', 'area'],
+        ['b', 'a', 'area'],
+        ['inc', 'b', 'meter', 'main', true],
+      ],
+      ['site', 'xf'],
+    ],
+    [
+      'two areas below the transformer',
+      [
+        ...DEEP.slice(0, 3),
+        ['a', 'xf', 'area'],
+        ['b', 'a', 'area'],
+        ['inc', 'b', 'meter', 'main', true],
+      ],
+      ['site', 'grid', 'xf'],
+    ],
+    [
+      'an area beside an area without a meter',
+      [
+        ['site', null, 'site'],
+        ['a', 'site', 'area'],
+        ['inc', 'a', 'meter', 'main', true],
+        ['b', 'site', 'area'],
+      ],
+      ['site'],
+    ],
+  ])("an area's Total is never drawn as the whole: %s", async (_name, rows, whole) => {
+    await tree(rows);
+    for (const node of whole) expect(await read(node)).toEqual(all('no_total_meter'));
+  });
+
+  it('an area Total beside the main meter: no line, and not "several"', async () => {
     await tree([
-      ['site', null, 'site'],
+      ...DEEP.slice(0, 4),
       ['area', 'site', 'area'],
-      ['xf', 'area', 'transformer'],
-      ['inc', 'xf', 'meter', 'main', true],
+      ['t', 'area', 'meter', 'sub', true],
     ]);
-    expect(await read('area')).toEqual(fromMain);
-    expect(await read('site')).toEqual(fromMain);
+    expect(await read('site')).toEqual(all('no_single_main_meter'));
+    expect(await read('xf')).toEqual(fromMain);
   });
 
   it('two main meters: no line, and the reason says so', async () => {
@@ -138,9 +173,9 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     expect(await read('site')).toEqual(all('no_total_meter'));
   });
 
-  it('a supply beside the main meter without one of its own: no answer for the whole', async () => {
+  it('a meter beside the supply, not a main one: no answer for the whole', async () => {
     await tree([...DEEP, ['gen', 'site', 'meter', 'second']]);
-    expect(await read('site')).toEqual(all('no_total_meter'));
+    expect(await read('site')).toEqual(all('no_single_main_meter'));
   });
 
   it('a site with its own Total answers as before, however many meters are below', async () => {

@@ -5,6 +5,7 @@ import {
   makeNodeLayout,
   planBalance,
   planNodeEnergy,
+  singleMainMeter,
   type BalanceNode,
   type NodeLike,
 } from "./nodeEnergy";
@@ -16,7 +17,14 @@ const n = (
   kind: K,
   deviceId: string | null = null,
   isTotal = false,
-): BalanceNode => ({ id, parentId, kind, deviceId, isTotal, name: id.toUpperCase() });
+): BalanceNode => ({
+  id,
+  parentId,
+  kind,
+  deviceId,
+  isTotal,
+  name: id.toUpperCase(),
+});
 
 const amt: Record<string, number> = {
   T: 200,
@@ -25,7 +33,8 @@ const amt: Record<string, number> = {
   I2: 60,
   B: 55,
 };
-const of = (d: string) => (d in amt ? { total: amt[d]!, complete: true } : undefined);
+const of = (d: string) =>
+  d in amt ? { total: amt[d]!, complete: true } : undefined;
 
 // site Total T; supply -> tx1 (incomer I1, feeder A) and tx2 (incomer I2, feeder B)
 const withOwnTotal = [
@@ -66,7 +75,9 @@ describe("own Total plus transformer incomers", () => {
       childrenTotal: 90,
       unmeteredTotal: 110,
     });
-    expect(planBalance(nodes, "ar")!.children.map((c) => c.nodeId)).toEqual(["a"]);
+    expect(planBalance(nodes, "ar")!.children.map((c) => c.nodeId)).toEqual([
+      "a",
+    ]);
   });
   it("without an own Total the transformers add up and nested incomers are excluded", () => {
     const nodes = [
@@ -83,7 +94,9 @@ describe("own Total plus transformer incomers", () => {
       childrenTotal: 90,
       unmeteredTotal: 10,
     });
-    expect(planBalance(nodes, "s")!.children.map((c) => c.nodeId)).toEqual(["a"]);
+    expect(planBalance(nodes, "s")!.children.map((c) => c.nodeId)).toEqual([
+      "a",
+    ]);
   });
 });
 
@@ -91,11 +104,17 @@ describe("retired meters in the planner", () => {
   const retired = (...ids: string[]) => ({ retired: new Set(ids) });
   it("a retired own Total falls back to what is below, like the web resolver", () => {
     const p = planNodeEnergy(withOwnTotal, of, retired("T")).get("s")!;
-    expect(p).toMatchObject({ basis: "total_meter", total: 160, childrenTotal: 145 });
-    expect(planBalance(withOwnTotal, "s", retired("T"))!.incomer).toMatchObject({
-      kind: "children_sum",
-      deviceIds: ["I1", "I2"],
+    expect(p).toMatchObject({
+      basis: "total_meter",
+      total: 160,
+      childrenTotal: 145,
     });
+    expect(planBalance(withOwnTotal, "s", retired("T"))!.incomer).toMatchObject(
+      {
+        kind: "children_sum",
+        deviceIds: ["I1", "I2"],
+      },
+    );
   });
   it("a retired incomer is not used: its transformer falls back to its meters", () => {
     const p = planNodeEnergy(withOwnTotal, of, retired("T", "I2")).get("s")!;
@@ -105,9 +124,11 @@ describe("retired meters in the planner", () => {
     expect(b.children.map((c) => c.nodeId)).toEqual(["a", "b"]);
   });
   it("a retired plain meter is never a child", () => {
-    expect(planBalance(withOwnTotal, "s", retired("B"))!.children.map((c) => c.nodeId)).toEqual([
-      "a",
-    ]);
+    expect(
+      planBalance(withOwnTotal, "s", retired("B"))!.children.map(
+        (c) => c.nodeId,
+      ),
+    ).toEqual(["a"]);
   });
 });
 
@@ -117,7 +138,14 @@ describe("incomerDeviceIds", () => {
     parentId: string | null,
     kind: string,
     over: Partial<NodeLike> = {},
-  ): NodeLike => ({ id, parentId, kind: kind as NodeLike["kind"], deviceId: null, isTotal: false, ...over });
+  ): NodeLike => ({
+    id,
+    parentId,
+    kind: kind as NodeLike["kind"],
+    deviceId: null,
+    isTotal: false,
+    ...over,
+  });
   const inc = (id: string, parent: string, deviceId: string): NodeLike =>
     node(id, parent, "meter", { deviceId, isTotal: true });
 
@@ -163,7 +191,12 @@ describe("incomerDeviceIds", () => {
     expect(incomerDeviceIds(nodes, "m")).toEqual(["d-m"]);
     // an unmetered area is the sum of its plain meters (same as the energy plan)
     expect(incomerDeviceIds(nodes, "area")).toEqual(["d-m"]);
-    expect(incomerDeviceIds([node("site", null, "site"), node("empty", "site", "area")], "empty")).toEqual([]);
+    expect(
+      incomerDeviceIds(
+        [node("site", null, "site"), node("empty", "site", "area")],
+        "empty",
+      ),
+    ).toEqual([]);
   });
   it("mixed tree: a transformer incomer plus a sibling unmetered area of plain meters sums both", () => {
     const nodes = [
@@ -181,10 +214,19 @@ describe("incomerDeviceIds", () => {
     // the transformer incomer measures t1 alone; the area is not below it
     expect(incomerDeviceIds(nodes, "t1")).toEqual(["d-inc1"]);
     // a retired plain meter is left out
-    expect(incomerDeviceIds(nodes, "site", new Set(["d-p2"]))).toEqual(["d-inc1", "d-p1", "d-p3"]);
+    expect(incomerDeviceIds(nodes, "site", new Set(["d-p2"]))).toEqual([
+      "d-inc1",
+      "d-p1",
+      "d-p3",
+    ]);
     // a metered sub-area contributes its own Total once, not its meters
     const metered = [...nodes, inc("subt", "sub", "d-subt")];
-    expect(incomerDeviceIds(metered, "site")).toEqual(["d-inc1", "d-p1", "d-p2", "d-subt"]);
+    expect(incomerDeviceIds(metered, "site")).toEqual([
+      "d-inc1",
+      "d-p1",
+      "d-p2",
+      "d-subt",
+    ]);
     // the same devices as the balance plan and the energy plan use for this node
     const bp = planBalance(
       nodes.map((x) => ({ ...x, name: x.id })),
@@ -208,7 +250,14 @@ describe("totalNodeIdsCovering (rules settled in the web review) and incomerDevi
     parentId: string | null,
     kind: string,
     over: Partial<NodeLike> = {},
-  ): NodeLike => ({ id, parentId, kind: kind as NodeLike["kind"], deviceId: null, isTotal: false, ...over });
+  ): NodeLike => ({
+    id,
+    parentId,
+    kind: kind as NodeLike["kind"],
+    deviceId: null,
+    isTotal: false,
+    ...over,
+  });
   const tot = (id: string, parent: string, deviceId: string): NodeLike =>
     node(id, parent, "meter", { deviceId, isTotal: true });
   // site -> supply -> tx1 -> { i1 (total), f1 -> { t1 (total), m1 } }
@@ -240,7 +289,11 @@ describe("totalNodeIdsCovering (rules settled in the web review) and incomerDevi
     expect(totalNodeIdsCovering(multi, "s")).toEqual([]);
   });
   it("two live sibling Totals are duplicates: the first live one counts, in both directions", () => {
-    const three: NodeLike[] = [...multi, tot("ia", "tx2", "d-ia"), tot("ib", "tx2", "d-ib")];
+    const three: NodeLike[] = [
+      ...multi,
+      tot("ia", "tx2", "d-ia"),
+      tot("ib", "tx2", "d-ib"),
+    ];
     expect(totalNodeIdsCovering(three, "ia")).toEqual(["i2"]);
     expect(totalNodeIdsCovering(three, "ib")).toEqual(["i2", "ia"]);
     // the downward read takes the first live Total only, so duplicates are not summed
@@ -265,7 +318,8 @@ describe("totalNodeIdsCovering (rules settled in the web review) and incomerDevi
       const nodeOf = (d: string) => multi.find((m) => m.deviceId === d)!.id;
       const ids = new Set(devs.map(nodeOf));
       for (const id of ids) {
-        for (const c of totalNodeIdsCovering(multi, id)) expect(ids.has(c)).toBe(false);
+        for (const c of totalNodeIdsCovering(multi, id))
+          expect(ids.has(c)).toBe(false);
       }
     }
   });
@@ -279,7 +333,8 @@ describe("a second live Total under one parent is a duplicate, never a contribut
     n("m", "site", "meter", "D3"),
   ];
   const amounts: Record<string, number> = { D1: 100, D2: 100, D3: 40 };
-  const of = (d: string) => (d in amounts ? { total: amounts[d]!, complete: true } : undefined);
+  const of = (d: string) =>
+    d in amounts ? { total: amounts[d]!, complete: true } : undefined;
 
   it("makeNodeLayout: the first live Total is the node, the duplicate is left out entirely", () => {
     const l = makeNodeLayout(tree)("site");
@@ -307,7 +362,12 @@ describe("a second live Total under one parent is a duplicate, never a contribut
   });
   it("planNodeEnergy: the unmetered part is not negative", () => {
     const e = planNodeEnergy(tree, of).get("site")!;
-    expect(e).toMatchObject({ basis: "total_meter", total: 100, childrenTotal: 40, unmeteredTotal: 60 });
+    expect(e).toMatchObject({
+      basis: "total_meter",
+      total: 100,
+      childrenTotal: 40,
+      unmeteredTotal: 60,
+    });
   });
   it("planBalance: the duplicate is neither a child nor a second incomer", () => {
     const b = planBalance(tree, "site")!;
@@ -319,9 +379,121 @@ describe("a second live Total under one parent is a duplicate, never a contribut
 describe("coverage at the 95% line (answer 18)", () => {
   const nodes = [n("s", null, "site"), n("m", "s", "meter", "D")];
   const lowOf = (coverage: number) =>
-    planNodeEnergy(nodes, () => ({ total: 1, complete: true, coverage })).get("s")!.coverage.low ?? [];
+    planNodeEnergy(nodes, () => ({ total: 1, complete: true, coverage })).get(
+      "s",
+    )!.coverage.low ?? [];
   it("exactly 95% is not low; just under is", () => {
     expect(lowOf(0.95)).toEqual([]);
     expect(lowOf(0.9499)).toEqual(["m"]);
+  });
+});
+
+describe("singleMainMeter", () => {
+  const main = (id: string, parent: string, device: string) =>
+    n(id, parent, "meter", device, true);
+  const plain = (id: string, parent: string, device: string) =>
+    n(id, parent, "meter", device);
+  // site -> supply -> transformer
+  const top = [
+    n("s", null, "site"),
+    n("sup", "s", "supply"),
+    n("tx", "sup", "transformer"),
+  ];
+  const inc = main("i", "tx", "M");
+  const second = [n("tx2", "sup", "transformer"), main("i2", "tx2", "M2")];
+  const M = { deviceId: "M" };
+
+  it.each<[string, BalanceNode[], Record<string, unknown>, string[]?]>([
+    ["below the transformer", [...top, inc], { s: M, sup: M, tx: M }],
+    [
+      "below a transformer below a transformer",
+      [...top, n("tx9", "tx", "transformer"), main("i", "tx9", "M")],
+      { s: M, tx: M, tx9: M },
+    ],
+    [
+      "a feeder in between",
+      [...top, n("f", "tx", "feeder"), main("i", "f", "M")],
+      { s: null, sup: null, tx: null, f: M },
+    ],
+    [
+      "an area's Total, a transformer without a meter beside it",
+      [...top, n("a", "s", "area"), n("b", "a", "area"), main("i", "b", "M")],
+      { s: null, tx: null, a: null, b: M },
+    ],
+    [
+      "an area's Total two areas below the transformer",
+      [...top, n("a", "tx", "area"), n("b", "a", "area"), main("i", "b", "M")],
+      { s: null, sup: null, tx: null, b: M },
+    ],
+    [
+      "an area's Total, an area without a meter beside it",
+      [
+        n("s", null, "site"),
+        n("a", "s", "area"),
+        main("i", "a", "M"),
+        n("b", "s", "area"),
+      ],
+      { s: null, a: M },
+    ],
+    [
+      "an area's Total beside the main meter",
+      [
+        ...top,
+        inc,
+        n("a", "tx", "area"),
+        main("t", "a", "A"),
+        n("x", "s", "area"),
+        main("u", "x", "X"),
+      ],
+      { s: "part", tx: M },
+    ],
+    [
+      "a plain meter beside the main meter",
+      [...top, inc, plain("g", "s", "G")],
+      { s: "part", tx: M },
+    ],
+    [
+      "two main meters",
+      [...top, inc, ...second],
+      { s: "several", sup: "several", tx: M },
+    ],
+    [
+      "the other main meter off",
+      [...top, inc, ...second],
+      { s: null, tx: M },
+      ["M2"],
+    ],
+    [
+      "a replaced main meter, old off and new on",
+      [...top, main("old", "tx", "OLD"), inc],
+      { s: M, sup: M, tx: M },
+      ["OLD"],
+    ],
+    [
+      "a replaced sub-total below the main meter",
+      [
+        ...top,
+        inc,
+        n("a", "tx", "area"),
+        main("o", "a", "OLD"),
+        main("t", "a", "NEW"),
+      ],
+      { s: M, tx: M },
+      ["OLD"],
+    ],
+    [
+      "a plain meter off elsewhere",
+      [...top, inc, plain("g", "s", "G")],
+      { s: M },
+      ["G"],
+    ],
+  ])("%s", (_name, nodes, expected, off = []) => {
+    const got = Object.fromEntries(
+      Object.keys(expected).map((id) => [
+        id,
+        singleMainMeter(nodes, id, new Set(off)),
+      ]),
+    );
+    expect(got).toEqual(expected);
   });
 });

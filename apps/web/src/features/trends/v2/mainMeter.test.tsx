@@ -90,7 +90,12 @@ describe.each(['site-voltage', 'pf-reactive'] as const)('ready-made trend %s', (
   it('two main meters: the reason is said, not "no total meter"', async () => {
     plant(['mtr-10', 'mtr-11']);
     await show(id);
-    expect(screen.getByText(/several main meters, pick one/i)).toBeInTheDocument();
-    expect(screen.queryByText(/total meter/i)).not.toBeInTheDocument();
+    const why =
+      'several main meters, so there is no single line. To see one of them, open + New trend and choose the meter.';
+    // reactive power is added up over the meters, so only the power factor line is missing there
+    const said =
+      id === 'site-voltage' ? why.replace('s', 'S') : `${systemTrend(id)!.series[0]!.name}: ${why}`;
+    expect(screen.getByText(said)).toBeInTheDocument();
+    expect(screen.queryByText(/total meter|pick one/i)).not.toBeInTheDocument();
   });
 });

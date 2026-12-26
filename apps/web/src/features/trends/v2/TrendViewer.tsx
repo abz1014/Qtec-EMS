@@ -8,7 +8,7 @@ import {
   alignBatch,
   emptyMessage,
   LIVE_MS,
-  SEVERAL_MAIN_METERS,
+  NO_SINGLE_LINE,
   useLiveTrendBatch,
   useNow,
 } from './batch';
@@ -177,13 +177,14 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
       />
       <Legend items={legend} />
       {hasData &&
-        tagged.map((s, i) =>
-          aligned.errors[i] === 'several_main_meters' ? (
+        tagged.map((s, i) => {
+          const why = NO_SINGLE_LINE[aligned.errors[i] ?? ''];
+          return why ? (
             <p key={s.name} className="trends-warn">
-              {s.name}: {SEVERAL_MAIN_METERS}.
+              {s.name}: {why}
             </p>
-          ) : null,
-        )}
+          ) : null;
+        })}
       {q.isError ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.

@@ -50,7 +50,6 @@ import {
   type Preset,
 } from './model';
 import { SaveTrend } from './SaveTrend';
-import { SEVERAL_MAIN_METERS } from '../v2/batch';
 
 const HOUR = 3_600_000;
 
@@ -210,9 +209,7 @@ export function ChartPanel(p: ChartPanelProps) {
         notes.push(
           got.error === 'no_total_meter'
             ? `${s.name}: no total meter, so it cannot be drawn as one line.`
-            : got.error === 'several_main_meters'
-              ? `${s.name}: ${SEVERAL_MAIN_METERS}.`
-              : `${s.name}: this meter does not report it.`,
+            : `${s.name}: this meter does not report it.`,
         );
         return;
       }

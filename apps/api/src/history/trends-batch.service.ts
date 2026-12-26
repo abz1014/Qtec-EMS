@@ -275,14 +275,16 @@ export class TrendsBatchService {
 
   /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
-   * node's own meter (meter node) or its `isTotal` child meter, never a retired meter. A site, area, supply or
-   * transformer without one reads the single main meter below it (`singleMainMeter`). Several incomers are summed
+   * node's own meter (meter node) or its `isTotal` child meter, never a retired meter. A node without one reads
+   * the single main meter that stands for it (`singleMainMeter`). Several incomers are summed
    * by `sumIncomers` (additive tags) before this is reached.
    */
   private resolve(
     source: TrendSource,
     ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
-  ): { deviceId: string } | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' } {
+  ):
+    | { deviceId: string }
+    | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' } {
     if (source.kind === 'device') {
       return ctx.devices.has(source.id) ? { deviceId: source.id } : { error: 'not_found' };
     }
@@ -308,6 +310,7 @@ export class TrendsBatchService {
       );
       const below = singleMainMeter([...ctx.nodes.values()], node.id, off);
       if (below === 'several') return { error: 'several_main_meters' };
+      if (below === 'part') return { error: 'no_single_main_meter' };
       return below ?? { error: 'no_total_meter' };
     }
     if (!deviceId) return { error: 'no_total_meter' };

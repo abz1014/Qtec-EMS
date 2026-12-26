@@ -121,3 +121,62 @@ test.describe('site trends in mock mode', () => {
     await expect(page.locator('.trends-chart canvas')).toBeVisible();
   });
 });
+
+// A plant whose main meter is below its transformer, without and with a second one. The mock lives in the page: the
+// tree is saved there and the trend is opened without a reload.
+test.describe('Site Voltages with a deeper main meter', () => {
+  test.use({ ui: 'v2' });
+
+  const showWith = async (page: Page, meters: string[]) => {
+    await page.goto('/trends/site-load');
+    await expect(page.locator('.trends-chart canvas')).toBeVisible();
+    await page.evaluate(async (ids) => {
+      const doc = (await (await fetch('/api/v1/hierarchy')).json()) as {
+        siteId: string;
+        revision: number;
+      };
+      const node = (id: string, parentId: string | null, kind: string, deviceId?: string) => ({
+        id,
+        parentId,
+        kind,
+        name: id,
+        deviceId: deviceId ?? null,
+        isTotal: kind === 'meter',
+      });
+      const nodes = [
+        node(doc.siteId, null, 'site'),
+        node('grid', doc.siteId, 'supply'),
+        ...ids.flatMap((d, i) => [
+          node(`tx${i}`, 'grid', 'transformer'),
+          node(`in${i}`, `tx${i}`, 'meter', d),
+        ]),
+      ];
+      const res = await fetch('/api/v1/hierarchy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'If-Match': `"${doc.revision}"` },
+        body: JSON.stringify({ siteId: doc.siteId, nodes }),
+      });
+      if (!res.ok) throw new Error(`save ${res.status}`);
+      history.pushState({}, '', '/trends/site-voltage');
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, meters);
+    await expect(page.getByRole('heading', { name: 'Site Voltages L-N' }).first()).toBeVisible();
+  };
+
+  test('one main meter: three voltage lines of it', async ({ page }) => {
+    await showWith(page, ['mtr-10']);
+    const chips = page.locator('.trends-chip b');
+    for (const i of [0, 1, 2]) await expect(chips.nth(i)).toHaveText(/^\d{3}\.\d V$/);
+    await expect(page.locator('.trends-chart canvas')).toBeVisible();
+  });
+
+  test('two main meters: no line, the reason and the way to one meter', async ({ page }) => {
+    await showWith(page, ['mtr-10', 'mtr-11']);
+    await expect(
+      page.getByText(
+        'Several main meters, so there is no single line. To see one of them, open + New trend and choose the meter.',
+      ),
+    ).toBeVisible();
+    await expect(page.locator('.trends-chart')).toHaveCount(0);
+  });
+});
