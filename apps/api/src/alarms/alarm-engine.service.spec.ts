@@ -1790,7 +1790,8 @@ describe('AlarmEngineService', () => {
         incidents.has(id) ? {} : null,
       );
       f.incidents['get'] = jest.fn(async (id: unknown) => (incidents.has(id) ? {} : null));
-      f.instances['get'] = jest.fn(async () => ({}));
+      let stored = true;
+      f.instances['get'] = jest.fn(async () => (stored ? {} : null));
       await step(f, 'm1', 'v_an', 150);
       await jest.advanceTimersByTimeAsync(120_000);
       expect(f.host.deadLettered()).toBe(1);
@@ -1800,6 +1801,14 @@ describe('AlarmEngineService', () => {
       expect(incidents.size).toBe(1);
       expect(f.incidents['attach']!.mock.calls.at(-1)![0]).toBe([...incidents][0]);
       await expect(f.incidents['attach']!.mock.results.at(-1)!.value).resolves.toEqual({});
+
+      // no incident is opened for an alarm that has no row itself
+      incidents.clear();
+      stored = false;
+      await step(f, 'm1', 'v_an', 100);
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(incidents.size).toBe(0);
     });
 
     it('a write that can never succeed puts no time on record', async () => {
@@ -3649,6 +3658,15 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
       const f = await replay({ history: history({ 9: 150, 8: 90 }), listRows: rows(ended()) });
       expect(userPickups(f)).toHaveLength(0);
       expect(f.incidents['create']).toHaveBeenCalledTimes(1);
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([OPEN_ID]);
+    });
+
+    it('one that began before the window gets one too', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90 }),
+        listRows: rows(ended({ startedAt: new Date(T0 - 12 * M) })),
+      });
+      expect(userPickups(f)).toHaveLength(0);
       expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([OPEN_ID]);
     });
 

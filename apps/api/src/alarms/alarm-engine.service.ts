@@ -2317,7 +2317,6 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         for (const c of out.commands) {
           if (c.kind === 'incident') {
             const theirs = joined.has(incId(c.incident));
-            if (theirs && c.op === 'close') continue;
             // (not the alarm's own row: that one is handled below)
             for (const id of (c.alarmKey && covered.get(c.alarmKey)) || [])
               if (id !== dupRow.get(c.alarmKey!))
