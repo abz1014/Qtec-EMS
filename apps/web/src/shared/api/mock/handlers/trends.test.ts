@@ -189,6 +189,13 @@ describe('mock GET /trends of a figure that cannot be added up', () => {
     ]);
   });
 
+  it('says when a main meter is off, with and without a running one beside it', async () => {
+    putIncomers(['mtr-10', 'mtr-9']);
+    expect(await errors(['site1'])).toEqual(['main_meter_off']);
+    putIncomers(['mtr-9']);
+    expect(await errors(['site1'])).toEqual(['main_meter_off']);
+  });
+
   it('says when a meter beside the main one measures a part of the site', async () => {
     putIncomers(['mtr-10'], 'mtr-11');
     expect(await errors(['site1'])).toEqual(['no_single_main_meter']);

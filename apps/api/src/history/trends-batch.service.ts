@@ -286,7 +286,14 @@ export class TrendsBatchService {
     ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
   ):
     | { deviceId: string }
-    | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' } {
+    | {
+        error:
+          | 'not_found'
+          | 'no_total_meter'
+          | 'several_main_meters'
+          | 'no_single_main_meter'
+          | 'main_meter_off';
+      } {
     if (source.kind === 'device') {
       return ctx.devices.has(source.id) ? { deviceId: source.id } : { error: 'not_found' };
     }
@@ -314,6 +321,7 @@ export class TrendsBatchService {
       const below = singleMainMeter([...ctx.nodes.values()], node.id, off);
       if (below === 'several') return { error: 'several_main_meters' };
       if (below === 'part') return { error: 'no_single_main_meter' };
+      if (below === 'off') return { error: 'main_meter_off' };
       return below ?? { error: 'no_total_meter' };
     }
     if (!deviceId) return { error: 'no_total_meter' };

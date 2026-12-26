@@ -481,14 +481,14 @@ export const SINGLE_MAIN_TAG_KEYS: readonly string[] = [
  * (the tags of `SINGLE_MAIN_TAG_KEYS`). Every other kind of node: null. A main meter stands directly below the site, or below
  * supplies and transformers only: the Total of an area or feeder further down is that area's, never the whole's.
  * `'several'`: two or more main meters, none is picked. `'part'`: one main meter, and other meters measure a part of
- * the site beside it. null: no main meter, or a main meter elsewhere below the site is retired or switched off
- * (`retired`): a feeder or a sub-meter never stands in for it.
+ * the site beside it. `'off'`: a main meter is retired or switched off (`retired`) and no one other main meter
+ * stands for the site: a feeder or a sub-meter never stands in for it. null: no main meter.
  */
 export function singleMainMeter(
   nodes: readonly NodeLike[],
   nodeId: string,
   retired: ReadonlySet<string> = new Set(),
-): { deviceId: string } | "several" | "part" | null {
+): { deviceId: string } | "several" | "part" | "off" | null {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   // the site only: supplies and transformers are an open owner question
   if (byId.get(nodeId)?.kind !== "site") return null;
@@ -514,13 +514,10 @@ export function singleMainMeter(
     .filter(standsForNode);
   if (mains.length > 1) return "several";
   const main = mains[0];
-  if (!main) return null;
+  const off = totals.filter((t) => retired.has(t.deviceId!) && standsForNode(t));
+  if (!main) return off.length > 0 ? "off" : null;
   if (ids.length !== 1) return "part";
-  const missing = totals.some(
-    (t) =>
-      retired.has(t.deviceId!) &&
-      isUnder(t.parentId, nodeId) &&
-      !isUnder(t.parentId, main.parentId),
-  );
-  return missing ? null : { deviceId: main.deviceId! };
+  // one that was replaced by the found meter stands below the same parent
+  const missing = off.some((t) => !isUnder(t.parentId, main.parentId));
+  return missing ? "off" : { deviceId: main.deviceId! };
 }

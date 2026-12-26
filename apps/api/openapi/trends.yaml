@@ -63,6 +63,8 @@ paths:
                                 no_total_meter,
                                 several_main_meters,
                                 no_single_main_meter,
+                                main_meter_off,
+                                main_meter_off,
                               ],
                           }
                         points:

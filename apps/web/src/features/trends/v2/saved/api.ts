@@ -215,21 +215,35 @@ export function batchNotes(
   plan: readonly ResolvedSeries[],
   doc: TrendDoc,
   errors: ReadonlyArray<
-    'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' | null
+    | 'not_found'
+    | 'no_total_meter'
+    | 'several_main_meters'
+    | 'no_single_main_meter'
+    | 'main_meter_off'
+    | null
   >,
   h: HierarchyResponse,
 ): string[] {
   const out: string[] = [];
+  // a switched-off main meter is said once per name, with all its quantities
+  const off = new Map<string, string[]>();
   plan.forEach((p, k) => {
     const e = errors[k];
     if (!e) return;
     const src = doc.series[p.index]!.source;
     if (e === 'not_found') out.push(`${p.name}: not found.`);
+    else if (e === 'main_meter_off')
+      off.set(p.name, [...(off.get(p.name) ?? []), tagLabel(p.tagKey)]);
     else if (NO_SINGLE_LINE[e]) out.push(`${p.name}, ${tagLabel(p.tagKey)}: ${NO_SINGLE_LINE[e]}`);
     else if (src.kind === 'node' && totalRetired(h, src.id))
       out.push(`${p.name}: its total meter is retired, so it is not shown.`);
     else out.push(`${p.name}: no total meter, so it cannot be drawn as one line.`);
   });
+  for (const [name, quantities] of off) {
+    const last = quantities.pop()!;
+    const all = quantities.length > 0 ? `${quantities.join(', ')} and ${last}` : last;
+    out.push(`${name}, ${all}: ${NO_SINGLE_LINE.main_meter_off}`);
+  }
   return out;
 }
 

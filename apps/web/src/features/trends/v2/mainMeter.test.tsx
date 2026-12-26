@@ -110,4 +110,21 @@ describe.each(['site-voltage', 'pf-reactive'] as const)('ready-made trend %s', (
       id === 'site-voltage' ? why.replace('n', 'N') : `${systemTrend(id)!.series[0]!.name}: ${why}`;
     expect(screen.getByText(said)).toBeInTheDocument();
   });
+
+  // mtr-9 is the retired meter of the mock
+  it.each([
+    ['beside a running one', ['mtr-10', 'mtr-9']],
+    ['with nothing running', ['mtr-9']],
+  ])('a main meter off %s: the reason is said, not "none configured"', async (_how, meters) => {
+    plant(meters);
+    await show(id);
+    const why = 'a main meter is switched off or retired, so there is no single line.';
+    // with a running meter, reactive power has a line, so the reason stands beside it
+    const said =
+      id === 'pf-reactive' && meters.length > 1
+        ? `${systemTrend(id)!.series[0]!.name}: ${why}`
+        : why.replace('a', 'A');
+    expect(screen.getByText(said)).toBeInTheDocument();
+    expect(screen.queryByText(/total meter/i)).not.toBeInTheDocument();
+  });
 });

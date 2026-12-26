@@ -206,15 +206,28 @@ describe('GET /trends below a node without a Total meter of its own', () => {
 
   it('a switched-off main meter: neither a feeder nor a sub-total stands in', async () => {
     await tree(DEEP, ['main']);
-    expect(await read('site')).toEqual(all('no_total_meter'));
+    expect(await read('site')).toEqual(all('main_meter_off'));
     await tree([...DEEP.slice(0, 5), ['st', 'area', 'meter', 'sub', true]], ['main']);
-    expect(await read('site')).toEqual(all('no_total_meter'));
+    expect(await read('site')).toEqual(all('main_meter_off'));
     // the same with a second supply whose main meter is off
     await tree(
       [...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]],
       ['second'],
     );
-    expect(await read('site')).toEqual(all('no_total_meter'));
+    expect(await read('site')).toEqual(all('main_meter_off'));
+    // frequency is not read from a main meter at all, so it says what it said before
+    expect(await read('site', ['freq'])).toEqual(['no_total_meter']);
+  });
+
+  it("an area's Total that is off does not take the working main meter away", async () => {
+    await tree([...DEEP, ['a', 'site', 'area'], ['t', 'a', 'meter', 'sub', true]], ['sub']);
+    expect(await read('site')).toEqual(fromMain);
+    // the old main meter, now the Total of an area of an area, switched off later
+    await tree(
+      [...DEEP, ['a', 'site', 'area'], ['b', 'a', 'area'], ['t', 'b', 'meter', 'second', true]],
+      ['second'],
+    );
+    expect(await read('site')).toEqual(fromMain);
   });
 
   it('a meter beside the supply, not a main one: no answer for the whole', async () => {

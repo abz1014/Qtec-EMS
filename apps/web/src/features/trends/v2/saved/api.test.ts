@@ -252,6 +252,26 @@ describe('batchNotes of a node without a single line', () => {
   });
 });
 
+describe('batchNotes with a main meter off', () => {
+  it('says it once for all the quantities of one place', () => {
+    const hh = testHierarchy();
+    const d = doc({
+      series: ['pf_total', 'v_an', 'v_bn'].map((tagKey) => ({
+        source: { kind: 'node', id: 'a' },
+        tagKey,
+      })),
+    });
+    const plan = planBatch(d, hh).series;
+    const off = 'main_meter_off' as const;
+    expect(batchNotes(plan, d, [off, off, off], hh)).toEqual([
+      `Alpha, ${tagLabel('pf_total')}, ${tagLabel('v_an')} and ${tagLabel('v_bn')}: a main meter is switched off or retired, so there is no single line.`,
+    ]);
+    expect(batchNotes(plan, d, [off, null, null], hh)).toEqual([
+      `Alpha, ${tagLabel('pf_total')}: a main meter is switched off or retired, so there is no single line.`,
+    ]);
+  });
+});
+
 describe('mixesKwh', () => {
   it('is true only for a doc that mixes the energy counter with other tags', () => {
     const s = (tagKey: string) => ({ source: { kind: 'device', id: 'd1' }, tagKey });

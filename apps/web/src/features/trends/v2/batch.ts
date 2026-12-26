@@ -136,9 +136,14 @@ export interface Aligned {
   units: Array<string | null>;
   /** True per series that came back with an error (unknown tag, no total meter). */
   failed: boolean[];
-  /** Error code per series (`no_total_meter`, `several_main_meters`, `no_single_main_meter`, `not_found`), null when it answered. */
+  /** Error code per series (`no_total_meter`, `several_main_meters`, `no_single_main_meter`, `main_meter_off`, `not_found`), null when it answered. */
   errors: Array<
-    'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' | null
+    | 'not_found'
+    | 'no_total_meter'
+    | 'several_main_meters'
+    | 'no_single_main_meter'
+    | 'main_meter_off'
+    | null
   >;
 }
 
@@ -178,18 +183,24 @@ export function alignBatch(
 
 const WAY = 'open + New trend and choose';
 
-/** Why a node has no single line although meters measure it, and where to see one meter. By `/trends` error code. */
+/** Why a node has no single line although a meter is configured for it. By `/trends` error code. */
 export const NO_SINGLE_LINE: Partial<Record<string, string>> = {
   several_main_meters: `several main meters, so there is no single line. To see one of them, ${WAY} the meter.`,
   no_single_main_meter: `no one meter measures all of it, so there is no single line. To see one meter, ${WAY} it.`,
+  main_meter_off: 'a main meter is switched off or retired, so there is no single line.',
 };
 
 /** Text for a trend with nothing to draw: why it has no single line, no total meter, or just no data in the period. */
 export function emptyMessage(a: Pick<Aligned, 'errors'>): string {
   const some = a.errors.length > 0;
-  const first = a.errors[0];
+  // beside a main meter that is off, a sum with nothing left to add says "no total meter": the reason is the meter
+  const off =
+    a.errors.includes('main_meter_off') &&
+    a.errors.every((e) => e === 'main_meter_off' || e === 'no_total_meter');
+  const first = off ? 'main_meter_off' : a.errors[0];
   const why = first ? NO_SINGLE_LINE[first] : undefined;
-  if (why && a.errors.every((e) => e === first)) return why.charAt(0).toUpperCase() + why.slice(1);
+  if (why && (off || a.errors.every((e) => e === first)))
+    return why.charAt(0).toUpperCase() + why.slice(1);
   return some && a.errors.every((e) => e === 'no_total_meter')
     ? 'No site total meter configured'
     : 'No data in this period.';
