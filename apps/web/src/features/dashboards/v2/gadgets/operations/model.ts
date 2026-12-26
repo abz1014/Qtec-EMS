@@ -16,6 +16,7 @@ import {
   type EventItem,
   type TrendBatchResponse,
 } from '@qtech-ems/contracts';
+import { noDataText } from '@/design';
 import { isHousekeeping, kindMeta } from '@/features/events/model';
 import { isCountedAd3 } from '@/shared/alarms/counts';
 import { isThdReported } from '@/shared/metrics/thd';
@@ -535,6 +536,7 @@ export interface HealthRow {
   pct: number | null;
   /** Set when nothing has been received from this meter for over 15 minutes (it may still have a percentage). */
   noData?: { since: string; message: string; overLookback?: boolean };
+  note?: string;
 }
 
 /**
@@ -546,6 +548,7 @@ export function healthRows(
     id: string;
     pct: number | null;
     noData?: { since: string; message: string; overLookback?: boolean };
+    note?: string;
   }[],
   names: ReadonlyMap<string, string>,
 ): HealthRow[] {
@@ -556,6 +559,7 @@ export function healthRows(
       name: names.get(d.id)!,
       pct: d.pct,
       ...(d.noData ? { noData: d.noData } : {}),
+      ...(d.note ? { note: d.note } : {}),
     }));
   const scored = rows
     .filter((r) => r.pct !== null)
@@ -564,6 +568,25 @@ export function healthRows(
     .filter((r) => r.pct === null)
     .sort((a, b) => Number(!!b.noData) - Number(!!a.noData) || a.name.localeCompare(b.name));
   return [...scored, ...unscored];
+}
+
+/** The CSV of Data Health by Meter; the notes get a column of their own, only when there is one. */
+export function healthCsv(rows: readonly HealthRow[]) {
+  const noted = rows.some((r) => r.note);
+  return {
+    headers: ['Meter', 'Data health %', ...(noted ? ['Note'] : [])],
+    rows: rows.map((r) => [
+      r.name,
+      r.noData
+        ? r.pct === null
+          ? noDataText(r.noData)
+          : `${+r.pct.toFixed(2)} (${noDataText(r.noData)})`
+        : r.pct === null
+          ? 'Collecting data'
+          : +r.pct.toFixed(2),
+      ...(noted ? [r.note ?? ''] : []),
+    ]),
+  };
 }
 
 export const healthColour = (pct: number): 'ok' | 'warn' | 'bad' =>
