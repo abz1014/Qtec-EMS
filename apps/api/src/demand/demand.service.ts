@@ -188,7 +188,7 @@ export class DemandService {
     ].filter((at) => at > readFrom && at < to);
     const edges = [readFrom, ...[...new Set(cuts)].sort((a, b) => a - b), to];
     const retiring = new Set(devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id));
-    const parts = edges.slice(1).map((end, i) => {
+    const cutParts = edges.slice(1).map((end, i) => {
       const start = edges[i]!;
       const retired = retiredIdsForWindow(devices, start, end);
       if (meterId !== null && (oldLink || newLink)) {
@@ -213,10 +213,14 @@ export class DemandService {
         src: {
           ...src,
           utility: src.utility.filter(there),
+          excluded: src.excluded.filter((e) => there(e.deviceId)),
           mixed: src.mixed.filter((m) => there(m.deviceId)),
         },
       };
     });
+
+    // a link of a meter outside the scope cuts nothing: neighbouring parts with the same meters are read as one
+    const parts = links.length === 0 ? cutParts : joinParts(cutParts);
 
     // every meter the scope has ever expected, also one retired before the range: see the first reading below
     const ever = [
@@ -324,7 +328,7 @@ export class DemandService {
       sources,
       noCounter,
       counters,
-      inRange.some((p) => p.gap),
+      inRange.every((p) => p.gap),
     );
     if (firstMs === Infinity) warnings.push('No reading has been received yet');
     const between = demandBlocksBetween(
@@ -384,6 +388,25 @@ export class DemandService {
       warnings,
     };
   }
+}
+
+interface Part {
+  start: number;
+  end: number;
+  gap: boolean;
+  src: DemandSources;
+}
+
+function joinParts(parts: readonly Part[]): Part[] {
+  const out: Part[] = [];
+  let last = '';
+  for (const p of parts) {
+    const same = JSON.stringify([p.gap, p.src]);
+    if (same === last) out.at(-1)!.end = p.end;
+    else out.push({ ...p });
+    last = same;
+  }
+  return out;
 }
 
 /** The scope as asked, checked; the site node itself is the site. */
@@ -487,7 +510,7 @@ function warningsOf(
   src: UsedSources,
   noCounter: string[],
   counters: Map<string, Counter>,
-  /** A place of the scope is between two meters in the range: no meter listed is then no fault of the setup. */
+  /** A place of the scope is between two meters all through the range: no meter listed is then no fault of the setup. */
   between: boolean,
 ): string[] {
   const what = scope.kind === 'site' ? 'Incomer' : 'Meter';

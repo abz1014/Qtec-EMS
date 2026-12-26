@@ -60,6 +60,62 @@ export function placePieces(
   return { source, pieces: out };
 }
 
+/**
+ * The demand registers in the order a meter's demand value is taken (cost.service `COST_DEMAND_KEYS`, repeated here
+ * because that service uses this one). A read of exactly these keys is a read of the demand.
+ */
+export const DEMAND_ORDER = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
+const KW: Record<string, number> = { kW: 1, kw: 1, W: 0.001, w: 0.001, MW: 1000, mw: 1000 };
+/** As cost.service `toKw`: a value without a unit is kW; null for another unit. */
+export const demandFactor = (unit: string | null): number | null =>
+  unit === null ? 1 : (KW[unit] ?? null);
+
+export interface DemandEntry {
+  key: string;
+  unit: string | null;
+  max: number | null;
+  maxAt: string | null;
+}
+
+/**
+ * The demand value of a place with replaced meters: each meter's own best register first (the first of `DEMAND_ORDER`
+ * it has a value for), then the highest of the meters. Joining the parts register by register would hide a meter
+ * without a register behind the register of the other one. (Provisional, to be confirmed by the owner.)
+ */
+export class PlaceDemand {
+  private readonly meters = new Map<string, Map<string, { kw: number; at: string | null }>>();
+
+  add(deviceId: string, key: string, unit: string | null, max: number | null, at: string | null) {
+    const f = demandFactor(unit);
+    if (max === null || f === null) return;
+    const own = this.meters.get(deviceId) ?? new Map<string, { kw: number; at: string | null }>();
+    this.meters.set(deviceId, own);
+    const sofar = own.get(key);
+    const kw = max * f;
+    if (!sofar || kw > sofar.kw || (kw === sofar.kw && (at ?? '') < (sofar.at ?? '')))
+      own.set(key, { kw, at });
+  }
+
+  /** Writes the value into the entry that is taken for the demand: the first in order with a usable maximum. */
+  apply(entries: DemandEntry[]): void {
+    let best: { kw: number; at: string | null } | undefined;
+    for (const own of this.meters.values()) {
+      const v = DEMAND_ORDER.map((k) => own.get(k)).find((x) => x !== undefined);
+      if (v && (!best || v.kw > best.kw || (v.kw === best.kw && (v.at ?? '') < (best.at ?? ''))))
+        best = v;
+    }
+    const entry = DEMAND_ORDER.map((k) => entries.find((e) => e.key === k)).find(
+      (e) => e && e.max !== null && demandFactor(e.unit) !== null,
+    );
+    if (!best || !entry) return;
+    entry.max = best.kw / demandFactor(entry.unit)!;
+    entry.maxAt = best.at;
+  }
+}
+
+export const isDemandRead = (keys: readonly string[]): boolean =>
+  keys.length === DEMAND_ORDER.length && DEMAND_ORDER.every((k, i) => keys[i] === k);
+
 const POWER = /^([kM]?)(W|var|VA)$/;
 const SCALE: Record<string, number> = { '': 1, k: 1000, M: 1_000_000 };
 

@@ -1,10 +1,13 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { CSRF_HEADER, CSRF_VALUE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
 import { BillingService } from '../src/billing/billing.service';
 import { DemandService } from '../src/demand/demand.service';
+import { HistoryRepository } from '../src/history/history.repository';
 import { StatsService } from '../src/history/stats.service';
 import { Fixture, createFixture } from './db-fixture';
+import { saveVersion, type Send } from './tariff-save';
 
 const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
@@ -425,6 +428,152 @@ describe('replaced meters: demand and bill incomers', () => {
     await tree('b');
     await links([['a', 'b', t('1:00'), t('1:00')]], false);
     expect(await series('0:00', '3:00', '&deviceId=a')).toEqual({ '00:00': 60, '00:30': 60 });
+  });
+
+  const send: Send = async (method, url, body) => {
+    const res = await app.inject({
+      method: method as 'GET',
+      url: `/api/v1${url}`,
+      headers: {
+        [CSRF_HEADER]: CSRF_VALUE,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { payload: JSON.stringify(body) }),
+    });
+    return { status: res.statusCode, body: res.body ? JSON.parse(res.body) : null };
+  };
+  const RATES = {
+    schemaVersion: 1,
+    currency: 'PKR',
+    peakWindows: [{ startHour: 18, endHour: 22 }],
+    peakRatePerKwh: 20,
+    offPeakRatePerKwh: 10,
+    mdiRatePerKw: 1000,
+    fixedChargePerMonth: 30000,
+  };
+
+  // the demand register of one meter is not comparable with the plain power of the other: meter first, then highest
+  it.each([
+    ['only the old meter', { a: 66 }, {}, 130],
+    ['only the new meter', { b: 90 }, { '0:45': 150 }, 150],
+    ['both, the new one higher', { a: 66, b: 90 }, { '0:45': 150 }, 90],
+    ['both, the old one higher', { a: 66, b: 40 }, {}, 66],
+    ['neither', {}, {}, 130],
+  ])(
+    'takes the highest of each meter own best demand value: register on %s',
+    async (_name, registers: { a?: number; b?: number }, spikes: Record<string, number>, kw) => {
+      await tree('b');
+      await links([['a', 'b', t('1:00'), t('1:00')]]);
+      if (!(await send('GET', '/cost/tariff/versions')).body.versions.length)
+        expect((await saveVersion(send, { tariff: RATES })).status).toBe(201);
+      const refresh = () => db.query(`CALL refresh_continuous_aggregate('sample_1h', NULL, NULL)`);
+      const put = (device: string, key: string, at: string, value: number) =>
+        db.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT $3::timestamptz, id, $4, $4, $4, 1, 1, 0 FROM tag WHERE device_id = $1 AND key = $2`,
+          [device, key, at, value],
+        );
+      try {
+        for (const [device, value] of Object.entries(registers)) {
+          // a in W, b in kW
+          await db.query(
+            `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, 'p_dmd_present', $2, false)`,
+            [device, device === 'a' ? 'W' : 'kW'],
+          );
+          await put(
+            device,
+            'p_dmd_present',
+            t(device === 'a' ? '0:30' : '1:30'),
+            device === 'a' ? value! * 1000 : value!,
+          );
+        }
+        for (const [at, value] of Object.entries(spikes))
+          await put('a', 'p_total', t(at), value * 1000);
+        await refresh();
+
+        const report = await send('POST', '/reports/preview', {
+          template: 'demand_mdi',
+          sources: [{ kind: 'device', id: 'b' }],
+          period: 'custom',
+          from: t('0:00'),
+          to: t('3:00'),
+          rollup: 'day',
+        });
+        expect(report.status).toBeLessThan(300);
+        const peak = (report.body.kpis as { label: string; value: string }[])[0]!;
+        expect(Number(peak.value.replace(/[^0-9.]/g, ''))).toBe(kw);
+
+        // the route of the dashboard's Demand/MDI gadget, which takes the first key with a maximum
+        const route = await send(
+          'GET',
+          `/devices/b/stats?keys=p_dmd_present,p_dmd_peak,p_total&from=${t('0:00')}&to=${t('3:00')}`,
+        );
+        const taken = (
+          route.body.stats as { unit: string; max: number | null; error?: string }[]
+        ).find((x) => x.max !== null)!;
+        expect(taken.unit === 'W' ? taken.max! / 1000 : taken.max).toBe(kw);
+
+        const preview = await send('POST', '/cost/tariff/versions/preview', {
+          action: 'create',
+          effectiveFrom: '2026-11-01',
+          tariff: { ...RATES, mdiRatePerKw: 1500 },
+        });
+        expect(preview.status).toBe(200);
+        const nov = (
+          preview.body.months as { month: string; old: { mdi: number }; new: { mdi: number } }[]
+        ).find((m) => m.month === '2026-11')!;
+        expect([nov.old.mdi, nov.new.mdi]).toEqual([1000 * kw, 1500 * kw]);
+      } finally {
+        await db.query(
+          `DELETE FROM sample_1m WHERE tag_id IN (SELECT id FROM tag WHERE key = 'p_dmd_present')
+              OR bucket = $1::timestamptz AND tag_id IN (SELECT id FROM tag WHERE device_id = 'a')`,
+          [t('0:45')],
+        );
+        await db.query(`DELETE FROM tag WHERE key = 'p_dmd_present'`);
+        await refresh();
+      }
+    },
+  );
+
+  it('keeps the no-meter warning when the range only touches a gap', async () => {
+    await tree('b');
+    await links([['a', 'b', t('1:00'), t('2:00')]]);
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'b'`);
+    const r = await demand(`from=${t('1:00')}&to=${t('3:00')}`);
+    expect(r.sources.deviceIds).toEqual([]);
+    expect(r.warnings).toContain('No utility incomer meter found in the hierarchy');
+  });
+
+  it('does not list the newest meter of a generator place during a gap', async () => {
+    await tree('x');
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, supply_type, path, depth)
+       VALUES ('s1', 'gen', 'root', 'supply', 'gen', 'generator', '/s1/root/gen/', 1)`,
+    );
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s1', 'gen-meter', 'gen', 'meter', 'gen-meter', 'b', true, '/s1/root/gen/gen-meter/', 2)`,
+    );
+    await links([['a', 'b', t('1:00'), t('2:00')]]);
+    const excluded = async (from: string, to: string) =>
+      (await demand(`from=${t(from)}&to=${t(to)}`)).sources.excluded.map(
+        (e: { deviceId: string }) => e.deviceId,
+      );
+    expect(await excluded('1:00', '2:00')).toEqual([]);
+    expect(await excluded('0:00', '2:00')).toEqual(['a']);
+  });
+
+  it('does not cut the read of the site demand at the link of a feeder', async () => {
+    await tree('c');
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s1', 'feeder', 'incomer', 'meter', 'feeder', 'b', true, '/s1/grid/incomer/feeder/', 2)`,
+    );
+    await links([['a', 'b', t('1:00'), t('1:00')]]);
+    const read = jest.spyOn(app.get(HistoryRepository), 'demandMinutes');
+    await app.get(DemandService).demand({ from: new Date(t('0:00')), to: new Date(t('3:00')) });
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRestore();
   });
 
   it('costs one more query a request at most', async () => {

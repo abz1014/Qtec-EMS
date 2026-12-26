@@ -4,7 +4,7 @@ import { MeterReplacementRepository } from '../app-db/meter-replacement.reposito
 import { QueryReader } from '../common/query-reader';
 import { currentQuerySignal } from '../db/query-cancel';
 import { HistoryRepository, type DeviceRecord, type TagInfo } from './history.repository';
-import { placePieces, unitFactor, type PlacePiece } from './place-stats';
+import { isDemandRead, PlaceDemand, placePieces, unitFactor, type PlacePiece } from './place-stats';
 import { StatsRepository, StatsSource } from './stats.repository';
 
 export const STATS_MAX_KEYS = 20;
@@ -217,6 +217,7 @@ export class StatsService {
         n: number;
       }
     >();
+    const demand = isDemandRead(keys) ? new PlaceDemand() : undefined;
     for (const piece of pieces) {
       const own = tags.filter((t) => t.device_id === piece.deviceId && !t.is_counter);
       if (own.length === 0) continue;
@@ -228,8 +229,6 @@ export class StatsService {
       );
       for (const r of rows) {
         const t = own.find((x) => x.id === r.tag_id)!;
-        const f = unitFactor(t.unit, unit.get(t.key)!);
-        if (f === null) continue;
         let { min_at: minAt, max_at: maxAt } = r;
         if (piece.source === '1h') {
           if (minAt && r.min !== null)
@@ -237,6 +236,9 @@ export class StatsService {
           if (maxAt && r.max !== null)
             maxAt = (await this.repo.refineMinute(t.id, maxAt, 'max', r.max)) ?? maxAt;
         }
+        demand?.add(piece.deviceId, t.key, t.unit, r.max, maxAt?.toISOString() ?? null);
+        const f = unitFactor(t.unit, unit.get(t.key)!);
+        if (f === null) continue;
         const s = found.get(t.key) ?? {
           min: null,
           minAt: null,
@@ -280,6 +282,7 @@ export class StatsService {
         resolution,
       };
     });
+    demand?.apply(stats);
     return {
       deviceId: device.id,
       from: from.toISOString(),
@@ -329,6 +332,7 @@ export class StatsService {
     const out: BucketMaxEntry[][] = windows.map(() =>
       own.map((key) => ({ key, unit: unit.get(key)!, max: null, maxAt: null })),
     );
+    const demand = isDemandRead(keys) ? windows.map(() => new PlaceDemand()) : undefined;
     const groups = new Map<string, typeof pieces>();
     for (const p of pieces) {
       const k = `${p.source}|${p.deviceId}`;
@@ -338,6 +342,7 @@ export class StatsService {
       const [got] = await this.bucketMaxPlain([group[0]!.deviceId], keys, group, group[0]!.source);
       group.forEach((p, at) => {
         for (const e of got![at]!) {
+          demand?.[p.i]!.add(p.deviceId, e.key, e.unit, e.max, e.maxAt);
           const f = unitFactor(e.unit, unit.get(e.key)!);
           const sofar = out[p.i]!.find((x) => x.key === e.key);
           if (f === null || !sofar || e.max === null) continue;
@@ -353,6 +358,7 @@ export class StatsService {
         }
       });
     }
+    demand?.forEach((d, i) => d.apply(out[i]!));
     return out;
   }
 
