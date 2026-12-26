@@ -1,9 +1,11 @@
 import type { ShiftDef } from '@qtech-ems/contracts';
 import { AppDbService } from './app-db.service';
 import {
+  CalendarRuleChanged,
   CalendarStartTaken,
   ProductionCalendarRepository,
   type CalendarRuleRow,
+  type CalendarRuleWas,
 } from './production-calendar.repositories';
 
 interface Row {
@@ -36,6 +38,18 @@ const args = (r: CalendarRuleRow) => [
   r.updatedAt,
   r.updatedBy,
 ];
+
+const sameShifts = (a: ShiftDef[], b: ShiftDef[]) =>
+  a.length === b.length &&
+  a.every(
+    (s, i) =>
+      s.name === b[i]!.name && s.start === b[i]!.start && s.lengthMinutes === b[i]!.lengthMinutes,
+  );
+
+const same = (row: Row, was: CalendarRuleWas) =>
+  row.effective_from === was.effectiveFrom &&
+  row.day_start === was.dayStart &&
+  sameShifts(row.shifts, was.shifts);
 
 /** PostgreSQL production calendar (migration 0023). */
 export class PgProductionCalendarRepository extends ProductionCalendarRepository {
@@ -88,10 +102,19 @@ export class PgProductionCalendarRepository extends ProductionCalendarRepository
     shifts: ShiftDef[],
     updatedAt: Date,
     updatedBy: string | null,
+    was?: CalendarRuleWas,
   ): Promise<boolean> {
     try {
       return await this.db.transaction(async (tx) => {
         await tx.query(LOCK, [siteId]);
+        if (was) {
+          // every calendar write of the site takes LOCK, so the row cannot change before the update below
+          const [now] = await tx.query<Row>(
+            `SELECT ${COLS} FROM production_calendar_rule WHERE site_id = $1 AND id = $2`,
+            [siteId, id],
+          );
+          if (now && !same(now, was)) throw new CalendarRuleChanged();
+        }
         const n = await tx.execute(
           `UPDATE production_calendar_rule
               SET effective_from = $3::date, day_start = $4, shifts = $5::jsonb, updated_at = $6, updated_by = $7
@@ -106,9 +129,20 @@ export class PgProductionCalendarRepository extends ProductionCalendarRepository
     }
   }
 
-  async remove(siteId: string, id: string): Promise<boolean> {
+  async remove(siteId: string, id: string, was?: CalendarRuleWas): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       await tx.query(LOCK, [siteId]);
+      if (was) {
+        const [now] = await tx.query<Row>(
+          `SELECT ${COLS} FROM production_calendar_rule WHERE site_id = $1 AND id = $2`,
+          [siteId, id],
+        );
+        if (now && !same(now, was)) {
+          throw new CalendarRuleChanged(
+            'Someone changed this rule after you opened this page. Nothing was deleted. Check it and try again.',
+          );
+        }
+      }
       return (
         (await tx.execute(
           'DELETE FROM production_calendar_rule WHERE site_id = $1 AND id = $2 AND effective_from IS NOT NULL',

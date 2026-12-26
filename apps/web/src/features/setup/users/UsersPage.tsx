@@ -25,6 +25,7 @@ import {
 import { api } from '@/shared/api/client';
 import { writeErrorText } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 const KEY = ['auth', 'users'] as const;
 
@@ -62,6 +63,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const [role, setRole] = useState<Role>('viewer');
   const [password, setPassword] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const once = useOneAtATime();
   const m = useMutation({
     mutationFn: () => api.createUser({ username, displayName, role, password }),
     onSuccess: async () => {
@@ -79,7 +81,7 @@ function CreateDialog({ open, onClose }: { open: boolean; onClose: () => void })
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setErr(null);
-    if (valid) m.mutate();
+    if (valid) void once(() => m.mutateAsync().catch(() => undefined));
   };
   return (
     <Dialog open={open} title="Add user" onClose={onClose}>
