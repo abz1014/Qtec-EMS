@@ -110,6 +110,8 @@ async function make(
     tags?: Record<string, { key: string; unit: string; meta: Record<string, unknown> }[]>;
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
+    /** F-11: replaced meters (old -> new); a test changes the array to save or undo one. */
+    links?: { oldDeviceId: string; newDeviceId: string; undoneAt: Date | null }[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
     /** "Limits and targets" values by setting key; read at every rule rebuild, so a test may change them. */
@@ -215,7 +217,11 @@ async function make(
     },
   };
   const now = { t: T0 };
-  const resolver = new ScopeResolver(hierarchyRepo as never, hierarchy as never);
+  const resolver = new ScopeResolver(
+    hierarchyRepo as never,
+    hierarchy as never,
+    opts.links ? ({ list: jest.fn(async () => [...opts.links!]) } as never) : undefined,
+  );
   resolver.now = () => now.t;
   let relayListener: any;
   let provider: () => any = () => null;
@@ -6049,6 +6055,252 @@ describe('a level taken out of a user threshold rule', () => {
     f.setRules([doc(hihi)]);
     await f.host.requestRebuild();
     expect(open()).toEqual(['hi rtn_unacked']);
+    await f.host.onModuleDestroy();
+  });
+});
+
+describe('F-11: the alarms of a replaced meter', () => {
+  const ROW = '22222222-2222-4222-8222-222222222222';
+  const link = (oldDeviceId = 'm1', newDeviceId = 'm9') => ({
+    oldDeviceId,
+    newDeviceId,
+    undoneAt: null as Date | null,
+  });
+  /** A site with the meters m1 and m2; the arrays are what a test changes to switch off, save or undo. */
+  const site = async (opts: Parameters<typeof make>[0] = {}) => {
+    const retired: string[] = [...(opts.retired ?? [])];
+    const links = opts.links ?? [];
+    const f = await make({ devices: ['m1', 'm2'], ...opts, retired, links });
+    const save = async () => {
+      f.saved();
+      await f.host.requestRebuild();
+      await f.host.flush();
+    };
+    return { f, retired, links, save };
+  };
+  const calls = (f: Fixture, name: string) => f.instances[name]!.mock.calls;
+  /** The engine's alarms of meters that are counted and shown. */
+  const metersAlarms = (f: Fixture) =>
+    f.host.engine
+      .snapshots()
+      .filter((x) => x.deviceId && x.state !== 'normal' && !x.suppressed)
+      .map((x) => `${x.deviceId} ${x.state}`);
+  const dropouts = (f: Fixture) => calls(f, 'dropout').map((c) => [c[0], c[3]]);
+  const raisedId = (f: Fixture) =>
+    (calls(f, 'pickup').find((c) => (c[0] as { ruleId: string }).ruleId === RULE_ID)![0] as any)
+      .id as string;
+
+  it('ends the hidden alarm when the replacement is saved, and leaves it unacknowledged', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const id = raisedId(f);
+    retired.push('m1'); // the collector no longer has it
+    await save();
+    expect(dropouts(f)).toEqual([]); // hidden, as before
+    links.push(link());
+    await save();
+    expect(dropouts(f)).toEqual([[id, 'meter_replaced']]);
+    expect(calls(f, 'setSuppressed').at(-1)!.slice(0, 2)).toEqual([id, false]);
+    expect(calls(f, 'ack')).toEqual([]);
+    expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('a shelf ends with it', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const id = raisedId(f);
+    await f.host.applyShelve(id, { by: 'op', actorId: null }, 60, 'planned');
+    retired.push('m1');
+    links.push(link());
+    await save();
+    expect(calls(f, 'unshelve').map((c) => c[0])).toEqual([id]);
+    expect(dropouts(f)).toEqual([[id, 'meter_replaced']]);
+    await f.host.onModuleDestroy();
+  });
+
+  it('keeps the alarms of an old meter that is used again as a spare', async () => {
+    const { f } = await site({ links: [link()] });
+    await step(f, 'm1', 'v_an', 150);
+    expect(dropouts(f)).toEqual([]);
+    expect(f.host.engine.counts()).toMatchObject({ high: 1 });
+    await f.host.onModuleDestroy();
+  });
+
+  it('a retired meter without a replacement stays as before: hidden, not ended', async () => {
+    const { f, retired, save } = await site({ links: [link('m2')] });
+    await step(f, 'm1', 'v_an', 150);
+    retired.push('m1');
+    await save();
+    expect(dropouts(f)).toEqual([]);
+    expect(f.host.engine.counts()).toMatchObject({ high: 0 });
+    await f.host.onModuleDestroy();
+  });
+
+  it('undo reopens nothing', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    retired.push('m1');
+    links.push(link());
+    await save();
+    const before = calls(f, 'pickup').length;
+    links[0]!.undoneAt = new Date(T0);
+    await save();
+    expect(calls(f, 'pickup')).toHaveLength(before);
+    expect(dropouts(f)).toHaveLength(1);
+    await f.host.onModuleDestroy();
+  });
+
+  it('ends every replaced meter of a chain', async () => {
+    const { f, retired, links, save } = await site({ devices: ['m1', 'm2', 'm3'] });
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm2', 'v_an', 150);
+    retired.push('m1', 'm2');
+    links.push(link('m1', 'm2'), link('m2', 'm3'));
+    await save();
+    expect(dropouts(f).map((d) => d[1])).toEqual(['meter_replaced', 'meter_replaced']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('with the database away the end waits in the queue', async () => {
+    const { f, retired, links } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    let down = true;
+    f.instances['dropout']!.mockImplementation(async () => {
+      if (down) throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' });
+      return null;
+    });
+    jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+    retired.push('m1');
+    links.push(link());
+    f.saved();
+    await f.host.requestRebuild();
+    expect(f.host.queued()).toBeGreaterThan(0);
+    down = false;
+    await f.host.flush();
+    expect(f.host.queued()).toBe(0);
+    expect(f.host.deadLettered()).toBe(0);
+    await f.host.onModuleDestroy();
+  });
+
+  describe('after a restart', () => {
+    const active = (over: Record<string, unknown> = {}) =>
+      storedRow({ deviceId: 'm1', suppressed: true, ...over });
+    const restart = (row: unknown, opts: Parameters<typeof make>[0] = {}) =>
+      site({ retired: ['m1'], links: [link()], activeRows: [row], ...opts }).then(async (x) => {
+        await x.f.host.flush();
+        return x.f;
+      });
+
+    it('ends a stored alarm of the meter and leaves it to be acknowledged', async () => {
+      const f = await restart(active());
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('with time to replay: ends it once, and the replay raises nothing for the meter', async () => {
+      const M = 60_000;
+      const f = await restart(active({ suppressed: false, startedAt: new Date(T0 - 20 * M) }), {
+        heartbeat: T0 - 10 * M,
+        history: (from, to) =>
+          [9, 8, 7, 6, 5, 4, 3, 2, 1]
+            .map((m) => ({
+              bucketMs: T0 - m * M,
+              deviceId: 'm1',
+              tagKey: 'v_an',
+              avg: 150,
+              quality: 0,
+            }))
+            .filter((r) => r.bucketMs >= from && r.bucketMs < to),
+      });
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'pickup').filter((c) => (c[0] as any).deviceId === 'm1')).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('also when its rule no longer exists', async () => {
+      const f = await restart(active({ ruleId: '33333333-3333-4333-8333-333333333333' }));
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'setSuppressed').map((c) => [c[0], c[1]])).toEqual([[ROW, false]]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('keeps an unacknowledged ended alarm as it is', async () => {
+      const f = await restart(
+        active({ state: 'cleared', ackState: 'rtn_unacked', clearedAt: new Date(T0 - 60_000) }),
+      );
+      expect(dropouts(f)).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('without the replacement closes it as before', async () => {
+      const f = await restart(active(), { links: [] });
+      expect(dropouts(f)).toEqual([[ROW, 'rule_removed']]);
+      expect(calls(f, 'ack')).toHaveLength(1);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  it('saved while a replay runs: the alarm the replay leaves on is ended after it', async () => {
+    const M = 60_000;
+    const retired: string[] = [];
+    const links: ReturnType<typeof link>[] = [];
+    const on: { saved?: () => void } = {};
+    const f = await make({
+      devices: ['m1', 'm2'],
+      retired,
+      links,
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (retired.length === 0) {
+          retired.push('m1');
+          links.push(link());
+          on.saved?.();
+        }
+        return [9, 8, 7, 6, 5, 4, 3, 2, 1]
+          .map((m) => ({
+            bucketMs: T0 - m * M,
+            deviceId: 'm1',
+            tagKey: 'v_an',
+            avg: 150,
+            quality: 0,
+          }))
+          .filter((r) => r.bucketMs >= from && r.bucketMs < to);
+      },
+    });
+    on.saved = f.saved;
+    f.instances['storeCleared'] = jest.fn(async () => undefined);
+    await f.host.ready;
+    await f.host.requestRebuild();
+    await f.host.flush();
+    expect(retired).toEqual(['m1']);
+    expect(dropouts(f).map((d) => d[1])).toEqual(['meter_replaced']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('shows a waiting held reading of the replaced meter, and clears it after the review', async () => {
+    const jumps = new Map([['m1', 1]]);
+    const { f } = await site({ retired: ['m1'], links: [link()], jumps });
+    const poll = async () => {
+      await f.host.pollHeldReadings(f.now.t);
+      await f.host.flush();
+    };
+    await poll();
+    const held = () =>
+      calls(f, 'pickup').filter((c) => (c[0] as { deviceId: string }).deviceId === 'm1');
+    expect(held()).toHaveLength(1);
+    jumps.delete('m1');
+    await poll();
+    expect(dropouts(f)).toHaveLength(1);
+    expect(dropouts(f)[0]![1]).toBeUndefined();
     await f.host.onModuleDestroy();
   });
 });

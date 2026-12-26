@@ -85,6 +85,7 @@ import {
   COMM_HOLD_MS,
   LEVEL_RAISED_NOTE,
   RULE_REMOVED_NOTE,
+  METER_REPLACED_NOTE,
   END_NOT_KNOWN_NOTE,
 } from './engine/engine';
 import {
@@ -441,6 +442,8 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
   private dirs = new Map<string, SiteDir>();
   private deviceInfo: Record<string, DeviceInfo> = {};
   private retiredIds = new Set<string>();
+  /** F-11: retired meters that are the old one of a replacement. */
+  private replacedIds = new Set<string>();
   /** True while a catch-up replays history: live readings wait, notifications are held, rows carry the mark. */
   private catchingUp = false;
   /** N-42: one read of the review list at a time, so an earlier answer never follows a later one. */
@@ -998,6 +1001,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const dbToEngine = new Map<string, string[]>();
     const info: Record<string, DeviceInfo> = {};
     const retired = new Set<string>();
+    const replaced = new Set<string>();
     const dirs = new Map<string, SiteDir>();
     const add = (r: EngineRule, e: RuleEntry): void => {
       all.push(r);
@@ -1118,6 +1122,9 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         };
       }
       for (const id of dir.retiredIds) retired.add(id);
+      // switched off and replaced: one that is in use again (a spare) keeps its own alarms
+      for (const id of dir.replacedIds)
+        if (dir.devices.get(id)?.enabled === false) replaced.add(id);
     }
 
     const [windowS, quietS] = await Promise.all([
@@ -1132,7 +1139,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     this.ruleEntries = entries;
     this.dbToEngine = dbToEngine;
     this.engineRules = new Map(all.map((r) => [r.id, r]));
+    this.replacedIds = replaced;
     this.engine.setDeviceInfo(info);
+    // before the rules: a rule that goes with the meter must not end its alarms as "rule removed"
+    this.handle(this.engine.setReplacedDevices(replaced, now));
     this.handle(this.engine.setRules(all, now));
     this.handle(this.engine.setDisabledDevices(retired, now));
     // a demand rule without a total meter is not silent: one info alarm per such rule
@@ -1173,7 +1183,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     }
     this.unresolved = nowUnresolved;
     this.cleanMeta();
-    if (first) await this.restore(siteIds, now);
+    if (first) {
+      await this.restore(siteIds, now);
+      // the stored alarms of replaced meters are in the engine only now
+      this.handle(this.engine.setReplacedDevices(replaced, now));
+    }
   }
 
   /** Forgets host state of instances the engine dropped (removed rules). */
@@ -1207,6 +1221,11 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     const snaps: Partial<InstanceSnapshot>[] = [];
     const rows: { row: AlarmInstanceRecord; key: string | null }[] = [];
     const toClose: { row: AlarmInstanceRecord; reason: string; clearReason?: string }[] = [];
+    /** Rows of replaced meters the engine cannot take over: ended, never acknowledged by the system. */
+    const replaced: AlarmInstanceRecord[] = [];
+    const heldRule = systemRuleUuid(SYSTEM_RULE_IDS.energyHeld);
+    const ofReplaced = (r: AlarmInstanceRecord): boolean =>
+      this.replacedIds.has(r.deviceId) && r.ruleId !== heldRule;
     for (const siteId of siteIds) {
       const counts = await this.instances.occurrenceCounts(siteId);
       const byId = new Map<string, AlarmInstanceRecord>();
@@ -1230,6 +1249,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         if (r.ackState === 'normal') continue;
         const engineId = this.engineIdOfRow(r);
         const rule = engineId ? this.engineRules.get(engineId) : undefined;
+        const levelMissing =
+          !!rule && r.level === '' && (LEVELLED_RULES.has(rule.type) || !!rule.twoLevel);
+        if (ofReplaced(r) && (!engineId || !rule || levelMissing)) {
+          replaced.push(r);
+          continue;
+        }
         if (!engineId || !rule) {
           toClose.push({
             row: r,
@@ -1319,6 +1344,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       }
     }
     this.handle(this.engine.restore(snaps, now), true);
+    for (const r of replaced) {
+      const at = new Date(now);
+      if (r.suppressed) await this.instances.setSuppressed(r.id, false, at);
+      if (r.shelvedUntil && r.shelvedUntil.getTime() > now)
+        await this.instances.unshelve(r.id, at, { by: null, actorId: null });
+      if (r.state === 'active')
+        await this.instances.dropout(r.id, at, r.lastValue, 'meter_replaced');
+    }
     for (const { row, key } of rows) {
       if (key !== null && this.engine.snapshot(key)) continue;
       if (key !== null) this.dropMeta(key, row.id);
@@ -3143,12 +3176,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const clearReason =
           t.note === RULE_REMOVED_NOTE
             ? 'rule_removed'
-            : t.note === LEVEL_RAISED_NOTE
-              ? 'raised_to_alarm'
-              : // owner answers 161, 169: still on when an old recheck ended (shown on screen with F9-c)
-                t.note === END_NOT_KNOWN_NOTE
-                ? 'end_not_known'
-                : undefined;
+            : t.note === METER_REPLACED_NOTE
+              ? 'meter_replaced'
+              : t.note === LEVEL_RAISED_NOTE
+                ? 'raised_to_alarm'
+                : // owner answers 161, 169: still on when an old recheck ended (shown on screen with F9-c)
+                  t.note === END_NOT_KNOWN_NOTE
+                  ? 'end_not_known'
+                  : undefined;
         // a recheck that did not see the minutes before this end says so on the row (`recordedEnd`)
         const seen = this.replaying ? this.seenByWindow.get(this.recheckFrom) : undefined;
         const unseen = !!seen && !this.seenEnd(seen, s.key, s.ruleId, s.deviceId, t.at);

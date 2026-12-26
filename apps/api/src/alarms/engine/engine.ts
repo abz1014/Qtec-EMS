@@ -169,6 +169,8 @@ const levelDir = (level: string): 'lo' | 'hi' | '' =>
 
 /** Note of the dropout transition of an alarm whose rule (or whose meter's rule) went away: the condition did not end. */
 export const RULE_REMOVED_NOTE = 'rule removed';
+/** F-11: the alarm ended because its meter was replaced (`setReplacedDevices`). */
+export const METER_REPLACED_NOTE = 'meter replaced';
 /** Note of the dropout of an alarm found in an old recheck that was still on at its end (owner answers 161, 169). */
 export const END_NOT_KNOWN_NOTE = 'end not known';
 
@@ -196,6 +198,8 @@ export class AlarmEngineCore {
   private readonly info = new Map<string, DeviceInfo>();
   private readonly health = new Map<string, number | null>();
   private disabledDevices = new Set<string>();
+  /** Switched-off meters that are the old one of a replacement. */
+  private replacedDevices = new Set<string>();
   private upstreamUp = true;
   /** See `startMinuteReplay`. */
   private minuteReplay = false;
@@ -264,6 +268,41 @@ export class AlarmEngineCore {
     return this.reindexAndReconcile(now);
   }
 
+  /**
+   * F-11: the meters that are the old one of a replacement and are switched off (the host checks both). Their active
+   * alarms end, also hidden ones: unacknowledged ones stay to be acknowledged, a shelf ends, the incident closes as
+   * usual. Held readings are left: that energy still waits for a review.
+   */
+  setReplacedDevices(ids: Iterable<string>, now: number): EngineOutput {
+    const out = emptyOutput();
+    const next = new Set(ids);
+    if (next.size === 0 && this.replacedDevices.size === 0) return out;
+    this.replacedDevices = next;
+    for (const id of next) this.disabledDevices.add(id);
+    for (const inst of [...this.insts.values()]) {
+      if (!next.has(inst.unit.deviceId) || inst.unit.rule.id === SYS_ENERGY_HELD) continue;
+      // what the meter was last told is over with it
+      inst.unit.sys = null;
+      inst.onSince = null;
+      inst.offSince = null;
+      if (!isActiveState(inst.state)) continue;
+      if (inst.suppressed) {
+        inst.suppressed = false;
+        this.recount(inst);
+        this.emit(out, inst, 'unsuppress', now, inst.lastValue);
+      }
+      if (inst.shelvedUntil !== null) {
+        inst.shelvedUntil = null;
+        this.shelved.delete(inst);
+        this.recount(inst);
+        this.emit(out, inst, 'unshelve', now, inst.lastValue);
+      }
+      this.dropout(inst, now, out, METER_REPLACED_NOTE);
+    }
+    this.reindexAndReconcile(now, out);
+    return this.finish(out);
+  }
+
   /** Replace the rule set (user rules plus `buildSystemRules`). Existing instances are kept. */
   setRules(rules: readonly EngineRule[], now: number): EngineOutput {
     const out = emptyOutput();
@@ -281,6 +320,8 @@ export class AlarmEngineCore {
         }
         u.rule = r;
         u.live = true;
+        // one restored for a replaced meter is a listed unit again
+        u.lazy = u.lazy && r.type === 'system';
       }
     }
     const rev = new Set<Unit>();
@@ -291,7 +332,7 @@ export class AlarmEngineCore {
         continue;
       }
       u.rule = rule;
-      if (u.lazy) u.live = true;
+      if (u.lazy && rule.type === 'system') u.live = true;
       else if (!seen.has(id)) u.live = false;
     }
     this.reindexAndReconcile(now, out);
@@ -309,8 +350,10 @@ export class AlarmEngineCore {
       let u = this.units.get(`${s.ruleId}|${s.deviceId}`);
       if (!u) {
         const rule = this.rules.get(s.ruleId);
-        if (!rule || rule.type !== 'system') continue;
+        // a replaced meter is in no rule any more: its stored alarm is taken over all the same, to be ended
+        if (!rule || (rule.type !== 'system' && !this.replacedDevices.has(s.deviceId))) continue;
         u = this.lazyUnit(rule, s.deviceId);
+        u.live = rule.type === 'system';
       }
       const inst = this.getInst(u, s.level);
       inst.carried = true;
@@ -775,7 +818,9 @@ export class AlarmEngineCore {
     return (
       !u.live ||
       !u.rule.enabled ||
-      this.disabledDevices.has(u.deviceId) ||
+      // a held reading of a replaced meter is still shown (A2)
+      (this.disabledDevices.has(u.deviceId) &&
+        !(u.rule.id === SYS_ENERGY_HELD && this.replacedDevices.has(u.deviceId))) ||
       // a silent meter also starves its data-health check (< 90 % of samples): one line alarm instead of N
       ((u.rule.type === 'comm_loss' || u.rule.type === 'data_health') &&
         this.lineDevs.has(u.deviceId)) ||
@@ -784,6 +829,12 @@ export class AlarmEngineCore {
         this.gapDevs.has(u.deviceId) &&
         this.rules.get(SYS_LINE_GAP)?.enabled !== false)
     );
+  }
+
+  /** A replaced meter's ended alarm stays in sight, so that it can be acknowledged. */
+  private isHidden(inst: Inst): boolean {
+    if (this.replacedDevices.has(inst.unit.deviceId) && !isActiveState(inst.state)) return false;
+    return this.isSuppressed(inst.unit);
   }
 
   private reindexAndReconcile(now: number, outIn?: EngineOutput): EngineOutput {
@@ -824,7 +875,7 @@ export class AlarmEngineCore {
     this.rocMax = rocMax;
     for (const k of [...this.roc.keys()]) if (!rocMax.has(k)) this.roc.delete(k);
     for (const inst of this.insts.values()) {
-      const want = this.isSuppressed(inst.unit);
+      const want = this.isHidden(inst);
       if (inst.suppressed === want) continue;
       inst.suppressed = want;
       if (want) {
