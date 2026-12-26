@@ -94,6 +94,11 @@ function Suspend-Jobs {
     throw 'TimescaleDB job workers still running after 120s; refusing to run the down migration'
 }
 
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says:
+# cleared for this run, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
+try {
+$env:PGHOSTADDR = $null; $env:PGSERVICE = $null
 Invoke-Psql @('-d', $Dsn, '-c', 'CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)')
 $row = Get-Scalar 'SELECT version, dirty FROM schema_migrations LIMIT 1'
 $cur = [int64]0; $dirty = 'f'
@@ -136,3 +141,6 @@ foreach ($f in $files) {
 }
 } finally { Resume-Jobs }
 Write-Host "done ($Direction, $n applied, version $cur)"
+} finally {
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
+}
