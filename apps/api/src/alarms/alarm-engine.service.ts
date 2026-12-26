@@ -170,10 +170,10 @@ interface PendingWindow {
 }
 /** What the repeat-run check needs from the stored rows: found-on-catch-up starts, and every row's start..clear span. */
 interface StoredRows {
-  starts: Map<string, { at: number; id: string; linked: boolean; open: boolean }[]>;
-  spans: Map<string, { from: number; to: number }[]>;
+  starts: Map<string, { at: number; id: string; incident: string | null; open: boolean }[]>;
+  spans: Map<string, { from: number; to: number; id: string; incident: string | null }[]>;
   /** Rows the live engine stored inside the window that are still on. */
-  running: Map<string, { at: number; id: string; linked: boolean; open: boolean }[]>;
+  running: Map<string, { at: number; id: string; incident: string | null; open: boolean }[]>;
 }
 export const ACTIVITY_MARGIN_MS = 5000;
 /** The "evaluation paused" notice stays up this long after a start. */
@@ -1965,7 +1965,10 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           const to = r.clearedAt ? r.clearedAt.getTime() : Infinity;
           // (an older window: every row that existed in it, open or not, is a record of that alarm)
           if (to >= win.fromMs && (every || to < (this.firstStartedAt ?? this.startedAt)))
-            out.spans.set(k, [...(out.spans.get(k) ?? []), { from, to }]);
+            out.spans.set(k, [
+              ...(out.spans.get(k) ?? []),
+              { from, to, id: r.id, incident: r.incidentId },
+            ]);
           if (
             !every &&
             r.clearedAt === null &&
@@ -1974,12 +1977,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           )
             out.running.set(k, [
               ...(out.running.get(k) ?? []),
-              { at: from, id: r.id, linked: r.incidentId !== null, open: true },
+              { at: from, id: r.id, incident: r.incidentId, open: true },
             ]);
           if (r.detail?.['foundOnCatchUp'] === true && from >= win.fromMs - REPLAY_TICK_MS)
             out.starts.set(k, [
               ...(out.starts.get(k) ?? []),
-              { at: from, id: r.id, linked: r.incidentId !== null, open: r.clearedAt === null },
+              { at: from, id: r.id, incident: r.incidentId, open: r.clearedAt === null },
             ]);
         }
         after = page.next ?? undefined;
@@ -2222,10 +2225,16 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         startsOnly = false,
         /** When the replayed alarm ended: a row that began only then or later is not this one. */
         endedAt = Infinity,
-      ): { id: string | null; link: boolean; open: boolean } | null => {
+      ): { id: string | null; link: boolean; open: boolean; incident: string | null } | null => {
         const k = storedKey(s);
         const near = stored.starts.get(k)?.find((r) => Math.abs(r.at - at) <= REPLAY_TICK_MS);
-        if (near) return { id: near.id, link: !near.linked, open: near.open };
+        const found = (r: { id: string; incident: string | null }, open: boolean) => ({
+          id: r.id,
+          link: r.incident === null,
+          open,
+          incident: r.incident,
+        });
+        if (near) return found(near, near.open);
         // inside a stored row's span (start to clear): the same alarm, seen again by a repeat run that restored
         // from rows an interrupted run had already cleared
         // (from the start of the minute the row began in: the replay knows its alarms only to the minute, and a
@@ -2243,10 +2252,12 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           ?.find(
             (r) => r.at < endedAt && at >= began(r.at) && at < began(r.at) + early + 2 * BUCKET_MS,
           );
-        if (running) return { id: running.id, link: !running.linked, open: true };
-        if (!startsOnly && stored.spans.get(k)?.some((sp) => at >= began(sp.from) && at <= sp.to))
-          return { id: null, link: false, open: false };
-        return null;
+        if (running) return found(running, true);
+        const span = startsOnly
+          ? undefined
+          : stored.spans.get(k)?.find((sp) => at >= began(sp.from) && at <= sp.to);
+        // (stored, but its incident write was given up or never ran: it is linked now)
+        return span ? found(span, false) : null;
       };
       // Incident ids of a replay are derived from what the incident is, so a repeat run meets the incident an
       // interrupted run opened (opening it again is a no-op) and links the rows that never got their link.
@@ -2262,6 +2273,29 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         }
         return id;
       };
+      // An incident of this replay of which one alarm is stored under an incident already (the live engine's) is
+      // that incident: the others join it, and it is not opened a second time nor closed by the replay.
+      const joined = new Set<string>();
+      const standing = new Map<string, string>();
+      for (const out of outputs)
+        for (const c of out.commands) {
+          if (c.kind === 'upsert' && c.transition?.kind === 'pickup') {
+            const { key } = c.instance;
+            const hit = isStored(c.instance, c.transition.at, split.has(key), ends.get(c)?.at);
+            if (hit?.incident) standing.set(key, hit.incident);
+            else standing.delete(key);
+          } else if (c.kind === 'incident' && c.alarmKey) {
+            const stands = standing.get(c.alarmKey);
+            if (stands === undefined || incidentIds.has(c.incident.id)) continue;
+            incidentIds.set(c.incident.id, stands);
+            joined.add(stands);
+          }
+        }
+      /**
+       * Stored rows without an incident that lie inside a replayed alarm, by engine key. The minute readings can show
+       * one alarm where there were several: the later ones are never met, so they join the incident of that one.
+       */
+      const covered = new Map<string, string[]>();
       /** Stored rows of deduped pick-ups, by engine key: still to be linked to their incident. */
       const dupRow = new Map<string, string>();
       /** Keys of open stored rows that already have their incident: no incident command is applied for them. */
@@ -2282,6 +2316,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
         const commands: EngineCommand[] = [];
         for (const c of out.commands) {
           if (c.kind === 'incident') {
+            const theirs = joined.has(incId(c.incident));
+            if (theirs && c.op === 'close') continue;
+            // (not the alarm's own row: that one is handled below)
+            for (const id of (c.alarmKey && covered.get(c.alarmKey)) || [])
+              if (id !== dupRow.get(c.alarmKey!))
+                links.push({
+                  inc: { ...c.incident, id: incId(c.incident) },
+                  row: id,
+                  open: !theirs,
+                });
+            if (c.alarmKey) covered.delete(c.alarmKey);
             const row = c.alarmKey ? dupRow.get(c.alarmKey) : undefined;
             // a member that is not written (its record stays as it is) must not open an incident with nobody in it
             if (
@@ -2296,20 +2341,17 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
                 links.push({
                   inc: { ...c.incident, id: incId(c.incident) },
                   row,
-                  open: c.op === 'open' || heldOpen.delete(c.incident.id),
+                  open: !theirs && (c.op === 'open' || heldOpen.delete(c.incident.id)),
                 });
               // (its open is done: the incident exists; attaches and closes of other members still apply below)
               continue;
             }
-            if (c.alarmKey && incidentSkip.has(c.alarmKey)) {
-              // that row keeps the incident it has; the first other member opens this one
-              if (c.op === 'open') heldOpen.add(c.incident.id);
-              continue;
-            }
+            // that row keeps the incident it has (the others of its group join it, see `joined`)
+            if (c.alarmKey && incidentSkip.has(c.alarmKey)) continue;
             const first = c.alarmKey !== undefined && heldOpen.delete(c.incident.id);
             commands.push({
               ...c,
-              ...(first ? { op: 'open' as const } : {}),
+              ...(theirs ? { op: 'attach' as const } : first ? { op: 'open' as const } : {}),
               incident: { ...c.incident, id: incId(c.incident) },
               ...(c.alarmKey ? { alarmKey: applied(c.alarmKey) } : {}),
             });
@@ -2319,6 +2361,14 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
           // watched and not ended-and-returned: nothing of it is written
           if (watched.has(key) && !split.has(key)) continue;
           if (c.transition?.kind === 'pickup') {
+            const from = Math.floor(c.transition.at / BUCKET_MS) * BUCKET_MS;
+            const to = ends.get(c)?.at ?? win.toMs;
+            covered.set(
+              key,
+              (stored.spans.get(storedKey(c.instance)) ?? [])
+                .filter((sp) => sp.incident === null && sp.from >= from && sp.from < to)
+                .map((sp) => sp.id),
+            );
             // a return of a split alarm lies inside the open row's own span: only an earlier run's row matches it
             const end = ends.get(c);
             const hit = isStored(c.instance, c.transition.at, split.has(key), end?.at);
@@ -2454,6 +2504,7 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
       // incidents are not restored (AD-B4): the ones the replay left open are closed, as at any start
       for (const inc of core.openIncidents()) {
         const id = incidentIds.get(inc.id) ?? incId(inc);
+        if (joined.has(id)) continue;
         const endAt = new Date(newest ? now : win.toMs);
         this.enqueue(`incident close ${id}`, () => this.closeRecheckIncident(id, endAt));
         this.deferredIncidentCloses.delete(id);
@@ -3302,28 +3353,36 @@ export class AlarmEngineService implements OnModuleInit, OnModuleDestroy {
     // the occurrence that is meant now: a newer one may hold the key by the time the write runs
     const asked = alarmKey ? this.meta.get(alarmKey)?.id : undefined;
     const alarmId = () => (asked ? this.rowOf(asked) : undefined);
+    const open = async (): Promise<void> => {
+      try {
+        await this.incidents.create({
+          id: inc.id,
+          siteId: inc.siteId,
+          signature: inc.signature,
+          category: inc.category,
+          title: inc.title,
+          startedAt: new Date(inc.startedAt),
+          maxPriority: inc.maxPriority,
+        });
+      } catch (e) {
+        if (!(e instanceof DuplicateError)) throw e;
+      }
+    };
     if (c.op === 'open') {
       this.enqueue(`incident open ${inc.id}`, async () => {
-        try {
-          await this.incidents.create({
-            id: inc.id,
-            siteId: inc.siteId,
-            signature: inc.signature,
-            category: inc.category,
-            title: inc.title,
-            startedAt: new Date(inc.startedAt),
-            maxPriority: inc.maxPriority,
-          });
-        } catch (e) {
-          if (!(e instanceof DuplicateError)) throw e;
-        }
+        await open();
         const a = alarmId();
         if (a) await this.incidents.attach(inc.id, a, inc.title);
       });
     } else if (c.op === 'attach') {
       this.enqueue(`incident attach ${inc.id}`, async () => {
         const a = alarmId();
-        if (a) await this.incidents.attach(inc.id, a, inc.title);
+        if (!a || (await this.incidents.attach(inc.id, a, inc.title)) !== null) return;
+        // nothing to attach to: the write that opened the incident was given up (a missing right), so it is opened
+        // now; not for an alarm that has no row itself
+        if ((await this.incidents.get(inc.id)) || !(await this.instances.get(a))) return;
+        await open();
+        await this.incidents.attach(inc.id, a, inc.title);
       });
     } else {
       const recheck = this.replaying;

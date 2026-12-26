@@ -1744,11 +1744,13 @@ describe('AlarmEngineService', () => {
 
     it.each([
       ['72 hours after the first', 72 * 3600_000, 0],
+      ['2 hours after the first', 2 * 3600_000, 0],
       ['half an hour after it, but ending more than 24 hours after it began', 1800_000, 30],
     ])('a loss %s gets a window of its own', async (_name, alive, silentHours) => {
       const puts: [string, unknown][] = [];
       jest.useFakeTimers({ now: T0 });
-      const f = await make({ puts, history: () => [], heartbeat: T0 - 600_000 });
+      const opts = { puts, history: () => [], heartbeat: T0 - 600_000 };
+      const f = await make(opts);
       quiet(f);
       const lose = async () => {
         enqueue(f, 'pickup k', async () => {
@@ -1757,15 +1759,47 @@ describe('AlarmEngineService', () => {
         await jest.advanceTimersByTimeAsync(120_000);
         await f.host.writeHeartbeat();
       };
+      /** A beat, which the next read of the sign of life returns. */
+      const beat = async () => {
+        await f.host.writeHeartbeat();
+        const last = puts.filter((p) => p[0] === HEARTBEAT_KEY).at(-1)!;
+        opts.heartbeat = (last[1] as { v: number }).v;
+      };
       f.now.t += 3600_000;
       puts.length = 0;
       await lose();
       f.now.t += alive;
-      await f.host.writeHeartbeat();
-      f.now.t += silentHours * 3600_000;
+      await beat();
+      f.now.t += silentHours * 3600_000 + 120_000;
       await lose();
       const windows = puts.filter((p) => p[0] === PENDING_KEY).map((p) => (p[1] as any).windows);
       expect(windows.at(-1)).toHaveLength(2);
+    });
+
+    it('a later alarm of an incident whose opening was given up opens it then', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make({ devices: ['m1', 'm2'] });
+      quiet(f);
+      const incidents = new Set<unknown>();
+      let refused = true;
+      f.incidents['create']!.mockImplementation(async (i: { id: unknown }) => {
+        if (refused) throw away('42501', 'permission denied for table incident');
+        incidents.add(i.id);
+      });
+      f.incidents['attach']!.mockImplementation(async (id: unknown) =>
+        incidents.has(id) ? {} : null,
+      );
+      f.incidents['get'] = jest.fn(async (id: unknown) => (incidents.has(id) ? {} : null));
+      f.instances['get'] = jest.fn(async () => ({}));
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(f.host.deadLettered()).toBe(1);
+      refused = false;
+      await step(f, 'm2', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(incidents.size).toBe(1);
+      expect(f.incidents['attach']!.mock.calls.at(-1)![0]).toBe([...incidents][0]);
+      await expect(f.incidents['attach']!.mock.results.at(-1)!.value).resolves.toEqual({});
     });
 
     it('a write that can never succeed puts no time on record', async () => {
@@ -3604,6 +3638,92 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
       return f;
     };
 
+    const ended = (over: Record<string, unknown> = {}) =>
+      on({ state: 'cleared', clearedAt: new Date(T0 - 7 * M), incidentId: null, ...over });
+    const rows =
+      (...list: unknown[]) =>
+      (filter: { startedFrom?: Date }) =>
+        filter.startedFrom ? list : [];
+
+    it('a stored, ended alarm without an incident gets one', async () => {
+      const f = await replay({ history: history({ 9: 150, 8: 90 }), listRows: rows(ended()) });
+      expect(userPickups(f)).toHaveLength(0);
+      expect(f.incidents['create']).toHaveBeenCalledTimes(1);
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([OPEN_ID]);
+    });
+
+    it('one that has an incident is left as it is', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90 }),
+        listRows: rows(ended({ incidentId: INC, ackState: 'normal' })),
+      });
+      for (const call of ['create', 'attach', 'close'])
+        expect(f.incidents[call]).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['before', ['m2', 'm1']],
+      ['after', ['m1', 'm2']],
+    ])(
+      'joins the incident that already holds another alarm of its group, read %s it',
+      async (_name, devices) => {
+        const other = '33333333-3333-4333-8333-333333333333';
+        const f = await replay({
+          devices,
+          history: (from, to) => [
+            ...history({ 9: 150, 8: 90 })(from, to),
+            ...history({ 9: 150, 8: 90 }, 'm2')(from, to),
+          ],
+          listRows: rows(
+            ended({ incidentId: INC }),
+            ended({ id: other, deviceId: 'm2', incidentId: null }),
+          ),
+        });
+        expect(f.incidents['create']).not.toHaveBeenCalled();
+        expect(f.incidents['close']).not.toHaveBeenCalled();
+        expect(f.incidents['attach']!.mock.calls.map((c) => [c[0], c[1]])).toEqual([[INC, other]]);
+      },
+    );
+
+    it('leaves an incident it joined open while its alarms are still on', async () => {
+      const still = { 9: 150, 8: 150, 7: 150, 6: 150, 5: 150, 4: 150, 3: 150, 2: 150, 1: 150 };
+      const f = await replay({
+        devices: ['m1', 'm2'],
+        history: (from, to) => [...history(still)(from, to), ...history(still, 'm2')(from, to)],
+        listRows: rows(
+          on(),
+          on({
+            id: '33333333-3333-4333-8333-333333333333',
+            deviceId: 'm2',
+            incidentId: null,
+          }),
+        ),
+      });
+      expect(f.incidents['create']).not.toHaveBeenCalled();
+      expect(f.incidents['close']).not.toHaveBeenCalled();
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[0])).toEqual([INC]);
+    });
+
+    it('links every stored alarm that one replayed alarm lies over, and only those without one', async () => {
+      const row = (id: string, from: number, to: number, incidentId: string | null = null) =>
+        ended({ id, startedAt: new Date(T0 - from), clearedAt: new Date(T0 - to), incidentId });
+      const later = '33333333-3333-4333-8333-333333333333';
+      const linked = '44444444-4444-4444-8444-444444444444';
+      // minute readings show one alarm from 9 to 6 minutes ago; live there were three
+      const f = await replay({
+        history: history({ 9: 150, 8: 150, 7: 150, 6: 90, 5: 90 }),
+        listRows: rows(
+          row(OPEN_ID, 9 * M, 8 * M + 10_000),
+          row(later, 8 * M - 20_000, 7 * M),
+          row(linked, 7 * M - 10_000, 6 * M + 20_000, INC),
+        ),
+      });
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1]).sort()).toEqual(
+        [OPEN_ID, later].sort(),
+      );
+      expect(new Set(f.incidents['attach']!.mock.calls.map((c) => c[0])).size).toBe(1);
+    });
+
     it('the next alarm of the rule still gets its incident', async () => {
       const f = await replay({
         history: history({ 9: 150, 8: 90, 7: 90, 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
@@ -3614,7 +3734,7 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
       expect(f.incidents['create']).toHaveBeenCalled();
     });
 
-    it('another meter in the same incident still opens it', async () => {
+    it('another meter of the same group joins the incident that row has', async () => {
       const f = await replay({
         devices: ['m1', 'm2'],
         history: (from, to) => [
@@ -3624,7 +3744,8 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
         listRows: (filter) => (filter.startedFrom ? [on()] : []),
       });
       expect(userPickups(f).map((p) => p.deviceId)).toEqual(['m2']);
-      expect(f.incidents['create']).toHaveBeenCalledTimes(1);
+      expect(f.incidents['create']).not.toHaveBeenCalled();
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[0])).toEqual([INC]);
     });
 
     it('matches up to the minute after it began, not two', async () => {
