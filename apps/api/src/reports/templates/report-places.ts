@@ -12,35 +12,47 @@ import {
   type PlaceLink,
   type RetirementLike,
 } from '@qtech-ems/contracts';
-import { placeRetired } from '../../history/place-energy';
-import { abortable, retiredSet, type HierarchySnapshot, type ScopePorts } from './report-scope';
+import { nodesUnder } from '../../cost/cost.service';
+import { placeRetired, placeSpareWarnings } from '../../history/place-energy';
+import {
+  abortable,
+  retiredSet,
+  snapshotForWindow,
+  type HierarchySnapshot,
+  type ScopePorts,
+  type SourceRef,
+} from './report-scope';
 
 type Window = { from: number; to: number };
 
+/** A report's view of the site: `site` is the snapshot every rule of the template works on. */
+export interface PlacedSite {
+  site: HierarchySnapshot;
+  links: PlaceLink[];
+  /** As read, with each meter's own switch and retirement date. */
+  raw: HierarchySnapshot;
+}
+
 /**
- * The snapshot with the retired rule of places (`placeRetired`, the one of the energy screens): a current meter counts
+ * The snapshot for the report's window, with the retired rule of places (`placeRetired`, the one of the energy screens): a current meter counts
  * while any meter of its place counts, and an old meter that still has its own node is not counted a second time.
  */
 export async function placedSite(
   ports: ScopePorts,
-  snap: HierarchySnapshot,
+  raw: HierarchySnapshot,
   win: Window,
   signal: AbortSignal,
-): Promise<{ site: HierarchySnapshot; links: PlaceLink[] }> {
+): Promise<PlacedSite> {
+  const snap = snapshotForWindow(raw, win.from, win.to);
   const links = ports.places
     ? await abortable(signal, () => ports.places!(snap.siteId, signal))
     : [];
-  if (links.length === 0) return { site: snap, links };
+  if (links.length === 0) return { site: snap, links, raw };
   const before = retiredSet(snap);
   const after = placeRetired(
     new Set(before),
     links,
-    snap.devices.map((d) => ({
-      id: d.id,
-      name: d.name,
-      enabled: d.enabled,
-      retired_at: d.retiredAt ? new Date(d.retiredAt) : null,
-    })) as unknown as Parameters<typeof placeRetired>[2],
+    asDevices(snap),
     snap.nodes,
     new Date(win.from),
     new Date(win.to),
@@ -50,6 +62,7 @@ export async function placedSite(
   const nodeOf = new Map(snap.nodes.map((n) => [n.deviceId, n.id]));
   return {
     links,
+    raw,
     site: {
       ...snap,
       retired: [
@@ -102,6 +115,37 @@ const nameOf = (snap: HierarchySnapshot) => {
   const names = new Map(snap.devices.map((d) => [d.id, d.name]));
   return (id: string) => names.get(id) ?? id;
 };
+
+const asDevices = (snap: HierarchySnapshot) =>
+  snap.devices.map((d) => ({
+    id: d.id,
+    name: d.name,
+    enabled: d.enabled,
+    retired_at: d.retiredAt ? new Date(d.retiredAt) : null,
+  })) as unknown as Parameters<typeof placeRetired>[2];
+
+/**
+ * A replaced meter that is used again elsewhere, under the chosen sources: the energy screens' line, so a report says
+ * what it does not count.
+ */
+export function spareNotes(
+  placed: PlacedSite,
+  sources: readonly SourceRef[],
+  win: Window,
+): string[] {
+  if (placed.links.length === 0) return [];
+  const { raw } = placed;
+  const nodeIds = sources.map((s) =>
+    s.kind === 'node' ? s.id : (raw.nodes.find((n) => n.deviceId === s.id)?.id ?? s.id),
+  );
+  return placeSpareWarnings(
+    placed.links,
+    asDevices(raw),
+    raw.nodes,
+    new Date(win.to),
+    nodesUnder(raw.nodes, nodeIds),
+  );
+}
 
 /**
  * One line per place of the report's meters that was changed in the period: both meters, when, and how long there was

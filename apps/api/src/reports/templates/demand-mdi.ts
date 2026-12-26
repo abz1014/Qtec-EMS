@@ -23,7 +23,6 @@ import {
   rangeText,
   reportWindowFor,
   resolveScope,
-  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -32,7 +31,7 @@ import {
   type PortStatEntry,
   type ReportDataPorts,
 } from './report-scope';
-import { placedSite, replacedNotes } from './report-places';
+import { placedSite, replacedNotes, spareNotes } from './report-places';
 
 /** How the Demand report is cut: the calendar month, the billing period until bill dates are used (F-4). */
 export const DEMAND_MONTH_NOTE =
@@ -75,16 +74,13 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const { site, links } = await placedSite(
+      const placed = await placedSite(
         ports,
-        snapshotForWindow(
-          await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-          win.from,
-          win.to,
-        ),
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win,
         signal,
       );
+      const { site, links } = placed;
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       // share of the contract MDI above which a period counts: the site's MDI warning level, else 90 %
@@ -200,6 +196,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         ...(win.notice ? [win.notice] : []),
         ...scopeNotes(scope),
         ...replacedNotes(site, links, devices, win, now),
+        ...spareNotes(placed, params.sources, win),
         ...(devices.length === 0 ? ['The selection has no active meter.'] : []),
         ...(multi
           ? [

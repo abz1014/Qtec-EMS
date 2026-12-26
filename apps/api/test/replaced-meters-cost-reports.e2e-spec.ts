@@ -303,6 +303,21 @@ describe('replaced meters: cost and reports', () => {
     }
   });
 
+  it('an old meter used again elsewhere: cost and reports count it to its end, as energy, and say so', async () => {
+    await tree('c', 'a');
+    await links(CHAIN, false);
+    const [from, to] = [day('2026-10-31'), day('2026-11-12')];
+    const line =
+      '"a" was replaced on 1 Nov 00:00; what it measured after that is not counted at "left".';
+    const c = await cost(from, to, '&nodeIds=left');
+    expect(c.offpeakKwh + c.peakKwh).toBe(1440);
+    expect(c.warnings).toContain(line);
+    for (const template of ['energy_usage', 'demand_mdi', 'power_factor', 'co2']) {
+      const notes: string[] = (await report(template, from, to)).notes;
+      expect([template, notes.filter((n) => n === line)]).toEqual([template, [line]]);
+    }
+  });
+
   it('an old meter asked for alone is only itself, up to its end', async () => {
     await tree('c');
     await links(CHAIN);

@@ -27,7 +27,6 @@ import {
   reportWindowFor,
   shapeEnergy,
   resolveScope,
-  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -36,7 +35,7 @@ import {
   type ReportDataPorts,
   heldNotesFor,
 } from './report-scope';
-import { noReactive, placedSite, replacedNotes } from './report-places';
+import { noReactive, placedSite, replacedNotes, spareNotes } from './report-places';
 import { ENERGY_TAG, bucketValue } from './energy-usage';
 
 export const REACTIVE_TAG = 'e_react_del';
@@ -112,16 +111,13 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       pfThreshold(params.options); // a bad option is refused before any data is read
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const { site, links } = await placedSite(
+      const placed = await placedSite(
         ports,
-        snapshotForWindow(
-          await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-          win.from,
-          win.to,
-        ),
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win,
         signal,
       );
+      const { site, links } = placed;
       const scope = resolveScope(site, params.sources);
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const threshold = pfThreshold(
@@ -210,6 +206,7 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         ...win.longPeriodNotes,
         ...scopeNotes(scope),
         ...replacedNotes(site, links, scope.deviceIds, win, now),
+        ...spareNotes(placed, params.sources, win),
         ...blind.notes,
         ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
         ...(leftOut
@@ -279,7 +276,8 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
           ]),
         },
         subTables: [],
-        notes: notes.map((n) => clip(n, 500)),
+        // with replaced meters the two energy reads carry the same lines: each said once
+        notes: (links.length > 0 ? [...new Set(notes)] : notes).map((n) => clip(n, 500)),
       };
     },
   };

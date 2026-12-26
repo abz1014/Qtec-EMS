@@ -22,7 +22,13 @@ import {
 import { BadRequestException, GoneException, NotFoundException, Optional } from '@nestjs/common';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { HistoryRepository } from '../history/history.repository';
-import { placeEnd, placeLinks, placeRetired, placeStarts } from '../history/place-energy';
+import {
+  placeEnd,
+  placeLinks,
+  placeRetired,
+  placeSpareWarnings,
+  placeStarts,
+} from '../history/place-energy';
 import { AuditService } from '../auth/audit.service';
 import type { AuthedRequest } from '../auth/auth.guard';
 import { QueryReader } from '../common/query-reader';
@@ -137,6 +143,24 @@ export function toKw(v: number, unit: string | null): number | null {
     default:
       return null;
   }
+}
+
+/** These nodes with everything below them; none asked for = every node (undefined). */
+export function nodesUnder(
+  nodes: readonly { id: string; parentId: string | null }[],
+  ids: readonly string[],
+): Set<string> | undefined {
+  if (ids.length === 0) return undefined;
+  const out = new Set(ids);
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const n of nodes) {
+      if (out.has(n.id) || n.parentId === null || !out.has(n.parentId)) continue;
+      out.add(n.id);
+      grown = true;
+    }
+  }
+  return out;
 }
 
 /**
@@ -259,10 +283,21 @@ export class CostService {
     if (links.length > 0) {
       for (const l of links)
         endOf.set(l.oldDeviceId, placeEnd(l.oldDeviceId, links, null, true)!.getTime());
+      const devices = await this.history!.listDevices();
+      // a replaced meter used again elsewhere: said, as on the energy screens
+      warnings.push(
+        ...placeSpareWarnings(
+          links,
+          devices,
+          state.nodes,
+          q.to,
+          nodesUnder(state.nodes, q.nodeIds),
+        ),
+      );
       const adjusted = placeRetired(
         new Set(retiredNow.map((r) => r.id)),
         links,
-        await this.history!.listDevices(),
+        devices,
         state.nodes,
         q.from,
         q.to,
@@ -298,6 +333,7 @@ export class CostService {
       q.to,
       warnings,
       endOf,
+      links.length > 0,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
@@ -410,6 +446,8 @@ export class CostService {
     warnings: string[],
     /** retirement date by meter: the hour that holds it ends there */
     retiredAt: ReadonlyMap<string, number>,
+    /** the site has replaced meters */
+    replaced: boolean,
   ) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
@@ -453,7 +491,8 @@ export class CostService {
         failed.add(r);
         return;
       }
-      for (const w of r.warnings) warnings.push(w);
+      // a place's line about a unit comes with every read of it: said once
+      for (const w of r.warnings) if (!replaced || !warnings.includes(w)) warnings.push(w);
       if (!r.devices[0]) {
         const why = setupReasonOfWarnings(r.warnings);
         if (why) setup.set(tasks[idx]!.deviceId, why);

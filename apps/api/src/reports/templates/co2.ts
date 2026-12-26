@@ -19,11 +19,10 @@ import {
   shapeDevice,
   round,
   sumScope,
-  snapshotForWindow,
   type ReportDataPorts,
   heldNotesFor,
 } from './report-scope';
-import { placedSite, replacedNotes } from './report-places';
+import { placedSite, replacedNotes, spareNotes } from './report-places';
 
 /** Brand green of the CO2 chart. */
 export const CO2_BRAND_GREEN = '#41934A';
@@ -43,16 +42,13 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = await reportWindowFor(ports, params, now, signal);
-  const { site: snap, links } = await placedSite(
+  const placed = await placedSite(
     ports,
-    snapshotForWindow(
-      await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-      w.from,
-      w.to,
-    ),
+    await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
     w,
     signal,
   );
+  const { site: snap, links } = placed;
   const scope = sumScope(snap, params.sources);
   const held = await heldNotesFor(ports, scope.deviceIds, ['e_act_del'], w, signal);
   const notes = [
@@ -60,6 +56,7 @@ async function build(
     ...w.notes,
     ...scope.notes,
     ...replacedNotes(snap, links, scope.deviceIds, w, now),
+    ...spareNotes(placed, params.sources, w),
   ];
 
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))

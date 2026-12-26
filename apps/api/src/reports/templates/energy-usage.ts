@@ -50,7 +50,6 @@ import {
   reportWindowFor,
   resolveScope,
   shapeEnergy,
-  snapshotForWindow,
   rollupLabel,
   round,
   scopeSourcesText,
@@ -60,7 +59,7 @@ import {
   type ScopeSource,
   heldNotesFor,
 } from './report-scope';
-import { placedSite, replacedNotes } from './report-places';
+import { placedSite, replacedNotes, spareNotes } from './report-places';
 
 const DAY = 86_400_000;
 const sumOrNull = (xs: (number | null)[]): number | null => {
@@ -562,16 +561,13 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
     ): Promise<ReportModel> {
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const { site, links } = await placedSite(
+      const placed = await placedSite(
         ports,
-        snapshotForWindow(
-          await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-          win.from,
-          win.to,
-        ),
+        await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
         win,
         signal,
       );
+      const { site, links } = placed;
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const scope = resolveScope(site, params.sources);
       const [data, cost] = await Promise.all([
@@ -631,6 +627,10 @@ export function energyUsageTemplate(): ReportTemplate<ReportDataPorts> {
         heldNotes: [
           ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG], win, signal)),
           ...replacedNotes(site, links, scope.deviceIds, win, now),
+          // the quality notes carry the energy read's own lines: not said twice
+          ...spareNotes(placed, params.sources, win).filter(
+            (n) => !(params.includeQuality && data.warnings.includes(n)),
+          ),
         ],
       });
     },
