@@ -333,8 +333,9 @@ The old and the new meter run at a steady 60 kW. The old one counts to 10:30 and
 - The hour of the place: 30 + 10 = **40 kWh**, with data for **40 of 60 minutes**, so it is not complete. The 20
   minutes in between are missing and are never filled in.
 
-The energy screens show this. Cost and reports do not follow the link yet: until plan piece R5-4 they count the new
-meter for the whole hour (60 kWh).
+The energy screens show this, and so do the kWh and the average of the Energy usage report on the page. Its cost
+tile, Cost and the server-made reports do not follow the link until plan piece R5-4: they count only the new meter,
+and it for the whole hour (60 kWh) only if it already sent before its start.
 
 ## Changes expected on purpose
 

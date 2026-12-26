@@ -31,7 +31,9 @@ import {
   placeEnergy,
   placeLinks,
   placeRetired,
+  placeSpareWarnings,
   placeStarts,
+  placeUnitWarnings,
 } from '../history/place-energy';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
 import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
@@ -116,6 +118,12 @@ export class BalanceService {
       q.from,
       q.to,
     );
+    const below = new Set([nodeId]);
+    for (let size = 0; size !== below.size;) {
+      size = below.size;
+      for (const n of nodes) if (n.parentId && below.has(n.parentId)) below.add(n.id);
+    }
+    const spare = placeSpareWarnings(links, allDevices, nodes, q.to, below);
     const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
     if (plan.children.length === 0) {
@@ -132,11 +140,12 @@ export class BalanceService {
         children: [],
         series: [],
         summary: summarize([]),
-        warnings: [`node "${nodeId}" has no live child nodes to balance`],
+        warnings:
+          spare.length > 0 ? spare : [`node "${nodeId}" has no live child nodes to balance`],
       };
     }
 
-    const warnings: string[] = [];
+    const warnings: string[] = [...spare];
     if (!plan.incomer)
       warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
     for (const c of plan.children) {
@@ -173,6 +182,14 @@ export class BalanceService {
         setup.set(d, 'setup_unit');
       }
     }
+
+    warnings.push(
+      ...placeUnitWarnings(
+        links,
+        tags.filter((t) => [...usable.values()].some((u) => u.id === t.id)),
+        q.from,
+      ),
+    );
 
     // device -> bucket -> value
     const perDevice = new Map<string, Map<string, Cell>>();

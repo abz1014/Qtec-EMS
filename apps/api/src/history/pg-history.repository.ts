@@ -556,14 +556,29 @@ export class PgHistoryRepository extends HistoryRepository {
       const { start, end } = bounds?.get(id) ?? {};
       const since = start && start > from ? start : from;
       const upto = end ? (end < to ? end : to) : new Date(cuts.get(id) ?? to);
-      return upto > since ? [{ id, since: since.toISOString(), upto: upto.toISOString() }] : [];
+      return upto > since
+        ? [{ id, since: since.toISOString(), upto: upto.toISOString(), took: start?.toISOString() }]
+        : [];
     });
+    const params = [spans.map((x) => x.id), spans.map((x) => x.since), spans.map((x) => x.upto)];
     try {
+      // a new meter's gap that began before it took over is not the place's (provisional, as one over the end); the
+      // function does not check that, so those are read from the table
+      if (spans.some((x) => x.took))
+        return await this.db.query<UnallocatedRecord>(
+          `SELECT u.id AS tag_id, sum(e.delta)::text AS energy
+             FROM unnest($1::integer[], $2::timestamptz[], $3::timestamptz[], $4::timestamptz[])
+                  AS u(id, since, upto, took)
+             JOIN energy_unallocated e ON e.tag_id = u.id AND e.cur_time >= u.since AND e.cur_time < u.upto
+              AND (u.took IS NULL OR e.prev_time >= u.took)
+            GROUP BY u.id`,
+          [...params, spans.map((x) => x.took ?? null)],
+        );
       return await this.db.query<UnallocatedRecord>(
         `SELECT x.tag_id, x.energy::text AS energy
            FROM unnest($1::integer[], $2::timestamptz[], $3::timestamptz[]) AS u(id, since, upto)
           CROSS JOIN LATERAL ems_energy_unallocated(ARRAY[u.id], u.since, u.upto) x`,
-        [spans.map((x) => x.id), spans.map((x) => x.since), spans.map((x) => x.upto)],
+        params,
       );
     } catch (e) {
       const code = (e as { code?: string }).code;

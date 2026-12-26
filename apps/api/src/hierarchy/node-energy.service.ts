@@ -37,8 +37,10 @@ import {
   placeEnergy,
   placeLinks,
   placeRetired,
+  placeSpareWarnings,
   placeStarts,
   placeUnallocated,
+  placeUnitWarnings,
 } from '../history/place-energy';
 import { hourChunks } from '../cost/cost.chunks';
 import { AppConfig } from '../config';
@@ -361,6 +363,15 @@ export class NodeEnergyService {
       list.push(b);
       series.set(u.deviceId, list);
     }
+
+    warnings.push(
+      ...placeUnitWarnings(
+        links,
+        tags.filter((t) => usable.has(t.id)),
+        q.from,
+      ),
+      ...placeSpareWarnings(links, all, nodes, q.to),
+    );
 
     const amounts = new Map<string, DeviceAmount>();
     const devices: NodeEnergyDevice[] = [];
