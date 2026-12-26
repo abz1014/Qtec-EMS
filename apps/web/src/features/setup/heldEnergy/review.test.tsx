@@ -500,7 +500,7 @@ describe('a reading from outside, or across, the time of a replaced meter', () =
   const OUTSIDE =
     'This reading is from a time when the meter was not at its place. It is in no total of the place. Accepting it changes no total of the place.';
   const REJECTING =
-    'Rejecting it can change the total a little if it is close to the change of meter.';
+    'Rejecting it can change the total of the place if it is close to the change of meter.';
   const PART = 'The part from its time at the place is added.';
   const LINE = 'Not at its place then: not in its totals';
   const change = NOW - 3 * HOUR;
