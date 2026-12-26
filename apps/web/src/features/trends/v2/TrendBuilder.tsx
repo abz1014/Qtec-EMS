@@ -25,6 +25,7 @@ import {
   useUpdateLibraryItem,
 } from '@/shared/library/useLibrary';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { HeldEnergyNote } from '@/shared/energyReview';
 import { alignBatch, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
 import {
   axisLabel,
@@ -41,10 +42,11 @@ import {
   withTodayText,
   type TrendPeriodId,
 } from './model';
-import { csvNum, isZoomed, Legend, saveCsv, type CsvData } from './parts';
+import { csvNum, isZoomed, Legend, saveCsv, withNote, type CsvData } from './parts';
 import { builderMeters, energyGrid, type MeterRow } from './stack';
 import { builderToDoc, docToBuilder } from './saved/api';
 import { trendLineOption } from './trendOption';
+import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
 /** Meters of the hierarchy that are enabled (retired ones are never offered), in tree order. */
 export function useMeters(): MeterRow[] {
@@ -252,7 +254,9 @@ export function TrendBuilder() {
   const hasData = rows.some((r) => lastIdx(r.data) >= 0);
   const live = range.live && q.live;
 
-  const csv = (): CsvData => ({
+  const [heldText, setHeldText] = useState<string | null>(null);
+  const csv = (): CsvData => withNote(table(), heldText);
+  const table = (): CsvData => ({
     filename: 'new-trend',
     headers: ['Time', ...rows.map((r) => `${r.name} (${q.label})`)],
     rows: aligned.times.map((t, k) => [fmtDateTime(t), ...rows.map((r) => csvNum(r.data[k]))]),
@@ -313,6 +317,7 @@ export function TrendBuilder() {
     ? builderToDoc({ sel: ids, qty: shown.qty, period: shown.period, win: shown.win })
     : null;
   const leftOut = shown ? shown.sel.filter((d) => !meters.some((m) => m.deviceId === d)).length : 0;
+  const once = useOneAtATime();
   const saveNew = async (name: string) => {
     if (!saveDoc) return;
     try {
@@ -437,7 +442,7 @@ export function TrendBuilder() {
               }
               onClick={() => {
                 openedBy.current = 'save';
-                if (editing) void saveOver();
+                if (editing) void once(saveOver);
                 else setNaming('New trend');
               }}
             >
@@ -463,7 +468,7 @@ export function TrendBuilder() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = naming.trim();
-                if (name) void saveNew(name);
+                if (name) void once(() => saveNew(name));
               }}
             >
               <label className="trends-fld">
@@ -555,11 +560,20 @@ export function TrendBuilder() {
           )}
         </div>
       </div>
+      {isKwh && ids.length > 0 && (
+        <HeldEnergyNote
+          from={range.from}
+          to={range.to}
+          deviceIds={ids}
+          counters={['e_act_del']}
+          onText={setHeldText}
+        />
+      )}
       {ids.length === 0 ? (
         <div className="trends-empty" role="status">
           Select at least one meter and press Plot.
         </div>
-      ) : active.isError ? (
+      ) : active.isError && !active.data ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
         </div>

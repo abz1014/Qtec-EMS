@@ -123,6 +123,9 @@ export function decisionText(h: HeldEnergy): string {
 export const TOO_MANY =
   'More than 1,000 held readings are waiting. This total may be too low. Check Max kW of the meters.';
 
+const FILE_TOO_MANY =
+  'More than 1,000 held readings were waiting when this file was made. This total may be too low.';
+
 /** At most three meter names. */
 function namesText(items: readonly HeldEnergy[]): string {
   const meters = [...new Set(items.map((h) => h.deviceName))];
@@ -141,50 +144,81 @@ export function cardNoteText(open: number, waiting: number, tooMany?: boolean): 
   return null;
 }
 
-/**
- * The note on a total: the held jumps it leaves out. A held jump must never look like zero use. `waiting` are the
- * decided jumps the totals do not show yet. Null when there is nothing to say.
- */
-export function heldNoteText(
+interface NoteOptions {
+  /** Add up the jumps: not for a whole site, where a main meter and the meters below it would be added. */
+  amounts: boolean;
+  /** There are more held readings than were read. */
+  tooMany?: boolean | undefined;
+  /** Held meters under the main meter: the site total may be right without them. */
+  below?: ((h: HeldEnergy) => boolean) | undefined;
+}
+
+/** The sentences of the note, in the present for a screen or in the past for a file that is kept. */
+function noteText(
   open: readonly HeldEnergy[],
   waiting: readonly HeldEnergy[],
-  opts: {
-    /** Add up the jumps: not for a whole site, where a main meter and the meters below it would be added. */
-    amounts: boolean;
-    /** There are more held readings than were read. */
-    tooMany?: boolean;
-    /** Held meters under the main meter: the site total may be right without them. */
-    below?: (h: HeldEnergy) => boolean;
-  } = { amounts: true },
+  opts: NoteOptions,
+  file: boolean,
 ): string | null {
   const parts: string[] = [];
-  if (opts.tooMany) return TOO_MANY;
+  if (opts.tooMany) return file ? FILE_TOO_MANY : TOO_MANY;
   const under = open.filter((h) => opts.below?.(h));
   const counted = open.filter((h) => !opts.below?.(h));
+  const needs = file ? 'needed' : 'needs';
+  const need = file ? 'needed' : 'need';
+  const notCounted = (n: number) =>
+    file
+      ? n === 1
+        ? 'It was not counted.'
+        : 'They were not counted.'
+      : n === 1
+        ? 'It is not counted.'
+        : 'They are not counted.';
+  const missing = file ? 'may have been missing' : 'may be missing';
   if (counted.length > 0) {
     const what = opts.amounts
       ? `${namesText(counted)}, ${jumpTotalText(counted)}`
       : namesText(counted);
     parts.push(
       counted.length === 1
-        ? `1 reading needs review (${what}). It is not counted.`
-        : `${fmtNumber(counted.length, 0)} readings need review (${what}). They are not counted.`,
+        ? `1 reading ${needs} review (${what}). ${notCounted(1)}`
+        : `${fmtNumber(counted.length, 0)} readings ${need} review (${what}). ${notCounted(counted.length)}`,
     );
   }
   if (under.length > 0) {
     parts.push(
       under.length === 1
-        ? `1 reading needs review on a meter below the main meter (${namesText(under)}). It may be missing in area figures.`
-        : `${fmtNumber(under.length, 0)} readings need review on meters below the main meter (${namesText(under)}). They may be missing in area figures.`,
+        ? `1 reading ${needs} review on a meter below the main meter (${namesText(under)}). It ${missing} in area figures.`
+        : `${fmtNumber(under.length, 0)} readings ${need} review on meters below the main meter (${namesText(under)}). They ${missing} in area figures.`,
     );
   }
   if (waiting.length > 0) {
-    const what =
-      waiting.length === 1 ? '1 decision is' : `${fmtNumber(waiting.length, 0)} decisions are`;
+    const one = waiting.length === 1;
+    const what = one ? '1 decision' : `${fmtNumber(waiting.length, 0)} decisions`;
+    const were = file ? (one ? 'was' : 'were') : one ? 'is' : 'are';
     const when = waiting.some((h) => h.review?.totals.status === 'late')
       ? 'The recount is taking longer than expected.'
       : UPDATE_TIME;
-    parts.push(`${what} not in the totals yet. ${when}`);
+    parts.push(`${what} ${were} not in the totals yet.${file ? '' : ` ${when}`}`);
   }
-  return parts.length ? `Energy held for review: ${parts.join(' ')}` : null;
+  if (!parts.length) return null;
+  const head = file ? 'Energy held for review when this file was made' : 'Energy held for review';
+  return `${head}: ${parts.join(' ')}`;
 }
+
+/**
+ * The note on a total: the held jumps it leaves out. A held jump must never look like zero use. `waiting` are the
+ * decided jumps the totals do not show yet. Null when there is nothing to say.
+ */
+export const heldNoteText = (
+  open: readonly HeldEnergy[],
+  waiting: readonly HeldEnergy[],
+  opts: NoteOptions = { amounts: true },
+): string | null => noteText(open, waiting, opts, false);
+
+/** The same note as the last line of a CSV file, true also when the file is opened later. */
+export const heldFileText = (
+  open: readonly HeldEnergy[],
+  waiting: readonly HeldEnergy[],
+  opts: NoteOptions,
+): string | null => noteText(open, waiting, opts, true);

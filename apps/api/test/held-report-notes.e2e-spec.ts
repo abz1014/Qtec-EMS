@@ -422,6 +422,15 @@ describe('held readings in reports (C-1)', () => {
     expect(await reportNotes('d-feed', at(-60), at(60))).toEqual([]);
   });
 
+  it('takes four meters in one call', async () => {
+    const r = await call(
+      'GET',
+      `/energy-guard/report-notes?deviceIds=d-main,d-feed,d-quiet,d-gone&from=${at(-60)}&to=${at(60)}`,
+    );
+    expect(r.statusCode).toBe(200);
+    expect(r.json().notes).not.toEqual([]);
+  });
+
   it('refuses a bad query', async () => {
     for (const q of [
       '',

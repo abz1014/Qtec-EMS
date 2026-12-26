@@ -63,6 +63,8 @@ export interface ReadingRow {
 export interface HeldFilter {
   siteId?: string;
   deviceId?: string;
+  /** Any of these; empty = no restriction. */
+  deviceIds?: readonly string[];
   from?: Date;
   to?: Date;
 }
@@ -211,6 +213,7 @@ export class PgEnergyReviewRepository {
     };
     if (filter.siteId) add('site_id = ?', filter.siteId);
     if (filter.deviceId) add('device_id = ?', filter.deviceId);
+    if (filter.deviceIds?.length) add('device_id = ANY(?::text[])', filter.deviceIds);
     if (filter.from) add(`${timeColumn} >= ?::timestamptz`, filter.from.toISOString());
     if (filter.to) add(`${timeColumn} < ?::timestamptz`, filter.to.toISOString());
     const from = `FROM (${status === 'open' ? OPEN : REVIEW_KEYS}) x ${
