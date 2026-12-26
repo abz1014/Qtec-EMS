@@ -213,10 +213,14 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (user.disabled) return { ok: false, reason: 'disabled', user };
 
     const { token, row } = await this.newSession(user.id, ip, userAgent);
-    const session = await this.users.openSession(row, {
-      passwordHash: user.passwordHash,
-      mark,
-    });
+    let session: SessionRecord | null;
+    try {
+      session = await this.users.openSession(row, { passwordHash: user.passwordHash, mark });
+    } catch (err) {
+      // the password was right: an attempt that fails here (a busy database) is not held against the address
+      await this.refund(ipKey);
+      throw err;
+    }
     if (!session) return { ok: false, reason: 'changed', user };
     await this.refund(ipKey);
     // the right password: the wrong ones counted against this user's own password change are forgotten too

@@ -1,3 +1,4 @@
+import { ServiceUnavailableException } from '@nestjs/common';
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE, SESSION_COOKIE, type Role } from '@qtech-ems/contracts';
 import { Client } from 'pg';
@@ -662,6 +663,64 @@ describe('account changes made at the same moment e2e', () => {
         .subscribe({ sessionHash: hashToken(token), send: () => true, close });
       expect((await change(u.id)).statusCode).toBeLessThan(300);
       expect(close).toHaveBeenCalled();
+    });
+  });
+
+  // the sign-in that the database was too busy for: the password was right
+  it('does not count a right password against the address when the session cannot be opened', async () => {
+    const u = await add('operator');
+    const ip = '192.0.2.90';
+    const login = (password: string) =>
+      call('POST', '/auth/login', null, { username: u.name, password }, ip);
+    const busy = jest
+      .spyOn(users, 'openSession')
+      .mockRejectedValue(new ServiceUnavailableException('The database is busy.'));
+    for (let i = 0; i < 25; i += 1) expect((await login(PW)).statusCode).toBe(503);
+    busy.mockRestore();
+    expect((await login(PW)).statusCode).toBe(200);
+  });
+
+  it('still counts wrong passwords against the address', async () => {
+    const u = await add('operator');
+    const ip = '192.0.2.91';
+    const login = (username: string, password: string) =>
+      call('POST', '/auth/login', null, { username, password }, ip);
+    for (let i = 0; i < 20; i += 1) await login(`nobody-${i}`, WRONG);
+    expect((await login(u.name, PW)).statusCode).toBe(401);
+    expect(await sessionCount(u.id)).toBe(0);
+  });
+
+  describe('open live views after a change of the own sessions', () => {
+    const view = (cookie: string) => {
+      const close = jest.fn();
+      const sessionHash = hashToken(cookie.slice(SESSION_COOKIE.length + 1));
+      app.get(LiveRelayService).subscribe({ sessionHash, send: () => true, close });
+      return close;
+    };
+    const another = async (userId: string) => `${SESSION_COOKIE}=${await sessionFor(userId)}`;
+
+    it('own password change: the other views close at once, the asking one after the answer', async () => {
+      const u = await signedIn('operator');
+      const mine = view(u.cookie);
+      const other = view(await another(u.id));
+      expect((await ownChange(u)).statusCode).toBe(204);
+      expect(other).toHaveBeenCalled();
+      // the browser must have its new cookie first: its view then connects again by itself
+      expect(mine).not.toHaveBeenCalled();
+      await until(() => mine.mock.calls.length > 0);
+    });
+
+    it('ending one of the own sessions closes its views only', async () => {
+      const u = await signedIn('operator');
+      const otherCookie = await another(u.id);
+      const [mine, other, third] = [u.cookie, otherCookie, await another(u.id)].map(view);
+      const ended = await sessions.findByTokenHash(
+        hashToken(otherCookie.slice(SESSION_COOKIE.length + 1)),
+      );
+      expect((await call('DELETE', `/auth/sessions/${ended!.id}`, u)).statusCode).toBe(204);
+      expect(other).toHaveBeenCalled();
+      expect(mine).not.toHaveBeenCalled();
+      expect(third).not.toHaveBeenCalled();
     });
   });
 

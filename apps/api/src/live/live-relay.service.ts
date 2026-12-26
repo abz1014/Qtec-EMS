@@ -81,6 +81,7 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
   backoffMaxMs = 15_000;
   revalidateIntervalMs = SESSION_REVALIDATE_MS;
   alarmCountsDebounceMs = ALARM_COUNTS_DEBOUNCE_MS;
+  answerGraceMs = 1_000;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -236,12 +237,24 @@ export class LiveRelayService implements OnModuleInit, OnModuleDestroy {
     this.clients.delete(client);
   }
 
-  /** Close every stream whose session was revoked, expired or whose user was disabled. */
-  async revalidateSessions(): Promise<void> {
+  /**
+   * For the stream of the session that is asking and is being replaced: closed a moment after the answer, so that
+   * the browser has its new cookie when the stream drops, and connects again without being sent to the sign-in.
+   */
+  revalidateAfterAnswer(): void {
+    setTimeout(() => void this.revalidateSessions(), this.answerGraceMs).unref();
+  }
+
+  /**
+   * Close every stream whose session was revoked, expired or whose user was disabled. `keep`: a session whose
+   * streams are left for now (see `revalidateAfterAnswer`).
+   */
+  async revalidateSessions(keep?: string): Promise<void> {
     if (!this.auth) return;
     const byHash = new Map<string, LiveClient[]>();
     for (const c of this.clients) {
-      if (c.sessionHash) byHash.set(c.sessionHash, [...(byHash.get(c.sessionHash) ?? []), c]);
+      if (c.sessionHash && c.sessionHash !== keep)
+        byHash.set(c.sessionHash, [...(byHash.get(c.sessionHash) ?? []), c]);
     }
     for (const [hash, list] of byHash) {
       let valid: boolean;

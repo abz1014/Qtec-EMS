@@ -27,6 +27,7 @@ import type { FastifyReply } from 'fastify';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { formatIssues } from '../common/zod';
+import { LiveRelayService } from '../live/live-relay.service';
 import { AuditService } from './audit.service';
 import { Public } from './auth.decorators';
 import { AuthService } from './auth.service';
@@ -38,6 +39,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly audit: AuditService,
+    private readonly live: LiveRelayService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -145,6 +147,7 @@ export class AuthController {
     if (!req.user || !(await this.auth.revokeOwn(req.user.id, id))) {
       throw new NotFoundException('Session not found');
     }
+    await this.live.revalidateSessions();
     await this.audit.record(req, { action: 'session_revoke', targetType: 'session', targetId: id });
   }
 
@@ -211,6 +214,9 @@ export class AuthController {
       }
       throw new BadRequestException('Current password is incorrect');
     }
+    // live views of the ended sessions close now; the asking one's after the answer, and it connects again
+    await this.live.revalidateSessions(req.session.tokenHash);
+    this.live.revalidateAfterAnswer();
     this.setSessionCookie(reply, r.token);
     reply.header('cache-control', 'no-store');
   }
