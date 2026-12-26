@@ -21,6 +21,7 @@ import {
 import { HierarchyRepository } from '../app-db/app.repositories';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { HistoryRepository } from '../history/history.repository';
+import { metersWithCounter } from '../history/place-energy';
 import { withQuerySignal } from '../db/query-cancel';
 import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
 import { EnergyGuardService } from '../energy-guard/energy-guard.service';
@@ -154,12 +155,20 @@ export class ReportPortsService implements ReportDataPorts {
     });
   }
 
-  countersOf(deviceIds: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]> {
-    return withQuerySignal(signal, async () =>
-      (await this.history.findTags(deviceIds.map((d) => [d, tagKey] as const)))
-        .filter((t) => t.is_counter && t.unit && NODE_ENERGY_COUNTER_UNITS[t.unit])
-        .map((t) => t.device_id),
-    );
+  countersOf(meters: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]> {
+    return withQuerySignal(signal, async () => {
+      const found = await this.history.findTags(meters.map((d) => [d, tagKey] as const));
+      // newest first, so that the units are judged against the newest counter, as the screens do
+      const counters = meters.flatMap(
+        (d) => found.find((t) => t.device_id === d && t.is_counter) ?? [],
+      );
+      const newest = counters[0];
+      if (!newest) return [];
+      const counting = metersWithCounter({ key: tagKey, unit: newest.unit, members: counters });
+      return counters
+        .filter((t) => t.unit && NODE_ENERGY_COUNTER_UNITS[t.unit] && counting.has(t.device_id))
+        .map((t) => t.device_id);
+    });
   }
 
   deviceEnergy(
