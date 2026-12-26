@@ -72,7 +72,9 @@ psqlt() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$tdsn" "$@"; }
 # psql quotes a piece of an address it cannot read, which can be the password: try once and keep its text back
 if ! probe="$(psqla -c 'SELECT 1' 2>&1)"; then
   # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
-  if printf '%s' "$probe" | grep -qiE '(^|[^[:alnum:]_])URI([^[:alnum:]_]|$)|percent-encoded'; then
+  # an unencoded @ / ? or # in the password: psql then quotes a part of it as a server name or port
+  if printf '%s' "$probe" | grep -qiE '(^|[^[:alnum:]_])URI([^[:alnum:]_]|$)|percent-encoded' ||
+     { [[ "$admin" =~ ^[a-z]+://[^:/?@]*:(.*)@ ]] && [[ "${BASH_REMATCH[1]}" =~ [@/?#] ]]; }; then
     echo "the database address could not be read (check how it is written). Nothing was restored." >&2
   else printf '%s\n' "$probe" | mask >&2; fi
   exit 1

@@ -253,6 +253,17 @@ for secret in 'FAKEsecret' 'FAKE/secret'; do
   if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
   if said FAKE; then fail "a password was printed"; fi
 done
+# an @ written as it is in a password (made-up words): psql takes what follows it for the server's name and quotes it
+if restore "$dump" "$dst" "" "" "$scheme://postgres:apple@plum@127.0.0.1:1/postgres"; then fail "an address with a bare @ was accepted"; fi
+if said plum; then fail "restore: part of a password was printed"; fi
+said "database address could not be read" || fail "restore: no general message for a bare @"
+if "$scripts/backup.sh" -d "$scheme://postgres:apple@plum@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took an address with a bare @"; fi
+if said plum; then fail "backup: part of a password was printed"; fi
+said "database address could not be read" || fail "backup: no general message for a bare @"
+if "$scripts/backup.sh" -d "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took a badly written address"; fi
+if said FAKE; then fail "backup: a password with a badly written % was printed"; fi
+if "$scripts/backup.sh" -d "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh reached a server that is not there"; fi
+said "onnection" || fail "backup: the real reason is not shown"
 if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
 said "onnection" || fail "the real reason is not shown"
 if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres"; then fail "a badly written address was accepted"; fi

@@ -83,6 +83,11 @@ Describe 'no part of a password reaches an error message (made-up words)' {
             $r | Should Not Match 'cherry'
         }
     }
+    It 'backup.ps1 does not repeat what psql says' {
+        $r = Get-Reason 'backup.ps1' 'Dsn' 'u:apple@plum' 'psql: error: could not translate host name "plum@127.0.0.1"'
+        $r | Should Match 'could not determine database name'
+        $r | Should Not Match 'apple|plum'
+    }
     It 'verify-restore.ps1 keeps back what comes before a / inside a password' {
         $r = Get-Reason 'verify-restore.ps1' 'SourceDsn' 'u:melon/grape' 'psql: error: invalid integer value "melon" for port'
         $r | Should Match 'database address could not be read'
