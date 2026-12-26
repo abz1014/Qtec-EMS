@@ -37,6 +37,8 @@ export interface EnergyAverageQuery {
   unit: AverageUnit;
   /** The time the report is made (default: now); the running period is counted to it. */
   now?: Date;
+  /** See `NodeEnergyQuery.places`. */
+  places?: boolean;
 }
 
 export function parseEnergyAverageQuery(q: Record<string, unknown>): EnergyAverageQuery {
@@ -97,6 +99,7 @@ export class EnergyAverageService {
             deviceIds: q.deviceIds,
             from: q.from,
             to: new Date(end),
+            ...(q.places ? { places: true } : {}),
           })
         : [];
     // the hours of the best meter of each hour are one "meter": counting them is the union of the meters' hours
