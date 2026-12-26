@@ -1,4 +1,4 @@
-import { ApiError } from './client';
+import { ApiError, NoNetworkError } from './client';
 
 /**
  * The words for a write that failed without a clear answer: no answer at all, or a status from 500 on. The change may
@@ -7,6 +7,7 @@ import { ApiError } from './client';
  * explains itself (the alarm queue is busy, a change stored late, ...), or a 500 that says the change was saved.
  */
 export function lostAnswerText(e: unknown): string | null {
+  if (e instanceof NoNetworkError) return e.message;
   const api = e instanceof ApiError ? e : null;
   const database = !!api && /database unavailable/i.test(api.message);
   if (api) {

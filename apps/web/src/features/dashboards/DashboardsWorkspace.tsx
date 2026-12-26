@@ -22,6 +22,7 @@ import {
   useUpdateLibraryItem,
   type LibraryEntry,
 } from '@/shared/library';
+import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { GadgetDetail } from './detail/lazy';
 import { DashboardRenderer } from './DashboardRenderer';
 import { GadgetDetailHost, GadgetPeriodHost } from './gadgets/Gadget';
@@ -77,7 +78,9 @@ const withPeriod = (doc: DashboardDoc, gadgetId: string, period: PeriodPreset): 
 const sameDoc = (a: DashboardDoc | null, b: DashboardDoc | null) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
+/** For a failed write. */
+const messageOf = (err: unknown) =>
+  lostAnswerText(err) ?? (err instanceof Error ? err.message : 'Something went wrong');
 
 /**
  * Library persistence UI for dashboards: pick a dashboard from System / Shared / My, edit it (gadget
