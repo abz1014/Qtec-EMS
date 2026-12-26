@@ -19,6 +19,7 @@ import {
   countedByKind,
   fmtDuration,
   healthColour,
+  healthCsv,
   healthRows,
   hourBins,
   peakDemand,
@@ -476,6 +477,19 @@ describe('data health and communication events', () => {
       names,
     );
     expect(rows.map((r) => r.id)).toEqual(['b', 'a']);
+  });
+  it('adds a Note column to the CSV only when a meter has a note', () => {
+    const plain = [{ id: 'a', name: 'A', pct: 99.444 }];
+    expect(healthCsv(plain)).toEqual({ headers: ['Meter', 'Data health %'], rows: [['A', 99.44]] });
+    expect(
+      healthCsv([...plain, { id: 'b', name: 'B', pct: null, note: 'Meter replaced.' }]),
+    ).toEqual({
+      headers: ['Meter', 'Data health %', 'Note'],
+      rows: [
+        ['A', 99.44, ''],
+        ['B', 'Collecting data', 'Meter replaced.'],
+      ],
+    });
   });
   it('keeps the no-data flag on a meter with nothing received for 15 minutes', () => {
     const nd = { since: '2026-12-17T09:05:00Z', message: 'Collector not connected (PC/network)' };
