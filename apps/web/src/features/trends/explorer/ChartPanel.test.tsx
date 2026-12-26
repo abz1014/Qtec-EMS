@@ -9,6 +9,8 @@ import type { TrendBatchResponse } from '@qtech-ems/contracts';
 
 let batch: { data: TrendBatchResponse | undefined; isLoading: boolean; isError: boolean };
 const calls: string[] = [];
+/** When set, what the incomer's own read answers, apart from the node's. */
+let own: TrendBatchResponse | undefined;
 vi.mock('../v2/batch', async (orig) => ({
   ...(await orig<typeof import('../v2/batch')>()),
   useLiveTrendBatch: (series: string) => {
@@ -20,7 +22,7 @@ vi.mock('../v2/batch', async (orig) => ({
     if (series) calls.push(series);
     if (series && !parseTrendSeriesParam(series))
       return { data: undefined, isLoading: false, isError: true };
-    return { data: series ? batch.data : undefined, isLoading: false, isError: false };
+    return { data: series ? (own ?? batch.data) : undefined, isLoading: false, isError: false };
   },
 }));
 const options: unknown[] = [];
@@ -120,6 +122,7 @@ const show = (p: ChartPanelProps) =>
 
 beforeEach(() => {
   calls.length = 0;
+  own = undefined;
   options.length = 0;
   batch = { data: resp([result('p_total', 'kW')]), isLoading: false, isError: false };
 });
@@ -410,6 +413,27 @@ describe('a node that lost its incomer (F-11)', () => {
     show({ entities: [site], preset: findPreset('demand-mdi') });
     expect(screen.getByText(/Up to .* Incomer missing after that/)).toBeInTheDocument();
     expect(calls).toContain('dev:d-main:p_total');
+  });
+
+  it('draws the main meter, not the node, as the maximum demand up to the date', () => {
+    lostSite.index = indexHierarchy({
+      ...testHierarchy(),
+      retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main', retiredAt: T2 }],
+    });
+    const ts = new Date(Date.parse(T2) - 3 * 3_600_000).toISOString();
+    const read = (v: number) => resp([result('p_total', 'kW', [{ ...point(0, v), ts }])]);
+    batch = { data: read(999), isLoading: false, isError: false };
+    own = read(111);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <ChartPanel {...props({ entities: [site], preset: findPreset('demand-mdi') })} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const drawn = JSON.stringify(options.at(-1));
+    expect(drawn).toContain('111');
+    expect(drawn).not.toContain('999');
   });
 
   it('has no extra line where nothing is missing', () => {
