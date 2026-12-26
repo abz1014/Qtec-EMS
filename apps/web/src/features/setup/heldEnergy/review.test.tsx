@@ -378,3 +378,59 @@ describe('reviewed and checked', () => {
     expect(screen.queryByText(/may or may not have been saved/)).toBeNull();
   });
 });
+
+describe('a note at a place with replaced meters', () => {
+  const left = NOW - 3 * HOUR;
+  const old = (end: number, over: Partial<HeldEnergy> = {}) =>
+    item(end, {
+      deviceId: 'mtr-old',
+      deviceName: 'Compressor (Old)',
+      deviceEnabled: false,
+      place: { deviceId: 'mtr-1', until: iso(left) },
+      ...over,
+    });
+  const before = old(NOW - 4 * HOUR);
+  // after the old meter left, and the new one before it took over
+  const after = old(NOW - HOUR, { deviceName: 'Old', place: { deviceId: null, until: iso(left) } });
+  const bench = item(NOW - 5 * HOUR, {
+    deviceName: 'Bench',
+    place: { deviceId: null, until: null },
+  });
+  const own = item(NOW - 2 * HOUR, {
+    deviceName: 'Compressor',
+    place: { deviceId: 'mtr-1', until: null },
+  });
+
+  const shown = async (props: Parameters<typeof HeldEnergyNote>[0]) => {
+    const rows = [before, after, bench, own];
+    const f = feed((i) => rows[i]!, rows.length);
+    const { qc } = backend('engineer', f.override);
+    wrap(qc, <HeldEnergyNote {...props} />);
+    await settled(qc);
+  };
+
+  it('takes each meter of the place for its own time only', async () => {
+    await shown({ deviceIds: ['mtr-1'] });
+    expect(note()).toHaveTextContent(
+      '2 readings need review (Compressor (Old), Compressor, 200 kWh)',
+    );
+  });
+
+  it('takes an old meter asked alone for its time at the place', async () => {
+    await shown({ deviceIds: ['mtr-old'] });
+    expect(note()).toHaveTextContent('1 reading needs review (Compressor (Old), 100 kWh)');
+  });
+
+  it('leaves an old meter out of a period after it left', async () => {
+    await shown({ deviceIds: ['mtr-1'], from: left });
+    expect(note()).toHaveTextContent('1 reading needs review (Compressor, 100 kWh)');
+  });
+
+  it('counts a whole site by the places in the tree', async () => {
+    await shown({ mainIds: ['mtr-1'], treeIds: ['mtr-1'] });
+    expect(note()).toHaveTextContent(
+      '2 readings need review (Compressor (Old), Compressor). They are not counted.',
+    );
+    expect(note()).not.toHaveTextContent('below');
+  });
+});
