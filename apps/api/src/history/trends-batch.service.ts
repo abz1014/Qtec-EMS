@@ -3,6 +3,7 @@ import {
   incomerDeviceIds,
   parseTrendSeriesParam,
   phaseUnbalancePct,
+  singleMainMeter,
   TREND_MAX_SERIES,
   VIRTUAL_TAG_KEYS,
   type HierarchyNode,
@@ -274,19 +275,19 @@ export class TrendsBatchService {
 
   /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
-   * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired
-   * meter. Several incomers are summed by `sumIncomers` (additive tags) before this is reached.
+   * node's own meter (meter node) or its `isTotal` child meter, never a retired meter. A site, area, supply or
+   * transformer without one reads the single main meter below it (`singleMainMeter`). Several incomers are summed
+   * by `sumIncomers` (additive tags) before this is reached.
    */
   private resolve(
     source: TrendSource,
     ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
-  ): { deviceId: string } | { error: 'not_found' | 'no_total_meter' } {
+  ): { deviceId: string } | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' } {
     if (source.kind === 'device') {
       return ctx.devices.has(source.id) ? { deviceId: source.id } : { error: 'not_found' };
     }
     const node = ctx.nodes.get(source.id);
     if (!node) return { error: 'not_found' };
-    if (node.kind === 'supply' || node.kind === 'transformer') return { error: 'no_total_meter' };
     const meter =
       node.kind === 'meter' && node.deviceId
         ? node
@@ -299,6 +300,16 @@ export class TrendsBatchService {
               ctx.devices.get(c.deviceId)?.enabled === true,
           );
     const deviceId = meter?.deviceId;
+    if (!deviceId && node.kind !== 'meter') {
+      const off = new Set(
+        [...ctx.nodes.values()].flatMap((n) =>
+          n.deviceId && ctx.devices.get(n.deviceId)?.enabled !== true ? [n.deviceId] : [],
+        ),
+      );
+      const below = singleMainMeter([...ctx.nodes.values()], node.id, off);
+      if (below === 'several') return { error: 'several_main_meters' };
+      return below ?? { error: 'no_total_meter' };
+    }
     if (!deviceId) return { error: 'no_total_meter' };
     const dev = ctx.devices.get(deviceId);
     if (!dev) return { error: 'not_found' };

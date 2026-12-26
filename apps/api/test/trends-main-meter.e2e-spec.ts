@@ -1,0 +1,155 @@
+/** A site's voltage and power factor where the main meter is not a direct child of the site (plan item F-11). */
+import type { TrendSeriesResult } from '@qtech-ems/contracts';
+import { Client } from 'pg';
+import { createApp } from '../src/app.factory';
+import { createFixture, type Fixture } from './db-fixture';
+
+const FROM = '2026-03-10T00:00:00Z';
+const TO = '2026-03-10T01:00:00Z';
+const VALUES: Record<string, number> = { v_an: 231, v_bn: 232, v_cn: 230, pf_total: 0.93, hz: 50 };
+/** Each meter reads its own offset, so that a test sees which one answered. */
+const METERS = { main: 0, second: 1, feeder: 2, sub: 3 } as const;
+type Node = [id: string, parent: string | null, kind: string, meter?: string, total?: boolean];
+
+describe('GET /trends below a node without a Total meter of its own', () => {
+  let fixture: Fixture;
+  let db: Client;
+  let app: Awaited<ReturnType<typeof createApp>>;
+
+  beforeAll(async () => {
+    fixture = await createFixture(process.env.DATABASE_URL!);
+    db = new Client({ connectionString: fixture.dsn });
+    await db.connect();
+    for (const [id, offset] of Object.entries(METERS)) {
+      await db.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled)
+         VALUES ($1, 's1', $1, 'generic', $2, 'tcp1', true)`,
+        [id, offset + 1],
+      );
+      for (const [key, value] of Object.entries(VALUES)) {
+        await db.query(
+          `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, $2, $3, false)`,
+          [id, key, key.startsWith('v') ? 'V' : key === 'hz' ? 'Hz' : null],
+        );
+        await db.query(
+          `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+           SELECT '2026-03-10T00:10:00Z', id, $3::float8, $3::float8, $3::float8, 1, 1, 0 FROM tag
+            WHERE device_id = $1 AND key = $2`,
+          [id, key, value + offset],
+        );
+      }
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  }, 240_000);
+
+  afterAll(async () => {
+    await app?.close();
+    await db?.end();
+    await fixture?.drop();
+  });
+
+  const tree = async (rows: Node[], off: string[] = []) => {
+    await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1'`);
+    await db.query(`UPDATE device SET enabled = NOT (id = ANY($1)) WHERE site_id = 's1'`, [off]);
+    const depth = new Map<string, number>();
+    for (const [id, parent, kind, meter = null, total = false] of rows) {
+      depth.set(id, parent ? depth.get(parent)! + 1 : 0);
+      await db.query(
+        `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+         VALUES ('s1', $1, $2, $3, $1, $4, $5, $6, $7)`,
+        [id, parent, kind, meter, total, `/s1/${id}/`, depth.get(id)],
+      );
+    }
+  };
+  /** Per series: the value and the meter it came from, or the error. */
+  const read = async (node: string, keys = ['v_an', 'pf_total', 'hz', '~v_unbalance']) => {
+    const series = keys.map((k) => `node:${node}:${k}`).join(',');
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/trends?series=${encodeURIComponent(series)}&from=${FROM}&to=${TO}`,
+    });
+    expect(res.statusCode).toBe(200);
+    return (res.json().series as TrendSeriesResult[]).map(
+      (s) => s.error ?? [s.deviceId, s.points.find((p) => p.avg !== null)?.avg],
+    );
+  };
+  const fromMain = [
+    ['main', 231],
+    ['main', 0.93],
+    ['main', 50],
+    ['main', expect.any(Number)],
+  ];
+  const all = (error: string) => [error, error, error, error];
+
+  const DEEP: Node[] = [
+    ['site', null, 'site'],
+    ['grid', 'site', 'supply'],
+    ['xf', 'grid', 'transformer'],
+    ['inc', 'xf', 'meter', 'main', true],
+    ['area', 'xf', 'area'],
+    ['f', 'area', 'meter', 'feeder'],
+  ];
+
+  it('one main meter below: site, supply and transformer read it', async () => {
+    await tree(DEEP);
+    for (const node of ['site', 'grid', 'xf']) expect(await read(node)).toEqual(fromMain);
+    // the area below the main meter has none: its feeder never stands in
+    expect(await read('area')).toEqual(all('no_total_meter'));
+  });
+
+  it('one main meter below an area: the area reads it', async () => {
+    await tree([
+      ['site', null, 'site'],
+      ['area', 'site', 'area'],
+      ['xf', 'area', 'transformer'],
+      ['inc', 'xf', 'meter', 'main', true],
+    ]);
+    expect(await read('area')).toEqual(fromMain);
+    expect(await read('site')).toEqual(fromMain);
+  });
+
+  it('two main meters: no line, and the reason says so', async () => {
+    await tree([...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]]);
+    expect(await read('site')).toEqual(all('several_main_meters'));
+    expect(await read('grid')).toEqual(all('several_main_meters'));
+    expect(await read('xf2')).toEqual([
+      ['second', 232],
+      ['second', expect.any(Number)],
+      ['second', 51],
+      ['second', expect.any(Number)],
+    ]);
+  });
+
+  it('a switched-off main meter: neither a feeder nor a sub-total stands in', async () => {
+    await tree(DEEP, ['main']);
+    expect(await read('site')).toEqual(all('no_total_meter'));
+    await tree([...DEEP.slice(0, 5), ['st', 'area', 'meter', 'sub', true]], ['main']);
+    expect(await read('site')).toEqual(all('no_total_meter'));
+    // the same with a second supply whose main meter is off
+    await tree(
+      [...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]],
+      ['second'],
+    );
+    expect(await read('site')).toEqual(all('no_total_meter'));
+  });
+
+  it('a supply beside the main meter without one of its own: no answer for the whole', async () => {
+    await tree([...DEEP, ['gen', 'site', 'meter', 'second']]);
+    expect(await read('site')).toEqual(all('no_total_meter'));
+  });
+
+  it('a site with its own Total answers as before, however many meters are below', async () => {
+    await tree([
+      ['site', null, 'site'],
+      ['inc', 'site', 'meter', 'main', true],
+      ['xf', 'site', 'transformer'],
+      ['inc2', 'xf', 'meter', 'second', true],
+    ]);
+    expect(await read('site')).toEqual(fromMain);
+  });
+});

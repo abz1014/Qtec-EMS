@@ -87,16 +87,16 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(s.points).toEqual(main.points);
   });
 
-  it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
+  it('reads voltage, power factor and unbalance from the single main meter too', async () => {
     const r = await call('/trends', {
       series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
       ...range,
     });
-    expect(r.body.series.map((s: { error: string }) => s.error)).toEqual([
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
+    expect(r.body.series.map((s: { error?: string; deviceId: string }) => s.deviceId)).toEqual([
+      'mtr-10',
+      'mtr-10',
+      'mtr-10',
+      'mtr-10',
     ]);
   });
 });

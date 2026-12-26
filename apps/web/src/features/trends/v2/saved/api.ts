@@ -19,6 +19,7 @@ import {
   type TrendPeriodId,
   type TrendRange,
 } from '../model';
+import { SEVERAL_MAIN_METERS } from '../batch';
 
 /**
  * Saved trends (T5): conversion between the builder's state and a stored `TrendDoc` (kind `trend`), and the
@@ -212,7 +213,7 @@ export function planBatch(doc: TrendDoc, h: HierarchyResponse): ResolvedDoc {
 export function batchNotes(
   plan: readonly ResolvedSeries[],
   doc: TrendDoc,
-  errors: ReadonlyArray<'not_found' | 'no_total_meter' | null>,
+  errors: ReadonlyArray<'not_found' | 'no_total_meter' | 'several_main_meters' | null>,
   h: HierarchyResponse,
 ): string[] {
   const out: string[] = [];
@@ -221,6 +222,7 @@ export function batchNotes(
     if (!e) return;
     const src = doc.series[p.index]!.source;
     if (e === 'not_found') out.push(`${p.name}: not found.`);
+    else if (e === 'several_main_meters') out.push(`${p.name}: ${SEVERAL_MAIN_METERS}.`);
     else if (src.kind === 'node' && totalRetired(h, src.id))
       out.push(`${p.name}: its total meter is retired, so it is not shown.`);
     else out.push(`${p.name}: no total meter, so it cannot be drawn as one line.`);

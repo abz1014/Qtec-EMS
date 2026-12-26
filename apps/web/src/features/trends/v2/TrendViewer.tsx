@@ -4,7 +4,14 @@ import { EChart, readPresetColors } from '@/design/charts';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
+import {
+  alignBatch,
+  emptyMessage,
+  LIVE_MS,
+  SEVERAL_MAIN_METERS,
+  useLiveTrendBatch,
+  useNow,
+} from './batch';
 import {
   axisLabel,
   fmtDateTime,
@@ -169,6 +176,14 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         csvDisabled={!hasData}
       />
       <Legend items={legend} />
+      {hasData &&
+        tagged.map((s, i) =>
+          aligned.errors[i] === 'several_main_meters' ? (
+            <p key={s.name} className="trends-warn">
+              {s.name}: {SEVERAL_MAIN_METERS}.
+            </p>
+          ) : null,
+        )}
       {q.isError ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.

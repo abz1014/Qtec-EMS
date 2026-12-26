@@ -114,7 +114,7 @@ export interface TrendSeriesResult {
   /** Set on computed (virtual) series. */
   note?: string;
   points: { ts: string; avg: number | null; min: number | null; max: number | null; nGood: number }[];
-  error?: "not_found" | "no_total_meter";
+  error?: "not_found" | "no_total_meter" | "several_main_meters";
 }
 
 export interface TrendBatchResponse {

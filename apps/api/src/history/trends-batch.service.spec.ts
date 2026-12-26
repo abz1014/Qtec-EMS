@@ -268,10 +268,10 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     }
   });
 
-  it('a non-additive tag keeps the Total-meter read (no incomer total on the site: no_total_meter)', async () => {
+  it('a non-additive tag is not added up: two main meters below the site give no line and say so', async () => {
     const { svc } = build(values, { nodes: twoTransformers, devices: [dev('d-i1'), dev('d-i2')] });
     const r = await svc.batch(q('node:site:v_an'));
-    expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
+    expect(r.series[0]).toMatchObject({ points: [], error: 'several_main_meters' });
   });
 
   it('a nested total plus an incomer is counted once (the own Total is the whole node)', async () => {
@@ -308,7 +308,7 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     );
     const r = await svc.batch(q('node:site:p_total'));
     expect(r.series[0]).not.toHaveProperty('note');
-    expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
+    expect(r.series[0]).toMatchObject({ points: [], error: 'several_main_meters' });
   });
 
   it("reactive power reported as 'kVAR' (PM5500 spelling) is summed across incomers", async () => {

@@ -1,6 +1,7 @@
 import {
   VIRTUAL_TAG_KEYS,
   incomerDeviceIds,
+  singleMainMeter,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   type TrendBatchResponse,
@@ -27,13 +28,13 @@ const PHASES: Record<string, readonly string[]> = {
 };
 const isVirtual = (k: string) => (VIRTUAL_TAG_KEYS as readonly string[]).includes(k);
 
-type Resolved = { deviceId: string } | { error: 'not_found' | 'no_total_meter' };
+type Resolved =
+  { deviceId: string } | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' };
 
 function resolveNode(id: string): Resolved {
   const nodes = mockHierarchy().nodes;
   const node = nodes.find((n) => n.id === id);
   if (!node) return { error: 'not_found' };
-  if (node.kind === 'supply' || node.kind === 'transformer') return { error: 'no_total_meter' };
   const meter =
     node.kind === 'meter' && node.deviceId
       ? node
@@ -45,6 +46,17 @@ function resolveNode(id: string): Resolved {
             c.deviceId &&
             engine.getDevice(c.deviceId)?.enabled,
         );
+  if (!meter?.deviceId && node.kind !== 'meter') {
+    // the API's rule: the single main meter below the node (contracts `singleMainMeter`)
+    const off = new Set(
+      nodes.flatMap((n) =>
+        n.deviceId && !engine.getDevice(n.deviceId)?.enabled ? [n.deviceId] : [],
+      ),
+    );
+    const below = singleMainMeter(nodes, id, off);
+    if (below === 'several') return { error: 'several_main_meters' };
+    return below ?? { error: 'no_total_meter' };
+  }
   if (!meter?.deviceId) return { error: 'no_total_meter' };
   const dev = engine.getDevice(meter.deviceId);
   if (!dev) return { error: 'not_found' };

@@ -136,8 +136,8 @@ export interface Aligned {
   units: Array<string | null>;
   /** True per series that came back with an error (unknown tag, no total meter). */
   failed: boolean[];
-  /** Error code per series (`no_total_meter`, `not_found`), null when it answered. */
-  errors: Array<'not_found' | 'no_total_meter' | null>;
+  /** Error code per series (`no_total_meter`, `several_main_meters`, `not_found`), null when it answered. */
+  errors: Array<'not_found' | 'no_total_meter' | 'several_main_meters' | null>;
 }
 
 /** Aligns the series of a batch response on one time axis. `field` picks avg (default) or max per series. */
@@ -174,9 +174,13 @@ export function alignBatch(
   };
 }
 
-/** Text for a trend with nothing to draw: the site has no total meter, or just no data in the period. */
+export const SEVERAL_MAIN_METERS = 'several main meters, pick one';
+
+/** Text for a trend with nothing to draw: no total meter, several main meters, or just no data in the period. */
 export function emptyMessage(a: Pick<Aligned, 'errors'>): string {
   const some = a.errors.length > 0;
+  if (some && a.errors.every((e) => e === 'several_main_meters'))
+    return 'Several main meters, pick one';
   return some && a.errors.every((e) => e === 'no_total_meter')
     ? 'No site total meter configured'
     : 'No data in this period.';

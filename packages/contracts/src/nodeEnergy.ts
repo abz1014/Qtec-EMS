@@ -459,3 +459,38 @@ export function planBalance(
     : { nodeId: node.id, name: node.name, kind: 'children_sum', deviceIds };
   return { incomer, children };
 }
+
+/**
+ * The one main (`isTotal`) meter below a site, area, supply or transformer node that has no Total meter of its own,
+ * for figures that cannot be added up (V, PF, Hz, unbalance). `'several'`: two or more main meters, none is picked.
+ * null: no answer. A part of the node is measured by other meters, or a main meter that is not below the found one is
+ * retired or switched off (`retired`): a feeder or a sub-meter never stands in for it.
+ */
+export function singleMainMeter(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): { deviceId: string } | "several" | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const totals = nodes.filter((n) => n.kind === "meter" && n.isTotal && n.deviceId);
+  const ids = incomerDeviceIds(nodes, nodeId, retired);
+  const mains = ids.flatMap((id) => totals.find((t) => t.deviceId === id) ?? []);
+  if (mains.length > 1) return "several";
+  const main = mains[0];
+  if (!main || ids.length !== 1) return null;
+  const isUnder = (id: string | null, top: string | null): boolean => {
+    for (let n = id ? byId.get(id) : undefined, i = 0; n && i < nodes.length; i += 1) {
+      if (n.id === top) return true;
+      n = n.parentId ? byId.get(n.parentId) : undefined;
+    }
+    return false;
+  };
+  const missing = totals.some(
+    (t) =>
+      retired.has(t.deviceId!) &&
+      isUnder(t.parentId, nodeId) &&
+      !isUnder(t.parentId, main.parentId) &&
+      !totals.some((o) => o.parentId === t.parentId && !retired.has(o.deviceId!)),
+  );
+  return missing ? null : { deviceId: main.deviceId! };
+}
