@@ -128,8 +128,8 @@ export class EnergyGuardService {
   }
 
   /**
-   * The items, each meter of a replacement link marked with the place its jump counts for. A jump an earlier meter
-   * began while it was at the place is named by the place and the meter.
+   * The items, each meter of a replacement link marked with the place its jump counts for. A jump of an earlier meter
+   * that overlaps its time at the place is named by the place and the meter.
    */
   private async items(
     rows: HeldRow[],

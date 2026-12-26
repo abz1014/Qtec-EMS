@@ -216,7 +216,9 @@ export class PgEnergyReviewRepository {
       where.push(sql.replace('?', `$${args.length}`));
     };
     if (filter.siteId) add('site_id = ?', filter.siteId);
-    // a place asked for also lists what its earlier meters began while they were there (F-11)
+    // a place asked for also lists what its earlier meters have in their time there (F-11). The overlap rule below
+    // stands in four places: `inMeterTime` (held-places.ts), here, `ownTime` in `heldInPeriod`, and `inScope` (web,
+    // HeldEnergyNote.tsx)
     const meters = (asked: readonly string[], plain: () => void) => {
       const earlier = earlierMeters(times, asked);
       if (earlier.length === 0) return plain();
@@ -274,7 +276,7 @@ export class PgEnergyReviewRepository {
    * meter, and the decisions on such jumps the totals do not include yet. Two statements, whatever the number of
    * meters. A jump is placed by its minute (one ending at 06:00:05 is in the period that ends at 06:00), and a
    * retired meter counts up to its retirement only, as its energy does. With replaced meters (`times`, F-11) a
-   * place asked for takes each of its meters for the jumps it began during its own time there; the link's end is
+   * place asked for takes each of its meters for the jumps that overlap its own time there; the link's end is
    * that meter's end, whatever its retirement date says.
    */
   async heldInPeriod(
@@ -305,7 +307,8 @@ export class PgEnergyReviewRepository {
     // joined: a join makes the planner expect almost no rows, and it then built the queue's spans once per decision
     const own = (n: number, type: string) => `($${n}::${type}[])[array_position($5::text[], d.id)]`;
     const [since, until] = [own(6, 'timestamptz'), own(7, 'timestamptz')];
-    // the meter was at the place in this period, and the jump overlaps its time there
+    // the meter was at the place in this period, and the jump overlaps its time there. The same rule stands in
+    // `inMeterTime` (held-places.ts), in `list` above and in `inScope` (web, HeldEnergyNote.tsx)
     const ownTime = (a: string) =>
       linked.length === 0
         ? ''

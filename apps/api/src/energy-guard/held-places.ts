@@ -48,7 +48,10 @@ export function meterTimes(links: readonly PlaceLinkAt[]): Map<string, MeterTime
   return out;
 }
 
-/** A jump ending within the minute that a meter starts has no minute in its time. */
+/**
+ * A jump ending within the minute that a meter starts has no minute in its time. The same rule stands in `list` and
+ * `heldInPeriod` (pg-energy-review.repositories.ts) and in `inScope` (web, HeldEnergyNote.tsx).
+ */
 export const inMeterTime = (m: MeterTime, prev: Date, cur: Date): boolean =>
   (m.from === null || Math.floor(cur.getTime() / 60_000) * 60_000 > m.from.getTime()) &&
   (m.to === null || prev < m.to);

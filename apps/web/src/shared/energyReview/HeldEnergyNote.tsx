@@ -93,7 +93,8 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
     return (
       (from === undefined || minute > from) &&
       (to === undefined || Math.min(Date.parse(h.previous.time), minute - 1) < to) &&
-      // a replaced meter (F-11) counts at its place for its own time only, as the server marks it
+      // a replaced meter (F-11) counts at its place for its own time only, as the server marks it. The same rule
+      // stands in the API: `inMeterTime` (held-places.ts), `list` and `heldInPeriod` (pg-energy-review.repositories.ts)
       h.place?.deviceId !== null &&
       (from === undefined || !h.place?.until || Date.parse(h.place.until) > from) &&
       (to === undefined || !h.place?.since || Date.parse(h.place.since) < to) &&
