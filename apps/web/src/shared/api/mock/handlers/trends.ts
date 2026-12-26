@@ -2,6 +2,7 @@ import {
   VIRTUAL_TAG_KEYS,
   incomerDeviceIds,
   singleMainMeter,
+  SINGLE_MAIN_TAG_KEYS,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   type TrendBatchResponse,
@@ -32,7 +33,7 @@ type Resolved =
   | { deviceId: string }
   | { error: 'not_found' | 'no_total_meter' | 'several_main_meters' | 'no_single_main_meter' };
 
-function resolveNode(id: string): Resolved {
+function resolveNode(id: string, tagKey: string): Resolved {
   const nodes = mockHierarchy().nodes;
   const node = nodes.find((n) => n.id === id);
   if (!node) return { error: 'not_found' };
@@ -48,7 +49,7 @@ function resolveNode(id: string): Resolved {
             c.deviceId &&
             engine.getDevice(c.deviceId)?.enabled,
         );
-  if (!meter?.deviceId && node.kind !== 'meter') {
+  if (!meter?.deviceId && node.kind !== 'meter' && SINGLE_MAIN_TAG_KEYS.includes(tagKey)) {
     // the API's rule: the single main meter below the node (contracts `singleMainMeter`)
     const off = new Set(
       nodes.flatMap((n) =>
@@ -98,7 +99,7 @@ function sumIncomers(
   if (!node || node.kind === 'meter' || isVirtual(tagKey)) return null;
   const retired = new Set(h.retired.map((d) => d.id));
   const ids = incomerDeviceIds(h.nodes, id, retired).filter((d) => engine.getDevice(d)?.enabled);
-  if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id)))) return null;
+  if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id, tagKey)))) return null;
   const parts = ids.map((d) => trendOf(d, tagKey));
   if (!parts.every((t): t is Trend => t !== null)) return null;
   const { unit, resolution } = parts[0]!;
@@ -141,7 +142,7 @@ function batch(q: URLSearchParams): Response {
     }
     const r: Resolved =
       s.source.kind === 'node'
-        ? resolveNode(s.source.id)
+        ? resolveNode(s.source.id, s.tagKey)
         : engine.getDevice(s.source.id)
           ? { deviceId: s.source.id }
           : { error: 'not_found' };

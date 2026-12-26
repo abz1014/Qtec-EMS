@@ -87,9 +87,9 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(s.points).toEqual(main.points);
   });
 
-  it('reads voltage, power factor and unbalance from the single main meter too', async () => {
+  it('reads voltage and power factor from the single main meter too', async () => {
     const r = await call('/trends', {
-      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
+      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:v_ab',
       ...range,
     });
     expect(r.body.series.map((s: { error?: string; deviceId: string }) => s.deviceId)).toEqual([
@@ -169,6 +169,19 @@ describe('mock GET /trends of a figure that cannot be added up', () => {
     putIncomers(['mtr-10']);
     expect(await errors(['site1', 'grid', 'tx0'])).toEqual([
       'mtr-10',
+      'no_total_meter',
+      'no_total_meter',
+    ]);
+  });
+
+  it('does not read frequency or unbalance of the site from it', async () => {
+    putIncomers(['mtr-10']);
+    const r = await call('/trends', {
+      series: 'node:site1:freq,node:site1:~v_unbalance,node:site1:~i_unbalance',
+      ...range,
+    });
+    expect(r.body.series.map((s: { error?: string }) => s.error)).toEqual([
+      'no_total_meter',
       'no_total_meter',
       'no_total_meter',
     ]);

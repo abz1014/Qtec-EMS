@@ -3,6 +3,7 @@ import {
   incomerDeviceIds,
   parseTrendSeriesParam,
   phaseUnbalancePct,
+  SINGLE_MAIN_TAG_KEYS,
   singleMainMeter,
   TREND_MAX_SERIES,
   VIRTUAL_TAG_KEYS,
@@ -176,7 +177,7 @@ export class TrendsBatchService {
       const base = { source: s.source, tagKey: s.tagKey, axis: s.axis };
       const summed = await this.sumIncomers(s, ctx, tq);
       if (summed) return { ...base, ...summed };
-      const target = this.resolve(s.source, ctx);
+      const target = this.resolve(s.source, s.tagKey, ctx);
       if ('error' in target) {
         return { ...base, deviceId: null, unit: null, points: [], error: target.error };
       }
@@ -226,7 +227,7 @@ export class TrendsBatchService {
       ctx.devices.has(id),
     );
     if (ids.length === 0) return null;
-    const direct = this.resolve(s.source, ctx);
+    const direct = this.resolve(s.source, s.tagKey, ctx);
     if (ids.length === 1 && !('error' in direct)) return null; // a single direct Total: as before
     try {
       // bounded like the series themselves: a node can have many incomers
@@ -275,12 +276,13 @@ export class TrendsBatchService {
 
   /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
-   * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired meter. A site
-   * without one reads the single main meter that stands for it (`singleMainMeter`). Several incomers are summed by
-   * `sumIncomers` (additive tags) before this is reached.
+   * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired meter. For voltage
+   * and power factor (`SINGLE_MAIN_TAG_KEYS`) a site without one reads the single main meter that stands for it
+   * (`singleMainMeter`). Several incomers are summed by `sumIncomers` (additive tags) before this is reached.
    */
   private resolve(
     source: TrendSource,
+    tagKey: string,
     ctx: Awaited<ReturnType<TrendsBatchService['context']>>,
   ):
     | { deviceId: string }
@@ -303,7 +305,7 @@ export class TrendsBatchService {
               ctx.devices.get(c.deviceId)?.enabled === true,
           );
     const deviceId = meter?.deviceId;
-    if (!deviceId && node.kind !== 'meter') {
+    if (!deviceId && node.kind !== 'meter' && SINGLE_MAIN_TAG_KEYS.includes(tagKey)) {
       const off = new Set(
         [...ctx.nodes.values()].flatMap((n) =>
           n.deviceId && ctx.devices.get(n.deviceId)?.enabled !== true ? [n.deviceId] : [],

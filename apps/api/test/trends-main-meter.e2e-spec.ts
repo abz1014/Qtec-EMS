@@ -6,7 +6,19 @@ import { createFixture, type Fixture } from './db-fixture';
 
 const FROM = '2026-03-10T00:00:00Z';
 const TO = '2026-03-10T01:00:00Z';
-const VALUES: Record<string, number> = { v_an: 231, v_bn: 232, v_cn: 230, pf_total: 0.93, hz: 50 };
+const VALUES: Record<string, number> = {
+  v_an: 231,
+  v_bn: 232,
+  v_cn: 230,
+  v_ln_avg: 231,
+  v_ab: 400,
+  v_bc: 401,
+  v_ca: 399,
+  v_ll_avg: 400,
+  pf_total: 0.93,
+  freq: 50,
+  i_a: 10,
+};
 /** Each meter reads its own offset, so that a test sees which one answered. */
 const METERS = { main: 0, second: 1, feeder: 2, sub: 3 } as const;
 type Node = [id: string, parent: string | null, kind: string, meter?: string, total?: boolean];
@@ -29,7 +41,7 @@ describe('GET /trends below a node without a Total meter of its own', () => {
       for (const [key, value] of Object.entries(VALUES)) {
         await db.query(
           `INSERT INTO tag (device_id, key, unit, is_counter) VALUES ($1, $2, $3, false)`,
-          [id, key, key.startsWith('v') ? 'V' : key === 'hz' ? 'Hz' : null],
+          [id, key, key.startsWith('v') ? 'V' : key === 'freq' ? 'Hz' : null],
         );
         await db.query(
           `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
@@ -67,7 +79,7 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     }
   };
   /** Per series: the value and the meter it came from, or the error. */
-  const read = async (node: string, keys = ['v_an', 'pf_total', 'hz', '~v_unbalance']) => {
+  const read = async (node: string, keys = ['v_an', 'v_ab', 'pf_total']) => {
     const series = keys.map((k) => `node:${node}:${k}`).join(',');
     const res = await app.inject({
       method: 'GET',
@@ -80,11 +92,10 @@ describe('GET /trends below a node without a Total meter of its own', () => {
   };
   const fromMain = [
     ['main', 231],
+    ['main', 400],
     ['main', 0.93],
-    ['main', 50],
-    ['main', expect.any(Number)],
   ];
-  const all = (error: string) => [error, error, error, error];
+  const all = (error: string) => [error, error, error];
 
   const DEEP: Node[] = [
     ['site', null, 'site'],
@@ -94,6 +105,20 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     ['area', 'xf', 'area'],
     ['f', 'area', 'meter', 'feeder'],
   ];
+
+  it('every voltage and power factor of the site comes from the main meter', async () => {
+    await tree(DEEP);
+    const keys = Object.keys(VALUES).filter((k) => k.startsWith('v_') || k === 'pf_total');
+    expect(await read('site', keys)).toEqual(keys.map((k) => ['main', VALUES[k]]));
+  });
+
+  it('frequency and unbalance of the site are not read from it: as before', async () => {
+    await tree(DEEP);
+    const keys = ['freq', '~v_unbalance', '~i_unbalance'];
+    expect(await read('site', keys)).toEqual(all('no_total_meter'));
+    await tree([...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]]);
+    expect(await read('site', keys)).toEqual(all('no_total_meter'));
+  });
 
   it('one main meter below: the site reads it; supply and transformer have no line', async () => {
     await tree(DEEP);

@@ -308,7 +308,7 @@ describe('TrendsBatchService: several incomers are summed (additive tags)', () =
     );
     const r = await svc.batch(q('node:site:p_total'));
     expect(r.series[0]).not.toHaveProperty('note');
-    expect(r.series[0]).toMatchObject({ points: [], error: 'several_main_meters' });
+    expect(r.series[0]).toMatchObject({ points: [], error: 'no_total_meter' });
   });
 
   it("reactive power reported as 'kVAR' (PM5500 spelling) is summed across incomers", async () => {

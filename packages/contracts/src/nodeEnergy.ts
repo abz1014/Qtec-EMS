@@ -461,8 +461,24 @@ export function planBalance(
 }
 
 /**
+ * The tags a site without a Total meter reads from its one main meter (`singleMainMeter`): voltage, line to neutral
+ * and line to line, and power factor. Frequency and unbalance are an open owner question.
+ */
+export const SINGLE_MAIN_TAG_KEYS: readonly string[] = [
+  "v_an",
+  "v_bn",
+  "v_cn",
+  "v_ln_avg",
+  "v_ab",
+  "v_bc",
+  "v_ca",
+  "v_ll_avg",
+  "pf_total",
+];
+
+/**
  * The one main (`isTotal`) meter of a site without a Total meter of its own, for figures that cannot be added up
- * (V, PF, Hz, unbalance). Every other kind of node: null. A main meter stands directly below the site, or below
+ * (the tags of `SINGLE_MAIN_TAG_KEYS`). Every other kind of node: null. A main meter stands directly below the site, or below
  * supplies and transformers only: the Total of an area or feeder further down is that area's, never the whole's.
  * `'several'`: two or more main meters, none is picked. `'part'`: one main meter, and other meters measure a part of
  * the site beside it. null: no main meter, or a main meter elsewhere below the site is retired or switched off
