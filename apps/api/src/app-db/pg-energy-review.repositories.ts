@@ -300,18 +300,17 @@ export class PgEnergyReviewRepository {
         linked.map((m) => m.to?.toISOString() ?? 'infinity'),
         linked.map((m) => m.nodeId),
       );
-    const places =
-      linked.length === 0
-        ? ''
-        : `LEFT JOIN unnest($5::text[], $6::timestamptz[], $7::timestamptz[], $8::text[])
-             AS p(device_id, f, t, node_id) ON p.device_id = d.id`;
+    // this meter's entry in one of the arrays $6 to $8; NULL for a meter in no link. Looked up in place and not
+    // joined: a join makes the planner expect almost no rows, and it then built the queue's spans once per decision
+    const own = (n: number, type: string) => `($${n}::${type}[])[array_position($5::text[], d.id)]`;
+    const [since, until] = [own(6, 'timestamptz'), own(7, 'timestamptz')];
     // the meter was at the place in this period, and the jump began while it was
     const ownTime = (a: string) =>
       linked.length === 0
         ? ''
-        : `AND (p.device_id IS NULL
-               OR (${a}.prev_time >= p.f AND ${a}.prev_time < p.t AND p.t > $3::timestamptz))`;
-    const ended = linked.length === 0 ? '' : `p.t < 'infinity' OR `;
+        : `AND (NOT d.id = ANY($5::text[])
+               OR (${a}.prev_time >= ${since} AND ${a}.prev_time < ${until} AND ${until} > $3::timestamptz))`;
+    const ended = linked.length === 0 ? '' : `${until} < 'infinity' OR `;
     const scope = (a: string) => `d.id = ANY($1::text[]) AND t.key = ANY($2::text[])
       AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz
       AND (${a}.prev_time < $4::timestamptz OR date_trunc('minute', ${a}.cur_time) <= $4::timestamptz)
@@ -328,32 +327,35 @@ export class PgEnergyReviewRepository {
       linked.length === 0
         ? ''
         : `LEFT JOIN app.hierarchy_node pn
-             ON pn.site_id = d.site_id AND pn.id = p.node_id AND p.t < 'infinity' AND pn.name <> d.name`;
+             ON pn.site_id = d.site_id AND pn.id = ${own(8, 'text')} AND ${until} < 'infinity' AND pn.name <> d.name`;
     const name =
       linked.length === 0
         ? 'COALESCE(n.name, d.name)'
         : `COALESCE(pn.name || ' (' || d.name || ')', n.name, d.name)`;
+    const spans = `SELECT l.tag_id, range_agg(tstzrange(l.t_from, l.t_to, '[]')) AS spans
+              FROM public.ems_late_range l WHERE l.kind = 'counter' GROUP BY l.tag_id`;
     const [open, waiting] = await Promise.all([
       this.db.query<{ name: string; readings: string }>(
         `SELECT ${name} AS name, count(*) AS readings
-           FROM public.energy_held_open h ${METER_JOIN('h')} ${NAMED} ${places} ${placeName}
+           FROM public.energy_held_open h ${METER_JOIN('h')} ${NAMED} ${placeName}
           WHERE ${scope('h')} GROUP BY d.id, d.name, n.name${linked.length === 0 ? '' : ', pn.name'}
           ORDER BY 1, d.id`,
         args,
       ),
       // waiting as in REVIEWED: still queued for the recount, or the held row is still there
+      // the queue is read once, as one set of time spans per counter: not once for each decision, and not joined
+      // with every decision there is, so one busy counter does not slow the report of another meter. With links the
+      // set is worked out apart, so that no plan can work it out again for each decision
       this.db.query<{ n: string }>(
-        `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')} ${places}
-          -- the queue is read once, as one set of time spans per counter: not once for each decision, and not
-          -- joined with every decision there is, so one busy counter does not slow the report of another meter
-          LEFT JOIN (SELECT l.tag_id, range_agg(tstzrange(l.t_from, l.t_to, '[]')) AS spans
-              FROM public.ems_late_range l WHERE l.kind = 'counter' GROUP BY l.tag_id) q ON q.tag_id = v.tag_id
+        `${linked.length === 0 ? '' : `WITH q AS MATERIALIZED (${spans})`}
+         SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')}
+          LEFT JOIN ${linked.length === 0 ? `(${spans}) q` : 'q'} ON q.tag_id = v.tag_id
           WHERE ${scope('v')} AND v.decision <> 'meter_replaced'
             AND (EXISTS (SELECT 1 FROM public.energy_held h WHERE h.tag_id = v.tag_id
                    AND h.prev_time = v.prev_time AND h.cur_time = v.cur_time
                    AND h.prev_value = v.prev_value AND h.cur_value = v.cur_value)
               OR q.spans && tstzrange(v.prev_time, v.cur_time, '[]'))`,
-        args,
+        args.slice(0, 7), // $8, the node, is only in the names above
       ),
     ]);
     return {
