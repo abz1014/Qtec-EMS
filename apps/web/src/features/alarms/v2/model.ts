@@ -247,6 +247,13 @@ export const RAISED_NOTE = 'raised to alarm level';
 export const raisedToAlarm = (a: { state: string; detail?: Record<string, unknown> | null }) =>
   a.state !== 'active' && a.detail?.['clearReason'] === 'raised_to_alarm';
 
+export const REPLACED_SHORT = 'Meter replaced';
+export const REPLACED_TEXT = 'Meter replaced: the alarm ended with the old meter';
+
+/** F-11: an alarm that ended because its meter was replaced, not because the value recovered. */
+export const meterReplaced = (a: { state: string; detail?: Record<string, unknown> | null }) =>
+  a.state !== 'active' && a.detail?.['clearReason'] === 'meter_replaced';
+
 export function alarmMessage(a: AlarmV2Dto): string {
   const m = a.detail?.['message'];
   if (typeof m === 'string' && m) return m;
