@@ -6283,10 +6283,11 @@ describe('F-11: the alarms of a replaced meter', () => {
       });
     /** The stored list as the database filters it: the `unacked` view leaves hidden rows out. */
     const listOf = (rows: ReturnType<typeof ended>[]) => (filter: unknown) => {
-      const q = filter as { view: string; deviceIds?: string[] };
+      const q = filter as { view: string; shelved?: string; deviceIds?: string[] };
       return rows.filter(
         (r) =>
           (q.view === 'all' || !r.suppressed) &&
+          (q.shelved === 'include' || !r.shelvedUntil) &&
           (!q.deviceIds || q.deviceIds.includes(r.deviceId as string)),
       );
     };
@@ -6348,6 +6349,83 @@ describe('F-11: the alarms of a replaced meter', () => {
       await save();
       expect(shown(f)).toEqual([]);
       expect(f.host.engine.snapshots().filter((x) => x.deviceId === 'm1')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    /** One save, one rule rebuild: a second one would repair what the first left undone. */
+    const saveOnce = async (f: Fixture) => {
+      const rebuilds = jest.spyOn(f.host as any, 'rebuild');
+      f.saved();
+      await (f.host as any).rebuildP;
+      await f.host.flush();
+      expect(rebuilds).toHaveBeenCalledTimes(1);
+    };
+    /** The row the engine's alarm of the old meter is written to. */
+    const heldRow = (f: Fixture) => (f.host as any).meta.get(`${RULE_ID}|m1|hi`)?.id as string;
+    /** The meter is off, the link is not saved yet. */
+    const offAndStarted = async (rows: ReturnType<typeof ended>[]) => {
+      const x = await site({ retired: ['m1'], listRows: listOf(rows) });
+      await x.f.host.flush();
+      return x;
+    };
+
+    it('of two rows of one rule and level the newer one is taken over', async () => {
+      const { f, links } = await offAndStarted([ended(), older()]);
+      links.push(link());
+      await saveOnce(f);
+      expect(heldRow(f)).toBe(ROW);
+      expect(shown(f).sort()).toEqual([ROW, OLDER].sort());
+      await f.host.onModuleDestroy();
+    });
+
+    it('an older row does not replace the alarm the engine already holds', async () => {
+      const rows: ReturnType<typeof ended>[] = [];
+      const { f, retired, links, save } = await site({ listRows: listOf(rows) });
+      await step(f, 'm1', 'v_an', 150);
+      const id = raisedId(f);
+      retired.push('m1');
+      await save();
+      rows.push(older());
+      links.push(link());
+      await saveOnce(f);
+      expect(heldRow(f)).toBe(id);
+      expect(shown(f)).toContain(OLDER);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a shelved one comes back too', async () => {
+      const { f, links } = await offAndStarted([ended({ shelvedUntil: new Date(T0 + 3_600_000) })]);
+      links.push(link());
+      await saveOnce(f);
+      expect(shown(f)).toContain(ROW);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('one still marked active is ended by the save that brings it back', async () => {
+      const { f, links } = await offAndStarted([
+        ended({ state: 'active', ackState: 'active_unacked', clearedAt: null }),
+      ]);
+      links.push(link());
+      await saveOnce(f);
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a hidden held reading is not brought back with them', async () => {
+      const held = ended({
+        id: OLDER,
+        kind: 'system',
+        ruleId: systemRuleUuid('sys.energy_held'),
+        level: '',
+        tagKey: null,
+        detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+      });
+      const { f, links } = await offAndStarted([ended(), held]);
+      links.push(link());
+      await saveOnce(f);
+      expect(shown(f)).toEqual([ROW]);
       await f.host.onModuleDestroy();
     });
 
@@ -6446,10 +6524,12 @@ describe('F-11: the alarms of a replaced meter', () => {
     const { f, retired, links, save } = await site();
     await step(f, 'm1', 'v_an', 150);
     const order: string[] = [];
+    const reconcile: unknown[] = [];
     for (const name of ['setReplacedDevices', 'setRules'] as const) {
       const real = (f.host.engine[name] as (...a: unknown[]) => unknown).bind(f.host.engine);
       jest.spyOn(f.host.engine, name).mockImplementation((...a: unknown[]) => {
         order.push(name);
+        if (name === 'setReplacedDevices') reconcile.push(a[2]);
         return real(...a) as never;
       });
     }
@@ -6458,6 +6538,8 @@ describe('F-11: the alarms of a replaced meter', () => {
     f.setRules([]); // the rule goes with the meter
     await save();
     expect(order.slice(0, 2)).toEqual(['setReplacedDevices', 'setRules']);
+    // left to `setRules`: on its own it would reconcile with the old rules
+    expect(reconcile[0]).toBe(false);
     // the removed rule's own drop-out changes nothing in the database: the row is no longer active by then
     expect(dropouts(f).find((d) => d[0] === raisedId(f))![1]).toBe('meter_replaced');
     await f.host.onModuleDestroy();
