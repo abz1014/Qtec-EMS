@@ -70,7 +70,11 @@ $apiPort = '3000'
 
 function Set-Result([string]$Step, [string]$Text) { $results[$Step] = $Text }
 
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says:
+# cleared for this run, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+    $env:PGHOSTADDR = $null; $env:PGSERVICE = $null
     if (-not $WhatIfPreference -and -not (Test-Elevated)) {
         Write-Host 'ERROR: run this in an elevated (Administrator) PowerShell. Use -WhatIf to preview (a full preview also needs elevation: the settings are readable by Administrators only).' -ForegroundColor Red
         exit 1
@@ -396,6 +400,7 @@ try {
         if ($stopped.Count -and -not $forward) { Set-Result 'Not running' "$($stopped -join ', ') (stopped before this run too). If an earlier run left them stopped, do not start them until that fault is fixed." }
     }
 } finally {
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
     $dbPw = $null
     if (-not $WhatIfPreference) { $t = Get-ManualStartNote $InstallRoot; if ($t) { $results['Start by hand'] = $t } }
     $t = Get-FutureDumpNote @($BackupDir, $CopyTo); if ($t) { $results['Future dumps'] = $t }

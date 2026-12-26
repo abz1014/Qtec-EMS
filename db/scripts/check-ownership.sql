@@ -75,6 +75,25 @@ rights (since, privileges, objects) AS (VALUES
 expected_rights (since, privilege, object) AS (
   SELECT r.since, p, o FROM rights r, unnest(string_to_array(r.privileges, ' ')) p, unnest(string_to_array(r.objects, ' ')) o
 ),
+-- whether each thing on the list is there at all: a missing table is named as such, not as a missing right
+listed (since, privilege, object, present) AS (
+  SELECT e.since, e.privilege, e.object, CASE split_part(e.object, ':', 1)
+       WHEN 'schema' THEN to_regnamespace(split_part(e.object, ':', 2)) IS NOT NULL
+       WHEN 'column' THEN EXISTS (SELECT 1 FROM pg_attribute a
+                                   WHERE a.attrelid = to_regclass(regexp_replace(split_part(e.object, ':', 2), '\.[^.]+$', ''))
+                                     AND a.attname = regexp_replace(e.object, '^.*\.', '') AND NOT a.attisdropped)
+       WHEN 'function' THEN EXISTS (SELECT 1 FROM pg_proc f JOIN pg_namespace n ON n.oid = f.pronamespace
+                                     WHERE n.nspname || '.' || f.proname = split_part(e.object, ':', 2))
+       ELSE to_regclass(regexp_replace(e.object, '^sequence:', '')) IS NOT NULL
+     END
+    FROM expected_rights e
+   WHERE e.since <= (SELECT max(version) FROM schema_migrations)
+),
+gone (name) AS (
+  SELECT DISTINCT CASE split_part(object, ':', 1) WHEN 'schema' THEN 'schema ' WHEN 'column' THEN 'column ' WHEN 'function' THEN 'function '
+                       WHEN 'sequence' THEN 'sequence ' ELSE 'table ' END || regexp_replace(object, '^(schema|sequence|function|column):', '')
+    FROM listed WHERE NOT present
+),
 held (name, who, has) AS (
   SELECT e.privilege || ' on ' || regexp_replace(e.object, '^(sequence|function|column):', ''), h.who,
      coalesce(CASE split_part(e.object, ':', 1)
@@ -88,10 +107,10 @@ held (name, who, has) AS (
                              WHERE n.nspname || '.' || f.proname = split_part(e.object, ':', 2))
        ELSE has_table_privilege(h.oid, to_regclass(e.object)::oid, e.privilege)
      END, false)
-    FROM expected_rights e
+    FROM listed e
    CROSS JOIN (SELECT 'group' AS who, (SELECT oid FROM pg_roles WHERE rolname = 'ems_app_rw') AS oid
                UNION ALL SELECT 'login', (SELECT r.oid FROM login JOIN pg_roles r ON r.rolname = login.name)) h
-   WHERE e.since <= (SELECT max(version) FROM schema_migrations)
+   WHERE e.present
 ),
 -- what the group lacks. The login owns the database on an installed site, so it has every right without the group:
 -- only a right that the login lacks too stops the start.
@@ -115,6 +134,9 @@ problems (line) AS (
     JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname IN ('public', 'app') AND t.tgenabled NOT IN ('O', 'A')
   HAVING count(*) > 0
+  UNION ALL SELECT 'missing from the database, so this copy is not complete: ' || array_to_string((array_agg(name ORDER BY name))[1:8], ', ')
+                   || CASE WHEN count(*) > 8 THEN ' and more' ELSE '' END
+    FROM gone HAVING count(*) > 0
   UNION ALL SELECT 'the group ems_app_rw does not exist on this server'
    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw') AND EXISTS (SELECT 1 FROM missing_rights WHERE login_lacks)
   UNION ALL SELECT 'rights of ems_app_rw are missing and the login ' || coalesce((SELECT name FROM login), '?') || ' does not have them itself ('
@@ -137,11 +159,11 @@ problems (line) AS (
 ),
 notes (line) AS (
   SELECT 'the group ems_app_rw does not exist on this server. The login ' || (SELECT name FROM login)
-         || ' has the rights itself, so the services can start: tell the developer'
+         || ' has the rights itself, so this alone does not stop the start: tell the developer'
    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw') AND NOT EXISTS (SELECT 1 FROM missing_rights WHERE login_lacks)
   UNION ALL SELECT 'rights of ems_app_rw are missing (' || count(*) || '): ' || array_to_string((array_agg(name ORDER BY name))[1:8], ', ')
                    || CASE WHEN count(*) > 8 THEN ' and more' ELSE '' END
-                   || '. The login ' || (SELECT name FROM login) || ' has them itself, so the services can start: tell the developer'
+                   || '. The login ' || (SELECT name FROM login) || ' has them itself, so this alone does not stop the start: tell the developer'
     FROM missing_rights WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw')
   HAVING count(*) > 0 AND NOT bool_or(login_lacks)
 )

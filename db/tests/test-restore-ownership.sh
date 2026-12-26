@@ -173,6 +173,14 @@ for right in "UPDATE (undone_at) ON app.meter_replacement|UPDATE on app.meter_re
   check "$dst"; said "^OK: " && said "note: rights of ems_app_rw are missing (1): ${right#*|}" || fail "a missing right is not noted: ${right%|*}"
   q "$dst" -c "GRANT ${right%|*} TO ems_app_rw"
 done
+check "$dst"; said "^OK: " || fail "not OK after the triggers and rights were put back"
+# a note next to a reason to stop must not say that the services can start
+q "$dst" -c "ALTER TABLE counter_reading DISABLE TRIGGER ems_note_shift_late" -c "REVOKE INSERT ON app.alarm FROM ems_app_rw"
+check "$dst"
+said "^NOT OK" && said "switched off: ems_note_shift_late" && said "note: rights of ems_app_rw are missing (1)" || fail "switched-off trigger with a missing group right"
+said "this alone does not stop the start" || fail "the note does not say that it is not the reason to stop"
+if said "services can start"; then fail "the note says the services can start although the check is NOT OK"; fi
+q "$dst" -c "ALTER TABLE counter_reading ENABLE TRIGGER ems_note_shift_late" -c "GRANT INSERT ON app.alarm TO ems_app_rw"
 # the login does not have the right either: a reason to stop
 q "$dst" -c "REVOKE INSERT ON app.alarm FROM ems_app_rw, $app"
 check "$dst"; said "^NOT OK" && said "does not have them itself (1): INSERT on app.alarm" || fail "a right the login lacks does not stop"
@@ -183,7 +191,10 @@ said "^NOT OK" && said "the group ems_app_rw does not exist" || fail "no group a
 q "$dst" -c "GRANT INSERT ON app.alarm TO ems_app_rw, $app"
 q "$dst" -v allow_nologin=1 -f "$work/nogroup.sql" >"$work/out"
 said "^OK: " && said "note: the group ems_app_rw does not exist" || fail "a missing group is not only a note"
-check "$dst"; said "^OK: " || fail "not OK after the triggers and rights were put back"
+q "$dst" -c "DROP TABLE app.kpi_denominator"
+check "$dst"
+said "^NOT OK" && said "missing from the database, so this copy is not complete: table app.kpi_denominator" || fail "a missing table is not named as one"
+if said "rights of ems_app_rw are missing"; then fail "a missing table is reported as missing rights"; fi
 q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
 said "^NOT OK" || fail "a login that may not sign in is accepted"
 said "may not sign in" || fail "no message about the login that may not sign in"
@@ -212,6 +223,9 @@ for var in PGHOSTADDR=192.0.2.1 PGSERVICE=e2t_elsewhere; do
   said "ready to start the services" || fail "restore with ${var%=*} set is not ready"
   q postgres -c "DROP DATABASE $dst"
 done
+
+env PGHOSTADDR=192.0.2.1 PGCONNECT_TIMEOUT=5 "$scripts/apply-migrations.sh" "$(dsn "$src")" up >"$work/out" 2>&1 ||
+  fail "apply-migrations.sh with PGHOSTADDR set"
 
 echo "2b. a restore that stops half way is never ready"
 fake_pg_restore
@@ -260,6 +274,18 @@ said "database address could not be read" || fail "restore: no general message f
 if "$scripts/backup.sh" -d "$scheme://postgres:apple@plum@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took an address with a bare @"; fi
 if said plum; then fail "backup: part of a password was printed"; fi
 said "database address could not be read" || fail "backup: no general message for a bare @"
+# psql reads # and ? in a password correctly: the real reason must show (restore refuses a ? before psql is called)
+for secret in 'kiwi#melon' 'kiwi?melon'; do
+  if "$scripts/backup.sh" -d "$scheme://postgres:$secret@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh reached a server that is not there"; fi
+  if said kiwi || said melon; then fail "backup: part of a password with # or ? was printed"; fi
+  said "onnection refused" || fail "backup: the real reason is hidden for a password with # or ?"
+  if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@127.0.0.1:1/postgres"; then fail "restore reached a server that is not there"; fi
+  if said kiwi || said melon; then fail "restore: part of a password with # or ? was printed"; fi
+  case "$secret" in
+    *'#'*) said "onnection refused" || fail "restore: the real reason is hidden for a password with #" ;;
+    *) said "unknown setting after the ?" || fail "restore: a password with a ? is not refused" ;;
+  esac
+done
 if "$scripts/backup.sh" -d "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took a badly written address"; fi
 if said FAKE; then fail "backup: a password with a badly written % was printed"; fi
 if "$scripts/backup.sh" -d "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh reached a server that is not there"; fi

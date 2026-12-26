@@ -15,6 +15,7 @@ $calls = @{
     'backup.ps1'         = @{ Dsn = $dsn; Dir = (Join-Path $base 'bk') }
     'restore.ps1'        = @{ Backup = $dump; AdminDsn = 'postgres://u@127.0.0.1:1/postgres'; Target = 'ems_t'; SkipChecksum = $true }
     'verify-restore.ps1' = @{ SourceDsn = $dsn; RestoredDsn = $dsn }
+    'apply-migrations.ps1' = @{ Dsn = $dsn; Direction = 'up' }   # the stand-in's answer makes it end in an error
 }
 # runs the script in this process, as the restore drill does, and returns what it threw
 function Invoke-Script([string]$name, [hashtable]$other = @{}) {
@@ -24,7 +25,7 @@ function Invoke-Script([string]$name, [hashtable]$other = @{}) {
 }
 
 Describe 'PGHOSTADDR and PGSERVICE do not reach psql, pg_dump or pg_restore, and are put back' {
-    foreach ($name in 'backup.ps1', 'restore.ps1', 'verify-restore.ps1') {
+    foreach ($name in 'backup.ps1', 'restore.ps1', 'verify-restore.ps1', 'apply-migrations.ps1') {
         It "$name" {
             $was = $env:PGHOSTADDR, $env:PGSERVICE
             try {
@@ -92,6 +93,45 @@ Describe 'no part of a password reaches an error message (made-up words)' {
         $r = Get-Reason 'verify-restore.ps1' 'SourceDsn' 'u:melon/grape' 'psql: error: invalid integer value "melon" for port'
         $r | Should Match 'database address could not be read'
         $r | Should Not Match 'melon|grape'
+    }
+}
+
+Describe 'verify-restore.ps1 keeps back what libpq says about an address it cannot read' {
+    foreach ($said in 'invalid percent-encoded token: FAKEword', 'unexpected character at position 9 in URI: FAKEword') {
+        It "$said" {
+            $env:E2_SAY = "psql: error: $said"
+            try { $r = Invoke-Script 'verify-restore.ps1' } finally { $env:E2_SAY = $null }
+            $r | Should Match 'database address could not be read'
+            $r | Should Not Match 'FAKEword'
+        }
+    }
+}
+
+# the real psql, so that what libpq itself prints is seen. Nothing listens on port 1.
+Describe 'a # or ? in a password: the real reason shows and nothing of the password (made-up words)' {
+    $real = Join-Path $base 'real'; $null = New-Item -ItemType Directory -Force -Path $real
+    Copy-Item -LiteralPath (Join-Path $tools 'pg_restore.cmd') -Destination $real
+    function Invoke-Real([string]$name, [string]$key, [string]$password) {
+        $a = $calls[$name].Clone(); $a[$key] = "postgres://u:$password@127.0.0.1:1/postgres"
+        $path = $env:PATH; $env:PATH = "$real;C:\Program Files\PostgreSQL\17\bin;$path"
+        try { $null = & (Join-Path $scripts $name) @a 6>&1; '' } catch { $_.Exception.Message } finally { $env:PATH = $path }
+    }
+    foreach ($password in 'kiwi#melon', 'kiwi?melon') {
+        It "verify-restore.ps1 with $password" {
+            $r = Invoke-Real 'verify-restore.ps1' 'SourceDsn' $password
+            $r | Should Match 'onnection refused'
+            $r | Should Not Match 'kiwi|melon'
+        }
+    }
+    It 'restore.ps1 with kiwi#melon' {
+        $r = Invoke-Real 'restore.ps1' 'AdminDsn' 'kiwi#melon'
+        $r | Should Match 'onnection refused'
+        $r | Should Not Match 'kiwi|melon'
+    }
+    It 'restore.ps1 refuses a password with a ? before psql, without showing it' {
+        $r = Invoke-Real 'restore.ps1' 'AdminDsn' 'kiwi?melon'
+        $r | Should Match 'unknown setting after the \?'
+        $r | Should Not Match 'kiwi|melon'
     }
 }
 

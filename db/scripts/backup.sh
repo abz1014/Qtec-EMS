@@ -37,9 +37,9 @@ mkdir -p "$dir"
 # psql quotes a piece of an address it cannot read, which can be the password: keep its text back and look first
 errs="$(mktemp)"; trap 'rm -f "$errs"' EXIT
 if ! db="$("$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$dsn" -c "SELECT current_database()" 2>"$errs")"; then
-  # libpq's words for an address it cannot read, or an unencoded @ / ? or # in the password
+  # libpq's words for an address it cannot read, or an unencoded @ or / in the password (psql reads # and ? correctly)
   if grep -qiE '(^|[^[:alnum:]_])URI([^[:alnum:]_]|$)|percent-encoded' "$errs" ||
-     { [[ "$dsn" =~ ^[a-z]+://[^:/?@]*:(.*)@ ]] && [[ "${BASH_REMATCH[1]}" =~ [@/?#] ]]; }; then
+     { [[ "$dsn" =~ ^[a-z]+://[^:/?@]*:(.*)@ ]] && [[ "${BASH_REMATCH[1]}" =~ [@/] ]]; }; then
     echo "the database address could not be read (check how it is written). Nothing was backed up." >&2
   else sed -E 's#(://[^:/@]*):[^@]*@#\1:****@#; s#([?\&]password=)[^\&]*#\1****#I' "$errs" >&2; fi
   exit 1
