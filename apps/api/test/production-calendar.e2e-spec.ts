@@ -246,6 +246,17 @@ describe('production calendar e2e (PostgreSQL)', () => {
     expect(stored).toMatchObject({ dayStart: '07:00', shifts: renamed });
   });
 
+  it('refuses an edit when only the day start of what was opened differs', async () => {
+    const from = addLabelDays(today, 35);
+    const made = await call('admin', 'POST', URL, input(from));
+    expect(made.status).toBe(201);
+    const url = `${URL}/${made.body.id}`;
+    // the same shifts and date: the first shift must start with the day, so no save can change the start alone
+    const was = input(from, '06:00');
+    const late = await call('admin', 'PUT', url, { ...input(from), was });
+    expect(late.status).toBe(409);
+  });
+
   it('two edits of one rule at the same time: one is saved, and the audit holds what it replaced', async () => {
     const from = addLabelDays(today, 40);
     const made = await call('admin', 'POST', URL, input(from));
