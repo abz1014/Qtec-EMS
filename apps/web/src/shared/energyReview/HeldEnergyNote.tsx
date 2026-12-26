@@ -170,7 +170,13 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   const text = props.short
     ? cardNoteText(view.held.length, view.waiting.length, view.tooMany)
     : full;
-  const said = heldFileText(view.held, view.waiting, opts) ?? (failed ? FILE_CHECK_FAILED : null);
+  // one of the two lists may have been read and not the other: the note says what it has, and that
+  const unread = failed && !loaded;
+  const fileText = heldFileText(view.held, view.waiting, opts);
+  const said =
+    [unread || (failed && !fileText) ? FILE_CHECK_FAILED : null, fileText]
+      .filter(Boolean)
+      .join(' ') || null;
   const { onText } = props;
   useEffect(() => {
     onText?.(said);
@@ -179,8 +185,9 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">
-      {text ?? CHECK_FAILED}{' '}
-      {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
+      {unread || !text ? CHECK_FAILED : null}
+      {unread && text ? ' ' : null}
+      {text} {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
     </p>
   );
 }
