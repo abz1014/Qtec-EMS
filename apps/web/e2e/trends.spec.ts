@@ -110,13 +110,14 @@ test.describe('site trends in mock mode', () => {
     });
   }
 
-  test('/trends/pf-reactive draws reactive power; power factor cannot be added up', async ({
+  test('/trends/pf-reactive draws reactive power and the power factor of the single main meter', async ({
     page,
   }) => {
     await page.goto('/trends/pf-reactive');
     const chips = page.locator('.trends-chip b');
     await expect(chips.nth(1)).toHaveText(/^[1-9][\d,]* kvar$/);
-    await expect(chips.nth(0)).toHaveText('-');
+    // the mock plant has one main meter, below its transformer
+    await expect(chips.nth(0)).toHaveText(/^[01]\.\d\d$/);
     await expect(page.locator('.trends-chart canvas')).toBeVisible();
   });
 });
