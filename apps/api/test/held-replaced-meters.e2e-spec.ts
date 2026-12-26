@@ -223,6 +223,47 @@ describe('held readings: replaced meters', () => {
     expect(await notes('b', 25, 30)).toEqual([heldLine(1, 'Compressor (PM-07)')]);
   });
 
+  it('leaves out a jump that begins exactly where the old meter ends', async () => {
+    await db.query('DELETE FROM energy_held');
+    await swap();
+    await hold('a', 30, 31);
+    const [item] = (await held('&deviceId=a')).items;
+    expect(item!.place).toEqual({ deviceId: null, since: null, until: t(30) });
+    expect(await listed('&deviceId=b')).toEqual([]);
+    expect(await notes('b')).toEqual([]);
+  });
+
+  it('names a meter once when the place has the name of the meter', async () => {
+    await swap();
+    await db.query(
+      `UPDATE app.hierarchy_node SET name = 'PM-07' WHERE site_id = 's9' AND id = 'place'`,
+    );
+    try {
+      const { items } = await held('&deviceId=a');
+      expect(items.find((h) => jumpName(h) === 'a10')!.deviceName).toBe('PM-07');
+      expect(await notes('a')).toEqual([heldLine(2, 'PM-07')]);
+    } finally {
+      await db.query(
+        `UPDATE app.hierarchy_node SET name = 'Compressor' WHERE site_id = 's9' AND id = 'place'`,
+      );
+    }
+  });
+
+  it('takes the name of a place from its own site, when another site has the same node id', async () => {
+    await swap();
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s1', 'place', NULL, 'site', 'Another site', NULL, false, '/s1/place/', 0)`,
+    );
+    try {
+      const { items } = await held('&deviceId=a');
+      expect(items.find((h) => jumpName(h) === 'a10')!.deviceName).toBe('Compressor (PM-07)');
+      expect(await notes('a')).toEqual([heldLine(2, 'Compressor (PM-07)')]);
+    } finally {
+      await db.query(`DELETE FROM app.hierarchy_node WHERE site_id = 's1' AND id = 'place'`);
+    }
+  });
+
   it('takes the meters of a chain one after the other, and ignores an undone link', async () => {
     await swap();
     await link('b', 'c', 55, 60);

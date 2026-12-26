@@ -429,6 +429,20 @@ describe('a note at a place with replaced meters', () => {
     expect(note()).toHaveTextContent('1 reading needs review (Compressor, 100 kWh)');
   });
 
+  it('keeps an old meter in a period that begins before it left', async () => {
+    await shown({ deviceIds: ['mtr-1'], from: left - 2 * HOUR, to: NOW });
+    expect(note()).toHaveTextContent(
+      '2 readings need review (Compressor (Old), Compressor, 200 kWh)',
+    );
+  });
+
+  it('counts a switched-off old meter of a place below the main meter as below it', async () => {
+    await shown({ mainIds: ['mtr-main'], treeIds: ['mtr-main', 'mtr-1'] });
+    expect(note()).toHaveTextContent(
+      '2 readings need review on meters below the main meter (Compressor (Old), Compressor).',
+    );
+  });
+
   it.each([
     ['ends before the change', left, false],
     ['runs over the change', left + HOUR, true],

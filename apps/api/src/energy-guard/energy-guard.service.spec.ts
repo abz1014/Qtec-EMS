@@ -1,6 +1,9 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import type { AppDbService } from '../app-db/app-db.service';
-import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import {
+  type MeterReplacementRepository,
+  UnsupportedMeterReplacementRepository,
+} from '../app-db/meter-replacement.repositories';
 import { HeldRow, PgEnergyReviewRepository } from '../app-db/pg-energy-review.repositories';
 import type { AppConfig } from '../config';
 import { EnergyGuardService, parseHeldId, toHeldEnergy } from './energy-guard.service';
@@ -161,5 +164,31 @@ describe('energy guard service', () => {
     for (const bad of ['', '7', '7.1', '0.1.2', 'a.1.2', '7.1.2.3', '7.-1.2']) {
       expect(() => parseHeldId(bad)).toThrow(BadRequestException);
     }
+  });
+});
+
+describe('energy guard service: the replacement links cannot be read', () => {
+  // never "no links": the list and the notes would give an old meter's jumps to the wrong place
+  const repo = {
+    list: () => Promise.resolve({ rows: [], total: 0 }),
+    nodeNames: () => Promise.resolve(new Map()),
+    heldInPeriod: () => Promise.resolve({ open: [], waiting: 0 }),
+  } as unknown as PgEnergyReviewRepository;
+  const service = new EnergyGuardService(
+    repo,
+    { dbEngine: 'postgres' } as AppConfig,
+    {
+      list: () => Promise.reject(new Error('links unreadable')),
+    } as unknown as MeterReplacementRepository,
+  );
+  const q = { deviceIds: ['m'], tagKeys: ['e_act_del'], from: new Date(0), to: new Date(1) };
+
+  it('fails the list', async () => {
+    await expect(service.list('open', 'cur_time', {}, 1, 50)).rejects.toThrow('links unreadable');
+  });
+
+  it('fails the note of a report', async () => {
+    await expect(service.reportNotes(q)).rejects.toThrow('links unreadable');
+    await expect(service.reportNotesInTime(q)).rejects.toThrow('links unreadable');
   });
 });
