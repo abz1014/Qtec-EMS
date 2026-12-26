@@ -71,6 +71,14 @@ Describe 'guards' {
         $t | Should Match 'QtechEmsApi'
         $t | Should Match 'postgresql-x64-17 \(every database on this PC stops with it\)'
     }
+    It 'does not say that a simulated run stops Windows services' {
+        $t = Get-StopListText 'postgresql-x64-17' -Simulated
+        $t | Should Match 'no Windows service is stopped'
+        $t | Should Not Match 'QtechEms'
+    }
+    It 'gives the full command to confirm a hand step, for any PowerShell window' {
+        Get-ConfirmCommand 'D:\a b\rehearsal\rehearsal.ps1' 'C:\runs\1' | Should Be 'powershell -ExecutionPolicy Bypass -File "D:\a b\rehearsal\rehearsal.ps1" -ConfirmStep -RunFolder "C:\runs\1"'
+    }
     It 'leaves the no data markers out of the duplicate readings' {
         $q = Get-DuplicateQuery "time >= 'a'"
         $q | Should Match "FROM counter_reading WHERE time >= 'a' AND quality <> 2"
@@ -231,6 +239,28 @@ Describe 'verdict: gaps' {
 }
 
 Describe 'sample file' {
+    function Read-Damaged([string]$text) {
+        $f = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid() + '.csv')
+        [IO.File]::WriteAllText($f, $text)
+        try { return Read-Samples $f } finally { Remove-Item -LiteralPath $f -Force }
+    }
+    $header = 'utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb'
+    $good = '2027-01-01T09:00:00.000Z,1,1798794000,1000,1,0,0,10,1,42,2000,100'
+    $next = '2027-01-01T09:02:00.000Z,1,1798794000,1000,1,3,0,10,0,,,100'
+    It 'skips a block of zeros left by a power cut and counts it' {
+        $r = Read-Damaged "$header`r`n$good`r`n$([string][char]0 * 200)`r`n$next`r`n"
+        $r.Skipped | Should Be 1
+        @($r.Samples).Count | Should Be 2
+        $r.Samples[1].buffer | Should Be '3'
+        $r.Samples[1].api | Should Be $false
+    }
+    It 'skips half a row, also one that would still read as a time and a number' {
+        foreach ($half in '2027-01-0', '2027-01-01T09:01:00.000Z,1,17', "2027-01-01T09:01:00.000Z,1,17$good") {
+            $r = Read-Damaged "$header`r`n$good`r`n$half`r`n`r`n$next`r`n"
+            $r.Skipped | Should Be 1
+            @($r.Samples).Count | Should Be 2
+        }
+    }
     It 'keeps the columns in place when the collector does not answer' {
         $row = ConvertTo-SampleRow @('t', 0, $null, $null, $null, $null, $null, $null, 1, 42, 100)
         $row.Split(',').Count | Should Be 11
@@ -363,6 +393,28 @@ Describe 'verdict: memory, health, counts, drills, overall' {
         $r = Test-Health @a -Samples (& $some 50)
         $r.verdict | Should Be 'NOT CHECKED'
         $r.detail | Should Match '50 of 100'
+    }
+    function New-Job($name, $interval, $ranMinutesAgo, $status = 'Success', $scheduled = $true) {
+        $last = $null; if ($null -ne $ranMinutesAgo) { $last = At (10080 - $ranMinutesAgo) }
+        [pscustomobject]@{ id = 1000; name = $name; intervalSeconds = $interval; scheduled = $scheduled; status = $status; lastSuccessUtc = $last }
+    }
+    function New-Jobs { @((New-Job 'ems_energy_recent_job' 300 3), (New-Job 'ems_energy_backfill_job' 86400 600), (New-Job 'ems_late_data_job' 900 10), (New-Job 'ems_shift_recount_job' 60 1)) }
+    function Get-JobResult($jobs, $minutes = 10080) { Test-Jobs -Jobs @($jobs) -StartUtc (At (10080 - $minutes)) -NowUtc (At 10080) }
+    It 'passes when the database ran its timed jobs by itself, and says when' {
+        $r = Get-JobResult (New-Jobs)
+        $r.verdict | Should Be 'PASS'
+        $r.detail | Should Match 'ems_energy_recent_job last ran 2027-01-08T08:57:00.000Z \(Success\)'
+    }
+    It 'fails when a timed job never ran, stopped running, failed, is switched off or is missing' {
+        foreach ($bad in @((New-Job 'x' 300 $null '')), @((New-Job 'x' 300 20000)), @((New-Job 'x' 300 500)), @((New-Job 'x' 300 3 'Failed')), @((New-Job 'x' 300 3 'Success' $false))) {
+            (Get-JobResult (@(New-Jobs) + $bad)).verdict | Should Be 'FAIL'
+        }
+        (Get-JobResult @(New-Jobs | Select-Object -Skip 1)).detail | Should Match 'ems_energy_recent_job is missing'
+        (Get-JobResult @()).verdict | Should Be 'FAIL'
+    }
+    It 'does not judge jobs that were not due in a run that short' {
+        $never = @(New-Jobs | ForEach-Object { $_.intervalSeconds = 86400; $_.lastSuccessUtc = $null; $_.status = ''; $_ })
+        (Get-JobResult $never 60).verdict | Should Be 'NOT CHECKED'
     }
     It 'fails a meter drill that is late, never restored, or hits other meters' {
         foreach ($ev in @(), @((Ev 12 'mtr-11' 'comm_fail')), @((Ev 10.1 'mtr-11' 'comm_fail')),
@@ -621,6 +673,7 @@ class Program {
             Wait-Exit $c.Run 90 | Should Be 3
             $log = Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw
             $log | Should Match 'drill 1: skipped, nobody confirmed'
+            $log | Should Match ([regex]::Escape((Get-ConfirmCommand $script $c.Dir)))
             $log | Should Match 'total time limit'
             @(Get-Content -LiteralPath (Join-Path $c.Dir 'sim-commands')) -contains 'q' | Should Be $true
         } finally { Remove-Case $c }
@@ -631,14 +684,18 @@ class Program {
         try {
             Wait-Exit $c.Run 90 | Should Be 3
             (@(Get-Content -LiteralPath (Join-Path $c.Dir 'hook.log')) -join ', ') | Should Be 'stop collector, start collector'
-            Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw | Should Match 'every database on this PC stops with it'
+            $log = Get-Content -LiteralPath (Join-Path $c.Dir 'rehearsal.log') -Raw
+            $log | Should Match 'no Windows service is stopped'
+            $log | Should Not Match 'every database on this PC'
         } finally { Remove-Case $c }
     }
     It 'deletes the saved login when the run is finished' {
         $c = Start-Case -Drills @() -MaxRunMinutes 120 -EndUtc (Format-Utc ([datetime]::UtcNow))
+        # what a power cut can leave at the end of samples.csv: zeros with no line end
+        [IO.File]::WriteAllText((Join-Path $c.Dir 'samples.csv'), "utc,up,start,rss,dbup,buffer,dropped,online,api,apipid,apirss,scriptmb`r`n" + ([string][char]0 * 60))
         try {
             Wait-Exit $c.Run 90 | Should Be 1
-            Test-Path -LiteralPath (Join-Path $c.Dir 'result.md') | Should Be $true
+            Get-Content -LiteralPath (Join-Path $c.Dir 'result.md') -Raw | Should Match 'Unreadable samples skipped: 1'
             Test-Path -LiteralPath (Join-Path $c.Dir 'api-login.dat') | Should Be $false
         } finally { Remove-Case $c }
     }

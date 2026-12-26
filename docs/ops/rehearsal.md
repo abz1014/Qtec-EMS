@@ -36,14 +36,14 @@ The simulated meters are inside the PC, so unplugging the real network cable mus
    Set-ExecutionPolicy -Scope Process Bypass
    ```
 
-4. Write the meter settings file for the rehearsal. The database name must be `ems_rehearsal` (or start with `ems_rehearsal_`) and the database must be new and empty.
+4. Write the meter settings file for the rehearsal. The database name must be `ems_rehearsal` (or start with `ems_rehearsal_`). Do not create the database yourself: the installer in step 5 creates it. It must not hold data already.
 
    ```powershell
    New-Item -ItemType Directory -Force C:\rehearsal
    .\rehearsal\rehearsal.ps1 -Database ems_rehearsal -WriteSiteConfig C:\rehearsal\site.yaml
    ```
 
-5. Install with that file (see [install.md](install.md)), then create an administrator:
+5. Install with that file (see [install.md](install.md); `D:\Backups\ems` or a folder on another local drive), then create an administrator:
 
    ```powershell
    .\install\install.ps1 -DbName ems_rehearsal -CollectorConfig C:\rehearsal\site.yaml -BackupDir D:\Backups\ems
@@ -80,12 +80,14 @@ The script refuses to start when the computer name is wrong, the database is not
 
 The window shows a yellow banner `A PERSON IS NEEDED` and beeps. The other drills go on while it waits.
 
-- **Power:** pull the power cable, wait one minute, plug it in, start the PC and **sign in as the same user**. A window opens by itself and the rehearsal goes on. You confirm nothing: the script sees that the PC restarted. It counts as a power cut only if Windows recorded an unexpected shutdown; else the drill is `NOT CHECKED`. The whole outage, until the run goes on, may last 30 minutes at most; else it is a `FAIL`.
+- **Power:** pull the power only while no other drill runs (the window says when one starts and when it is put back). Pull the power cable, wait one minute, plug it in, start the PC and **sign in as the same user**. A window opens by itself and the rehearsal goes on. You confirm nothing: the script sees that the PC restarted. It counts as a power cut only if Windows recorded an unexpected shutdown; else the drill is `NOT CHECKED`. The whole outage, until the run goes on, may last 30 minutes at most; else it is a `FAIL`.
 - **Cable:** unplug the network cable, wait 5 minutes, plug it in, then in a second PowerShell window:
 
   ```powershell
-  .\rehearsal\rehearsal.ps1 -ConfirmStep
+  powershell -ExecutionPolicy Bypass -File "<release folder>\rehearsal\rehearsal.ps1" -ConfirmStep -RunFolder "<run folder>"
   ```
+
+  The window with the banner prints this command with both folders filled in: copy it from there.
 
 The cable drill is confirmed by a person, not measured.
 
@@ -93,7 +95,13 @@ A hand drill nobody does is shown as `NOT CHECKED` and the result is `INCOMPLETE
 
 ## If the window was closed
 
-Open PowerShell as Administrator and run `.\rehearsal\rehearsal.ps1 -Resume`. A drill that was cut off is put right and run once more.
+Open PowerShell as Administrator and run this (put in the release folder):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "<release folder>\rehearsal\rehearsal.ps1" -Resume
+```
+
+A drill that was cut off is put right and run once more.
 
 **After a hung step, a killed script or a closed window the services may still be stopped.** Run `-Resume` (it starts them), or start them yourself in Windows "Services". A run that ended by one of its own limits is not finished: it also starts again at the next sign-in.
 
@@ -118,6 +126,7 @@ At the end the window shows each check and one line `OVERALL`. The same is in `C
 | Buffer lost no rows / empty at the end | readings kept on disk while the database was away all reached the database |
 | Collector memory / API memory flat | neither program slowly used more and more memory |
 | Only simulated meters | no other meter appeared in the database |
+| The database ran its timed jobs by itself | the jobs that work out the energy figures ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged |
 | No duplicates | no reading or event is stored twice. Two readings of one value less than 1 s apart count as doubled; "no data" markers are not readings |
 | No gaps | no missing minutes, except where the drill switched the meters or collector off |
 | No counter reset, no bad values | the readings are clean |
@@ -158,7 +167,7 @@ If the meters go silent between the last 2-second read and the full minute, the 
 blocks of every meter (4 per PM5500) before it counts any failure. So the worst case is about
 `meters x 12 s + meters x 9 s`: about 210 s for 10 meters, 250 s for 12 and 420 s for 20. At another moment
 it is about `meters x 9 s`. Meanwhile the meters are still shown as online. A "line down" drill that fails
-on the 300 s limit with more than 12 meters can therefore be this, and not a fault of the installation.
+on the 300 s limit with 15 meters or more can therefore be this, and not a fault of the installation.
 A short test whose silence is shorter than the limit and sees no "line down" says NOT CHECKED.
 
 ### The script always ends by itself
@@ -174,7 +183,7 @@ simulator, database queries) ends with it, also when its window is closed or it 
 | Memory of the script itself | 1024 MB | `-MaxMemoryMB` |
 
 A short test run (`-SimulateServices`) also ends when the program that started it is gone. The column
-`scriptmb` in `samples.csv` shows the script's own memory. After an end by a limit, read the log, then
+`scriptmb` in `samples.csv` shows the script's own memory. A row of that file damaged by a power cut is skipped, and the result says how many were. After an end by a limit, read the log, then
 `-Resume` continues the run.
 
 ### How the energy is compared
@@ -187,4 +196,4 @@ The drill lengths are those in the table at the top. The run is 7 days (`-Days`)
 
 Tests: `Invoke-Pester tools\rehearsal` (the Pester 3 that comes with Windows; CI does not run it).
 
-A short run without touching any Windows service, on a throwaway database: `-Run -SimulateServices -Days 2 -MinutesPerDay 8`, with `-ServiceHook <script>` that stops and starts your own processes. Its result file says `SIMULATED RUN`. Without a hook the collector, API and database drills are `NOT CHECKED`.
+A short run without touching any Windows service, on a throwaway database: `-Run -SimulateServices -Days 2 -MinutesPerDay 8`, with `-ServiceHook <script>` that stops and starts your own processes. Its result file says `SIMULATED RUN`. Without a hook the collector, API and database drills are `NOT CHECKED`. A simulated run ends `INCOMPLETE` at best, because the power drill needs a real power cut.

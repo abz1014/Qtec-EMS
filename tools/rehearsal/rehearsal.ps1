@@ -197,7 +197,7 @@ if ($problems.Count) {
 if (-not $RunFolder) {
     $RunFolder = Join-Path $DataRoot (Get-Date -Format 'yyyyMMdd-HHmm')
     $null = New-Item -ItemType Directory -Force -Path $RunFolder
-    Set-Content -LiteralPath (Join-Path $DataRoot 'latest.txt') -Value $RunFolder -Encoding UTF8
+    Write-Flushed (Join-Path $DataRoot 'latest.txt') "$RunFolder`r`n"
 } else { $null = New-Item -ItemType Directory -Force -Path $RunFolder }
 $RunFolder = (Resolve-Path -LiteralPath $RunFolder).Path
 $StateFile = Join-Path $RunFolder 'state.json'
@@ -319,9 +319,15 @@ function Test-ApiHealth {
 $script:ApiSession = $null
 function Connect-Api {
     $file = Join-Path $RunFolder 'api-login.dat'
-    if (Test-Path -LiteralPath $file) { $secure = (Get-Content -LiteralPath $file -TotalCount 1) | ConvertTo-SecureString }
-    elseif ($ApiPasswordFile) { $secure = ConvertTo-SecureString ((Get-Content -LiteralPath $ApiPasswordFile -TotalCount 1).Trim()) -AsPlainText -Force }
-    else { $secure = Read-Host -Prompt "Password of the EMS user '$ApiUser'" -AsSecureString }
+    $secure = $null; $saved = $false
+    if (Test-Path -LiteralPath $file) {
+        try { $secure = (Get-Content -LiteralPath $file -TotalCount 1) | ConvertTo-SecureString -ErrorAction Stop; $saved = [bool]$secure }
+        catch { Log 'the saved login cannot be read' }
+    }
+    if (-not $saved) {
+        if ($ApiPasswordFile) { $secure = ConvertTo-SecureString ((Get-Content -LiteralPath $ApiPasswordFile -TotalCount 1).Trim()) -AsPlainText -Force }
+        else { $secure = Read-Host -Prompt "Password of the EMS user '$ApiUser'" -AsSecureString }
+    }
     $plain = (New-Object Net.NetworkCredential('', $secure)).Password
     try {
         $body = @{ username = $ApiUser; password = $plain } | ConvertTo-Json -Compress
@@ -330,7 +336,7 @@ function Connect-Api {
     } finally { $plain = $null; $body = $null }
     $script:ApiSession = $s
     # kept encrypted for this Windows user on this PC, so the run can continue after a restart
-    ConvertFrom-SecureString $secure | Set-Content -LiteralPath $file -Encoding ascii
+    if (-not $saved) { Write-Flushed $file (ConvertFrom-SecureString $secure) }
 }
 function Get-Api([string]$path) {
     $url = "http://127.0.0.1:$ApiPort/api/v1$path"
@@ -469,10 +475,12 @@ function Step-Drills {
         Write-Host ''
         Write-Host '#############################  A PERSON IS NEEDED  #############################' -ForegroundColor Yellow
         if ($next.kind -eq 'power') {
-            Log 'PULL THE POWER CABLE of this PC now. Wait one minute, plug it in, start the PC and sign in as the same user.'
+            Log 'PULL THE POWER CABLE of this PC, only while no other drill runs (this window says when one starts and when it is put back).'
+            Log 'Wait one minute, plug it in, start the PC and sign in as the same user.'
         } else {
             Log 'UNPLUG THE NETWORK CABLE of this PC now, wait 5 minutes, plug it back in.'
-            Log "Then confirm, in a second PowerShell window: .\rehearsal.ps1 -ConfirmStep -RunFolder '$RunFolder'"
+            Log 'Then confirm, in a second PowerShell window, with this command:'
+            Log (Get-ConfirmCommand $PSCommandPath $RunFolder)
         }
         [console]::Beep(880, 700)
         return
@@ -492,6 +500,7 @@ function ConvertFrom-Epoch([string]$s) { [datetime]::SpecifyKind([datetime]'1970
 function Get-HourFloor([datetime]$t) { New-Object DateTime($t.Year, $t.Month, $t.Day, $t.Hour, 0, 0, [DateTimeKind]::Utc) }
 
 $script:EnergyRows = @()
+$script:SkippedSamples = 0
 function Get-Checks {
     $start = ConvertTo-Utc $state.startUtc
     $end = ConvertTo-Utc $state.endUtc
@@ -500,9 +509,10 @@ function Get-Checks {
     $drills = @($state.drills)
     $checks = @()
 
-    $samples = @(Import-Csv -LiteralPath $SamplesFile | ForEach-Object {
-            [pscustomobject]@{ utc = ConvertTo-Utc $_.utc; up = ($_.up -eq '1'); start = $_.start; rss = $_.rss; buffer = $_.buffer; dropped = $_.dropped; api = ($_.api -eq '1'); apipid = $_.apipid; apirss = $_.apirss }
-        } | Where-Object { $_.utc -ge $start -and $_.utc -le $end })
+    $read = Read-Samples $SamplesFile
+    $script:SkippedSamples = $read.Skipped
+    if ($read.Skipped) { Log "$($read.Skipped) unreadable row(s) of samples.csv skipped" }
+    $samples = @($read.Samples | Where-Object { $_.utc -ge $start -and $_.utc -le $end })
 
     $checks += Test-Health -Id 'collector' -Name 'Collector answering outside the drills' -StartUtc $start -EndUtc $end -Limits $lim -Drills $drills -Kinds @('collector', 'power') `
         -Samples @($samples | ForEach-Object { [pscustomobject]@{ utc = $_.utc; ok = $_.up } })
@@ -564,6 +574,20 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
         $checks += New-Check 'energy' "Energy from the API equals what the simulators counted" 'NOT CHECKED' "the API did not answer: $($_.Exception.Message)"
     }
 
+    try {
+        $jobRows = Invoke-Sql @"
+SELECT j.job_id, j.proc_name, extract(epoch FROM j.schedule_interval), j.scheduled, coalesce(s.last_run_status, ''),
+       CASE WHEN isfinite(s.last_successful_finish) THEN extract(epoch FROM s.last_successful_finish) END
+  FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id)
+ WHERE j.job_id >= 1000 ORDER BY j.job_id;
+"@
+        $jobs = @($jobRows | ForEach-Object { [pscustomobject]@{ id = $_[0]; name = $_[1]; intervalSeconds = [double]::Parse($_[2], [Globalization.CultureInfo]::InvariantCulture)
+                    scheduled = ($_[3] -eq 't'); status = $_[4]; lastSuccessUtc = $(if ($_[5]) { ConvertFrom-Epoch $_[5] } else { $null }) } })
+        $checks += Test-Jobs -Jobs $jobs -StartUtc $start -NowUtc ([datetime]::UtcNow)
+    } catch {
+        $checks += New-Check 'jobs' 'The database ran its timed jobs by itself' 'NOT CHECKED' "the jobs could not be read: $($_.Exception.Message)"
+    }
+
     $evRows = Invoke-Sql "SELECT extract(epoch FROM time), device_id, kind FROM event WHERE kind IN ('comm_fail','comm_restored','line_down','line_restored') AND $inRun ORDER BY time LIMIT 100000;"
     $events = @($evRows | ForEach-Object { [pscustomobject]@{ utc = ConvertFrom-Epoch $_[0]; device = $_[1]; kind = $_[2] } })
     foreach ($d in $drills) { $checks += Test-DrillResult -Drill $d -Events $events -MaxBufferRows (Get-DrillBufferRows $d $samples) -Limits $lim }
@@ -588,7 +612,7 @@ try {
         foreach ($n in 'Database', 'InstallFolder', 'Days', 'Meters', 'ApiPort', 'HealthPort', 'SimPort', 'ControlPort', 'DbHost', 'DbPort', 'DbUser',
             'DbPasswordFile', 'DbService', 'PsqlPath', 'SimExe', 'ApiUser', 'ApiPasswordFile', 'ServiceHook', 'MinutesPerDay', 'MaxRunMinutes', 'MaxMemoryMB', 'StepTimeoutSeconds') { $settings[$n] = Get-Variable -Name $n -ValueOnly }
         Log "rehearsal ($mode) in $RunFolder"
-        Log (Get-StopListText $DbService)
+        Log (Get-StopListText $DbService -Simulated:($mode -eq 'Simulated'))
         Set-Step 'start of the run'
         Start-Sim
         # a short test compares whole hours that begin before the first mark, so the meters stay still from the start
@@ -626,7 +650,9 @@ try {
         $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime()
         $r = Resolve-Resume -State $state -NowUtc ([datetime]::UtcNow) -BootUtc $boot -UnexpectedShutdown (Test-UnexpectedShutdown $boot)
         Log 'rehearsal continues'
-        Log (Get-StopListText $DbService)
+        Log (Get-StopListText $DbService -Simulated:($mode -eq 'Simulated'))
+        # a power cut can leave samples.csv without a line end: the next sample starts on its own line
+        if (Test-Path -LiteralPath $SamplesFile) { Add-Content -LiteralPath $SamplesFile -Value '' -Encoding ascii }
         foreach ($msg in $r.Messages) { Log $msg }
         Start-Sim
         Restore-All $r.Restore
@@ -669,9 +695,9 @@ try {
     Set-Step 'working out the result'
     $checks = Get-Checks
     $overall = Get-OverallVerdict $checks
-    $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc }
-    Set-Content -LiteralPath (Join-Path $RunFolder 'result.md') -Value (New-ResultText -Checks $checks -Info $info -Limits $lim -EnergyRows $script:EnergyRows) -Encoding UTF8
-    [ordered]@{ overall = $overall; mode = $mode; checks = $checks; energy = @($script:EnergyRows); limits = $lim } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Encoding UTF8
+    $info = @{ Mode = $mode; Computer = $env:COMPUTERNAME; Database = $Database; Meters = $Meters; Days = $Days; Start = $state.startUtc; End = $state.endUtc; Skipped = $script:SkippedSamples }
+    Write-Flushed (Join-Path $RunFolder 'result.md') (New-ResultText -Checks $checks -Info $info -Limits $lim -EnergyRows $script:EnergyRows)
+    Write-Flushed (Join-Path $RunFolder 'result.json') ([ordered]@{ overall = $overall; mode = $mode; checks = $checks; energy = @($script:EnergyRows); limits = $lim; skippedSamples = $script:SkippedSamples } | ConvertTo-Json -Depth 5)
     $state.finished = $true
     Save-State
     Remove-Item -LiteralPath (Join-Path $RunFolder 'api-login.dat'), (Join-Path $RunFolder 'query.sql') -Force -ErrorAction SilentlyContinue

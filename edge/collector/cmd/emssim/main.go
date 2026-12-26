@@ -23,7 +23,7 @@
 //
 // -control <loopback addr> (default off) serves the same commands over TCP, one
 // line per command, one reply line "ok ..." or "err ...". -state <file>
-// persists the energy counters every 10 s and on exit and loads them at start.
+// persists the energy counters every second and on exit and loads them at start.
 //
 // -incomer <unit> (default off) makes that unit the site incomer: its kW and
 // energy follow the other units so they are always 95-97 % of it (3-5 % losses).

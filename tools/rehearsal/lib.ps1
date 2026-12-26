@@ -178,10 +178,17 @@ function Get-GuardProblems {
     return , @($p)
 }
 
-# What a real run switches off. Printed before the run starts.
+# What a run switches off. Printed before the run starts.
 function Get-StopListText {
-    param([string]$DbService)
+    param([string]$DbService, [switch]$Simulated)
+    if ($Simulated) { return 'SIMULATED RUN: no Windows service is stopped or started.' }
     return "This run stops and starts again: the service QtechEmsCollector, the service QtechEmsApi and the database service $DbService (every database on this PC stops with it)."
+}
+
+# The command a person types to confirm a hand step. It works in any PowerShell window, in any folder.
+function Get-ConfirmCommand {
+    param([string]$ScriptPath, [string]$RunFolder)
+    return "powershell -ExecutionPolicy Bypass -File `"$ScriptPath`" -ConfirmStep -RunFolder `"$RunFolder`""
 }
 
 # Readings and events that are there twice. Quality 2 rows are "no data" markers, not readings: the collector
@@ -294,13 +301,19 @@ function ConvertTo-Utc {
 function Format-Utc { param([datetime]$Value) $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', $script:Ci) }
 
 # ---------------------------------------------------------------- state file
+# Writes a text file and waits until it is on the disk, so a power cut cannot leave it empty.
+function Write-Flushed {
+    param([Parameter(Mandatory = $true)][string]$File, [Parameter(Mandatory = $true)][string]$Text)
+    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($Text)
+    $fs = New-Object IO.FileStream($File, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+}
+
 # Written so that a power cut cannot lose it: flushed to the disk, and the copy before is kept beside it.
 function Save-RunState {
     param([Parameter(Mandatory = $true)]$State, [Parameter(Mandatory = $true)][string]$File)
-    $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes(($State | ConvertTo-Json -Depth 6))
     $tmp = "$File.tmp"
-    $fs = New-Object IO.FileStream($tmp, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    try { $fs.Write($bytes, 0, $bytes.Length); $fs.Flush($true) } finally { $fs.Dispose() }
+    Write-Flushed $tmp ($State | ConvertTo-Json -Depth 6)
     for ($try = 1; ; $try++) {
         try {
             if ([IO.File]::Exists($File)) { [IO.File]::Replace($tmp, $File, "$File.bak") } else { [IO.File]::Move($tmp, $File) }
@@ -525,6 +538,52 @@ function Test-Health {
     return New-Check $Id $Name 'PASS' "$(@($Samples).Count) samples"
 }
 
+# samples.csv after a power cut can hold a block of zeros or half a row. A row that is not a whole sample is
+# skipped and counted; the checks judge what is missing.
+function Read-Samples {
+    param([Parameter(Mandatory = $true)][string]$File)
+    $samples = @(); $skipped = 0
+    $number = '-?\d+(\.\d+)?([eE][+-]?\d+)?'
+    $row = "^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z,[01],($number)?,($number)?,($number)?,($number)?,($number)?,($number)?,[01],(\d+)?,(\d+)?,\d*$"
+    foreach ($line in @(Get-Content -LiteralPath $File)) {
+        # Length, not -eq '': PowerShell calls a line of zero bytes equal to an empty one
+        if ($line.Length -eq 0 -or $line.StartsWith('utc,', [StringComparison]::Ordinal)) { continue }
+        if ($line -cnotmatch $row) { $skipped++; continue }
+        $f = $line.Split(',')
+        try { $utc = ConvertTo-Utc $f[0] } catch { $skipped++; continue }
+        $samples += [pscustomobject]@{ utc = $utc; up = ($f[1] -eq '1'); start = $f[2]; rss = $f[3]; buffer = $f[5]; dropped = $f[6]; api = ($f[8] -eq '1'); apipid = $f[9]; apirss = $f[10] }
+    }
+    return @{ Samples = @($samples); Skipped = $skipped }
+}
+
+# The timed jobs of the database (energy figures, roll-ups, clean-up). They have to run by themselves: a job
+# somebody starts by hand is not recorded. Jobs: {id, name, intervalSeconds, scheduled, status, lastSuccessUtc}.
+function Test-Jobs {
+    param([AllowEmptyCollection()][object[]]$Jobs, [datetime]$StartUtc, [datetime]$NowUtc)
+    $title = 'The database ran its timed jobs by itself'
+    $bad = @(); $seen = @(); $judged = 0
+    $names = @($Jobs | Where-Object { $_ } | ForEach-Object { $_.name })
+    foreach ($n in 'ems_energy_recent_job', 'ems_energy_backfill_job', 'ems_late_data_job', 'ems_shift_recount_job') {
+        if ($names -notcontains $n) { $bad += "$n is missing" }
+    }
+    foreach ($j in @($Jobs)) {
+        if (-not $j) { continue }
+        $who = "$($j.name) (job $($j.id))"
+        $when = if ($j.lastSuccessUtc) { Format-Utc $j.lastSuccessUtc } else { 'never' }
+        $seen += "$($j.name) last ran $when$(if ($j.status) { " ($($j.status))" })"
+        if (-not $j.scheduled) { $bad += "$who is switched off"; continue }
+        if ($j.status -eq 'Failed') { $bad += "$who failed on its last run"; continue }
+        # a job that runs less often than the run is long need not have run
+        if ($j.intervalSeconds -ge ($NowUtc - $StartUtc).TotalSeconds) { continue }
+        $judged++
+        if (-not $j.lastSuccessUtc -or $j.lastSuccessUtc -lt $StartUtc) { $bad += "$who never ran during the run" }
+        elseif (($NowUtc - $j.lastSuccessUtc).TotalSeconds -gt [math]::Max(3600, 2 * $j.intervalSeconds)) { $bad += "$who has not run since $when" }
+    }
+    if ($bad.Count) { return New-Check 'jobs' $title 'FAIL' (($bad | Select-Object -First 10) -join '; ') }
+    if (-not $judged) { return New-Check 'jobs' $title 'NOT CHECKED' 'no timed job was due in a run this short' }
+    return New-Check 'jobs' $title 'PASS' ($seen -join '; ')
+}
+
 # The most rows the collector held in its buffer while this drill ran. Samples: {utc, buffer}.
 function Get-DrillBufferRows {
     param($Drill, [object[]]$Samples)
@@ -612,6 +671,7 @@ function New-ResultText {
     $t = @("# Rehearsal result: $overall", '')
     if ($Info.Mode -ne 'Real') { $t += @('**SIMULATED RUN. Services were not touched. This is not evidence for the rehearsal.**', '') }
     foreach ($k in @('Mode', 'Computer', 'Database', 'Meters', 'Days', 'Start', 'End')) { $t += "- ${k}: $($Info[$k])" }
+    if ($Info['Skipped']) { $t += "- Unreadable samples skipped: $($Info['Skipped'])" }
     $t += @('', '| Result | Check | Detail |', '|---|---|---|')
     foreach ($c in @($Checks)) { $t += "| $($c.verdict) | $($c.name) | $($c.detail -replace '\|', '/') |" }
     $rows = @($EnergyRows | Where-Object { $_ })
