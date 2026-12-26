@@ -317,7 +317,7 @@ function Tiles() {
   const h = useHierarchy(siteId, { enabled: !!siteId });
   const tariff = useTariffDoc();
   const weather = useWeatherLocation();
-  const kpi = useKpiEntryCount();
+  const kpi = useKpiEntryCount(siteId);
   const calendar = useProductionCalendar();
   const billing = useBilling(siteId);
   const supplyNames = useMemo(

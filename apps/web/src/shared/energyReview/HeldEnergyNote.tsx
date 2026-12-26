@@ -120,7 +120,10 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
         : new Date(Math.floor(props.from / HOUR) * HOUR).toISOString(),
   });
   const pending = usePendingScan(props.siteId);
-  const failed = [open.error, pending.error].some((e) => e instanceof ApiError && e.status >= 500);
+  // no answer at all counts as a failed check; a refusal (below 500) does not
+  const failed = [open.error, pending.error].some(
+    (e) => !!e && !(e instanceof ApiError && e.status < 500),
+  );
   const main = props.deviceIds ? null : props.mainIds;
   const scoped = inScope(props);
   const keep = (h: HeldEnergy) =>
