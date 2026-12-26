@@ -17,7 +17,7 @@
 .EXAMPLE
   .\rehearsal.ps1 -Database ems_rehearsal -WriteSiteConfig C:\rehearsal\site.yaml      # before installing
   .\rehearsal.ps1 -Database ems_rehearsal -ApiUser admin                               # dry run
-  .\rehearsal.ps1 -Database ems_rehearsal -ApiUser admin -Run -ConfirmComputerName $env:COMPUTERNAME
+  .\rehearsal.ps1 -Database ems_rehearsal -ApiUser admin -Run -ConfirmComputerName NAME-OF-THIS-PC
   .\rehearsal.ps1 -ConfirmStep                                                         # "I did the hand step"
   .\rehearsal.ps1 -Resume                                                              # after a closed window
 #>

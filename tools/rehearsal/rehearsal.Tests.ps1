@@ -667,6 +667,14 @@ Describe 'the script itself' {
     }
 }
 
+Describe 'the examples' {
+    It 'never fill in the PC name for the person, in the script or in the guide' {
+        foreach ($f in 'rehearsal.ps1', '..\..\docs\ops\rehearsal.md') {
+            Get-Content -LiteralPath (Join-Path $PSScriptRoot $f) -Raw -Encoding UTF8 | Should Not Match '-ConfirmComputerName\s+\$'
+        }
+    }
+}
+
 Describe 'the script reads database rows' {
     # these return their rows as one array: piped straight on, the next step would get all rows as one
     It 'never pipes a database answer on before putting it in a variable or brackets' {
