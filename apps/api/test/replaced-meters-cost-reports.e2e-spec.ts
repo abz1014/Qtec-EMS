@@ -1,6 +1,7 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Client } from 'pg';
 import { createApp } from '../src/app.factory';
+import { ReportPortsService } from '../src/reports/report-ports.service';
 import { LINKS_KEPT_MS } from '../src/history/stats.service';
 import { Fixture, createFixture } from './db-fixture';
 import { setRates, type Send } from './tariff-save';
@@ -435,6 +436,100 @@ describe('replaced meters: cost and reports', () => {
       .notes;
     expect(later).toContain('a: not at the place in this period.');
     expect(later.filter((n) => /comm lost|partial/.test(n))).toEqual([]);
+  });
+
+  it('a place changed twice, the middle meter picked alone: before it came it is not there, and its own time is whole', async () => {
+    await tree('c');
+    await links([
+      ['a', 'b', iso(at('2026-11-05T06:00:00+05:00')), iso(at('2026-11-05T06:00:00+05:00'))],
+      ['b', 'c', iso(at('2026-11-12T18:00:00+05:00')), iso(at('2026-11-12T18:00:00+05:00'))],
+    ]);
+    const alone = [{ kind: 'device', id: 'b' }];
+    const flags = (notes: string[]) => notes.filter((n) => /comm lost|partial|not at/.test(n));
+    // 1 to 4 November: it was not there yet
+    const before = await report('co2', day('2026-11-01'), day('2026-11-05'), alone);
+    expect(flags(before.notes)).toEqual(['b: not at the place in this period.']);
+    // 4 to 6 November: it came at 06:00 on the 5th, and all of that time has data
+    const own = await report('co2', day('2026-11-04'), day('2026-11-07'), alone);
+    expect(num(kpi(own, 'Energy basis'))).toBe(42 * 60 * RATE['b']!);
+    expect(flags(own.notes)).toEqual([]);
+    const month = await get(
+      `/energy/nodes?grain=month&deviceId=b&${q(day('2026-11-01'), day('2026-11-08'))}`,
+    );
+    expect([month.devices[0].total, month.devices[0].coverage]).toEqual([66 * 60 * RATE['b']!, 1]);
+  });
+
+  it('a warning of a place that comes with every read of it is said once', async () => {
+    await tree('c');
+    await links(CHAIN);
+    await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'a' AND key = 'e_act_del'`);
+    try {
+      // more than 62 days: the cost reads the meter in two parts
+      const c = await cost(day('2026-09-01'), day('2026-11-12'));
+      expect(c.warnings.filter((w: string) => w.includes('cannot be added'))).toHaveLength(1);
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'a' AND key = 'e_act_del'`);
+    }
+  });
+
+  it('a meter used again elsewhere is named only when its node is chosen', async () => {
+    await tree('c', 'a');
+    await links(CHAIN, false);
+    const line = '"a" was replaced on 1 Nov 00:00; what it measured after that is not counted at "left".';
+    const [from, to] = [day('2026-10-31'), day('2026-11-03')];
+    const said = (lines: string[]) => lines.filter((w) => w === line).length;
+    for (const [node, times] of [
+      ['feeder', 0],
+      ['left', 1],
+      ['main', 1],
+    ] as const) {
+      const c = await cost(from, to, `&nodeIds=${node}`);
+      const r = await report('co2', from, to, [{ kind: 'node', id: node }]);
+      expect([node, said(c.warnings), said(r.notes)]).toEqual([node, times, times]);
+    }
+    const x = await report('co2', from, to, [{ kind: 'device', id: 'x' }]);
+    expect(said(x.notes)).toBe(0);
+  });
+
+  it('a report sees only the links and old meters of its own site', async () => {
+    await tree('c');
+    await links(CHAIN);
+    await db.query(`INSERT INTO site (id, name) VALUES ('s2', 'Other site')`);
+    try {
+      await db.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('p', 's2', 'p', 'generic', 40, 'tcp1', false), ('r', 's2', 'r', 'generic', 41, 'tcp1', true)`,
+      );
+      await db.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter)
+         VALUES ('p', 'e_act_del', 'kWh', true), ('r', 'e_act_del', 'kWh', true)`,
+      );
+      await db.query(
+        `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
+         VALUES (gen_random_uuid(), 's2', 'there', 'p', 'r', $1, $1)`,
+        [CHANGE_1],
+      );
+      const ports = app.get(ReportPortsService);
+      const signal = new AbortController().signal;
+      expect((await ports.places('s1', signal)).map((l) => l.oldDeviceId).sort()).toEqual(['a', 'b']);
+      const energy = await ports.nodeEnergy(
+        {
+          siteId: 's1',
+          tagKey: 'e_act_del',
+          from: new Date(day('2026-10-31')),
+          to: new Date(day('2026-11-03')),
+          grain: 'day',
+        },
+        signal,
+      );
+      const ids = energy.devices.map((d) => d.deviceId);
+      expect(['a', 'b', 'p'].filter((id) => ids.includes(id))).toEqual(['a', 'b']);
+    } finally {
+      await db.query(`DELETE FROM app.meter_replacement WHERE site_id = 's2'`);
+      await db.query(`DELETE FROM tag WHERE device_id IN ('p', 'r')`);
+      await db.query(`DELETE FROM device WHERE site_id = 's2'`);
+      await db.query(`DELETE FROM site WHERE id = 's2'`);
+    }
   });
 
   describe('a new meter with no data before it takes over', () => {
