@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -103,6 +104,8 @@ type stateFile struct {
 // SaveState writes the energy counters (and fractional remainders) of all
 // units to path atomically (temp file + rename).
 func (s *Sim) SaveState(path string) error {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	sf := stateFile{Saved: time.Now().UTC(), Meters: map[string]meterState{}}
 	for id, m := range s.meters {
@@ -118,10 +121,42 @@ func (s *Sim) SaveState(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := writeFlushed(tmp, b); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
+}
+
+// writeFlushed writes b and waits until it is on the disk, so a power cut cannot leave an empty file.
+func writeFlushed(path string, b []byte) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	return errors.Join(err, f.Close())
+}
+
+// advanceSeconds is how far restored counters are moved on. The counters are saved every second; 10 s of
+// load is more than a power cut can lose.
+const advanceSeconds = 10
+
+// AdvanceRestored moves the counters that count a load a little past the values just restored. What was
+// counted after the last save is unknown, and a counter must never go back (it would look like a reset).
+func (s *Sim) AdvanceRestored() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.meters {
+		kw := math.Max(math.Max(m.pKW, m.pTotal), m.derivedKW)
+		hours := float64(advanceSeconds) / 3600
+		m.eActDel += int64(math.Ceil(kw * hours * 1000))
+		m.eReactDel += int64(math.Ceil(math.Max(m.qKVAR, m.qTotal) * hours * 1000))
+		m.eAppDel += int64(math.Ceil(math.Hypot(kw, math.Max(m.qKVAR, m.qTotal)) * hours * 1000))
+		s.publish(m)
+	}
 }
 
 // LoadState restores counters from path. A missing file is not an error

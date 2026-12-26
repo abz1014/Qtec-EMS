@@ -1,6 +1,6 @@
 # Golden numbers
 
-Twenty-two small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
+Twenty-three small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
 checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden-numbers.e2e-spec.ts` (CI job
 `api`), with the same number as below.
 
@@ -322,6 +322,20 @@ counted up to exactly 10:30).
 - Off-peak cost: 30 x 35 = **1,050**.
 
 Before this rule the whole hour counted: 60 kWh.
+
+## 23. A replaced meter
+
+The old and the new meter run at a steady 60 kW. The old one counts to 10:30 and the new one from 10:50 on
+27 November (owner answer Q7; items 58 and 59 of 24 December, provisional).
+
+- 10:00 to 10:30 on the old meter: **30 kWh**.
+- 10:50 to 11:00 on the new meter: **10 kWh**.
+- The hour of the place: 30 + 10 = **40 kWh**, with data for **40 of 60 minutes**, so it is not complete. The 20
+  minutes in between are missing and are never filled in.
+
+The energy screens show this, and so do the kWh and the average of the Energy usage report on the page. Its cost
+tile, Cost and the server-made reports do not follow the link until plan piece R5-4: they count only the new meter,
+and it for the whole hour (60 kWh) only if it already sent before its start.
 
 ## Changes expected on purpose
 

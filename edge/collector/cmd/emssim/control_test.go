@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"math"
 	"net"
 	"os"
@@ -218,5 +219,62 @@ func TestRunPersistsStateOnExit(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "restored") {
 		t.Fatalf("second start did not restore:\n%s", out.String())
+	}
+}
+
+// A power cut keeps only what was saved last, so the counters are saved every second.
+func TestRunSavesStateEverySecond(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	ctx, cancel := context.WithCancel(context.Background())
+	in, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"-listen", "127.0.0.1:0", "-units", "10", "-state", path}, in, io.Discard)
+	}()
+	defer func() {
+		cancel()
+		_ = w.Close()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no state saved within 4 s")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// What the meters counted after the last save is lost with the power. A counter must still never go back,
+// so a restored counter starts a little past the saved value.
+func TestRunMovesRestoredCountersForward(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	sim, _ := newTestSim(t, 10)
+	if err := sim.SaveState(path); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-listen", "127.0.0.1:0", "-units", "10", "-tick", "1h", "-state", path}
+	if err := run(context.Background(), args, strings.NewReader("q\n"), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := newTestSim(t, 10)
+	if ok, err := after.LoadState(path); !ok || err != nil {
+		t.Fatalf("load: %v %v", ok, err)
+	}
+	was, is := sim.meters[10], after.meters[10]
+	// at least 10 s of the meter's load, and not much more
+	low := int64(was.pKW * 10 / 3.6)
+	for name, d := range map[string]int64{"e_act_del": is.eActDel - was.eActDel, "e_react_del": is.eReactDel - was.eReactDel, "e_app_del": is.eAppDel - was.eAppDel} {
+		if name == "e_act_del" && (d < low || d > 3*low) {
+			t.Fatalf("%s moved %d Wh, want %d..%d", name, d, low, 3*low)
+		}
+		if d <= 0 {
+			t.Fatalf("%s did not move forward: %d", name, d)
+		}
 	}
 }
