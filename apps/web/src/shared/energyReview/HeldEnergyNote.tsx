@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import type { HeldEnergy } from '@qtech-ems/contracts';
 import { useAuth } from '@/app/auth';
 import { ApiError } from '@/shared/api/client';
+import { readFiguresAgain } from './figures';
 import { useOpenScan, usePendingScan } from './queries';
-import { cardNoteText, heldNoteText } from './text';
+import { cardNoteText, heldFileText, heldNoteText } from './text';
 import './heldNote.css';
 
 export interface HeldEnergyNoteProps {
@@ -21,6 +24,21 @@ export interface HeldEnergyNoteProps {
   treeIds?: readonly string[] | null;
   /** For a small card: the count only. */
   short?: boolean;
+  /**
+   * Gets the full sentence (also of a short note) for the CSV download, worded in the past tense because a file is
+   * kept; null when there is nothing to say.
+   */
+  onText?: (text: string | null) => void;
+}
+
+const MAX_NAMED = 1000;
+/** The list travels in the address, which servers and proxies cut off at 8 to 16 thousand characters. */
+const MAX_NAMED_CHARS = 6000;
+
+function namedMeters(ids: readonly string[] | null | undefined): string | undefined {
+  if (!ids || ids.length < 2 || ids.length > MAX_NAMED) return undefined;
+  const list = ids.join(',');
+  return list.length <= MAX_NAMED_CHARS ? list : undefined;
 }
 
 /** The link is for the people who may decide; only rendered when there is a note. */
@@ -37,6 +55,29 @@ function ReviewLink({
   return can('energy.review') ? (
     <Link to={`/setup/held-energy${only}`}>{short ? 'Review' : 'Review held readings'}</Link>
   ) : null;
+}
+
+const CHECK_FAILED =
+  'Could not check for held energy readings, so this total may leave energy out.';
+const FILE_CHECK_FAILED =
+  'Could not check for held energy readings when this file was made, so this total may leave energy out.';
+
+/** What the note says about, as it was last shown with figures that agree with it. */
+interface Shown {
+  scope: string;
+  sig: string;
+  held: HeldEnergy[];
+  waiting: HeldEnergy[];
+  tooMany: boolean | undefined;
+}
+
+/** True when `now` no longer has something the note said before. */
+function lost(before: Shown, now: Pick<Shown, 'held' | 'waiting' | 'tooMany'>): boolean {
+  const ids = new Set([...now.held, ...now.waiting].map((h) => h.id));
+  return (
+    (!!before.tooMany && !now.tooMany) ||
+    [...before.held, ...before.waiting].some((h) => !ids.has(h.id))
+  );
 }
 
 const MINUTE = 60_000;
@@ -61,11 +102,17 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
 /**
  * The one note for every total, chart and report: what is held for review in the period. Renders nothing when
  * nothing is held (and on SQL Server, which has no guard). The link is for the people who may decide.
+ *
+ * A reading leaves the note only together with the figures: first the energy on screen is read again.
  */
 export function HeldEnergyNote(props: HeldEnergyNoteProps) {
+  // the meters are named to the server, so that "more than 1,000" is about them and not about the whole site
+  const ids = props.deviceIds;
   const open = useOpenScan({
     siteId: props.siteId,
-    deviceId: props.deviceIds?.length === 1 ? props.deviceIds[0] : undefined,
+    deviceId: ids?.length === 1 ? ids[0] : undefined,
+    // past the meters the server takes, or an address too long to send, the whole site is read and sorted here
+    deviceIds: namedMeters(ids),
     // to the hour, so that a moving period does not ask again at every render; the exact start is checked below
     from:
       props.from === undefined
@@ -80,19 +127,59 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
     scoped(h) && (!main || !props.treeIds || props.treeIds.includes(h.deviceId));
   const held = (open.data?.items ?? []).filter(keep);
   const waiting = (pending.data ?? []).filter(keep);
-  const tooMany = open.data?.truncated;
+  // no meter drawn, nothing to say
+  const current = { held, waiting, tooMany: ids?.length === 0 ? false : open.data?.truncated };
+  const loaded = !!open.data && !!pending.data;
+  // another period or other meters: nothing to hold back
+  const hour = (t: number | undefined) => t && Math.floor(t / HOUR);
+  const scope = JSON.stringify([
+    props.siteId,
+    ids,
+    props.counters,
+    hour(props.from),
+    hour(props.to),
+  ]);
+  const sig = JSON.stringify([current.tooMany, held.map((h) => h.id), waiting.map((h) => h.id)]);
+  const [kept, setKept] = useState<Shown | null>(null);
+  const behind = loaded && kept?.scope === scope && lost(kept, current) ? kept : null;
+  if (loaded && !behind && (kept?.scope !== scope || kept.sig !== sig))
+    setKept({ scope, sig, ...current });
+  const qc = useQueryClient();
+  const waitsForFigures = !!behind;
+  const asked = `${scope}${sig}`;
+  useEffect(() => {
+    if (!waitsForFigures) return;
+    let live = true;
+    // on a failure the note stays, and the next look at the held readings tries again
+    readFiguresAgain(qc).then(
+      () => live && setKept(null),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [waitsForFigures, asked, open.dataUpdatedAt, pending.dataUpdatedAt, qc]);
+  const view = behind ?? current;
+  const opts = {
+    amounts: !!props.deviceIds,
+    tooMany: view.tooMany,
+    // a meter that is switched off or retired is in no list of meters: not known to be under one
+    below: main ? (h: HeldEnergy) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
+  };
+  const full = heldNoteText(view.held, view.waiting, opts);
   const text = props.short
-    ? cardNoteText(held.length, waiting.length, tooMany)
-    : heldNoteText(held, waiting, {
-        amounts: !!props.deviceIds,
-        tooMany,
-        // a meter that is switched off or retired is in no list of meters: not known to be under one
-        below: main ? (h) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
-      });
+    ? cardNoteText(view.held.length, view.waiting.length, view.tooMany)
+    : full;
+  const said = heldFileText(view.held, view.waiting, opts) ?? (failed ? FILE_CHECK_FAILED : null);
+  const { onText } = props;
+  useEffect(() => {
+    onText?.(said);
+    return () => onText?.(null);
+  }, [said, onText]);
   if (!text && !failed) return null;
   return (
     <p className="held-note" data-testid="held-note">
-      {text ?? 'Could not check for held energy readings, so this total may leave energy out.'}{' '}
+      {text ?? CHECK_FAILED}{' '}
       {text && <ReviewLink deviceIds={props.deviceIds} short={props.short} />}
     </p>
   );
