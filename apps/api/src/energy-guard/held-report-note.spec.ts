@@ -1,3 +1,4 @@
+import type { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import type { AppDbService } from '../app-db/app-db.service';
 import { PgEnergyReviewRepository } from '../app-db/pg-energy-review.repositories';
 import type { AppConfig } from '../config';
@@ -45,7 +46,8 @@ describe('the note of a report on held readings', () => {
 
   it('is empty on SQL Server and for a report without meters, with nothing read', async () => {
     const never = new PgEnergyReviewRepository({} as AppDbService);
-    const service = (dbEngine: string) => new EnergyGuardService(never, { dbEngine } as AppConfig);
+    const service = (dbEngine: string) =>
+      new EnergyGuardService(never, { dbEngine } as AppConfig, {} as MeterReplacementRepository);
     await expect(service('mssql').reportNotes(q)).resolves.toEqual([]);
     await expect(service('postgres').reportNotes({ ...q, deviceIds: [] })).resolves.toEqual([]);
   });
