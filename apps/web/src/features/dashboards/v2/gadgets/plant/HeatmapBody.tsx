@@ -1,3 +1,4 @@
+import { maxDemandScope } from '@/features/dashboards/gadgets/DemandMdi';
 import { useMemo } from 'react';
 import { useGadgetCsv } from '@/design/gadget';
 import {
@@ -222,15 +223,20 @@ function PeakHeatInner({
   props,
   deviceId,
   period,
+  upTo,
+  note,
 }: {
   props: V2GadgetProps;
   deviceId: string;
   period: ResolvedPeriod;
+  /** Nothing is read after this (an incomer was lost then). */
+  upTo: number;
+  note: string | null;
 }) {
   const { doc } = props;
   const { from, to: pTo } = period.current;
   const now = period.now;
-  const to = Math.min(pTo, now);
+  const to = Math.min(pTo, now, upTo);
   const q = useTrend(
     deviceId,
     'p_total',
@@ -272,6 +278,11 @@ function PeakHeatInner({
   if (model.data.length === 0) return <PlantState kind="empty" message={EMPTY} />;
   return (
     <div className="pl-hm">
+      {note && (
+        <div className="pl-note" role="note">
+          {note}
+        </div>
+      )}
       <HeatChart
         model={model}
         kind="peak"
@@ -296,10 +307,22 @@ function PeakHeat({ props }: { props: V2GadgetProps }) {
       ? resolveSources([h.index.root.id], h.data)
       : [];
   const only = groups.length === 1 ? groups[0]! : null;
-  const deviceId =
-    only && (only.mode === 'total' || only.mode === 'device') && only.deviceIds.length === 1
+  // a peak is a maximum demand: the incomer's own up to its date, never a feeder's
+  const max = maxDemandScope(
+    groups,
+    groups.flatMap((g) => g.deviceIds),
+    period.current.from,
+    Math.min(period.current.to, period.now),
+  );
+  const missing = groups.some((g) => g.incomerMissing);
+  const deviceId = missing
+    ? max.ids.length === 1
+      ? max.ids[0]!
+      : null
+    : only && (only.mode === 'total' || only.mode === 'device') && only.deviceIds.length === 1
       ? only.deviceIds[0]!
       : null;
+  if (max.none) return <PlantState kind="empty" message={max.note!} />;
   if (!deviceId)
     return (
       <PlantState
@@ -307,7 +330,15 @@ function PeakHeat({ props }: { props: V2GadgetProps }) {
         message="Peak demand needs a single total meter: set one on the site in Setup, or pick one meter."
       />
     );
-  return <PeakHeatInner props={props} deviceId={deviceId} period={period} />;
+  return (
+    <PeakHeatInner
+      props={props}
+      deviceId={deviceId}
+      period={period}
+      upTo={missing ? max.to : Infinity}
+      note={max.note}
+    />
+  );
 }
 
 /** The three heat maps of Plant Energy (site energy, peak demand, energy by area), told apart by `heatViewOf`. */

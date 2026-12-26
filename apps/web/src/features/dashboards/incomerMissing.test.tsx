@@ -1,0 +1,221 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { noMoneyNote, type CostResponse, type GadgetDoc } from '@qtech-ems/contracts';
+import { GadgetCsvContext } from '@/design/gadget/useGadgetCsv';
+import type { GadgetCsv } from '@/design/gadget';
+import { testHierarchy } from '@/shared/hierarchy/fixtures';
+import { GadgetDetail } from './detail/GadgetDetail';
+import { NOW, device, gadgetDoc, renderGadget, stubApi, type Routes } from './gadgets/test-utils';
+import { resolveGadgetSources, type ResolvedGadgetSources } from './gadgets/registry';
+import { getV2Gadget } from './v2/gadgets/registry';
+
+/** Maximum demand and cost are never the feeders' while an incomer is missing (F-11, owner decision 2026-12-26). */
+const chart = vi.hoisted(() => ({
+  calls: [] as { series?: { name: string; data: (number | null)[] }[] }[],
+}));
+vi.mock('@/design/charts/presets', () => ({
+  PresetChart: (p: { data: { series?: { name: string; data: (number | null)[] }[] } }) => {
+    chart.calls.push(p.data);
+    return <div data-testid="preset-chart" />;
+  },
+  axisTooltip: () => ({ formatter: () => '' }),
+  readPresetColors: () => ({ series: ['#1', '#2', '#3', '#4', '#5', '#6'], brand: '#41934A' }),
+}));
+vi.mock('@/design/charts/EChart', () => ({ EChart: () => <div data-testid="chart" /> }));
+vi.mock('@/app/auth/AuthProvider', () => ({ useCan: () => false }));
+
+const NONE = 'Incomer missing, so no maximum demand is given.';
+
+/** The site's incomer `d-main` is out, with no date: every screen reads the feeders below. */
+const lost = () => ({
+  ...testHierarchy(),
+  retired: [{ id: 'd-main', name: 'Main', enabled: false, nodeId: 'main' }],
+});
+
+const point = (ts: number, v: number) => ({
+  ts: new Date(ts).toISOString(),
+  avg: v,
+  min: v,
+  max: v,
+  nGood: 60,
+});
+const routes: Routes = {
+  '/hierarchy': lost,
+  '/sites': () => [{ id: 's', name: 'Plant' }],
+  '/devices': () => ['d1', 'd2', 'd4'].map((id) => device(id, id)),
+  '/settings/site/s': () => ({ contractMdiKw: 100 }),
+  '/overview': () => ({ generated_at: '', devices: [] }),
+};
+const askedForDemand = (calls: URL[]) =>
+  calls.map((u) => u.pathname).filter((p) => /trend|stats/.test(p));
+
+afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => {
+  chart.calls.length = 0;
+});
+
+const demandDoc = () =>
+  gadgetDoc({
+    type: 'demand_mdi',
+    title: 'Peak',
+    sources: [{ kind: 'node', id: 's' }],
+    period: 'this_month',
+  });
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+describe('the demand tile and its detail view', () => {
+  it('the tile gives no figure from the feeders, and the reason', async () => {
+    const calls = stubApi(routes);
+    renderGadget(demandDoc());
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(askedForDemand(calls)).toEqual([]);
+  });
+
+  it('the detail view gives the reason and reads no feeder', async () => {
+    const calls = stubApi(routes);
+    render(
+      <QueryClientProvider client={client()}>
+        <MemoryRouter>
+          <GadgetDetail gadget={demandDoc()} now={NOW} onClose={() => {}} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(askedForDemand(calls)).toEqual([]);
+  });
+});
+
+/** Mounts a v2 body with the given sources and collects its CSV. */
+function mount(g: GadgetDoc, sources: ResolvedGadgetSources) {
+  const def = getV2Gadget(g.type)!;
+  const csv: GadgetCsv[] = [];
+  render(
+    <QueryClientProvider client={client()}>
+      <MemoryRouter>
+        <GadgetCsvContext.Provider value={(_k, c) => c && csv.push(c)}>
+          <def.Body doc={g} period={g.period ?? null} maximized={false} sources={sources} />
+        </GadgetCsvContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return csv;
+}
+const site = () => resolveGadgetSources([], lost() as never);
+
+describe('the demand chart', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('is empty with the reason, and reads no feeder', async () => {
+    const calls = stubApi(routes);
+    mount(gadgetDoc({ type: 'demand_mdi', period: 'last_7d' }), site());
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(askedForDemand(calls)).toEqual([]);
+  });
+});
+
+describe('the load profile', () => {
+  // the production day of NOW starts at 06:00 on 2 Dec in Asia/Karachi
+  const day = Date.parse('2026-12-02T01:00:00Z');
+  const H = 3_600_000;
+  const trends = (u: URL) => ({
+    series: u.searchParams
+      .get('series')!
+      .split(',')
+      .map((s) => {
+        const id = s.split(':')[1]!;
+        const from = Date.parse(u.searchParams.get('from')!);
+        const kw = id === 'd-main' ? 500 : 40;
+        return {
+          key: s,
+          unit: 'kW',
+          points: Array.from({ length: 10 }, (_, i) => point(from + i * H, kw)),
+        };
+      }),
+  });
+  const shown = () => chart.calls.at(-1)!.series!;
+  const peak = () => shown().find((s) => s.name === 'Peak demand (hourly max)');
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('keeps the line, and gives no hourly maximum: chart, note and CSV', async () => {
+    stubApi({ ...routes, '/trends': trends });
+    const csv = mount(gadgetDoc({ type: 'line_profile', period: 'today' }), site());
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+    expect(shown().map((s) => s.name)).toContain('Average load');
+    expect(peak()).toBeUndefined();
+    await waitFor(() => expect(csv.length).toBeGreaterThan(0));
+    const last = csv.at(-1)!;
+    const column = last.headers.indexOf('Peak demand (kW)');
+    expect(last.rows.every((r) => r[column] === null)).toBe(true);
+  });
+
+  it('keeps the maximum of the incomer for the time before its date', async () => {
+    const since = day + 6 * H;
+    const calls = stubApi({ ...routes, '/trends': trends });
+    mount(gadgetDoc({ type: 'line_profile', period: 'today' }), {
+      deviceIds: ['d1'],
+      groups: [
+        {
+          selectionId: 's',
+          label: 'Plant',
+          mode: 'sum',
+          deviceIds: ['d1'],
+          meterCount: 1,
+          retiredDeviceIds: [],
+          incomerMissing: { since, beforeIds: ['d-main'] },
+        },
+      ],
+    });
+    expect(await screen.findByText(/^Up to .* Incomer missing after that/)).toBeInTheDocument();
+    await waitFor(() => expect(peak()?.data[0]).toBe(500));
+    expect(
+      peak()!
+        .data.slice(6)
+        .every((v) => v === null),
+    ).toBe(true);
+    expect(calls.some((u) => u.searchParams.get('series') === 'dev:d-main:p_total')).toBe(true);
+  });
+});
+
+describe('the peak heat map', () => {
+  it('gives the reason, not a setup hint', async () => {
+    stubApi(routes);
+    mount(gadgetDoc({ type: 'heatmap', options: { view: 'peak' } }), site());
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
+  });
+});
+
+describe('the cost gadget', () => {
+  const sentence = noMoneyNote('Plant', null, 'Asia/Karachi');
+  const nothing = { offpeak: null, peak: null, mdi: null, fixed: null, total: null };
+  const cost = (): CostResponse => ({
+    configured: true,
+    currency: 'PKR',
+    from: '',
+    to: '',
+    offpeakKwh: null,
+    peakKwh: null,
+    mdiPeakKw: null,
+    totals: nothing,
+    buckets: [],
+    warnings: ['The selection has no active meter', sentence],
+  });
+  it.each(['by_day_stacked', 'by_component', 'by_area'])(
+    '%s: the empty card gives the API sentence with the area',
+    async (view) => {
+      stubApi({ ...routes, '/cost': cost });
+      mount(gadgetDoc({ type: 'cost_total', options: { view } }), site());
+      expect(await screen.findByText(sentence)).toBeInTheDocument();
+    },
+  );
+});

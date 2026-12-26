@@ -5,6 +5,8 @@ import {
   type HierarchyResponse,
   incomerLostFrom,
   retiredIdsForWindow,
+  fromFeedersNote,
+  missingIncomers,
 } from '@qtech-ems/contracts';
 import { indexHierarchy, RETIRED_PREFIX, UNASSIGNED_PREFIX, type HierarchyIndex } from './model';
 
@@ -163,6 +165,16 @@ export function resolveSources(
     collect({ ...idx, retiredDeviceIds: then }, id, beforeIds);
     return { ...source, incomerMissing: { since: lost.atMs, beforeIds: [...new Set(beforeIds)] } };
   });
+}
+
+/** "one: from feeders, incomer missing. …" for every area the figures of these sources are read from that way. */
+export function feederNotesOf(sources: readonly ResolvedSource[], idx: HierarchyIndex): string[] {
+  const nodes = [...idx.byId.values()];
+  const names = sources
+    .filter((s) => s.incomerMissing)
+    .flatMap((s) => missingIncomers(nodes, s.selectionId, idx.retiredDeviceIds))
+    .flatMap((lost) => idx.byId.get(lost.parentId ?? '')?.name ?? []);
+  return [...new Set(names)].map(fromFeedersNote);
 }
 
 /** All distinct device ids across resolved sources. */

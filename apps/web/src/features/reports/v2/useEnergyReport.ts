@@ -8,6 +8,8 @@ import {
   type EnergyUsageReportDoc,
   type HeldReportNotes,
   type PeriodCut,
+  isFromFeedersNote,
+  isNoMoneyNote,
 } from '@qtech-ems/contracts';
 import { toSiteIso } from '@/features/energy/model';
 import { useEnergyAverage } from '@/features/energy/useEnergyAverage';
@@ -27,6 +29,9 @@ import {
   resolveSources,
   selectionOverlaps,
   useHierarchy,
+  feederNotesOf,
+  type HierarchyIndex,
+  type ResolvedSource,
 } from '@/shared/hierarchy';
 import { useActiveSite } from '@/shared/site';
 import { presetText } from './periods';
@@ -88,6 +93,17 @@ function useHeldReportNotes(
   }, [run, deviceIds, q.data, q.isError]);
 }
 
+/**
+ * The notes of a run with "from feeders" said for its own sources only: the API's warnings are the whole site's.
+ */
+export function withFeederNotes(
+  notes: readonly string[],
+  sources: readonly ResolvedSource[],
+  index: HierarchyIndex,
+): string[] {
+  return [...feederNotesOf(sources, index), ...notes.filter((n) => !isFromFeedersNote(n))];
+}
+
 /** The cost tile of a period for the given nodes: real cost once a tariff is set, the example amount only where the API sends one. */
 export function useReportCost(
   q: { nodeIds: string[]; from: number; to: number } | 'na' | null,
@@ -120,12 +136,15 @@ export function useReportCost(
     const partial = data.warnings
       ?.find((w) => w.startsWith('The total is partial:'))
       ?.replace('The total is', 'The energy cost is');
-    const flag = partial ? { partial } : {};
+    // cost up to the date an incomer was lost, or none at all
+    const money = data.warnings?.filter(isNoMoneyNote) ?? [];
+    const flag = { ...(partial ? { partial } : {}), ...(money.length ? { money } : {}) };
     if (data.configured && data.totals.total !== null)
       return { state: 'value', total: data.totals.total, note: '', ...flag };
     const sample = data.sample?.totals.total;
     if (!data.configured && sample != null)
       return { state: 'value', total: sample, note: 'example tariff', ...flag };
+    if (data.configured && money.length) return { state: 'noIncomer', note: money.join(' ') };
     return { state: 'unset' };
   }, [na, pending, data, isError]);
 }
@@ -287,7 +306,7 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
       emissionFactorKgPerKwh: settings.data?.emissionFactorKgPerKwh ?? null,
     });
     built.period.label = presetText(run.preset);
-    built.notes = [...heldNotes, ...built.notes];
+    built.notes = [...heldNotes, ...withFeederNotes(built.notes, sources, hier.index)];
     // The selection was pruned above, so the source totals may be added when no meter is read twice. Stored with
     // the run: a saved run is judged on this, never on today's plant tree.
     const read = sources.flatMap((s) => s.deviceIds);
@@ -356,7 +375,11 @@ export function useEnergyReport(run: RunParams | null): EnergyReportState {
 export function costSnapshot(tile: CostTile, now: number): EnergyUsageReportDoc['cost'] {
   if (tile.state === 'value' && tile.note === 'example tariff') return undefined;
   if (tile.state === 'value')
-    return { totalPkr: tile.total, partial: !!tile.partial, computedAt: toSiteIso(now) };
+    return {
+      totalPkr: tile.total,
+      partial: !!(tile.partial || tile.money),
+      computedAt: toSiteIso(now),
+    };
   if (tile.state === 'unset') return { totalPkr: null, partial: false, computedAt: toSiteIso(now) };
   return undefined;
 }

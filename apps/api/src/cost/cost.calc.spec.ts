@@ -452,6 +452,22 @@ describe('computeCost while the selection has no incomer (until)', () => {
     expect(half.to).toBe(run().to);
   });
 
+  it('charges nothing in a period after the date, the fixed charge included', () => {
+    const r = computeCost({
+      tariff,
+      from,
+      to: from + 2 * D,
+      grain: 'day',
+      hours: hoursOf(from, from + D, 120),
+      hasEnergy: true,
+      peaks: new Map([[siteMidnight(2026, 11, 1), 500]]),
+      now: from + 3 * D,
+      until: from + D,
+    });
+    expect(r.buckets[0]!.total).not.toBeNull();
+    expect(r.buckets[1]).toMatchObject({ offpeak: null, peak: null, fixed: null, total: null });
+  });
+
   it('is a dash when the whole period has none, not the fixed charge alone', () => {
     const r = run(from, 'day');
     expect(r.totals).toEqual({ offpeak: null, peak: null, mdi: null, fixed: null, total: null });
