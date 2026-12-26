@@ -341,3 +341,50 @@ describe('Alarm Summary with a replaced meter (F-11)', () => {
     expect(await filtered(500)).toBeUndefined();
   });
 });
+
+describe('Alarm Summary with a retired meter (F-11, owner answer 81)', () => {
+  /** `snapshot()` with its retired d5 (area a2, beside d4) retired on 2 December at 12:00. */
+  const dated: Partial<ReportDataPorts> = {
+    hierarchy: () => {
+      const s = snapshot();
+      const retiredAt = '2026-12-02T12:00:00+05:00';
+      return Promise.resolve({ ...s, retired: s.retired.map((r) => ({ ...r, retiredAt })) });
+    },
+  };
+  const rows = () =>
+    ['11:59', '12:00', '13:00'].map((hhmm) =>
+      alarm({ deviceId: 'd5', startedAt: at(`2026-12-02T${hhmm}:00+05:00`), message: hhmm }),
+    );
+  const built = async (ids: Array<['node' | 'device', string]>) => {
+    const m = await run(
+      makePorts([rows()], dated),
+      params({ template: 'alarm_summary', sources: ids.map(([kind, id]) => ({ kind, id })) }),
+    );
+    return { times: (m.table?.rows ?? []).map((r) => r[4]), count: m.kpis[0]?.value, m };
+  };
+
+  it.each([
+    ['the site', []],
+    ['its area', [['node', 'a2']]],
+    [
+      'a choice of several',
+      [
+        ['device', 'd5'],
+        ['device', 'd4'],
+      ],
+    ],
+  ] as Array<[string, Array<['node' | 'device', string]>]>)(
+    'counts in %s what it raised before its date, not on it or after',
+    async (_name, ids) => {
+      const r = await built(ids);
+      expect([r.count, r.times]).toEqual(['1', ['11:59']]);
+      expect(r.m.notes.join(' ')).not.toContain('left out');
+    },
+  );
+
+  it('shows all its own alarms when it is asked for alone, as before', async () => {
+    const r = await built([['device', 'd5']]);
+    expect([r.count, r.times]).toEqual(['3', ['13:00', '12:00', '11:59']]);
+    expect(r.m.notes).toContain('Old pump is retired; showing its own data.');
+  });
+});
