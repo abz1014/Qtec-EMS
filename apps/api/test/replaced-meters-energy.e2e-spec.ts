@@ -55,6 +55,24 @@ describe('replaced meters: energy readers', () => {
            FROM tag t CROSS JOIN generate_series(0, $4::int) AS i WHERE t.device_id = $2`,
         [iso(DATA_FROM), id, RATE[id]! * (id === 'b' ? 1 : 1000), (DATA_TO - DATA_FROM) / MIN],
       );
+    // reactive energy: `a` counts it in VARh, `b` in kvarh; `p_total` is what says since when a meter measures
+    for (const [id, unit, step] of [
+      ['a', 'VARh', 1000],
+      ['b', 'kvarh', 1],
+    ] as const) {
+      await db.query(
+        `INSERT INTO tag (device_id, key, unit, is_counter) VALUES
+           ($1, 'e_react_del', '${unit}', true), ($1, 'p_total', 'kW', false)`,
+        [id],
+      );
+      await db.query(
+        `INSERT INTO counter_reading (time, tag_id, value, quality)
+         SELECT $1::timestamptz + i * INTERVAL '1 minute', t.id, i * $3::numeric, 0
+           FROM tag t CROSS JOIN generate_series(0, $4::int) AS i
+          WHERE t.device_id = $2 AND t.key = 'e_react_del'`,
+        [iso(DATA_FROM), id, step, (DATA_TO - DATA_FROM) / MIN],
+      );
+    }
     // `u` is silent for nine days: a gap too long to be spread over its hours
     await db.query(
       `INSERT INTO counter_reading (time, tag_id, value, quality)
@@ -174,9 +192,13 @@ describe('replaced meters: energy readers', () => {
     const overview = app.get(OverviewService) as unknown as {
       todayEnergy(ids: string[], now: Date): Promise<Map<string, { kwh: number }>>;
     };
-    // the production day began at 01:00 UTC: 570 minutes of a, then b from 10:50 to 12:00
+    // the production day began at 01:00 UTC: 570 minutes of a, then 850 of b from 10:50 to its end
     const today = await overview.todayEnergy(['b'], new Date(t('12:00')));
-    expect(today.get('b')!.kwh).toBeGreaterThanOrEqual(640);
+    expect(today.get('b')).toEqual({ kwh: 1420, complete: false });
+
+    const average = await get(`/energy/average?deviceId=b&unit=hour&${range(from, to)}`);
+    expect(average).toMatchObject({ periodUnits: 1 });
+    expect(average.dataUnits).toBeCloseTo(40 / 60, 6);
   });
 
   it('cost and reports do not follow the link yet: they count the new meter in full', async () => {
@@ -232,6 +254,105 @@ describe('replaced meters: energy readers', () => {
       [40, 60],
       [30, 30],
     ]);
+  });
+
+  it('reactive energy in VARh and kvarh is added; units that cannot be added are named', async () => {
+    await tree('b');
+    await links([['a', 'b', t('10:30'), t('10:50')]]);
+    const [from, to] = hourAt10();
+    const url = `tagKey=e_react_del&grain=hour&${range(from, to)}`;
+    const node = async () => get(`/energy/nodes?deviceId=b&${url}`);
+    const single = async () => (await get(`/energy?deviceId=b&${url}`)).tags[0];
+    expect((await node()).devices[0].total).toBe(40);
+    expect((await single()).series).toMatchObject([{ energy: '40' }]);
+    await db.query(`UPDATE tag SET unit = 'kWh' WHERE device_id = 'b' AND key = 'e_react_del'`);
+    try {
+      const r = await node();
+      expect(r.devices[0].total).toBe(10);
+      const warning =
+        'the e_react_del of "a" is in VARh and cannot be added to kWh; it is not counted for "b"';
+      expect(r.warnings).toContain(warning);
+      expect((await single()).warnings).toEqual([warning]);
+      expect((await nodes(from, to, 'hour&tagKey=e_react_del')).warnings).toContain(warning);
+    } finally {
+      await db.query(`UPDATE tag SET unit = 'kvarh' WHERE device_id = 'b' AND key = 'e_react_del'`);
+    }
+  });
+
+  const sample = (device: string) =>
+    db.query(
+      `INSERT INTO sample_1m (bucket, tag_id, avg, min, max, n_good, n_total, quality)
+       SELECT $2::timestamptz, id, 1, 1, 1, 1, 1, 0 FROM tag WHERE device_id = $1 AND key = 'p_total'`,
+      [device, iso(DATA_FROM)],
+    );
+  /** Two days of which the first has no data at all; the meter changes on the second, without a gap. */
+  const shareOfB = async () => {
+    const change = iso(DATA_FROM + 12 * HOUR);
+    const r = await nodes(iso(DATA_FROM - DAY), iso(DATA_FROM + DAY), 'hour');
+    return { change, b: r.devices.find((d: { deviceId: string }) => d.deviceId === 'b') };
+  };
+
+  it('an old meter switched on again does not move the start of its place', async () => {
+    await tree('b');
+    await sample('a');
+    try {
+      const at = iso(DATA_FROM + 12 * HOUR);
+      await links([['a', 'b', at, at]], false);
+      await db.query(`UPDATE device SET enabled_at = $1 WHERE id = 'a'`, [iso(DATA_TO)]);
+      expect((await shareOfB()).b.coverage).toBe(1);
+      // asked for alone it is judged, and said to be counted, up to its end only
+      const window = [iso(DATA_FROM - DAY), iso(DATA_FROM + DAY)] as const;
+      const a = (await get(`/energy/nodes?deviceId=a&grain=hour&${range(...window)}`)).devices[0];
+      expect([a.countedUntil, a.coverage]).toEqual([at, 1]);
+    } finally {
+      await db.query('DELETE FROM sample_1m');
+      await db.query(`UPDATE device SET enabled_at = NULL WHERE id = 'a'`);
+    }
+  });
+
+  it('a place whose oldest meter has no analog reading is measured from the next one', async () => {
+    await tree('b');
+    await sample('b');
+    try {
+      const at = iso(DATA_FROM + 12 * HOUR);
+      await links([['a', 'b', at, at]]);
+      expect((await shareOfB()).b.coverage).toBe(1);
+    } finally {
+      await db.query('DELETE FROM sample_1m');
+    }
+  });
+
+  it('a switched-on old meter with its own node is named, not silently left out', async () => {
+    await tree('b', 'a');
+    await links([['a', 'b', t('10:30'), t('10:50')]], false);
+    const said =
+      '"a" was replaced on 10 Nov 15:30; what it measured after that is not counted at "left".';
+    const [from, to] = hourAt10();
+    expect((await nodes(from, to)).warnings).toContain(said);
+    const balance = async (node: string) =>
+      (await get(`/nodes/${node}/energy-balance?grain=hour&${range(from, to)}`)).warnings;
+    expect(await balance('main')).toContain(said);
+    // the spare is the only child of its parent
+    await db.query(`UPDATE app.hierarchy_node SET parent_id = 'root' WHERE id = 'main'`);
+    await db.query(
+      `INSERT INTO app.hierarchy_node (site_id, id, parent_id, kind, name, device_id, is_total, path, depth)
+       VALUES ('s1', 'spares', 'root', 'area', 'spares', NULL, false, '/s1/root/spares/', 1)`,
+    );
+    await db.query(`UPDATE app.hierarchy_node SET parent_id = 'spares' WHERE id = 'left'`);
+    expect(await balance('spares')).toEqual([said]);
+    // before the change there is nothing to say
+    expect((await nodes(t('08:00'), t('09:00'))).warnings).toEqual([]);
+  });
+
+  it('a long gap that began before the new meter took over, or ends after the old one left, is not shown', async () => {
+    const october = async (device: string) =>
+      (await one(device, '2026-10-01T00:00:00Z', '2026-11-01T00:00:00Z', 'day')).unallocatedKwh;
+    const at = '2026-10-25T00:00:00Z';
+    await links([['x', 'u', at, at]]);
+    expect(await october('u')).toBeUndefined();
+    await links([['u', 'v', at, at]]);
+    expect(await october('v')).toBeUndefined();
+    expect(await october('u')).toBeUndefined();
   });
 
   it('an undone link changes nothing', async () => {

@@ -8,6 +8,7 @@ import {
   placeEnergy,
   placeLinks,
   placeUnallocated,
+  placeUnitWarnings,
   type PlaceTag,
 } from './place-energy';
 
@@ -32,6 +33,8 @@ export interface EnergySeries {
   series: EnergyPoint[];
   /** Energy of gaps over 7 days that end in the range, in kWh (kept out of every bucket); absent when none. */
   unallocatedKwh?: number;
+  /** Replaced meters whose values are left out because of their unit (F-11); absent when none. */
+  warnings?: string[];
 }
 
 export interface EnergyDto {
@@ -103,6 +106,7 @@ export class EnergyService {
           if (k !== null) p.energyKwh = k;
         }
         const u = unalloc.get(t.id);
+        const warnings = placeUnitWarnings(links, [t], q.from);
         const uk = u === undefined ? null : counterToKwh(t.unit, u);
         return {
           deviceId: t.device_id,
@@ -110,6 +114,7 @@ export class EnergyService {
           unit: t.unit,
           series,
           ...(uk !== null && uk > 0 ? { unallocatedKwh: uk } : {}),
+          ...(warnings.length > 0 ? { warnings } : {}),
         };
       }),
     };

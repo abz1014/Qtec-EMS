@@ -1326,6 +1326,10 @@ components:
               deviceId: { type: string }
               tagKey: { type: string }
               unit: { type: string, nullable: true }
+              warnings:
+                type: array
+                items: { type: string }
+                description: replaced meters whose values are left out because of their unit; absent when none
               series:
                 type: array
                 items:

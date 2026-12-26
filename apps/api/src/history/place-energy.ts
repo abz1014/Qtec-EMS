@@ -8,11 +8,11 @@
  */
 import {
   metersBefore,
+  NODE_ENERGY_COUNTER_UNITS,
   placeSegments,
   type PlaceLink,
   type RetirementLike,
 } from '@qtech-ems/contracts';
-import { counterKwhFactor } from '@qtech-ems/contracts';
 import type { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { measuredFrom } from '../hierarchy/coverage-reasons';
 import type { Grain } from './dto';
@@ -92,9 +92,59 @@ export async function findPlaceTags(
 /** Multiplies a part's counter values into the unit of `tag`; null = the two units cannot be added. */
 function scaleOf(part: TagInfo, tag: TagInfo): number | null {
   if (part.unit === tag.unit) return 1;
-  const a = counterKwhFactor(part.unit);
-  const b = counterKwhFactor(tag.unit);
-  return a === null || b === null ? null : a / b;
+  const a = NODE_ENERGY_COUNTER_UNITS[part.unit ?? ''];
+  const b = NODE_ENERGY_COUNTER_UNITS[tag.unit ?? ''];
+  return !a || !b || a[1] !== b[1] ? null : a[0] / b[0];
+}
+
+/** One line per meter of a place whose values are left out of the period because of their unit. */
+export function placeUnitWarnings(
+  links: readonly PlaceLink[],
+  tags: readonly PlaceTag[],
+  from: Date,
+): string[] {
+  return tags.flatMap((tag) =>
+    tag.members
+      .filter((m) => {
+        const end = boundsOf(m.device_id, links).end;
+        return scaleOf(m, tag) === null && !(end && end <= from);
+      })
+      .map(
+        (m) =>
+          `the ${tag.key} of "${m.device_id}" is in ${m.unit} and cannot be added to ${tag.unit}; it is not counted for "${tag.device_id}"`,
+      ),
+  );
+}
+
+const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+/** `10 Nov 15:30`, site time. */
+const siteTime = (at: Date): string => {
+  const d = new Date(at.getTime() + SITE_OFFSET_MS);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.toISOString().slice(11, 16)}`;
+};
+
+/**
+ * One line per replaced meter that is switched on and still has a node: under its own id it counts only up to its end,
+ * so what it measures afterwards is in no figure of that node. `only`: the nodes to look at (default all).
+ */
+export function placeSpareWarnings(
+  links: readonly PlaceLink[],
+  devices: readonly DeviceRecord[],
+  nodes: ReadonlyArray<{ id: string; name: string; deviceId?: string | null }>,
+  to: Date,
+  only?: ReadonlySet<string>,
+): string[] {
+  return links.flatMap((l) => {
+    const end = new Date(l.oldEndAt);
+    const meter = devices.find((d) => d.id === l.oldDeviceId);
+    if (!meter?.enabled || end >= to) return [];
+    return nodes
+      .filter((n) => n.deviceId === meter.id && (!only || only.has(n.id)))
+      .map(
+        (n) =>
+          `"${meter.name}" was replaced on ${siteTime(end)}; what it measured after that is not counted at "${n.name}".`,
+      );
+  });
 }
 
 // energy strings carry at most 6 decimals: added as whole millionths, so no float error
@@ -282,8 +332,27 @@ export function placeRetired(
 }
 
 /**
- * When each meter's data is expected from: a place from the first reading of its oldest meter (never from what the
- * new one read before it took over), a middle meter asked for alone from its own start.
+ * Since when the meters of a place measure (`members`, newest first): the earliest first reading of any of them, each
+ * not before it took over, and none made after it left. Without such a reading: the take-over of the oldest, if any.
+ * The same rule as the data health lines of replaced meters (#399).
+ */
+export function placeFirstReading(
+  members: readonly string[],
+  links: readonly PlaceLink[],
+  firsts: ReadonlyMap<string, Date>,
+): number | undefined {
+  const found = members.flatMap((m) => {
+    const { start, end } = boundsOf(m, links);
+    const first = firsts.get(m);
+    if (!first || (end && first >= end)) return [];
+    return [Math.max(first.getTime(), start?.getTime() ?? 0)];
+  });
+  return found.length > 0 ? Math.min(...found) : boundsOf(members.at(-1)!, links).start?.getTime();
+}
+
+/**
+ * When each meter's data is expected from. A meter in no link: `measuredFrom`, as ever. A meter in a link: the first
+ * reading of its place (`placeFirstReading`), whatever the meters' "enabled" dates say now.
  */
 export async function placeStarts(
   history: HistoryRepository,
@@ -291,17 +360,24 @@ export async function placeStarts(
   deviceIds: readonly string[],
   to: Date,
 ): Promise<Map<string, number>> {
-  if (links.length === 0) return measuredFrom(history, deviceIds, to);
-  const oldest = new Map(deviceIds.map((d) => [d, metersOf(d, links).at(-1)!]));
-  const starts = await measuredFrom(history, [...new Set([...deviceIds, ...oldest.values()])], to);
-  const out = new Map<string, number>();
-  for (const [d, first] of oldest) {
-    let start = starts.get(first);
-    const bounds = boundsOf(first, links);
-    // the oldest meter switched on again later (a spare): its new "enabled" date says nothing about the place
-    if (start !== undefined && bounds.end && start >= bounds.end.getTime()) start = undefined;
-    if (bounds.start) start = Math.max(start ?? 0, bounds.start.getTime());
-    if (start !== undefined) out.set(d, start);
+  const linked = deviceIds.filter((d) => inAnyLink(d, links));
+  const out = await measuredFrom(
+    history,
+    deviceIds.filter((d) => !linked.includes(d)),
+    to,
+  );
+  if (linked.length === 0) return out;
+  try {
+    const members = [...new Set(linked.flatMap((d) => metersOf(d, links)))];
+    const firsts = new Map(
+      (await history.firstAnalogSamples(members, to)).map((f) => [f.device_id, f.first_bucket]),
+    );
+    for (const d of linked) {
+      const start = placeFirstReading(metersOf(d, links), links, firsts);
+      if (start !== undefined) out.set(d, start);
+    }
+  } catch {
+    // as `measuredFrom`: a failed lookup leaves the start unknown
   }
   return out;
 }
