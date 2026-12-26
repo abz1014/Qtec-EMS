@@ -28,7 +28,7 @@ import { TrendViewer } from './TrendViewer';
 import { seriesParam, systemTrend } from './systemTrends';
 
 /** One transformer and main meter per device, below the site's supply. */
-function plant(devices: string[]) {
+function plant(devices: string[], beside?: string) {
   const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
     id,
     parentId,
@@ -47,6 +47,8 @@ function plant(devices: string[]) {
       nodes: [
         node('site1', null, 'site', null),
         node('grid', 'site1', 'supply', null),
+        // a meter beside the supply that is not a main one
+        ...(beside ? [{ ...node('beside', 'site1', 'meter', beside), isTotal: false }] : []),
         ...devices.flatMap((d, i) => [
           node(`tx${i}`, 'grid', 'transformer', null),
           node(`in${i}`, `tx${i}`, 'meter', d),
@@ -97,5 +99,15 @@ describe.each(['site-voltage', 'pf-reactive'] as const)('ready-made trend %s', (
       id === 'site-voltage' ? why.replace('s', 'S') : `${systemTrend(id)!.series[0]!.name}: ${why}`;
     expect(screen.getByText(said)).toBeInTheDocument();
     expect(screen.queryByText(/total meter|pick one/i)).not.toBeInTheDocument();
+  });
+
+  it('a meter beside the main one: no line, and the reason says so', async () => {
+    plant(['mtr-10'], 'mtr-11');
+    await show(id);
+    const why =
+      'no one meter measures all of it, so there is no single line. To see one meter, open + New trend and choose it.';
+    const said =
+      id === 'site-voltage' ? why.replace('n', 'N') : `${systemTrend(id)!.series[0]!.name}: ${why}`;
+    expect(screen.getByText(said)).toBeInTheDocument();
   });
 });

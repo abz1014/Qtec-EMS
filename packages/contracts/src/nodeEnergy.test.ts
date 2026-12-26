@@ -327,7 +327,7 @@ describe("coverage at the 95% line (answer 18)", () => {
   });
 });
 
-describe("singleMainMeter", () => {
+describe("singleMainMeter (the site only; every other node is null)", () => {
   const main = (id: string, parent: string, device: string) =>
     n(id, parent, "meter", device, true);
   const plain = (id: string, parent: string, device: string) =>
@@ -343,26 +343,26 @@ describe("singleMainMeter", () => {
   const M = { deviceId: "M" };
 
   it.each<[string, BalanceNode[], Record<string, unknown>, string[]?]>([
-    ["below the transformer", [...top, inc], { s: M, sup: M, tx: M }],
+    ["below the transformer", [...top, inc], { s: M, sup: null, tx: null }],
     [
       "below a transformer below a transformer",
       [...top, n("tx9", "tx", "transformer"), main("i", "tx9", "M")],
-      { s: M, tx: M, tx9: M },
+      { s: M, tx: null, tx9: null },
     ],
     [
       "a feeder in between",
       [...top, n("f", "tx", "feeder"), main("i", "f", "M")],
-      { s: null, sup: null, tx: null, f: M },
+      { s: null, sup: null, tx: null, f: null },
     ],
     [
       "an area's Total, a transformer without a meter beside it",
       [...top, n("a", "s", "area"), n("b", "a", "area"), main("i", "b", "M")],
-      { s: null, tx: null, a: null, b: M },
+      { s: null, tx: null, a: null, b: null },
     ],
     [
       "an area's Total two areas below the transformer",
       [...top, n("a", "tx", "area"), n("b", "a", "area"), main("i", "b", "M")],
-      { s: null, sup: null, tx: null, b: M },
+      { s: null, sup: null, tx: null, b: null },
     ],
     [
       "an area's Total, an area without a meter beside it",
@@ -372,7 +372,7 @@ describe("singleMainMeter", () => {
         main("i", "a", "M"),
         n("b", "s", "area"),
       ],
-      { s: null, a: M },
+      { s: null, a: null },
     ],
     [
       "an area's Total beside the main meter",
@@ -384,28 +384,28 @@ describe("singleMainMeter", () => {
         n("x", "s", "area"),
         main("u", "x", "X"),
       ],
-      { s: "part", tx: M },
+      { s: "part", tx: null },
     ],
     [
       "a plain meter beside the main meter",
       [...top, inc, plain("g", "s", "G")],
-      { s: "part", tx: M },
+      { s: "part", tx: null },
     ],
     [
       "two main meters",
       [...top, inc, ...second],
-      { s: "several", sup: "several", tx: M },
+      { s: "several", sup: null, tx: null },
     ],
     [
       "the other main meter off",
       [...top, inc, ...second],
-      { s: null, tx: M },
+      { s: null, tx: null },
       ["M2"],
     ],
     [
       "a replaced main meter, old off and new on",
       [...top, main("old", "tx", "OLD"), inc],
-      { s: M, sup: M, tx: M },
+      { s: M, sup: null, tx: null },
       ["OLD"],
     ],
     [
@@ -417,7 +417,7 @@ describe("singleMainMeter", () => {
         main("o", "a", "OLD"),
         main("t", "a", "NEW"),
       ],
-      { s: M, tx: M },
+      { s: M, tx: null },
       ["OLD"],
     ],
     [

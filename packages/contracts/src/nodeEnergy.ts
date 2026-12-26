@@ -461,12 +461,12 @@ export function planBalance(
 }
 
 /**
- * The one main (`isTotal`) meter of a node without a Total meter of its own, for figures that cannot be added up
- * (V, PF, Hz, unbalance). A main meter stands directly below the node, or below supplies and transformers only: the
- * Total of an area or feeder further down is that area's, never the whole's. `'several'`: two or more main meters,
- * none is picked. `'part'`: one main meter, and other meters measure a part of the node beside it. null: no main
- * meter, or a main meter elsewhere below the node is retired or switched off (`retired`): a feeder or a sub-meter
- * never stands in for it.
+ * The one main (`isTotal`) meter of a site without a Total meter of its own, for figures that cannot be added up
+ * (V, PF, Hz, unbalance). Every other kind of node: null. A main meter stands directly below the site, or below
+ * supplies and transformers only: the Total of an area or feeder further down is that area's, never the whole's.
+ * `'several'`: two or more main meters, none is picked. `'part'`: one main meter, and other meters measure a part of
+ * the site beside it. null: no main meter, or a main meter elsewhere below the site is retired or switched off
+ * (`retired`): a feeder or a sub-meter never stands in for it.
  */
 export function singleMainMeter(
   nodes: readonly NodeLike[],
@@ -474,6 +474,8 @@ export function singleMainMeter(
   retired: ReadonlySet<string> = new Set(),
 ): { deviceId: string } | "several" | "part" | null {
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  // the site only: supplies and transformers are an open owner question
+  if (byId.get(nodeId)?.kind !== "site") return null;
   const totals = nodes.filter((n) => n.kind === "meter" && n.isTotal && n.deviceId);
   /** The nodes from `id` upwards, `id` first. */
   const upwards = (id: string | null): NodeLike[] => {

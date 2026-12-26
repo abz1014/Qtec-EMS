@@ -36,6 +36,7 @@ function resolveNode(id: string): Resolved {
   const nodes = mockHierarchy().nodes;
   const node = nodes.find((n) => n.id === id);
   if (!node) return { error: 'not_found' };
+  if (node.kind === 'supply' || node.kind === 'transformer') return { error: 'no_total_meter' };
   const meter =
     node.kind === 'meter' && node.deviceId
       ? node

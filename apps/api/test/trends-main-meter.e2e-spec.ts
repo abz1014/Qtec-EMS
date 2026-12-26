@@ -95,11 +95,12 @@ describe('GET /trends below a node without a Total meter of its own', () => {
     ['f', 'area', 'meter', 'feeder'],
   ];
 
-  it('one main meter below: site, supply and transformer read it', async () => {
+  it('one main meter below: the site reads it; supply and transformer have no line', async () => {
     await tree(DEEP);
-    for (const node of ['site', 'grid', 'xf']) expect(await read(node)).toEqual(fromMain);
-    // the area below the main meter has none: its feeder never stands in
-    expect(await read('area')).toEqual(all('no_total_meter'));
+    expect(await read('site')).toEqual(fromMain);
+    // an area's feeder never stands in; supply and transformer are not decided yet
+    for (const node of ['grid', 'xf', 'area'])
+      expect(await read(node)).toEqual(all('no_total_meter'));
   });
 
   it.each<[string, Node[], string[]]>([
@@ -145,19 +146,13 @@ describe('GET /trends below a node without a Total meter of its own', () => {
       ['t', 'area', 'meter', 'sub', true],
     ]);
     expect(await read('site')).toEqual(all('no_single_main_meter'));
-    expect(await read('xf')).toEqual(fromMain);
+    expect(await read('xf')).toEqual(all('no_total_meter'));
   });
 
   it('two main meters: no line, and the reason says so', async () => {
     await tree([...DEEP, ['xf2', 'grid', 'transformer'], ['inc2', 'xf2', 'meter', 'second', true]]);
     expect(await read('site')).toEqual(all('several_main_meters'));
-    expect(await read('grid')).toEqual(all('several_main_meters'));
-    expect(await read('xf2')).toEqual([
-      ['second', 232],
-      ['second', expect.any(Number)],
-      ['second', 51],
-      ['second', expect.any(Number)],
-    ]);
+    for (const node of ['grid', 'xf2']) expect(await read(node)).toEqual(all('no_total_meter'));
   });
 
   it('a switched-off main meter: neither a feeder nor a sub-total stands in', async () => {

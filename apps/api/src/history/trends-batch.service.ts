@@ -275,9 +275,9 @@ export class TrendsBatchService {
 
   /**
    * A device source reads that device (retired devices keep readable history). A node source reads the
-   * node's own meter (meter node) or its `isTotal` child meter, never a retired meter. A node without one reads
-   * the single main meter that stands for it (`singleMainMeter`). Several incomers are summed
-   * by `sumIncomers` (additive tags) before this is reached.
+   * node's own meter (meter node) or its `isTotal` child meter; never a non-metered node, never a retired meter. A site
+   * without one reads the single main meter that stands for it (`singleMainMeter`). Several incomers are summed by
+   * `sumIncomers` (additive tags) before this is reached.
    */
   private resolve(
     source: TrendSource,
@@ -290,6 +290,7 @@ export class TrendsBatchService {
     }
     const node = ctx.nodes.get(source.id);
     if (!node) return { error: 'not_found' };
+    if (node.kind === 'supply' || node.kind === 'transformer') return { error: 'no_total_meter' };
     const meter =
       node.kind === 'meter' && node.deviceId
         ? node
