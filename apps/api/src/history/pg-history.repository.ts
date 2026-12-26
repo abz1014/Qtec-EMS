@@ -604,8 +604,6 @@ export class PgHistoryRepository extends HistoryRepository {
     return rows[0]?.first ?? null;
   }
 
-  /** tag id -> ISO end for the tags of retired devices whose date is before `to`
-   * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
   /**
    * A date after the period matters only where the meter's last stored row of the period reaches over it. The other
    * meters are dropped from `cuts` and read like any meter, which is several times faster for many meters.
@@ -634,6 +632,8 @@ export class PgHistoryRepository extends HistoryRepository {
     for (const [id] of later) if (!reached.has(id)) cuts.delete(id);
   }
 
+  /** tag id -> ISO end for the tags of retired devices whose date is before `to`
+   * (a date at or before the window start leaves nothing to read: the meter's own view is cut too). */
   private async retirementCuts(tagIds: number[], to: Date): Promise<Map<number, string>> {
     if (tagIds.length === 0) return new Map();
     const rows = await this.db.query<{ id: number; retired_at: Date }>(
