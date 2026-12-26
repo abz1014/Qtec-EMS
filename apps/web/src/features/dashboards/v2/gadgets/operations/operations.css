@@ -309,6 +309,31 @@
   color: var(--ink);
 }
 
+/* the lists under the health chart: at most about a third of the card, scrolled. The chart asks for 120px and
+   gives way down to 40px in a low card, so nothing leaves the card. The card body itself never scrolls: a
+   keyboard cannot reach such a scroll area. */
+.op-hl .op-hl-chart {
+  flex: 1 1 120px;
+  min-height: 40px;
+  overflow: hidden;
+}
+.op-hl-notes {
+  flex: 0 1 auto;
+  max-height: 30%;
+  min-height: 40px;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.op-hl-notes span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 360px) {
+  .op-hl-notes li {
+    flex-direction: column;
+    gap: 0;
+  }
+}
 .op-hl-collecting {
   list-style: none;
   margin: 8px 0 0;

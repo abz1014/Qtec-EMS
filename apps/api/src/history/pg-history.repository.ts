@@ -15,6 +15,7 @@ import {
   EventRecord,
   HistoryRepository,
   LatestRecord,
+  MeterBounds,
   TagInfo,
   TagRecord,
   TagRef,
@@ -337,14 +338,26 @@ export class PgHistoryRepository extends HistoryRepository {
    * before it; F-11); every other tag reads the whole window. Callers that sum decide which retired devices count at
    * all (`retiredIdsForWindow`); this only cuts the end.
    */
-  async energy(tagIds: number[], from: Date, to: Date, grain: Grain): Promise<EnergyRecord[]> {
+  async energy(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    grain: Grain,
+    bounds?: ReadonlyMap<number, MeterBounds>,
+  ): Promise<EnergyRecord[]> {
     // every date, also one after the period: a gap kept as one row can reach over the end of the period and the date
     const cuts = await this.retirementCuts(tagIds, new Date(Date.UTC(9999, 0, 1)));
+    // the end of a replaced meter's link holds, whatever its retirement date says
+    for (const id of tagIds) {
+      const end = bounds?.get(id)?.end;
+      if (end) cuts.set(id, end.toISOString());
+    }
     await this.dropUnreachedDates(cuts, from, to);
     return this.readSpans(
       tagIds.map((id) => {
         const end = cuts.get(id);
-        return end ? { id, end: new Date(end) } : { id };
+        const start = bounds?.get(id)?.start;
+        return { id, ...(start ? { start } : {}), ...(end ? { end: new Date(end) } : {}) };
       }),
       from,
       to,
@@ -531,14 +544,41 @@ export class PgHistoryRepository extends HistoryRepository {
 
   /** Gaps over 7 days (energy_unallocated): read with the same retirement cut as `energy`. A database that is not
    * migrated to 0021 yet has no such table and no such gaps. */
-  async unallocated(tagIds: number[], from: Date, to: Date): Promise<UnallocatedRecord[]> {
+  async unallocated(
+    tagIds: number[],
+    from: Date,
+    to: Date,
+    bounds?: ReadonlyMap<number, MeterBounds>,
+  ): Promise<UnallocatedRecord[]> {
     const cuts = await this.retirementCuts(tagIds, to);
+    // a replaced meter: only the gaps that end inside its own time
+    const spans = tagIds.flatMap((id) => {
+      const { start, end } = bounds?.get(id) ?? {};
+      const since = start && start > from ? start : from;
+      const upto = end ? (end < to ? end : to) : new Date(cuts.get(id) ?? to);
+      return upto > since
+        ? [{ id, since: since.toISOString(), upto: upto.toISOString(), took: start?.toISOString() }]
+        : [];
+    });
+    const params = [spans.map((x) => x.id), spans.map((x) => x.since), spans.map((x) => x.upto)];
     try {
+      // a new meter's gap that began before it took over is not the place's (provisional, as one over the end); the
+      // function does not check that, so those are read from the table
+      if (spans.some((x) => x.took))
+        return await this.db.query<UnallocatedRecord>(
+          `SELECT u.id AS tag_id, sum(e.delta)::text AS energy
+             FROM unnest($1::integer[], $2::timestamptz[], $3::timestamptz[], $4::timestamptz[])
+                  AS u(id, since, upto, took)
+             JOIN energy_unallocated e ON e.tag_id = u.id AND e.cur_time >= u.since AND e.cur_time < u.upto
+              AND (u.took IS NULL OR e.prev_time >= u.took)
+            GROUP BY u.id`,
+          [...params, spans.map((x) => x.took ?? null)],
+        );
       return await this.db.query<UnallocatedRecord>(
         `SELECT x.tag_id, x.energy::text AS energy
-           FROM unnest($1::integer[], $3::timestamptz[]) AS u(id, upto)
-          CROSS JOIN LATERAL ems_energy_unallocated(ARRAY[u.id], $2::timestamptz, u.upto) x`,
-        [tagIds, from.toISOString(), tagIds.map((id) => cuts.get(id) ?? to.toISOString())],
+           FROM unnest($1::integer[], $2::timestamptz[], $3::timestamptz[]) AS u(id, since, upto)
+          CROSS JOIN LATERAL ems_energy_unallocated(ARRAY[u.id], u.since, u.upto) x`,
+        params,
       );
     } catch (e) {
       const code = (e as { code?: string }).code;
@@ -713,6 +753,18 @@ export class PgHistoryRepository extends HistoryRepository {
         LIMIT $4`,
       [afterTime, afterId, [...kinds], cap],
     );
+  }
+
+  async analogTagCountsOf(
+    deviceIds: readonly string[],
+  ): Promise<{ device_id: string; tags: number }[]> {
+    if (deviceIds.length === 0) return [];
+    const rows = await this.db.query<{ device_id: string; tags: string }>(
+      `SELECT device_id, count(*) AS tags FROM tag
+        WHERE device_id = ANY($1::text[]) AND NOT is_counter GROUP BY device_id`,
+      [deviceIds],
+    );
+    return rows.map((r) => ({ device_id: r.device_id, tags: Number(r.tags) }));
   }
 
   async analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]> {
