@@ -97,7 +97,7 @@ export const OUTSIDE_TEXT =
   'This reading is from a time when the meter was not at its place. It is in no total of the place. Accepting it changes no total of the place.';
 /** A rejected reading is worked out again between its good neighbours, which can lie in the meter's time. */
 export const OUTSIDE_REJECT_TEXT =
-  'Rejecting it can change the total a little if it is close to the change of meter.';
+  'Rejecting it can change the total of the place if it is close to the change of meter.';
 export const OUTSIDE_LINE = 'Not at its place then: not in its totals';
 
 /** The jump counts for its place, but some of its minutes are before the meter took over or after it left. */
