@@ -11,7 +11,7 @@ import {
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { errorText } from '@/features/account/errors';
-import { ApiError, request } from '@/shared/api/client';
+import { ApiError, NoNetworkError, request } from '@/shared/api/client';
 
 export const tariffKey = ['cost', 'tariff'] as const;
 
@@ -190,6 +190,7 @@ export function useTariffChange(
     } catch (err) {
       // a 4xx says nothing was saved; anything else (no connection, 5xx) does not
       if (err instanceof ApiError && err.status >= 400 && err.status < 500) throw err;
+      if (err instanceof NoNetworkError) throw err;
       throw new NoAnswer();
     }
     setReview(null);

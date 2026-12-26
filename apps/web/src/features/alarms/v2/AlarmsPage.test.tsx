@@ -364,6 +364,58 @@ describe('acknowledge', () => {
     expect(screen.queryByRole('dialog', { name: 'Acknowledge alarm' })).toBeNull();
   });
 
+  it.each([['Acknowledge'], ['Acknowledge all shown']])(
+    '%s with no network says it was probably not sent, not the browser words',
+    async (which) => {
+      boot('operator', '/alarms/active');
+      await screen.findByText('3 alarms');
+      fireEvent.click(
+        which === 'Acknowledge'
+          ? within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ })
+          : screen.getByRole('button', { name: which }),
+      );
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => {
+          throw new TypeError('Failed to fetch');
+        }),
+      );
+      const dlg = screen.getByRole('dialog');
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+      expect(await within(dlg).findByRole('alert')).toHaveTextContent(
+        'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+      );
+      vi.restoreAllMocks();
+    },
+  );
+
+  it.each([['Acknowledge'], ['Acknowledge all shown']])(
+    '%s with a lost answer says so in the window, not the browser words',
+    async (which) => {
+      boot('operator', '/alarms/active');
+      await screen.findByText('3 alarms');
+      fireEvent.click(
+        which === 'Acknowledge'
+          ? within(rowOf('a2')).getByRole('button', { name: /^Acknowledge/ })
+          : screen.getByRole('button', { name: which }),
+      );
+      const real = globalThis.fetch;
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+        (init?.method ?? 'GET') === 'GET'
+          ? real(input, init)
+          : Promise.reject(new TypeError('Failed to fetch')),
+      );
+      const dlg = screen.getByRole('dialog');
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Acknowledge' }));
+      const alert = await within(dlg).findByRole('alert');
+      expect(alert).toHaveTextContent(
+        'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.',
+      );
+      expect(alert).not.toHaveTextContent('Failed to fetch');
+    },
+  );
+
   it('"Acknowledge all shown" acknowledges every unacknowledged row in one call', async () => {
     boot('operator', '/alarms/active');
     await screen.findByText('3 alarms');
@@ -658,8 +710,49 @@ describe('shelve (B2.6b)', () => {
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(shown);
-    fireEvent.click(within(alert).getByRole('button', { name: 'Close' }));
+    // keyboard focus is on the message's button, and goes to the list when it is closed
+    const close = within(alert).getByRole('button', { name: 'Close' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.click(close);
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toHaveClass('alarms-scroll');
+  });
+
+  /** Unshelve a2 from its row menu; the answer comes when the test says so. */
+  async function unshelveHeld(): Promise<void> {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    held = { method: 'DELETE', path: /\/shelve$/ };
+    fireEvent.click(rowMenu('a2', 'Unshelve'));
+    await waitFor(() => expect(held!.answer).toBeDefined());
+  }
+
+  it('a message that stays does not take focus from somebody who is typing', async () => {
+    await unshelveHeld();
+    const box = document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!;
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    await act(async () => held!.answer!(500));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('a message that stays does not take focus while a window is open', async () => {
+    await unshelveHeld();
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    screen.getByRole('dialog', { name: 'Save view' });
+    // focus on the page itself, as after a click on a part of the window that takes none
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => held!.answer!(500));
+    expect(await screen.findByRole('alert', { hidden: true })).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('"Save view" with a lost answer says it may have happened and keeps the dialog', async () => {

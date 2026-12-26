@@ -1,6 +1,6 @@
 # Golden numbers
 
-Twenty-one small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
+Twenty-two small examples that protect the figures a client compares with the bill (plan item E-1). Each one can be
 checked by hand. They run on a real PostgreSQL database in `apps/api/test/golden-numbers.e2e-spec.ts` (CI job
 `api`), with the same number as below.
 
@@ -312,6 +312,17 @@ the 21st. Both hours are off-peak.
 
 A price starting one day early would give 4,200, and one day late 3,600.
 
+## 22. A meter retired in the middle of an hour
+
+One meter runs at a steady 60 kW from 10:00 to 11:00 on 26 November. It is retired at 10:30 (owner answers 80 and 89:
+counted up to exactly 10:30).
+
+- 10:00 to 10:30: 30 minutes at 60 kW = **30 kWh**, for the hour and for the day. The hour is complete: nothing is
+  missing before the date.
+- Off-peak cost: 30 x 35 = **1,050**.
+
+Before this rule the whole hour counted: 60 kWh.
+
 ## Changes expected on purpose
 
 | Change | Examples that will need new figures |
@@ -331,7 +342,6 @@ No example here protects these:
 - The date from which gaps are shared over their minutes (this test moves it back; whether sharing is on by
   default is covered by examples 3, 8 and 14).
 - Changes to the collector only: they do not start the CI job that runs this file.
-- A meter retired in the middle of an hour.
 - Net power factor, and a case with leading reactive energy.
 - Bill meter-reading dates (examples use calendar months), and a figure for a whole bill.
 - Demand calculated from the counters (`GET /demand`, 30-minute blocks).
