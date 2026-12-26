@@ -9,9 +9,9 @@ const adminDsn = process.env.DATABASE_URL;
 if (!adminDsn) throw new Error('DATABASE_URL must be set for e2e tests');
 
 /**
- * What the screens say of a held reading from outside a meter's time at its place (F-11, R5-5): "It is in no total of
- * the place, whatever you decide." Held here over cost, the tariff check and a server-made report (R5-4): accepting
- * such a reading changes none of their figures. PM-07 (`a`) is at the place up to the change, PM-31 (`b`) from it;
+ * What the screens say of a held reading from outside a meter's time at its place (F-11, R5-5): "Accepting it changes
+ * no total of the place." Held here over cost, the tariff check and a server-made report (R5-4): accepting such a
+ * reading changes none of their figures, rejecting one close to the change can. PM-07 (`a`) is at the place up to the change, PM-31 (`b`) from it;
  * both send all the time, 1 kWh a minute, and each has one jump of 6,030 kWh over 30 minutes outside its own time.
  */
 describe('held readings outside a replaced meter time: the figures of the place', () => {
@@ -195,5 +195,52 @@ describe('held readings outside a replaced meter time: the figures of the place'
     await app.close();
     await start();
     expect(await figures()).toEqual(before);
+  });
+
+  // by hand: rejected, the 60 kWh from 40 minutes before to 20 minutes after the change are spread over those
+  // 60 minutes, and the 20 after the change are the place's
+  it('rejecting a reading from before the change can move a total of the place', async () => {
+    const [from, spike, to] = [CHANGE - 40 * MIN, CHANGE - 10 * MIN, CHANGE + 20 * MIN].map(iso);
+    const tag = tags.get('b');
+    // one spike at 10 minutes before the change, and no other reading from 40 before it to 20 after it
+    await db.query(`DELETE FROM counter_reading WHERE tag_id = $1 AND time > $2 AND time < $3`, [
+      tag,
+      from,
+      to,
+    ]);
+    await db.query(`DELETE FROM energy_1m WHERE tag_id = $1 AND bucket > $2 AND bucket < $3`, [
+      tag,
+      from,
+      to,
+    ]);
+    await db.query(
+      `INSERT INTO counter_reading (time, tag_id, value, quality)
+       SELECT $2, tag_id, value + 5030, 0 FROM counter_reading WHERE tag_id = $1 AND time = $3`,
+      [tag, spike, from],
+    );
+    await db.query(
+      `SELECT ems_compute_energy('2026-11-09T00:00:00Z'::timestamptz, '2026-11-12T00:00:00Z'::timestamptz)`,
+    );
+    await refresh();
+    await app.close();
+    await start();
+
+    const { items } = (await get('/energy-guard/held?pageSize=50')) as unknown as HeldEnergyPage;
+    expect(items.map((h) => [h.deviceId, h.place!.deviceId])).toEqual([['b', null]]);
+    const before = await figures();
+    const res = await send('POST', `/energy-guard/held/${items[0]!.id}/review`, {
+      decision: 'reject',
+      wrongReading: 'current',
+      note: 'checked',
+      previousValue: items[0]!.previous.value,
+      currentValue: items[0]!.current.value,
+    });
+    expect(res.status).toBe(200);
+    await db.query(`CALL ems_late_data_job(0, '{}'::jsonb)`);
+    await refresh();
+    await app.close();
+    await start();
+    const after = await figures();
+    expect(after.cost - before.cost).toBeCloseTo(20, 3);
   });
 });
