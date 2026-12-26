@@ -18,6 +18,7 @@ export * from "./overview";
 export * from "./periods";
 export * from "./powerFactor";
 export * from "./retirement";
+export * from "./placeSegments";
 export * from "./periodSchemas";
 export * from "./sites";
 export * from "./permissions";
