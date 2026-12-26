@@ -12,6 +12,10 @@ import {
   bucketIndex,
   listScope,
   modelShell,
+  requestedIds,
+  retiredSet,
+  snapshotForWindow,
+  soleRetiredDevice,
   reportWindowFor,
   siteDateTimeText,
   type AlarmPage,
@@ -51,10 +55,28 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = await reportWindowFor(ports, params, now, signal);
-  const snap = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  const all = await abortable(signal, () => ports.hierarchy(params.siteId, signal));
+  // F-11, owner answer 81: a retired meter with a date counts what it raised before that date. Not one outside the
+  // tree (answer 88). Asked for alone, a retired meter shows its own alarms as before.
+  const sole = soleRetiredDevice(all, retiredSet(all), requestedIds(all, params.sources));
   // F-11: a place also counts what its earlier meters raised while they were there
-  const links = (await abortable(signal, async () => ports.places?.(snap.siteId, signal))) ?? [];
+  const links = (await abortable(signal, async () => ports.places?.(all.siteId, signal))) ?? [];
   const places = placeIndex(links);
+  // A replaced meter dated no later than its change, or in a period that ends before the change, has nothing of its
+  // own to count: it stays retired, so that the report goes on naming it.
+  const changedAt = (id: string): number => {
+    const link = places.endedBy.get(id);
+    return link ? new Date(link.oldEndAt).getTime() : -Infinity;
+  };
+  const retired = all.retired.map((r) =>
+    r.retiredAt && (Date.parse(r.retiredAt) <= changedAt(r.id) || changedAt(r.id) >= w.to)
+      ? { ...r, retiredAt: null }
+      : r,
+  );
+  const snap = sole === undefined ? snapshotForWindow({ ...all, retired }, w.from, w.to) : all;
+  const until = snap.countedUntil ?? {};
+  const beforeDate = (a: AlarmRow): boolean =>
+    a.startedAt.getTime() < (until[a.deviceId] ?? Infinity);
   // an old meter chosen together with its place is not left out: it is in the place's figures
   const partOf = new Map(
     [...places.startedBy.keys()]
@@ -68,7 +90,10 @@ async function build(
   const placed = new Set(snap.nodes.map((n) => n.deviceId));
   const standing = (id: string): boolean =>
     placed.has(id) && snap.devices.some((d) => d.id === id && d.enabled);
-  const times = explicit ? placeTimes([...active], links, standing) : [];
+  const times = (explicit ? placeTimes([...active], links, standing) : []).map((t) => {
+    const end = until[t.deviceId];
+    return end === undefined || t.to ? t : { ...t, to: new Date(end) };
+  });
   const wanted = [...new Set(times.map((t) => t.deviceId))];
   const inScope = (a: AlarmRow): boolean =>
     explicit
@@ -78,7 +103,8 @@ async function build(
           a.startedAt,
           a.state === 'active' || a.acknowledgedAt === null,
         )
-      : !scope.allRetired.has(a.deviceId) || raisedBeforeReplaced(a.deviceId, a.startedAt, places);
+      : (!scope.allRetired.has(a.deviceId) && beforeDate(a)) ||
+        raisedBeforeReplaced(a.deviceId, a.startedAt, places);
 
   // Alarms raised in the period: started inside it (the port reads only those); `info` and suppressed alarms are
   // not counted (AD-B3).
