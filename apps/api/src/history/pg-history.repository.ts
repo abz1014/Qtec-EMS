@@ -729,7 +729,7 @@ export class PgHistoryRepository extends HistoryRepository {
               device_id, kind, detail
          FROM event
         ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-        ORDER BY time DESC, id DESC
+        ORDER BY event.time DESC, event.id DESC -- the columns, not the text above
         LIMIT ${limit}`,
       params,
     );
@@ -749,7 +749,7 @@ export class PgHistoryRepository extends HistoryRepository {
          FROM event
         WHERE (time, id) > ($1::timestamptz, $2::uuid)
           AND (cardinality($3::text[]) = 0 OR kind = ANY($3::text[]))
-        ORDER BY time, id
+        ORDER BY event.time, event.id -- the columns, not the text above: the index gives this order
         LIMIT $4`,
       [afterTime, afterId, [...kinds], cap],
     );
