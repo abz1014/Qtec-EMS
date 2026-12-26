@@ -159,3 +159,8 @@
   padding-top: 6vh;
   overflow: auto;
 }
+/* The backdrop scrolls this form, so the window itself must not scroll too. */
+.q-dialog.ed-form-dialog {
+  max-height: none;
+  overflow: visible;
+}
