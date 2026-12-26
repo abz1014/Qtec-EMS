@@ -242,6 +242,15 @@ describe('login flow', () => {
     expect(await fail(401, 'Too many attempts, try again later')).toHaveTextContent(LOCKED_MESSAGE);
   });
 
+  it("shows the server's own words when it says why it cannot sign in", async () => {
+    const busy = 'The database is busy. Try to sign in again.';
+    expect(await fail(503, busy)).toHaveTextContent(busy);
+  });
+
+  it('shows its own words for a 503 that says nothing, as from a proxy', async () => {
+    expect(await fail(503, '')).toHaveTextContent('Could not reach the server.');
+  });
+
   it('shows a loading state while signing in', async () => {
     let release!: (r: Response) => void;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>

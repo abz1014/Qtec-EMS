@@ -239,6 +239,22 @@ describe('409 conflict', () => {
     fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Prod (mine)' } });
   };
 
+  it('says so when the newer version was saved under the same name', async () => {
+    wrap(backend('engineer').qc, <HierarchyPage />);
+    await ready();
+    await edit();
+    bumpMockHierarchyRevision('engineer');
+    fireEvent.click(btn('Save'));
+    const alert = await screen.findByTestId('conflict');
+    await waitFor(() =>
+      expect(alert).toHaveTextContent(
+        'A newer version was saved under your name. Your change may already be stored. Review the differences.',
+      ),
+    );
+    expect(alert).not.toHaveTextContent('Someone else');
+    expect(alert).not.toHaveTextContent('nothing was saved');
+  });
+
   it('says who saved first, then reloads the latest', async () => {
     wrap(backend('engineer').qc, <HierarchyPage />);
     await ready();
