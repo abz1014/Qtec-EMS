@@ -12,6 +12,7 @@ import {
   TariffDocSchema,
   unallocatedNote,
   windowOnProductionDay,
+  DEMAND_REGISTER_KEYS,
   type CostResponse,
   type PeriodCut,
   type MissingReason,
@@ -78,7 +79,7 @@ export function costBucketState(
   };
 }
 /** Demand keys in order of preference (meter demand register, its peak register, instantaneous power). */
-export const COST_DEMAND_KEYS = ['p_dmd_present', 'p_dmd_peak', 'p_total'] as const;
+export const COST_DEMAND_KEYS = DEMAND_REGISTER_KEYS;
 const MAX_NODES = 50;
 /** Warnings that would contradict "not counted after the retirement date" (no energy or demand is expected then). */
 /** The coverage note (OD-11) would say "0 of 1 meter" for a meter that is out of scope. */

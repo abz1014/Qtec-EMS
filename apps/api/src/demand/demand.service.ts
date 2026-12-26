@@ -10,6 +10,11 @@ import {
   demandIntervals,
   demandLabel,
   demandLeadMs,
+  inPlaceGap,
+  metersBefore,
+  nodesAt,
+  placeCuts,
+  placeSegments,
   retiredIdsForWindow,
   retirementCutAt,
   demandText,
@@ -28,6 +33,7 @@ import {
   type HierarchyNode,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { parseIsoInstant, QueryReader } from '../common/query-reader';
 import { currentQuerySignal, withQuerySignal } from '../db/query-cancel';
 import { HistoryRepository, type TagInfo } from '../history/history.repository';
@@ -131,6 +137,7 @@ export class DemandService {
     private readonly hierarchy: HierarchyRepository,
     private readonly history: HistoryRepository,
     private readonly settings: SettingsService,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
 
   /** `signal`: the caller went away; its month reads leave the queue. */
@@ -161,23 +168,59 @@ export class DemandService {
         ? new Set((await this.hierarchy.listSiteDevices(siteId)).map((d) => d.id))
         : new Set<string>();
     const scope = checkScope(q.scope ?? { kind: 'site' }, nodes, own);
+    // replaced meters (F-11): which meter was at a place when. None, or no table, leaves everything as it was
+    const stored = await this.replacements.list(siteId);
+    const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    const meters = new Map(devices.map((d) => [d.id, d]));
+    // a meter asked for by id: an old one is only that meter, the newest one is its place with the history
+    const meterId = scope.kind === 'meter' ? scope.deviceId : null;
+    const oldLink = links.find((l) => l.oldDeviceId === meterId);
+    const newLink = links.find((l) => l.newDeviceId === meterId);
     const from = q.from.getTime();
     const to = q.to.getTime();
 
     // The meters that are expected change at a retirement date: each part of the read between two dates has its own
     // (a retired meter counts only before its date, OD-05 and answer 59).
     const readFrom = from - demandLeadMs(setup);
-    const cuts = devices.flatMap((d) => {
-      const at = retirementCutAt(d, q.to)?.getTime();
-      return at !== undefined && at > readFrom ? [at] : [];
-    });
+    const cuts = [
+      ...devices.flatMap((d) => retirementCutAt(d, q.to)?.getTime() ?? []),
+      ...placeCuts(links),
+    ].filter((at) => at > readFrom && at < to);
     const edges = [readFrom, ...[...new Set(cuts)].sort((a, b) => a - b), to];
     const retiring = new Set(devices.filter((d) => !d.enabled && d.retiredAt).map((d) => d.id));
-    const parts = edges.slice(1).map((end, i) => {
+    const cutParts = edges.slice(1).map((end, i) => {
       const start = edges[i]!;
       const retired = retiredIdsForWindow(devices, start, end);
-      return { start, end, src: sourcesOf(scope, nodes, retired, retiring) };
+      if (meterId !== null && (oldLink || newLink)) {
+        const there = placeSegments(meterId, links, meters, start, end)[0]?.deviceId;
+        // between two meters of the place: still expected, and nothing is read
+        const gap = there === undefined && !oldLink && inPlaceGap(meterId, links, start);
+        const utility = there !== undefined ? [there] : [];
+        return { start, end, gap, src: { utility, excluded: [], unmetered: [], mixed: [] } };
+      }
+      const at = nodesAt(nodes, links, meters, start, end);
+      for (const d of [...at.standing, ...at.gaps]) retired.delete(d);
+      // a meter standing in for a later one is no "retiring" total: a total retired beside the place keeps its turn
+      const leaving = new Set([...retiring].filter((d) => !at.standing.includes(d)));
+      const src = sourcesOf(scope, at.nodes, retired, leaving);
+      // a place between two meters is expected (the part is not measured), but its newest meter is not listed
+      const gap = src.utility.some((d) => at.gaps.includes(d));
+      const there = (d: string) => !at.gaps.includes(d);
+      return {
+        start,
+        end,
+        gap,
+        src: {
+          ...src,
+          utility: src.utility.filter(there),
+          excluded: src.excluded.filter((e) => there(e.deviceId)),
+          mixed: src.mixed.filter((m) => there(m.deviceId)),
+        },
+      };
     });
+
+    // a link of a meter outside the scope cuts nothing: neighbouring parts with the same meters are read as one
+    const parts = links.length === 0 ? cutParts : joinParts(cutParts);
 
     // every meter the scope has ever expected, also one retired before the range: see the first reading below
     const ever = [
@@ -186,16 +229,21 @@ export class DemandService {
         ...parts.flatMap((p) => p.src.utility),
       ]),
     ];
-    const tags = await this.history.findTags(ever.map((d) => [d, DEMAND_COUNTER_KEY] as const));
+    // the meters that were at these places before, for the first reading (an old meter asked for alone has none)
+    const before = meterId !== null && oldLink ? [] : ever.flatMap((d) => metersBefore(d, links));
+    const tags = await this.history.findTags(
+      [...new Set([...ever, ...before])].map((d) => [d, DEMAND_COUNTER_KEY] as const),
+    );
     const counters = counterTags(tags);
     const reads: (() => Promise<void>)[] = [];
     // two arrays per month, not an object per minute: requests that wait their turn hold little memory
     const found: { ms: Float64Array; kwh: Float64Array }[] = [];
     /** Parts in which nothing can ever be measured: their intervals are never waited for. */
     const dead: { start: number; end: number }[] = [];
-    for (const { start, end, src } of parts) {
+    for (const { start, end, src, gap } of parts) {
       // no partial sum: a place without a Total, or a meter without a counter, leaves the part not measured
       const usable =
+        !gap &&
         src.utility.length > 0 &&
         src.unmetered.length === 0 &&
         src.utility.every((d) => counters.has(d));
@@ -230,16 +278,36 @@ export class DemandService {
     // Demand starts where the data starts (answer A9, from the install date; reading it as below is a provisional
     // suggestion): time before the first good kWh reading of the oldest meter is not "not measured". The enabled date
     // does not count, unlike data health (D1). A retired meter asked for alone ends at its retirement date.
-    const counted = ever.flatMap((d) => counters.get(d)?.id ?? []);
-    const first = await this.history.firstCounterReading(counted);
-    const firstMs =
-      counted.length === 0
-        ? -Infinity
-        : first
-          ? Math.floor(first.getTime() / 60_000) * 60_000
-          : Infinity;
-    const lastMs =
-      scope.kind === 'meter'
+    // of a place it is the oldest meter that says since when: what a later meter read before it took over (on a
+    // bench, or beside the old one) is not part of the place
+    const all = [...new Set([...ever, ...before])];
+    const counted = all
+      .filter((d) => !links.some((l) => l.newDeviceId === d && all.includes(l.oldDeviceId)))
+      .flatMap((d) => counters.get(d)?.id ?? []);
+    const firstOf = async (ids: number[]) => {
+      const first = await this.history.firstCounterReading(ids);
+      return first ? Math.floor(first.getTime() / 60_000) * 60_000 : null;
+    };
+    const first = await firstOf(counted);
+    let firstMs = first ?? (counted.length === 0 ? -Infinity : Infinity);
+    // an old meter that never read anything must not take the demand of its place with it: then each later meter
+    // says it, from its first reading, but not before it took over
+    if (first === null) {
+      const later: number[] = [];
+      for (const l of links) {
+        const id = counters.get(l.newDeviceId)?.id;
+        if (id === undefined || !all.includes(l.newDeviceId) || !all.includes(l.oldDeviceId))
+          continue;
+        const own = await firstOf([id]);
+        if (own !== null) later.push(Math.max(own, new Date(l.newStartAt).getTime()));
+      }
+      if (later.length > 0) firstMs = Math.min(...later);
+    }
+    // an old meter alone counts from when it took over (if it did) to when its link ends it
+    if (oldLink && newLink) firstMs = Math.max(firstMs, new Date(newLink.newStartAt).getTime());
+    const lastMs = oldLink
+      ? new Date(oldLink.oldEndAt).getTime()
+      : scope.kind === 'meter'
         ? (devices
             .filter((d) => d.id === scope.deviceId)
             .flatMap((d) => retirementCutAt(d, q.to)?.getTime() ?? [])[0] ?? Infinity)
@@ -255,7 +323,13 @@ export class DemandService {
     const sources = collectSources(inRange.map((p) => p.src));
     const noCounter = sources.deviceIds.filter((d) => !counters.has(d));
     const calc = summarizeDemand(intervals, setup.method, from, to);
-    const warnings = warningsOf(scope, sources, noCounter, counters);
+    const warnings = warningsOf(
+      scope,
+      sources,
+      noCounter,
+      counters,
+      inRange.every((p) => p.gap),
+    );
     if (firstMs === Infinity) warnings.push('No reading has been received yet');
     const between = demandBlocksBetween(
       setup,
@@ -314,6 +388,25 @@ export class DemandService {
       warnings,
     };
   }
+}
+
+interface Part {
+  start: number;
+  end: number;
+  gap: boolean;
+  src: DemandSources;
+}
+
+function joinParts(parts: readonly Part[]): Part[] {
+  const out: Part[] = [];
+  let last = '';
+  for (const p of parts) {
+    const same = JSON.stringify([p.gap, p.src]);
+    if (same === last) out.at(-1)!.end = p.end;
+    else out.push({ ...p });
+    last = same;
+  }
+  return out;
 }
 
 /** The scope as asked, checked; the site node itself is the site. */
@@ -417,6 +510,8 @@ function warningsOf(
   src: UsedSources,
   noCounter: string[],
   counters: Map<string, Counter>,
+  /** A place of the scope is between two meters all through the range: no meter listed is then no fault of the setup. */
+  between: boolean,
 ): string[] {
   const what = scope.kind === 'site' ? 'Incomer' : 'Meter';
   const out: string[] = [];
@@ -434,7 +529,7 @@ function warningsOf(
         ? `"${u.name}" has meters but no Total meter for part of the period: no demand figure for the time without a Total meter`
         : `"${u.name}" has meters but no Total meter: no demand figure is given (feeders never equal the bill)`,
     );
-  if (src.deviceIds.length === 0 && src.unmetered.length === 0)
+  if (src.deviceIds.length === 0 && src.unmetered.length === 0 && !between)
     out.push(
       scope.kind === 'site'
         ? 'No utility incomer meter found in the hierarchy'
