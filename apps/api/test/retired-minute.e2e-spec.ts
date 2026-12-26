@@ -369,6 +369,30 @@ describe('retired meter counted to the minute (F-11, R3-1) e2e', () => {
     expect(new Set(hours.map((h) => h.ts.getTime())).size).toBe(hours.length);
   });
 
+  it('no minute is lost where one piece of 62 days ends and the next begins', async () => {
+    const id = await addMeter('m-seam');
+    // four hours of readings across site midnight of 2025-03-10, 62 days after the window starts
+    await run(id, new Date('2025-03-09T17:00:00Z'), 240);
+    await compute(`id = ${id}`);
+    const hours = await repo.dataHours(
+      [id],
+      new Date('2025-01-06T19:00:00Z'),
+      new Date('2025-03-20T00:00:00Z'),
+    );
+    expect(hours.reduce((a, h) => a + h.minutes, 0)).toBe(240);
+  });
+
+  it('whole days a retired meter goes on sending after its date are not data', async () => {
+    const id = await addMeter('m-after');
+    // a second meter without readings, so that the window has days after the date to look at
+    const other = await addMeter('m-silent');
+    await run(id, z('04:00'), 4 * 1440);
+    await compute(`id = ${id}`);
+    await retire('m-after', z('10:30'));
+    const hours = await repo.dataHours([id, other], z('00:00'), new Date('2025-03-16T00:00:00Z'));
+    expect(hours.reduce((a, h) => a + h.minutes, 0)).toBe(390);
+  });
+
   it('a counter rollover before the date is counted in the cut hour', async () => {
     const id = await addMeter('m-roll');
     await sql(`UPDATE tag SET meta = '{"rollover_modulus":"1000000"}' WHERE id = $1`, [id]);
