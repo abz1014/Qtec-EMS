@@ -7,7 +7,12 @@
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { incomerDeviceIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
+import {
+  incomerDeviceIds,
+  missingIncomer,
+  type DemandSource,
+  type HierarchyNode,
+} from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
@@ -125,16 +130,22 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     return [...new Set(ids)].filter((id) => isEnabled(dir, id));
   }
 
+  /** The incomer missing below a node (or the site when null): disabled or retired, with no other Total in its place. */
+  private lostIncomer(dir: SiteDir, nodeId: string | null): HierarchyNode | null {
+    return missingIncomer(dir.nodes, nodeId, new Set(dir.retiredIds));
+  }
+
   /**
    * The incomers that measure a node (or the site when null) for demand: see `incomerDeviceIds`. Every one of them is
    * summed by the rule (supply with two transformers, several incomers on the site), an ancestor and its descendants
-   * count once, retired meters are left out. Empty when nothing measures the node.
+   * count once, retired meters are left out. Empty when nothing measures the node, and when an incomer is missing: what is left
+   * would be a partial sum, or feeders that never equal the bill.
    */
   coveringTotals(dir: SiteDir, nodeId: string | null): string[] {
     const node = nodeId
       ? dir.nodeById.get(nodeId)
       : (dir.nodes.find((n) => n.kind === 'site' && n.parentId === null) ?? dir.nodes[0]);
-    if (!node) return [];
+    if (!node || this.lostIncomer(dir, nodeId)) return [];
     return incomerDeviceIds(dir.nodes, node.id, new Set(dir.retiredIds)).filter((id) =>
       isEnabled(dir, id),
     );
@@ -155,6 +166,10 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       return why
         ? { ids: [], mode: 'meter', unresolved: why }
         : { ids: [source.deviceId], mode: 'meter' };
+    }
+    const lost = this.lostIncomer(dir, nodeId);
+    if (lost) {
+      return { ids: [], mode: 'sum', unresolved: `incomer "${lost.name}" is disabled or retired` };
     }
     const ids = this.coveringTotals(dir, nodeId);
     return ids.length > 0

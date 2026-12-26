@@ -268,6 +268,15 @@ export class CostService {
         : sel.warnings),
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
+    warnings.push(
+      ...(await this.energy.stoppedNotes(
+        siteId,
+        state.nodes,
+        q.from,
+        q.to,
+        new Set(sel.deviceIds),
+      )),
+    );
 
     const { hours, hasEnergy, incomplete, withData, shares, setup } = await this.hourlyEnergy(
       sel.deviceIds,

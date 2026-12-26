@@ -19,6 +19,8 @@ import {
   type PeriodCut,
   rebucketManyToProductionDays,
   retiredIdsForWindow,
+  stoppedIncomerNotes,
+  type HierarchyNode,
   type EnergyBucket,
   type MeterCoverage,
   type MissingReason,
@@ -29,6 +31,7 @@ import {
   type NodeEnergyUnit,
 } from '@qtech-ems/contracts';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
 import { FIVE_YEARS_MS, QueryReader } from '../common/query-reader';
@@ -111,6 +114,7 @@ export class NodeEnergyService {
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
     @Optional() private readonly calendars?: ProductionCalendarService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
   }
@@ -191,6 +195,55 @@ export class NodeEnergyService {
   /** When each of these meters starts to be measured (see `measuredFrom`). */
   startsFor(deviceIds: readonly string[], to: Date): ReturnType<typeof measuredFrom> {
     return measuredFrom(this.history, deviceIds, to);
+  }
+
+  /**
+   * The notes for incomer totals that stop at a retirement date inside [from, to) (F-11), in site time. `among`: only
+   * the incomers of these devices.
+   */
+  async stoppedNotes(
+    siteId: string,
+    nodes: readonly HierarchyNode[],
+    from: Date,
+    to: Date,
+    among?: ReadonlySet<string>,
+  ): Promise<string[]> {
+    const incomers = new Set(nodes.flatMap((n) => (n.isTotal && n.deviceId ? [n.deviceId] : [])));
+    if (incomers.size === 0) return [];
+    const stopped = (await this.history.listDevices()).filter(
+      (d) =>
+        incomers.has(d.id) &&
+        !d.enabled &&
+        !!d.retired_at &&
+        new Date(d.retired_at) > from &&
+        new Date(d.retired_at) < to,
+    );
+    if (stopped.length === 0) return [];
+    const links = this.replacements ? await this.replacements.list(siteId) : 'not_available';
+    return stoppedIncomerNotes(
+      nodes,
+      stopped.map((d) => ({ id: d.id, enabled: d.enabled, retiredAt: d.retired_at ?? null })),
+      links === 'not_available' ? [] : links,
+      from.getTime(),
+      to.getTime(),
+      (await this.periodCut(siteId)).timeZone,
+      among,
+    );
+  }
+
+  /** `stoppedNotes` for a request by meter, which has not read a tree. */
+  private async stoppedNotesOfDevices(
+    deviceIds: string[],
+    from: Date,
+    to: Date,
+  ): Promise<string[]> {
+    const out: string[] = [];
+    const among = new Set(deviceIds);
+    for (const siteId of await this.hierarchy.listSiteIds()) {
+      const { nodes } = await this.hierarchy.getCurrent(siteId);
+      out.push(...(await this.stoppedNotes(siteId, nodes, from, to, among)));
+    }
+    return out;
   }
 
   async nodeEnergy(q: NodeEnergyQuery): Promise<NodeEnergy> {
@@ -440,6 +493,15 @@ export class NodeEnergyService {
           : {}),
       };
     });
+    // a caller that adds pieces of a period together (`lookups: false`) asks once, for the whole period
+    if (lookups) {
+      const retiredAsked = q.deviceIds.some((id) =>
+        all.some((d) => d.id === id && !d.enabled && !!d.retired_at),
+      );
+      if (siteId) warnings.push(...(await this.stoppedNotes(siteId, nodes, q.from, q.to)));
+      else if (retiredAsked)
+        warnings.push(...(await this.stoppedNotesOfDevices(q.deviceIds, q.from, q.to)));
+    }
     const placed = new Set(nodes.map((n) => n.deviceId).filter(Boolean));
     return {
       siteId,

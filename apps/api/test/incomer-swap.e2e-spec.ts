@@ -9,6 +9,7 @@ import { SessionRepository, UserRepository } from '../src/app-db/app.repositorie
 import { createApp } from '../src/app.factory';
 import { hashToken } from '../src/auth/auth.service';
 import { BillingService } from '../src/billing/billing.service';
+import { ReportPortsService } from '../src/reports/report-ports.service';
 import { StatsService } from '../src/history/stats.service';
 import { LiveRelayService } from '../src/live/live-relay.service';
 import { Fixture, createFixture } from './db-fixture';
@@ -62,6 +63,8 @@ interface State {
   incomers: [string, boolean][];
   oldOut: 'no' | 'undated' | 'dated';
   link?: boolean;
+  /** A feeder (not an incomer) retired at the swap. */
+  feederOut?: boolean;
   /** Which incomer is running "now", for the live demand. */
   running: 'main' | 'newm' | 'none';
 }
@@ -119,6 +122,14 @@ const STATES: State[] = [
     oldOut: 'dated',
     running: 'newm',
   },
+  // not an incomer: as before the repair
+  {
+    key: '5 feeder f2 retired, incomer in place',
+    incomers: [['main', true]],
+    oldOut: 'no',
+    feederOut: true,
+    running: 'main',
+  },
 ];
 
 const PINS: Record<string, string[]> = {
@@ -129,28 +140,28 @@ const PINS: Record<string, string[]> = {
     'all: node 240/384/- | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
   ],
   'beside | 2a out, no date': [
-    'live: f1+f2 = 96',
+    'live:  = -',
     'demand: - - then - [no-total]',
     'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
     'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
   ],
   'beside | 2b out, dated': [
-    'live: f1+f2 = 96',
+    'live:  = -',
     'demand: main 120 then - [no-total]',
     'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
   ],
   'beside | 3a new beside, not Total, no date': [
-    'live: f1+f2+newm = 216',
+    'live:  = -',
     'demand: - - then - [no-total]',
     'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
     'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
   ],
   'beside | 3b new beside, not Total, dated': [
-    'live: f1+f2+newm = 216',
+    'live:  = -',
     'demand: main 120 then - [no-total]',
     'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
   ],
   'beside | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -176,6 +187,12 @@ const PINS: Record<string, string[]> = {
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
     'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
   ],
+  'beside | 5 feeder f2 retired, incomer in place': [
+    'live: main = 120',
+    'demand: main 120 then - []',
+    'after: node -/120/- | balance main -/120/- | cost - kWh, MDI - | says [partial-comm-lost no-energy no-demand-reading]',
+    'all: node 240/312/- | balance main 240/312/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
+  ],
   'below | 1 old pulled, still enabled': [
     'live: main = 120',
     'demand: main 120 then - []',
@@ -183,28 +200,28 @@ const PINS: Record<string, string[]> = {
     'all: node 240/384/- | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
   ],
   'below | 2a out, no date': [
-    'live: f1+f2 = 96',
-    'demand: f1+f2 96 then 96 []',
+    'live:  = -',
+    'demand: - - then - [no-total]',
     'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
     'all: node 384/-/- | balance - -/384/- | cost 384 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
   ],
   'below | 2b out, dated': [
-    'live: f1+f2 = 96',
-    'demand: f1+f2+main 120 then 96 []',
+    'live:  = -',
+    'demand: main 120 then - [no-total]',
     'after: node 192/-/- | balance - -/192/- | cost 192 kWh, MDI 96 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
   ],
   'below | 3a new beside, not Total, no date': [
-    'live: f1+f2+newm = 216',
-    'demand: f1+f2 - then - [no-total]',
+    'live:  = -',
+    'demand: - - then - [no-total]',
     'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
     'all: node 624/-/- | balance - -/624/- | cost 624 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
   ],
   'below | 3b new beside, not Total, dated': [
-    'live: f1+f2+newm = 216',
-    'demand: f1+f2+main 120 then - [no-total]',
+    'live:  = -',
+    'demand: main 120 then - [no-total]',
     'after: node 432/-/- | balance - -/432/- | cost 432 kWh, MDI 216 | says [no-total feeders-used mdi-sum-of-peaks]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says []',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note]',
   ],
   'below | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -229,6 +246,12 @@ const PINS: Record<string, string[]> = {
     'demand: newm - then 120 []',
     'after: node 240/192/48 | balance newm 240/192/48 | cost 240 kWh, MDI 120 | says []',
     'all: node 240/384/-144 | balance newm 240/384/48 | cost 240 kWh, MDI 120 | says []',
+  ],
+  'below | 5 feeder f2 retired, incomer in place': [
+    'live: main = 120',
+    'demand: main 120 then - []',
+    'after: node -/120/- | balance main -/120/- | cost - kWh, MDI - | says [child "fb" has no meter below it partial-comm-lost no-energy no-demand-reading]',
+    'all: node 240/312/- | balance main 240/312/48 | cost 240 kWh, MDI 120 | says [partial-comm-lost]',
   ],
   'same ID': [
     'live: main = 120',
@@ -373,6 +396,13 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
         `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('main', $1)`,
         [SWAP],
       );
+    if (state.feederOut) {
+      await db.query(`UPDATE device SET enabled = false WHERE id = 'f2'`);
+      await db.query(
+        `INSERT INTO app.device_retirement (device_id, retired_at) VALUES ('f2', $1)`,
+        [SWAP],
+      );
+    }
     if (state.link)
       await db.query(
         `INSERT INTO app.meter_replacement (id, site_id, node_id, old_device_id, new_device_id, old_end_at, new_start_at)
@@ -453,7 +483,8 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
 
   // What the plant really drew: 120 kW all along. So live 120, demand 120 before and after 02:00,
   // 02:00 to 04:00: 240 kWh (feeders 192, unmetered 48); 00:00 to 04:00: 480 kWh (384, 96). Cost the same kWh, MDI 120.
-  // The pins are what the system gives TODAY; where they differ from that truth they show the fault, not the rule.
+  // The pins are what the system gives. Demand, the demand rule and the notes are repaired; where an energy or cost
+  // figure differs from that truth it waits for the owner (may the feeders' sum stand in for a missing incomer?).
   const SHORT: [RegExp, string][] = [
     [/no [Tt]otal meter/, 'no-total'],
     [/using sum of children/, 'feeders-used'],
@@ -462,6 +493,8 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     [/No energy data/, 'no-energy'],
     [/No demand reading/, 'no-demand-reading'],
     [/Energy data is incomplete/, 'incomplete'],
+    // once from the node energy, once from the balance, once from the cost
+    [/^main was retired on 10 Nov 07:00; nothing is counted for it after that\.$/, 'stopped-note'],
     [/sum of the meter peaks/, 'mdi-sum-of-peaks'],
   ];
   const says = (list: string[]) =>
@@ -536,10 +569,14 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
       await host.tick(clock.t);
       await host.flush();
     }
-    return (await db.query(`SELECT * FROM app.alarm WHERE kind = 'demand_mdi'`)).rows;
+    return (
+      await db.query(`SELECT kind, state, level, priority, last_value, detail FROM app.alarm`)
+    ).rows;
   }
 
-  it('live High demand alarm: a false one while the new incomer is beside the feeders and not a Total', async () => {
+  const demandAlarms = (rows: { kind: string }[]) => rows.filter((r) => r.kind === 'demand_mdi');
+
+  it('live demand rule: cannot be evaluated while an incomer is missing, so no false High alarm', async () => {
     const billing = app.get(BillingService);
     await setUp('beside', STATES[0]!);
     const [connection] = (await billing.get('s1')).connections;
@@ -549,16 +586,50 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
       { revision: connection!.revision, startDate: null, kw: 150 },
       null,
     );
+    const source = async () => {
+      const resolver = app.get(ScopeResolver);
+      return resolver.demandSources(await resolver.directory('s1'), null, undefined);
+    };
     for (const shape of ['beside', 'below'] as const) {
       // true load 120 of 150 kW = 80 %: under the 90 % of the seeded rule
-      expect(await alarmAfter(shape, STATES[0]!)).toEqual([]);
-      // feeders stand in (96 kW = 64 %): no alarm, and nothing says the incomer is gone
-      expect(await alarmAfter(shape, STATES[2]!)).toEqual([]);
-      // FALSE alarm: feeders plus the new incomer, 216 kW = 144 %
-      expect(await alarmAfter(shape, STATES[4]!)).toMatchObject([
-        { state: 'active', level: 'hihi', last_value: 144 },
-      ]);
+      expect(demandAlarms(await alarmAfter(shape, STATES[0]!))).toEqual([]);
+      expect(await source()).toEqual({ ids: ['main'], mode: 'sum' });
+      // out and dated, and the new incomer beside (before the repair: 216 kW = 144 %, a false alarm)
+      for (const state of [STATES[2]!, STATES[4]!]) {
+        const rows = await alarmAfter(shape, state);
+        expect(demandAlarms(rows)).toEqual([]);
+        // the rule says why it is not evaluated
+        expect(rows).toContainEqual(
+          expect.objectContaining({
+            priority: 'info',
+            detail: expect.objectContaining({ ruleName: 'Incomer "main" is disabled or retired' }),
+          }),
+        );
+        expect(await source()).toEqual({
+          ids: [],
+          mode: 'sum',
+          unresolved: 'incomer "main" is disabled or retired',
+        });
+      }
     }
+  });
+
+  it('the reports get the same note, by site and by meter', async () => {
+    await setUp('beside', STATES[2]!);
+    const ports = app.get(ReportPortsService);
+    const q = {
+      siteId: 's1',
+      from: new Date(t('00:00')),
+      to: new Date(t('04:00')),
+      grain: 'hour' as const,
+    };
+    const signal = new AbortController().signal;
+    const note = 'main was retired on 10 Nov 07:00; nothing is counted for it after that.';
+    expect((await ports.nodeEnergy({ ...q, tagKey: 'e_act_del' }, signal)).warnings).toEqual([
+      note,
+    ]);
+    expect((await ports.deviceEnergy({ ...q, deviceId: 'main' }, signal)).warnings).toEqual([note]);
+    expect((await ports.deviceEnergy({ ...q, deviceId: 'f1' }, signal)).warnings).toEqual([]);
   });
 
   // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.

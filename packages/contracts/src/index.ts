@@ -48,4 +48,5 @@ export * from "./productionCalendar";
 export * from "./productionDayBuckets";
 export * from "./billingPeriods";
 export * from "./demand";
+export * from "./incomerMissing";
 export * from "./utilityConnection";

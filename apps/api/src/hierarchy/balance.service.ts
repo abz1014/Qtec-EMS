@@ -29,7 +29,7 @@ import { GRAINS, Grain, MAX_HOUR_SPAN_MS } from '../history/dto';
 import { HistoryRepository } from '../history/history.repository';
 import { planBalance } from './balance.plan';
 import { measuredFrom, missingReasons, onlineThresholdMs } from './coverage-reasons';
-import { coverageShare } from './node-energy.service';
+import { coverageShare, NodeEnergyService } from './node-energy.service';
 import { HierarchyService } from './hierarchy.service';
 import { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -72,6 +72,7 @@ export class BalanceService {
     private readonly repo: HierarchyRepository,
     private readonly history: HistoryRepository,
     @Optional() @Inject(APP_CONFIG) config?: AppConfig,
+    @Optional() private readonly energy?: NodeEnergyService,
   ) {
     this.thresholdMs = onlineThresholdMs(config);
   }
@@ -99,6 +100,20 @@ export class BalanceService {
     );
     const deviceName = new Map(allDevices.map((d) => [d.id, d.name]));
     const plan = planBalance(nodes, nodeId, { retired })!;
+    // an incomer of this node or below it that stops inside the period (F-11)
+    const below = new Set([nodeId]);
+    for (let size = 0; size !== below.size;) {
+      size = below.size;
+      for (const n of nodes) if (n.parentId && below.has(n.parentId)) below.add(n.id);
+    }
+    const stopped =
+      (await this.energy?.stoppedNotes(
+        siteId,
+        nodes,
+        q.from,
+        q.to,
+        new Set(nodes.flatMap((n) => (below.has(n.id) && n.deviceId ? [n.deviceId] : []))),
+      )) ?? [];
     if (plan.children.length === 0) {
       // A node whose children are all gone or retired is a valid state, not a bad request: answer with
       // an empty balance and say why, so clients show an empty state instead of a failed request.
@@ -113,11 +128,11 @@ export class BalanceService {
         children: [],
         series: [],
         summary: summarize([]),
-        warnings: [`node "${nodeId}" has no live child nodes to balance`],
+        warnings: [`node "${nodeId}" has no live child nodes to balance`, ...stopped],
       };
     }
 
-    const warnings: string[] = [];
+    const warnings: string[] = [...stopped];
     if (!plan.incomer)
       warnings.push(`node "${nodeId}" has no total meter; no residual can be computed`);
     for (const c of plan.children) {

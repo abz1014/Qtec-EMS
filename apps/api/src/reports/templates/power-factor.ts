@@ -203,7 +203,8 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
           : []),
         ...(unalloc > 0 ? [`${unallocatedExcludedNote(unalloc, 'kWh', 'the power factor')}.`] : []),
         ...active.warnings,
-        ...reactive.warnings,
+        // a note about the meters, not about one energy, is said once
+        ...reactive.warnings.filter((w) => !active.warnings.includes(w)),
       ];
 
       return {
