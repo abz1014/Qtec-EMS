@@ -21,6 +21,21 @@ const ev = (id: string, time: string, kind: string, deviceId = 'mtr-13'): EventI
 });
 
 describe('eventsFromCommAlarms', () => {
+  it('an alarm ended because its meter was replaced says so, with no "restored" line (F-11)', () => {
+    const out = eventsFromCommAlarms([
+      comm({
+        id: 'c9',
+        state: 'cleared',
+        startedAt: '2026-12-08T16:00:00Z',
+        clearedAt: '2026-12-08T16:04:00Z',
+        detail: { clearReason: 'meter_replaced' },
+      }),
+    ]);
+    expect(out.map((e) => [e.cat, e.text])).toEqual([
+      ['Communication', 'Communication failed: Lighting & Office'],
+      ['Communication', 'Meter replaced: Lighting & Office'],
+    ]);
+  });
   it('a retired meter, whose alarm was cleared by the rule going away, gets no "restored" line (X3Q-P2R-06)', () => {
     const out = eventsFromCommAlarms([
       comm({
