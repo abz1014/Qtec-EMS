@@ -4,7 +4,8 @@
  * before OD-05, kept until the owner gives the dates).
  *
  * The window is half-open, `[from, to)`, like every other window. The date itself is not counted: a meter retired
- * at T counts the time before T. Alarms and trend lines are not covered (open questions for the owner).
+ * at T counts the time before T. The Alarm Summary report applies the date too (owner answer 81); the alarm lists do
+ * not. Trend lines are not covered here.
  */
 
 /** What the rule needs of a device. `retiredAt` is an ISO string or a Date; absent/null = no known date. */

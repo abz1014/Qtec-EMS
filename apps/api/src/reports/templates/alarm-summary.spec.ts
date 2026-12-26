@@ -388,3 +388,56 @@ describe('Alarm Summary with a retired meter (F-11, owner answer 81)', () => {
     expect(r.m.notes).toContain('Old pump is retired; showing its own data.');
   });
 });
+
+describe('Alarm Summary with a meter replaced, used again elsewhere and then retired (F-11)', () => {
+  const when = (hhmm: string) => `2026-12-02T${hhmm}:00+05:00`;
+  /** d0 stood in area A until d1 took over at 06:00, then stood in area B and was retired at 16:00. */
+  const moved: Partial<ReportDataPorts> = {
+    hierarchy: () => {
+      const s = snapshot();
+      const [root, , areaA, meter, , areaB] = s.nodes;
+      const d0 = { id: 'd0', name: 'Moved meter', enabled: false };
+      return Promise.resolve({
+        ...s,
+        nodes: [
+          root!,
+          areaA!,
+          { ...meter!, id: 'n-d1', parentId: areaA!.id, deviceId: 'd1' },
+          areaB!,
+          { ...meter!, id: 'n-d0', parentId: areaB!.id, deviceId: 'd0' },
+        ],
+        devices: [d0, { id: 'd1', name: 'Successor', enabled: true }],
+        retired: [{ ...d0, nodeId: 'n-d0', retiredAt: when('16:00') }],
+        unassigned: [],
+      });
+    },
+    places: () =>
+      Promise.resolve([
+        {
+          oldDeviceId: 'd0',
+          newDeviceId: 'd1',
+          oldEndAt: at(when('06:00')),
+          newStartAt: at(when('06:00')),
+        },
+      ]),
+  };
+  const rows = () =>
+    ['02:00', '08:00', '18:00'].map((hhmm) =>
+      alarm({ deviceId: 'd0', startedAt: at(when(hhmm)), message: hhmm }),
+    );
+  const node = (id: string) => ({ kind: 'node' as const, id });
+  const device = (id: string) => ({ kind: 'device' as const, id });
+
+  it.each([
+    ['the site', [], ['02:00', '08:00']],
+    ['area A, where it stood first', [node('a1')], ['02:00']],
+    ['area B, where it stood after', [node('a2')], ['08:00']],
+    ['areas A and B', [node('a1'), node('a2')], ['02:00', '08:00']],
+    ['both meters', [device('d0'), device('d1')], ['02:00', '08:00']],
+  ])('counts for %s what it raised there before its date', async (_name, sources, times) => {
+    const m = await run(makePorts([rows()], moved), params({ template: 'alarm_summary', sources }));
+    expect((m.table?.rows ?? []).map((r) => r[4]).sort()).toEqual(times);
+    expect(m.kpis[0]?.value).toBe(String(times.length));
+    expect(m.notes.join(' ')).not.toContain('left out');
+  });
+});

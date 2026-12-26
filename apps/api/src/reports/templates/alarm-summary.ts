@@ -78,7 +78,7 @@ async function build(
   const active = new Set(scope.active.map((d) => d.id));
   const placed = new Set(snap.nodes.map((n) => n.deviceId));
   const standing = (id: string): boolean =>
-    placed.has(id) && all.devices.some((d) => d.id === id && d.enabled);
+    placed.has(id) && snap.devices.some((d) => d.id === id && d.enabled);
   const times = (explicit ? placeTimes([...active], links, standing) : []).map((t) => {
     const end = until[t.deviceId];
     return end === undefined || t.to ? t : { ...t, to: new Date(end) };
