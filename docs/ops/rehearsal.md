@@ -111,7 +111,7 @@ A hand drill nobody does is shown as `NOT CHECKED` and the result is `INCOMPLETE
 
 ## If the window was closed
 
-**The simulated meters stop with the window.** Unless the run is continued within about a minute, there are no readings for that time and the result will be `FAIL` (gap). To get a `PASS`, start a new run (see "Step 2: the real run"). Every continuation, with its time and how long the script was away, is listed in the result.
+**The simulated meters stop with the window.** Unless the run is continued within about a minute, there are no readings for that time and the result will be `FAIL` (gap). To get a `PASS`, start a new run (see "Step 2: the real run"). Every continuation, with its time and how long the script was away, is listed in the result, marked as made during the run or after its end (to work out the result again).
 
 Open PowerShell as Administrator and run this (put in the release folder):
 
@@ -119,7 +119,7 @@ Open PowerShell as Administrator and run this (put in the release folder):
 powershell -ExecutionPolicy Bypass -File "<release folder>\rehearsal\rehearsal.ps1" -Resume
 ```
 
-A drill that was cut off is put right and run once more, and the automatic start after a restart is set up again.
+A drill that was cut off is put right and run once more, and the automatic start after a restart is set up again. Before any service is stopped again, `-Resume` checks once more that the database server holds no other database and is the one behind `-DbService`.
 
 **After a hung step, a killed script or a closed window the services may still be stopped.** Run `-Resume` (it starts them), or start them yourself in Windows "Services". A run that ended by one of its own limits is not finished: it also starts again at the next sign-in.
 
@@ -135,20 +135,21 @@ To give up:
 
 ## If it says ...
 
-| The window says                                                | What to do                                                                                                    |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `port 5020 (or 5021) is already used`                          | end `emssim` in Task Manager (or the program it names) and start again                                        |
-| `database '...' is not on the allow list`                      | use `ems_rehearsal`                                                                                           |
-| `config\site.yaml is not the simulator-only rehearsal file`    | do step 5 again (delete the old `C:\rehearsal\site.yaml` first), then step 6                                  |
-| `-ConfirmComputerName ... is not this PC's name`               | type the name that `hostname` shows                                                                           |
-| `needs PowerShell opened as Administrator`                     | close the window and open it as Administrator                                                                 |
-| `the database server also holds ...`                           | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make        |
-| `the timed jobs of the database are not those of this version` | the install does not match this version: send the message to the developer                                    |
-| `not ready`                                                    | check that the two services and the database are running, then start again; if it repeats, call the developer |
-| `the database holds meters that are not the simulated ones`    | install again with a new, empty database                                                                      |
-| `a rehearsal is already running`                               | use the window that is already open                                                                           |
-| `the energy figures could not be read`                         | check that `QtechEmsApi` is running, then run `-Resume` (see above). Nothing is lost                          |
-| `STOPPED:` with anything else                                  | keep the run folder and send it to the developer                                                              |
+| The window says                                                           | What to do                                                                                                                     |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `port 5020 (or 5021) is already used`                                     | end `emssim` in Task Manager (or the program it names) and start again                                                         |
+| `database '...' is not on the allow list`                                 | use `ems_rehearsal`                                                                                                            |
+| `config\site.yaml is not the simulator-only rehearsal file`               | do step 5 again (delete the old `C:\rehearsal\site.yaml` first), then step 6                                                   |
+| `-ConfirmComputerName ... is not this PC's name`                          | type the name that `hostname` shows                                                                                            |
+| `needs PowerShell opened as Administrator`                                | close the window and open it as Administrator                                                                                  |
+| `the database server also holds ...`                                      | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make                         |
+| `the service ... is not the database server` or `nothing listens on port` | check that the database service runs; with another service name or port, give `-DbService` and `-DbPort`, or ask the developer |
+| `the timed jobs of the database are not those of this version`            | the install does not match this version: send the message to the developer                                                     |
+| `not ready`                                                               | check that the two services and the database are running, then start again; if it repeats, call the developer                  |
+| `the database holds meters that are not the simulated ones`               | install again with a new, empty database                                                                                       |
+| `a rehearsal is already running`                                          | use the window that is already open                                                                                            |
+| `the energy figures could not be read`                                    | check that `QtechEmsApi` is running, then run `-Resume` (see above). Nothing is lost                                           |
+| `STOPPED:` with anything else                                             | keep the run folder and send it to the developer                                                                               |
 
 ## Cleaning the PC afterwards
 
@@ -170,7 +171,7 @@ No run of this script has ended `PASS` yet, and a real run was never tried.
 
 > **Before you say passed**, look for every one of these in the result file:
 >
-> - `OVERALL` is `PASS`, and no line says NOT CHECKED
+> - the first line says `Rehearsal result: PASS`, and no line says NOT CHECKED
 > - Mode is `Real` and Days is `7`
 > - the EMS version is the one you meant to test
 > - the limits under "Limits used" were not changed
@@ -179,7 +180,7 @@ No run of this script has ended `PASS` yet, and a real run was never tried.
 > - every "one meter off" and "network lost" drill has its alarm
 > - the cable drill was confirmed by a person
 > - the energy difference is 0 Wh on every meter
-> - the run was continued only after the power cut
+> - the run was continued only after the power cut, or to work out the result again after the end of the run
 > - you have read the note on pairs of readings (check "No duplicates")
 
 At the end the window shows each check and one line `OVERALL`. The result file starts with what to do next, and lists the EMS version, when each drill and hand step ran, every continuation and how fast the disk filled. All times in it are UTC. The same is in `C:\ProgramData\QtecEMS-Rehearsal\<date>\result.md`. Keep that whole folder.

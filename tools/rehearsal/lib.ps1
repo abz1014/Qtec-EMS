@@ -136,6 +136,7 @@ function Get-GuardProblems {
         [AllowNull()][string]$SimPortOwner,      # process name listening on the simulator port, $null when free
         [AllowNull()][string]$ControlPortOwner,  # the same for the simulator's control port
         [AllowNull()][string]$CollectorCommand,  # command line of the installed collector service
+        [AllowNull()][string]$DbServiceProblem,  # from Get-DbServiceProblem
         [switch]$Resuming
     )
     $p = New-Object System.Collections.ArrayList
@@ -176,6 +177,7 @@ function Get-GuardProblems {
             elseif ($TypedName -ne $ComputerName) { [void]$p.Add("-ConfirmComputerName '$TypedName' is not this PC's name") }
         }
         if (-not $Elevated) { [void]$p.Add('a real run needs PowerShell opened as Administrator') }
+        if ($DbServiceProblem) { [void]$p.Add($DbServiceProblem) }
         $wanted = (Join-Path $Settings.InstallFolder 'config\site.yaml')
         if (-not $CollectorCommand) { [void]$p.Add('the collector service is not installed') }
         elseif ($CollectorCommand.ToLower().IndexOf($wanted.ToLower()) -lt 0) { [void]$p.Add("the collector service does not use $wanted") }
@@ -430,7 +432,7 @@ function Resolve-Resume {
     $before = @()
     if ($State.PSObject.Properties['resumes']) { $before = @($State.resumes | Where-Object { $_ }) }
     $away = 0; if ($null -ne $last) { $away = [int][math]::Round(($NowUtc - $last).TotalSeconds) }
-    $State | Add-Member -NotePropertyName resumes -NotePropertyValue @($before + [pscustomobject]@{ utc = (Format-Utc $NowUtc); awaySeconds = $away }) -Force
+    $State | Add-Member -NotePropertyName resumes -NotePropertyValue @($before + [pscustomobject]@{ utc = (Format-Utc $NowUtc); awaySeconds = $away; afterEnd = $over }) -Force
     if ($rebooted -and -not $powerExplains -and -not $over) {
         $State.unplannedRestarts = @($State.unplannedRestarts) + @(Format-Utc $BootUtc)
         $messages += 'the PC restarted without a power drill: recorded as an unplanned restart'
@@ -679,6 +681,32 @@ function Get-OtherDatabaseProblem {
     if ($other.Count) { return "the database server also holds $($other -join ', '). The rehearsal stops the whole server, so use a PC whose server holds only $Database." }
 }
 
+# The rehearsal stops the service -DbService, so it must be the server behind -DbPort: the process that listens
+# there has that service's process among its parents. Only reads. ParentOf: process id -> parent's id.
+function Get-DbServiceProblem {
+    param([string]$Name, [int]$Port, [int]$ServiceProcessId, [AllowEmptyCollection()][int[]]$ListenerIds, [scriptblock]$ParentOf)
+    if (-not $ServiceProcessId) { return "there is no running Windows service '$Name' (give the database server's service with -DbService)" }
+    if (-not @($ListenerIds).Count) { return "nothing listens on port $Port, so it cannot be shown that '$Name' is the database server there" }
+    foreach ($id in $ListenerIds) {
+        for ($i = 0; $i -lt 8 -and $id; $i++) {
+            if ($id -eq $ServiceProcessId) { return }
+            $id = [int](& $ParentOf $id)
+        }
+    }
+    return "the service '$Name' is not the database server on port $Port. The rehearsal stops that service, so -DbService and -DbPort must be the same server."
+}
+
+# What -Resume asks again before it may stop a service: only in a real run that has not ended, and only once the
+# database answers (tried up to Tries times; then the error is passed on). Names: the databases of the server.
+function Get-ResumeServerProblem {
+    param([string]$Mode, [bool]$Ended, [string]$Database, [scriptblock]$Names, [scriptblock]$ServiceProblem, [int]$Tries, [double]$WaitSeconds)
+    if ($Mode -ne 'Real' -or $Ended) { return }
+    $found = @(Invoke-Retry -Action $Names -Tries $Tries -WaitSeconds $WaitSeconds)
+    $other = Get-OtherDatabaseProblem $found $Database
+    if ($other) { return $other }
+    return (& $ServiceProblem)
+}
+
 # Runs Action until it does not throw, at most Tries times.
 function Invoke-Retry {
     param([scriptblock]$Action, [int]$Tries, [double]$WaitSeconds, [scriptblock]$OnError)
@@ -898,7 +926,11 @@ function New-ResultText {
     $again = @($Info['Resumes'] | Where-Object { $_ })
     if ($again.Count) {
         $t += @('', '## Continued after a restart or a closed window', '')
-        foreach ($r in $again) { $t += "- $(Format-Utc (ConvertTo-Utc $r.utc)): continued after $([int][math]::Round($r.awaySeconds / 60)) min away" }
+        foreach ($r in $again) {
+            $min = [int][math]::Round($r.awaySeconds / 60)
+            $what = if ($r.PSObject.Properties['afterEnd'] -and $r.afterEnd) { "continued after $min min away, after the end of the run, to work out the result again" } else { "continued after $min min away, during the run" }
+            $t += "- $(Format-Utc (ConvertTo-Utc $r.utc)): $what"
+        }
     }
     $rows = @($EnergyRows | Where-Object { $_ })
     if ($rows.Count) {

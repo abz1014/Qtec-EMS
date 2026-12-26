@@ -750,11 +750,83 @@ Describe 'the script itself' {
     }
 }
 
+Describe 'the words of the guide' {
+    It 'asks for the words that the result file uses' {
+        $g = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\..\docs\ops\rehearsal.md') -Raw -Encoding UTF8
+        $g | Should Match 'Rehearsal result: PASS'
+        $g | Should Not Match '`OVERALL` is `PASS`'
+        $g | Should Match 'or to work out the result again after the end of the run'
+    }
+}
+
 Describe 'the examples' {
     It 'never fill in the PC name for the person, in the script or in the guide' {
         foreach ($f in 'rehearsal.ps1', '..\..\docs\ops\rehearsal.md') {
             Get-Content -LiteralPath (Join-Path $PSScriptRoot $f) -Raw -Encoding UTF8 | Should Not Match '-ConfirmComputerName\s+\$'
         }
+    }
+}
+
+Describe 'continuing a run' {
+    It 'marks a continuation after the end of the run apart from one during it' {
+        $lim = Get-DefaultLimits
+        foreach ($case in @(@($null, $false), @((Format-Utc (At 50)), $true))) {
+            $state = [pscustomobject]@{ lastHeartbeatUtc = (Format-Utc (At 55)); drills = @(); unplannedRestarts = @(); endUtc = $case[0] }
+            $null = Resolve-Resume -State $state -NowUtc (At 60) -BootUtc (At 0)
+            $state.resumes[0].afterEnd | Should Be $case[1]
+        }
+        $r = @([pscustomobject]@{ utc = (Format-Utc (At 20)); awaySeconds = 120; afterEnd = $false }, [pscustomobject]@{ utc = (Format-Utc (At 90)); awaySeconds = 600; afterEnd = $true })
+        $t = New-ResultText -Checks @(New-Check a a 'PASS') -Info @{ Mode = 'Real'; Resumes = $r } -Limits $lim
+        $t | Should Match 'continued after 2 min away, during the run'
+        $t | Should Match 'continued after 10 min away, after the end of the run, to work out the result again'
+    }
+    It 'asks for another database once the database answers, before any service is stopped' {
+        $script:asked = 0
+        $names = { $script:asked++; if ($script:asked -lt 3) { throw 'starting up' }; 'postgres'; 'ems_rehearsal'; 'shop' }
+        $a = @{ Mode = 'Real'; Ended = $false; Database = 'ems_rehearsal'; Names = $names; ServiceProblem = { $null }; Tries = 5; WaitSeconds = 0 }
+        Get-ResumeServerProblem @a | Should Match 'also holds shop'
+        $script:asked | Should Be 3
+        $a.Names = { 'postgres'; 'ems_rehearsal' }
+        Get-ResumeServerProblem @a | Should Be $null
+        $a.ServiceProblem = { 'wrong service' }
+        Get-ResumeServerProblem @a | Should Be 'wrong service'
+        $a.Names = { throw 'down' }
+        { Get-ResumeServerProblem @a } | Should Throw 'down'
+    }
+    It 'does not ask in a simulated run, or once no service will be stopped any more' {
+        $a = @{ Mode = 'Simulated'; Ended = $false; Database = 'ems_rehearsal'; Names = { throw 'asked' }; ServiceProblem = { 'asked' }; Tries = 1; WaitSeconds = 0 }
+        Get-ResumeServerProblem @a | Should Be $null
+        $a.Mode = 'Real'; $a.Ended = $true
+        Get-ResumeServerProblem @a | Should Be $null
+    }
+    It 'makes that check in the script after the services are put back and before the first drill' {
+        $s = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'rehearsal.ps1') -Raw
+        $put = $s.IndexOf('Restore-All $r.Restore')
+        $ask = $s.IndexOf('Get-ResumeServerProblem -Mode')
+        # the only place that stops a service is in the drill steps, which the loop calls
+        $stop = $s.IndexOf('while ($true)')
+        $put | Should BeGreaterThan 0
+        $ask | Should BeGreaterThan $put
+        $stop | Should BeGreaterThan $ask
+        $s | Should Match 'if \(\$problem\) \{ throw \$problem \}'
+    }
+}
+
+Describe 'the database service and the database port' {
+    $parents = @{ 7152 = 5008; 23 = 16; 16 = 5008; 5008 = 1372; 900 = 1; 1 = 900 }
+    $of = { param($id) $parents[[int]$id] }
+    $a = @{ Name = 'pg'; Port = 5432; ServiceProcessId = 5008; ParentOf = $of }
+    It 'accepts the service whose process started the listener, also through a command shell' {
+        Get-DbServiceProblem @a -ListenerIds 7152 | Should Be $null
+        Get-DbServiceProblem @a -ListenerIds 23 | Should Be $null
+    }
+    It 'refuses another server, a service that is not running and a port nobody listens on' {
+        Get-DbServiceProblem @a -ListenerIds 900 | Should Match "'pg' is not the database server on port 5432"
+        Get-DbServiceProblem @a -ListenerIds @() | Should Match 'nothing listens on port 5432'
+        Get-DbServiceProblem -Name pg -Port 5432 -ServiceProcessId 0 -ListenerIds 7152 -ParentOf $of | Should Match "no running Windows service 'pg'"
+    }
+    It 'refuses a real run for it' {
+        Get-Problems -Change @{ DbServiceProblem = 'the service is another one' } | Should Match 'the service is another one'
     }
 }
 

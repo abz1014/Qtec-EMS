@@ -152,6 +152,12 @@ function Get-PortUser([int]$port) {
     if ($p) { return $p.ProcessName }
     return 'another program'
 }
+function Get-ThisServiceProblem {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='$DbService'" -ErrorAction SilentlyContinue
+    $ids = @(Get-NetTCPConnection -LocalPort $DbPort -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.OwningProcess })
+    Get-DbServiceProblem -Name $DbService -Port $DbPort -ServiceProcessId ([int]$svc.ProcessId) -ListenerIds $ids `
+        -ParentOf { param($id) (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue).ParentProcessId }
+}
 function Get-GuardList {
     $cmd = $null
     if ($mode -ne 'Simulated') {
@@ -160,7 +166,10 @@ function Get-GuardList {
     }
     $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     $settings = $siteArgs.Clone(); $settings.Days = $Days; $settings.ApiPort = $ApiPort; $settings.ControlPort = $ControlPort
-    $a = @{ Mode = $mode; Settings = $settings
+    # on -Resume the database may still be stopped: it is asked after the services are put back
+    $service = $null
+    if ($mode -eq 'Real' -and -not $Resume) { $service = Get-ThisServiceProblem }
+    $a = @{ Mode = $mode; Settings = $settings; DbServiceProblem = $service
         SiteYaml = (Read-IfPresent (Join-Path $InstallFolder 'config\site.yaml'))
         ApiEnv = (Read-IfPresent (Join-Path $InstallFolder 'config\api.env'))
         ComputerName = $env:COMPUTERNAME; TypedName = $ConfirmComputerName; Elevated = $elevated
@@ -698,6 +707,11 @@ try {
         foreach ($msg in $r.Messages) { Log $msg }
         Start-Sim
         Restore-All $r.Restore
+        # asked again: a database may have been added since the start, and a later drill stops the whole server
+        $problem = Get-ResumeServerProblem -Mode $mode -Ended ([bool]$state.endUtc) -Database $Database -Tries 60 -WaitSeconds 5 `
+            -Names { $rows = Invoke-Sql 'SELECT datname FROM pg_database WHERE NOT datistemplate;'; $rows | ForEach-Object { $_[0] } } `
+            -ServiceProblem { Get-ThisServiceProblem }
+        if ($problem) { throw $problem }
         Save-State
     }
     # registered again on every -Resume, so the next restart is still followed by a continuation
