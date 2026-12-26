@@ -26,6 +26,8 @@ export const ABSOLUTE_MS = DEFAULT_SESSION_ABSOLUTE_MS;
 export const PURGE_EVERY_MS = 3_600_000;
 /** last_seen_at is refreshed at most this often (limits write load). */
 const TOUCH_EVERY_MS = 60_000;
+/** How long `onFirstUse` waits: by then the timed check of open streams has run anyway. */
+const FIRST_USE_WAIT_MS = 60_000;
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -58,6 +60,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Auth');
   readonly limiter: LoginLimiter;
   private readonly gate = new AttemptGate();
+  /** Work that waits for a new session's first use, by token hash; an entry lives a minute at most. */
+  private readonly firstUse = new Map<string, () => void>();
   private purgeTimer: NodeJS.Timeout | undefined;
 
   constructor(
@@ -70,6 +74,22 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     security: SecurityRepository,
   ) {
     this.limiter = new LoginLimiter(20, 15 * 60_000, security, this.log);
+  }
+
+  /** Runs `fn` once, when a request (or the live stream) first presents this session. */
+  onFirstUse(token: string, fn: () => void): void {
+    const hash = hashToken(token);
+    const drop = setTimeout(() => this.firstUse.delete(hash), FIRST_USE_WAIT_MS);
+    drop.unref();
+    this.firstUse.set(hash, () => {
+      clearTimeout(drop);
+      this.firstUse.delete(hash);
+      try {
+        fn();
+      } catch (err) {
+        this.log.warn(`first use of a session: ${(err as Error).message}`);
+      }
+    });
   }
 
   /** Account lockout from the settings (60 s cache, a save applies at once); the defaults when unreadable. */
@@ -164,14 +184,16 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Charges one attempt to an address or a user; false when it has used up its attempts. */
-  private async charge(ipKey: string): Promise<boolean> {
+  /** Counts one attempt against the key; its time, or null when the key has no tries left. */
+  private async charge(ipKey: string): Promise<number | null> {
     await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
-    if (this.limiter.isBlocked(ipKey)) return false;
+    if (this.limiter.isBlocked(ipKey)) return null;
     // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a right
     // password refunds it.
-    this.limiter.recordFailure(ipKey);
-    await this.limiter.persistFailure(ipKey);
-    return true;
+    const at = Date.now();
+    this.limiter.recordFailure(ipKey, at);
+    await this.limiter.persistFailure(ipKey, at);
+    return at;
   }
 
   private async refund(ipKey: string): Promise<void> {
@@ -186,14 +208,21 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     userAgent: string | null,
   ): Promise<LoginResult> {
     const ipKey = ip ?? 'unknown';
-    if (!(await this.charge(ipKey))) return { ok: false, reason: 'throttled' };
+    const charged = await this.charge(ipKey);
+    if (charged === null) return { ok: false, reason: 'throttled' };
 
     // taken before the password is checked: a revocation after this refuses the session
     const mark = this.users.revocationMark();
-    const found = await this.users.findByUsername(username);
-    const turn = found
-      ? await this.turn(found.id, () => this.passwords.verifyDummy(password))
-      : null;
+    let turn;
+    try {
+      const found = await this.users.findByUsername(username);
+      turn = found ? await this.turn(found.id, () => this.passwords.verifyDummy(password)) : null;
+    } catch (err) {
+      // no password was checked (the database is away): this one attempt is not held against the address. Its stored
+      // row, if it could be written at all, stays and counts again after a restart.
+      this.limiter.takeBack(ipKey, charged);
+      throw err;
+    }
     if (!turn) {
       await this.passwords.verifyDummy(password);
       return { ok: false, reason: 'invalid' };
@@ -288,6 +317,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (session.lastSeenAt.getTime() + (await this.effectiveIdleMs()) <= now) return null;
     const user = await this.users.findById(session.userId);
     if (!user || user.disabled) return null;
+    this.firstUse.get(tokenHash)?.();
     return { user, session };
   }
 
@@ -312,7 +342,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   ): Promise<ChangePasswordResult> {
     // counted for the user, not the address: these must not stop others behind the same address from signing in
     const key = `own:${userId}`;
-    if (!(await this.charge(key))) return { ok: false, reason: 'throttled' };
+    if ((await this.charge(key)) === null) return { ok: false, reason: 'throttled' };
     // A stolen session must not be a free oracle for the current password: wrong guesses count
     // against the same lockout as login, and a locked account cannot change its password.
     const turn = await this.turn(userId);

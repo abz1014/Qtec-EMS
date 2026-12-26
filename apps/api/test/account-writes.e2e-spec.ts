@@ -7,7 +7,7 @@ import { SessionRepository, UserRepository } from '../src/app-db/app.repositorie
 import { PasswordService } from '../src/auth/password.service';
 import { runCli, type CliIo } from '../src/cli/run';
 import { LiveRelayService } from '../src/live/live-relay.service';
-import { hashToken } from '../src/auth/auth.service';
+import { AuthService, hashToken } from '../src/auth/auth.service';
 import { Fixture, createFixture } from './db-fixture';
 
 const adminDsn = process.env.DATABASE_URL;
@@ -680,14 +680,37 @@ describe('account changes made at the same moment e2e', () => {
     expect((await login(PW)).statusCode).toBe(200);
   });
 
+  const signInFrom = (ip: string) => (username: string, password: string) =>
+    call('POST', '/auth/login', null, { username, password }, ip);
+
   it('still counts wrong passwords against the address', async () => {
+    const login = signInFrom('192.0.2.91');
+    for (let i = 0; i < 5; i += 1) {
+      const known = await add('viewer');
+      for (let j = 0; j < 4; j += 1) await login(known.name, WRONG);
+    }
     const u = await add('operator');
-    const ip = '192.0.2.91';
-    const login = (username: string, password: string) =>
-      call('POST', '/auth/login', null, { username, password }, ip);
-    for (let i = 0; i < 20; i += 1) await login(`nobody-${i}`, WRONG);
-    expect((await login(u.name, PW)).statusCode).toBe(401);
+    const res = await login(u.name, PW);
+    expect([res.statusCode, res.json().message]).toEqual([
+      401,
+      'Too many attempts, try again later',
+    ]);
     expect(await sessionCount(u.id)).toBe(0);
+  });
+
+  it('gives back only the attempt that met an unreachable database before the password was checked', async () => {
+    const login = signInFrom('192.0.2.92');
+    const u = await add('operator');
+    for (let i = 0; i < 19; i += 1) await login(`nobody-a${i}`, WRONG);
+    const away = jest.spyOn(users, 'findByUsername').mockRejectedValue(new Error('away'));
+    for (let i = 0; i < 25; i += 1) expect((await login(u.name, PW)).statusCode).toBe(500);
+    away.mockRestore();
+    const locked = jest.spyOn(users, 'findById').mockRejectedValue(new Error('away'));
+    for (let i = 0; i < 25; i += 1) expect((await login(u.name, PW)).statusCode).toBe(500);
+    locked.mockRestore();
+    // the nineteen wrong ones still count: one more, and the address has used them all
+    await login('nobody-last', WRONG);
+    expect((await login(u.name, PW)).statusCode).toBe(401);
   });
 
   describe('open live views after a change of the own sessions', () => {
@@ -699,15 +722,53 @@ describe('account changes made at the same moment e2e', () => {
     };
     const another = async (userId: string) => `${SESSION_COOKIE}=${await sessionFor(userId)}`;
 
-    it('own password change: the other views close at once, the asking one after the answer', async () => {
+    const me = (cookie: string) =>
+      app.inject({ method: 'GET', url: '/api/v1/auth/me', headers: { cookie } });
+    const closed = (...views: jest.Mock[]) =>
+      until(() => views.every((v) => v.mock.calls.length > 0));
+
+    it('own password change: the asking view stays until the new session is used', async () => {
       const u = await signedIn('operator');
       const mine = view(u.cookie);
       const other = view(await another(u.id));
-      expect((await ownChange(u)).statusCode).toBe(204);
-      expect(other).toHaveBeenCalled();
-      // the browser must have its new cookie first: its view then connects again by itself
+      const res = await ownChange(u);
+      expect(res.statusCode).toBe(204);
+      await closed(other);
+      await new Promise((r) => setTimeout(r, 1_500)); // a slow answer: no time limit closes it
+      // however late the answer arrives, the browser still has its view until it asks with the new cookie
       expect(mine).not.toHaveBeenCalled();
-      await until(() => mine.mock.calls.length > 0);
+      expect((await me(String(res.headers['set-cookie']).split(';')[0]!)).statusCode).toBe(200);
+      await closed(mine);
+    });
+
+    it('the password answer does not wait for the open views to be checked', async () => {
+      const u = await signedIn('operator');
+      view(await another(u.id));
+      jest.spyOn(app.get(AuthService), 'isValid').mockReturnValue(new Promise(() => undefined));
+      let ended = false;
+      const change = ownChange(u).finally(() => (ended = true));
+      await until(() => ended);
+      expect((await change).statusCode).toBe(204);
+    });
+
+    it('a failure in what follows the first use does not break the request', async () => {
+      const u = await signedIn('operator');
+      const fn = jest.fn(() => {
+        throw new Error('no');
+      });
+      app.get(AuthService).onFirstUse(u.cookie.slice(SESSION_COOKIE.length + 1), fn);
+      expect((await me(u.cookie)).statusCode).toBe(200);
+      expect((await me(u.cookie)).statusCode).toBe(200);
+      expect(fn).toHaveBeenCalledTimes(1);
+    });
+
+    it('signing out closes the views of every tab of that session, and no other', async () => {
+      const u = await signedIn('operator');
+      const [first, second] = [view(u.cookie), view(u.cookie)];
+      const elsewhere = view(await another(u.id));
+      expect((await call('POST', '/auth/logout', u)).statusCode).toBe(204);
+      await closed(first, second);
+      expect(elsewhere).not.toHaveBeenCalled();
     });
 
     it('ending one of the own sessions closes its views only', async () => {
@@ -718,7 +779,7 @@ describe('account changes made at the same moment e2e', () => {
         hashToken(otherCookie.slice(SESSION_COOKIE.length + 1)),
       );
       expect((await call('DELETE', `/auth/sessions/${ended!.id}`, u)).statusCode).toBe(204);
-      expect(other).toHaveBeenCalled();
+      await closed(other);
       expect(mine).not.toHaveBeenCalled();
       expect(third).not.toHaveBeenCalled();
     });

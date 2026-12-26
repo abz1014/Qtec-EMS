@@ -110,6 +110,7 @@ export class AuthController {
   ): Promise<void> {
     if (req.session) {
       await this.auth.logout(req.session.id);
+      void this.live.revalidateSessions(); // the other tabs of this session must not go on showing live data
       await this.audit.record(req, {
         action: 'logout',
         targetType: 'session',
@@ -147,7 +148,7 @@ export class AuthController {
     if (!req.user || !(await this.auth.revokeOwn(req.user.id, id))) {
       throw new NotFoundException('Session not found');
     }
-    await this.live.revalidateSessions();
+    void this.live.revalidateSessions();
     await this.audit.record(req, { action: 'session_revoke', targetType: 'session', targetId: id });
   }
 
@@ -214,9 +215,10 @@ export class AuthController {
       }
       throw new BadRequestException('Current password is incorrect');
     }
-    // live views of the ended sessions close now; the asking one's after the answer, and it connects again
-    await this.live.revalidateSessions(req.session.tokenHash);
-    this.live.revalidateAfterAnswer();
+    // Live views of the ended sessions close now, without holding up this answer. Those of the asking session close
+    // when the new one is first used: only then is it sure that the browser has its cookie and can connect again.
+    void this.live.revalidateSessions(req.session.tokenHash);
+    this.auth.onFirstUse(r.token, () => void this.live.revalidateSessions());
     this.setSessionCookie(reply, r.token);
     reply.header('cache-control', 'no-store');
   }
