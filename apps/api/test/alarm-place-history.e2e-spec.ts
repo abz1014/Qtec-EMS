@@ -303,6 +303,9 @@ describe('alarm history of a place with replaced meters (e2e)', () => {
     const expected = [...PLACE, 'aAtStart', 'bAtStart'].sort();
     expect(await listed('&nodeId=n1')).toEqual(expected);
     expect(await report([{ kind: 'node', id: 'n1' }])).toEqual(rowsOf(...expected));
+    // raised on the minute its meter took over: already the place's, so it is shown there
+    const first = (await list('&nodeId=n1')).find((a) => a.id === ids.get('aAtStart'));
+    expect(first.nodePath).toBe('Plant / Main / Incomer');
   });
 
   it('an open alarm of the current meter counts at its place although it started before it took over', async () => {
