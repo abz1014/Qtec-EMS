@@ -126,7 +126,7 @@ At the end the window shows each check and one line `OVERALL`. The same is in `C
 | Buffer lost no rows / empty at the end | readings kept on disk while the database was away all reached the database |
 | Collector memory / API memory flat | neither program slowly used more and more memory |
 | Only simulated meters | no other meter appeared in the database |
-| The database ran its timed jobs by itself | the jobs that work out the energy figures ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged |
+| The database ran its timed jobs by itself | all 14 jobs the database is set up with (energy figures, roll-ups, compression, clean-up) are there and ran without anybody starting them, up to the end of the run. A job that runs less often than the run is long is not judged |
 | No duplicates | no reading or event is stored twice. Two readings of one value less than 1 s apart count as doubled; "no data" markers are not readings |
 | No gaps | no missing minutes, except where the drill switched the meters or collector off |
 | No counter reset, no bad values | the readings are clean |

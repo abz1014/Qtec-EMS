@@ -394,27 +394,64 @@ Describe 'verdict: memory, health, counts, drills, overall' {
         $r.verdict | Should Be 'NOT CHECKED'
         $r.detail | Should Match '50 of 100'
     }
-    function New-Job($name, $interval, $ranMinutesAgo, $status = 'Success', $scheduled = $true) {
-        $last = $null; if ($null -ne $ranMinutesAgo) { $last = At (10080 - $ranMinutesAgo) }
-        [pscustomobject]@{ id = 1000; name = $name; intervalSeconds = $interval; scheduled = $scheduled; status = $status; lastSuccessUtc = $last }
+    # the timed jobs the migrations of this version create, as "job" or "job on table"
+    function Get-MigrationJobs {
+        $dir = Join-Path $PSScriptRoot '..\..\db\migrations'
+        $kind = @{ continuous_aggregate = 'policy_refresh_continuous_aggregate'; columnstore = 'policy_compression'; compression = 'policy_compression'; retention = 'policy_retention' }
+        foreach ($f in Get-ChildItem -LiteralPath $dir -Filter '*.up.sql') {
+            $sql = (Get-Content -LiteralPath $f.FullName) -replace '--.*$', '' -join "`n"
+            # a migration that takes a job away again needs this reading of the files to be extended
+            if ($sql -match '\b(remove_\w+_policy|delete_job)\s*\(') { throw "$($f.Name) removes a timed job" }
+            foreach ($m in [regex]::Matches($sql, "\badd_job\s*\(\s*'(\w+)'")) { $m.Groups[1].Value }
+            foreach ($m in [regex]::Matches($sql, "\badd_(\w+)_policy\s*\(\s*'(\w+)'")) {
+                if (-not $kind.ContainsKey($m.Groups[1].Value)) { throw "$($f.Name): unknown kind of policy $($m.Groups[1].Value)" }
+                "$($kind[$m.Groups[1].Value]) on $($m.Groups[2].Value)"
+            }
+        }
     }
-    function New-Jobs { @((New-Job 'ems_energy_recent_job' 300 3), (New-Job 'ems_energy_backfill_job' 86400 600), (New-Job 'ems_late_data_job' 900 10), (New-Job 'ems_shift_recount_job' 60 1)) }
+    function New-Job($key, $interval, $ranMinutesAgo, $status = 'Success', $scheduled = $true) {
+        $last = $null; if ($null -ne $ranMinutesAgo) { $last = At (10080 - $ranMinutesAgo) }
+        $name, $table = $key -split ' on ', 2
+        [pscustomobject]@{ id = 1000; name = $name; table = "$table"; intervalSeconds = $interval; scheduled = $scheduled; status = $status; lastSuccessUtc = $last }
+    }
+    function New-Jobs { @(Get-MigrationJobs | ForEach-Object { New-Job $_ 900 3 }) }
     function Get-JobResult($jobs, $minutes = 10080) { Test-Jobs -Jobs @($jobs) -StartUtc (At (10080 - $minutes)) -NowUtc (At 10080) }
-    It 'passes when the database ran its timed jobs by itself, and says when' {
+    It 'requires every timed job the migrations create' {
+        (@(Get-ExpectedJobs) | Sort-Object) -join ', ' | Should Be ((@(Get-MigrationJobs) | Sort-Object) -join ', ')
+        @(Get-ExpectedJobs).Count | Should Be 14
+    }
+    It 'passes when the database ran its timed jobs by itself, and names each with its table' {
         $r = Get-JobResult (New-Jobs)
         $r.verdict | Should Be 'PASS'
         $r.detail | Should Match 'ems_energy_recent_job last ran 2027-01-08T08:57:00.000Z \(Success\)'
+        $r.detail | Should Match 'policy_refresh_continuous_aggregate on energy_1h last ran'
     }
-    It 'fails when a timed job never ran, stopped running, failed, is switched off or is missing' {
+    It 'fails when a roll-up or the clean-up of one table is gone' {
+        foreach ($gone in 'policy_refresh_continuous_aggregate on energy_1h', 'policy_retention on sample', 'policy_compression on sample') {
+            $r = Get-JobResult @(New-Jobs | Where-Object { "$($_.name) on $($_.table)" -ne $gone })
+            $r.verdict | Should Be 'FAIL'
+            $r.detail | Should Be "$gone is missing"
+        }
+    }
+    It 'fails when a timed job never ran, stopped running, failed or is switched off' {
         foreach ($bad in @((New-Job 'x' 300 $null '')), @((New-Job 'x' 300 20000)), @((New-Job 'x' 300 500)), @((New-Job 'x' 300 3 'Failed')), @((New-Job 'x' 300 3 'Success' $false))) {
             (Get-JobResult (@(New-Jobs) + $bad)).verdict | Should Be 'FAIL'
         }
-        (Get-JobResult @(New-Jobs | Select-Object -Skip 1)).detail | Should Match 'ems_energy_recent_job is missing'
-        (Get-JobResult @()).verdict | Should Be 'FAIL'
     }
-    It 'does not judge jobs that were not due in a run that short' {
-        $never = @(New-Jobs | ForEach-Object { $_.intervalSeconds = 86400; $_.lastSuccessUtc = $null; $_.status = ''; $_ })
-        (Get-JobResult $never 60).verdict | Should Be 'NOT CHECKED'
+    It 'lists every failing job' {
+        $r = Get-JobResult @()
+        $r.verdict | Should Be 'FAIL'
+        foreach ($j in Get-ExpectedJobs) { $r.detail | Should Match ([regex]::Escape("$j is missing")) }
+    }
+    It 'says of a rarer job that it was not due, and does not judge it' {
+        $jobs = @(New-Jobs)
+        $jobs[0].intervalSeconds = 86400; $jobs[0].lastSuccessUtc = $null; $jobs[0].status = ''
+        $r = Get-JobResult $jobs 60
+        $r.verdict | Should Be 'PASS'
+        $r.detail | Should Match ([regex]::Escape("$($jobs[0].name) on $($jobs[0].table) not due in this run"))
+        $r.detail | Should Not Match 'never'
+        $none = @(New-Jobs | ForEach-Object { $_.intervalSeconds = 86400; $_.lastSuccessUtc = $null; $_.status = ''; $_ })
+        (Get-JobResult $none 60).verdict | Should Be 'NOT CHECKED'
     }
     It 'fails a meter drill that is late, never restored, or hits other meters' {
         foreach ($ev in @(), @((Ev 12 'mtr-11' 'comm_fail')), @((Ev 10.1 'mtr-11' 'comm_fail')),
@@ -518,6 +555,23 @@ Describe 'the script and ports in use' {
             $other.Pending() | Should Be $false
         } finally { $other.Stop(); Remove-Item -LiteralPath $d -Recurse -Force }
     }
+    It 'says the same, clearly, for an empty and a damaged latest.txt' {
+        $data = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path "$data\QtecEMS-Rehearsal"
+        $old = $env:ProgramData
+        try {
+            $env:ProgramData = $data
+            $said = @()
+            foreach ($text in '', ([string][char]0 * 60), 'C:\no\such\folder') {
+                [IO.File]::WriteAllText("$data\QtecEMS-Rehearsal\latest.txt", $text)
+                $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume) -join ''
+                $LASTEXITCODE | Should Be 2
+                $said += $out
+            }
+            $said[0] | Should Match 'latest\.txt names no run folder.*-RunFolder'
+            $said[1] | Should Be $said[0]
+            $said[2] | Should Be $said[0]
+        } finally { $env:ProgramData = $old; Remove-Item -LiteralPath $data -Recurse -Force }
+    }
     It 'returns the saved result of a finished run, not 0' {
         $d = Join-Path $env:TEMP ('e2a-' + [guid]::NewGuid()); $null = New-Item -ItemType Directory -Path $d
         Set-Content -LiteralPath "$d\state.json" -Value '{"finished": true}'
@@ -528,9 +582,12 @@ Describe 'the script and ports in use' {
                 $LASTEXITCODE | Should Be $case[1]
                 $out | Should Match $case[0]
             }
-            Remove-Item -LiteralPath "$d\result.json"
-            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume -RunFolder $d
-            $LASTEXITCODE | Should Be 1
+            foreach ($broken in ([string][char]0 * 80), '', $null) {
+                if ($null -eq $broken) { Remove-Item -LiteralPath "$d\result.json" } else { [IO.File]::WriteAllText("$d\result.json", $broken) }
+                $out = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Resume -RunFolder $d) -join ' '
+                $LASTEXITCODE | Should Be 1
+                $out | Should Match 'result\.json is missing or damaged'
+            }
         } finally { Remove-Item -LiteralPath $d -Recurse -Force }
     }
 }

@@ -75,7 +75,17 @@ $script:LogFile = $null
 function Get-LatestRunFolder {
     $f = Join-Path $DataRoot 'latest.txt'
     if (-not (Test-Path -LiteralPath $f)) { throw "no run found: give -RunFolder" }
-    return (Get-Content -LiteralPath $f -TotalCount 1).Trim()
+    # an empty or damaged file (a power cut) gets one clear answer
+    $folder = $null
+    try {
+        $line = "$(Get-Content -LiteralPath $f -TotalCount 1)".Trim()
+        if ($line -and (Test-Path -LiteralPath $line -PathType Container)) { $folder = $line }
+    } catch { }
+    if (-not $folder) {
+        Write-Host "REFUSED: $f names no run folder (empty or damaged). Give -RunFolder with the folder of the run, under $DataRoot."
+        exit 2
+    }
+    return $folder
 }
 
 # ------------------------------------------------------------ small modes
@@ -94,8 +104,8 @@ if ($Resume) {
     if ($state.finished) {
         $overall = $null
         try { $overall = (Get-Content -LiteralPath (Join-Path $RunFolder 'result.json') -Raw -ErrorAction Stop | ConvertFrom-Json).overall } catch { }
-        $said = if ($overall) { "$overall" } else { 'no result file' }
-        Write-Host "That run is finished: $said. Result: $(Join-Path $RunFolder 'result.md')"
+        if ($overall) { Write-Host "That run is finished: $overall. Result: $(Join-Path $RunFolder 'result.md')" }
+        else { Write-Host "That run had finished, but result.json is missing or damaged, so its result cannot be shown. Look at result.md and rehearsal.log in $RunFolder" }
         exit $(if ($overall -eq 'PASS') { 0 } else { 1 })
     }
     # the settings of a run never change while it runs
@@ -576,13 +586,13 @@ SELECT device_id, extract(epoch FROM p), extract(epoch FROM time) FROM (
 
     try {
         $jobRows = Invoke-Sql @"
-SELECT j.job_id, j.proc_name, extract(epoch FROM j.schedule_interval), j.scheduled, coalesce(s.last_run_status, ''),
+SELECT j.job_id, j.proc_name, coalesce(j.hypertable_name, ''), extract(epoch FROM j.schedule_interval), j.scheduled, coalesce(s.last_run_status, ''),
        CASE WHEN isfinite(s.last_successful_finish) THEN extract(epoch FROM s.last_successful_finish) END
   FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id)
  WHERE j.job_id >= 1000 ORDER BY j.job_id;
 "@
-        $jobs = @($jobRows | ForEach-Object { [pscustomobject]@{ id = $_[0]; name = $_[1]; intervalSeconds = [double]::Parse($_[2], [Globalization.CultureInfo]::InvariantCulture)
-                    scheduled = ($_[3] -eq 't'); status = $_[4]; lastSuccessUtc = $(if ($_[5]) { ConvertFrom-Epoch $_[5] } else { $null }) } })
+        $jobs = @($jobRows | ForEach-Object { [pscustomobject]@{ id = $_[0]; name = $_[1]; table = $_[2]; intervalSeconds = [double]::Parse($_[3], [Globalization.CultureInfo]::InvariantCulture)
+                    scheduled = ($_[4] -eq 't'); status = $_[5]; lastSuccessUtc = $(if ($_[6]) { ConvertFrom-Epoch $_[6] } else { $null }) } })
         $checks += Test-Jobs -Jobs $jobs -StartUtc $start -NowUtc ([datetime]::UtcNow)
     } catch {
         $checks += New-Check 'jobs' 'The database ran its timed jobs by itself' 'NOT CHECKED' "the jobs could not be read: $($_.Exception.Message)"

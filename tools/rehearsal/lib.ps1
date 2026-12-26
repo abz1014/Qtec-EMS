@@ -556,30 +556,42 @@ function Read-Samples {
     return @{ Samples = @($samples); Skipped = $skipped }
 }
 
+# The timed jobs that db\migrations of this version create, as "job" or "job on table or view". A test compares
+# this list with the migrations, so a migration that adds or removes a job turns it red.
+function Get-ExpectedJobs {
+    'ems_energy_recent_job', 'ems_energy_backfill_job', 'ems_late_data_job', 'ems_shift_recount_job'
+    foreach ($view in 'sample_1h', 'sample_1d', 'energy_1h', 'energy_1d') { "policy_refresh_continuous_aggregate on $view" }
+    foreach ($table in 'sample', 'sample_1m', 'counter_reading', 'energy_1m') { "policy_compression on $table" }
+    foreach ($table in 'sample', 'sample_1m') { "policy_retention on $table" }
+}
+
 # The timed jobs of the database (energy figures, roll-ups, clean-up). They have to run by themselves: a job
-# somebody starts by hand is not recorded. Jobs: {id, name, intervalSeconds, scheduled, status, lastSuccessUtc}.
+# somebody starts by hand is not recorded. Jobs: {id, name, table, intervalSeconds, scheduled, status, lastSuccessUtc}.
 function Test-Jobs {
     param([AllowEmptyCollection()][object[]]$Jobs, [datetime]$StartUtc, [datetime]$NowUtc)
     $title = 'The database ran its timed jobs by itself'
     $bad = @(); $seen = @(); $judged = 0
-    $names = @($Jobs | Where-Object { $_ } | ForEach-Object { $_.name })
-    foreach ($n in 'ems_energy_recent_job', 'ems_energy_backfill_job', 'ems_late_data_job', 'ems_shift_recount_job') {
-        if ($names -notcontains $n) { $bad += "$n is missing" }
+    $keyOf = { param($j) if ($j.table) { "$($j.name) on $($j.table)" } else { "$($j.name)" } }
+    $present = @($Jobs | Where-Object { $_ } | ForEach-Object { & $keyOf $_ })
+    foreach ($n in Get-ExpectedJobs) {
+        if ($present -notcontains $n) { $bad += "$n is missing" }
     }
     foreach ($j in @($Jobs)) {
         if (-not $j) { continue }
-        $who = "$($j.name) (job $($j.id))"
+        $key = & $keyOf $j
+        $who = "$key (job $($j.id))"
         $when = if ($j.lastSuccessUtc) { Format-Utc $j.lastSuccessUtc } else { 'never' }
-        $seen += "$($j.name) last ran $when$(if ($j.status) { " ($($j.status))" })"
+        # a job that runs less often than the run is long need not have run
+        $due = $j.intervalSeconds -lt ($NowUtc - $StartUtc).TotalSeconds
+        $seen += if (-not $due -and -not $j.lastSuccessUtc) { "$key not due in this run" } else { "$key last ran $when$(if ($j.status) { " ($($j.status))" })" }
         if (-not $j.scheduled) { $bad += "$who is switched off"; continue }
         if ($j.status -eq 'Failed') { $bad += "$who failed on its last run"; continue }
-        # a job that runs less often than the run is long need not have run
-        if ($j.intervalSeconds -ge ($NowUtc - $StartUtc).TotalSeconds) { continue }
+        if (-not $due) { continue }
         $judged++
         if (-not $j.lastSuccessUtc -or $j.lastSuccessUtc -lt $StartUtc) { $bad += "$who never ran during the run" }
         elseif (($NowUtc - $j.lastSuccessUtc).TotalSeconds -gt [math]::Max(3600, 2 * $j.intervalSeconds)) { $bad += "$who has not run since $when" }
     }
-    if ($bad.Count) { return New-Check 'jobs' $title 'FAIL' (($bad | Select-Object -First 10) -join '; ') }
+    if ($bad.Count) { return New-Check 'jobs' $title 'FAIL' ($bad -join '; ') }
     if (-not $judged) { return New-Check 'jobs' $title 'NOT CHECKED' 'no timed job was due in a run this short' }
     return New-Check 'jobs' $title 'PASS' ($seen -join '; ')
 }
