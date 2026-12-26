@@ -243,7 +243,7 @@ export function HeldEnergyPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const heading = useRef<HTMLHeadingElement>(null);
   const opened = useRef<string | null>(null);
-  const [seen, setSeen] = useState<Record<string, string>>({});
+  const [seen, setSeen] = useState<Record<string, { name: string; atPlace: boolean }>>({});
 
   const set = (next: Record<string, string>, replace = false) =>
     setParams(
@@ -274,12 +274,21 @@ export function HeldEnergyPage() {
   const filtered = Object.keys(filter).length > 0;
 
   // meter names for the filter: the devices, and the meters seen in the list (a retired one may be gone there)
+  // an old meter of a place has rows of its time there (named with the place) and others: the first kind names it
   const addMeters = useCallback((rows: HeldEnergy[]) => {
-    setSeen((s) => ({ ...s, ...Object.fromEntries(rows.map((h) => [h.deviceId, meterName(h)])) }));
+    setSeen((s) => {
+      const next = { ...s };
+      for (const h of rows) {
+        const atPlace = !!h.place?.deviceId && !!h.place.until;
+        if (atPlace || !next[h.deviceId]?.atPlace)
+          next[h.deviceId] = { name: meterName(h), atPlace };
+      }
+      return next;
+    });
   }, []);
   const meters = {
     ...Object.fromEntries((devices.data ?? []).map((d) => [d.id, d.name])),
-    ...seen,
+    ...Object.fromEntries(Object.entries(seen).map(([key, m]) => [key, m.name])),
   };
   if (deviceId && !meters[deviceId]) meters[deviceId] = deviceId;
 

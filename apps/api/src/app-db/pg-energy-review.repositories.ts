@@ -229,7 +229,8 @@ export class PgEnergyReviewRepository {
       where.push(
         `device_id = ANY($${n - 3}::text[] || $${n - 2}::text[]) AND (device_id = ANY($${n - 3}::text[])
            OR EXISTS (SELECT 1 FROM unnest($${n - 2}::text[], $${n - 1}::timestamptz[], $${n}::timestamptz[])
-                        AS p(id, f, t) WHERE p.id = x.device_id AND x.prev_time >= p.f AND x.prev_time < p.t))`,
+                        AS p(id, f, t) WHERE p.id = x.device_id
+                        AND date_trunc('minute', x.cur_time) > p.f AND x.prev_time < p.t))`,
       );
     };
     if (filter.deviceId) {
@@ -304,12 +305,13 @@ export class PgEnergyReviewRepository {
     // joined: a join makes the planner expect almost no rows, and it then built the queue's spans once per decision
     const own = (n: number, type: string) => `($${n}::${type}[])[array_position($5::text[], d.id)]`;
     const [since, until] = [own(6, 'timestamptz'), own(7, 'timestamptz')];
-    // the meter was at the place in this period, and the jump began while it was
+    // the meter was at the place in this period, and the jump overlaps its time there
     const ownTime = (a: string) =>
       linked.length === 0
         ? ''
         : `AND (NOT d.id = ANY($5::text[])
-               OR (${a}.prev_time >= ${since} AND ${a}.prev_time < ${until} AND ${until} > $3::timestamptz))`;
+               OR (date_trunc('minute', ${a}.cur_time) > ${since} AND ${a}.prev_time < ${until}
+                   AND ${until} > $3::timestamptz))`;
     const ended = linked.length === 0 ? '' : `${until} < 'infinity' OR `;
     const scope = (a: string) => `d.id = ANY($1::text[]) AND t.key = ANY($2::text[])
       AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz

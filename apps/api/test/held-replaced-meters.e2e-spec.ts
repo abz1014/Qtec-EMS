@@ -226,9 +226,9 @@ describe('held readings: replaced meters', () => {
     await hold('c', 70, 71);
     await db.query(`UPDATE app.hierarchy_node SET device_id = 'c' WHERE id = 'place'`);
     try {
-      expect(await listed('&deviceId=c')).toEqual(['a10', 'a29', 'b50', 'c59', 'c70']);
+      expect(await listed('&deviceId=c')).toEqual(['a10', 'a29', 'b39', 'b50', 'c59', 'c70']);
       expect(await notes('c', 0, 90)).toEqual([
-        heldLine(5, 'Compressor, Compressor (PM-07), Compressor (PM-31)'),
+        heldLine(6, 'Compressor, Compressor (PM-07), Compressor (PM-31)'),
       ]);
       await db.query(
         `UPDATE app.meter_replacement SET undone_at = now() WHERE old_device_id = 'b'`,
@@ -336,7 +336,7 @@ describe('held readings: replaced meters', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(await notes('b')).toEqual([
-      '1 decision on held readings was not in the totals yet when this report was made.',
+      '1 decision on a held reading was not in the totals yet when this report was made.',
     ]);
     expect(await placeKwh()).toBe(0);
 

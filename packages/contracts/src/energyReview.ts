@@ -129,8 +129,8 @@ export const HeldEnergySchema = /* @__PURE__ */ z.object({
   review: /* @__PURE__ */ EnergyReviewSchema.nullable(),
   /**
    * Replaced meters (F-11): only for a meter that is in a replacement link. `deviceId` is the current meter of the
-   * place whose figures this jump belongs to; null = it began outside the meter's own time there (before it took
-   * over, or after it left), so it is in no place's figures. `until`: when the meter left, null for the current one.
+   * place whose figures this jump belongs to; null = all of it lies outside the meter's own time there (before it
+   * took over, or after it left), so it is in no place's figures. `until`: when the meter left, null for the current one.
    */
   place: /* @__PURE__ */ z
     .object({

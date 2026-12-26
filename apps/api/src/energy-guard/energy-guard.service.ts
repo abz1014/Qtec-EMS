@@ -137,7 +137,7 @@ export class EnergyGuardService {
   ): Promise<HeldEnergy[]> {
     const found = rows.map((r) => {
       const meter = times.get(r.device_id);
-      return { r, meter, there: !!meter && inMeterTime(meter, r.prev_time) };
+      return { r, meter, there: !!meter && inMeterTime(meter, r.prev_time, r.cur_time) };
     });
     const names = await this.repo.nodeNames(
       found.flatMap((f) => (f.there && f.meter!.to ? [f.meter!] : [])),

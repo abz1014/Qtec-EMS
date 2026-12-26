@@ -1,7 +1,7 @@
 /**
  * Held readings at places with replaced meters (plan item F-11, R5-5): each meter counts for its place only for its
- * own time there. A jump is in that time when it began in it, as energy is counted (the step from one reading to the
- * next belongs to the minute of the earlier reading).
+ * own time there. A jump is in that time when it overlaps it: the energy of a jump is spread over the minutes between
+ * its two readings, so the minutes on either side of a change count for the meter that was at the place then.
  */
 import { placeSegments, type PlaceLink } from '@qtech-ems/contracts';
 
@@ -48,8 +48,10 @@ export function meterTimes(links: readonly PlaceLinkAt[]): Map<string, MeterTime
   return out;
 }
 
-export const inMeterTime = (m: MeterTime, at: Date): boolean =>
-  (m.from === null || at >= m.from) && (m.to === null || at < m.to);
+/** A jump ending within the minute that a meter starts has no minute in its time. */
+export const inMeterTime = (m: MeterTime, prev: Date, cur: Date): boolean =>
+  (m.from === null || Math.floor(cur.getTime() / 60_000) * 60_000 > m.from.getTime()) &&
+  (m.to === null || prev < m.to);
 
 /** The meters that were before an asked place and are not asked themselves. */
 export function earlierMeters(
