@@ -441,3 +441,56 @@ describe('Alarm Summary with a meter replaced, used again elsewhere and then ret
     expect(m.notes.join(' ')).not.toContain('left out');
   });
 });
+
+describe('Alarm Summary with a replaced meter that kept its own node, dated by the change (F-11)', () => {
+  const when = (day: number, hhmm: string) => `2026-12-0${day}T${hhmm}:00+05:00`;
+  /** d4 took over from d5 on 2 December at 12:00; d5 is still on its node in area a2, beside d4. */
+  const kept = (retiredAt: string): Partial<ReportDataPorts> => ({
+    hierarchy: () => {
+      const s = snapshot();
+      return Promise.resolve({ ...s, retired: s.retired.map((r) => ({ ...r, retiredAt })) });
+    },
+    places: () =>
+      Promise.resolve([
+        {
+          oldDeviceId: 'd5',
+          newDeviceId: 'd4',
+          oldEndAt: at(when(2, '12:00')),
+          newStartAt: at(when(2, '12:00')),
+        },
+      ]),
+  });
+  const rows = () =>
+    [
+      ['d5', '08:00'],
+      ['d2', '09:00'],
+      ['d4', '14:00'],
+    ].map(([deviceId, hhmm]) =>
+      alarm({ deviceId, startedAt: at(when(2, hhmm!)), message: `${deviceId} ${hhmm}` }),
+    );
+  const device = (id: string) => ({ kind: 'device' as const, id });
+  const part = 'Old pump is counted as part of its place.';
+
+  describe.each([
+    ['on the change', when(2, '12:00')],
+    ['a day before it', when(1, '12:00')],
+  ])('dated %s', (_date, retiredAt) => {
+    it.each([
+      [
+        'it and another meter',
+        [device('d5'), device('d2')],
+        ['d2 09:00'],
+        '1 retired meter in the selection was left out.',
+      ],
+      ['it and its successor', [device('d5'), device('d4')], ['d4 14:00', 'd5 08:00'], part],
+      ['their area', [{ kind: 'node' as const, id: 'a2' }], ['d4 14:00', 'd5 08:00'], part],
+    ])('still names it for %s', async (_name, sources, listed, sentence) => {
+      const m = await run(
+        makePorts([rows()], kept(retiredAt)),
+        params({ template: 'alarm_summary', sources }),
+      );
+      expect((m.table?.rows ?? []).map((r) => r[4]).sort()).toEqual(listed);
+      expect(m.notes).toContain(sentence);
+    });
+  });
+});

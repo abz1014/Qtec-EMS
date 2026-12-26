@@ -59,13 +59,22 @@ async function build(
   // F-11, owner answer 81: a retired meter with a date counts what it raised before that date. Not one outside the
   // tree (answer 88). Asked for alone, a retired meter shows its own alarms as before.
   const sole = soleRetiredDevice(all, retiredSet(all), requestedIds(all, params.sources));
-  const snap = sole === undefined ? snapshotForWindow(all, w.from, w.to) : all;
+  // F-11: a place also counts what its earlier meters raised while they were there
+  const links = (await abortable(signal, async () => ports.places?.(all.siteId, signal))) ?? [];
+  const places = placeIndex(links);
+  // A replaced meter dated no later than its change has nothing of its own to count: it stays retired, so that the
+  // report goes on naming it.
+  const changedAt = (id: string): number => {
+    const link = places.endedBy.get(id);
+    return link ? new Date(link.oldEndAt).getTime() : -Infinity;
+  };
+  const retired = all.retired.map((r) =>
+    r.retiredAt && Date.parse(r.retiredAt) <= changedAt(r.id) ? { ...r, retiredAt: null } : r,
+  );
+  const snap = sole === undefined ? snapshotForWindow({ ...all, retired }, w.from, w.to) : all;
   const until = snap.countedUntil ?? {};
   const beforeDate = (a: AlarmRow): boolean =>
     a.startedAt.getTime() < (until[a.deviceId] ?? Infinity);
-  // F-11: a place also counts what its earlier meters raised while they were there
-  const links = (await abortable(signal, async () => ports.places?.(snap.siteId, signal))) ?? [];
-  const places = placeIndex(links);
   // an old meter chosen together with its place is not left out: it is in the place's figures
   const partOf = new Map(
     [...places.startedBy.keys()]
