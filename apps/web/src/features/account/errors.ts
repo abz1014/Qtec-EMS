@@ -19,3 +19,11 @@ export function errorText(e: unknown): string {
   if (e instanceof ApiError) return e.body?.message ?? e.message;
   return 'Could not reach the server.';
 }
+
+/** As `errorText`, and where the answer does not say whether an account was saved, says so. */
+export function writeErrorText(e: unknown): string {
+  const lost = lostAnswerText(e);
+  // with no network the words already say it was probably not sent: nothing is added that says otherwise
+  if (lost === null || e instanceof NoNetworkError) return errorText(e);
+  return `${lost} If you changed your password, try the new one.`;
+}

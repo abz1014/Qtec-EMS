@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { NotImplementedException } from '@nestjs/common';
+import { Logger, NotImplementedException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyIcon,
@@ -14,6 +14,8 @@ import sql from 'mssql';
 import { checkBatchSize, PURGE_BATCH_SIZE } from './alarm-purge.repositories';
 import { MssqlAppDb, MssqlParam, TypedParam, big, json, nv } from './mssql-app-db';
 import {
+  AccountWrite,
+  NotAllowedError,
   AlarmAckResult,
   AlarmFilter,
   AlarmRecord,
@@ -139,9 +141,99 @@ const isUniqueViolation = (err: unknown): boolean => {
 };
 
 export class MssqlUserRepository implements UserRepository {
+  private marks = 0;
+  private readonly revoked = new Map<string, number>();
+
   constructor(private readonly db: MssqlAppDb) {}
 
-  async create(user: NewUser): Promise<UserRecord> {
+  // SQL Server is frozen (OD-09): the steps below are what the API did before, one after another, with no lock and no
+  // transaction. The app cannot start on SQL Server; only the command line reaches them.
+  private async assertStillAdmin(actorId: string | null): Promise<void> {
+    if (actorId === null) return;
+    const actor = await this.findById(actorId);
+    if (!actor || actor.role !== 'admin' || actor.disabled) throw new NotAllowedError();
+  }
+
+  /** Best effort, as it was here: the change is already written when the row is. */
+  private async audit(e: AuditEvent): Promise<void> {
+    try {
+      await new MssqlAuditRepository(this.db).record(e);
+    } catch (err) {
+      new Logger('Audit').warn(`audit write failed (${e.action}): ${(err as Error).message}`);
+    }
+  }
+
+  async resetPassword(
+    id: string,
+    passwordHash: string,
+    by: AccountWrite<number>,
+  ): Promise<number | null> {
+    await this.assertStillAdmin(by.actorId);
+    if (!(await this.setPassword(id, passwordHash))) return null;
+    const revoked = await new MssqlSessionRepository(this.db).deleteForUser(id);
+    await this.audit(by.audit(revoked));
+    return revoked;
+  }
+
+  async revokeSessions(id: string, by: AccountWrite<number>): Promise<number> {
+    await this.assertStillAdmin(by.actorId);
+    this.revoked.set(id, ++this.marks);
+    const revoked = await new MssqlSessionRepository(this.db).deleteForUser(id);
+    await this.audit(by.audit(revoked));
+    return revoked;
+  }
+
+  async unlock(id: string, by: AccountWrite<void>): Promise<void> {
+    await this.assertStillAdmin(by.actorId);
+    await this.recordSuccess(id);
+    await this.audit(by.audit());
+  }
+
+  revocationMark(): number {
+    return this.marks;
+  }
+
+  async openSession(
+    session: NewSession,
+    checked: { passwordHash: string; mark: number },
+  ): Promise<SessionRecord | null> {
+    const user = await this.findById(session.userId);
+    if (!user || user.disabled || user.passwordHash !== checked.passwordHash) return null;
+    if (user.lockedUntil && user.lockedUntil > new Date()) return null;
+    if ((this.revoked.get(session.userId) ?? 0) > checked.mark) return null;
+    await this.recordSuccess(user.id);
+    return new MssqlSessionRepository(this.db).create(session);
+  }
+
+  async changeOwnPassword(
+    session: NewSession,
+    checked: { passwordHash: string; sessionId: string },
+    newPasswordHash: string,
+    audit: AuditEvent,
+  ): Promise<SessionRecord | null> {
+    const user = await this.findById(session.userId);
+    if (!user || user.disabled || user.passwordHash !== checked.passwordHash) return null;
+    if (user.lockedUntil && user.lockedUntil > new Date()) return null;
+    const sessions = new MssqlSessionRepository(this.db);
+    const mine = await sessions.listForUser(user.id, new Date());
+    if (!mine.some((s) => s.id === checked.sessionId)) return null;
+    await this.setPassword(user.id, newPasswordHash);
+    await sessions.deleteForUser(user.id);
+    const opened = await sessions.create(session);
+    await this.audit(audit);
+    return opened;
+  }
+
+  async clearExpiredLock(id: string, now: Date): Promise<void> {
+    await this.db.execute(
+      `UPDATE app.app_user SET failed_count = 0, locked_until = NULL
+        WHERE id = @p1 AND locked_until <= @p2`,
+      [id, now],
+    );
+  }
+
+  async create(user: NewUser, by?: AccountWrite<UserRecord>): Promise<UserRecord> {
+    await this.assertStillAdmin(by?.actorId ?? null);
     try {
       const rows = await this.db.query<UserRow>(
         `INSERT INTO app.app_user (id, username, display_name, role, password_hash)
@@ -151,7 +243,9 @@ export class MssqlUserRepository implements UserRepository {
          VALUES (@p1, @p2, @p3, @p4, @p5)`,
         [randomUUID(), user.username, nv(user.displayName), user.role, user.passwordHash],
       );
-      return toUser(rows[0]);
+      const created = toUser(rows[0]);
+      if (by) await this.audit(by.audit(created));
+      return created;
     } catch (err) {
       if (isUniqueViolation(err)) throw new DuplicateError(`username "${user.username}" exists`);
       throw err;

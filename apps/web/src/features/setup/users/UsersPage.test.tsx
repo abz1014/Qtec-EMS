@@ -281,3 +281,77 @@ describe('"Sign out" of a session whose answer is lost', () => {
     expect(await screen.findByRole('alert')).not.toHaveTextContent('may still be signed in');
   });
 });
+
+describe('a change whose answer does not say whether it was saved', () => {
+  const MAY =
+    'The database did not answer, so we do not know if this was done. Reload the page and check before you try again. If you changed your password, try the new one.';
+  /** The mock backend, with every write answering as when the database line breaks at the commit. */
+  const lost = () => {
+    const qc = backend('admin');
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? 'GET') === 'GET'
+        ? real(input, init)
+        : Promise.resolve(
+            new Response(JSON.stringify({ statusCode: 503, message: 'Database unavailable' }), {
+              status: 503,
+            }),
+          ),
+    );
+    return qc;
+  };
+
+  async function addUser() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Add user' }));
+    const dlg = await screen.findByRole('dialog', { name: 'Add user' });
+    fireEvent.change(within(dlg).getByLabelText('Username'), { target: { value: 'new.person' } });
+    fireEvent.change(within(dlg).getByLabelText('Display name'), { target: { value: 'New' } });
+    fireEvent.change(within(dlg).getByLabelText('Initial password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Add user' }));
+    return dlg;
+  }
+
+  it('Users says once that it is not known whether it was saved', async () => {
+    wrap(lost(), <UsersPage />);
+    const dlg = await addUser();
+    // the whole text of the alert: each sentence once, and nothing beside it that says otherwise
+    await waitFor(() => expect(within(dlg).getByRole('alert').textContent).toBe(MAY));
+  });
+
+  it('Users with no network says it was probably not sent, and nothing else', async () => {
+    const qc = backend('admin');
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? 'GET') === 'GET'
+        ? real(input, init)
+        : Promise.reject(new TypeError('Failed to fetch')),
+    );
+    wrap(qc, <UsersPage />);
+    await screen.findByRole('button', { name: 'Add user' });
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const dlg = await addUser();
+    await waitFor(() =>
+      expect(within(dlg).getByRole('alert').textContent).toBe(
+        'No network connection, so this was probably not sent. Check it when the connection is back, before you try again.',
+      ),
+    );
+    vi.restoreAllMocks();
+  });
+
+  it('so does Change password', async () => {
+    wrap(lost(), <AccountPage />);
+    fireEvent.change(await screen.findByLabelText('Current password'), {
+      target: { value: MOCK_PASSWORD },
+    });
+    fireEvent.change(screen.getByLabelText('New password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.change(screen.getByLabelText('Repeat new password'), {
+      target: { value: 'a-long-password' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+    expect(await screen.findByText(MAY)).toBeInTheDocument();
+  });
+});
