@@ -77,6 +77,20 @@ export const kpiHandler: MockHandler = ({ path, method, body, url }) => {
     }
     let list = load();
     const { entries, remove = [] } = parsed.data;
+    const changed = [...remove, ...entries].some((w) => {
+      if (w.was === undefined) return false;
+      const now = list.find((e) => sameKey(e, w));
+      if (w.was === null) return now !== undefined;
+      return (
+        !now || now.name !== w.was.name || now.unit !== w.was.unit || now.value !== w.was.value
+      );
+    });
+    if (changed)
+      return err(
+        409,
+        'Conflict',
+        'Someone changed or removed this entry after you opened this window. Nothing was saved. Close it and look again.',
+      );
     for (const r of remove) list = list.filter((e) => !sameKey(e, r));
     const now = new Date().toISOString();
     for (const e of entries) {
@@ -93,8 +107,10 @@ export const kpiHandler: MockHandler = ({ path, method, body, url }) => {
           'Bad Request',
           `${other.name} is entered per ${other.periodGrain}; it cannot also have a ${e.periodGrain} entry.`,
         );
+      const fields = { ...e };
+      delete fields.was;
       const stored: KpiDenominator = {
-        ...e,
+        ...fields,
         periodStart: toSiteIso(instant(e.periodStart)),
         siteId: SITE,
         enteredBy: user.displayName ?? user.username,
