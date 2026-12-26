@@ -331,5 +331,6 @@ describe('alarm shelve API e2e', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].detail.stored).toBe(false);
     expect((await viewer.get(`/alarms/${cur.id}`)).body.alarm.shelvedBy).toBe('u-operator');
+    expect((await viewer.get(`/alarms/${cur.id}`)).body.alarm.shelveNote).toBe('slow queue');
   });
 });
