@@ -131,19 +131,23 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** This account's turn to have a password checked; refused while it is locked. */
-  private async turn(userId: string) {
+  private async turn(userId: string, meanwhile?: () => Promise<void>) {
     const { maxFailures } = await this.lockout();
-    return this.gate.enter(userId, async () => {
-      let user = await this.users.findById(userId);
-      const now = new Date();
-      if (user?.lockedUntil && user.lockedUntil <= now) {
-        await this.users.clearExpiredLock(userId, now); // lock expired: start counting from zero
-        user = await this.users.findById(userId);
-      }
-      if (!user) return null;
-      if (user.lockedUntil) return { value: user, refused: true as const };
-      return { value: user, left: maxFailures - user.failedCount };
-    });
+    return this.gate.enter(
+      userId,
+      async () => {
+        let user = await this.users.findById(userId);
+        const now = new Date();
+        if (user?.lockedUntil && user.lockedUntil <= now) {
+          await this.users.clearExpiredLock(userId, now); // lock expired: start counting from zero
+          user = await this.users.findById(userId);
+        }
+        if (!user) return null;
+        if (user.lockedUntil) return { value: user, refused: true as const };
+        return { value: user, left: maxFailures - user.failedCount };
+      },
+      meanwhile,
+    );
   }
 
   /** Counts a wrong password. The increment and the lock decision are one atomic statement. */
@@ -159,8 +163,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     return lockedNow;
   }
 
-  /** Charges one attempt to the address; false when it has used up its attempts. */
-  private async chargeAddress(ipKey: string): Promise<boolean> {
+  /** Charges one attempt to an address or a user; false when it has used up its attempts. */
+  private async charge(ipKey: string): Promise<boolean> {
     await this.limiter.hydrate(ipKey); // after a restart: the failures stored before it
     if (this.limiter.isBlocked(ipKey)) return false;
     // Charge the attempt up front so a burst of parallel guesses counts as it arrives; a right
@@ -170,7 +174,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  private async refundAddress(ipKey: string): Promise<void> {
+  private async refund(ipKey: string): Promise<void> {
     this.limiter.clear(ipKey);
     await this.limiter.persistClear(ipKey);
   }
@@ -182,20 +186,20 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     userAgent: string | null,
   ): Promise<LoginResult> {
     const ipKey = ip ?? 'unknown';
-    if (!(await this.chargeAddress(ipKey))) return { ok: false, reason: 'throttled' };
+    if (!(await this.charge(ipKey))) return { ok: false, reason: 'throttled' };
 
     // taken before the password is checked: a revocation after this refuses the session
     const mark = this.users.revocationMark();
     const found = await this.users.findByUsername(username);
-    const turn = found ? await this.turn(found.id) : null;
+    const turn = found
+      ? await this.turn(found.id, () => this.passwords.verifyDummy(password))
+      : null;
     if (!turn) {
       await this.passwords.verifyDummy(password);
       return { ok: false, reason: 'invalid' };
     }
-    if ('refused' in turn) {
-      await this.passwords.verifyDummy(password);
-      return { ok: false, reason: 'locked', user: turn.value };
-    }
+    // the stand-in check of a refused request has been made by then
+    if ('refused' in turn) return { ok: false, reason: 'locked', user: turn.value };
     const user = turn.value;
     try {
       if (!(await this.passwords.verify(user.passwordHash, password))) {
@@ -214,7 +218,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       mark,
     });
     if (!session) return { ok: false, reason: 'changed', user };
-    await this.refundAddress(ipKey);
+    await this.refund(ipKey);
     return { ok: true, token, user, session };
   }
 
@@ -300,8 +304,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     userAgent: string | null,
     audit: AuditEvent,
   ): Promise<ChangePasswordResult> {
-    const ipKey = ip ?? 'unknown';
-    if (!(await this.chargeAddress(ipKey))) return { ok: false, reason: 'throttled' };
+    // counted for the user, not the address: these must not stop others behind the same address from signing in
+    const key = `own:${userId}`;
+    if (!(await this.charge(key))) return { ok: false, reason: 'throttled' };
     // A stolen session must not be a free oracle for the current password: wrong guesses count
     // against the same lockout as login, and a locked account cannot change its password.
     const turn = await this.turn(userId);
@@ -317,7 +322,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     } finally {
       turn.done();
     }
-    await this.refundAddress(ipKey);
+    await this.refund(key);
     // after the current password is proven (no oracle): length, deny list and reuse; throws 400 with the reason
     await this.policy.assertAllowed(newPassword, user);
     const newHash = await this.passwords.hash(newPassword);

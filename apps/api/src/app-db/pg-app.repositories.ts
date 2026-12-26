@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyNode,
@@ -53,6 +53,7 @@ import {
   AccountWrite,
   AppliedUserChange,
   NotAllowedError,
+  AuditWriteError,
   endsSessions,
 } from './app.repositories';
 import { onlyConnection, writeContractMdi } from './pg-contract-mdi';
@@ -159,6 +160,16 @@ async function assertStillAdmin(tx: AppTx, actorId: string | null): Promise<void
   if (!rows[0] || rows[0].role !== 'admin' || rows[0].disabled) throw new NotAllowedError();
 }
 
+/** The audit row of an account change; without it the whole change is rolled back. */
+async function auditInChange(tx: AppTx, e: AuditEvent): Promise<void> {
+  try {
+    await insertAudit(tx, e);
+  } catch (err) {
+    new Logger('Audit').error(`audit write failed (${e.action}): ${(err as Error).message}`);
+    throw new AuditWriteError();
+  }
+}
+
 const endSessions = (tx: AppTx, userId: string): Promise<number> =>
   tx.execute('DELETE FROM user_session WHERE user_id = $1', [userId]);
 
@@ -189,7 +200,7 @@ export class PgUserRepository implements UserRepository {
           [id, user.username, user.displayName, user.role, user.passwordHash],
         );
         const created = toUser(rows[0]!);
-        if (by) await insertAudit(tx, by.audit(created));
+        if (by) await auditInChange(tx, by.audit(created));
         return created;
       });
     } catch (err) {
@@ -267,7 +278,7 @@ export class PgUserRepository implements UserRepository {
         sessionsRevoked = await endSessions(tx, id);
       }
       const applied = { before, sessionsRevoked };
-      if (by) await insertAudit(tx, by.audit(applied));
+      if (by) await auditInChange(tx, by.audit(applied));
       return applied;
     });
   }
@@ -280,7 +291,7 @@ export class PgUserRepository implements UserRepository {
     return this.change(by.actorId, async (tx) => {
       if ((await tx.execute(SET_PASSWORD, [id, passwordHash])) === 0) return null;
       const revoked = await endSessions(tx, id);
-      await insertAudit(tx, by.audit(revoked));
+      await auditInChange(tx, by.audit(revoked));
       return revoked;
     });
   }
@@ -289,7 +300,7 @@ export class PgUserRepository implements UserRepository {
     return this.change(by.actorId, async (tx) => {
       this.mark(id);
       const revoked = await endSessions(tx, id);
-      await insertAudit(tx, by.audit(revoked));
+      await auditInChange(tx, by.audit(revoked));
       return revoked;
     });
   }
@@ -299,7 +310,7 @@ export class PgUserRepository implements UserRepository {
       await tx.execute('UPDATE app_user SET failed_count = 0, locked_until = NULL WHERE id = $1', [
         id,
       ]);
-      await insertAudit(tx, by.audit());
+      await auditInChange(tx, by.audit());
     });
   }
 
@@ -352,7 +363,7 @@ export class PgUserRepository implements UserRepository {
       if (good === 0) return null;
       await endSessions(tx, id);
       const opened = await insertSession(tx, session);
-      await insertAudit(tx, audit);
+      await auditInChange(tx, audit);
       return opened;
     });
   }

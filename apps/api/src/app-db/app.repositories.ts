@@ -5,6 +5,7 @@
  * LibraryRepository (A19) stores library items with a per-item revision.
  */
 
+import { ServiceUnavailableException } from '@nestjs/common';
 import type {
   AlarmDirection,
   AlarmKind,
@@ -79,6 +80,13 @@ export class DuplicateError extends Error {}
 
 /** The person who asked for an account change no longer holds the right to make it; nothing was written. */
 export class NotAllowedError extends Error {}
+
+/** The audit row of an account change could not be written, so the change was not made either. */
+export class AuditWriteError extends ServiceUnavailableException {
+  constructor() {
+    super('The audit log could not be written, so nothing was saved. Tell your administrator.');
+  }
+}
 
 /** Who asks for an account change, and the audit row that is written with it. */
 export interface AccountWrite<Facts> {

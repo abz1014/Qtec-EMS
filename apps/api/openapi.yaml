@@ -551,7 +551,8 @@ paths:
         '401': { description: no valid session }
         '403': { description: missing X-EMS-CSRF header }
         '409': { description: the account was changed while saving; the password was not changed }
-        '429': { description: too many wrong passwords from this address }
+        '429': { description: too many wrong current passwords for this user }
+        '503': { description: the audit log could not be written; the password was not changed }
   /users:
     get:
       summary: List users (admin)

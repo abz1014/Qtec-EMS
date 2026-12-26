@@ -18,6 +18,8 @@ const RESET_PW = 'Admin-Given-Battery-3';
 const WRONG = 'Wrong-Guess-Battery-4';
 const CSRF = { [CSRF_HEADER]: CSRF_VALUE };
 const NOT_ADMIN = 'Your account no longer has the right to do this. Nothing was saved.';
+const NO_AUDIT =
+  'The audit log could not be written, so nothing was saved. Tell your administrator.';
 const CHANGED =
   'Your account was changed while you were saving, so your password was not changed. Sign in again.';
 
@@ -159,6 +161,16 @@ describe('account changes made at the same moment e2e', () => {
     });
   };
 
+  const cli = (action: string, name: string, errors: string[] = []) => {
+    const answers = [NEW_PW, NEW_PW];
+    const io: CliIo = {
+      out: () => undefined,
+      err: (line) => void errors.push(line),
+      readPassword: async () => answers.shift() ?? '',
+    };
+    return runCli(['users', action, name], { DATABASE_URL: fixture.dsn, USERNAME: 'tester' }, io);
+  };
+
   /** Holds calls of the password service back (after the real work) until the test lets them go. */
   const hold = (method: 'verify' | 'hash', which: (args: string[]) => boolean, times = 1) => {
     const real = (passwords[method] as (...a: string[]) => Promise<unknown>).bind(passwords);
@@ -277,6 +289,49 @@ describe('account changes made at the same moment e2e', () => {
       expect(await sessionCount(u.id)).toBe(after);
     });
 
+    const held = async () => {
+      const u = await signedIn('operator');
+      const check = hold('verify', ([, p]) => p === PW);
+      const login = signIn(u.name);
+      await check.reached(login);
+      return { u, check, login };
+    };
+
+    it.each<[string, (u: Session) => Promise<unknown>]>([
+      [
+        'the user is disabled and enabled again',
+        async (u) => {
+          await patch(root, u.id, DISABLE);
+          await patch(root, u.id, { disabled: false, disabledWas: true });
+        },
+      ],
+      [
+        'the account is locked',
+        (u) => users.recordFailure(u.id, new Date(Date.now() + 600_000), 1),
+      ],
+      ['only the stored disabled flag is set', (u) => users.setDisabled(u.id, true)],
+    ])('opens no session when meanwhile %s', async (_what, change) => {
+      const { u, check, login } = await held();
+      await change(u);
+      const after = await sessionCount(u.id);
+      check.release();
+      expect((await login).statusCode).toBe(401);
+      expect(await sessionCount(u.id)).toBe(after);
+    });
+
+    it('waits for the account lock before it opens the session', async () => {
+      const u = await add('operator');
+      await lockAccounts();
+      const login = signIn(u.name);
+      let ended = false;
+      void login.finally(() => (ended = true));
+      await queued(1, login);
+      expect(ended).toBe(false);
+      expect(await sessionCount(u.id)).toBe(0);
+      await unlockAccounts();
+      expect((await login).statusCode).toBe(200);
+    });
+
     it('a sign-in that starts after sessions were revoked works', async () => {
       const u = await signedIn('operator');
       await call('DELETE', `/users/${u.id}/sessions`, root);
@@ -312,6 +367,25 @@ describe('account changes made at the same moment e2e', () => {
       expect((await change).statusCode).toBe(409);
       expect(await passwordIs(u.id, PW)).toBe(true);
       expect(await sessionCount(u.id)).toBe(0);
+    });
+
+    it('saves nothing when only the asking session was ended meanwhile', async () => {
+      const { u, held, change } = await start();
+      const [mine] = await sessions.listForUser(u.id, new Date());
+      await sessions.delete(mine!.id);
+      held.release();
+      expect((await change).statusCode).toBe(409);
+      expect(await passwordIs(u.id, PW)).toBe(true);
+      expect(await sessionCount(u.id)).toBe(0);
+    });
+
+    it('saves nothing when only the stored password changed meanwhile', async () => {
+      const { u, held, change } = await start();
+      await users.setPassword(u.id, await passwords.hash(RESET_PW));
+      held.release();
+      expect((await change).statusCode).toBe(409);
+      expect(await passwordIs(u.id, RESET_PW)).toBe(true);
+      expect(await sessionCount(u.id)).toBe(1);
     });
 
     it('does not clear a lock set meanwhile', async () => {
@@ -376,11 +450,45 @@ describe('account changes made at the same moment e2e', () => {
       expect((await stored(u.id)).lockedUntil).toBeNull();
     });
 
-    it('limits the own password change by address, as the sign-in', async () => {
+    // a locked or unknown name is answered with one stand-in check; a guess that has to wait must not start it later
+    it('starts the stand-in check as soon as a guess has to wait, so a name is not given away', async () => {
+      const u = await add('operator');
+      const check = hold('verify', ([h, p]) => h === hash && p === WRONG, 100);
+      const checks = (own: boolean) =>
+        jest
+          .mocked(passwords.verify)
+          .mock.calls.filter(([h, p]) => p === WRONG && (h === hash) === own).length;
+      let done = 0;
+      const all = Array.from({ length: 15 }, () =>
+        signIn(u.name, WRONG).finally(() => (done += 1)),
+      );
+      // no real check has ended yet
+      await until(() => check.held.length === 5 && checks(false) === 10).catch(() => undefined);
+      const standInsStarted = checks(false);
+      await until(() => {
+        check.release();
+        return done === 15;
+      });
+      for (const r of await Promise.all(all)) expect(r.statusCode).toBe(401);
+      expect(standInsStarted).toBe(10);
+      expect([checks(true), checks(false)]).toEqual([5, 10]);
+    });
+
+    it('counts wrong current passwords for the user, not against the address', async () => {
       const u = await signedIn('operator');
+      const colleague = await add('operator');
       const ip = '192.0.2.77';
       for (let i = 0; i < 20; i += 1) expect((await ownChange(u, WRONG, ip)).statusCode).toBe(400);
-      const res = await ownChange(u, WRONG, ip);
+      const signedInThere = await call(
+        'POST',
+        '/auth/login',
+        null,
+        { username: colleague.name, password: PW },
+        ip,
+      );
+      expect(signedInThere.statusCode).toBe(200);
+      // the user's own count goes with the user to any address
+      const res = await ownChange(u, WRONG, '192.0.2.78');
       expect(res.statusCode).toBe(429);
       expect(res.json().message).toBe('Too many attempts, try again later');
       expect(res.headers['retry-after']).toBe('900');
@@ -427,13 +535,36 @@ describe('account changes made at the same moment e2e', () => {
       await db.query('DROP TRIGGER test_refuse_audit ON app.audit_event');
     });
 
-    it.each<[string, (id: string) => Promise<{ statusCode: number }>]>([
+    it('a new user is not created, and the reason is told', async () => {
+      const username = `unlogged-${++n}`;
+      const res = await call('POST', '/users', root, {
+        username,
+        displayName: username,
+        role: 'viewer',
+        password: RESET_PW,
+      });
+      expect(res.statusCode).toBe(503);
+      expect(res.json().message).toBe(NO_AUDIT);
+      expect(await users.findByUsername(username)).toBeNull();
+    });
+
+    it.each(['set-password', 'unlock'])('the command line says the same: %s', async (action) => {
+      const u = await add('operator');
+      const errors: string[] = [];
+      expect(await cli(action, u.name, errors)).toBe(1);
+      expect(errors).toEqual([NO_AUDIT]);
+      expect(await passwordIs(u.id, PW)).toBe(true);
+    });
+
+    it.each<[string, (id: string) => ReturnType<typeof reset>]>([
       ['a role change', (id) => patch(root, id, { role: 'viewer', roleWas: 'operator' })],
       ['disabling', (id) => patch(root, id, DISABLE)],
       ['a password reset', (id) => reset(root, id)],
     ])('%s changes nothing and ends no session', async (_what, change) => {
       const u = await signedIn('operator');
-      expect((await change(u.id)).statusCode).toBe(500);
+      const res = await change(u.id);
+      expect(res.statusCode).toBe(503);
+      expect(res.json().message).toBe(NO_AUDIT);
       const now = await stored(u.id);
       expect([now.role, now.disabled]).toEqual(['operator', false]);
       expect(await passwordIs(u.id, PW)).toBe(true);
@@ -461,19 +592,10 @@ describe('account changes made at the same moment e2e', () => {
 
   // ---- 9 ----
   describe('the command line', () => {
-    const io = (answers: string[]): CliIo => ({
-      out: () => undefined,
-      err: () => undefined,
-      readPassword: async () => answers.shift() ?? '',
-    });
     it.each(['set-password', 'unlock'])('%s waits for the account lock', async (action) => {
       const u = await add('operator');
       await lockAccounts();
-      const run = runCli(
-        ['users', action, u.name],
-        { DATABASE_URL: fixture.dsn, USERNAME: 'tester' },
-        io([NEW_PW, NEW_PW]),
-      );
+      const run = cli(action, u.name);
       let ended = false;
       void run.finally(() => (ended = true));
       await queued(1, run);
