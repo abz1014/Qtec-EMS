@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
@@ -13,7 +13,10 @@ vi.mock('./chart', () => ({
   ),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 describe('Data Health by Meter', () => {
   it('words the online count like every other tile (D5) and a long silence by the horizon (B1)', async () => {
@@ -83,6 +86,36 @@ describe('Data Health by Meter', () => {
   });
 });
 
+function renderCard(meters: number) {
+  const ids = Array.from({ length: meters }, (_, i) => `m${i}`);
+  stubApi({
+    '/sites': () => [{ id: 's1', name: 'S' }],
+    '/devices': () => ids.map((id) => ({ id, name: id, enabled: true })),
+    '/overview': () => ({ generated_at: '', devices: [] }),
+    '/data-health': () => ({
+      pct: 90,
+      goodSlots: 9,
+      expectedSlots: 10,
+      devices: ids.map((id) => ({ id, pct: 90, lastGood: null })),
+    }),
+  });
+  const doc = gadgetDoc({ type: 'fleet_health', title: 'Data Health by Meter' });
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <MemoryRouter>
+        <FleetHealthBody
+          doc={doc}
+          period={doc.period ?? null}
+          maximized={false}
+          sources={resolveGadgetSources(doc.sources, undefined, { allMeters: true })}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe('Data Health by Meter, value labels over the bars', () => {
   it.each([
     ['a tall card shows them', 400, 20, 'labels'],
@@ -92,33 +125,33 @@ describe('Data Health by Meter, value labels over the bars', () => {
     ['bars just under 12 px apart lose them', 44 + 20 * 12 - 1, 20, 'no labels'],
   ])('%s', async (_what, height, meters, shown) => {
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
-    const ids = Array.from({ length: meters }, (_, i) => `m${i}`);
-    stubApi({
-      '/sites': () => [{ id: 's1', name: 'S' }],
-      '/devices': () => ids.map((id) => ({ id, name: id, enabled: true })),
-      '/overview': () => ({ generated_at: '', devices: [] }),
-      '/data-health': () => ({
-        pct: 90,
-        goodSlots: 9,
-        expectedSlots: 10,
-        devices: ids.map((id) => ({ id, pct: 90, lastGood: null })),
-      }),
-    });
-    const doc = gadgetDoc({ type: 'fleet_health', title: 'Data Health by Meter' });
-    render(
-      <QueryClientProvider
-        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-      >
-        <MemoryRouter>
-          <FleetHealthBody
-            doc={doc}
-            period={doc.period ?? null}
-            maximized={false}
-            sources={resolveGadgetSources(doc.sources, undefined, { allMeters: true })}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    renderCard(meters);
     await waitFor(() => expect(screen.getByTestId('chart').textContent).toBe(shown));
+  });
+
+  it('follows the card as it is resized, and stops when the card goes', async () => {
+    let height = 400;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => height);
+    // says a new size only for what it was asked to watch, as the browser does
+    const watched = new Map<Element, () => void>();
+    const disconnect = vi.fn(() => watched.clear());
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(el: Element) {
+          watched.set(el, this.changed);
+        }
+        disconnect = disconnect;
+      },
+    );
+    const view = renderCard(20);
+    await waitFor(() => expect(screen.getByTestId('chart').textContent).toBe('labels'));
+    height = 160;
+    act(() => watched.forEach((changed) => changed()));
+    expect(screen.getByTestId('chart').textContent).toBe('no labels');
+    expect(disconnect).not.toHaveBeenCalled();
+    view.unmount();
+    expect(disconnect).toHaveBeenCalled();
   });
 });
