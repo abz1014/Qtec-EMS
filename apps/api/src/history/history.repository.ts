@@ -220,6 +220,10 @@ export abstract class HistoryRepository {
    * analog tags are absent.
    */
   abstract analogTagCounts(siteId: string | null): Promise<AnalogTagCount[]>;
+  /** Analog tag count of exactly these devices, enabled or not; devices without analog tags are absent. */
+  abstract analogTagCountsOf(
+    deviceIds: readonly string[],
+  ): Promise<{ device_id: string; tags: number }[]>;
   /**
    * Data health aggregate per device over minute buckets with from <= bucket < to, counting
    * analog tags only. Devices without any row in range may be absent (treated as 0 good slots).
