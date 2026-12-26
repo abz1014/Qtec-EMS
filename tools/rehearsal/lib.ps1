@@ -177,6 +177,7 @@ function Get-GuardProblems {
             elseif ($TypedName -ne $ComputerName) { [void]$p.Add("-ConfirmComputerName '$TypedName' is not this PC's name") }
         }
         if (-not $Elevated) { [void]$p.Add('a real run needs PowerShell opened as Administrator') }
+        if (@('127.0.0.1', 'localhost') -notcontains [string]$Settings.DbHost) { [void]$p.Add("the database must be on this PC (-DbHost 127.0.0.1 or localhost), not '$($Settings.DbHost)'") }
         if ($DbServiceProblem) { [void]$p.Add($DbServiceProblem) }
         $wanted = (Join-Path $Settings.InstallFolder 'config\site.yaml')
         if (-not $CollectorCommand) { [void]$p.Add('the collector service is not installed') }
@@ -687,21 +688,23 @@ function Get-DbServiceProblem {
     param([string]$Name, [int]$Port, [int]$ServiceProcessId, [AllowEmptyCollection()][int[]]$ListenerIds, [scriptblock]$ParentOf)
     if (-not $ServiceProcessId) { return "there is no running Windows service '$Name' (give the database server's service with -DbService)" }
     if (-not @($ListenerIds).Count) { return "nothing listens on port $Port, so it cannot be shown that '$Name' is the database server there" }
-    foreach ($id in $ListenerIds) {
-        for ($i = 0; $i -lt 8 -and $id; $i++) {
-            if ($id -eq $ServiceProcessId) { return }
-            $id = [int](& $ParentOf $id)
-        }
+    $other = $false
+    foreach ($listener in $ListenerIds) {
+        $id = $listener
+        for ($i = 0; $i -lt 8 -and $id -and $id -ne $ServiceProcessId; $i++) { $id = [int](& $ParentOf $id) }
+        if ($id -ne $ServiceProcessId) { $other = $true }
     }
+    if (-not $other) { return }
     return "the service '$Name' is not the database server on port $Port. The rehearsal stops that service, so -DbService and -DbPort must be the same server."
 }
 
 # What -Resume asks again before it may stop a service: only in a real run that has not ended, and only once the
 # database answers (tried up to Tries times; then the error is passed on). Names: the databases of the server.
 function Get-ResumeServerProblem {
-    param([string]$Mode, [bool]$Ended, [string]$Database, [scriptblock]$Names, [scriptblock]$ServiceProblem, [int]$Tries, [double]$WaitSeconds)
+    param([string]$Mode, [bool]$Ended, [string]$Database, [scriptblock]$Names, [scriptblock]$ServiceProblem, [int]$Tries, [double]$WaitSeconds, [scriptblock]$OnWait)
     if ($Mode -ne 'Real' -or $Ended) { return }
-    $found = @(Invoke-Retry -Action $Names -Tries $Tries -WaitSeconds $WaitSeconds)
+    if ($OnWait) { & $OnWait 0 }
+    $found = @(Invoke-Retry -Action $Names -Tries $Tries -WaitSeconds $WaitSeconds -OnError $OnWait)
     $other = Get-OtherDatabaseProblem $found $Database
     if ($other) { return $other }
     return (& $ServiceProblem)

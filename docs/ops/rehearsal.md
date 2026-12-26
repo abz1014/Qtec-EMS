@@ -143,6 +143,9 @@ To give up:
 | `-ConfirmComputerName ... is not this PC's name`                          | type the name that `hostname` shows                                                                                            |
 | `needs PowerShell opened as Administrator`                                | close the window and open it as Administrator                                                                                  |
 | `the database server also holds ...`                                      | use a PC whose PostgreSQL holds only the rehearsal database. Do not delete a database you did not make                         |
+| `there is no running Windows service ...`                                 | check in Windows "Services" that the database service runs; if it has another name, give it with `-DbService`                  |
+| `the database must be on this PC`                                         | leave `-DbHost` out, or give `127.0.0.1` or `localhost`                                                                        |
+| `waiting for the database`                                                | wait, and do not close the window: the script goes on by itself when the database answers                                      |
 | `the service ... is not the database server` or `nothing listens on port` | check that the database service runs; with another service name or port, give `-DbService` and `-DbPort`, or ask the developer |
 | `the timed jobs of the database are not those of this version`            | the install does not match this version: send the message to the developer                                                     |
 | `not ready`                                                               | check that the two services and the database are running, then start again; if it repeats, call the developer                  |

@@ -153,10 +153,12 @@ function Get-PortUser([int]$port) {
     return 'another program'
 }
 function Get-ThisServiceProblem {
-    $svc = Get-CimInstance Win32_Service -Filter "Name='$DbService'" -ErrorAction SilentlyContinue
+    $svc = @(Get-CimInstance Win32_Service -Filter "Name='$DbService'" -ErrorAction SilentlyContinue)
+    $servicePid = 0
+    if ($svc.Count) { $servicePid = [int]$svc[0].ProcessId }
     $ids = @(Get-NetTCPConnection -LocalPort $DbPort -State Listen -ErrorAction SilentlyContinue | ForEach-Object { [int]$_.OwningProcess })
-    Get-DbServiceProblem -Name $DbService -Port $DbPort -ServiceProcessId ([int]$svc.ProcessId) -ListenerIds $ids `
-        -ParentOf { param($id) (Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue).ParentProcessId }
+    Get-DbServiceProblem -Name $DbService -Port $DbPort -ServiceProcessId $servicePid -ListenerIds $ids `
+        -ParentOf { param($id) $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id" -ErrorAction SilentlyContinue; if ($p) { $p.ParentProcessId } else { 0 } }
 }
 function Get-GuardList {
     $cmd = $null
@@ -710,7 +712,8 @@ try {
         # asked again: a database may have been added since the start, and a later drill stops the whole server
         $problem = Get-ResumeServerProblem -Mode $mode -Ended ([bool]$state.endUtc) -Database $Database -Tries 60 -WaitSeconds 5 `
             -Names { $rows = Invoke-Sql 'SELECT datname FROM pg_database WHERE NOT datistemplate;'; $rows | ForEach-Object { $_[0] } } `
-            -ServiceProblem { Get-ThisServiceProblem }
+            -ServiceProblem { Get-ThisServiceProblem } `
+            -OnWait { param($try) if ($try % 6 -eq 0) { Log 'waiting for the database. Do not close this window.' } }
         if ($problem) { throw $problem }
         Save-State
     }

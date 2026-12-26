@@ -793,6 +793,13 @@ Describe 'continuing a run' {
         $a.Names = { throw 'down' }
         { Get-ResumeServerProblem @a } | Should Throw 'down'
     }
+    It 'says that it waits for the database, before the first ask and after each failed one' {
+        $script:asked = 0; $script:waits = @()
+        $null = Get-ResumeServerProblem -Mode Real -Ended $false -Database ems_rehearsal -ServiceProblem { $null } -Tries 5 -WaitSeconds 0 `
+            -Names { $script:asked++; if ($script:asked -lt 3) { throw 'starting up' }; 'ems_rehearsal' } -OnWait { param($try) $script:waits += $try }
+        ($script:waits -join ',') | Should Be '0,1,2'
+        Get-Content -LiteralPath (Join-Path $PSScriptRoot 'rehearsal.ps1') -Raw | Should Match 'waiting for the database. Do not close this window'
+    }
     It 'does not ask in a simulated run, or once no service will be stopped any more' {
         $a = @{ Mode = 'Simulated'; Ended = $false; Database = 'ems_rehearsal'; Names = { throw 'asked' }; ServiceProblem = { 'asked' }; Tries = 1; WaitSeconds = 0 }
         Get-ResumeServerProblem @a | Should Be $null
@@ -824,6 +831,32 @@ Describe 'the database service and the database port' {
         Get-DbServiceProblem @a -ListenerIds 900 | Should Match "'pg' is not the database server on port 5432"
         Get-DbServiceProblem @a -ListenerIds @() | Should Match 'nothing listens on port 5432'
         Get-DbServiceProblem -Name pg -Port 5432 -ServiceProcessId 0 -ListenerIds 7152 -ParentOf $of | Should Match "no running Windows service 'pg'"
+    }
+    It 'refuses when any listener on the port is another server' {
+        Get-DbServiceProblem @a -ListenerIds 7152, 900 | Should Match 'is not the database server'
+        Get-DbServiceProblem @a -ListenerIds 7152, 23 | Should Be $null
+    }
+    # the script's own function, taken out of the script, under strict mode; it only reads services, ports and processes
+    function Invoke-ThisServiceCheck([string]$DbService, [int]$DbPort) {
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'rehearsal.ps1'), [ref]$null, [ref]$null)
+        $f = @($ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ThisServiceProblem' }, $true))[0]
+        . ([scriptblock]::Create($f.Extent.Text))
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        Get-ThisServiceProblem
+    }
+    It 'says in plain words that a service which does not exist is not there' {
+        Invoke-ThisServiceCheck 'no-such-service-e2a' 5432 | Should Match "no running Windows service 'no-such-service-e2a'"
+    }
+    It 'refuses a port that another server listens on' {
+        $l = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+        $l.Start()
+        try { Invoke-ThisServiceCheck 'RpcSs' $l.LocalEndpoint.Port | Should Match "'RpcSs' is not the database server on port" }
+        finally { $l.Stop() }
+    }
+    It 'refuses a real run against a database on another computer' {
+        foreach ($h in '127.0.0.1', 'localhost') { Get-Problems -Settings @{ DbHost = $h } | Should Not Match 'this PC' }
+        Get-Problems -Settings @{ DbHost = 'dbserver.example.invalid' } | Should Match "the database must be on this PC \(-DbHost 127.0.0.1 or localhost\), not 'dbserver.example.invalid'"
     }
     It 'refuses a real run for it' {
         Get-Problems -Change @{ DbServiceProblem = 'the service is another one' } | Should Match 'the service is another one'
