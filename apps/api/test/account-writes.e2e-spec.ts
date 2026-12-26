@@ -698,6 +698,19 @@ describe('account changes made at the same moment e2e', () => {
     expect(await sessionCount(u.id)).toBe(0);
   });
 
+  it('counts names the database cannot store like unknown names', async () => {
+    const login = signInFrom('192.0.2.93');
+    const u = await add('operator');
+    const odd = `${u.name}\u0000`;
+    for (let i = 0; i < 20; i += 1) expect((await login(odd, WRONG)).statusCode).toBe(401);
+    for (let i = 0; i < 5; i += 1) await login(odd, WRONG);
+    const res = await login(u.name, PW);
+    expect([res.statusCode, res.json().message]).toEqual([
+      401,
+      'Too many attempts, try again later',
+    ]);
+  });
+
   it('gives back only the attempt that met an unreachable database before the password was checked', async () => {
     const login = signInFrom('192.0.2.92');
     const u = await add('operator');

@@ -214,7 +214,8 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     const mark = this.users.revocationMark();
     let turn;
     try {
-      const found = await this.users.findByUsername(username);
+      // a name the database cannot store is nobody's name, not a database that is away
+      const found = username.includes('\u0000') ? null : await this.users.findByUsername(username);
       turn = found ? await this.turn(found.id, () => this.passwords.verifyDummy(password)) : null;
     } catch (err) {
       // no password was checked (the database is away): this one attempt is not held against the address. Its stored
