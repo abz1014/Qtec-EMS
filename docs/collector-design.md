@@ -69,6 +69,7 @@ packages so parallel work compiles without import cycles.
   Reason: deterministic, cannot overload the bus, and minute alignment helps Phase 3 interval energy.
 - **Offline probe mode:** once a device has failed after retries, it gets one probe per fast cycle, on its first block, with no retries.
   Reason: a dead meter must not consume bus time (timeouts x retries) that healthy meters on the same gateway need.
+- **Silent meter:** when a block other than the first gets no answer at all (a timeout after all tries), the meter's other blocks are held until the next read of its first block. If that read works, the held and the left-out once-a-minute blocks are read at once; a block that keeps timing out is tried once a minute. Exception answers, CRC errors and connection errors start no hold, and a template whose first block is once-a-minute has none. (Owner answer 3 of 2026-12-26.)
 - **Poll budget:** devices x blocks x request time must stay below the fast rate; measure request time via `ems_poll_duration_seconds` rather than guessing.
 
 ---
