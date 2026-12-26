@@ -396,6 +396,26 @@ describe('replaced meters: cost and reports', () => {
     }
   });
 
+  it('a place and its old meter picked together: the old one is named as part of the place', async () => {
+    const said = 'a is counted as part of its place.';
+    await tree('c');
+    await links(CHAIN);
+    const both = [
+      { kind: 'device', id: 'c' },
+      { kind: 'device', id: 'a' },
+    ];
+    for (const template of ['energy_usage', 'demand_mdi', 'power_factor', 'co2']) {
+      const notes: string[] = (
+        await report(template, day('2026-10-31'), day('2026-11-12'), both)
+      ).notes.filter((n: string) => /part of its place|etired meter/.test(n));
+      expect([template, notes]).toEqual([template, [said]]);
+    }
+    // in a period in which the old meter was not at the place, it is in no figure: said as before
+    const later: string[] = (await report('co2', day('2026-11-02'), day('2026-11-05'), both)).notes;
+    expect(later).toContain('1 retired meter is not counted.');
+    expect(later).not.toContain(said);
+  });
+
   describe('a new meter with no data before it takes over', () => {
     const CHANGE = iso(at('2026-11-05T11:20:00+05:00'));
 

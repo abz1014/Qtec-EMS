@@ -60,11 +60,21 @@ export async function placedSite(
   const added = snap.devices.filter((d) => after.has(d.id) && !before.has(d.id));
   const back = new Set([...before].filter((id) => !after.has(id)));
   const nodeOf = new Map(snap.nodes.map((n) => [n.deviceId, n.id]));
+  const partOf = new Map<string, string>();
+  const meters = new Map<string, RetirementLike>(
+    snap.devices.map((d) => [d.id, { enabled: d.enabled, retiredAt: d.retiredAt ?? null }]),
+  );
+  for (const id of new Set(links.map((l) => l.newDeviceId))) {
+    if (links.some((l) => l.oldDeviceId === id)) continue;
+    for (const s of placeSegments(id, links, meters, new Date(win.from), new Date(win.to)))
+      if (s.deviceId !== id) partOf.set(s.deviceId, id);
+  }
   return {
     links,
     raw,
     site: {
       ...snap,
+      partOf,
       retired: [
         ...snap.retired.filter((r) => !back.has(r.id)),
         ...added.map((d) => ({

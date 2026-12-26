@@ -40,6 +40,7 @@ import {
 import {
   OVERLAP_NOTE,
   RETIRED_NOT_COUNTED,
+  excludedNote,
   UNASSIGNED_PREFIX,
   abortable,
   bucketLabel,
@@ -308,7 +309,7 @@ function qualityNotes(
     if (s.mode === 'empty')
       out.push(
         sources[k]?.retiredExcluded
-          ? `${s.label}: ${RETIRED_NOT_COUNTED}.`
+          ? excludedNote(sources[k]!)
           : `${s.label}: no meters below it, so it has no data.`,
       );
     else if (s.total === null && !sources[k]?.retiredBeforeWindow)
@@ -431,8 +432,8 @@ export function energyModelOf(
 
   // "Retired meter: not counted" is shown whether or not the quality notes are on (as in Demand and Data Health)
   const retiredNotes = i.scope.sources
-    .filter((s) => s.retiredBeforeWindow && s.retiredDeviceIds.length > 0)
-    .map((s) => `${s.label}: ${RETIRED_NOT_COUNTED}.`)
+    .filter((s) => s.asPart || (s.retiredBeforeWindow && s.retiredDeviceIds.length > 0))
+    .map((s) => (s.asPart ? excludedNote(s) : `${s.label}: ${RETIRED_NOT_COUNTED}.`))
     .filter((n) => !doc.notes.includes(n));
   const notes = [
     ...(i.notice ? [i.notice] : []),
