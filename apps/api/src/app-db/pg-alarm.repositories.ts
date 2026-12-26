@@ -257,6 +257,20 @@ export class PgAlarmRuleRepository implements AlarmRuleRepository {
 
 // ------------------------------------------------------------------------------------- alarm instances
 
+/** True when the alarm already has this history line (a kind happens to one alarm once at one time). */
+async function hasTransition(
+  tx: AppTx,
+  alarmId: string,
+  kind: AlarmTransitionKind,
+  at: Date,
+): Promise<boolean> {
+  const rows = await tx.query(
+    `SELECT 1 AS one FROM alarm_transition WHERE alarm_id = $1 AND kind = $2 AND time = $3 LIMIT 1`,
+    [alarmId, kind, at],
+  );
+  return rows.length > 0;
+}
+
 export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
   constructor(private readonly db: AppDbService) {}
 
@@ -280,6 +294,7 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
 
   async pickup(i: AlarmPickupInput): Promise<AlarmPickupResult> {
     const extreme = i.extremeValue === undefined ? i.value : i.extremeValue;
+    let id = i.id ?? randomUUID();
     for (let attempt = 0; attempt < 3; attempt++) {
       const existing = await this.findActive(i);
       if (existing) {
@@ -321,7 +336,6 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
         });
         return { kind: 'existing', alarm: (await this.get(existing.id)) as AlarmInstanceRecord };
       }
-      const id = i.id ?? randomUUID();
       try {
         await this.db.transaction(async (tx) => {
           await tx.execute(
@@ -363,7 +377,14 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
         return { kind: 'opened', alarm: (await this.get(id)) as AlarmInstanceRecord };
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
-        // lost a race against another pick-up of the same key: take the existing-row path
+        // lost a race against another pick-up of the same key: take the existing-row path.
+        // Or the id is a stored row's (a replay over rows stored already): a row of the same minute is this alarm
+        // and is left as it is, any other one stays too and this alarm gets an id of its own
+        const taken = await this.get(id);
+        if (!taken) continue;
+        const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
+        if (minute(taken.startedAt) === minute(i.at)) return { kind: 'existing', alarm: taken };
+        id = randomUUID();
       }
     }
     throw new DuplicateError('alarm pick-up kept racing');
@@ -539,7 +560,7 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
         [id, e.value, e.at, e.phase],
       );
       if (!rows[0]) return false;
-      if (opts?.transition !== false) {
+      if (opts?.transition !== false && !(await hasTransition(tx, id, 'extreme', e.at))) {
         await insertTransition(tx, {
           alarmId: id,
           siteId: rows[0].site_id,
@@ -601,13 +622,15 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
     id: string,
     s: { until: Date; by: string; note: string; actorId: string | null; at: Date },
   ): Promise<AlarmInstanceRecord | null> {
-    const ok = await this.db.transaction(async (tx) => {
+    await this.db.transaction(async (tx) => {
+      // a repeat of a write whose answer was lost: the row and its history line are there already
+      if (await hasTransition(tx, id, 'shelve', s.at)) return;
       const rows = await tx.query<{ site_id: string }>(
         `UPDATE alarm SET shelved_until = $2, shelved_by = $3, shelve_note = $4, revision = revision + 1
           WHERE id = $1 RETURNING site_id`,
         [id, s.until, s.by, s.note],
       );
-      if (!rows[0]) return false;
+      if (!rows[0]) return;
       await insertTransition(tx, {
         alarmId: id,
         siteId: rows[0].site_id,
@@ -617,9 +640,8 @@ export class PgAlarmInstanceRepository implements AlarmInstanceRepository {
         note: s.note,
         at: s.at,
       });
-      return true;
     });
-    return ok ? this.get(id) : null;
+    return this.get(id);
   }
 
   async unshelve(
