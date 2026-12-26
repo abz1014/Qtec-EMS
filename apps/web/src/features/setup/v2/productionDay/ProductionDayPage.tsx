@@ -1,5 +1,6 @@
 import {
   addLabelDays,
+  type CalendarRuleInput,
   type CalendarRuleRecord,
   type ProductionCalendarResponse,
   WEEKDAY_NAMES,
@@ -8,6 +9,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { permissionReason, useAuth } from '@/app/auth';
 import { Button, Field, Select, Skeleton, TextInput } from '@/design';
 import { errorText } from '@/features/account/errors';
+import { ApiError } from '@/shared/api/client';
 import { useProductionCalendar } from '@/shared/api/queries';
 import { useActiveSite } from '@/shared/site';
 import '../tariff/setupCard.css';
@@ -30,6 +32,12 @@ const dateLabel = (label: string) =>
     timeZone: 'UTC',
   }).format(new Date(`${label}T00:00:00Z`));
 const STATE_TEXT = { past: 'Earlier', current: 'In force now', future: 'Starts later' } as const;
+
+const wasOf = (r: CalendarRuleRecord) => ({
+  effectiveFrom: r.effectiveFrom!,
+  dayStart: r.dayStart,
+  shifts: r.shifts,
+});
 
 function RuleFormView({
   initial,
@@ -267,8 +275,16 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
       ? null
       : permissionReason('calendar.manage');
   const { add, edit, remove } = useCalendarMutations(cal.siteId);
-  const [mode, setMode] = useState<'add' | { id: string } | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  const [mode, setMode] = useState<
+    'add' | { id: string; was: CalendarRuleInput['was']; n: number } | null
+  >(null);
+  // every press of Edit gives a new window, filled from what is stored then
+  const presses = useRef(0);
+  const [confirm, setConfirm] = useState<{ id: string; was: CalendarRuleInput['was'] } | null>(
+    null,
+  );
+  const [gone, setGone] = useState(false);
+  const goneRef = useRef<HTMLParagraphElement>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const problemRef = useRef<HTMLParagraphElement>(null);
@@ -296,6 +312,20 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
   const minFrom = addLabelDays(cal.today.label, 1);
   const editing: CalendarRuleRecord | null =
     typeof mode === 'object' && mode ? (cal.rules.find((r) => r.id === mode.id) ?? null) : null;
+  // not while this page's own delete of it is running or done
+  const deletedElsewhere =
+    typeof mode === 'object' &&
+    mode !== null &&
+    !editing &&
+    (remove.variables?.id !== mode.id || remove.isError);
+  useEffect(() => {
+    if (!deletedElsewhere) return;
+    setMode(null);
+    setGone(true);
+  }, [deletedElsewhere]);
+  useEffect(() => {
+    if (gone) goneRef.current?.focus();
+  }, [gone]);
   /** The calendar a change is checked against: the whole stored calendar and the rule being edited. */
   const ctxFor = (oldFrom?: string | null) => ({
     rules: cal.rules,
@@ -318,6 +348,11 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
         A change starts on a date you pick and never changes the days before it, so saved reports
         keep their numbers. Times are in the site time zone ({cal.timeZone}).
       </p>
+      {gone && (
+        <p ref={goneRef} tabIndex={-1} role="alert" className="k2-msg bad">
+          Someone deleted this rule. Nothing was saved.
+        </p>
+      )}
       <div
         className="k2-scroll"
         tabIndex={0}
@@ -354,28 +389,39 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                         data-focus-key={`edit-${r.id}`}
                         disabledReason={reason ?? undefined}
                         onClick={() => {
-                          setMode({ id: r.id });
+                          presses.current += 1;
+                          // `was`: the rule as the window shows it; a later reload does not move this
+                          setMode({ id: r.id, was: wasOf(r), n: presses.current });
+                          setGone(false);
                           setMsg(null);
                           setProblem(null);
                         }}
                       >
                         Edit
                       </Button>{' '}
-                      {confirm === r.id ? (
+                      {confirm?.id === r.id ? (
                         <>
                           <Button
                             ref={confirmRef}
                             size="sm"
                             variant="primary"
                             aria-label={`Confirm delete rule ${i + 1}`}
+                            disabled={remove.isPending}
                             onClick={() =>
-                              remove.mutate(r.id, {
+                              remove.mutate(confirm, {
                                 onSuccess: () => {
                                   setConfirm(null);
+                                  // an edit window of the rule just deleted goes with it
+                                  setMode((m) =>
+                                    typeof m === 'object' && m?.id === r.id ? null : m,
+                                  );
                                   setProblem(null);
                                   setMsg('Rule deleted.');
                                 },
                                 onError: (err) => {
+                                  // asked again, the next delete is of the rule as it is shown then
+                                  if (err instanceof ApiError && err.status === 409)
+                                    setConfirm(null);
                                   setMsg(null);
                                   setProblem(errorText(err));
                                 },
@@ -400,7 +446,10 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
                           aria-label={`Delete rule ${i + 1}`}
                           data-focus-key={`delete-${r.id}`}
                           disabledReason={reason ?? undefined}
-                          onClick={() => setConfirm(r.id)}
+                          onClick={() => {
+                            setConfirm({ id: r.id, was: wasOf(r) });
+                            setGone(false);
+                          }}
                         >
                           Delete
                         </Button>
@@ -432,6 +481,7 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
             disabledReason={reason ?? undefined}
             onClick={() => {
               setMode('add');
+              setGone(false);
               setMsg(null);
               setProblem(null);
             }}
@@ -450,7 +500,8 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
           onSave={(f) =>
             add.mutateAsync(toInput(f)).then(() => {
               setMsg('Change added.');
-              setMode(null);
+              // only the window that was saved: another may have been opened meanwhile
+              setMode((m) => (m === 'add' ? null : m));
             })
           }
           onCancel={() => {
@@ -461,16 +512,23 @@ function Calendar({ cal }: { cal: ProductionCalendarResponse }) {
       )}
       {editing && (
         <RuleFormView
-          key={editing.id}
+          key={typeof mode === 'object' && mode ? mode.n : editing.id}
           initial={toRuleForm(editing, editing.effectiveFrom ?? '')}
           minFrom={minFrom}
           ctx={ctxFor(editing.effectiveFrom)}
           submitLabel="Save change"
           onSave={(f) =>
-            edit.mutateAsync({ id: editing.id, ...toInput(f) }).then(() => {
-              setMsg('Change saved.');
-              setMode(null);
-            })
+            edit
+              .mutateAsync({
+                id: editing.id,
+                ...toInput(f),
+                was: typeof mode === 'object' ? mode?.was : undefined,
+              })
+              .then(() => {
+                setMsg('Change saved.');
+                const saved = typeof mode === 'object' ? mode?.n : undefined;
+                setMode((m) => (typeof m === 'object' && m?.n === saved ? null : m));
+              })
           }
           onCancel={() => {
             setMode(null);
@@ -513,7 +571,7 @@ export function ProductionDayPage() {
           </p>
         )}
       </section>
-      {q.data && <Calendar cal={q.data} />}
+      {q.data && <Calendar key={q.data.siteId} cal={q.data} />}
       {q.data && <WeekStart cal={q.data} />}
     </div>
   );
