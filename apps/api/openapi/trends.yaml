@@ -5,8 +5,11 @@ paths:
       summary: Batch trend (up to 12 series, one shared resolution)
       description: |
         `series` is a comma separated list of `<source>:<tagKey>[:<axis>]`, where source is a device id,
-        `dev:<id>` or `node:<id>`. A node resolves to its Total meter (never the sum of its children); a
-        retired or missing Total meter, or a node without one, gives `error: no_total_meter` for that series.
+        `dev:<id>` or `node:<id>`. A node resolves to its Total meter (never the sum of its children). For voltage (line to
+        neutral and line to line) and `pf_total`, a site without one resolves to the single main meter: a Total meter directly below it, or below its supplies and
+        transformers only. Supply and transformer nodes are never resolved. With two or more the series gives `error: several_main_meters`; with one while other
+        meters measure a part of the node beside it, `error: no_single_main_meter`. A retired or missing Total
+        meter, or no such meter, gives `error: no_total_meter`. Power (kW, kvar, kVA) and current of several incomers are summed.
         An unknown device, node or tag gives `error: not_found` for that series only (never a 404).
         All series share one resolution (1m up to 2 days, 1h up to 60 days, else 1d; coarser when the point
         count would exceed maxPoints). Virtual keys `~v_unbalance` and `~i_unbalance` are computed from the
@@ -51,7 +54,19 @@ paths:
                         deviceId: { type: string, nullable: true }
                         unit: { type: string, nullable: true }
                         note: { type: string }
-                        error: { type: string, enum: [not_found, no_total_meter] }
+                        error:
+                          {
+                            type: string,
+                            enum:
+                              [
+                                not_found,
+                                no_total_meter,
+                                several_main_meters,
+                                no_single_main_meter,
+                                main_meter_off,
+                                main_meter_off,
+                              ],
+                          }
                         points:
                           type: array
                           items:

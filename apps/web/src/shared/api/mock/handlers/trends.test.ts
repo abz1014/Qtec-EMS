@@ -87,22 +87,22 @@ describe('mock GET /trends on a node with no Total meter directly below it', () 
     expect(s.points).toEqual(main.points);
   });
 
-  it('keeps no_total_meter for voltage and power factor, which cannot be added up', async () => {
+  it('reads voltage and power factor from the single main meter too', async () => {
     const r = await call('/trends', {
-      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:~v_unbalance',
+      series: 'node:site1:v_an,node:site1:pf_total,node:grid:v_an,node:site1:v_ab',
       ...range,
     });
-    expect(r.body.series.map((s: { error: string }) => s.error)).toEqual([
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
-      'no_total_meter',
+    expect(r.body.series.map((s: { error?: string; deviceId: string }) => s.deviceId)).toEqual([
+      'mtr-10',
+      'mtr-10',
+      undefined, // a supply has no line
+      'mtr-10',
     ]);
   });
 });
 
 /** Replaces the mock tree with one transformer per meter below the site's supply. */
-function putIncomers(deviceIds: string[]) {
+function putIncomers(deviceIds: string[], beside?: string) {
   const node = (id: string, parentId: string | null, kind: string, deviceId: string | null) => ({
     id,
     parentId,
@@ -121,6 +121,7 @@ function putIncomers(deviceIds: string[]) {
       nodes: [
         node('site1', null, 'site', null),
         node('grid', 'site1', 'supply', null),
+        ...(beside ? [{ ...node('beside', 'site1', 'meter', beside), isTotal: false }] : []),
         ...deviceIds.flatMap((d, i) => [
           node(`tx${i}`, 'grid', 'transformer', null),
           node(`in${i}`, `tx${i}`, 'meter', d),
@@ -154,6 +155,50 @@ describe('mock GET /trends with two incomers', () => {
     expect(site.note).toBeUndefined();
     expect(site.deviceId).toBe('mtr-10');
     expect(site.points).toEqual(main.points);
+  });
+});
+
+describe('mock GET /trends of a figure that cannot be added up', () => {
+  const errors = async (nodes: string[]) => {
+    const series = nodes.map((n) => `node:${n}:v_an`).join(',');
+    const r = await call('/trends', { series, ...range });
+    return r.body.series.map((s: { error?: string; deviceId: string }) => s.error ?? s.deviceId);
+  };
+
+  it('reads the one main meter for the site, not for the supply or the transformer', async () => {
+    putIncomers(['mtr-10']);
+    expect(await errors(['site1', 'grid', 'tx0'])).toEqual([
+      'mtr-10',
+      'no_total_meter',
+      'no_total_meter',
+    ]);
+  });
+
+  it('does not read frequency or unbalance of the site from it', async () => {
+    putIncomers(['mtr-10']);
+    const r = await call('/trends', {
+      series:
+        'node:site1:freq,node:site1:~v_unbalance,node:site1:~i_unbalance,node:site1:v_unbalance',
+      ...range,
+    });
+    expect(r.body.series.map((s: { error?: string }) => s.error)).toEqual([
+      'no_total_meter',
+      'no_total_meter',
+      'no_total_meter',
+      'no_total_meter',
+    ]);
+  });
+
+  it('says when a main meter is off, with and without a running one beside it', async () => {
+    putIncomers(['mtr-10', 'mtr-9']);
+    expect(await errors(['site1'])).toEqual(['main_meter_off']);
+    putIncomers(['mtr-9']);
+    expect(await errors(['site1'])).toEqual(['main_meter_off']);
+  });
+
+  it('says when a meter beside the main one measures a part of the site', async () => {
+    putIncomers(['mtr-10'], 'mtr-11');
+    expect(await errors(['site1'])).toEqual(['no_single_main_meter']);
   });
 });
 

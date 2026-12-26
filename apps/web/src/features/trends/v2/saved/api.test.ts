@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TrendDocSchema, type TrendDoc } from '@qtech-ems/contracts';
+import { tagLabel, TrendDocSchema, type TrendDoc } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import { qtyOfTag, trendRange } from '../model';
 import {
@@ -230,6 +230,45 @@ describe('planBatch (one resolver: the server reads node sources)', () => {
       'Meter One: not found.',
     ]);
     expect(batchNotes(plan, d, [null, null, null], hh)).toEqual([]);
+  });
+});
+
+describe('batchNotes of a node without a single line', () => {
+  const way =
+    'so there is no single line. To see one of them, open + New trend and choose the meter.';
+  it('names the quantity and says why and where to look', () => {
+    const hh = testHierarchy();
+    const d = doc({
+      series: [
+        { source: { kind: 'node', id: 'a' }, tagKey: 'pf_total' },
+        { source: { kind: 'node', id: 'a' }, tagKey: 'v_an' },
+      ],
+    });
+    const plan = planBatch(d, hh).series;
+    expect(batchNotes(plan, d, ['several_main_meters', 'no_single_main_meter'], hh)).toEqual([
+      `Alpha, ${tagLabel('pf_total')}: several main meters, ${way}`,
+      `Alpha, ${tagLabel('v_an')}: no one meter measures all of it, so there is no single line. To see one meter, open + New trend and choose it.`,
+    ]);
+  });
+});
+
+describe('batchNotes with a main meter off', () => {
+  it('says it once for all the quantities of one place', () => {
+    const hh = testHierarchy();
+    const d = doc({
+      series: ['pf_total', 'v_an', 'v_bn'].map((tagKey) => ({
+        source: { kind: 'node', id: 'a' },
+        tagKey,
+      })),
+    });
+    const plan = planBatch(d, hh).series;
+    const off = 'main_meter_off' as const;
+    expect(batchNotes(plan, d, [off, off, off], hh)).toEqual([
+      `Alpha, ${tagLabel('pf_total')}, ${tagLabel('v_an')} and ${tagLabel('v_bn')}: a main meter is switched off or retired, so there is no single line.`,
+    ]);
+    expect(batchNotes(plan, d, [off, null, null], hh)).toEqual([
+      `Alpha, ${tagLabel('pf_total')}: a main meter is switched off or retired, so there is no single line.`,
+    ]);
   });
 });
 
