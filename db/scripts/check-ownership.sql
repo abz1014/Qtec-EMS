@@ -1,6 +1,6 @@
 -- Read only. Says whether everything in an EMS database belongs to the application login, so that the services can run
 -- on it, and whether the copy is obviously unfinished (restore mode on, half-done migration, key or triggers gone or switched off,
--- rights of ems_app_rw gone). The first line starts with "OK:" or "NOT OK:"; the lines after it give the reasons.
+-- rights gone that the application login needs). The first line starts with "OK:" or "NOT OK:"; the lines after it give the reasons.
 --   psql -X -q -At -h 127.0.0.1 -U postgres -d <database> -f check-ownership.sql
 -- The login is read from the database (the owner of its background jobs). To name it yourself: -v app=<login>. A
 -- database that belongs to the administrator (a superuser) is only OK when you name that login.
@@ -75,21 +75,28 @@ rights (since, privileges, objects) AS (VALUES
 expected_rights (since, privilege, object) AS (
   SELECT r.since, p, o FROM rights r, unnest(string_to_array(r.privileges, ' ')) p, unnest(string_to_array(r.objects, ' ')) o
 ),
-missing_rights (name) AS (
-  SELECT e.privilege || ' on ' || regexp_replace(e.object, '^(sequence|function|column):', '')
-    FROM expected_rights e JOIN pg_roles g ON g.rolname = 'ems_app_rw'
-   WHERE e.since <= (SELECT max(version) FROM schema_migrations)
-     AND NOT coalesce(CASE split_part(e.object, ':', 1)
-       WHEN 'schema' THEN has_schema_privilege(g.oid, to_regnamespace(split_part(e.object, ':', 2))::oid, e.privilege)
-       WHEN 'sequence' THEN has_sequence_privilege(g.oid, to_regclass(split_part(e.object, ':', 2))::oid, e.privilege)
-       WHEN 'column' THEN (SELECT has_column_privilege(g.oid, a.attrelid, a.attnum, e.privilege) FROM pg_attribute a
+held (name, who, has) AS (
+  SELECT e.privilege || ' on ' || regexp_replace(e.object, '^(sequence|function|column):', ''), h.who,
+     coalesce(CASE split_part(e.object, ':', 1)
+       WHEN 'schema' THEN has_schema_privilege(h.oid, to_regnamespace(split_part(e.object, ':', 2))::oid, e.privilege)
+       WHEN 'sequence' THEN has_sequence_privilege(h.oid, to_regclass(split_part(e.object, ':', 2))::oid, e.privilege)
+       WHEN 'column' THEN (SELECT has_column_privilege(h.oid, a.attrelid, a.attnum, e.privilege) FROM pg_attribute a
                             WHERE a.attrelid = to_regclass(regexp_replace(split_part(e.object, ':', 2), '\.[^.]+$', ''))
                               AND a.attname = regexp_replace(e.object, '^.*\.', '') AND NOT a.attisdropped)
-       WHEN 'function' THEN (SELECT bool_or(has_function_privilege(g.oid, f.oid, e.privilege)) FROM pg_proc f
+       WHEN 'function' THEN (SELECT bool_or(has_function_privilege(h.oid, f.oid, e.privilege)) FROM pg_proc f
                               JOIN pg_namespace n ON n.oid = f.pronamespace
                              WHERE n.nspname || '.' || f.proname = split_part(e.object, ':', 2))
-       ELSE has_table_privilege(g.oid, to_regclass(e.object)::oid, e.privilege)
+       ELSE has_table_privilege(h.oid, to_regclass(e.object)::oid, e.privilege)
      END, false)
+    FROM expected_rights e
+   CROSS JOIN (SELECT 'group' AS who, (SELECT oid FROM pg_roles WHERE rolname = 'ems_app_rw') AS oid
+               UNION ALL SELECT 'login', (SELECT r.oid FROM login JOIN pg_roles r ON r.rolname = login.name)) h
+   WHERE e.since <= (SELECT max(version) FROM schema_migrations)
+),
+-- what the group lacks. The login owns the database on an installed site, so it has every right without the group:
+-- only a right that the login lacks too stops the start.
+missing_rights (name, login_lacks) AS (
+  SELECT name, bool_or(who = 'login' AND NOT has) FROM held GROUP BY name HAVING bool_or(who = 'group' AND NOT has)
 ),
 problems (line) AS (
   SELECT 'this copy is only half restored (restore mode is still on): delete it and restore again'
@@ -108,11 +115,12 @@ problems (line) AS (
     JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname IN ('public', 'app') AND t.tgenabled NOT IN ('O', 'A')
   HAVING count(*) > 0
-  UNION ALL SELECT 'the group ems_app_rw does not exist on this server, so the application has no rights'
-   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw')
-  UNION ALL SELECT 'rights of ems_app_rw are missing (' || count(*) || '): ' || array_to_string((array_agg(name ORDER BY name))[1:8], ', ')
+  UNION ALL SELECT 'the group ems_app_rw does not exist on this server'
+   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw') AND EXISTS (SELECT 1 FROM missing_rights WHERE login_lacks)
+  UNION ALL SELECT 'rights of ems_app_rw are missing and the login ' || coalesce((SELECT name FROM login), '?') || ' does not have them itself ('
+                   || count(*) || '): ' || array_to_string((array_agg(name ORDER BY name))[1:8], ', ')
                    || CASE WHEN count(*) > 8 THEN ' and more' ELSE '' END
-    FROM missing_rights HAVING count(*) > 0
+    FROM missing_rights WHERE login_lacks HAVING count(*) > 0
   UNION ALL SELECT 'it belongs to the administrator (' || name || '); if your site really signs in as ' || name || ', name it'
     FROM login JOIN pg_roles r ON r.rolname = login.name WHERE r.rolsuper AND :'app' = ''
   UNION ALL SELECT 'the login ' || name || ' may not sign in (NOLOGIN), so the services and background jobs cannot use it'
@@ -126,11 +134,23 @@ problems (line) AS (
     FROM things t CROSS JOIN login l WHERE t.owner <> l.name GROUP BY t.owner, l.name, t.kind
   UNION ALL SELECT count(*) || ' background jobs do not belong to ' || l.name
     FROM jobs j CROSS JOIN login l WHERE j.owner <> l.name GROUP BY l.name
+),
+notes (line) AS (
+  SELECT 'the group ems_app_rw does not exist on this server. The login ' || (SELECT name FROM login)
+         || ' has the rights itself, so the services can start: tell the developer'
+   WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw') AND NOT EXISTS (SELECT 1 FROM missing_rights WHERE login_lacks)
+  UNION ALL SELECT 'rights of ems_app_rw are missing (' || count(*) || '): ' || array_to_string((array_agg(name ORDER BY name))[1:8], ', ')
+                   || CASE WHEN count(*) > 8 THEN ' and more' ELSE '' END
+                   || '. The login ' || (SELECT name FROM login) || ' has them itself, so the services can start: tell the developer'
+    FROM missing_rights WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ems_app_rw')
+  HAVING count(*) > 0 AND NOT bool_or(login_lacks)
 )
 SELECT line FROM (
   SELECT 0 AS n, CASE WHEN EXISTS (SELECT 1 FROM problems)
                       THEN 'NOT OK: the EMS cannot run on this database'
                       ELSE 'OK: everything belongs to the application login ' || (SELECT name FROM login) END AS line
   UNION ALL SELECT 1, '  - ' || line FROM problems
-  UNION ALL SELECT 2, 'TEST SWITCH: NOLOGIN is allowed' WHERE :'allow_nologin' <> ''
+  -- notes do not change the result
+  UNION ALL SELECT 2, '  note: ' || line FROM notes
+  UNION ALL SELECT 3, 'TEST SWITCH: NOLOGIN is allowed' WHERE :'allow_nologin' <> ''
 ) x ORDER BY n, line;

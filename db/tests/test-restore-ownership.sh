@@ -17,11 +17,11 @@ fail() { echo "FAIL: $1" >&2; [ -f "$work/out" ] && cat "$work/out" >&2; exit 1;
 
 export EMS_TEST_ALLOW_NOLOGIN=1
 id="$$_$RANDOM"
-app="e2t_app_$id"; src="e2t_src_$id"; dst="e2t_dst_$id"
+app="e2t_app_$id"; src="e2t_src_$id"; dst="e2t_dst_$id"; bare="e2t_bare_$id"
 work="$(mktemp -d)"
 admin="$(q postgres -c 'SELECT current_user')"
 cleanup() {
-  for d in "$dst" "$src"; do q postgres -c "DROP DATABASE IF EXISTS $d" 2>/dev/null || true; done
+  for d in "$bare" "$dst" "$src"; do q postgres -c "DROP DATABASE IF EXISTS $d" 2>/dev/null || true; done
   q postgres -c "DROP ROLE IF EXISTS $app" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -86,7 +86,7 @@ rights() { q "$1" -c "SELECT p.oid::regprocedure::text || ' ' || coalesce(p.proa
     JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
    WHERE n.nspname IN ('public', 'app') AND a.attacl IS NOT NULL ORDER BY 1"; }
 # the rights check-ownership.sql expects, and the rights the migrations really give to ems_app_rw
-listed_sql="$(tr -d '\r' < "$scripts/check-ownership.sql" | sed -n '/^rights (since/,/^missing_rights (name)/p' | sed '$d' | sed '$s/,$//')
+listed_sql="$(tr -d '\r' < "$scripts/check-ownership.sql" | sed -n '/^rights (since/,/^held (/p' | sed '$d' | sed '$s/,$//')
 SELECT privilege || ' ' || regexp_replace(object, '^(sequence|function|column):', '') FROM expected_rights ORDER BY 1"
 granted_sql="WITH g AS (SELECT oid FROM pg_roles WHERE rolname = 'ems_app_rw'), x (line) AS (
   SELECT a.privilege_type || ' ' || n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -139,6 +139,19 @@ said "TEST SWITCH: NOLOGIN is allowed" || fail "the test switch is on without a 
 diff <(rules "$src") <(rules "$dst") >"$work/out" || fail "the restore drill would call the database rules of this copy different"
 grep -q meter_replacement_text_chk <(rules "$dst") || fail "the database rules of the restore drill were not read"
 works_as_app "$dst"
+# A copy whose group rights are gone (pg_restore --no-privileges, then the repair): the login owns everything, so the
+# services can run. That is a note, not a reason to stop.
+restore "$dump" "$bare" || fail "restore failed"
+q "$bare" -c "REVOKE ALL ON ALL TABLES IN SCHEMA public, app FROM ems_app_rw" \
+  -c "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, app FROM ems_app_rw" \
+  -c "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public, app FROM ems_app_rw" -c "REVOKE USAGE ON SCHEMA app FROM ems_app_rw"
+"$scripts/backup.sh" -d "$(dsn "$bare")" -o "$work/bk3" >"$work/out" 2>&1 || fail "backup of the copy without rights"
+q postgres -c "DROP DATABASE $bare"
+restore "$(ls "$work"/bk3/*.dump)" "$bare" || fail "a restore without the group's rights was refused"
+said "ready to start the services that sign in as $app" || fail "a restore without the group's rights is not ready"
+said "note: rights of ems_app_rw are missing" || fail "the missing group rights are not said"
+works_as_app "$bare"
+q postgres -c "DROP DATABASE $bare"
 # migration 0036: the application may change two columns of a saved replacement and nothing else
 [ "$(q "$dst" -c "SELECT has_column_privilege('ems_app_rw', 'app.meter_replacement', 'undone_at', 'UPDATE')
     AND has_column_privilege('ems_app_rw', 'app.meter_replacement', 'undone_by', 'UPDATE')
@@ -157,9 +170,19 @@ for right in "UPDATE (undone_at) ON app.meter_replacement|UPDATE on app.meter_re
              "USAGE ON SEQUENCE app.audit_event_id_seq|USAGE on app.audit_event_id_seq" "USAGE ON SCHEMA app|USAGE on schema:app" \
              "EXECUTE ON FUNCTION app.device_retirement_set(text, timestamptz, text)|EXECUTE on app.device_retirement_set"; do
   q "$dst" -c "REVOKE ${right%|*} FROM ems_app_rw"
-  check "$dst"; said "^NOT OK" && said "rights of ems_app_rw are missing (1): ${right#*|}" || fail "a missing right is not reported: ${right%|*}"
+  check "$dst"; said "^OK: " && said "note: rights of ems_app_rw are missing (1): ${right#*|}" || fail "a missing right is not noted: ${right%|*}"
   q "$dst" -c "GRANT ${right%|*} TO ems_app_rw"
 done
+# the login does not have the right either: a reason to stop
+q "$dst" -c "REVOKE INSERT ON app.alarm FROM ems_app_rw, $app"
+check "$dst"; said "^NOT OK" && said "does not have them itself (1): INSERT on app.alarm" || fail "a right the login lacks does not stop"
+# a server without the group: the script is run with another group name, the real group is not touched
+sed "s/'ems_app_rw'/'e2t_nogroup_$id'/g" "$scripts/check-ownership.sql" >"$work/nogroup.sql"
+q "$dst" -v allow_nologin=1 -f "$work/nogroup.sql" >"$work/out"
+said "^NOT OK" && said "the group ems_app_rw does not exist" || fail "no group and a right the login lacks: not stopped"
+q "$dst" -c "GRANT INSERT ON app.alarm TO ems_app_rw, $app"
+q "$dst" -v allow_nologin=1 -f "$work/nogroup.sql" >"$work/out"
+said "^OK: " && said "note: the group ems_app_rw does not exist" || fail "a missing group is not only a note"
 check "$dst"; said "^OK: " || fail "not OK after the triggers and rights were put back"
 q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
 said "^NOT OK" || fail "a login that may not sign in is accepted"

@@ -19,11 +19,13 @@ The check can also give one of these reasons. The repair below changes only who 
 | `triggers are missing, so this copy is not complete` | Rules that the database applies by itself when data is written are not in the copy. Do not use the copy. Restore again from the same file, or from the next older one. If the live database gives the same line, call the developer. |
 | `the table counter_reading has no primary key, so this copy is not complete` | The restore did not finish building the meter readings table. Do not use the copy. Delete it and restore again; if it happens again, send the screen to the developer. |
 | `triggers are switched off` | The rules are there but do not run. Do not start the services; call the developer. |
-| `rights of ems_app_rw are missing` or `the group ems_app_rw does not exist` | The services would be refused when they read or write. Do not start them; send the screen to the developer. |
+| `rights of ems_app_rw are missing and the login ... does not have them itself` | The services would be refused when they read or write. Do not start them; send the screen to the developer. |
+
+A line that starts with `note:` does not stop the start. `note: rights of ems_app_rw are missing` and `note: the group ems_app_rw does not exist` mean that the group has lost rights which the application login has itself: the services may start. Tell the developer.
 
 If it stops with `these database logins do not exist on this server`, nothing was restored. This happens on a new PC. Run the installer first (it creates the logins), then run the restore again. If a name in the message is not one the installer creates, call the developer.
 
-The restore must be run as the PostgreSQL administrator (`postgres`). Give the password in a file with `-PasswordFile`, not inside `-AdminDsn`.
+The restore must be run as the PostgreSQL administrator (`postgres`). Give the password in a file with `-PasswordFile`, not inside `-AdminDsn`. The server's address belongs in the address given to the script (`-AdminDsn`, or `-Dsn` for a backup): the scripts ignore the Windows settings `PGHOSTADDR` and `PGSERVICE`.
 
 A copy that failed is still on the server. Delete it before you try again: the script says how.
 

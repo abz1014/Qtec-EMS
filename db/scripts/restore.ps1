@@ -48,6 +48,8 @@ $pgrestore = Find-PgTool 'pg_restore'
 function Hide-Secrets([string]$text, [string]$dsn) {
     # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
     if ($text -match '(?i)\bURI\b|percent-encoded') { return 'the database address could not be read (check how it is written)' }
+    # an unencoded @ / ? or # in the password: psql then quotes a part of it as a server name or port
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@' -and $Matches[1] -match '[@/?#]') { return 'the database address could not be read (check how it is written)' }
     $secrets = @($env:PGPASSWORD)
     if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@') { $secrets += $Matches[1]; $secrets += [uri]::UnescapeDataString($Matches[1]) }
     foreach ($s in $secrets) { if ($s) { $text = $text.Replace($s, '****') } }

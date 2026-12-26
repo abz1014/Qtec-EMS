@@ -38,6 +38,17 @@ if ($PasswordFile) {
     if (-not $env:PGPASSWORD) { throw "password file is empty: $PasswordFile. Put the password of the login on its first line." }
 }
 
+# psql's own text can quote a piece of an address: no password may come with it
+function Hide-Secrets([string]$text, [string]$dsn) {
+    # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
+    if ($text -match '(?i)\bURI\b|percent-encoded') { return 'the database address could not be read (check how it is written)' }
+    # an unencoded @ / ? or # in the password: psql then quotes a part of it as a server name or port
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@' -and $Matches[1] -match '[@/?#]') { return 'the database address could not be read (check how it is written)' }
+    $secrets = @($env:PGPASSWORD)
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@') { $secrets += $Matches[1]; $secrets += [uri]::UnescapeDataString($Matches[1]) }
+    foreach ($s in $secrets) { if ($s) { $text = $text.Replace($s, '****') } }
+    $text -replace '(://[^:/@\s]*):[^@\s]*@', '$1:****@' -replace '(password=)[^&\s]*', '$1****'
+}
 function Get-Facts([string]$dsn) {
     # psql stderr (NOTICE) must not abort under Windows PowerShell 5.1: judge by exit code only
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -45,7 +56,7 @@ function Get-Facts([string]$dsn) {
     finally { $ErrorActionPreference = $prev }
     if ($rc -ne 0) {
         $err = ($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' | '
-        throw "psql failed ($rc) while reading the facts: $err"
+        throw "psql failed ($rc) while reading the facts: $(Hide-Secrets $err $dsn)"
     }
     @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
 }

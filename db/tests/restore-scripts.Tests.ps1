@@ -17,8 +17,9 @@ $calls = @{
     'verify-restore.ps1' = @{ SourceDsn = $dsn; RestoredDsn = $dsn }
 }
 # runs the script in this process, as the restore drill does, and returns what it threw
-function Invoke-Script([string]$name) {
-    $a = $calls[$name]; $path = $env:PATH; $env:PATH = "$tools;$path"
+function Invoke-Script([string]$name, [hashtable]$other = @{}) {
+    $a = $calls[$name].Clone(); foreach ($k in $other.Keys) { $a[$k] = $other[$k] }
+    $path = $env:PATH; $env:PATH = "$tools;$path"
     try { $null = & (Join-Path $scripts $name) @a 6>&1; '' } catch { $_.Exception.Message } finally { $env:PATH = $path }
 }
 
@@ -61,6 +62,31 @@ Describe 'restore.ps1 keeps back only what libpq says about an address it cannot
         $r = Get-Reason 'psql: error: unexpected character at position 9 in URI: FAKEsecret'
         $r | Should Match 'database address could not be read'
         $r | Should Not Match 'FAKEsecret'
+    }
+}
+
+Describe 'no part of a password reaches an error message (made-up words)' {
+    function Get-Reason([string]$name, [string]$key, [string]$login, [string]$said) {
+        $env:E2_SAY = $said
+        try { Invoke-Script $name @{ $key = "postgres://$login@127.0.0.1:1/postgres" } } finally { $env:E2_SAY = $null }
+    }
+    $keys = @{ 'restore.ps1' = 'AdminDsn'; 'verify-restore.ps1' = 'SourceDsn' }
+    foreach ($name in $keys.Keys) {
+        It "$name keeps back what follows an @ inside a password" {
+            $r = Get-Reason $name $keys[$name] 'u:apple@plum' 'psql: error: could not translate host name "plum@127.0.0.1"'
+            $r | Should Match 'database address could not be read'
+            $r | Should Not Match 'apple|plum'
+        }
+        It "$name masks a password that psql repeats" {
+            $r = Get-Reason $name $keys[$name] 'u:cherry' 'psql: error: bad value cherry'
+            $r | Should Match 'bad value \*\*\*\*'
+            $r | Should Not Match 'cherry'
+        }
+    }
+    It 'verify-restore.ps1 keeps back what comes before a / inside a password' {
+        $r = Get-Reason 'verify-restore.ps1' 'SourceDsn' 'u:melon/grape' 'psql: error: invalid integer value "melon" for port'
+        $r | Should Match 'database address could not be read'
+        $r | Should Not Match 'melon|grape'
     }
 }
 
