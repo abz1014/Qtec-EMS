@@ -13,6 +13,7 @@ import { errorText } from '@/features/account/errors';
 import { ApiError, NoNetworkError } from '@/shared/api/client';
 import { useHeldDetail, useReviewHeld } from '@/shared/energyReview/queries';
 import {
+  OUTSIDE_REJECT_TEXT,
   PART_TEXT,
   UPDATE_TIME,
   acrossChange,
@@ -365,6 +366,7 @@ function DecisionForm({
         onClose={() => setConfirming(false)}
       >
         {outside && <p>{totalsText(h)}</p>}
+        {outside && decision === 'reject' && <p>{OUTSIDE_REJECT_TEXT}</p>}
         {decision === 'accept'
           ? !outside && (
               <p>
