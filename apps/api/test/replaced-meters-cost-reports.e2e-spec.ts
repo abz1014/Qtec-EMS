@@ -335,6 +335,12 @@ describe('replaced meters: cost and reports', () => {
     ]);
     expect(r.notes).toContain('Meter replaced on 01 Nov 00:00: a by b.');
     expect(num(kpi(r, 'Energy basis'))).toBe(1440);
+    // retired at the change and without a node, as a saved replacement leaves it
+    const alone = [{ kind: 'device', id: 'a' }];
+    const kept = await report('energy_usage', day('2026-10-31'), day('2026-11-12'), alone);
+    expect(num(kpi(kept, 'Total energy'))).toBe(1440);
+    const factor = await report('power_factor', day('2026-10-31'), day('2026-11-12'), alone);
+    expect(kpi(factor, 'Average power factor')).toBe('0.800');
     // the same for an old meter still switched on: the reports need its own figures beside the place's
     await links(CHAIN, false);
     const source = [{ kind: 'device', id: 'a' }];

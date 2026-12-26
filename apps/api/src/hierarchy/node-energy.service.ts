@@ -290,6 +290,11 @@ export class NodeEnergyService {
     }
 
     const links = q.places ? await placeLinks(this.replacements) : [];
+    // a replaced meter has lost its node: a report that picks it alone still needs its figures
+    if (q.ownRows && !deviceOnly) {
+      const old = links.map((l) => l.oldDeviceId).filter((d) => known.has(d));
+      wanted = [...new Set([...wanted, ...old])];
+    }
     const tags = await findPlaceTags(
       this.history,
       links,
