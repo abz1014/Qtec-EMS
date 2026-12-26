@@ -76,11 +76,13 @@ Common "Problem" lines:
 | `these database logins do not exist on this server` | Nothing was restored. Run the installer first (it creates the logins), or call the developer. |
 | `pg_restore ended early` | The copy is only half restored. Do not use it; run the drill again. |
 | `do not start the services on ...` | The restore script refused the copy. The rest of the line says why. Do not use the copy; send the screen to the developer. |
-| `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. Do not use it; send the screen to the developer. |
+| `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. It can also mean that the source was changed after the backup, for example by an upgrade: take a fresh backup and repeat once. If it says the same again, do not use the copy; send the screen to the developer. |
 | `the database is at version X, the software needs version Y` | The backup is older or newer than the scripts in `-ScriptsDir`. Take a fresh backup, or call the developer. |
 | `restored database differs from the source` | The numbers are not equal. Check both services were stopped, and 20 minutes had passed, before the backup. The database's own background jobs still run: if only lines with `chunks`, `job`, `energy_...` or `number counter` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
 
 The drill refuses to start if the target database already exists, is named `ems_demo` or is the source database. A target name may hold small letters, digits and `_`, 63 characters at most. It deletes only a database that its own run made. If it leaves a scratch database behind, it says so and gives the command that deletes it. If you stop it half way (Ctrl+C), delete the scratch database by hand (you are asked for the `postgres` password):
+
+If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](restore-ownership.md)).
 
 ```powershell
 & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d postgres -c "DROP DATABASE ems_drill;"
