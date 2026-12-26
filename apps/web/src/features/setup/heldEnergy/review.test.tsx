@@ -495,3 +495,116 @@ describe('the meter filter at a place with replaced meters', () => {
     );
   });
 });
+
+describe('a reading from outside, or across, the time of a replaced meter', () => {
+  const OUTSIDE =
+    'This reading is from a time when the meter was not at its place. It is in no total of the place, whatever you decide.';
+  const PART = 'The part from its time at the place is added.';
+  const LINE = 'Not at its place then: not in its totals';
+  const change = NOW - 3 * HOUR;
+  const jump = (from: number, to: number, place: HeldEnergy['place']) =>
+    item(to, {
+      deviceName: 'Compressor (PM-07)',
+      previous: { time: iso(from), value: 1 },
+      place,
+    });
+  const oldPlace = { deviceId: 'mtr-1', since: null, until: iso(change) };
+  const newPlace = { deviceId: 'mtr-1', since: iso(change), until: null };
+  const outside = [
+    [
+      'an old meter after it left',
+      () => jump(change + HOUR, change + 2 * HOUR, { ...oldPlace, deviceId: null }),
+    ],
+    [
+      'a new meter before it took over',
+      () => jump(change - 2 * HOUR, change - HOUR, { ...newPlace, deviceId: null }),
+    ],
+  ] as const;
+  const across = [
+    ['the old meter', () => jump(change - HOUR, change + HOUR, oldPlace)],
+    ['the new meter', () => jump(change - HOUR, change + HOUR, newPlace)],
+  ] as const;
+
+  /** The list of this one jump, its detail, and a decision that is saved and counted. */
+  const serve = (h: HeldEnergy) => {
+    const rows = list([h]).override;
+    let decided: HeldEnergy | null = null;
+    const override: Override = (method, path, body, headers, url) => {
+      if (method === 'POST' && path.endsWith('/review')) {
+        const { decision } = body as { decision: 'accept' | 'reject' };
+        decided = {
+          ...h,
+          status: 'reviewed',
+          review: { ...review(NOW, 'updated'), decision },
+        };
+        return json({ ...decided, alsoClosed: [] });
+      }
+      if (path === `/energy-guard/held/${h.id}`) return json({ ...(decided ?? h), readings: [] });
+      return rows(method, path, body, headers, url);
+    };
+    return override;
+  };
+  const openIt = async (h: HeldEnergy) => {
+    const { qc } = backend('engineer', serve(h));
+    wrap(qc, <HeldEnergyPage />);
+    const table = await screen.findByRole('table', { name: /waiting for review/ });
+    fireEvent.click(within(table).getByRole('button', { name: /^Review / }));
+    await screen.findByLabelText('Why? (required)');
+  };
+  const ask = (name: RegExp) => {
+    fireEvent.click(screen.getByRole('radio', { name }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save decision' }));
+    return screen.getByRole('dialog');
+  };
+
+  it.each(outside)(
+    'says that it is in no total, for %s: before, on asking and after',
+    async (_n, h) => {
+      await openIt(h());
+      expect(document.body).toHaveTextContent(OUTSIDE);
+      expect(document.body).not.toHaveTextContent('added to the totals');
+      const dialog = ask(/^Accept/);
+      expect(dialog).toHaveTextContent(OUTSIDE);
+      expect(dialog).not.toHaveTextContent('added to the totals');
+      expect(dialog).not.toHaveTextContent('Totals are normally updated');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, accept' }));
+      const saved = await screen.findByText(`Saved. ${OUTSIDE}`);
+      expect(saved).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent('The totals include this decision');
+    },
+  );
+
+  it('says the same when such a reading is rejected', async () => {
+    await openIt(outside[0][1]());
+    fireEvent.click(screen.getByRole('radio', { name: /^Reject/ }));
+    fireEvent.click(screen.getByRole('radio', { name: /^Before the jump/ }));
+    const dialog = ask(/^Reject/);
+    expect(dialog).toHaveTextContent(OUTSIDE);
+    expect(dialog).toHaveTextContent('will be ignored');
+    expect(dialog).not.toHaveTextContent('Energy will be counted');
+  });
+
+  it.each(across)('adds only a part, for a jump of %s across the change', async (_n, h) => {
+    await openIt(h());
+    expect(screen.getByText(PART)).toBeInTheDocument();
+    const dialog = ask(/^Accept/);
+    expect(dialog).toHaveTextContent(PART);
+    expect(dialog).not.toHaveTextContent('will be added to the totals');
+    expect(dialog).toHaveTextContent('Totals are normally updated');
+  });
+
+  it.each(outside)('marks such a reading of %s in the list', async (_n, h) => {
+    const { qc } = backend('engineer', serve(h()));
+    wrap(qc, <HeldEnergyPage />);
+    const table = await screen.findByRole('table', { name: /waiting for review/ });
+    expect(table).toHaveTextContent(LINE);
+  });
+
+  it.each(across)('does not mark a jump of %s across the change', async (_n, h) => {
+    const { qc } = backend('engineer', serve(h()));
+    wrap(qc, <HeldEnergyPage />);
+    const table = await screen.findByRole('table', { name: /waiting for review/ });
+    expect(table).not.toHaveTextContent(LINE);
+  });
+});
