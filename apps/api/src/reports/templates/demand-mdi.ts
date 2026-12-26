@@ -209,7 +209,7 @@ export function demandMdiTemplate(): ReportTemplate<ReportDataPorts> {
         ...(lost
           ? [
               noMoneyNote(
-                lost.node.name,
+                tree.nodes.find((n) => n.id === lost.node.parentId)?.name ?? lost.node.name,
                 lost.atMs <= win.from ? null : lost.atMs,
                 SITE_TIMEZONE,
                 'maximum demand',

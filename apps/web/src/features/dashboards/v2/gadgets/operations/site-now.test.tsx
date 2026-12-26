@@ -211,3 +211,46 @@ describe('F-10: Site now notes', () => {
     expect(screen.queryByTestId('coverage-note')).toBeNull();
   });
 });
+
+describe('Site now while an incomer is missing', () => {
+  it('shows the live figure from the feeders with the note, and no peak', async () => {
+    stubApi({
+      '/sites': () => [{ id: 's1', name: 'Site' }],
+      '/hierarchy': () => hier,
+      '/devices': () => [device('a', 'Feeder A')],
+      '/settings/site/s1': () => ({ contractMdiKw: 100 }),
+      '/overview': () => ({ generated_at: '', devices: [] }),
+      '/energy/nodes': (u) => energyResponse(u, () => 1000),
+    });
+    const doc = gadgetDoc({ type: 'kpi', title: 'Site now', period: 'today' });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <SiteNowBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={{
+              deviceIds: ['a'],
+              groups: [
+                {
+                  selectionId: 'root',
+                  label: 'Site',
+                  mode: 'sum',
+                  deviceIds: ['a'],
+                  meterCount: 1,
+                  retiredDeviceIds: [],
+                  incomerMissing: { since: -Infinity, beforeIds: ['main'] },
+                },
+              ],
+            }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('from feeders, incomer missing')).toBeInTheDocument();
+    expect(screen.getByText('Incomer missing, so no maximum demand is given.')).toBeInTheDocument();
+  });
+});

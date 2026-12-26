@@ -15,8 +15,10 @@ import {
 } from '@qtech-ems/contracts';
 import { CoverageNote } from '@/shared/ui';
 import { NO_SOURCES, useGadgetEnergy } from '@/features/dashboards/gadgets/data';
+import { maxDemandScope } from '@/features/dashboards/gadgets/DemandMdi';
 import { alignEnergy, sumBuckets, totalOf } from '@/features/dashboards/gadgets/model';
 import { useCalendarCut, useSiteSettings } from '@/shared/api/queries';
+import { FROM_FEEDERS } from '@/shared/hierarchy/resolveSources';
 import { fmtNumber } from '@/shared/lib/format';
 import { useLiveOverview } from '@/shared/live/useMeterState';
 import { useActiveSite } from '@/shared/site';
@@ -77,9 +79,12 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     'hour',
   );
   const react = useGadgetEnergy(ids, 'e_react_del', noFigure ? null : iso(day, today0.end), 'hour');
+  // the peak is a maximum demand: never the feeders' while an incomer is missing
+  const max = maxDemandScope(sources.groups, ids, day, Math.min(now, today0.end));
+  const fromFeeders = sources.groups?.some((g) => g.incomerMissing) ?? false;
   const demand = useTrendBatch(
-    ids.map((deviceId) => ({ deviceId, tagKey: 'p_total' })),
-    ids.length ? { from: day, to: Math.min(now, today0.end) } : null,
+    max.ids.map((deviceId) => ({ deviceId, tagKey: 'p_total' })),
+    max.ids.length ? { from: day, to: max.to } : null,
     { maxPoints: 1500, refetchMs: 60_000 },
   );
 
@@ -156,11 +161,13 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         : null;
     const pf =
       pfOne ?? (kw !== null && kvar !== null && (kw || kvar) ? kw / Math.hypot(kw, kvar) : null);
-    const peak = peakDemand(
-      (demand.data?.series ?? []).filter((s) => !s.error).map((s) => s.points),
-      day,
-      dayLen,
-    );
+    const peak = max.none
+      ? null
+      : peakDemand(
+          (demand.data?.series ?? []).filter((s) => !s.error).map((s) => s.points),
+          day,
+          dayLen,
+        );
     return {
       hours,
       kwh,
@@ -178,6 +185,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
     yesterday.data,
     react.data,
     demand.data,
+    max.none,
     live.data,
     ids,
     day,
@@ -238,6 +246,7 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         </div>
         <div className="op-ts">
           <CoverageNote coverage={model.liveCoverage} className="op-cov" />
+          {fromFeeders && <div>{FROM_FEEDERS}</div>}
           {mdi && model.kw !== null
             ? `${fmtNumber((100 * model.kw) / mdi, 0)} % of contract MDI (${fmtNumber(mdi, 0)} kW)`
             : 'Contract MDI not set'}
@@ -264,7 +273,8 @@ export function SiteNowBody({ doc, period: preset, sources }: V2GadgetProps) {
         <div className="op-ts">
           {model.peak
             ? `${peakPct === null ? 'Contract MDI not set' : `${fmtNumber(peakPct, 1)} % of contract MDI ${fmtNumber(mdi, 0)} kW`} · at ${clock(model.peak.at)}`
-            : 'No readings yet today'}
+            : (max.note ?? 'No readings yet today')}
+          {model.peak && max.note && <div>{max.note}</div>}
           {peakPct !== null && (
             <div
               className={`op-gauge ${mdiGauge(peakPct)}`}

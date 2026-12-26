@@ -145,26 +145,26 @@ const PINS: Record<string, string[]> = {
   'beside | 2a out, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
   ],
   'beside | 2b out, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note root: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'beside | 3a new beside, not Total, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
   ],
   'beside | 3b new beside, not Total, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [root: from feeders, incomer missing. root: from feeders, incomer missing. no-total root: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note root: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'beside | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -206,26 +206,26 @@ const PINS: Record<string, string[]> = {
   'below | 2a out, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 384/-/- | balance - -/384/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
   ],
   'below | 2b out, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
+    'after: node 192/-/- | balance - -/192/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/384/-144 | balance main 240/384/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note tr: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'below | 3a new beside, not Total, no date': [
     'live:  = -',
     'demand: - - then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 624/-/- | balance - -/624/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
   ],
   'below | 3b new beside, not Total, dated': [
     'live:  = -',
     'demand: main 120 then - [no-total]',
-    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total main: incomer missing, so no cost or maximum demand is given.]',
-    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note main: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
+    'after: node 432/-/- | balance - -/432/- | cost - kWh, MDI - | says [tr: from feeders, incomer missing. tr: from feeders, incomer missing. no-total tr: incomer missing, so no cost or maximum demand is given.]',
+    'all: node 240/624/-384 | balance main 240/624/48 | cost 240 kWh, MDI 120 | says [stopped-note stopped-note stopped-note tr: incomer missing from 10 Nov 07:00, so no cost or maximum demand is given from then on.]',
   ],
   'below | 3c old unticked, new Total, no date': [
     'live: newm = 120',
@@ -657,7 +657,44 @@ describe('A0: a site incomer taken out and replaced (F-11, design R5-5 point 5)'
     const mdi = await demandMdiTemplate().build(ports, params, signal);
     expect(mdi.kpis[0]!.value).toBe('—');
     expect(mdi.table.rows).toEqual([]);
-    expect(mdi.notes).toContain('main: incomer missing, so no maximum demand is given.');
+    expect(mdi.notes).toContain('root: incomer missing, so no maximum demand is given.');
+  });
+
+  it('two areas: only the one whose Total is out gives a dash; one that never had a Total is as before', async () => {
+    const q = `from=${t('00:00')}&to=${t('04:00')}`;
+    const cost = async (nodeIds?: string) =>
+      (await call('GET', `/cost?${q}${nodeIds ? `&nodeIds=${nodeIds}` : ''}`)).body;
+    await setUp('beside', STATES[0]!);
+    const saved = await putTree([
+      node('root', null, 'site'),
+      node('one', 'root', 'area'),
+      meter('main', 'one', true),
+      meter('f1', 'one'),
+      node('two', 'root', 'area'),
+      meter('f2', 'two'),
+    ]);
+    expect([saved.status, saved.body.message]).toEqual([200, undefined]);
+    const two = await cost('two');
+    const site = await cost();
+    expect(two.totals.total).not.toBeNull();
+    expect(site.totals.total).not.toBeNull();
+
+    await db.query(`UPDATE device SET enabled = false WHERE id = 'main'`);
+    (app.get(StatsService) as unknown as { kept?: unknown }).kept = undefined;
+    // the area without any Total keeps its sum and its cost
+    expect((await cost('two')).totals).toEqual(two.totals);
+    expect((await cost('one')).totals.total).toBeNull();
+    const after = await cost();
+    expect(after.totals.total).toBeNull();
+    expect(after.warnings).toContain(
+      'one: incomer missing, so no cost or maximum demand is given.',
+    );
+    const energy = (await call('GET', `/energy/nodes?siteId=s1&${q}&grain=hour`)).body;
+    const total = (id: string) =>
+      energy.nodes.find((n: { nodeId: string }) => n.nodeId === id).total as number;
+    // the screens keep the sums: area one from its feeder
+    expect(total('root')).toBeCloseTo(total('one') + total('two'), 6);
+    expect(energy.warnings).toContain('one: from feeders, incomer missing.');
   });
 
   // docs/office-pre-setup-design.md: the meter ID stays when a meter is replaced. Last: it adds readings.

@@ -294,7 +294,14 @@ export class CostService {
       )),
     );
 
-    if (lost) warnings.push(noMoneyNote(lost.node.name, none ? null : lost.atMs, SITE_TIMEZONE));
+    if (lost)
+      warnings.push(
+        noMoneyNote(
+          state.nodes.find((n) => n.id === lost.node.parentId)?.name ?? lost.node.name,
+          none ? null : lost.atMs,
+          SITE_TIMEZONE,
+        ),
+      );
     // the meters read: none when the whole period has no incomer
     const read = none ? [] : sel.deviceIds;
 
