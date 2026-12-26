@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backend, wrap } from '@/features/setup/testBackend';
 import { ReportsEntry } from './ReportsEntry';
@@ -54,6 +54,29 @@ describe('saving a report whose answer was lost', () => {
         status === 200 ? message : screen.getByRole('button', { name: 'Save' }),
       ),
     );
+  });
+
+  it('does not move a person who is elsewhere when the save is answered', async () => {
+    let answer: ((r: Response) => void) | undefined;
+    const { qc } = backend('engineer', (method, path) =>
+      method === 'POST' && path === '/library/items'
+        ? (new Promise<Response>((resolve) => {
+            answer = resolve;
+          }) as unknown as Response)
+        : undefined,
+    );
+    wrap(qc, <ReportsEntry />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Generate report' }));
+    const save = await screen.findByRole('button', { name: 'Save' });
+    save.focus();
+    fireEvent.click(save);
+    await waitFor(() => expect(answer).toBeDefined());
+    const elsewhere = screen.getByRole('button', { name: 'Export CSV' });
+    elsewhere.focus();
+    expect(document.activeElement).toBe(elsewhere);
+    await act(async () => answer!(new Response('{"message":"Forbidden"}', { status: 403 })));
+    expect(await screen.findByText('This run could not be saved.')).toBeInTheDocument();
+    expect(document.activeElement).toBe(elsewhere);
   });
 
   it('keeps its own words when the save is refused with 403', async () => {

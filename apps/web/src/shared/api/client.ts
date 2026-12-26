@@ -148,7 +148,9 @@ export async function request<T>(path: string, query?: Query, init?: RequestInit
   // a preview is a POST that changes nothing
   if (method === 'GET' || path.endsWith('/preview')) return exchange<T>(method, path, query, init);
   // asked before sending: a network that goes later leaves the answer unknown
-  const offline = navigator.onLine === false;
+  // on the server PC itself the API is reached without a network, so there the write may well have arrived
+  const offline =
+    navigator.onLine === false && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
   try {
     return await exchange<T>(method, path, query, init);
   } catch (e) {

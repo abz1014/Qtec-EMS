@@ -169,10 +169,17 @@ export function AlarmListPage({
     setRefocusId(null);
   }, [refocusId, items]);
 
-  // a message that stays takes keyboard focus (the row menu it came from is gone), but never out of an open window
+  // a message that stays takes keyboard focus (the row menu it came from is gone), but not while a window is open, and
+  // not from somebody who is typing or has a menu open: a space would close the message unread
   const closeFailure = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (failure && !document.activeElement?.closest('[role="dialog"]'))
+    const busy =
+      'input, textarea, select, [contenteditable="true"], [role="menu"], [role="listbox"]';
+    if (
+      failure &&
+      !document.querySelector('[role="dialog"]') &&
+      !document.activeElement?.closest(busy)
+    )
       closeFailure.current?.focus();
   }, [failure]);
 

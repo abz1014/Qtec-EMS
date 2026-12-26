@@ -351,6 +351,7 @@ export function KpiInputsPage() {
               size="sm"
               variant="primary"
               disabledReason={reason ? EDIT_REASON : undefined}
+              disabled={!siteId}
               onClick={() => {
                 setSaved(null);
                 setModal({ kind: 'add' });
@@ -374,7 +375,7 @@ export function KpiInputsPage() {
           {saved ?? ''}
         </p>
         {(sitesLoading || q.isLoading) && <Skeleton height={120} />}
-        {q.isError && (
+        {(q.isError || (!sitesLoading && !siteId)) && (
           <p role="alert" className="kpi-err">
             Could not load the KPI inputs.
           </p>

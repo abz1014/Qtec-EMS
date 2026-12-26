@@ -25,6 +25,8 @@ const answers = (status: number) =>
     vi.fn(async () => new Response('<html>', { status })),
   );
 const online = (on: boolean) => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(on);
+/** The name the app is opened on; the server PC itself reaches the API without a network. */
+const openedOn = (hostname: string) => vi.stubGlobal('location', { hostname });
 const failed = (path: string, method?: string): Promise<unknown> =>
   request(path, undefined, method ? { method } : undefined).then(
     () => {
@@ -45,12 +47,23 @@ describe('the words for a failed write', () => {
   });
 
   it('a write tried with no network says nothing was sent', async () => {
+    openedOn('ems.plant.example');
     noAnswer();
     online(false);
     const e = await failed('/x', 'POST');
     expect(errorText(e)).toBe(OFFLINE);
     expect(lostAnswerText(e)).toBe(OFFLINE);
   });
+
+  it.each(['localhost', '127.0.0.1', '[::1]'])(
+    'on the server PC itself (%s) no network does not mean nothing was sent',
+    async (host) => {
+      openedOn(host);
+      noAnswer();
+      online(false);
+      expect(errorText(await failed('/x', 'POST'))).toBe(LOST);
+    },
+  );
 
   it('a network that goes while the write is under way is a lost answer', async () => {
     const on = online(true);

@@ -9,12 +9,18 @@ afterEach(() => vi.unstubAllGlobals());
 const off = (el: HTMLElement) =>
   el.getAttribute('aria-disabled') === 'true' || (el as HTMLButtonElement).disabled;
 
+/** "Add entry" is off until the site list has answered. */
+async function openAdd() {
+  const add = await screen.findByRole('button', { name: 'Add entry' });
+  await waitFor(() => expect(off(add)).toBe(false));
+  fireEvent.click(add);
+}
+
 async function fillProduction(
   value = '1200',
   over: { grain?: string; month?: string; year?: string; open?: boolean } = {},
 ) {
-  if (over.open !== false)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+  if (over.open !== false) await openAdd();
   const dlg = await screen.findByRole('dialog');
   fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: 'Production' } });
   fireEvent.change(within(dlg).getByLabelText('Unit'), { target: { value: 'units' } });
@@ -38,7 +44,7 @@ describe('KpiInputsPage', () => {
   it('starts empty with no built-in names and generic placeholders', async () => {
     wrap(backend('engineer').qc, <KpiInputsPage />);
     expect(await screen.findByText('No KPI inputs yet')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    await openAdd();
     expect(await screen.findByPlaceholderText('e.g. Production units')).toBeInTheDocument();
   });
 
@@ -80,7 +86,7 @@ describe('KpiInputsPage', () => {
   it('a name in another script gets an ASCII id and keeps its letters', async () => {
     const { qc, calls } = backend('engineer');
     wrap(qc, <KpiInputsPage />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    await openAdd();
     const dlg = await screen.findByRole('dialog');
     fireEvent.change(within(dlg).getByLabelText('Name'), { target: { value: '生産量' } });
     fireEvent.change(within(dlg).getByLabelText('Unit'), { target: { value: 't' } });
@@ -99,7 +105,7 @@ describe('KpiInputsPage', () => {
     wrap(qc, <KpiInputsPage />);
     await addProduction('1200');
     await screen.findByRole('region', { name: 'KPI inputs table' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    await openAdd();
     const dlg = await screen.findByRole('dialog');
     const note = within(dlg).getByTestId('kpi-replace-note');
     expect(note).toHaveAttribute('role', 'status');
@@ -225,7 +231,7 @@ describe('KpiInputsPage', () => {
     vi.setSystemTime(new Date('2026-11-30T20:30:00Z'));
     try {
       wrap(backend('engineer').qc, <KpiInputsPage />);
-      fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+      await openAdd();
       const dlg = await screen.findByRole('dialog');
       expect((within(dlg).getByLabelText('Month') as HTMLSelectElement).value).toBe('12');
       expect((within(dlg).getByLabelText('Year') as HTMLInputElement).value).toBe('2026');
@@ -430,5 +436,49 @@ describe('KpiInputsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'go site1', hidden: true }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect([...new Set(asked)].sort()).toEqual(['GET site1', 'GET site2', 'PUT site2']);
+  });
+
+  it('says it could not load when the sites cannot be read, and offers no new entry', async () => {
+    const { qc } = backend('engineer', (_method, path) =>
+      path === '/sites' ? new Response('{"message":"down"}', { status: 500 }) : undefined,
+    );
+    wrap(qc, <KpiInputsPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the KPI inputs.');
+    expect(off(screen.getByRole('button', { name: 'Add entry' }))).toBe(true);
+  });
+
+  it('"Entry saved." goes away when the site changes', async () => {
+    const { qc } = backend('engineer', (_method, path) =>
+      path === '/sites'
+        ? new Response(
+            JSON.stringify([
+              { id: 'site1', name: 'One' },
+              { id: 'site2', name: 'Two' },
+            ]),
+            { status: 200 },
+          )
+        : undefined,
+    );
+    function Switch() {
+      const { setSiteId } = useActiveSite();
+      return ['site1', 'site2'].map((id) => (
+        <button key={id} type="button" onClick={() => setSiteId(id)}>
+          go {id}
+        </button>
+      ));
+    }
+    wrap(
+      qc,
+      <>
+        <Switch />
+        <KpiInputsPage />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'go site1' }));
+    await screen.findByText('No KPI inputs yet');
+    await addProduction();
+    expect(await screen.findByText('Entry saved.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'go site2' }));
+    await waitFor(() => expect(screen.queryByText('Entry saved.')).toBeNull());
   });
 });

@@ -16,5 +16,12 @@ export function failureNote(e: unknown, action: 'save' | 'delete'): RuleNote {
           : `Someone else changed this rule${rev}. It was not deleted. The latest version is shown; delete it again if you still want to.`,
     };
   }
+  // a delete stores nothing of the caller's: "your change may already be stored" would not be true
+  if (action === 'delete' && savedByYou(e))
+    return {
+      ok: false,
+      conflict: true,
+      text: 'A newer version was saved under your name. The rule was not deleted. Check it and delete it again if you still want to.',
+    };
   return { ok: false, conflict: savedByYou(e) || undefined, text: errorText(e) };
 }

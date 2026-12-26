@@ -375,6 +375,8 @@ describe('acknowledge', () => {
           : screen.getByRole('button', { name: which }),
       );
       vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      // opened from another PC: on the server PC itself the write can arrive without a network
+      vi.stubGlobal('location', { hostname: 'ems.plant.example' });
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
@@ -690,6 +692,43 @@ describe('shelve (B2.6b)', () => {
     fireEvent.click(close);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(document.activeElement).toHaveClass('alarms-scroll');
+  });
+
+  /** Unshelve a2 from its row menu; the answer comes when the test says so. */
+  async function unshelveHeld(): Promise<void> {
+    boot('operator', '/alarms/active');
+    await screen.findByText('3 alarms');
+    fireEvent.click(rowMenu('a2', 'Shelve'));
+    const dlg = screen.getByRole('dialog', { name: 'Shelve alarm' });
+    fireEvent.change(within(dlg).getByLabelText(/Note/), { target: { value: 'noisy' } });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Shelve' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Shelved (1)' }));
+    await waitFor(() => expect(rowOf('a2')).not.toBeNull());
+    held = { method: 'DELETE', path: /\/shelve$/ };
+    fireEvent.click(rowMenu('a2', 'Unshelve'));
+    await waitFor(() => expect(held!.answer).toBeDefined());
+  }
+
+  it('a message that stays does not take focus from somebody who is typing', async () => {
+    await unshelveHeld();
+    const box = document.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!;
+    box.focus();
+    expect(document.activeElement).toBe(box);
+    await act(async () => held!.answer!(500));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('a message that stays does not take focus while a window is open', async () => {
+    await unshelveHeld();
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    screen.getByRole('dialog', { name: 'Save view' });
+    // focus on the page itself, as after a click on a part of the window that takes none
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => held!.answer!(500));
+    expect(await screen.findByRole('alert', { hidden: true })).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('"Save view" with a lost answer says it may have happened and keeps the dialog', async () => {
