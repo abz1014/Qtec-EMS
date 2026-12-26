@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], {
+// the same files as `content` in tailwind.config.ts: tests are read too
+const sources = import.meta.glob(['../**/*.{ts,tsx}', './**/*.{ts,tsx}'], {
   query: '?raw',
   import: 'default',
   eager: true,
 }) as Record<string, string>;
 
 /**
- * Tailwind reads the source files as text: `[-:x]` anywhere in one (a regex class, say) becomes a CSS rule
- * `-: x`, which the build warns about.
+ * Tailwind reads the source files as text: a bracket that starts with a hyphen and a colon (a regex class, say),
+ * in code or in a comment, becomes a CSS rule for a property named "-", which the build warns about.
  */
 describe('source text Tailwind would turn into broken CSS', () => {
   it('has no bracket that reads as a property named "-"', () => {
