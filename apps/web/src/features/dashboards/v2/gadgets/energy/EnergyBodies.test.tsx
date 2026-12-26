@@ -267,6 +267,38 @@ describe('energy gadgets', () => {
     ).toBeInTheDocument();
   });
 
+  it('energy_pf_combo: the kvarh column keeps what the other meter measured while one is left out', async () => {
+    stubApi(null, ['a', 'b']);
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const res = await answer(input);
+      const u = new URL(String(input), 'http://localhost');
+      if (u.pathname !== '/api/v1/energy/nodes') return res;
+      const body = await res.json();
+      const reactive = u.searchParams.get('tagKey') === 'e_react_del';
+      const [a] = body.devices;
+      const b = { ...a, deviceId: 'b' };
+      body.devices = [a, b];
+      if (reactive) {
+        // A had no kvarh counter on the first day, so the API sends no kvarh for it there
+        const [first, second] = a.series;
+        a.series = [{ ...first, energy: null }, second];
+        a.noCounter = [{ from: first.ts, to: second.ts, deviceId: 'a' }];
+      }
+      return json(body);
+    });
+    const register = vi.fn();
+    mount(doc({ type: 'energy_pf_combo', period: 'this_month' }), register);
+    await vi.waitFor(() => expect(register.mock.calls.at(-1)?.[1]).toBeTruthy());
+    const table = register.mock.calls.at(-1)![1] as {
+      headers: string[];
+      rows: Array<Array<number | string | null>>;
+    };
+    expect(table.headers[2]).toBe('kvarh');
+    // the first day is B's 600 kvarh alone, the second both
+    expect(table.rows.slice(0, 3).map((r) => r[2])).toEqual([600, 1200, null]);
+  });
+
   it('demand_mdi: several meters sum their peaks (upper bound) and say so', async () => {
     stubApi(null, ['a', 'b']);
     mount(doc({ type: 'demand_mdi', period: 'last_7d' }));
