@@ -4,7 +4,6 @@ import {
   counterToKwh,
   productionDayAt,
   type ProductionDay,
-  metersBefore,
 } from '@qtech-ems/contracts';
 import { Inject, Injectable, Optional, NotFoundException } from '@nestjs/common';
 import { AppConfig, DEFAULT_ONLINE_THRESHOLD_S } from '../config';
@@ -16,7 +15,7 @@ import {
   lastSeenMs,
 } from '../history/history.repository';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
-import { findPlaceTags, placeEnergy, placeLinks } from '../history/place-energy';
+import { findPlaceTags, metersOf, placeEnergy, placeLinks } from '../history/place-energy';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
 
 /** How far back "latest" looks for a row per tag. */
@@ -167,7 +166,7 @@ export class OverviewService {
       groups.set(key, g);
     }
     // an old meter asked together with its place is already in that place's figure
-    const answered = new Set(tags.flatMap((t) => metersBefore(t.device_id, links)));
+    const answered = new Set(tags.flatMap((t) => metersOf(t.device_id, links).slice(1)));
     for (const g of groups.values()) {
       // hour grain: a production day is not a Karachi calendar day, so the day grain would split it in two
       const rows = await placeEnergy(

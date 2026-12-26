@@ -251,6 +251,33 @@ describe('replaced meters: energy readers', () => {
     expect([...today.keys()]).toEqual(['b']);
   });
 
+  it('a chain asked without its current meter keeps the rows of the old ones', async () => {
+    const [from, to] = hourAt10();
+    await tree('c');
+    await links([
+      ['a', 'b', t('10:20'), t('10:20')],
+      ['b', 'c', t('10:40'), t('10:40')],
+    ]);
+    const rows = async (ids: string) => {
+      const r = await get(`/energy/nodes?grain=hour&${range(from, to)}&deviceId=${ids}`);
+      return Object.fromEntries(
+        r.devices.map((d: { deviceId: string; total: number | null }) => [d.deviceId, d.total]),
+      );
+    };
+    const [a, b, c] = [(await rows('a')).a, (await rows('b')).b, (await rows('c')).c];
+    expect([a, b].every((v) => v > 0)).toBe(true);
+    expect(c).toBeGreaterThan(a + b);
+    expect(await rows('a,b')).toEqual({ a, b });
+    expect(await rows('a,b,c')).toEqual({ a: null, b: null, c });
+    expect(await rows('a,c')).toEqual({ a: null, c });
+    expect(await rows('b,c')).toEqual({ b: null, c });
+    const overview = app.get(OverviewService) as unknown as {
+      todayEnergy(ids: string[], now: Date): Promise<Map<string, { kwh: number }>>;
+    };
+    const today = await overview.todayEnergy(['a', 'b'], new Date(t('12:00')));
+    expect([...today.keys()].sort()).toEqual(['a', 'b']);
+  });
+
   it('a place whose current meter is retired too keeps the old meter and stops at the date', async () => {
     await tree('b');
     await links([['a', 'b', t('10:30'), t('10:50')]]);

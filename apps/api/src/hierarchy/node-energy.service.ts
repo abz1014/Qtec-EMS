@@ -13,7 +13,6 @@ import {
   NODE_ENERGY_COUNTER_UNITS,
   counterToKwh,
   DEFAULT_CALENDAR_RULE,
-  metersBefore,
   planNodeEnergy,
   productionDaysBetween,
   SITE_TIMEZONE,
@@ -42,6 +41,7 @@ import {
   placeStarts,
   placeUnallocated,
   placeUnitWarnings,
+  metersOf,
 } from '../history/place-energy';
 import { hourChunks } from '../cost/cost.chunks';
 import { AppConfig } from '../config';
@@ -345,7 +345,9 @@ export class NodeEnergyService {
         : [];
     const series = new Map<string, EnergyBucket[]>();
     // an old meter asked together with its place is already in that place's history: no figures of its own
-    const answered = new Set([...usable.values()].flatMap((u) => metersBefore(u.deviceId, links)));
+    const answered = new Set(
+      [...usable.values()].flatMap((u) => metersOf(u.deviceId, links).slice(1)),
+    );
     for (const r of rows) {
       const u = usable.get(r.tag_id);
       if (!u || answered.has(u.deviceId)) continue;
