@@ -93,7 +93,12 @@ function inScope({ from, to, deviceIds, counters }: HeldEnergyNoteProps) {
     return (
       (from === undefined || minute > from) &&
       (to === undefined || Math.min(Date.parse(h.previous.time), minute - 1) < to) &&
-      (!deviceIds || deviceIds.includes(h.deviceId)) &&
+      // a replaced meter (F-11) counts at its place for its own time only, as the server marks it
+      h.place?.deviceId !== null &&
+      (from === undefined || !h.place?.until || Date.parse(h.place.until) > from) &&
+      (!deviceIds ||
+        deviceIds.includes(h.deviceId) ||
+        (!!h.place && deviceIds.includes(h.place.deviceId))) &&
       (!counters || counters.includes(h.tagKey))
     );
   };
@@ -126,8 +131,10 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
   );
   const main = props.deviceIds ? null : props.mainIds;
   const scoped = inScope(props);
+  // the meter that stands in the tree for this jump: the current one of its place, for an earlier meter
+  const inTree = (h: HeldEnergy) => h.place?.deviceId ?? h.deviceId;
   const keep = (h: HeldEnergy) =>
-    scoped(h) && (!main || !props.treeIds || props.treeIds.includes(h.deviceId));
+    scoped(h) && (!main || !props.treeIds || props.treeIds.includes(inTree(h)));
   const held = (open.data?.items ?? []).filter(keep);
   const waiting = (pending.data ?? []).filter(keep);
   // no meter drawn, nothing to say
@@ -167,7 +174,10 @@ export function HeldEnergyNote(props: HeldEnergyNoteProps) {
     amounts: !!props.deviceIds,
     tooMany: view.tooMany,
     // a meter that is switched off or retired is in no list of meters: not known to be under one
-    below: main ? (h: HeldEnergy) => h.deviceEnabled && !main.includes(h.deviceId) : undefined,
+    below: main
+      ? (h: HeldEnergy) =>
+          (h.deviceEnabled || inTree(h) !== h.deviceId) && !main.includes(inTree(h))
+      : undefined,
   };
   const full = heldNoteText(view.held, view.waiting, opts);
   const text = props.short

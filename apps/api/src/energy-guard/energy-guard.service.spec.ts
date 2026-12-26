@@ -1,5 +1,6 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import type { AppDbService } from '../app-db/app-db.service';
+import { UnsupportedMeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import { HeldRow, PgEnergyReviewRepository } from '../app-db/pg-energy-review.repositories';
 import type { AppConfig } from '../config';
 import { EnergyGuardService, parseHeldId, toHeldEnergy } from './energy-guard.service';
@@ -8,6 +9,7 @@ describe('energy guard service', () => {
   const service = new EnergyGuardService(
     {} as PgEnergyReviewRepository,
     { dbEngine: 'mssql' } as AppConfig,
+    new UnsupportedMeterReplacementRepository(),
   );
 
   it('answers 400 on SQL Server, before anything is read', async () => {
@@ -90,7 +92,11 @@ describe('energy guard service', () => {
     const db = {
       transaction: () => Promise.reject(Object.assign(new Error('cancelled'), { code })),
     } as unknown as AppDbService;
-    const busy = new EnergyGuardService(new PgEnergyReviewRepository(db), {} as AppConfig);
+    const busy = new EnergyGuardService(
+      new PgEnergyReviewRepository(db),
+      {} as AppConfig,
+      new UnsupportedMeterReplacementRepository(),
+    );
     const body = { decision: 'accept' as const, note: 'n', previousValue: 1, currentValue: 2 };
     await expect(busy.review('1.2.3', body, 'u')).rejects.toBeInstanceOf(
       ServiceUnavailableException,

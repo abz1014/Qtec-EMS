@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { EnergyReviewDecision } from '@qtech-ems/contracts';
+import { earlierMeters, type MeterTime } from '../energy-guard/held-places';
 import { AppDbService } from './app-db.service';
 
 /**
@@ -185,7 +186,7 @@ const REVIEWED = `SELECT ${columns('v')}, ${JUMP_UNIT} AS jump_unit, v.limit_sou
  * picked from these, and REVIEWED ("held again" and the rest) runs for its rows only.
  */
 const REVIEW_KEYS = `SELECT v.id AS review_id, s.id AS site_id, d.id AS device_id, v.cur_time, v.reviewed_at,
-    v.tag_id, ${us('v.prev_time')} AS prev_us
+    v.prev_time, v.tag_id, ${us('v.prev_time')} AS prev_us
   FROM public.energy_guard_review v ${METER_JOIN('v')}`;
 
 const keyMatch = (a: string) =>
@@ -206,6 +207,7 @@ export class PgEnergyReviewRepository {
     filter: HeldFilter,
     limit: number,
     offset: number,
+    times: ReadonlyMap<string, MeterTime> = new Map(),
   ): Promise<{ rows: HeldRow[]; total: number }> {
     const where: string[] = [];
     const args: unknown[] = [];
@@ -214,8 +216,30 @@ export class PgEnergyReviewRepository {
       where.push(sql.replace('?', `$${args.length}`));
     };
     if (filter.siteId) add('site_id = ?', filter.siteId);
-    if (filter.deviceId) add('device_id = ?', filter.deviceId);
-    if (filter.deviceIds?.length) add('device_id = ANY(?::text[])', filter.deviceIds);
+    // a place asked for also lists what its earlier meters began while they were there (F-11)
+    const meters = (asked: readonly string[], plain: () => void) => {
+      const earlier = earlierMeters(times, asked);
+      if (earlier.length === 0) return plain();
+      const n = args.push(
+        asked,
+        earlier.map((m) => m.deviceId),
+        earlier.map((m) => m.from?.toISOString() ?? '-infinity'),
+        earlier.map((m) => m.to?.toISOString() ?? 'infinity'),
+      );
+      where.push(
+        `device_id = ANY($${n - 3}::text[] || $${n - 2}::text[]) AND (device_id = ANY($${n - 3}::text[])
+           OR EXISTS (SELECT 1 FROM unnest($${n - 2}::text[], $${n - 1}::timestamptz[], $${n}::timestamptz[])
+                        AS p(id, f, t) WHERE p.id = x.device_id AND x.prev_time >= p.f AND x.prev_time < p.t))`,
+      );
+    };
+    if (filter.deviceId) {
+      const id = filter.deviceId;
+      meters([id], () => add('device_id = ?', id));
+    }
+    if (filter.deviceIds?.length) {
+      const ids = filter.deviceIds;
+      meters(ids, () => add('device_id = ANY(?::text[])', ids));
+    }
     if (filter.from) add(`${timeColumn} >= ?::timestamptz`, filter.from.toISOString());
     if (filter.to) add(`${timeColumn} < ?::timestamptz`, filter.to.toISOString());
     const from = `FROM (${status === 'open' ? OPEN : REVIEW_KEYS}) x ${
@@ -248,35 +272,78 @@ export class PgEnergyReviewRepository {
    * What the figures of a report leave out: the open jumps of these meters and counters that touch the period, per
    * meter, and the decisions on such jumps the totals do not include yet. Two statements, whatever the number of
    * meters. A jump is placed by its minute (one ending at 06:00:05 is in the period that ends at 06:00), and a
-   * retired meter counts up to its retirement only, as its energy does.
+   * retired meter counts up to its retirement only, as its energy does. With replaced meters (`times`, F-11) a
+   * place asked for takes each of its meters for the jumps it began during its own time there; the link's end is
+   * that meter's end, whatever its retirement date says.
    */
-  async heldInPeriod(q: {
-    deviceIds: readonly string[];
-    tagKeys: readonly string[];
-    from: Date;
-    to: Date;
-  }): Promise<{ open: { name: string; readings: number }[]; waiting: number }> {
-    const args = [q.deviceIds, q.tagKeys, q.from.toISOString(), q.to.toISOString()];
+  async heldInPeriod(
+    q: {
+      deviceIds: readonly string[];
+      tagKeys: readonly string[];
+      from: Date;
+      to: Date;
+    },
+    times: ReadonlyMap<string, MeterTime> = new Map(),
+  ): Promise<{ open: { name: string; readings: number }[]; waiting: number }> {
+    const linked = [...times.values()];
+    const earlier = earlierMeters(times, q.deviceIds);
+    const args: unknown[] = [
+      [...q.deviceIds, ...earlier.map((m) => m.deviceId)],
+      q.tagKeys,
+      q.from.toISOString(),
+      q.to.toISOString(),
+    ];
+    if (linked.length > 0)
+      args.push(
+        linked.map((m) => m.deviceId),
+        linked.map((m) => m.from?.toISOString() ?? '-infinity'),
+        linked.map((m) => m.to?.toISOString() ?? 'infinity'),
+        linked.map((m) => m.nodeId),
+      );
+    const places =
+      linked.length === 0
+        ? ''
+        : `LEFT JOIN unnest($5::text[], $6::timestamptz[], $7::timestamptz[], $8::text[])
+             AS p(device_id, f, t, node_id) ON p.device_id = d.id`;
+    // the meter was at the place in this period, and the jump began while it was
+    const ownTime = (a: string) =>
+      linked.length === 0
+        ? ''
+        : `AND (p.device_id IS NULL
+               OR (${a}.prev_time >= p.f AND ${a}.prev_time < p.t AND p.t > $3::timestamptz))`;
+    const ended = linked.length === 0 ? '' : `p.t < 'infinity' OR `;
     const scope = (a: string) => `d.id = ANY($1::text[]) AND t.key = ANY($2::text[])
       AND ${a}.cur_time > $3::timestamptz AND date_trunc('minute', ${a}.cur_time) > $3::timestamptz
       AND (${a}.prev_time < $4::timestamptz OR date_trunc('minute', ${a}.cur_time) <= $4::timestamptz)
-      AND (d.enabled OR r.retired_at IS NULL
+      AND (${ended}d.enabled OR r.retired_at IS NULL
            OR (r.retired_at > $3::timestamptz AND ${a}.prev_time < r.retired_at))
       -- a figure made from several counters (power factor) leaves out a meter that lacks one of them
       AND (SELECT count(DISTINCT k.key) FROM public.tag k
-            WHERE k.device_id = d.id AND k.key = ANY($2::text[])) = cardinality($2::text[])`;
+            WHERE k.device_id = d.id AND k.key = ANY($2::text[])) = cardinality($2::text[])
+      ${ownTime(a)}`;
     // the name in the plant tree, which is what a report calls the meter
     const NAMED = `LEFT JOIN app.hierarchy_node n ON n.site_id = d.site_id AND n.device_id = d.id`;
+    // an earlier meter of a place is named by the place and itself
+    const placeName =
+      linked.length === 0
+        ? ''
+        : `LEFT JOIN app.hierarchy_node pn
+             ON pn.site_id = d.site_id AND pn.id = p.node_id AND p.t < 'infinity' AND pn.name <> d.name`;
+    const name =
+      linked.length === 0
+        ? 'COALESCE(n.name, d.name)'
+        : `COALESCE(pn.name || ' (' || d.name || ')', n.name, d.name)`;
     const [open, waiting] = await Promise.all([
       this.db.query<{ name: string; readings: string }>(
-        `SELECT COALESCE(n.name, d.name) AS name, count(*) AS readings
-           FROM public.energy_held_open h ${METER_JOIN('h')} ${NAMED}
-          WHERE ${scope('h')} GROUP BY d.id, d.name, n.name ORDER BY 1, d.id`,
+        `SELECT ${name} AS name, count(*) AS readings
+           FROM public.energy_held_open h ${METER_JOIN('h')} ${NAMED} ${places} ${placeName}
+          WHERE ${scope('h')} GROUP BY d.id, d.name, n.name${linked.length === 0 ? '' : ', pn.name'}
+          ORDER BY 1, d.id`,
         args,
       ),
       // waiting as in REVIEWED: still queued for the recount, or the held row is still there
       this.db.query<{ n: string }>(
-        `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')}
+        `SELECT count(*) AS n FROM public.energy_guard_review v ${METER_JOIN('v')} ${places}
           -- the queue is read once, as one set of time spans per counter: not once for each decision, and not
           -- joined with every decision there is, so one busy counter does not slow the report of another meter
           LEFT JOIN (SELECT l.tag_id, range_agg(tstzrange(l.t_from, l.t_to, '[]')) AS spans
@@ -293,6 +360,17 @@ export class PgEnergyReviewRepository {
       open: open.map((o) => ({ name: o.name, readings: Number(o.readings) })),
       waiting: Number(waiting[0]?.n ?? 0),
     };
+  }
+
+  /** The names of these tree nodes, by `siteId/nodeId`. */
+  async nodeNames(nodes: { siteId: string; nodeId: string }[]): Promise<Map<string, string>> {
+    if (nodes.length === 0) return new Map();
+    const rows = await this.db.query<{ site_id: string; id: string; name: string }>(
+      `SELECT n.site_id, n.id, n.name FROM app.hierarchy_node n
+         JOIN unnest($1::text[], $2::text[]) AS p(site_id, id) ON p.site_id = n.site_id AND p.id = n.id`,
+      [nodes.map((x) => x.siteId), nodes.map((x) => x.nodeId)],
+    );
+    return new Map(rows.map((r) => [`${r.site_id}/${r.id}`, r.name]));
   }
 
   /** The jump with exactly these two readings: open first, else its review. */

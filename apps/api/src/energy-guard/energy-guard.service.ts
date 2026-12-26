@@ -19,6 +19,7 @@ import {
   HeldEnergyDetail,
   HeldEnergyPage,
 } from '@qtech-ems/contracts';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 import {
   HeldFilter,
   HeldKey,
@@ -27,6 +28,7 @@ import {
 } from '../app-db/pg-energy-review.repositories';
 import { currentQuerySignal } from '../db/query-cancel';
 import { withHeldCheckLimit } from './held-check-limit';
+import { inMeterTime, meterTimes, type MeterTime } from './held-places';
 import { HELD_NOTE_FAILED, heldReportNotes } from './held-report-note';
 import type { AppConfig } from '../config';
 import { APP_CONFIG } from '../db/db.service';
@@ -116,7 +118,41 @@ export class EnergyGuardService {
   constructor(
     private readonly repo: PgEnergyReviewRepository,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly replacements: MeterReplacementRepository,
   ) {}
+
+  /** Each linked meter's time at its place (replaced meters, F-11); empty without links. */
+  private async times(): Promise<Map<string, MeterTime>> {
+    const stored = await this.replacements.list();
+    return meterTimes(stored === 'not_available' ? [] : stored);
+  }
+
+  /**
+   * The items, each meter of a replacement link marked with the place its jump counts for. A jump an earlier meter
+   * began while it was at the place is named by the place and the meter.
+   */
+  private async items(
+    rows: HeldRow[],
+    times: ReadonlyMap<string, MeterTime>,
+  ): Promise<HeldEnergy[]> {
+    const found = rows.map((r) => {
+      const meter = times.get(r.device_id);
+      return { r, meter, there: !!meter && inMeterTime(meter, r.prev_time) };
+    });
+    const names = await this.repo.nodeNames(
+      found.flatMap((f) => (f.there && f.meter!.to ? [f.meter!] : [])),
+    );
+    return found.map(({ r, meter, there }) => {
+      const item = toHeldEnergy(r);
+      if (!meter) return item;
+      const name = there && meter.to ? names.get(`${meter.siteId}/${meter.nodeId}`) : undefined;
+      return {
+        ...item,
+        ...(name && name !== item.deviceName ? { deviceName: `${name} (${item.deviceName})` } : {}),
+        place: { deviceId: there ? meter.placeId : null, until: meter.to?.toISOString() ?? null },
+      };
+    });
+  }
 
   /** SQL Server has no guard (frozen at version 15). */
   private ensureSupported(): void {
@@ -133,14 +169,16 @@ export class EnergyGuardService {
     pageSize: number,
   ): Promise<HeldEnergyPage> {
     this.ensureSupported();
+    const times = await this.times();
     const { rows, total } = await this.repo.list(
       status,
       order,
       filter,
       pageSize,
       (page - 1) * pageSize,
+      times,
     );
-    return { items: rows.map((r) => toHeldEnergy(r)), total, page, pageSize };
+    return { items: await this.items(rows, times), total, page, pageSize };
   }
 
   /** The note lines of a report over these meters; none on SQL Server, which has no guard. */
@@ -151,7 +189,7 @@ export class EnergyGuardService {
     to: Date;
   }): Promise<string[]> {
     if (this.config.dbEngine === 'mssql' || q.deviceIds.length === 0) return [];
-    return heldReportNotes(await this.repo.heldInPeriod(q));
+    return heldReportNotes(await this.repo.heldInPeriod(q, await this.times()));
   }
 
   /** `reportNotes` for a screen that asks directly: a check that runs out of time answers with that line. */
@@ -198,7 +236,7 @@ export class EnergyGuardService {
     if (!row) return this.refuse(key);
     const readings = await this.repo.readings(key, HELD_ENERGY_CONTEXT_READINGS);
     return {
-      ...toHeldEnergy(row),
+      ...(await this.items([row], await this.times()))[0]!,
       readings: readings.map((x) => ({
         time: x.time.toISOString(),
         value: Number(x.value),
@@ -242,7 +280,7 @@ export class EnergyGuardService {
   async saved(reviewId: string, alsoClosed: string[]): Promise<EnergyReviewResult> {
     try {
       const row = await this.repo.byReviewId(reviewId);
-      if (row) return { ...toHeldEnergy(row), alsoClosed };
+      if (row) return { ...(await this.items([row], await this.times()))[0]!, alsoClosed };
     } catch (err) {
       this.log.warn(`review ${reviewId} saved but not read back: ${(err as Error).message}`);
     }
