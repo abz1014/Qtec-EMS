@@ -12,6 +12,9 @@
 # PG_BIN (optional) = directory holding pg_dump/psql (e.g. /usr/lib/postgresql/17/bin).
 # Exit code is non-zero on any failure; a failed dump leaves no partial file behind.
 set -euo pipefail
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql and pg_dump to that address whatever the
+# DSN says. This script runs as its own process, so the caller keeps both.
+unset PGHOSTADDR PGSERVICE
 
 dsn=""; dir=""; keep=14; pwfile=""; copyto=""
 while getopts "d:o:k:p:c:" o; do

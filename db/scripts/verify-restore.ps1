@@ -27,7 +27,11 @@ if (-not (Test-Path $psql)) { throw 'psql not found on PATH or in C:\Program Fil
 $sql = Join-Path $PSScriptRoot 'restore-facts.sql'
 if (-not (Test-Path $sql)) { throw "missing $sql" }
 $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the script
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says:
+# cleared for this script's calls, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+$env:PGHOSTADDR = $null; $env:PGSERVICE = $null
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
     $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
@@ -58,4 +62,5 @@ if ($diff.Count -gt 0) {
 Write-Host '[verify] OK: restored database matches the source'
 } finally {
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
 }

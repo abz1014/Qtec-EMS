@@ -12,6 +12,15 @@ A restored database must belong to the application login (usually `ems`). If it 
 | `RESULT: do not start the services` | Do **not** start them. The line, or the lines above it, give the reason. For a wrong owner, follow the repair below. For `run the migrations first`, `this database is newer than the software` or `stopped half way`, call the developer. |
 | Any red error, or no `RESULT` line at all | Do **not** start the services. The copy may be only half restored: send the whole screen to the developer. |
 
+The check can also give one of these reasons. The repair below changes only who owns things, so it does not clear them.
+
+| Reason | What it means and what to do |
+|---|---|
+| `triggers are missing, so this copy is not complete` | Rules that the database applies by itself when data is written are not in the copy. Do not use the copy. Restore again from the same file, or from the next older one. If the live database gives the same line, call the developer. |
+| `the table counter_reading has no primary key, so this copy is not complete` | The restore did not finish building the meter readings table. Do not use the copy. Delete it and restore again; if it happens again, send the screen to the developer. |
+| `triggers are switched off` | The rules are there but do not run. Do not start the services; call the developer. |
+| `rights of ems_app_rw are missing` or `the group ems_app_rw does not exist` | The services would be refused when they read or write. Do not start them; send the screen to the developer. |
+
 If it stops with `these database logins do not exist on this server`, nothing was restored. This happens on a new PC. Run the installer first (it creates the logins), then run the restore again. If a name in the message is not one the installer creates, call the developer.
 
 The restore must be run as the PostgreSQL administrator (`postgres`). Give the password in a file with `-PasswordFile`, not inside `-AdminDsn`.
@@ -53,7 +62,7 @@ On a PC where `C:\ProgramData\QtecEMS\db\scripts` has no `check-ownership.sql` y
 
 ## Testing the restore scripts (for developers)
 
-`db/tests/test-restore-ownership.sh` restores throwaway databases and fails if the result could not run the services. CI runs it for `restore.sh`. For `restore.ps1` run it by hand on Windows (Git Bash) against a test server:
+`db/tests/test-restore-ownership.sh` restores throwaway databases and fails if the result could not run the services. CI runs it for `restore.sh`. `db/tests/restore-scripts.Tests.ps1` (Pester, no database) tests `backup.ps1`, `restore.ps1` and `verify-restore.ps1` with stand-in tools; run it by hand with `Invoke-Pester db\tests\restore-scripts.Tests.ps1`. To test `restore.ps1` against a server, run the first script by hand on Windows (Git Bash):
 
 ```sh
 export PGPASSWORD=...   # typed or read from a private file, never written into a script

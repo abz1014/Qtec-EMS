@@ -76,7 +76,7 @@ Common "Problem" lines:
 | `these database logins do not exist on this server` | Nothing was restored. Run the installer first (it creates the logins), or call the developer. |
 | `pg_restore ended early` | The copy is only half restored. Do not use it; run the drill again. |
 | `do not start the services on ...` | The restore script refused the copy. The rest of the line says why. Do not use the copy; send the screen to the developer. |
-| `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. Do not use it; send the screen to the developer. |
+| `database rules of the copy differ` | The copy has lost or changed a key, index, trigger, function, number counter or job setting. It can also mean that the source was changed after the backup, for example by an upgrade: take a fresh backup and repeat once. If it says the same again, do not use the copy; send the screen to the developer. |
 | `the database is at version X, the software needs version Y` | The backup is older or newer than the scripts in `-ScriptsDir`. Take a fresh backup, or call the developer. |
 | `restored database differs from the source` | The numbers are not equal. Check both services were stopped, and 20 minutes had passed, before the backup. The database's own background jobs still run: if only lines with `chunks`, `job`, `energy_...` or `number counter` differ, take a fresh backup and repeat once. Otherwise send the DIFF lines to the developer. |
 

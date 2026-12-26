@@ -46,7 +46,8 @@ $psql = Find-PgTool 'psql'
 $pgrestore = Find-PgTool 'pg_restore'
 # psql's own text can quote a piece of an address: no password may come with it
 function Hide-Secrets([string]$text, [string]$dsn) {
-    if ($text -match '(?i)percent|URI') { return 'the database address could not be read (check how it is written)' }
+    # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
+    if ($text -match '(?i)\bURI\b|percent-encoded') { return 'the database address could not be read (check how it is written)' }
     $secrets = @($env:PGPASSWORD)
     if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@') { $secrets += $Matches[1]; $secrets += [uri]::UnescapeDataString($Matches[1]) }
     foreach ($s in $secrets) { if ($s) { $text = $text.Replace($s, '****') } }
@@ -76,7 +77,11 @@ if ($tdsn -notmatch "/$Target(\?|$)") { throw 'could not build target dsn (Admin
 
 $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the script
 $unfinished = $false
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql and pg_restore to that address whatever the DSN says:
+# cleared for this script's calls, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+$env:PGHOSTADDR = $null; $env:PGSERVICE = $null
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
     $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
@@ -230,4 +235,5 @@ if ($misfit) {
         Write-Host "[restore] The unfinished copy $Target is still on the server. Do not use it. Delete it before you try again, in psql as the administrator: DROP DATABASE $Target;" -ForegroundColor Yellow
     }
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
 }
