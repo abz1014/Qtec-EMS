@@ -498,7 +498,9 @@ describe('the meter filter at a place with replaced meters', () => {
 
 describe('a reading from outside, or across, the time of a replaced meter', () => {
   const OUTSIDE =
-    'This reading is from a time when the meter was not at its place. It is in no total of the place, whatever you decide.';
+    'This reading is from a time when the meter was not at its place. It is in no total of the place. Accepting it changes no total of the place.';
+  const REJECTING =
+    'Rejecting it can change the total a little if it is close to the change of meter.';
   const PART = 'The part from its time at the place is added.';
   const LINE = 'Not at its place then: not in its totals';
   const change = NOW - 3 * HOUR;
@@ -568,6 +570,7 @@ describe('a reading from outside, or across, the time of a replaced meter', () =
       expect(dialog).toHaveTextContent(OUTSIDE);
       expect(dialog).not.toHaveTextContent('added to the totals');
       expect(dialog).not.toHaveTextContent('Totals are normally updated');
+      expect(dialog).not.toHaveTextContent(REJECTING);
       fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, accept' }));
       const saved = await screen.findByText(`Saved. ${OUTSIDE}`);
       expect(saved).toBeInTheDocument();
@@ -581,6 +584,7 @@ describe('a reading from outside, or across, the time of a replaced meter', () =
     fireEvent.click(screen.getByRole('radio', { name: /^Before the jump/ }));
     const dialog = ask(/^Reject/);
     expect(dialog).toHaveTextContent(OUTSIDE);
+    expect(dialog).toHaveTextContent(REJECTING);
     expect(dialog).toHaveTextContent('will be ignored');
     expect(dialog).not.toHaveTextContent('Energy will be counted');
   });
@@ -592,6 +596,7 @@ describe('a reading from outside, or across, the time of a replaced meter', () =
     expect(dialog).toHaveTextContent(PART);
     expect(dialog).not.toHaveTextContent('will be added to the totals');
     expect(dialog).toHaveTextContent('Totals are normally updated');
+    expect(dialog).not.toHaveTextContent(REJECTING);
   });
 
   it.each(outside)('marks such a reading of %s in the list', async (_n, h) => {
