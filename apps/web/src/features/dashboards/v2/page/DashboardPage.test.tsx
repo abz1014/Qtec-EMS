@@ -32,7 +32,10 @@ vi.mock('@/shared/library/useLibrary', () => ({
   useUpdateLibraryItem: () => ({ mutate: lib.mutate, isPending: false }),
   conflictOf: () => lib.conflict,
 }));
-vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true, status: 'authenticated' }) }));
+const session = vi.hoisted(() => ({ canEdit: true }));
+vi.mock('@/app/auth', () => ({
+  useAuth: () => ({ can: () => session.canEdit, status: 'authenticated' }),
+}));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 
 // a data router: the page's leave guard (useBlocker) needs one
@@ -162,5 +165,40 @@ describe('a double click on Save', () => {
     fireEvent.click(save);
     fireEvent.click(save);
     expect(lib.mutate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a stored dashboard with no gadgets', () => {
+  const empty = () => {
+    current = item('private');
+    current.doc.gadgets = [];
+  };
+  const title = () => screen.queryAllByRole('heading', { name: 'No gadgets yet' });
+
+  it('says so and offers "Add gadgets", which opens edit mode (where it is said once)', () => {
+    empty();
+    const view = mount('u-1');
+    expect(title()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Add gadgets' }));
+    expect(view.router.state.location.search).toBe('?edit=1');
+    expect(screen.getByRole('toolbar', { name: 'Dashboard actions' })).toBeTruthy();
+    expect(title()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Add gadgets' })).toBeNull();
+  });
+
+  it('has no button for a user who may not edit it', () => {
+    empty();
+    session.canEdit = false;
+    mount('u-1');
+    session.canEdit = true;
+    expect(title()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Add gadgets' })).toBeNull();
+  });
+
+  it('shows the text without the button on a wall screen', () => {
+    empty();
+    mount('u-1', '/?kiosk=1');
+    expect(title()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Add gadgets' })).toBeNull();
   });
 });

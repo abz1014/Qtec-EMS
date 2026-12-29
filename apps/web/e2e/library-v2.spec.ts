@@ -24,6 +24,7 @@ test.describe('library panel v2', () => {
     await page.goto('/dashboards/plant-energy/summary?ui=v2');
     await page.getByRole('button', { name: 'Library options' }).click();
     await expect(page.getByRole('menuitem', { name: 'New dashboard' })).toBeVisible();
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^Back/ }).click();
     await expect(page.getByText('2 - Operations')).toBeVisible();

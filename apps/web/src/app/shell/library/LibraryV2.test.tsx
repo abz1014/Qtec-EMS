@@ -285,19 +285,16 @@ describe('LibraryV2 (data-driven)', () => {
     });
   });
 
-  it('header and footer actions are callbacks; unwired ones are disabled', async () => {
+  it('header and footer actions: Home is a callback; New goes to the page; no Import, no New folder', async () => {
     const user = setupUser();
-    const onNewItem = vi.fn();
     const onHome = vi.fn();
-    mount('/trends/site-load', { actions: { onNewItem, onHome } });
-    await user.click(screen.getByRole('button', { name: 'New item' }));
+    mount('/trends/site-load', { actions: { onHome } });
+    expect(screen.getByRole('button', { name: 'New trend' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: 'Home' }));
-    await user.click(screen.getByRole('button', { name: 'Library options' }));
-    expect(screen.getByRole('menuitem', { name: 'Import' })).toBeDisabled();
-    await user.click(screen.getByRole('menuitem', { name: 'New dashboard' }));
-    expect(onNewItem).toHaveBeenCalledTimes(2);
     expect(onHome).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'New folder' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Library options' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['New trend']);
+    expect(screen.queryByRole('button', { name: 'New folder' })).toBeNull();
   });
 });
 

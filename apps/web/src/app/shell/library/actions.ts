@@ -13,9 +13,6 @@ import type { LibItem } from '../librarySpec';
 export interface LibraryCallbacks {
   /** "Copy to My Dashboards" on a system item. Default copies items that have an API id. */
   onCopyToMy?: (item: LibItem) => Promise<void> | void;
-  onNewItem?: () => void;
-  onNewFolder?: () => void;
-  onImport?: () => void;
   /** Home button. Default navigates to the default dashboard. */
   onHome?: () => void;
 }
@@ -25,6 +22,10 @@ export const SHARED_REASON = 'Only engineers and admins can save shared dashboar
 /** Rename and Delete (and Edit) on a shared item need `library.write.shared` (DEV-044). */
 export const SHARED_CHANGE_REASON = 'Only engineers and admins can change shared dashboards.';
 export const NO_ID_REASON = 'This item has no stored copy to change.';
+export const NO_WRITE_REASON = 'Your role cannot change library items.';
+export const NO_VIEW_REASON = 'Your role cannot save views';
+/** Navigation state of the library's "New view": the alarm page opens its Save view window once. */
+export const OPEN_SAVE_VIEW = 'openSaveView';
 
 /** A copy that failed while its source was read: nothing was sent to be stored. */
 class NothingSent extends Error {}

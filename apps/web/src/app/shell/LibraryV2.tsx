@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMaybeAuth } from '@/app/auth/AuthProvider';
 import { Ico } from './icons';
 import { MY_FOLDER, type LibFolder, type LibItem, type V2Route } from './librarySpec';
@@ -8,6 +8,9 @@ import { ConfirmDialog } from './library/ConfirmDialog';
 import { lostAnswerText } from '@/shared/api/lostAnswer';
 import {
   NO_ID_REASON,
+  NO_VIEW_REASON,
+  NO_WRITE_REASON,
+  OPEN_SAVE_VIEW,
   SHARED_CHANGE_REASON,
   SHARED_REASON,
   SYSTEM_REASON,
@@ -19,6 +22,12 @@ import { readCollapsed, writeCollapsed } from './library/collapsed';
 import { useLibrarySource, type LibrarySource } from './library/sources';
 
 export { readCollapsed, writeCollapsed };
+
+// Loaded when first opened: it brings the dashboard editor's document code with it.
+const NewDashboardDialog = lazy(() => import('./library/NewDashboardDialog'));
+
+/** Alarm pages with a filter of their own that can be saved as a view. */
+const SAVE_VIEW_PAGES = ['active', 'unacked', 'history'];
 
 /**
  * A flat library lists its first folder's rows directly (`/<tab>/<id>`); any further folder of a flat library
@@ -80,6 +89,8 @@ export function LibraryV2({
   const writes = useLibraryWrites();
   const nav = useNavigate();
   const auth = useMaybeAuth();
+  const { pathname, search } = useLocation();
+  const [newDashboard, setNewDashboard] = useState(false);
   const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<LibItem | null>(null);
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
@@ -96,6 +107,7 @@ export function LibraryV2({
     setQ('');
     setRenaming(null);
     setMsg(null);
+    setNewDashboard(false);
   }, [route.tab]);
 
   if (!spec || folders.length === 0) return null;
@@ -234,6 +246,33 @@ export function LibraryV2({
       },
     ];
   };
+
+  // "New view" saves the filter on screen: on a page without one it opens Active first.
+  const newView = () => {
+    const state = { [OPEN_SAVE_VIEW]: true };
+    const here =
+      route.folder === 'views' || (route.folder === null && SAVE_VIEW_PAGES.includes(route.id));
+    if (here) nav({ pathname, search }, { replace: true, state });
+    else nav('/alarms/active', { state });
+  };
+  const roleCannotWrite = auth !== null && !auth.can('library.write.private');
+  /** The one thing this panel can create (footer "+" and the options menu); none on the other panels. */
+  const create: { label: string; reason?: string; run: () => void } | null =
+    spec.tab === 'dashboards'
+      ? {
+          label: 'New dashboard',
+          reason: roleCannotWrite ? NO_WRITE_REASON : undefined,
+          run: () => setNewDashboard(true),
+        }
+      : spec.tab === 'trends'
+        ? { label: 'New trend', run: () => nav('/trends/new') }
+        : spec.tab === 'alarms'
+          ? {
+              label: 'New view',
+              reason: roleCannotWrite ? NO_VIEW_REASON : undefined,
+              run: newView,
+            }
+          : null;
 
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
     const first = folder === folders[0];
@@ -375,20 +414,22 @@ export function LibraryV2({
         <div className="lib-head">
           <span className="lib-title">{spec.title}</span>
           <span className="lib-head-btns">
-            <PopMenu
-              label="Library options"
-              triggerClass="lib-iconbtn"
-              trigger={<Ico name="menu" />}
-              align="left"
-              items={[
-                {
-                  label: 'New dashboard',
-                  disabled: !actions.onNewItem,
-                  onClick: actions.onNewItem,
-                },
-                { label: 'Import', disabled: !actions.onImport, onClick: actions.onImport },
-              ]}
-            />
+            {create && (
+              <PopMenu
+                label="Library options"
+                triggerClass="lib-iconbtn"
+                trigger={<Ico name="menu" />}
+                align="left"
+                items={[
+                  {
+                    label: create.label,
+                    disabled: create.reason !== undefined,
+                    title: create.reason,
+                    onClick: create.run,
+                  },
+                ]}
+              />
+            )}
             <button
               type="button"
               className="lib-iconbtn"
@@ -434,24 +475,17 @@ export function LibraryV2({
           )}
           <div className="lib-note">Names are examples; meters are assigned by the user.</div>
           <div className="lib-foot-btns">
-            <button
-              type="button"
-              title="New"
-              aria-label="New item"
-              disabled={!actions.onNewItem}
-              onClick={actions.onNewItem}
-            >
-              <Ico name="plus" />
-            </button>
-            <button
-              type="button"
-              title="New folder"
-              aria-label="New folder"
-              disabled={!actions.onNewFolder}
-              onClick={actions.onNewFolder}
-            >
-              <Ico name="folderPlus" />
-            </button>
+            {create && (
+              <button
+                type="button"
+                title={create.reason ?? create.label}
+                aria-label={create.label}
+                disabled={create.reason !== undefined}
+                onClick={create.run}
+              >
+                <Ico name="plus" />
+              </button>
+            )}
             <button
               type="button"
               title="Home"
@@ -465,6 +499,14 @@ export function LibraryV2({
           </div>
         </div>
       </div>
+      {newDashboard && (
+        <Suspense fallback={null}>
+          <NewDashboardDialog
+            canShared={auth === null || auth.can('library.write.shared')}
+            onClose={() => setNewDashboard(false)}
+          />
+        </Suspense>
+      )}
       {confirmDel && (
         <ConfirmDialog
           title={DELETE_TITLE[spec.tab] ?? 'Delete dashboard'}

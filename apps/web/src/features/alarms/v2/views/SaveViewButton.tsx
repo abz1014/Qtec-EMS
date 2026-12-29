@@ -1,14 +1,12 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { Dialog } from '@/design';
 import { useAuth } from '@/app/auth';
-import { writeError } from '@/app/shell/library/actions';
+import { NO_VIEW_REASON, OPEN_SAVE_VIEW, writeError } from '@/app/shell/library/actions';
 import { useCreateLibraryItem } from '@/shared/library/useLibrary';
 import type { AlarmsPageDef, ToolbarState } from '../model';
 import { toolbarToDoc } from './api';
 import { useOneAtATime } from '@/shared/lib/useOneAtATime';
-
-const NO_WRITE = 'Your role cannot save views';
 
 /**
  * "Save view" of the alarm toolbar: stores the toolbar as an `alarm_view` library item (private; shared when the
@@ -33,15 +31,38 @@ export function SaveViewButton({
   const [shared, setShared] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
+  const reasonText = useRef<HTMLSpanElement>(null);
+  /** Where focus goes on close when the window was not opened by this button. */
+  const returnTo = useRef<HTMLElement | null>(null);
   const check = toolbarToDoc(page, toolbar, sourceIds);
   const doc = check.ok ? check.doc : null;
-  const reason = !canPrivate ? NO_WRITE : check.ok ? null : check.reason;
+  const reason = !canPrivate ? NO_VIEW_REASON : check.ok ? null : check.reason;
 
+  const openWindow = (from: Element | null) => {
+    returnTo.current = from instanceof HTMLElement ? from : null;
+    setName('');
+    setShared(false);
+    setOpen(true);
+  };
   const close = () => {
     setOpen(false);
     setError(null);
-    opener.current?.focus();
+    (returnTo.current?.isConnected ? returnTo.current : opener.current)?.focus();
   };
+
+  // The library's "New view" asks through the navigation state, which is cleared at once: a reload or Back
+  // must not open the window again.
+  const location = useLocation();
+  const asked = Boolean((location.state as Record<string, unknown> | null)?.[OPEN_SAVE_VIEW]);
+  useEffect(() => {
+    if (!asked) return;
+    const { pathname, search, hash } = location;
+    nav({ pathname, search, hash }, { replace: true, state: null });
+    if (canPrivate && doc) openWindow(document.activeElement);
+    else reasonText.current?.focus();
+    // only a new request runs this
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked]);
   const once = useOneAtATime();
   const submit = async () => {
     const trimmed = name.trim();
@@ -72,16 +93,18 @@ export function SaveViewButton({
         disabled={!canPrivate || !doc}
         title={reason ?? 'Save the current filter as a view'}
         aria-describedby={reason ? 'alarms-save-reason' : undefined}
-        onClick={() => {
-          setName('');
-          setShared(false);
-          setOpen(true);
-        }}
+        onClick={() => openWindow(null)}
       >
         Save view
       </button>
       {reason && (
-        <span id="alarms-save-reason" className="alarms-count" role="status">
+        <span
+          ref={reasonText}
+          id="alarms-save-reason"
+          className="alarms-count"
+          role="status"
+          tabIndex={-1}
+        >
           {reason}
         </span>
       )}
