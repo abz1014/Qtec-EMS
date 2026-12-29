@@ -161,7 +161,7 @@ export function RetiredDate({
           </span>
           <Button
             size="sm"
-            aria-label={`Use last good reading for ${name}`}
+            aria-label={`Use this time: last good reading for ${name}`}
             onClick={() => setTyped(toSiteInput(new Date(lastGood), zone))}
           >
             Use this time

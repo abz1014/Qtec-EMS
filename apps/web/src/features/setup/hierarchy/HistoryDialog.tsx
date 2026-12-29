@@ -2,9 +2,9 @@ import type { HierarchyDoc, HierarchyRevisionDetail } from '@qtech-ems/contracts
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button, Dialog, Pill } from '@/design';
-import { errorText } from '@/features/account/errors';
+import { errorText, savedByYou } from '@/features/account/errors';
 import { fmtWhen } from '@/features/account/AccountPage';
-import { api } from '@/shared/api/client';
+import { ApiError, api } from '@/shared/api/client';
 import { childrenOf, fromDocNodes, type EditNode } from './tree';
 import { useOneAtATime } from '@/shared/lib/useOneAtATime';
 
@@ -27,6 +27,9 @@ function ReadOnlyTree({ nodes }: { nodes: EditNode[] }) {
     </ul>
   );
 }
+
+const RESTORE_CONFLICT =
+  'Someone else changed this hierarchy, so nothing was restored. Reload the page to see the latest version, then try again.';
 
 /** Revision list with a read-only view and restore (saves the old document as a new revision). */
 export function HistoryDialog({
@@ -67,7 +70,11 @@ export function HistoryDialog({
     onSuccess: onClose,
     onError: (e) => {
       setConfirm(null);
-      setErr(errorText(e));
+      if (e instanceof ApiError && e.status === 409 && !savedByYou(e)) {
+        // the API's own sentence is about If-Match; show the newer entry in the list behind it
+        setErr(RESTORE_CONFLICT);
+        void list.refetch();
+      } else setErr(errorText(e));
     },
   });
 
