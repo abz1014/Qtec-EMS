@@ -300,3 +300,42 @@ describe('faceplates in the one-line (FP-5)', () => {
     expect(box.classList.contains('flow')).toBe(true);
   });
 });
+
+describe('a screen that is not updating', () => {
+  it('shows a dash for the supply power, the bus voltages and the area sums, not the old figures', () => {
+    const props = base();
+    const { container, rerender } = render(<OneLine {...props} />);
+    const bus = `dg-bus-${props.model.branches[0]!.key}`;
+    const figures = () => [
+      screen.getByTestId('dg-supply-sup').querySelector('.dg-sub')!.textContent,
+      screen.getByTestId(bus).textContent,
+      screen.getByTestId('dg-gkw-a1').textContent,
+      screen.getByTestId('dg-gv-a1').textContent,
+    ];
+    const titles = () =>
+      [...container.querySelectorAll('.dg-svg title')]
+        .map((t) => t.textContent!)
+        .filter((t) => t.startsWith('Bus voltage'));
+    expect(figures()).toEqual(['60.0 kW', '400.0 V', '60.0 kW', '400.0 V']);
+    expect(titles()).toEqual(['Bus voltage: avg of 1 meter', 'Bus voltage: avg of 3 meters']);
+    rerender(<OneLine {...props} screenStale />);
+    expect(figures()).toEqual(['—', '—', '—', '—']);
+    expect(titles()).toEqual([]);
+  });
+
+  it('shows one dash on a bus without a main meter', () => {
+    const model = layoutOneLine(
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'm1', parent: 'site', kind: 'meter' },
+        { id: 'm2', parent: 'site', kind: 'meter' },
+      ]),
+    );
+    const live = new Map([
+      ['d-m1', on(30)],
+      ['d-m2', on(40)],
+    ]);
+    render(<OneLine {...base({ model, live, screenStale: true })} />);
+    expect(screen.getByTestId('dg-bus-site').textContent).toBe('—');
+  });
+});

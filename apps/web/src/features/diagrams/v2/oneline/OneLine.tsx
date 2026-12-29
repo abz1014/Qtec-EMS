@@ -220,6 +220,8 @@ interface DiagramProps {
 
 type Trend = 'up' | 'down';
 
+const NO_LIVE: LiveMap = new Map();
+
 function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<string, Trend> {
   const prev = useRef(new Map<string, number>());
   const [trend, setTrend] = useState<Map<string, Trend>>(new Map());
@@ -285,10 +287,12 @@ const Diagram = memo(function Diagram({
       beside={beside}
     />
   );
+  // a screen that is not updating has no current figure: sums and bus voltages are dashes, as the plates are
+  const figures = screenStale ? NO_LIVE : live;
   /** An area's name cut to the width of its field; the whole name is on the hover title. */
   const fitted = (name: string, width: number) =>
     clip(name, Math.max(6, Math.floor(width / textW('a', fontSize, true))));
-  const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, live));
+  const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, figures));
 
   // supplies: one utility column per supply, wired to every branch it feeds
   const bySupply = new Map<string, OlBranch[]>();
@@ -409,12 +413,12 @@ const Diagram = memo(function Diagram({
     // main bus
     const bv = busVoltage(
       b.incomerDeviceId ? [b.incomerDeviceId] : b.roots.flatMap((r) => r.busDeviceIds),
-      live,
+      figures,
     );
     nodes.push(
       <g key={`${k}-b`}>
         <path className="dg-bus" d={`M${b.busX1} ${M.busY}H${b.busX2}`} />
-        <title>{busTitle(bv)}</title>
+        {!screenStale && <title>{busTitle(bv)}</title>}
         <text
           className="dg-t dg-bv"
           x={b.busX1 + 8}
@@ -425,7 +429,7 @@ const Diagram = memo(function Diagram({
           {/* the incomer's plate shows its power: the sum is written only where no plate does */}
           {b.incomerDeviceId
             ? fmtVoltText(bv.value)
-            : bv.value === null && sumKw(b.totalDeviceIds, live) === null
+            : bv.value === null && sumKw(b.totalDeviceIds, figures) === null
               ? '—'
               : `${fmtVoltText(bv.value)} · ${kwOf(b.totalDeviceIds)}`}
         </text>
@@ -450,7 +454,7 @@ const Diagram = memo(function Diagram({
       const x = it.x0 + M.fieldInset;
       const w = it.w - 2 * M.fieldInset;
       const top = y0 + M.fieldTop;
-      const bv = busVoltage(it.busDeviceIds, live);
+      const bv = busVoltage(it.busDeviceIds, figures);
       // one drop under the area: no length of bus to draw, the voltage stands beside the wire
       const single = it.busX1 === it.busX2;
       els.push(
@@ -487,7 +491,7 @@ const Diagram = memo(function Diagram({
           y={it.busY - 9}
           cls="dg-bv"
           anchor={single ? 'start' : 'end'}
-          title={busTitle(bv)}
+          title={screenStale ? undefined : busTitle(bv)}
           testId={`dg-gv-${it.id}`}
         >
           {fmtVoltText(bv.value)}
