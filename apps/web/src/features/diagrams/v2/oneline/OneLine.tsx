@@ -47,11 +47,13 @@ import { plateData, shiftText, type PlateContext, type PlateData } from './plate
 import {
   busTitle,
   busVoltage,
+  mainsVoltage,
   fmtKwText,
   fmtVoltText,
   sinceText,
   sumKw,
   voltageAlarmLine,
+  type BusVoltage,
   type LiveMap,
   type MeterBadge,
 } from './model';
@@ -303,10 +305,8 @@ const Diagram = memo(function Diagram({
       .filter((w) => w.owner === owner)
       .map((w) => w.d)
       .join('');
-  const volts = (ids: readonly string[]) => {
-    const bv = busVoltage(ids, live);
-    return bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
-  };
+  const volts = (bv: BusVoltage) =>
+    bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
 
   // the utility's temperature stands on the first supply drawn
   const firstSupply = model.branches.find((b) => b.supply && b.drawsUtility)?.key;
@@ -436,7 +436,7 @@ const Diagram = memo(function Diagram({
           `dg-gv-${it.id}`,
           single ? null : `M${it.busX1} ${it.busY}H${it.busX2}`,
           single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
-          volts(it.busDeviceIds),
+          volts(busVoltage(it.busDeviceIds, live)),
           wiresOf(it.id),
         )}
       </g>
@@ -449,6 +449,7 @@ const Diagram = memo(function Diagram({
     const onBus = mains.length
       ? mains
       : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
+    const busV = mains.length ? mainsVoltage(mains, live) : busVoltage(onBus, live);
     // without a main meter's plate the hover text has the sum too
     const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
     return (
@@ -458,7 +459,7 @@ const Diagram = memo(function Diagram({
           `dg-bus-${g.key}`,
           `M${g.busX1} ${model.busY}H${g.busX2}`,
           `M${g.busX1 - 8} ${model.busY}H${g.busX2 + 8}`,
-          volts(onBus) + sum,
+          volts(busV) + sum,
           g.branches.map((b) => wiresOf(b.key)).join(''),
         )}
         <text
@@ -468,7 +469,7 @@ const Diagram = memo(function Diagram({
           textAnchor={g.busLabel.anchor}
           style={{ fontSize: at.tagFont }}
         >
-          {busTitleText(screenStale ? null : busVoltage(onBus, live).value, g.named)}
+          {busTitleText(screenStale ? null : busV.value, g.named)}
         </text>
         {g.items.map(drop)}
       </g>

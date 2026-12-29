@@ -107,15 +107,28 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
   return { value: n ? total / n : null, n };
 }
 
+/**
+ * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none. A meter at exactly
+ * 0 V is left out while another one reads something else. The bus is at 0 V only when EVERY main meter is online and
+ * reads 0; with only zeros and a reading missing it is not known (null with n > 0): missing is never dead.
+ */
+export function mainsVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
+  const showing = ids.filter((id) => onlineOf(live, id)?.vll !== 0);
+  const rest = busVoltage(showing, live);
+  if (rest.n) return rest;
+  const zeros = busVoltage(ids, live);
+  return zeros.n < new Set(ids).size ? { value: null, n: zeros.n } : zeros;
+}
+
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);
 export const fmtVoltText = (v: number | null): string =>
   v === null ? '—' : `${fmtNumber(v, 1)} V`;
 
 /** "Bus voltage: avg of 3 meters". */
 export function busTitle(b: BusVoltage): string {
-  return b.n === 0
-    ? 'Bus voltage: no meter online'
-    : `Bus voltage: avg of ${b.n} ${b.n === 1 ? 'meter' : 'meters'}`;
+  if (b.n === 0) return 'Bus voltage: no meter online';
+  if (b.value === null) return 'Bus voltage: not known';
+  return `Bus voltage: avg of ${b.n} ${b.n === 1 ? 'meter' : 'meters'}`;
 }
 
 export type BadgeLetter = 'H' | 'M' | 'L';

@@ -852,3 +852,89 @@ describe('loose meters under the site beside buses named after transformers', ()
     ]);
   });
 });
+
+describe('a source that shows no voltage on the common bus', () => {
+  const bare = tree([
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply' },
+    { id: 'um', parent: 'u', kind: 'meter', total: true },
+    { id: 'load', parent: 'u', kind: 'meter' },
+    { id: 'pv', parent: 'site', kind: 'supply' },
+    { id: 'pvm', parent: 'pv', kind: 'meter', total: true },
+    { id: 'gen', parent: 'site', kind: 'supply' },
+    { id: 'genm', parent: 'gen', kind: 'meter', total: true },
+  ]);
+  const types: Record<string, 'solar' | 'generator'> = { pv: 'solar', gen: 'generator' };
+  const plant = {
+    ...bare,
+    nodes: bare.nodes.map((n) => (types[n.id] ? { ...n, supplyType: types[n.id] } : n)),
+  };
+  const readings = (u: MeterLive, pv: MeterLive, gen: MeterLive): LiveMap =>
+    new Map([
+      ['d-um', u],
+      ['d-pvm', pv],
+      ['d-genm', gen],
+      ['d-load', on(5, 380)],
+    ]);
+  const draw = (live: LiveMap) => {
+    const model = layoutOneLine(plant);
+    expect(model.groups).toHaveLength(1);
+    const utils = live1(model, live);
+    const bus = () => ({
+      name: utils.container.querySelector('.dg-busname')!.textContent,
+      hover: title(`dg-bus-${model.groups[0]!.key}`),
+    });
+    return { ...utils, bus };
+  };
+  const two = {
+    name: 'Main LV bus, 396 V',
+    hover: 'Bus voltage: avg of 2 meters: 396.0 V',
+  };
+
+  it('is left out of the title and the hover text, and counts again when it starts', () => {
+    const stopped = readings(on(60, 396), on(10, 396), on(0, 0));
+    const { bus, read } = draw(stopped);
+    expect(bus()).toEqual(two);
+    read(readings(on(60, 396), on(10, 396), on(20, 399)));
+    expect(bus()).toEqual({
+      name: 'Main LV bus, 397 V',
+      hover: 'Bus voltage: avg of 3 meters: 397.0 V',
+    });
+    read(stopped);
+    expect(bus()).toEqual(two);
+  });
+
+  it('still counts at a few volts', () => {
+    const { bus } = draw(readings(on(60, 396), on(10, 396), on(0, 3)));
+    expect(bus()).toEqual({
+      name: 'Main LV bus, 265 V',
+      hover: 'Bus voltage: avg of 3 meters: 265.0 V',
+    });
+  });
+
+  it('gives 0 V, not a dash, when every main meter shows 0', () => {
+    const { bus } = draw(readings(on(0, 0), on(0, 0), on(0, 0)));
+    expect(bus()).toEqual({
+      name: 'Main LV bus, 0 V',
+      hover: 'Bus voltage: avg of 3 meters: 0.0 V',
+    });
+  });
+
+  it('does not say 0 V while the utility has no reading', () => {
+    const { bus, read } = draw(readings(off, on(0, 0), on(0, 0)));
+    const unknown = { name: 'Main bus, — V', hover: 'Bus voltage: not known' };
+    expect(bus()).toEqual(unknown);
+    read(readings({ ...on(60), vll: null }, on(0, 0), on(0, 0)));
+    expect(bus()).toEqual(unknown);
+    read(readings(off, on(10, 396), on(0, 0)));
+    expect(bus()).toEqual({
+      name: 'Main LV bus, 396 V',
+      hover: 'Bus voltage: avg of 1 meter: 396.0 V',
+    });
+  });
+
+  it('gives a dash without a reading on a main meter, never the voltage of the loads', () => {
+    const { bus } = draw(readings(off, off, off));
+    expect(bus()).toEqual({ name: 'Main bus, — V', hover: 'Bus voltage: no meter online' });
+  });
+});
