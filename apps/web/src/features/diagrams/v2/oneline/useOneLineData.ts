@@ -5,6 +5,7 @@ import { request } from '@/shared/api/client';
 import { useAlarmHistory, useAlarmListPoll, useOverview } from '@/shared/api/queries';
 import { alarmsV2Api } from '@/features/alarms/v2/api';
 import { ALARM_QUERY_PREFIX } from '@/shared/alarms/frames';
+import { ALARM_POLL_FALLBACK_MS } from '@/shared/alarms/store';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { mergeLiveOverview } from '@/shared/live/meterRows';
 import { useLiveStore } from '@/shared/live/store';
@@ -39,6 +40,8 @@ export function usePagesUpTo(
     isFetchingNextPage: boolean;
     fetchNextPage: () => unknown;
     data?: { pages: unknown[] };
+    isFetching?: boolean;
+    isError?: boolean;
   },
   cap: number,
 ): void {
@@ -50,9 +53,18 @@ export function usePagesUpTo(
         `one-line diagram: alarm list capped at ${cap} pages; older alarms are not read`,
       );
   }, [hasNextPage, pages, cap]);
+  const { isFetching = false, isError = false } = q;
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && pages < cap) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages, cap]);
+    // not while the list is read again: asking for the next page then would cancel that read
+    if (!hasNextPage || isFetchingNextPage || isFetching || pages >= cap) return;
+    // after a failure the next try waits as long as a poll does
+    if (!isError) {
+      void fetchNextPage();
+      return;
+    }
+    const t = window.setTimeout(() => void fetchNextPage(), ALARM_POLL_FALLBACK_MS);
+    return () => window.clearTimeout(t);
+  }, [hasNextPage, isFetchingNextPage, isFetching, isError, fetchNextPage, pages, cap]);
 }
 
 /**
