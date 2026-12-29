@@ -11,7 +11,6 @@ import {
 import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { AlarmDto } from '@qtech-ems/contracts';
 import { SmallFaceplate, SmallFaceplateDefs, ariaLabel, fitStatus } from '@/design/faceplate';
-import type { SldName } from '@/design/icons/sldMarkup';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
@@ -20,20 +19,28 @@ import {
   METERED_STATUS,
   layoutOneLine,
   arrangeOneLine,
-  nameLines,
   SRC_MAX,
   areaName,
   clip,
   plateTopOf,
   type OlBranch,
-  type LoadIconName,
   type Measures,
+  type OlGroup,
   type OlItem,
+  type Spot,
   type Card,
   type DiagramSize,
   type OneLineModel,
 } from './layout';
-import { BREAKER, Breaker, Supply, Transformer } from './symbols';
+import {
+  breakerNames,
+  busTitleText,
+  supplyKind,
+  supplyLines,
+  transformerLines,
+  windingsOf,
+} from './labels';
+import { BREAKER, Breaker, Equipment, Transformer } from './symbols';
 import { plateData, shiftText, type PlateContext, type PlateData } from './plate';
 import {
   busTitle,
@@ -47,16 +54,6 @@ import {
   type MeterBadge,
 } from './model';
 import './oneline.css';
-
-const LOAD_ICONS: ReadonlySet<string> = new Set([
-  'motor',
-  'fan',
-  'lighting',
-  'pump',
-  'process',
-  'building',
-  'generic',
-]);
 
 /** A drawing made smaller about one of its points; at full size it is left as it is. */
 function Shrunk({ k, x, y, children }: { k: number; x: number; y: number; children: ReactNode }) {
@@ -76,10 +73,7 @@ interface MeterPlateProps extends PlateData {
   ghostId: string;
   /** Highlighted by the voltage alarm navigator. */
   hl: boolean;
-  icon?: SldName;
-  /** Room for the status beside the plate (the incomer); 0 writes it under the plate. */
-  beside?: number;
-  /** An area's own meter: the status under the plate, right of the wire that runs on downwards. */
+  /** A main meter or an area's own: the status under the plate, right of the wire that runs on downwards. */
   onWire?: boolean;
 }
 
@@ -89,7 +83,7 @@ interface MeterPlateProps extends PlateData {
  * values changed.
  */
 const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
-  const { cx, y, hl, at, beside = 0, onWire = false, statusColour, ...plate } = props;
+  const { cx, y, hl, at, onWire = false, statusColour, ...plate } = props;
   const { deviceId, name, size, ...data } = plate;
   const dead = data.state === 'lost' || data.state === 'never';
   // on whole units, so that the thin lines stay sharp at 100 %
@@ -124,16 +118,16 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
         <text
           className="dg-t dg-status"
           aria-hidden="true"
-          x={beside ? x + at.plateW + at.statusBeside : onWire ? cx + METERED_STATUS.gap : cx}
-          y={beside ? y + at.plateH / 2 + at.statusBesideDrop : y + at.plateH + at.statusBelow}
-          textAnchor={beside || onWire ? 'start' : 'middle'}
+          x={onWire ? cx + METERED_STATUS.gap : cx}
+          y={y + at.plateH + at.statusBelow}
+          textAnchor={onWire ? 'start' : 'middle'}
           style={{ fill: statusColour, fontSize: at.statusFont }}
         >
           {fitStatus(
             data.status,
             data.statusShort,
             at.statusFont,
-            beside || (onWire ? METERED_STATUS.room : at.plateW),
+            onWire ? METERED_STATUS.room : at.plateW,
           )}
         </text>
       )}
@@ -154,6 +148,79 @@ interface DiagramProps {
   /** Highest voltage reading direction memory lives here, not in the page. */
   highlightDeviceId: string | null;
   scale: number;
+}
+
+/** A name with its stored figures below it, from the baseline of the name. */
+function Named({
+  at,
+  spot,
+  name,
+  lines,
+}: {
+  at: Measures;
+  spot: Spot;
+  name: string;
+  lines: readonly string[];
+}) {
+  return (
+    <>
+      <text
+        className="dg-t dg-src"
+        x={spot.x}
+        y={spot.y}
+        textAnchor={spot.anchor}
+        style={{ fontSize: at.srcFont }}
+      >
+        {clip(name, SRC_MAX)}
+      </text>
+      {lines.map((line, i) => (
+        <text
+          key={line}
+          className="dg-t dg-sub"
+          x={spot.x}
+          y={spot.y + (i + 1) * at.detailLine}
+          textAnchor={spot.anchor}
+          style={{ fontSize: at.detailFont }}
+        >
+          {line}
+        </text>
+      ))}
+    </>
+  );
+}
+
+/** A breaker and its name. Its position is not monitored; the symbol itself says so to a screen reader. */
+function NamedBreaker({
+  at,
+  b,
+  label,
+}: {
+  at: Measures;
+  b: { cx: number; cy: number; lying: boolean; tag: Spot };
+  label: string;
+}) {
+  return (
+    <>
+      <Breaker
+        cx={b.cx}
+        cy={b.cy}
+        k={at.breakerK}
+        lying={b.lying}
+        label={label}
+        state="notMonitored"
+      />
+      <text
+        className="dg-t dg-tag"
+        aria-hidden="true"
+        x={b.tag.x}
+        y={b.tag.y}
+        textAnchor={b.tag.anchor}
+        style={{ fontSize: at.tagFont }}
+      >
+        {label}
+      </text>
+    </>
+  );
 }
 
 type Trend = 'up' | 'down';
@@ -198,22 +265,12 @@ const Diagram = memo(function Diagram({
 }: DiagramProps) {
   const ghostId = `dg-ghost-${useId().replace(/:/g, '')}`;
   const trend = useTrend(model.branches, live);
-  let nodes: JSX.Element[] = [];
   const at = MEASURES[model.size];
-  const top = at.top;
+  const names = useMemo(() => breakerNames(model), [model]);
   const size = model.size;
   const ctx: PlateContext = { live, badges, shelved, energy, screenStale, now };
-  const plate = (
-    deviceId: string,
-    name: string,
-    cx: number,
-    y: number,
-    icon: LoadIconName,
-    beside = 0,
-    onWire = false,
-  ) => (
+  const plate = (deviceId: string, name: string, cx: number, y: number, onWire = false) => (
     <MeterPlate
-      key="m"
       {...plateData(deviceId, ctx)}
       deviceId={deviceId}
       name={name}
@@ -223,8 +280,6 @@ const Diagram = memo(function Diagram({
       at={at}
       ghostId={ghostId}
       hl={highlightDeviceId === deviceId}
-      icon={(LOAD_ICONS.has(icon) ? icon : 'generic') as SldName}
-      beside={beside}
       onWire={onWire}
     />
   );
@@ -253,233 +308,122 @@ const Diagram = memo(function Diagram({
     return bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
   };
 
-  // supplies: one utility column per supply, wired to every branch it feeds
-  const bySupply = new Map<string, OlBranch[]>();
-  for (const b of model.branches)
-    if (b.supply) bySupply.set(b.supply.id, [...(bySupply.get(b.supply.id) ?? []), b]);
-  let firstUtility = true;
+  // the utility's temperature stands on the first supply drawn
+  const firstSupply = model.branches.find((b) => b.supply && b.drawsUtility)?.key;
 
-  const branchNodes = model.branches.map((b) => {
-    nodes = [];
-    const { cxI } = b;
-    const k = b.key;
-    const fed = b.supply ? (bySupply.get(b.supply.id) ?? [b]) : [b];
-    if (!model.beside && b.supply && b.drawsUtility && b.cxU !== null) {
-      const cu = b.cxU;
-      const xs = fed.map((x) => x.cxI);
-      const temp = firstUtility && tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
-      nodes.push(
-        <g key={`${k}-u`} data-testid={`dg-supply-${b.supply.id}`}>
-          <g>
-            <title>
-              {screenStale
-                ? b.supply.name
-                : `${b.supply.name}: ${kwOf(fed.flatMap((x) => x.totalDeviceIds))}${temp}`}
-            </title>
-            <Supply cx={cu - 1} cy={2 + top.utility / 2} size={top.utility} />
-            <text
-              className="dg-t dg-src"
-              x={cu + top.utility / 2 + 9}
-              y={top.utilityNameY}
-              style={{ fontSize: at.srcFont }}
-            >
-              {clip(b.supply.name, SRC_MAX)}
-            </text>
+  /** What stands above a bus for one branch: supply, transformer, breaker and main meter. */
+  const head = (b: OlBranch) => {
+    const { cxI, head: h, supply: s, transformer: t } = b;
+    const id = b.incomerDeviceId;
+    const dir = id ? (trend.get(id) ?? 'up') : 'up';
+    // the voltage arrow stands to the right of the main meter's plate
+    const trendX = cxI + at.plateW / 2 + 8 * at.arrowK;
+    const trendY = model.incomerTop + 8 * at.arrowK;
+    const temp = b.key === firstSupply && tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
+    // one supply over several transformers has the sum of them all
+    const fed = () =>
+      model.branches.filter((o) => o.supply?.id === s?.id).flatMap((o) => o.totalDeviceIds);
+    return (
+      <g key={b.key}>
+        {h.wires.map((d) => (
+          <path key={d} className="dg-w" d={d} />
+        ))}
+        {s && b.drawsUtility && (h.picture || h.supplyLabel) && (
+          <g data-testid={`dg-supply-${s.id}`}>
+            <title>{screenStale ? s.name : `${s.name}: ${kwOf(fed())}${temp}`}</title>
+            {h.picture && (
+              <g className="dg-eq">
+                <Equipment kind={supplyKind(s)} cx={h.picture.cx} y={h.picture.y} k={h.picture.k} />
+              </g>
+            )}
+            {h.supplyLabel && (
+              <Named at={at} spot={h.supplyLabel} name={s.name} lines={supplyLines(s)} />
+            )}
           </g>
-          <path
-            className="dg-w"
-            d={`M${cu} ${top.utility + 2}V${top.supplyY}M${Math.min(...xs, cu)} ${top.supplyY}H${Math.max(...xs, cu)}`}
-          />
-        </g>,
-      );
-      firstUtility = false;
-    }
-    if (model.beside && b.supply) {
-      // utility, transformer and main breaker in a line that ends at the main meter's left side
-      const midY = model.incomerTop + at.plateH / 2;
-      const left = cxI - at.plateW / 2;
-      const r = top.r;
-      const step = top.c2 - top.c1;
-      // the transformer's name, up to 104 wide under it, must end before the plate
-      const tx = left - 62;
-      const ux = tx - 112;
-      const under = (name: string, x: number) =>
-        nameLines(name, 104, at.srcFont).map((line, i) => (
-          <text
-            key={i}
-            className="dg-t dg-src"
-            x={x}
-            y={midY + top.utility / 2 + 13 + i * (at.srcFont + 2)}
-            textAnchor="middle"
-            style={{ fontSize: at.srcFont }}
-          >
-            {line}
-          </text>
-        ));
-      const temp = tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
-      const t = b.transformer;
-      const after = t ? tx + step / 2 + r : ux + top.utility / 2;
-      // to the plate's side; without a main meter up to the wire down to the bus
-      const to = b.incomerDeviceId ? left : cxI;
-      nodes.push(
-        <path key={`${k}-h`} className="dg-w" d={`M${ux + top.utility / 2} ${midY}H${to}`} />,
-        <g key={`${k}-u`} data-testid={`dg-supply-${b.supply.id}`}>
-          <title>
-            {screenStale ? b.supply.name : `${b.supply.name}: ${kwOf(b.totalDeviceIds)}${temp}`}
-          </title>
-          <Supply cx={ux} cy={midY} size={top.utility} />
-          {under(b.supply.name, ux)}
-        </g>,
-      );
-      if (t)
-        nodes.push(
-          <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
-            <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
-            <Transformer cx={tx} cy={midY} r={r} step={step} lying />
-            {under(t.name, tx)}
-          </g>,
-        );
-      const mid = (after + left) / 2;
-      nodes.push(<Breaker key={`${k}-ib`} cx={mid} cy={midY} k={at.symbols} lying />);
-      if (b.incomerDeviceId)
-        nodes.push(
-          <path
-            key={`${k}-d`}
-            className="dg-w"
-            d={`M${cxI} ${model.incomerTop + at.plateH}V${model.busY}`}
-          />,
-        );
-      else nodes.push(<path key={`${k}-w`} className="dg-w" d={`M${cxI} ${midY}V${model.busY}`} />);
-    } else if (b.supply || b.transformer || b.incomerDeviceId) {
-      // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
-      if (b.supply)
-        nodes.push(
-          <path key={`${k}-t0`} className="dg-w" d={`M${cxI} ${top.supplyY}V${top.c1 - top.r}`} />,
-        );
-      if (b.transformer) {
-        const t = b.transformer;
-        nodes.push(
-          <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
-            <g>
-              <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
-              <Transformer cx={cxI} cy={(top.c1 + top.c2) / 2} r={top.r} step={top.c2 - top.c1} />
-              <text
-                className="dg-t dg-src"
-                x={cxI + top.r + 10}
-                y={top.transformerNameY}
-                style={{ fontSize: at.srcFont }}
-              >
-                {clip(t.name, SRC_MAX)}
-              </text>
-            </g>
-            <path className="dg-w" d={`M${cxI} ${top.c2 + top.r}V${model.busY}`} />
-          </g>,
-        );
-      } else
-        nodes.push(
-          <path key={`${k}-w`} className="dg-w" d={`M${cxI} ${top.c1 - top.r}V${model.busY}`} />,
-        );
-    }
-    // incomer
-    // a branch fed by nothing that is drawn (no supply, transformer or main meter) is its bus alone
-    if (!model.beside && (b.supply || b.transformer || b.incomerDeviceId))
-      nodes.push(
-        <Breaker key={`${k}-ib`} cx={cxI} cy={top.mainBreaker + BREAKER.h / 2} k={at.symbols} />,
-      );
-    if (b.incomerDeviceId) {
-      const id = b.incomerDeviceId;
-      const t = trend.get(id) ?? 'up';
-      // the voltage arrow stands to the right of the incomer's plate
-      const trendX = cxI + at.plateW / 2 + 8 * at.symbols;
-      const trendY = model.incomerTop + 8 * at.symbols;
-      nodes.push(
-        <g key={`${k}-i`}>
-          {plate(
-            id,
-            b.incomerName,
-            cxI,
-            model.incomerTop,
-            'building',
-            b.x1 - cxI - at.plateW / 2 - at.statusBeside,
-          )}
-          <g className={`dg-trend ${t}`} data-testid={`dg-trend-${id}`}>
-            <title>{t === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
-            <Shrunk k={at.symbols} x={trendX} y={trendY}>
-              <rect
-                x={trendX}
-                y={trendY}
-                width={26}
-                height={26}
-                rx={3}
-                fill="#f6f7f8"
-                stroke="#cfd4d9"
-              />
-              <path
-                className="dg-arr"
-                d={`M${trendX + 7} ${trendY + 19}v-11m-3.5 4 3.5-4 3.5 4`}
-                fill="none"
-                strokeWidth={2.2}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                transform={t === 'up' ? undefined : `translate(0 ${2 * trendY + 27}) scale(1 -1)`}
-              />
-              <path
-                d={`M${trendX + 13} ${trendY + 8}l3 11 3-11 3 11`}
-                fill="none"
-                stroke="#7a838c"
-                strokeWidth={1.6}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </Shrunk>
-          </g>
-        </g>,
-      );
-    }
-    // main bus; without a main meter's plate the hover text has the sum too
-    const onBus = b.incomerDeviceId ? [b.incomerDeviceId] : b.roots.flatMap((r) => r.busDeviceIds);
-    const sum = b.incomerDeviceId ? '' : ` · Sum: ${kwOf(b.totalDeviceIds)}`;
-    nodes.push(
-      <g key={`${k}-b`}>
-        {bus(
-          `dg-bus-${b.key}`,
-          `M${b.busX1} ${model.busY}H${b.busX2}`,
-          `M${b.busX1 - 8} ${model.busY}H${b.busX2 + 8}`,
-          volts(onBus) + sum,
-          wiresOf(b.key),
         )}
-      </g>,
+        {t && h.transformer && (
+          <g data-testid={`dg-transformer-${t.id}`}>
+            <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
+            <Transformer {...h.transformer} {...windingsOf(t)} />
+            {h.transformerLabel && (
+              <Named at={at} spot={h.transformerLabel} name={t.name} lines={transformerLines(t)} />
+            )}
+          </g>
+        )}
+        {h.breaker && (
+          <NamedBreaker at={at} b={h.breaker} label={names.get(`branch:${b.key}`) ?? ''} />
+        )}
+        {id && (
+          <>
+            {plate(id, b.incomerName, cxI, model.incomerTop, true)}
+            <g className={`dg-trend ${dir}`} data-testid={`dg-trend-${id}`}>
+              <title>{dir === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
+              <Shrunk k={at.arrowK} x={trendX} y={trendY}>
+                <rect
+                  x={trendX}
+                  y={trendY}
+                  width={26}
+                  height={26}
+                  rx={3}
+                  fill="#f6f7f8"
+                  stroke="#cfd4d9"
+                />
+                <path
+                  className="dg-arr"
+                  d={`M${trendX + 7} ${trendY + 19}v-11m-3.5 4 3.5-4 3.5 4`}
+                  fill="none"
+                  strokeWidth={2.2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  transform={
+                    dir === 'up' ? undefined : `translate(0 ${2 * trendY + 27}) scale(1 -1)`
+                  }
+                />
+                <path
+                  d={`M${trendX + 13} ${trendY + 8}l3 11 3-11 3 11`}
+                  fill="none"
+                  stroke="#7a838c"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </Shrunk>
+            </g>
+          </>
+        )}
+      </g>
     );
-    return nodes;
-  });
+  };
 
   // drops
   const drop = (it: OlItem) => {
     const n = it.node;
     const { cx, y0 } = it;
-    const els: JSX.Element[] = [];
     const id = n.deviceId;
-    if (it.kind === 'leaf' && it.side) {
-      // wrapped columns: a short wire from the vertical bus, the breaker lying on it
-      const { dir, spineX } = it.side;
-      const edge = cx - (dir * at.plateW) / 2;
-      const mid = (spineX + edge) / 2;
-      const midY = y0 + at.plateTop + at.plateH / 2;
-      els.push(<path key="w" className="dg-w" d={`M${spineX} ${midY}H${edge}`} />);
-      els.push(<Breaker key="br" cx={mid} cy={midY} k={at.symbols} lying />);
-      if (id) els.push(plate(id, n.name, cx, y0 + at.plateTop, n.icon));
-    } else if (it.kind === 'leaf') {
-      els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${y0 + at.plateTop}`} />);
-      els.push(<Breaker key="br" cx={cx} cy={y0 + at.breaker + BREAKER.h / 2} k={at.symbols} />);
-      if (id) els.push(plate(id, n.name, cx, y0 + at.plateTop, n.icon));
-    } else {
-      // one drop under the area: no length of bus to draw, its voltage is on the wire
-      const single = it.busX1 === it.busX2;
-      const name = areaName(it, at);
-      els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${it.busY}`} />);
-      els.push(<Breaker key="br" cx={cx} cy={y0 + at.breaker + BREAKER.h / 2} k={at.symbols} />);
-      els.push(
-        <g key="gn" data-testid={`dg-gn-${it.id}`}>
+    const breaker = (
+      <>
+        <path className="dg-w" d={it.wire} />
+        <NamedBreaker at={at} b={it.breaker} label={names.get(it.id) ?? ''} />
+      </>
+    );
+    if (it.kind === 'leaf')
+      return (
+        <g key={it.id}>
+          {breaker}
+          {id && plate(id, n.name, cx, y0 + at.plateTop)}
+        </g>
+      );
+    // one drop under the area: no length of bus to draw, its voltage is on the wire
+    const single = it.busX1 === it.busX2;
+    const name = areaName(it, at);
+    // one drop: under the breaker and, with a plate of its own, under that plate's status
+    const from = id
+      ? y0 + at.groupPlateTop + at.plateH + at.statusBelow
+      : it.breaker.cy + (BREAKER.h * at.breakerK) / 2 + 2;
+    return (
+      <g key={it.id}>
+        {breaker}
+        <g data-testid={`dg-gn-${it.id}`}>
           <title>{screenStale ? n.name : `${n.name}: ${kwOf(it.sumDeviceIds)}`}</title>
           <text className="dg-t dg-gn" x={name.x} y={name.y} style={{ fontSize: at.font }}>
             {name.lines.map((line, i) => (
@@ -488,26 +432,49 @@ const Diagram = memo(function Diagram({
               </tspan>
             ))}
           </text>
-        </g>,
-      );
-      if (id) els.push(plate(id, n.name, cx, y0 + plateTopOf(it, at), n.icon, 0, true));
-      // one drop: under the breaker and, with a plate of its own, under that plate's status
-      const from =
-        y0 +
-        (id
-          ? at.groupPlateTop + at.plateH + at.statusBelow
-          : at.breaker + BREAKER.h * at.symbols + 2);
-      els.push(
-        bus(
+        </g>
+        {id && plate(id, n.name, cx, y0 + plateTopOf(it, at), true)}
+        {bus(
           `dg-gv-${it.id}`,
           single ? null : `M${it.busX1} ${it.busY}H${it.busX2}`,
           single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
           volts(it.busDeviceIds),
           wiresOf(it.id),
-        ),
-      );
-    }
-    return <g key={it.id}>{els}</g>;
+        )}
+      </g>
+    );
+  };
+
+  /** One bus: what feeds it, the bus with its name and voltage, then what hangs from it. */
+  const group = (g: OlGroup) => {
+    const mains = g.branches.flatMap((b) => (b.incomerDeviceId ? [b.incomerDeviceId] : []));
+    const onBus = mains.length
+      ? mains
+      : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
+    // without a main meter's plate the hover text has the sum too
+    const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
+    return (
+      <g key={g.key}>
+        {g.branches.map(head)}
+        {bus(
+          `dg-bus-${g.key}`,
+          `M${g.busX1} ${model.busY}H${g.busX2}`,
+          `M${g.busX1 - 8} ${model.busY}H${g.busX2 + 8}`,
+          volts(onBus) + sum,
+          g.branches.map((b) => wiresOf(b.key)).join(''),
+        )}
+        <text
+          className="dg-t dg-busname"
+          x={g.busLabel.x}
+          y={g.busLabel.y}
+          textAnchor={g.busLabel.anchor}
+          style={{ fontSize: at.tagFont }}
+        >
+          {busTitleText(screenStale ? null : busVoltage(onBus, live).value, g.named)}
+        </text>
+        {g.items.map(drop)}
+      </g>
+    );
   };
   return (
     <svg
@@ -526,13 +493,8 @@ const Diagram = memo(function Diagram({
       {model.wires.map((w) => (
         <path key={w.key} className="dg-bus" d={w.d} />
       ))}
-      {/* branch by branch, left to right: the order of the tab stops */}
-      {model.branches.map((b, i) => (
-        <g key={b.key}>
-          {branchNodes[i]}
-          {b.items.map(drop)}
-        </g>
-      ))}
+      {/* bus by bus, its main meters first: the order of the tab stops */}
+      {model.groups.map(group)}
     </svg>
   );
 });
@@ -748,7 +710,7 @@ export function OneLine({
     const view = a.getBoundingClientRect();
     let hit = false;
     body.current
-      ?.querySelectorAll('.dg-zoom button,.dg-svg .dg-t,.dg-svg svg svg,.dg-svg .dg-hit')
+      ?.querySelectorAll('.dg-zoom button,.dg-svg .dg-t,.dg-svg .dg-eq,.dg-svg .dg-hit')
       .forEach((e) => {
         let r: { left: number; right: number; top: number; bottom: number } =
           e.getBoundingClientRect();
@@ -965,7 +927,19 @@ export function OneLine({
         </div>
       </div>
       <div className="dg-foot">
-        Power and current are live. Energy this shift is updated about every 5 minutes.
+        <span className="dg-key">
+          <svg width="14" height="26" viewBox={`0 0 ${BREAKER.w} ${BREAKER.h}`} aria-hidden="true">
+            <Breaker
+              cx={BREAKER.w / 2}
+              cy={BREAKER.h / 2}
+              k={1}
+              label="Breaker"
+              state="notMonitored"
+            />
+          </svg>
+          Position not monitored
+        </span>
+        <span>Power and current are live. Energy this shift is updated about every 5 minutes.</span>
       </div>
       <div
         className="dg-tip"

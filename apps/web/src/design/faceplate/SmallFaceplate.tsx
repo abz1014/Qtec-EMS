@@ -1,7 +1,7 @@
 import { memo, useId } from 'react';
 import './faceplate.css';
-import { ghostPath, isNarrow, litPath, placesOf } from './digits';
-import { CELLS, PLACES, PLATE_COLOURS as C, type DigitGeometry } from './look';
+import { ghostPath, litPath } from './digits';
+import { CELLS, PLATE_COLOURS as C, type DigitGeometry } from './look';
 import type { MeterFaceplateProps } from './MeterFaceplate';
 import {
   displayName,
@@ -9,37 +9,36 @@ import {
   formatRow,
   hoverText,
   isDead,
-  minNameWidth,
   textWidth,
   type PlatePriority,
+  type PlateState,
   type RowUnit,
 } from './text';
-import { SLD_SVG } from '@/design/icons/sldMarkup';
 import { fmtNumber } from '@/shared/lib/format';
 
 /**
- * The two small sizes of the meter faceplate, for a diagram of a large plant. The same plate as the large one, each
- * row on one line, drawn in its own pixels (1 unit = 1 px at 100 %), not scaled down from the large drawing.
+ * The diagram sizes of the meter faceplate, in the look of the owner's one-line design: light label column, dark
+ * digit panel with nine cells. Drawn in their own pixels (1 unit = 1 px at 100 %).
  */
-export type SmallPlateSize = 's' | 'm';
+export type SmallPlateSize = 's' | 'm' | 'l';
 
 interface SmallSpec {
   width: number;
   height: number;
   radius: number;
-  name: { size: number; y: number };
+  name: { size: number; x: number; y: number };
   badge: { cx: number; cy: number; r: number };
   lamp: { cx: number; cy: number; r: number };
-  icon: number;
+  /** the short status word left of the lamp */
+  word: { size: number; y: number };
   teal: number;
-  /** tops and heights of the three rows; the energy row is the taller one, for its two lines of text */
+  /** tops and heights of the three rows; the energy row has two lines of text */
   rows: readonly [number, number, number];
   rowH: readonly [number, number, number];
   label: { x: number; w: number };
   panel: { x: number; w: number };
-  /** font sizes: the row's letter (P and I, then E), its unit, "This shift" */
+  /** font sizes: the row's letter, its unit, "This shift" */
   letter: number;
-  eLetter: number;
   unit: number;
   shift: number;
   letterX: number;
@@ -53,25 +52,47 @@ interface SmallSpec {
   eBase: number;
   shiftBase: number;
   digits: DigitGeometry;
-  narrow: DigitGeometry;
 }
 
 export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
+  l: {
+    width: 207,
+    height: 138,
+    radius: 6.8,
+    name: { size: 10.6, x: 9.4, y: 17.6 },
+    badge: { cx: 12.5, cy: 14, r: 6 },
+    lamp: { cx: 194.4, cy: 14.2, r: 2.8 },
+    word: { size: 8, y: 17 },
+    teal: 24.6,
+    rows: [29.6, 62.8, 96],
+    rowH: [32, 32, 32.6],
+    label: { x: 6.4, w: 65.2 },
+    panel: { x: 71.6, w: 129 },
+    letter: 12,
+    unit: 9.6,
+    shift: 8,
+    letterX: 14,
+    unitX: 30.6,
+    shiftX: 14,
+    base: 21.2,
+    eBase: 15,
+    shiftBase: 29,
+    digits: { right: 198.6, w: 10, h: 20, t: 1.8, pitch: 13.4 },
+  },
   m: {
     width: 156,
     height: 96,
     radius: 7,
-    name: { size: 12, y: 14 },
+    name: { size: 12, x: 7, y: 14 },
     badge: { cx: 11, cy: 10, r: 6 },
     lamp: { cx: 147, cy: 10, r: 3.5 },
-    icon: 12,
+    word: { size: 9, y: 13.5 },
     teal: 18,
     rows: [21, 42, 63],
     rowH: [20, 20, 32],
-    label: { x: 4, w: 68 },
-    panel: { x: 74, w: 78 },
-    letter: 13,
-    eLetter: 12,
+    label: { x: 4, w: 62 },
+    panel: { x: 66, w: 86 },
+    letter: 12,
     unit: 10,
     shift: 9.5,
     letterX: 9,
@@ -80,24 +101,22 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
     base: 14.5,
     eBase: 13,
     shiftBase: 29.2,
-    digits: { right: 149.5, w: 9, h: 16, t: 2, pitch: 12 },
-    narrow: { right: 149.2, w: 6, h: 16, t: 1.5, pitch: 8.4 },
+    digits: { right: 151, w: 7, h: 14, t: 1.4, pitch: 9.4 },
   },
   s: {
     width: 128,
     height: 80,
     radius: 6,
-    name: { size: 11, y: 12 },
+    name: { size: 11, x: 6, y: 12 },
     badge: { cx: 9, cy: 8.5, r: 5.5 },
     lamp: { cx: 120.5, cy: 8.5, r: 3 },
-    icon: 11,
+    word: { size: 8.5, y: 11.5 },
     teal: 15,
     rows: [17, 35, 53],
     rowH: [17, 17, 26],
     label: { x: 3, w: 56 },
-    panel: { x: 61, w: 64 },
+    panel: { x: 59, w: 66 },
     letter: 11,
-    eLetter: 10,
     unit: 9,
     shift: 9,
     letterX: 6,
@@ -106,8 +125,7 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
     base: 12.5,
     eBase: 9.5,
     shiftBase: 24,
-    digits: { right: 123.5, w: 7, h: 12, t: 1.8, pitch: 10 },
-    narrow: { right: 123, w: 5, h: 12, t: 1.3, pitch: 7 },
+    digits: { right: 124, w: 5.2, h: 12, t: 1.3, pitch: 7 },
   },
 };
 
@@ -120,26 +138,23 @@ const ROWS = [
   { key: 'e', letter: 'E', unit: 'kWh' },
 ] as const;
 
-/** Places of a narrow row: six to nine. */
-const PLACE_COUNTS = Array.from({ length: CELLS - PLACES + 1 }, (_, i) => PLACES + i);
+/** The one short word of the title; the full status is written outside the plate. */
+function titleWord(state: PlateState, alarm: boolean): string {
+  if (isDead(state)) return 'Offline';
+  if (alarm) return 'Alarm';
+  return state === 'late' ? 'Late' : 'Live';
+}
 
-const ghostName = (ghostId: string, size: SmallPlateSize, narrow: boolean, places: number) =>
-  `${ghostId}-${size}-${narrow ? 'narrow-' : ''}${places}`;
+const ghostName = (ghostId: string, size: SmallPlateSize) => `${ghostId}-${size}`;
 
-/** The unlit segments of one small size, once per page, in the `<defs>` of the svg that draws the plates. */
+/** The unlit segments of one size, once per page, in the `<defs>` of the svg that draws the plates. */
 export function SmallFaceplateDefs({ ghostId, size }: { ghostId: string; size: SmallPlateSize }) {
-  const spec = SMALL_PLATES[size];
-  const shapes = [
-    { narrow: false, places: PLACES, geom: spec.digits },
-    ...PLACE_COUNTS.map((places) => ({ narrow: true, places, geom: spec.narrow })),
-  ];
   return (
-    <>
-      {shapes.map(({ narrow, places, geom }) => {
-        const id = ghostName(ghostId, size, narrow, places);
-        return <path key={id} id={id} d={ghostPath(geom, places)} fill={C.unlit} />;
-      })}
-    </>
+    <path
+      id={ghostName(ghostId, size)}
+      d={ghostPath(SMALL_PLATES[size].digits, CELLS)}
+      fill={C.unlit}
+    />
   );
 }
 
@@ -165,7 +180,7 @@ function Plate(props: SmallFaceplateProps) {
   const hollow = state === 'late';
   const value = { p: props.kw, i: props.amps, e: props.kwh };
   const shown = ROWS.map((r) => {
-    const f = formatRow(dead ? null : value[r.key], r.unit as RowUnit);
+    const f = formatRow(dead ? null : value[r.key], r.unit as RowUnit, 2);
     const fill =
       f.text === '----'
         ? C.dashes
@@ -174,14 +189,15 @@ function Plate(props: SmallFaceplateProps) {
           : C.green;
     return { ...r, ...f, fill };
   });
-  const narrow = isNarrow(shown.map((r) => r.text));
-  const geom = narrow ? s.narrow : s.digits;
+  const geom = s.digits;
 
-  const nameX = priority ? s.badge.cx + s.badge.r + 3 : s.label.x + 3;
-  const nameEnd = s.lamp.cx - s.lamp.r - 3;
-  // the name keeps its room first: the icon only where eight characters still fit beside it
-  const showIcon = !!props.icon && nameEnd - nameX - s.icon - 3 >= minNameWidth(name, s.name.size);
-  const textX = showIcon ? nameX + s.icon + 3 : nameX;
+  const nameX = priority ? s.badge.cx + s.badge.r + 3 : s.name.x;
+  const word = titleWord(state, !!priority);
+  const wordEnd = s.lamp.cx - s.lamp.r - 3;
+  // the name takes the room left of the word
+  const nameRoom = Math.max(wordEnd - textWidth(word, s.word.size) - 4 - nameX, 0);
+  // drawn bold, a little wider than the measured weights
+  const nameSize = s.name.size * 1.04;
 
   return (
     <g className="fp" data-testid="faceplate" data-state={state} data-size={size}>
@@ -205,31 +221,19 @@ function Plate(props: SmallFaceplateProps) {
           stroke={priority ? ALARM_FRAME[priority] : C.frame}
           strokeWidth={priority ? 2 : 1.5}
         />
-        {showIcon && (
-          <g
-            data-part="icon"
-            data-icon={props.icon}
-            transform={`translate(${nameX} ${s.name.y - s.icon + 2})`}
-            dangerouslySetInnerHTML={{
-              __html: SLD_SVG[props.icon!]
-                .replace('width="48" height="48"', `width="${s.icon}" height="${s.icon}"`)
-                .replaceAll('#111', C.status),
-            }}
-          />
-        )}
         <clipPath id={clipId}>
-          <rect x={textX} y={0} width={Math.max(nameEnd - textX, 0)} height={s.teal} />
+          <rect x={nameX} y={0} width={nameRoom} height={s.teal} />
         </clipPath>
         <text
           data-part="name"
-          x={textX}
+          x={nameX}
           y={s.name.y}
           fontSize={s.name.size}
-          fontWeight={600}
+          fontWeight={700}
           fill={C.name}
           clipPath={`url(#${clipId})`}
         >
-          {fitName(name, s.name.size, nameEnd - textX)}
+          {fitName(name, nameSize, nameRoom)}
         </text>
         {priority && (
           <g data-part="badge">
@@ -246,6 +250,17 @@ function Plate(props: SmallFaceplateProps) {
             </text>
           </g>
         )}
+        <text
+          data-part="live"
+          x={wordEnd}
+          y={s.word.y}
+          fontSize={s.word.size}
+          fontWeight={600}
+          textAnchor="end"
+          fill={C.status}
+        >
+          {word}
+        </text>
         <circle
           data-part="lamp"
           cx={s.lamp.cx}
@@ -261,6 +276,8 @@ function Plate(props: SmallFaceplateProps) {
           const energy = r.key === 'e';
           const h = s.rowH[i]!;
           const top = y + (h - geom.h) / 2;
+          // only the bottom corners of the plate's panels are round
+          const rx = i === 2 ? 2.6 : 0.5;
           const base = y + (energy ? s.eBase : s.base);
           return (
             <g key={r.key}>
@@ -270,7 +287,7 @@ function Plate(props: SmallFaceplateProps) {
                 y={y}
                 width={s.label.w}
                 height={h}
-                rx={2}
+                rx={rx}
                 fill={C.labelPanel}
               />
               <rect
@@ -279,18 +296,12 @@ function Plate(props: SmallFaceplateProps) {
                 y={y}
                 width={s.panel.w}
                 height={h}
-                rx={2}
+                rx={rx}
                 fill={C.digitPanel}
               />
-              <use href={`#${ghostName(ghostId, size, narrow, placesOf(r.text))}`} y={top} />
+              <use href={`#${ghostName(ghostId, size)}`} y={top} />
               <path data-row={r.key} d={litPath(r.text, geom, top)} fill={r.fill} />
-              <text
-                x={s.letterX}
-                y={base}
-                fontSize={energy ? s.eLetter : s.letter}
-                fontWeight={700}
-                fill={C.label}
-              >
+              <text x={s.letterX} y={base} fontSize={s.letter} fontWeight={800} fill={C.label}>
                 {r.letter}
               </text>
               <text

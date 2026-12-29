@@ -172,17 +172,22 @@ const MEGA: Record<RowUnit, string> = { kW: 'MW', A: 'kA', kWh: 'MWh' };
 const cellsOf = (text: string) => text.replace('.', '').length;
 
 /**
- * One value row: digits (no thousands comma) and unit. One decimal (owner, 2026-12-29). A value too long for the nine
- * cells first loses the decimal, then is shown in MW, kA or MWh. A digit is never cut; a missing value is `----`.
+ * One value row: digits (no thousands comma) and unit. One decimal (owner, 2026-12-29); the diagram plate asks for
+ * two. A value too long for the nine cells loses decimals one by one, then is shown in MW, kA or MWh. A digit is
+ * never cut; a missing value is `----`.
  */
-export function formatRow(value: number | null, unit: RowUnit): { text: string; unit: string } {
+export function formatRow(
+  value: number | null,
+  unit: RowUnit,
+  most = 1,
+): { text: string; unit: string } {
   if (value === null || !Number.isFinite(value)) return { text: DASHES, unit };
   const plain = (v: number, decimals: number) => fmtNumber(v, decimals).replaceAll(',', '');
   for (const [v, u] of [
     [value, unit],
     [value / 1000, MEGA[unit]],
   ] as const) {
-    for (const decimals of [1, 0]) {
+    for (let decimals = most; decimals >= 0; decimals--) {
       const text = plain(v, decimals);
       if (cellsOf(text) <= CELLS) return { text, unit: u };
     }
