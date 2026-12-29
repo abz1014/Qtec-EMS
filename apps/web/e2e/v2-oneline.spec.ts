@@ -58,7 +58,7 @@ test.describe('v2 one-line diagram', () => {
     await expect(tip).toContainText('Voltage L-L');
     await expect(tip).toContainText('Click to open device page');
     const id = await meter.getAttribute('data-device');
-    await meter.focus();
+    await meter.locator('.dg-hit').focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(new RegExp(`/diagrams/device/${id}`));
   });
@@ -88,13 +88,13 @@ test.describe('v2 one-line diagram', () => {
     await page.goto(PAGE);
     const svg = page.getByRole('group', { name: 'One-line diagram' });
     await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
-    // on a laptop "Fit" stops at the smallest scale: a plate 149 px wide, the compact look
+    // on a laptop "Fit" stops at the smallest scale: a plate 144 px wide, the compact look
     await expect(svg).toHaveAttribute('data-plate', 'compact');
     const scale = () =>
       svg.evaluate(
         (el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width,
       );
-    expect(await scale()).toBeCloseTo(0.62, 2);
+    expect(await scale()).toBeCloseTo(0.6, 2);
     await page.getByRole('button', { name: '100%' }).click();
     await expect(svg).toHaveAttribute('data-plate', 'diagram');
     expect(await scale()).toBeCloseTo(1, 2);

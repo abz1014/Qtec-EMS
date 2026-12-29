@@ -151,6 +151,8 @@
 }
 .dg-meter {
   cursor: pointer;
+}
+.dg-hit:focus {
   outline: none;
 }
 .dg-meter.dg-static {
@@ -161,7 +163,7 @@
   stroke-width: 3;
 }
 .dg-meter:hover .dg-ring,
-.dg-meter:focus-visible .dg-ring {
+.dg-hit:focus-visible + .dg-ring {
   stroke: var(--info);
   stroke-width: 1.6;
 }

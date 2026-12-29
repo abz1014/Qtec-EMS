@@ -171,7 +171,10 @@ describe('OneLine', () => {
     expect(dead.querySelector('[data-part="status"], title')?.textContent).toContain(
       'Comm lost since',
     );
-    expect(dead.getAttribute('aria-label')).toContain('Comm lost since');
+    // the link is the empty rectangle over the plate, so that its name is not compared with the drawn letters
+    const link = dead.querySelector('.dg-hit[role="link"]')!;
+    expect(link.getAttribute('aria-label')).toContain('Comm lost since');
+    expect(link.getAttribute('tabindex')).toBe('0');
     expect([...dead.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill'))).toEqual(
       Array(dead.querySelectorAll('path[data-row]').length).fill('#7C8B8F'),
     );

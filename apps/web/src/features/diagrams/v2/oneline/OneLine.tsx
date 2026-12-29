@@ -155,17 +155,22 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
   const dead = data.state === 'lost' || data.state === 'never';
   const x = cx - M.plateW / 2;
   return (
-    <g
-      className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`}
-      data-device={deviceId}
-      tabIndex={0}
-      role="link"
-      aria-label={ariaLabel({ ...data, name }, 'Open device page')}
-    >
+    <g className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`} data-device={deviceId}>
       <g transform={`translate(${x} ${y})${size === 'full' ? ` scale(${FULL_SCALE})` : ''}`}>
         <MeterFaceplate {...data} name={name} size={size} deviceId={deviceId} />
       </g>
-      <rect className="dg-hit" x={x} y={y} width={M.plateW} height={M.plateH} fill="transparent" />
+      {/* the link is the empty rectangle over the plate: its name is a sentence, not the letters drawn under it */}
+      <rect
+        className="dg-hit"
+        x={x}
+        y={y}
+        width={M.plateW}
+        height={M.plateH}
+        fill="transparent"
+        tabIndex={0}
+        role="link"
+        aria-label={ariaLabel({ ...data, name }, 'Open device page')}
+      />
       <rect
         className="dg-ring"
         x={x - 3}
