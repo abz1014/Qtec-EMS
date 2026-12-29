@@ -24,6 +24,8 @@ import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
 import {
   MEASURES,
+  layoutOneLine,
+  nameLines,
   SRC_MAX,
   areaName,
   clip,
@@ -288,7 +290,7 @@ const Diagram = memo(function Diagram({
     const { cxI } = b;
     const k = b.key;
     const fed = b.supply ? (bySupply.get(b.supply.id) ?? [b]) : [b];
-    if (b.supply && b.drawsUtility && b.cxU !== null) {
+    if (!model.beside && b.supply && b.drawsUtility && b.cxU !== null) {
       const cu = b.cxU;
       const xs = fed.map((x) => x.cxI);
       const temp = firstUtility && tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
@@ -318,51 +320,131 @@ const Diagram = memo(function Diagram({
       );
       firstUtility = false;
     }
-    // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
-    if (b.supply)
-      nodes.push(
-        <path key={`${k}-t0`} className="dg-w" d={`M${cxI} ${top.supplyY}V${top.c1 - top.r}`} />,
-      );
-    if (b.transformer) {
+    if (model.beside && b.supply) {
+      // utility, transformer and main breaker in a line that ends at the main meter's left side
+      const midY = model.incomerTop + at.plateH / 2;
+      const left = cxI - at.plateW / 2;
+      const r = top.r;
+      const step = top.c2 - top.c1;
+      // the transformer's name, up to 104 wide under it, must end before the plate
+      const tx = left - 62;
+      const ux = tx - 112;
+      const under = (name: string, x: number) =>
+        nameLines(name, 104, at.srcFont).map((line, i) => (
+          <text
+            key={i}
+            className="dg-t dg-src"
+            x={x}
+            y={midY + top.utility / 2 + 13 + i * at.nameLine}
+            textAnchor="middle"
+            style={{ fontSize: at.srcFont }}
+          >
+            {line}
+          </text>
+        ));
+      const temp = tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
       const t = b.transformer;
+      const after = t ? tx + step / 2 + r : ux + top.utility / 2;
       nodes.push(
-        <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
-          <g>
-            <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
-            <circle cx={cxI} cy={top.c1} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
-            <circle cx={cxI} cy={top.c2} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
-            <text
-              className="dg-t dg-src"
-              x={cxI + top.r + 10}
-              y={top.transformerNameY}
-              style={{ fontSize: at.srcFont }}
-            >
-              {clip(t.name, SRC_MAX)}
-            </text>
-          </g>
-          <path className="dg-w" d={`M${cxI} ${top.c2 + top.r}V${at.busY}`} />
+        <path key={`${k}-h`} className="dg-w" d={`M${ux + top.utility / 2} ${midY}H${left}`} />,
+        <g key={`${k}-u`} data-testid={`dg-supply-${b.supply.id}`}>
+          <title>
+            {screenStale ? b.supply.name : `${b.supply.name}: ${kwOf(b.totalDeviceIds)}${temp}`}
+          </title>
+          <Sld
+            name="utility"
+            x={ux - top.utility / 2}
+            y={midY - top.utility / 2}
+            size={top.utility}
+          />
+          {under(b.supply.name, ux)}
         </g>,
       );
-    } else
+      if (t)
+        nodes.push(
+          <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
+            <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
+            <circle
+              cx={tx - step / 2}
+              cy={midY}
+              r={r}
+              fill="#fff"
+              stroke="#111"
+              strokeWidth={1.8}
+            />
+            <circle
+              cx={tx + step / 2}
+              cy={midY}
+              r={r}
+              fill="none"
+              stroke="#111"
+              strokeWidth={1.8}
+            />
+            {under(t.name, tx)}
+          </g>,
+        );
+      const mid = (after + left) / 2;
       nodes.push(
-        <path key={`${k}-w`} className="dg-w" d={`M${cxI} ${top.c1 - top.r}V${at.busY}`} />,
+        <g key={`${k}-ib`} transform={`rotate(-90 ${mid} ${midY})`}>
+          <Breaker cx={mid} y={midY - 11 * at.symbols} k={at.symbols} />
+        </g>,
       );
-
+      if (b.incomerDeviceId)
+        nodes.push(
+          <path
+            key={`${k}-d`}
+            className="dg-w"
+            d={`M${cxI} ${model.incomerTop + at.plateH}V${model.busY}`}
+          />,
+        );
+      else nodes.push(<path key={`${k}-w`} className="dg-w" d={`M${cxI} ${midY}V${model.busY}`} />);
+    } else {
+      // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
+      if (b.supply)
+        nodes.push(
+          <path key={`${k}-t0`} className="dg-w" d={`M${cxI} ${top.supplyY}V${top.c1 - top.r}`} />,
+        );
+      if (b.transformer) {
+        const t = b.transformer;
+        nodes.push(
+          <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
+            <g>
+              <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
+              <circle cx={cxI} cy={top.c1} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
+              <circle cx={cxI} cy={top.c2} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
+              <text
+                className="dg-t dg-src"
+                x={cxI + top.r + 10}
+                y={top.transformerNameY}
+                style={{ fontSize: at.srcFont }}
+              >
+                {clip(t.name, SRC_MAX)}
+              </text>
+            </g>
+            <path className="dg-w" d={`M${cxI} ${top.c2 + top.r}V${model.busY}`} />
+          </g>,
+        );
+      } else
+        nodes.push(
+          <path key={`${k}-w`} className="dg-w" d={`M${cxI} ${top.c1 - top.r}V${model.busY}`} />,
+        );
+    }
     // incomer
-    nodes.push(<Breaker key={`${k}-ib`} cx={cxI} y={top.mainBreaker} k={at.symbols} />);
+    if (!model.beside)
+      nodes.push(<Breaker key={`${k}-ib`} cx={cxI} y={top.mainBreaker} k={at.symbols} />);
     if (b.incomerDeviceId) {
       const id = b.incomerDeviceId;
       const t = trend.get(id) ?? 'up';
       // the voltage arrow stands to the right of the incomer's plate
       const trendX = cxI + at.plateW / 2 + 8 * at.symbols;
-      const trendY = at.incomerTop + 8 * at.symbols;
+      const trendY = model.incomerTop + 8 * at.symbols;
       nodes.push(
         <g key={`${k}-i`}>
           {plate(
             id,
             b.incomerName,
             cxI,
-            at.incomerTop,
+            model.incomerTop,
             'building',
             b.x1 - cxI - at.plateW / 2 - at.statusBeside,
           )}
@@ -407,8 +489,8 @@ const Diagram = memo(function Diagram({
       <g key={`${k}-b`}>
         {bus(
           `dg-bus-${b.key}`,
-          `M${b.busX1} ${at.busY}H${b.busX2}`,
-          `M${b.busX1 - 8} ${at.busY}H${b.busX2 + 8}`,
+          `M${b.busX1} ${model.busY}H${b.busX2}`,
+          `M${b.busX1 - 8} ${model.busY}H${b.busX2 + 8}`,
           volts(onBus) + sum,
         )}
       </g>,
@@ -421,7 +503,20 @@ const Diagram = memo(function Diagram({
     const { cx, y0 } = it;
     const els: JSX.Element[] = [];
     const id = n.deviceId;
-    if (it.kind === 'leaf') {
+    if (it.kind === 'leaf' && it.side) {
+      // wrapped columns: a short wire from the vertical bus, the breaker lying on it
+      const { dir, spineX } = it.side;
+      const edge = cx - (dir * at.plateW) / 2;
+      const mid = (spineX + edge) / 2;
+      const midY = y0 + at.plateTop + at.plateH / 2;
+      els.push(<path key="w" className="dg-w" d={`M${spineX} ${midY}H${edge}`} />);
+      els.push(
+        <g key="br" transform={`rotate(-90 ${mid} ${midY})`}>
+          <Breaker cx={mid} y={midY - 11 * at.symbols} k={at.symbols} />
+        </g>,
+      );
+      if (id) els.push(plate(id, n.name, cx, y0 + at.plateTop, n.icon));
+    } else if (it.kind === 'leaf') {
       els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${y0 + at.plateTop}`} />);
       els.push(<Breaker key="br" cx={cx} y={y0 + at.breaker} k={at.symbols} />);
       if (id) els.push(plate(id, n.name, cx, y0 + at.plateTop, n.icon));
@@ -477,6 +572,9 @@ const Diagram = memo(function Diagram({
           <SmallFaceplateDefs ghostId={ghostId} size={model.size} />
         )}
       </defs>
+      {model.wires.map((w) => (
+        <path key={w.key} className={w.bus ? 'dg-bus' : 'dg-w'} d={w.d} />
+      ))}
       {nodes}
       {model.items.map(drop)}
     </svg>
@@ -522,7 +620,7 @@ interface Tip {
 
 /** The one-line diagram card body: SVG fitted to the card, hover tooltip, click-through, voltage alarm navigator. */
 export function OneLine({
-  model,
+  model: given,
   live,
   badges,
   tempC,
@@ -540,6 +638,21 @@ export function OneLine({
   const tipEl = useRef<HTMLDivElement>(null);
   // null = "Fit": the scale follows the card. A chosen zoom is kept while the page is open.
   const [zoom, setZoom] = useState<number | null>(null);
+  // S and M: the drawing is laid out for the room of the card; a change of a few px changes nothing, and a chosen
+  // zoom keeps the arrangement it was made on
+  const wraps = given.size !== 'diagram' && !given.empty;
+  const [card, setCard] = useState<{ w: number; h: number } | null>(null);
+  const model = useMemo(
+    () =>
+      wraps && card
+        ? layoutOneLine(given.source, given.size, {
+            card,
+            arrangement: given.arrangement,
+            head: given.head,
+          })
+        : given,
+    [given, wraps, card],
+  );
   const [fitScale, setFitScale] = useState(1);
   const at = MEASURES[model.size];
   const zooms = at.zooms;
@@ -565,14 +678,28 @@ export function OneLine({
     if (s !== null) setFitScale(s);
   }, [fitFor]);
 
+  const measure = useCallback(() => {
+    const a = area.current;
+    if (!a || !wraps || zoom !== null) return;
+    // the outer size: a scroll bar must not change the arrangement that made it
+    const w = a.offsetWidth - 4;
+    const h = a.offsetHeight - 4;
+    if (w <= 0 || h <= 0) return;
+    setCard((c) => (c && Math.abs(c.w - w) <= 12 && Math.abs(c.h - h) <= 12 ? c : { w, h }));
+  }, [wraps, zoom]);
+
   useLayoutEffect(() => {
+    measure();
     fit();
     const a = area.current;
     if (!a || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(fit);
+    const ro = new ResizeObserver(() => {
+      measure();
+      fit();
+    });
     ro.observe(a);
     return () => ro.disconnect();
-  }, [fit]);
+  }, [fit, measure]);
 
   const list = voltageAlarms;
   const safeIdx = list.length ? Math.max(0, Math.min(list.length - 1, idx)) : 0;
@@ -639,6 +766,8 @@ export function OneLine({
     const n = nav.current;
     const a = area.current;
     if (!n || !a || n.classList.contains('flow')) return;
+    // not before the drawing of this card's size is on screen
+    if (wraps && !card) return;
     // the first drawing is at 100 %, before "Fit" is applied: what it covers then must not move the navigator
     const want = fitFor();
     if (zoom === null && want !== null && Math.abs(want - scale) > 0.0001) return;
@@ -668,7 +797,7 @@ export function OneLine({
           hit = true;
       });
     if (hit) setFlow(true);
-  }, [fitFor, zoom, scale]);
+  }, [fitFor, zoom, scale, wraps, card]);
   useLayoutEffect(clearNav, [clearNav, scale, model, list.length]);
 
   const deviceOf = (t: EventTarget | null): string | null => {

@@ -21,6 +21,25 @@ import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 export type DiagramSize = 'diagram' | 'm' | 's';
 export const PLATE_SIZE: DiagramSize = 'diagram';
 
+/**
+ * How the meters of one parent wrap into more than one row when one line does not fit the card (sizes S and M):
+ * 'line' (today) never wraps; 'rows' puts a bus per row, fed by one wire at the side; 'columns' puts a vertical bus down the middle with the
+ * meters left and right of it. THE ONE place that picks it.
+ */
+export type Arrangement = 'line' | 'rows' | 'columns';
+export const ARRANGEMENT: Arrangement = 'line';
+
+/** Utility and transformer above the main meter, or (S and M, one branch) in a line at its left. */
+export type HeadStyle = 'stacked' | 'beside';
+export const HEAD: HeadStyle = 'stacked';
+
+export interface LayoutFit {
+  /** room of the card in px; without it every meter stands in one line */
+  card?: { w: number; h: number } | null;
+  arrangement?: Arrangement;
+  head?: HeadStyle;
+}
+
 /** Every measure of the drawing for one size of plate, in units (1 unit = 1 px at 100 %). */
 export interface Measures {
   /** width of one leaf: the plate and the space beside it */
@@ -48,6 +67,10 @@ export interface Measures {
   nameLine: number;
   /** Free space between two branches (two transformers side by side). */
   branchGap: number;
+  /** wrapped rows: room at the left for the wire that feeds them */
+  feed: number;
+  /** wrapped columns: length of the wire from the vertical bus to a plate, its breaker included */
+  stub: number;
   /** size of an area's name, of the status words and of the utility's and transformer's names */
   font: number;
   statusFont: number;
@@ -98,6 +121,8 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     nameTop: 50,
     nameLine: 16,
     branchGap: 24,
+    feed: 12,
+    stub: 26,
     font: 13,
     statusFont: 13,
     srcFont: 15,
@@ -123,12 +148,12 @@ export const MEASURES: Record<DiagramSize, Measures> = {
   m: {
     slot: SMALL_PLATES.m.width + 8,
     pad: 8,
-    busY: 224,
+    busY: 190,
     breaker: 7,
     plateTop: 30,
     plateW: SMALL_PLATES.m.width,
     plateH: SMALL_PLATES.m.height,
-    incomerTop: 112,
+    incomerTop: 86,
     edge: 4,
     groupPad: 12,
     groupMin: 192,
@@ -140,6 +165,8 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     nameTop: 36,
     nameLine: 14,
     branchGap: 20,
+    feed: 12,
+    stub: 24,
     font: 12,
     statusFont: 11,
     srcFont: 14,
@@ -149,14 +176,14 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     statusBesideRoom: 210,
     symbols: 0.75,
     top: {
-      utility: 32,
-      utilityNameY: 23,
-      supplyY: 39,
-      c1: 57,
-      c2: 69,
-      r: 11,
-      transformerNameY: 68,
-      mainBreaker: 87,
+      utility: 26,
+      utilityNameY: 19,
+      supplyY: 31,
+      c1: 43,
+      c2: 52,
+      r: 8,
+      transformerNameY: 52,
+      mainBreaker: 65,
     },
     ring: 2,
     zooms: [1, 1.25, 1.5, 2, 2.5],
@@ -165,12 +192,12 @@ export const MEASURES: Record<DiagramSize, Measures> = {
   s: {
     slot: SMALL_PLATES.s.width + 6,
     pad: 8,
-    busY: 196,
+    busY: 172,
     breaker: 6,
     plateTop: 27,
     plateW: SMALL_PLATES.s.width,
     plateH: SMALL_PLATES.s.height,
-    incomerTop: 100,
+    incomerTop: 80,
     edge: 4,
     groupPad: 10,
     groupMin: 172,
@@ -182,6 +209,8 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     nameTop: 32,
     nameLine: 13,
     branchGap: 16,
+    feed: 10,
+    stub: 22,
     font: 11,
     statusFont: 10,
     srcFont: 13,
@@ -191,14 +220,14 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     statusBesideRoom: 190,
     symbols: 0.7,
     top: {
-      utility: 30,
-      utilityNameY: 21,
-      supplyY: 36,
-      c1: 52,
-      c2: 63,
-      r: 10,
-      transformerNameY: 62,
-      mainBreaker: 78,
+      utility: 24,
+      utilityNameY: 18,
+      supplyY: 29,
+      c1: 40,
+      c2: 48,
+      r: 8,
+      transformerNameY: 48,
+      mainBreaker: 61,
     },
     ring: 2,
     zooms: [1, 1.25, 1.5, 2, 2.5, 3],
@@ -255,6 +284,15 @@ export interface OlItem {
   busDeviceIds: string[];
   /** Device ids whose power adds up to this item (hierarchy resolver: an own total meter wins over its children). */
   sumDeviceIds: string[];
+  /** A leaf of wrapped columns: the vertical bus at its left (dir 1) or right (dir -1) that feeds it. */
+  side?: { dir: -1 | 1; spineX: number };
+}
+
+/** A line of wrapped rows or columns: a bus or the wire that feeds it. */
+export interface OlWire {
+  key: string;
+  bus: boolean;
+  d: string;
 }
 
 export interface OlBranch {
@@ -282,6 +320,15 @@ export interface OneLineModel {
   size: DiagramSize;
   width: number;
   height: number;
+  /** What the drawing was made from, so that the card can be laid out again at its size. */
+  source: HierarchyResponse;
+  arrangement: Arrangement;
+  head: HeadStyle;
+  /** utility and transformer stand at the left of the main meter */
+  beside: boolean;
+  busY: number;
+  incomerTop: number;
+  wires: OlWire[];
   branches: OlBranch[];
   /** Every item of every branch, depth first. */
   items: OlItem[];
@@ -370,54 +417,199 @@ function sumDevices(n: DrawNode): string[] {
   return n.children.flatMap(sumDevices);
 }
 
-function width(n: DrawNode, m: Measures): number {
-  if (n.children.length === 0) return m.slot;
-  return Math.max(m.groupMin, n.children.reduce((a, c) => a + width(c, m), 0) + 2 * m.groupPad);
+interface Ctx {
+  m: Measures;
+  arrangement: Arrangement;
+  /** how many meters of a run of `n` stand side by side, for a run whose bus is at `y` */
+  colsFor: (n: number, y: number) => number;
+  wires: OlWire[];
 }
 
-function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[], m: Measures): OlItem {
-  const wd = width(n, m);
+/** One thing hanging from a bus: a meter, an area, or a run of meters wrapped into rows or columns. */
+interface Part {
+  w: number;
+  /** puts it at x; returns where the bus reaches it: first, main and last x */
+  put: (x: number) => { items: OlItem[]; first: number; main: number; last: number; H: number };
+}
+
+const leafItem = (
+  n: DrawNode,
+  x0: number,
+  w: number,
+  cx: number,
+  y0: number,
+  m: Measures,
+): OlItem => ({
+  id: n.id,
+  node: n,
+  kind: 'leaf',
+  x0,
+  w,
+  y0,
+  cx,
+  H: m.leafH,
+  children: [],
+  busX1: 0,
+  busX2: 0,
+  busY: 0,
+  busDeviceIds: n.deviceId ? [n.deviceId] : [],
+  sumDeviceIds: sumDevices(n),
+});
+
+/** Height of `rows` rows of wrapped meters below their bus. */
+function blockHeight(rows: number, arrangement: Arrangement, m: Measures): number {
+  if (arrangement === 'rows') return (rows - 1) * (m.leafH + 3) + m.leafH;
+  return 8 + rows * (m.plateH + m.statusBelow + 8);
+}
+
+/** A run of meters side by side, wrapped to `cols` columns, under the bus at `y`. */
+function block(run: DrawNode[], cols: number, y: number, ctx: Ctx): Part {
+  const { m, arrangement } = ctx;
+  const rows = Math.ceil(run.length / cols);
+  const H = blockHeight(rows, arrangement, m);
+  const key = run[0]!.id;
+  const wire = (id: string, bus: boolean, d: string) =>
+    ctx.wires.push({ key: `${key}-${id}`, bus, d });
+  if (arrangement === 'rows') {
+    return {
+      w: m.feed + cols * m.slot,
+      put: (x) => {
+        const feedX = x + 6;
+        const pitch = m.leafH + 3;
+        const items = run.map((n, i) => {
+          const sx = x + m.feed + (i % cols) * m.slot;
+          return leafItem(n, sx, m.slot, sx + m.slot / 2, y + Math.floor(i / cols) * pitch, m);
+        });
+        for (let r = 0; r < rows; r += 1) {
+          const last = items[Math.min(run.length, (r + 1) * cols) - 1]!;
+          wire(`b${r}`, true, `M${feedX} ${y + r * pitch}H${last.cx}`);
+        }
+        wire('f', false, `M${feedX} ${y}V${y + (rows - 1) * pitch}`);
+        return { items, first: feedX, main: feedX, last: items[cols - 1]!.cx, H };
+      },
+    };
+  }
+  const gap = m.slot - m.plateW;
+  const single = m.stub + m.plateW + gap;
+  const pair = 2 * (m.stub + m.plateW) + gap;
+  const spines = Math.ceil(cols / 2);
+  return {
+    w: Math.floor(cols / 2) * pair + (cols % 2) * single,
+    put: (x) => {
+      const pitch = m.plateH + m.statusBelow + 8;
+      // an odd last bus has meters at its right only
+      const spineX = Array.from({ length: spines }, (_, j) =>
+        2 * j + 1 < cols ? x + j * pair + gap / 2 + m.plateW + m.stub : x + j * pair + gap / 2,
+      );
+      const lowest = spineX.map(() => y);
+      const items = run.map((n, i) => {
+        const col = i % cols;
+        const j = Math.floor(col / 2);
+        const dir: -1 | 1 = col % 2 === 0 && col + 1 < cols ? -1 : 1;
+        const sx = spineX[j]!;
+        const cx = sx + dir * (m.stub + m.plateW / 2);
+        const top = y + 8 + Math.floor(i / cols) * pitch;
+        lowest[j] = Math.max(lowest[j]!, top + m.plateH / 2);
+        const it = leafItem(n, cx - m.plateW / 2, m.plateW, cx, top - m.plateTop, m);
+        it.side = { dir, spineX: sx };
+        return it;
+      });
+      spineX.forEach((sx, j) => wire(`s${j}`, true, `M${sx} ${y}V${lowest[j]!}`));
+      if (spines > 1) wire('t', true, `M${spineX[0]!} ${y}H${spineX[spines - 1]!}`);
+      return {
+        items,
+        first: spineX[0]!,
+        main: spineX[Math.floor((spines - 1) / 2)]!,
+        last: spineX[spines - 1]!,
+        H,
+      };
+    },
+  };
+}
+
+/** What hangs from the bus at `y`: the meters that stand side by side are wrapped where the card asks for it. */
+function parts(nodes: DrawNode[], y: number, ctx: Ctx): Part[] {
+  const out: Part[] = [];
+  let run: DrawNode[] = [];
+  const single = (n: DrawNode): Part => {
+    const g = n.children.length === 0 ? null : group(n, y, ctx);
+    return {
+      w: g ? g.w : ctx.m.slot,
+      put: (x) => {
+        const items = g ? g.put(x) : [leafItem(n, x, ctx.m.slot, x + ctx.m.slot / 2, y, ctx.m)];
+        const it = items[0]!;
+        return { items, first: it.cx, main: it.cx, last: it.cx, H: it.H };
+      },
+    };
+  };
+  const flush = () => {
+    const cols = run.length > 1 ? ctx.colsFor(run.length, y) : run.length;
+    if (cols < run.length) out.push(block(run, cols, y, ctx));
+    else out.push(...run.map(single));
+    run = [];
+  };
+  for (const n of nodes) {
+    if (n.children.length === 0) run.push(n);
+    else {
+      flush();
+      out.push(single(n));
+    }
+  }
+  flush();
+  return out;
+}
+
+/** An area whose bus hangs from the one at `y0`; the first item it puts is its own. */
+function group(n: DrawNode, y0: number, ctx: Ctx): { w: number; put: (x: number) => OlItem[] } {
+  const { m } = ctx;
   // an area with its own meter needs room for that plate above its bus
   const rel = n.deviceId ? m.busRelMetered : m.busRel;
-  const it: OlItem = {
-    id: n.id,
-    node: n,
-    kind: n.children.length === 0 ? 'leaf' : 'group',
-    x0: xLeft,
-    w: wd,
-    y0,
-    cx: xLeft + wd / 2,
-    H: m.leafH,
-    children: [],
-    busX1: 0,
-    busX2: 0,
-    busY: 0,
-    busDeviceIds: [],
-    sumDeviceIds: sumDevices(n),
+  const kids = parts(n.children, y0 + rel, ctx);
+  const inner = kids.reduce((a, c) => a + c.w, 0);
+  const w = Math.max(m.groupMin, inner + 2 * m.groupPad);
+  return {
+    w,
+    put: (xLeft) => {
+      let x = xLeft + (w - inner) / 2;
+      const placed = kids.map((k) => {
+        const r = k.put(x);
+        x += k.w;
+        return r;
+      });
+      const f = placed[0]!;
+      const l = placed[placed.length - 1]!;
+      let cx = (f.main + l.main) / 2;
+      if (n.deviceId) {
+        const half = m.edge + m.plateW / 2;
+        cx = Math.min(Math.max(cx, xLeft + half), xLeft + w - half);
+      }
+      const below = leafDevices(n);
+      const it: OlItem = {
+        id: n.id,
+        node: n,
+        kind: 'group',
+        x0: xLeft,
+        w,
+        y0,
+        cx,
+        H: rel + Math.max(...placed.map((r) => r.H)),
+        children: placed.flatMap((r) => childrenOf(r.items)),
+        busX1: Math.min(f.first, cx),
+        busX2: Math.max(l.last, cx),
+        busY: y0 + rel,
+        busDeviceIds: below.length ? below : n.deviceId ? [n.deviceId] : [],
+        sumDeviceIds: sumDevices(n),
+      };
+      const all = placed.flatMap((r) => r.items);
+      return [it, ...all];
+    },
   };
-  items.push(it);
-  if (it.kind === 'leaf') {
-    it.busDeviceIds = n.deviceId ? [n.deviceId] : [];
-    return it;
-  }
-  const tot = n.children.reduce((a, c) => a + width(c, m), 0);
-  let x = xLeft + (wd - tot) / 2;
-  for (const c of n.children) {
-    const ci = place(c, x, y0 + rel, items, m);
-    it.children.push(ci);
-    x += ci.w;
-  }
-  const f = it.children[0]!;
-  const l = it.children[it.children.length - 1]!;
-  it.cx = (f.cx + l.cx) / 2;
-  it.busX1 = Math.min(f.cx, it.cx);
-  it.busX2 = Math.max(l.cx, it.cx);
-  it.busY = y0 + rel;
-  const mh = Math.max(...it.children.map((c) => c.H));
-  it.H = rel + mh;
-  const below = leafDevices(n);
-  it.busDeviceIds = below.length ? below : n.deviceId ? [n.deviceId] : [];
-  return it;
+}
+
+/** The items of a part that hang from the bus itself: not what is inside an area among them. */
+function childrenOf(items: OlItem[]): OlItem[] {
+  const inside = new Set(items.flatMap((i) => i.children));
+  return items.filter((i) => !inside.has(i));
 }
 
 interface BranchSpec {
@@ -462,13 +654,34 @@ function branchSpecs(idx: HierarchyIndex): BranchSpec[] {
   return out;
 }
 
-export function layoutOneLine(h: HierarchyResponse, size: DiagramSize = PLATE_SIZE): OneLineModel {
+/** Room at the left of the main meter for the utility and the transformer in a line: two names and the breaker. */
+export const BESIDE_ROOM = 232;
+
+function arrange(
+  h: HierarchyResponse,
+  size: DiagramSize,
+  arrangement: Arrangement,
+  head: HeadStyle,
+  colsFor: Ctx['colsFor'],
+): OneLineModel {
   const m = MEASURES[size];
   const idx = indexHierarchy(h);
   const specs = branchSpecs(idx);
+  // one branch only: two branches need the line of the utility across them
+  const beside =
+    head === 'beside' && size !== 'diagram' && specs.length === 1 && !!specs[0]!.supply;
+  const incomerTop = beside ? 6 : m.incomerTop;
+  const busY = beside ? incomerTop + m.plateH + 12 : m.busY;
   const empty: OneLineModel = {
     empty: true,
     size,
+    source: h,
+    arrangement,
+    head,
+    beside,
+    busY,
+    incomerTop,
+    wires: [],
     width: 0,
     height: 0,
     branches: [],
@@ -478,6 +691,7 @@ export function layoutOneLine(h: HierarchyResponse, size: DiagramSize = PLATE_SI
   if (specs.length === 0) return empty;
 
   const items: OlItem[] = [];
+  let wires: OlWire[] = [];
   const branches: OlBranch[] = [];
   const meterIds: string[] = [];
   let x: number = m.pad;
@@ -493,38 +707,44 @@ export function layoutOneLine(h: HierarchyResponse, size: DiagramSize = PLATE_SI
     if (!inc && drawn.length === 0 && !spec.supply && !spec.transformer) continue;
 
     const x0 = x;
-    const minCx = x0 + m.plateW / 2 + m.edge;
+    const minCx = x0 + m.plateW / 2 + m.edge + (beside ? BESIDE_ROOM : 0);
     const placeAll = (start: number) => {
-      const its: OlItem[] = [];
-      const roots: OlItem[] = [];
+      const ctx: Ctx = { m, arrangement, colsFor, wires: [] };
       let xx = start;
-      for (const c of drawn) {
-        const it = place(c, xx, m.busY, its, m);
-        roots.push(it);
-        xx += it.w;
-      }
-      return { its, roots, end: xx };
+      const placed = parts(drawn, busY, ctx).map((p) => {
+        const r = p.put(xx);
+        xx += p.w;
+        return r;
+      });
+      const its = placed.flatMap((r) => r.items);
+      return {
+        its,
+        placed,
+        roots: placed.flatMap((r) => childrenOf(r.items)),
+        wires: ctx.wires,
+        end: xx,
+      };
     };
-    let placed = placeAll(x0);
+    let all = placeAll(x0);
     let cxI: number;
-    if (placed.roots.length) {
-      cxI = (placed.roots[0]!.cx + placed.roots[placed.roots.length - 1]!.cx) / 2;
+    if (all.placed.length) {
+      cxI = (all.placed[0]!.first + all.placed[all.placed.length - 1]!.last) / 2;
       if (cxI < minCx) {
         const shift = minCx - cxI;
-        placed = placeAll(x0 + shift);
+        all = placeAll(x0 + shift);
         cxI = minCx;
       }
     } else cxI = minCx;
-    const roots = placed.roots;
-    const busX1 = roots.length ? Math.min(roots[0]!.cx, cxI) : cxI;
-    const busX2 = roots.length ? Math.max(roots[roots.length - 1]!.cx, cxI) : cxI;
+    const { roots, placed } = all;
+    const busX1 = placed.length ? Math.min(placed[0]!.first, cxI) : cxI;
+    const busX2 = placed.length ? Math.max(placed[placed.length - 1]!.last, cxI) : cxI;
     const totalDeviceIds = inc?.deviceId ? [inc.deviceId] : roots.flatMap((r) => r.sumDeviceIds);
     if (inc?.deviceId) meterIds.push(inc.deviceId);
-    for (const it of placed.its) if (it.node.deviceId) meterIds.push(it.node.deviceId);
-    for (const r of roots) maxH = Math.max(maxH, r.H);
+    for (const it of all.its) if (it.node.deviceId) meterIds.push(it.node.deviceId);
+    for (const r of placed) maxH = Math.max(maxH, r.H);
     // beside the incomer's plate: the voltage arrow and the status
     const end = Math.max(
-      placed.end,
+      all.end,
       cxI + m.plateW / 2 + (inc?.deviceId ? m.statusBeside + m.statusBesideRoom : 0),
     );
     branches.push({
@@ -543,9 +763,10 @@ export function layoutOneLine(h: HierarchyResponse, size: DiagramSize = PLATE_SI
       x0,
       x1: end,
     });
-    items.push(...placed.its);
+    items.push(...all.its);
+    wires = wires.concat(all.wires);
     // the transformer's name stands to the right of its symbol
-    const named = spec.transformer ? srcW(spec.transformer.name, m) : 0;
+    const named = spec.transformer && !beside ? srcW(spec.transformer.name, m) : 0;
     right = Math.max(right, end, cxI + m.top.r + 16 + named);
     x = end + m.branchGap;
   }
@@ -554,17 +775,55 @@ export function layoutOneLine(h: HierarchyResponse, size: DiagramSize = PLATE_SI
     if (!b.drawsUtility || !b.supply) continue;
     const fed = branches.filter((o) => o.supply?.id === b.supply!.id).map((o) => o.cxI);
     b.cxU = (Math.min(...fed) + Math.max(...fed)) / 2;
-    right = Math.max(right, b.cxU + m.top.utility / 2 + 9 + srcW(b.supply.name, m));
+    if (!beside) right = Math.max(right, b.cxU + m.top.utility / 2 + 9 + srcW(b.supply.name, m));
   }
   return {
+    ...empty,
     empty: false,
-    size,
     width: Math.ceil(right + m.pad),
-    height: Math.ceil(m.busY + maxH + m.pad),
+    height: Math.ceil(busY + maxH + m.pad),
+    wires,
     branches,
     items,
     meterDeviceIds: meterIds,
   };
+}
+
+/**
+ * The drawing of a hierarchy. With the room of a card (sizes S and M) the meters wrap as far as it takes to show
+ * the whole plant: the fewest rows that fit it; where no number of rows alike fits, each run as narrow as the
+ * height allows; where nothing fits, what is nearest to fitting (and the card scrolls). Never smaller.
+ */
+export function layoutOneLine(
+  h: HierarchyResponse,
+  size: DiagramSize = PLATE_SIZE,
+  fit: LayoutFit = {},
+): OneLineModel {
+  const { card, arrangement = ARRANGEMENT, head = HEAD } = fit;
+  const one = arrange(h, size, arrangement, head, (n) => n);
+  if (!card || size === 'diagram' || arrangement === 'line' || one.empty) return one;
+  const fits = (o: OneLineModel) => o.width <= card.w && o.height <= card.h;
+  if (fits(one)) return one;
+  const over = (o: OneLineModel) => Math.max(o.width / card.w, o.height / card.h);
+  let best = one;
+  const better = (o: OneLineModel) => {
+    if (over(o) < over(best)) best = o;
+  };
+  for (let rows = 2; rows <= one.meterDeviceIds.length; rows += 1) {
+    const o = arrange(h, size, arrangement, head, (n) => Math.ceil(n / rows));
+    if (fits(o)) return o;
+    better(o);
+    if (o.height > card.h) break;
+  }
+  const m = MEASURES[size];
+  const narrow = arrange(h, size, arrangement, head, (n, y) => {
+    for (let cols = 1; cols < n; cols += 1)
+      if (y + blockHeight(Math.ceil(n / cols), arrangement, m) + m.pad <= card.h) return cols;
+    return n;
+  });
+  if (fits(narrow)) return narrow;
+  better(narrow);
+  return best;
 }
 
 export interface Box {
@@ -612,7 +871,7 @@ export function itemBoxes(m: OneLineModel): { items: Box[]; plates: Box[] } {
   }));
   const plates: Box[] = [];
   for (const b of m.branches)
-    if (b.incomerDeviceId) plates.push(plateBox(b.incomerDeviceId, b.cxI, at.incomerTop, at));
+    if (b.incomerDeviceId) plates.push(plateBox(b.incomerDeviceId, b.cxI, m.incomerTop, at));
   for (const it of m.items)
     if (it.node.deviceId)
       plates.push(plateBox(it.node.deviceId, it.cx, it.y0 + plateTopOf(it, at), at));

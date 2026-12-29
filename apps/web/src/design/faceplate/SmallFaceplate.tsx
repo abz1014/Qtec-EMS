@@ -32,20 +32,23 @@ interface SmallSpec {
   lamp: { cx: number; cy: number; r: number };
   icon: number;
   teal: number;
-  /** tops of the three rows, and their height */
+  /** tops and heights of the three rows; the energy row is the taller one, for its two lines of text */
   rows: readonly [number, number, number];
-  rowH: number;
+  rowH: readonly [number, number, number];
   label: { x: number; w: number };
   panel: { x: number; w: number };
-  digitInset: number;
-  /** font sizes: the row's letter, its unit, "This shift" */
+  /** font sizes: the row's letter (P and I, then E), its unit, "This shift" */
   letter: number;
+  eLetter: number;
   unit: number;
   shift: number;
   letterX: number;
   unitX: number;
   shiftX: number;
-  /** baselines in a row: P and I; then the two lines of the energy row */
+  /**
+   * Baselines in a row: P and I; then the two lines of the energy row. Saira's text boxes reach 1.14 em up and
+   * 0.44 em down, and no two of them may overlap (the page's layout audit).
+   */
   base: number;
   eBase: number;
   shiftBase: number;
@@ -63,20 +66,20 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
     lamp: { cx: 147, cy: 10, r: 3.5 },
     icon: 12,
     teal: 18,
-    rows: [22, 46, 70],
-    rowH: 23,
+    rows: [21, 42, 63],
+    rowH: [20, 20, 32],
     label: { x: 4, w: 68 },
     panel: { x: 74, w: 78 },
-    digitInset: 4,
     letter: 13,
+    eLetter: 12,
     unit: 10,
     shift: 9.5,
     letterX: 9,
     unitX: 23,
     shiftX: 9,
-    base: 16,
-    eBase: 11,
-    shiftBase: 20.5,
+    base: 14.5,
+    eBase: 13,
+    shiftBase: 29.2,
     digits: { right: 149.5, w: 9, h: 16, t: 2, pitch: 12 },
     narrow: { right: 149.2, w: 6, h: 16, t: 1.5, pitch: 8.4 },
   },
@@ -89,20 +92,20 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
     lamp: { cx: 120.5, cy: 8.5, r: 3 },
     icon: 11,
     teal: 15,
-    rows: [18, 38, 58],
-    rowH: 19,
+    rows: [17, 35, 53],
+    rowH: [17, 17, 26],
     label: { x: 3, w: 56 },
     panel: { x: 61, w: 64 },
-    digitInset: 3.5,
     letter: 11,
+    eLetter: 10,
     unit: 9,
     shift: 9,
     letterX: 6,
     unitX: 17,
     shiftX: 5,
-    base: 13.5,
-    eBase: 8.5,
-    shiftBase: 17.5,
+    base: 12.5,
+    eBase: 9.5,
+    shiftBase: 24,
     digits: { right: 123.5, w: 7, h: 12, t: 1.8, pitch: 10 },
     narrow: { right: 123, w: 5, h: 12, t: 1.3, pitch: 7 },
   },
@@ -256,6 +259,8 @@ function Plate(props: SmallFaceplateProps) {
         {shown.map((r, i) => {
           const y = s.rows[i]!;
           const energy = r.key === 'e';
+          const h = s.rowH[i]!;
+          const top = y + (h - geom.h) / 2;
           const base = y + (energy ? s.eBase : s.base);
           return (
             <g key={r.key}>
@@ -264,7 +269,7 @@ function Plate(props: SmallFaceplateProps) {
                 x={s.label.x}
                 y={y}
                 width={s.label.w}
-                height={s.rowH}
+                height={h}
                 rx={2}
                 fill={C.labelPanel}
               />
@@ -273,16 +278,19 @@ function Plate(props: SmallFaceplateProps) {
                 x={s.panel.x}
                 y={y}
                 width={s.panel.w}
-                height={s.rowH}
+                height={h}
                 rx={2}
                 fill={C.digitPanel}
               />
-              <use
-                href={`#${ghostName(ghostId, size, narrow, placesOf(r.text))}`}
-                y={y + s.digitInset}
-              />
-              <path data-row={r.key} d={litPath(r.text, geom, y + s.digitInset)} fill={r.fill} />
-              <text x={s.letterX} y={base} fontSize={s.letter} fontWeight={700} fill={C.label}>
+              <use href={`#${ghostName(ghostId, size, narrow, placesOf(r.text))}`} y={top} />
+              <path data-row={r.key} d={litPath(r.text, geom, top)} fill={r.fill} />
+              <text
+                x={s.letterX}
+                y={base}
+                fontSize={energy ? s.eLetter : s.letter}
+                fontWeight={700}
+                fill={C.label}
+              >
                 {r.letter}
               </text>
               <text
