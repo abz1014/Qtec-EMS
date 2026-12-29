@@ -7,6 +7,7 @@ import {
   type PeriodCut,
   type PeriodPreset,
 } from '@qtech-ems/contracts';
+import { alarmMessage, KIND_LABELS, kindLabel } from '@/shared/alarms/message';
 import { fmtNumber } from '@/shared/lib/format';
 import type { AlarmAckResult, AlarmCountsDto, AlarmPriorityV2, AlarmV2Dto } from './contract';
 
@@ -86,21 +87,7 @@ export const PRIORITY_LABEL: Record<AlarmPriorityV2, string> = {
 export const CHIP_PRIORITIES: readonly AlarmPriorityV2[] = ['high', 'medium', 'low'];
 
 /** Kind filter options, in the mockup's order; the v2 rule types follow. */
-export const KIND_LABELS: Record<string, string> = {
-  voltage_ln: 'Voltage (L-N)',
-  frequency: 'Frequency',
-  power_factor: 'Power factor',
-  demand_mdi: 'Demand / MDI',
-  comm_loss: 'Communication loss',
-  threshold: 'Threshold',
-  rate_of_change: 'Rate of change',
-  stale: 'Stale data',
-  data_health: 'Data health',
-  counter_reset: 'Counter reset',
-  pf_min: 'Power factor',
-  derived_threshold: 'Derived value',
-  system: 'System',
-};
+export { KIND_LABELS, kindLabel, alarmMessage };
 export const KIND_FILTER_KEYS = [
   'voltage_ln',
   'frequency',
@@ -123,9 +110,6 @@ export const CATEGORY_LABELS: Record<string, string> = {
   system_health: 'System health',
   general: 'General',
 };
-
-export const kindLabel = (a: Pick<AlarmV2Dto, 'ruleType' | 'kind'>): string =>
-  KIND_LABELS[a.ruleType] ?? KIND_LABELS[a.kind] ?? a.ruleType ?? a.kind;
 
 /** Trend page of the kind (mockup `TREND`). */
 export function trendIdFor(a: Pick<AlarmV2Dto, 'ruleType' | 'kind' | 'tagKey'>): string {
@@ -237,7 +221,6 @@ export function fmtValueVsLimit(
   return `${fmtNumber(v, dp)}${u} vs ${lim}`;
 }
 
-/** Message: the API's `detail.message` when it sends one, else built from the rule and direction. */
 export const RAISED_TEXT = 'Warning ended: the value passed the alarm limit, see the (alarm) entry';
 export const RAISED_SHORT = 'Ended: see the (alarm) entry';
 /** The engine's note on the dropout of a warning that became an alarm (`LEVEL_RAISED_NOTE`). */
@@ -253,37 +236,6 @@ export const REPLACED_TEXT = 'Meter replaced: the alarm ended with the old meter
 /** F-11: an alarm that ended because its meter was replaced, not because the value recovered. */
 export const meterReplaced = (a: { state: string; detail?: Record<string, unknown> | null }) =>
   a.state !== 'active' && a.detail?.['clearReason'] === 'meter_replaced';
-
-export function alarmMessage(a: AlarmV2Dto): string {
-  const m = a.detail?.['message'];
-  if (typeof m === 'string' && m) return m;
-  // N-12: the rule text of a two-level limit ends in its level; say it after the message
-  const level = / \((?:warning|alarm)\)$/.exec(a.ruleName ?? '')?.[0];
-  if (level)
-    return `${alarmMessage({ ...a, ruleName: a.ruleName.slice(0, -level.length) })}${level}`;
-  const low = a.direction === 'low';
-  const phase = typeof a.detail?.['phase'] === 'string' ? ` (phase ${a.detail['phase']})` : '';
-  switch (a.ruleType || a.kind) {
-    case 'comm_loss':
-      return 'No response from meter (timeout)';
-    case 'voltage_ln':
-      return `Voltage L-N ${low ? 'low' : 'high'}${phase}`;
-    case 'frequency':
-      return `Frequency ${low ? 'low' : 'high'}`;
-    case 'power_factor':
-    case 'pf_min':
-      return a.threshold !== null
-        ? `Power factor below ${fmtNumber(a.threshold, 2)}`
-        : 'Power factor low';
-    case 'demand_mdi':
-      return 'Demand above limit';
-    case 'system':
-      // a built-in check has no high or low: its rule text says it all
-      return a.ruleName || kindLabel(a);
-    default:
-      return `${a.ruleName || kindLabel(a)} ${low ? 'low' : 'high'}`;
-  }
-}
 
 /** Area = the hierarchy node above the meter (mockup `areaOf`); "-" when the meter is not placed. */
 export function areaOf(a: Pick<AlarmV2Dto, 'nodePath' | 'deviceName'>): string {
