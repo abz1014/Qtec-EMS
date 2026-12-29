@@ -9,7 +9,7 @@ import {
   type SmallFaceplateProps,
   type SmallPlateSize,
 } from './SmallFaceplate';
-import { formatRow, statusProps } from './text';
+import { formatRow, statusProps, textWidth } from './text';
 
 const SIZES: SmallPlateSize[] = ['l', 'm', 's'];
 
@@ -103,5 +103,61 @@ describe.each(SIZES)('the %s plate', (size) => {
     const c = draw(size, status);
     expect(c.querySelector('[data-part="live"]')!.textContent).toBe(word);
     expect(c.querySelector('[data-part="lamp"]')).not.toBeNull();
+  });
+});
+
+describe('the name on a plate', () => {
+  const alarm = { message: 'Average current high', priority: 'high' as const };
+  const long = 'Weaving Shed Humidification Plant Room 2';
+
+  function written(size: SmallPlateSize, name: string, alarmed: boolean) {
+    const c = draw(size, {
+      name,
+      ...statusProps(alarmed ? { state: 'live', alarm } : { state: 'live' }),
+    });
+    const el = c.querySelector('[data-part="name"]')!;
+    const s = SMALL_PLATES[size];
+    // from the name's left edge (after the alarm letter) to the word at the lamp, with a gap of 4
+    const left = alarmed ? s.badge.cx + s.badge.r + 3 : s.name.x;
+    const word = c.querySelector('[data-part="live"]')!.textContent!;
+    const room = s.lamp.cx - s.lamp.r - 3 - textWidth(word, s.word.size) - 4 - left;
+    return { text: el.textContent!, font: Number(el.getAttribute('font-size')), room };
+  }
+  /** Bold is a little wider than the measured weights. */
+  const wide = (text: string, font: number) => textWidth(text, font * 1.04);
+
+  it.each(
+    SIZES.flatMap((size) =>
+      ['Spinning', 'Compressor Room', 'Forklift Chargers', long].flatMap((name) =>
+        [false, true].map((alarmed) => [size, name, alarmed] as const),
+      ),
+    ),
+  )('%s plate, "%s", alarm %s: smaller before cut, never past its room', (size, name, alarmed) => {
+    const full = SMALL_PLATES[size].name.size;
+    const { text, font, room } = written(size, name, alarmed);
+    expect(wide(text, font)).toBeLessThanOrEqual(room);
+    expect(font).toBeLessThanOrEqual(full);
+    expect(font).toBeGreaterThanOrEqual(9);
+    if (text === name) {
+      // the largest size that holds it
+      if (font < full) expect(wide(name, font + 0.5)).toBeGreaterThan(room);
+    } else {
+      expect(font).toBe(9);
+      expect(text).toContain('…');
+      expect(wide(name, 9)).toBeGreaterThan(room);
+    }
+  });
+
+  it.each([
+    ['Spinning', false, 'Spinning', 11],
+    ['Spinning', true, 'Spinning', 11],
+    ['Compressor Room', false, 'Compressor Room', 9.5],
+    ['Compressor Room', true, 'Compre…Room', 9],
+    ['Forklift Chargers', false, 'Forklift Chargers', 10],
+    ['Forklift Chargers', true, 'Forklift…rgers', 9],
+    [long, false, 'Weaving S…oom 2', 9],
+    [long, true, 'Weavin…om 2', 9],
+  ])('on the plate of the one-line, "%s", alarm %s: "%s" at %d', (name, alarmed, text, font) => {
+    expect(written('s', name, alarmed)).toMatchObject({ text, font });
   });
 });
