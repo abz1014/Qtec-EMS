@@ -8,12 +8,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { AlarmDto } from '@qtech-ems/contracts';
 import {
   FaceplateDefs,
   MeterFaceplate,
-  PLATE_MEASURES,
+  SmallFaceplate,
+  SmallFaceplateDefs,
   ariaLabel,
   fitStatus,
 } from '@/design/faceplate';
@@ -22,8 +23,7 @@ import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
 import {
-  FONT,
-  M,
+  MEASURES,
   SRC_MAX,
   areaName,
   clip,
@@ -31,6 +31,7 @@ import {
   plateTopOf,
   type OlBranch,
   type LoadIconName,
+  type Measures,
   type OlItem,
   type OneLineModel,
   type PlateSize,
@@ -78,23 +79,25 @@ const Sld = memo(function Sld({
   return <g dangerouslySetInnerHTML={{ __html: svg }} />;
 });
 
-function Breaker({ cx, y }: { cx: number; y: number }) {
+/** A drawing made smaller about one of its points; at full size it is left as it is. */
+function Shrunk({ k, x, y, children }: { k: number; x: number; y: number; children: ReactNode }) {
+  if (k === 1) return <>{children}</>;
+  return <g transform={`translate(${x} ${y}) scale(${k}) translate(${-x} ${-y})`}>{children}</g>;
+}
+
+function Breaker({ cx, y, k }: { cx: number; y: number; k: number }) {
   return (
-    <>
+    <Shrunk k={k} x={cx} y={y}>
       <rect x={cx - 7} y={y} width={14} height={22} fill="#fff" />
       <path className="dg-zig" d={`M${cx} ${y}v3l-5 3 10 5-10 5 5 3v3`} fill="none" />
       <circle cx={cx} cy={y} r={1.8} fill="#111" />
       <circle cx={cx} cy={y + 22} r={1.8} fill="#111" />
-    </>
+    </Shrunk>
   );
 }
 
-/** Zoom steps of the buttons; the lowest is also the smallest scale of "Fit". */
-const ZOOMS = [0.85, 1, 1.25, 1.5, 2] as const;
-const MIN_SCALE = ZOOMS[0];
-const MAX_SCALE = ZOOMS[ZOOMS.length - 1]!;
-/** The full plate is the design's 400 x 270, drawn into the same place as the two smaller ones. */
-const FULL_SCALE = M.plateW / 400;
+/** The full plate is the design's 400 x 270, drawn into the same place as the diagram's. */
+const FULL_SCALE = MEASURES.diagram.plateW / 400;
 
 interface MeterPlateProps extends PlateData {
   deviceId: string;
@@ -102,7 +105,9 @@ interface MeterPlateProps extends PlateData {
   cx: number;
   /** Top of the meter's plate. */
   y: number;
-  size: PlateSize;
+  size: PlateSize | 's' | 'm';
+  /** Measures of the diagram's size; one object per size, so it does not break the memo. */
+  at: Measures;
   ghostId: string;
   /** Highlighted by the voltage alarm navigator. */
   hl: boolean;
@@ -117,22 +122,28 @@ interface MeterPlateProps extends PlateData {
  * values changed.
  */
 const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
-  const { cx, y, hl, beside = 0, statusColour, ...plate } = props;
+  const { cx, y, hl, at, beside = 0, statusColour, ...plate } = props;
   const { deviceId, name, size, ...data } = plate;
   const dead = data.state === 'lost' || data.state === 'never';
-  const x = cx - M.plateW / 2;
+  // the small plates stand on whole units, so that their thin lines stay sharp at 100 %
+  const small = size === 's' || size === 'm';
+  const x = small ? Math.round(cx - at.plateW / 2) : cx - at.plateW / 2;
   return (
     <g className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`} data-device={deviceId}>
       <g transform={`translate(${x} ${y})${size === 'full' ? ` scale(${FULL_SCALE})` : ''}`}>
-        <MeterFaceplate {...data} name={name} size={size} deviceId={deviceId} />
+        {small ? (
+          <SmallFaceplate {...data} name={name} size={size} deviceId={deviceId} />
+        ) : (
+          <MeterFaceplate {...data} name={name} size={size} deviceId={deviceId} />
+        )}
       </g>
       {/* the link is the empty rectangle over the plate: its name is a sentence, not the letters drawn under it */}
       <rect
         className="dg-hit"
         x={x}
         y={y}
-        width={M.plateW}
-        height={M.plateH}
+        width={at.plateW}
+        height={at.plateH}
         fill="transparent"
         tabIndex={0}
         role="link"
@@ -140,27 +151,23 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
       />
       <rect
         className="dg-ring"
-        x={x - 3}
-        y={y - 3}
-        width={M.plateW + 6}
-        height={M.plateH + 6}
-        rx={12}
+        x={x - at.ring}
+        y={y - at.ring}
+        width={at.plateW + 2 * at.ring}
+        height={at.plateH + 2 * at.ring}
+        rx={at.ring * 4}
         fill="none"
       />
       {data.status !== 'Live' && (
         <text
           className="dg-t dg-status"
           aria-hidden="true"
-          x={beside ? x + M.plateW + PLATE_MEASURES.statusBeside : cx}
-          y={
-            beside
-              ? y + M.plateH / 2 + PLATE_MEASURES.statusBesideDrop
-              : y + M.plateH + PLATE_MEASURES.statusBelow
-          }
+          x={beside ? x + at.plateW + at.statusBeside : cx}
+          y={beside ? y + at.plateH / 2 + at.statusBesideDrop : y + at.plateH + at.statusBelow}
           textAnchor={beside ? 'start' : 'middle'}
-          style={{ fill: statusColour }}
+          style={{ fill: statusColour, fontSize: at.statusFont }}
         >
-          {fitStatus(data.status, data.statusShort, FONT, beside || M.plateW)}
+          {fitStatus(data.status, data.statusShort, at.statusFont, beside || at.plateW)}
         </text>
       )}
     </g>
@@ -225,7 +232,9 @@ const Diagram = memo(function Diagram({
   const ghostId = `dg-ghost-${useId().replace(/:/g, '')}`;
   const trend = useTrend(model.branches, live);
   const nodes: JSX.Element[] = [];
-  const size = plateSizeFor(M.plateW * scale);
+  const at = MEASURES[model.size];
+  const top = at.top;
+  const size = model.size === 'diagram' ? plateSizeFor(at.plateW * scale) : model.size;
   const ctx: PlateContext = { live, badges, shelved, energy, screenStale, now };
   const plate = (
     deviceId: string,
@@ -243,6 +252,7 @@ const Diagram = memo(function Diagram({
       cx={cx}
       y={y}
       size={size}
+      at={at}
       ghostId={ghostId}
       hl={highlightDeviceId === deviceId}
       icon={(LOAD_ICONS.has(icon) ? icon : 'generic') as SldName}
@@ -290,84 +300,102 @@ const Diagram = memo(function Diagram({
                 ? b.supply.name
                 : `${b.supply.name}: ${kwOf(fed.flatMap((x) => x.totalDeviceIds))}${temp}`}
             </title>
-            <Sld name="utility" x={cu - 22} y={2} size={42} />
-            <text className="dg-t dg-src" x={cu + 30} y={28}>
+            <Sld name="utility" x={cu - top.utility / 2 - 1} y={2} size={top.utility} />
+            <text
+              className="dg-t dg-src"
+              x={cu + top.utility / 2 + 9}
+              y={top.utilityNameY}
+              style={{ fontSize: at.srcFont }}
+            >
               {clip(b.supply.name, SRC_MAX)}
             </text>
           </g>
           <path
             className="dg-w"
-            d={`M${cu} 44V50M${Math.min(...xs, cu)} 50H${Math.max(...xs, cu)}`}
+            d={`M${cu} ${top.utility + 2}V${top.supplyY}M${Math.min(...xs, cu)} ${top.supplyY}H${Math.max(...xs, cu)}`}
           />
         </g>,
       );
       firstUtility = false;
     }
     // the wire down from the supply line; a branch with no supply starts at its transformer or bus (no dangling stub)
-    if (b.supply) nodes.push(<path key={`${k}-t0`} className="dg-w" d={`M${cxI} 50V62`} />);
+    if (b.supply)
+      nodes.push(
+        <path key={`${k}-t0`} className="dg-w" d={`M${cxI} ${top.supplyY}V${top.c1 - top.r}`} />,
+      );
     if (b.transformer) {
       const t = b.transformer;
       nodes.push(
         <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
           <g>
             <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
-            <circle cx={cxI} cy={76} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
-            <circle cx={cxI} cy={92} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
-            <text className="dg-t dg-src" x={cxI + 24} y={89}>
+            <circle cx={cxI} cy={top.c1} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
+            <circle cx={cxI} cy={top.c2} r={top.r} fill="#fff" stroke="#111" strokeWidth={1.8} />
+            <text
+              className="dg-t dg-src"
+              x={cxI + top.r + 10}
+              y={top.transformerNameY}
+              style={{ fontSize: at.srcFont }}
+            >
               {clip(t.name, SRC_MAX)}
             </text>
           </g>
-          <path className="dg-w" d={`M${cxI} 106V${M.busY}`} />
+          <path className="dg-w" d={`M${cxI} ${top.c2 + top.r}V${at.busY}`} />
         </g>,
       );
-    } else nodes.push(<path key={`${k}-w`} className="dg-w" d={`M${cxI} 62V${M.busY}`} />);
+    } else
+      nodes.push(
+        <path key={`${k}-w`} className="dg-w" d={`M${cxI} ${top.c1 - top.r}V${at.busY}`} />,
+      );
 
     // incomer
-    nodes.push(<Breaker key={`${k}-ib`} cx={cxI} y={120} />);
+    nodes.push(<Breaker key={`${k}-ib`} cx={cxI} y={top.mainBreaker} k={at.symbols} />);
     if (b.incomerDeviceId) {
       const id = b.incomerDeviceId;
       const t = trend.get(id) ?? 'up';
       // the voltage arrow stands to the right of the incomer's plate
-      const trendX = cxI + M.plateW / 2 + 8;
-      const trendY = M.incomerTop + 8;
+      const trendX = cxI + at.plateW / 2 + 8 * at.symbols;
+      const trendY = at.incomerTop + 8 * at.symbols;
       nodes.push(
         <g key={`${k}-i`}>
           {plate(
             id,
             b.incomerName,
             cxI,
-            M.incomerTop,
+            at.incomerTop,
             'building',
-            b.x1 - cxI - M.plateW / 2 - PLATE_MEASURES.statusBeside,
+            b.x1 - cxI - at.plateW / 2 - at.statusBeside,
           )}
           <g className={`dg-trend ${t}`} data-testid={`dg-trend-${id}`}>
             <title>{t === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
-            <rect
-              x={trendX}
-              y={trendY}
-              width={26}
-              height={26}
-              rx={3}
-              fill="#f6f7f8"
-              stroke="#cfd4d9"
-            />
-            <path
-              className="dg-arr"
-              d={`M${trendX + 7} ${trendY + 19}v-11m-3.5 4 3.5-4 3.5 4`}
-              fill="none"
-              strokeWidth={2.2}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              transform={t === 'up' ? undefined : `translate(0 ${2 * trendY + 27}) scale(1 -1)`}
-            />
-            <path
-              d={`M${trendX + 13} ${trendY + 8}l3 11 3-11 3 11`}
-              fill="none"
-              stroke="#7a838c"
-              strokeWidth={1.6}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <Shrunk k={at.symbols} x={trendX} y={trendY}>
+              <rect
+                x={trendX}
+                y={trendY}
+                width={26}
+                height={26}
+                rx={3}
+                fill="#f6f7f8"
+                stroke="#cfd4d9"
+              />
+              <path
+                className="dg-arr"
+                d={`M${trendX + 7} ${trendY + 19}v-11m-3.5 4 3.5-4 3.5 4`}
+                fill="none"
+                strokeWidth={2.2}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                transform={t === 'up' ? undefined : `translate(0 ${2 * trendY + 27}) scale(1 -1)`}
+              />
+              <path
+                d={`M${trendX + 13} ${trendY + 8}l3 11 3-11 3 11`}
+                fill="none"
+                stroke="#7a838c"
+                strokeWidth={1.6}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </Shrunk>
           </g>
         </g>,
       );
@@ -379,8 +407,8 @@ const Diagram = memo(function Diagram({
       <g key={`${k}-b`}>
         {bus(
           `dg-bus-${b.key}`,
-          `M${b.busX1} ${M.busY}H${b.busX2}`,
-          `M${b.busX1 - 8} ${M.busY}H${b.busX2 + 8}`,
+          `M${b.busX1} ${at.busY}H${b.busX2}`,
+          `M${b.busX1 - 8} ${at.busY}H${b.busX2 + 8}`,
           volts(onBus) + sum,
         )}
       </g>,
@@ -394,30 +422,32 @@ const Diagram = memo(function Diagram({
     const els: JSX.Element[] = [];
     const id = n.deviceId;
     if (it.kind === 'leaf') {
-      els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${y0 + M.plateTop}`} />);
-      els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
-      if (id) els.push(plate(id, n.name, cx, y0 + M.plateTop, n.icon));
+      els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${y0 + at.plateTop}`} />);
+      els.push(<Breaker key="br" cx={cx} y={y0 + at.breaker} k={at.symbols} />);
+      if (id) els.push(plate(id, n.name, cx, y0 + at.plateTop, n.icon));
     } else {
       // one drop under the area: no length of bus to draw, its voltage is on the wire
       const single = it.busX1 === it.busX2;
-      const name = areaName(it);
+      const name = areaName(it, at);
       els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${it.busY}`} />);
-      els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
+      els.push(<Breaker key="br" cx={cx} y={y0 + at.breaker} k={at.symbols} />);
       els.push(
         <g key="gn" data-testid={`dg-gn-${it.id}`}>
           <title>{screenStale ? n.name : `${n.name}: ${kwOf(it.sumDeviceIds)}`}</title>
-          <text className="dg-t dg-gn" x={name.x} y={name.y}>
+          <text className="dg-t dg-gn" x={name.x} y={name.y} style={{ fontSize: at.font }}>
             {name.lines.map((line, i) => (
-              <tspan key={i} x={name.x} dy={i ? M.nameLine : 0}>
+              <tspan key={i} x={name.x} dy={i ? at.nameLine : 0}>
                 {line}
               </tspan>
             ))}
           </text>
         </g>,
       );
-      if (id) els.push(plate(id, n.name, cx, y0 + plateTopOf(it), n.icon));
+      if (id) els.push(plate(id, n.name, cx, y0 + plateTopOf(it, at), n.icon));
       // one drop: under the breaker and, with a plate of its own, under that plate's status
-      const from = y0 + (id ? M.groupPlateTop + M.plateH + PLATE_MEASURES.statusBelow : 36);
+      const from =
+        y0 +
+        (id ? at.groupPlateTop + at.plateH + at.statusBelow : at.breaker + 22 * at.symbols + 2);
       els.push(
         bus(
           `dg-gv-${it.id}`,
@@ -441,7 +471,11 @@ const Diagram = memo(function Diagram({
       data-highlight={highlightDeviceId ?? undefined}
     >
       <defs>
-        <FaceplateDefs ghostId={ghostId} />
+        {model.size === 'diagram' ? (
+          <FaceplateDefs ghostId={ghostId} />
+        ) : (
+          <SmallFaceplateDefs ghostId={ghostId} size={model.size} />
+        )}
       </defs>
       {nodes}
       {model.items.map(drop)}
@@ -507,7 +541,11 @@ export function OneLine({
   // null = "Fit": the scale follows the card. A chosen zoom is kept while the page is open.
   const [zoom, setZoom] = useState<number | null>(null);
   const [fitScale, setFitScale] = useState(1);
-  const scale = zoom ?? fitScale;
+  const at = MEASURES[model.size];
+  const zooms = at.zooms;
+  const minScale = zooms[0]!;
+  const maxScale = zooms[zooms.length - 1]!;
+  const scale = zoom ?? Math.max(fitScale, minScale);
   const [flow, setFlow] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
@@ -519,8 +557,8 @@ export function OneLine({
     const cw = a.clientWidth - 4;
     const ch = a.clientHeight - 4;
     if (cw <= 0 || ch <= 0) return null;
-    return Math.max(Math.min(cw / model.width, ch / model.height, 1.25), MIN_SCALE);
-  }, [model.width, model.height]);
+    return Math.max(Math.min(cw / model.width, ch / model.height, at.fitMax), minScale);
+  }, [model.width, model.height, at, minScale]);
 
   const fit = useCallback(() => {
     const s = fitFor();
@@ -668,14 +706,14 @@ export function OneLine({
     }
     clampTip(id, e.clientX + 14, e.clientY + 14);
   };
-  const canZoomIn = scale < MAX_SCALE - 0.001;
-  const canZoomOut = scale > MIN_SCALE + 0.001;
+  const canZoomIn = scale < maxScale - 0.001;
+  const canZoomOut = scale > minScale + 0.001;
   /** The next step above or below the scale on screen (which may be a "Fit" scale between two steps). */
   const step = (dir: 1 | -1) => {
     const next =
       dir > 0
-        ? ZOOMS.find((z) => z > scale + 0.001)
-        : [...ZOOMS].reverse().find((z) => z < scale - 0.001);
+        ? zooms.find((z) => z > scale + 0.001)
+        : [...zooms].reverse().find((z) => z < scale - 0.001);
     if (next !== undefined) zoomTo(next);
   };
   /**
@@ -690,11 +728,11 @@ export function OneLine({
     if (!a || !main || opened.current || zoom !== null || want === null) return;
     if (Math.abs(want - scale) > 0.0001) return;
     opened.current = true;
-    const left = (main.cxI - M.plateW / 2) * scale;
-    const right = (main.cxI + M.plateW / 2) * scale;
+    const left = (main.cxI - at.plateW / 2) * scale;
+    const right = (main.cxI + at.plateW / 2) * scale;
     if (main.supply || main.incomerDeviceId)
       if (right > a.clientWidth) a.scrollLeft = (left + right - a.clientWidth) / 2;
-  }, [fitFor, model, scale, zoom]);
+  }, [fitFor, model, scale, zoom, at]);
 
   const fitAll = () => {
     setZoom(null);

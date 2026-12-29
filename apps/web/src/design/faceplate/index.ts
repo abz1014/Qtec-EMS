@@ -22,3 +22,10 @@ export {
   type PlateState,
   type StatusInput,
 } from './text';
+export {
+  SMALL_PLATES,
+  SmallFaceplate,
+  SmallFaceplateDefs,
+  type SmallFaceplateProps,
+  type SmallPlateSize,
+} from './SmallFaceplate';
