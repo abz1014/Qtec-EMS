@@ -252,16 +252,17 @@ const Diagram = memo(function Diagram({
   // a screen that is not updating has no current figure: the hover texts give the names only
   const figures = screenStale ? NO_LIVE : live;
   const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, figures));
-  // the wider, invisible hover lines of the buses; drawn last, so that nothing lies over them
-  const overs: JSX.Element[] = [];
-  /** A bus is thin: the hover text of its figures sits on a wider line over it. */
-  const over = (key: string, testId: string, d: string, title: string) =>
-    overs.push(
-      <g key={key} data-testid={testId}>
-        <title>{title}</title>
-        <path className="dg-over" d={d} />
-      </g>,
-    );
+  /**
+   * A bus, with the hover text of its figures. It is thin, so a wider invisible line lies over it. One drop has no
+   * length of bus: `hover` then says where that line lies.
+   */
+  const bus = (testId: string, d: string | null, hover: string, title: string) => (
+    <g key="bus" data-testid={testId}>
+      {!screenStale && <title>{title}</title>}
+      {d && <path className="dg-bus" d={d} />}
+      <path className="dg-over" d={hover} />
+    </g>
+  );
   const volts = (ids: readonly string[]) => {
     const bv = busVoltage(ids, live);
     return bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
@@ -372,16 +373,18 @@ const Diagram = memo(function Diagram({
       );
     }
     // main bus; without a main meter's plate the hover text has the sum too
-    nodes.push(<path key={`${k}-b`} className="dg-bus" d={`M${b.busX1} ${M.busY}H${b.busX2}`} />);
     const onBus = b.incomerDeviceId ? [b.incomerDeviceId] : b.roots.flatMap((r) => r.busDeviceIds);
     const sum = b.incomerDeviceId ? '' : ` · Sum: ${kwOf(b.totalDeviceIds)}`;
-    if (!screenStale)
-      over(
-        `${k}-o`,
-        `dg-bus-${b.key}`,
-        `M${b.busX1 - 8} ${M.busY}H${b.busX2 + 8}`,
-        volts(onBus) + sum,
-      );
+    nodes.push(
+      <g key={`${k}-b`}>
+        {bus(
+          `dg-bus-${b.key}`,
+          `M${b.busX1} ${M.busY}H${b.busX2}`,
+          `M${b.busX1 - 8} ${M.busY}H${b.busX2 + 8}`,
+          volts(onBus) + sum,
+        )}
+      </g>,
+    );
   });
 
   // drops
@@ -413,23 +416,19 @@ const Diagram = memo(function Diagram({
         </g>,
       );
       if (id) els.push(plate(id, n.name, cx, y0 + plateTopOf(it), n.icon));
-      if (!single)
-        els.push(<path key="bus" className="dg-bus" d={`M${it.busX1} ${it.busY}H${it.busX2}`} />);
-      if (!screenStale) {
-        // under the breaker and, with a plate of its own, under that plate's status
-        const from = y0 + (id ? M.groupPlateTop + M.plateH + PLATE_MEASURES.statusBelow : 36);
-        over(
-          `${it.id}-o`,
+      // one drop: under the breaker and, with a plate of its own, under that plate's status
+      const from = y0 + (id ? M.groupPlateTop + M.plateH + PLATE_MEASURES.statusBelow : 36);
+      els.push(
+        bus(
           `dg-gv-${it.id}`,
+          single ? null : `M${it.busX1} ${it.busY}H${it.busX2}`,
           single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
           volts(it.busDeviceIds),
-        );
-      }
+        ),
+      );
     }
     return <g key={it.id}>{els}</g>;
   };
-  const drops = model.items.map(drop);
-
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -445,8 +444,7 @@ const Diagram = memo(function Diagram({
         <FaceplateDefs ghostId={ghostId} />
       </defs>
       {nodes}
-      {drops}
-      {overs}
+      {model.items.map(drop)}
     </svg>
   );
 });
