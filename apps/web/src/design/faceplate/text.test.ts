@@ -107,7 +107,7 @@ describe('other texts', () => {
       'Spinning: Live. Power 412.4 kW, current 639.4 A, energy this shift 2,884.1 kWh. Open device page',
     );
     expect(ariaLabel({ ...plate, amps: null, energyLabel: 'Shift, partial' })).toContain(
-      'current no value, energy shift, partial 2,884.1 kWh.',
+      'current no value, energy this shift 2,884.1 kWh, partial.',
     );
     expect(ariaLabel({ ...plate, state: 'never', status: 'Never connected' })).toBe(
       'Spinning: Never connected.',

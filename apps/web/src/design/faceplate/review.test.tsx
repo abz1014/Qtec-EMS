@@ -1,7 +1,13 @@
 // names, late, percentage, the plate's state, and the values a change must redraw
 import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { COMPACT_DIGITS, FULL_DIGITS, litPath } from './digits';
+import {
+  COMPACT_DIGITS,
+  FULL_DIGITS,
+  litPath,
+  NARROW_COMPACT_DIGITS,
+  NARROW_FULL_DIGITS,
+} from './digits';
 import {
   FaceplateDefs,
   MeterFaceplate,
@@ -12,6 +18,7 @@ import {
 import {
   alarmRowOf,
   fitName,
+  fitText,
   statusProps,
   statusText,
   textWidth,
@@ -208,13 +215,17 @@ describe('the digits', () => {
   it.each(['full', 'diagram'] as PlateSize[])('%s: a very large power reads MW', (size) => {
     const c = draw({ size, kw: 999999999.9 });
     expect(q(c, '[data-unit="p"]').textContent).toBe('MW');
-    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', FULL_DIGITS, 67));
+    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(
+      litPath('1000000.0', NARROW_FULL_DIGITS, 67),
+    );
   });
 
   it('the small plate draws MW digits under an MW label', () => {
     const c = draw({ size: 'compact', kw: 999999999.9 });
     expect(q(c, '[data-part="label"]').textContent).toBe('P MW');
-    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', COMPACT_DIGITS, 94));
+    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(
+      litPath('1000000.0', NARROW_COMPACT_DIGITS, 94),
+    );
   });
 
   it('the small plate has the decimal dot', () => {
@@ -257,5 +268,248 @@ describe('the memoised plate', () => {
     const before = q(view.container, sel).getAttribute(attr);
     view.rerender(tree(change));
     expect(q(view.container, sel).getAttribute(attr)).not.toBe(before);
+  });
+
+  const text = (sel: string) => (c: Element) => q(c, sel).textContent!;
+  const attribute = (sel: string, name: string) => (c: Element) => q(c, sel).getAttribute(name)!;
+  const PLATE = '[data-testid="faceplate"]';
+  /** prop, the plate before, the change, what on the plate depends on the prop */
+  const PROPS: [
+    string,
+    Partial<MeterFaceplateProps>,
+    Partial<MeterFaceplateProps>,
+    (c: Element) => string,
+  ][] = [
+    ['name', {}, { name: 'Weaving' }, text('[data-part="name"]')],
+    ['status', {}, { status: 'Late reading' }, text('[data-part="status"]')],
+    [
+      'statusShort',
+      { status: 'W'.repeat(40), statusShort: 'Short' },
+      { statusShort: 'Other' },
+      text('[data-part="status"]'),
+    ],
+    ['priority', {}, { priority: 'high' }, attribute('[data-part="frame"]', 'stroke')],
+    ['size', {}, { size: 'diagram' }, attribute(PLATE, 'data-size')],
+    ['notes', {}, { notes: '1 alarm shelved' }, text('title')],
+    ['energyLabel', {}, { energyLabel: 'Shift, partial' }, text('[data-part="energy-label"]')],
+    ['alarmText', { priority: 'high' }, { alarmText: 'Average current high' }, text('title')],
+  ];
+
+  it.each(PROPS)('redraws when %s changes', (_prop, first, change, shown) => {
+    const tree = (over: Partial<MeterFaceplateProps>) => (
+      <svg>
+        <defs>
+          <FaceplateDefs ghostId="g" />
+        </defs>
+        <MeterFaceplate {...base} {...over} ghostId="g" />
+      </svg>
+    );
+    const view = render(tree(first));
+    const before = shown(view.container);
+    view.rerender(tree({ ...first, ...change }));
+    expect(shown(view.container)).not.toBe(before);
+  });
+});
+
+describe('the drawn name is clipped', () => {
+  const LONG = 'Ring frame department, north hall, feeder panel of the long name';
+
+  it.each(SIZES)('%s: the clip starts at the name and ends before lamp and status', (size) => {
+    for (const priority of [undefined, 'high' as const]) {
+      for (const icon of [undefined, 'pump' as const]) {
+        for (const statusInHeader of [false, true]) {
+          const c = draw({ size, priority, icon, statusInHeader, name: LONG });
+          const at = `${size} ${priority} ${icon} ${statusInHeader}`;
+          const name = q(c, '[data-part="name"]');
+          const id = /^url\(#(.+)\)$/.exec(name.getAttribute('clip-path')!)![1]!;
+          const clip = q(c, 'svg').querySelector(`clipPath[id="${id}"] rect`)!;
+          const n = (el: Element, a: string) => Number(el.getAttribute(a));
+          const x = n(clip, 'x');
+          const end = x + n(clip, 'width');
+          expect(x, at).toBe(n(name, 'x'));
+          expect(end, at).toBeGreaterThan(x);
+          const lamp = q(c, '[data-part="lamp"]');
+          expect(end, at).toBeLessThanOrEqual(n(lamp, 'cx') - n(lamp, 'r'));
+          const status = c.querySelector('[data-part="status"]');
+          if (statusInHeader && size !== 'compact') {
+            const start =
+              n(status!, 'x') - textWidth(status!.textContent!, n(status!, 'font-size'));
+            expect(end, at).toBeLessThanOrEqual(start);
+          } else expect(status, at).toBeNull();
+        }
+      }
+    }
+  });
+});
+
+describe('"Shift, partial"', () => {
+  it.each(['full', 'diagram'] as PlateSize[])('%s: stays inside its light panel', (size) => {
+    const c = draw({ size, energyLabel: 'Shift, partial' });
+    const label = q(c, '[data-part="energy-label"]');
+    const x = Number(label.getAttribute('x'));
+    expect(x).toBeGreaterThanOrEqual(14);
+    expect(
+      x + textWidth(label.textContent!, Number(label.getAttribute('font-size'))),
+    ).toBeLessThanOrEqual(130);
+  });
+});
+
+describe('which alarm it was, in the hover text and the label', () => {
+  const OVER: PlateAlarm = { ...HIGH, highCurrent: { value: 848, limit: 800 } };
+  const told = (input: Parameters<typeof statusProps>[0]) => {
+    const c = draw(statusProps(input));
+    return {
+      alarmText: statusProps(input).alarmText,
+      title: q(c, 'title').textContent!,
+      label: q(c, 'svg').getAttribute('aria-label')!,
+    };
+  };
+  const lost = { state: 'lost' as const, since: null };
+
+  it.each([
+    [
+      'the status is the message',
+      { state: 'alarm' as const, alarm: HIGH },
+      undefined,
+      'High alarm',
+    ],
+    [
+      'the same, seen +2',
+      { state: 'alarm' as const, alarm: { ...HIGH, acknowledged: true, others: 2 } },
+      undefined,
+      'High alarm',
+    ],
+    ['late, the message', { state: 'late' as const, alarm: HIGH }, undefined, 'High alarm'],
+    [
+      'overcurrent',
+      { state: 'alarm' as const, alarm: OVER },
+      'Average current high',
+      'High alarm: Average current high',
+    ],
+    [
+      'late overcurrent',
+      { state: 'late' as const, alarm: OVER },
+      'Average current high',
+      'High alarm: Average current high',
+    ],
+    [
+      'ended',
+      { state: 'alarm' as const, alarm: { ...HIGH, ended: true } },
+      'Average current high',
+      'High alarm: Average current high',
+    ],
+    [
+      'no data, a normal alarm',
+      { ...lost, alarm: { ...HIGH, acknowledged: true, others: 2 } },
+      'Average current high, seen +2',
+      'High alarm: Average current high, seen +2',
+    ],
+    [
+      'no data, high current',
+      { ...lost, alarm: { ...OVER, acknowledged: true, others: 2 } },
+      'Average current high, overcurrent 106%, seen +2',
+      'High alarm: Average current high, overcurrent 106%, seen +2',
+    ],
+    [
+      'no data, ended',
+      { ...lost, alarm: { ...OVER, ended: true, others: 2 } },
+      'Average current high, ended, not acknowledged +2',
+      'High alarm: Average current high, ended, not acknowledged +2',
+    ],
+  ])('%s', (_what, input, alarmText, line) => {
+    const got = told(input);
+    expect(got.alarmText).toBe(alarmText);
+    expect(got.title.split('\n')).toContain(line);
+    expect(got.label).toContain(` ${line}.`);
+  });
+
+  it('reads as one label', () => {
+    expect(told({ state: 'alarm', alarm: OVER }).label).toContain(
+      'Overcurrent 106%. High alarm: Average current high.',
+    );
+    expect(told({ state: 'alarm', alarm: { ...HIGH, ended: true } }).label).toContain(
+      'Ended, not acknowledged. High alarm: Average current high.',
+    );
+  });
+
+  it.each([
+    [{ state: 'alarm' as const, alarm: { ...OVER, message: '' } }, undefined],
+    [{ state: 'alarm' as const, alarm: { ...HIGH, message: '', ended: true } }, undefined],
+    [{ ...lost, alarm: { ...HIGH, message: '' } }, undefined],
+    [{ ...lost, alarm: { ...HIGH, message: '', acknowledged: true, others: 2 } }, 'Seen +2'],
+    [{ ...lost, alarm: { ...OVER, message: '' } }, 'Overcurrent 106%'],
+    [{ ...lost, alarm: { ...HIGH, message: '', ended: true } }, 'Ended, not acknowledged'],
+  ])('an empty message leaves no stray ": " or ", " %#', (input, alarmText) => {
+    const got = told(input);
+    expect(got.alarmText).toBe(alarmText);
+    expect(got.title).not.toMatch(/: ?$|: ,|^,/m);
+    expect(got.label).not.toMatch(/: ?\.|: ,/);
+  });
+});
+
+describe('energy of a partial shift', () => {
+  const words = (kwh: number | null, energyLabel: string) => {
+    const c = draw({ kwh, energyLabel });
+    return [q(c, 'title').textContent!, q(c, 'svg').getAttribute('aria-label')!] as const;
+  };
+
+  it('says "this shift ... , partial"', () => {
+    const [title, label] = words(2884.15, 'Shift, partial');
+    expect(title.split('\n')).toContain('Energy this shift 2,884.2 kWh, partial');
+    expect(label).toContain('energy this shift 2,884.2 kWh, partial.');
+  });
+
+  it('without a value does not say "partial"', () => {
+    const [title, label] = words(null, 'Shift, partial');
+    expect(title.split('\n')).toContain('Energy this shift no value');
+    expect(label).toContain('energy this shift no value.');
+    expect(title + label).not.toContain('partial');
+  });
+
+  it('a whole shift is as before; the plate keeps its short label', () => {
+    expect(words(2884.15, 'This shift')[0].split('\n')).toContain('Energy this shift 2,884.2 kWh');
+    const c = draw({ energyLabel: 'Shift, partial' });
+    expect(q(c, '[data-part="energy-label"]').textContent).toBe('Shift, partial');
+  });
+});
+
+describe('no dot beside the "…"', () => {
+  const NAMES = [
+    'Ring frame department, north hall, feeder no. 12',
+    'L.T. Panel no. 3 S.W. side',
+    'Pump no. 1.2.3.4.5',
+    'Feeder panel no. 7 ext.',
+    '...spare feeder of the north hall...',
+  ];
+  const bad = /[\s.…]…|…[\s.…]/;
+
+  it.each(NAMES)('%s: at every width, start and end stay, whole characters', (name) => {
+    const whole = [...Array.from(new Intl.Segmenter().segment(name), (s) => s.index), name.length];
+    for (let width = 0; width <= 400; width++) {
+      const got = fitName(name, 22, width);
+      if (got === name) continue;
+      expect(got, `${width}`).not.toBe('…');
+      // the dots of the name's own ends are not beside the cut
+      expect(got, `${width}`).not.toMatch(bad);
+      const [head, tail] = got.split('…') as [string, string];
+      expect(head.length > 0 && tail.length > 0, `${width} ${got}`).toBe(true);
+      expect(name.startsWith(head) && name.endsWith(tail), `${width} ${got}`).toBe(true);
+      expect(whole).toContain(head.length);
+      expect(whole).toContain(name.length - tail.length);
+    }
+  });
+
+  it('"Ring f…. 12" reads "Ring f…12"', () => {
+    const got = Array.from({ length: 401 }, (_, w) => fitName(NAMES[0]!, 22, w));
+    expect(got).toContain('Ring f…12');
+    expect(got).not.toContain('Ring f…. 12');
+  });
+
+  it('a cut text has no dot before its "…"', () => {
+    for (const text of ['Lost. See the panel no. 3 S.W. side', 'Trip... then wait']) {
+      for (let width = 0; width <= 400; width++) {
+        expect(fitText(text, 22, width), `${width}`).not.toMatch(/[\s.…]…/);
+      }
+    }
   });
 });

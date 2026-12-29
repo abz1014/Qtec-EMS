@@ -73,8 +73,8 @@ describe('status forms', () => {
 
   it('an alarm of a meter without data is told beside the status', () => {
     const lost = statusProps({ state: 'lost', since: TODAY, now: NOW, alarm: over });
-    expect(lost.alarmText).toBe('Overcurrent 106%');
-    expect(statusProps(alarm()).alarmText).toBeUndefined();
+    expect(lost.alarmText).toBe('Average current high, overcurrent 106%');
+    expect(statusProps(alarm()).alarmText).toBe('Average current high');
     expect(statusProps(alarm({ ended: true })).alarmEnded).toBe(true);
     expect(statusProps(alarm()).alarmEnded).toBe(false);
   });
@@ -125,7 +125,7 @@ describe('header line', () => {
     ['Power factor below 0.90 on the incoming feeder', ''],
     ['Voltage L-N high (phase L1) on the incoming feeder, seen +2', ', seen +2'],
     ['纺纱车间电压过高请立即检查配电柜和电缆接头以及开关', ''],
-  ])('a single long text "%s" is cut between words, the suffix stays', (text, suffix) => {
+  ])('a single long text "%s" is cut, the suffix stays', (text, suffix) => {
     for (const name of NAMES) {
       const got = fitHeader(name, [text], 14 / 0.6, 11 / 0.6, 314).status;
       expect(got.endsWith(`…${suffix}`)).toBe(true);

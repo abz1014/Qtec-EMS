@@ -110,7 +110,27 @@ export function statusColour(state: PlateState, priority?: PlatePriority): strin
   return priority ? STATUS_INK[priority] : STATUS_INK.normal;
 }
 
-/** Everything the plate takes from the status, as simple values (the plate is memoised). */
+/**
+ * Which alarm it is, for the hover text and the label. With data only when the status does not say it
+ * ("Overcurrent 106%", "Ended, not acknowledged"); a meter without data says "Comm lost", so always.
+ */
+function alarmWords(a: PlateAlarm, dead: boolean): string | undefined {
+  const form = alarmForms(a)[0]!;
+  const said = !a.ended && form.startsWith(a.message);
+  if (!dead) return said ? undefined : a.message || undefined;
+  if (said) {
+    // no message: no leading ", "
+    const bare = a.message ? form : form.replace(/^,? */, '');
+    return bare.charAt(0).toUpperCase() + bare.slice(1) || undefined;
+  }
+  // "Average current high, overcurrent 106%, seen +2"
+  return a.message ? `${a.message}, ${form.charAt(0).toLowerCase()}${form.slice(1)}` : form;
+}
+
+/**
+ * Everything the plate takes from the status, as simple values (the plate is memoised). `alarmText` names the
+ * alarm where the status does not; the plate does not draw it.
+ */
 export function statusProps(input: StatusInput): {
   state: PlateState;
   status: string;
@@ -131,8 +151,7 @@ export function statusProps(input: StatusInput): {
     statusColour: statusColour(state, alarm?.priority),
     priority: alarm?.priority,
     alarmRow: alarm && !alarm.ended ? alarmRowOf(alarm.tagKey) : null,
-    // a meter without data says "Comm lost": the alarm is then told beside the status
-    alarmText: alarm && isDead(state) ? alarmForms(alarm)[0] : undefined,
+    alarmText: alarm && alarmWords(alarm, isDead(state)),
     alarmEnded: alarm?.ended === true,
   };
 }
@@ -185,7 +204,7 @@ export interface PlateValues {
   kwh: number | null;
   energyLabel: string;
   priority?: PlatePriority;
-  /** the alarm's text when the status does not carry it */
+  /** which alarm it is, when the status does not say it */
   alarmText?: string;
   notes?: string;
 }
@@ -201,13 +220,22 @@ function alarmLine({ priority, alarmText }: PlateValues): string | null {
   return `${PRIORITY[priority]} alarm${alarmText ? `: ${alarmText}` : ''}`;
 }
 
+/** "this shift 2,884.2 kWh, partial": the plate's "Shift, partial" in words that read as a sentence. */
+function energyWords({ energyLabel, kwh }: PlateValues): string {
+  const partial = energyLabel === 'Shift, partial';
+  const when = partial ? 'this shift' : energyLabel.toLowerCase();
+  const known = kwh !== null && Number.isFinite(kwh);
+  return `${when} ${spoken(kwh, 'kWh')}${partial && known ? ', partial' : ''}`;
+}
+
 /** The values as lines of the hover text; a meter without data has no values to tell. */
-function valueLines({ state, kw, amps, kwh, energyLabel }: PlateValues): string[] {
+function valueLines(plate: PlateValues): string[] {
+  const { state, kw, amps } = plate;
   if (isDead(state)) return [];
   return [
     `Power ${spoken(kw, 'kW')}`,
     `Current ${spoken(amps, 'A')}`,
-    `Energy ${energyLabel.toLowerCase()} ${spoken(kwh, 'kWh')}`,
+    `Energy ${energyWords(plate)}`,
   ];
 }
 
@@ -232,11 +260,11 @@ export function hoverText(plate: PlateValues): string {
 
 /** The one label of the clickable plate; everything drawn inside it is hidden from screen readers. */
 export function ariaLabel(plate: PlateValues, action?: string): string {
-  const { name, state, status, kw, amps, kwh, energyLabel, notes } = plate;
+  const { name, state, status, kw, amps, notes } = plate;
   const alarm = alarmLine(plate);
   const values = isDead(state)
     ? null
-    : `Power ${spoken(kw, 'kW')}, current ${spoken(amps, 'A')}, energy ${energyLabel.toLowerCase()} ${spoken(kwh, 'kWh')}`;
+    : `Power ${spoken(kw, 'kW')}, current ${spoken(amps, 'A')}, energy ${energyWords(plate)}`;
   const sentences = [
     `${displayName(name)}: ${status}`,
     lateLine(plate),
@@ -284,7 +312,44 @@ const ADVANCES: [number, string][] = [
   [920, 'M'],
   [1000, 'W'],
 ];
-const ADVANCE = new Map(ADVANCES.flatMap(([w, chars]) => [...chars].map((c) => [c, w] as const)));
+
+/**
+ * The status written outside the plate is in 'Segoe UI', Arial, sans-serif at weight 600: per character the larger
+ * of the two (Arial is bold there), measured in Chromium, rounded up.
+ */
+const OUTSIDE_ADVANCES: [number, string][] = [
+  [260, "'"],
+  [280, ' ,.ijl|'],
+  [300, 'I'],
+  [340, '!():;[]`'],
+  [350, 'f'],
+  [370, 't'],
+  [390, 'r{}'],
+  [410, '-\\'],
+  [420, '/'],
+  [440, '*'],
+  [480, '"'],
+  [500, 'z'],
+  [560, '$012356789J_aceksvxy'],
+  [580, '4'],
+  [600, '#'],
+  [620, '?FLTZbdghnopqu'],
+  [670, 'EPSVXY'],
+  [700, '+<=>^~'],
+  [730, '&ABCDKRU'],
+  [740, 'H'],
+  [770, 'N'],
+  [780, 'GOQw'],
+  [890, '%m'],
+  [930, 'M'],
+  [970, 'W'],
+  [980, '@'],
+  [1000, '…'],
+];
+const byChar = (table: [number, string][]) =>
+  new Map(table.flatMap(([w, chars]) => [...chars].map((c) => [c, w] as const)));
+const OUTSIDE_ADVANCE = byChar(OUTSIDE_ADVANCES);
+const ADVANCE = byChar(ADVANCES);
 
 const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
 const ARABIC = /\p{Script=Arabic}/u;
@@ -300,40 +365,60 @@ function graphemes(text: string): string[] {
   return Array.from(segmenter.segment(text), (s) => s.segment);
 }
 
-function advanceOf(g: string): number {
+function advanceOf(g: string, table: Map<string, number>): number {
   if (PICTURE.test(g)) return 1400;
   const base = g.normalize('NFD')[0]!;
-  return ADVANCE.get(base) ?? (ARABIC.test(base) ? ARABIC_ADVANCE : 1000);
+  return table.get(base) ?? (ARABIC.test(base) ? ARABIC_ADVANCE : 1000);
 }
 
-/** Width by estimate. A character that was not measured counts as wide, so that the text is never too long. */
-export function textWidth(text: string, fontSize: number): number {
+function widthIn(table: Map<string, number>, text: string, fontSize: number): number {
   let em = 0;
   for (const g of graphemes(text)) {
-    em += advanceOf(g);
+    em += advanceOf(g, table);
   }
   return (em / 1000) * fontSize;
+}
+
+/**
+ * Width by estimate, in the plate's Saira. A character that was not measured counts as wide, so that the text is
+ * never too long.
+ */
+export function textWidth(text: string, fontSize: number): number {
+  return widthIn(ADVANCE, text, fontSize);
+}
+
+/** The same for the status outside the plate. */
+export function outsideWidth(text: string, fontSize: number): number {
+  return widthIn(OUTSIDE_ADVANCE, text, fontSize);
 }
 
 /**
  * Cuts a text so that it fits and ends it with "…". A word with a digit in it (a time, a date, a number, a
  * percentage) is kept whole or left out.
  */
-export function fitText(text: string, fontSize: number, maxWidth: number): string {
-  if (textWidth(text, fontSize) <= maxWidth) return text;
+export function fitText(
+  text: string,
+  fontSize: number,
+  maxWidth: number,
+  widthOf = textWidth,
+): string {
+  if (widthOf(text, fontSize) <= maxWidth) return text;
   const chars = graphemes(text);
   for (let n = chars.length - 1; n > 0; n--) {
     const head = chars.slice(0, n).join('');
     const rest = chars.slice(n).join('');
     const word = (/\S*$/.exec(head)?.[0] ?? '') + (/^\S*/.exec(rest)?.[0] ?? '');
     if (/\S$/.test(head) && /^\S/.test(rest) && /\d/.test(word)) continue;
-    const cut = `${head.replace(/[\s,;:]+$/, '')}…`;
-    if (textWidth(cut, fontSize) <= maxWidth) return cut;
+    const cut = `${head.replace(/[\s,;:.…]+$/, '')}…`;
+    if (widthOf(cut, fontSize) <= maxWidth) return cut;
   }
   return '…';
 }
 
-/** The status for a place outside the plate: the first form that fits, else the shortest one cut between words. */
+/**
+ * The status for a place outside the plate, measured in the font written there: the first form that fits, else the
+ * shortest one cut. The cut may fall inside a word, never inside a word with a digit in it.
+ */
 export function fitStatus(
   status: string,
   statusShort: string | undefined,
@@ -342,8 +427,8 @@ export function fitStatus(
 ): string {
   const forms = [status, ...(statusShort ? statusShort.split('\n') : [])];
   return (
-    forms.find((f) => textWidth(f, fontSize) <= maxWidth) ??
-    cutStatus(forms[forms.length - 1]!, fontSize, maxWidth)
+    forms.find((f) => outsideWidth(f, fontSize) <= maxWidth) ??
+    cutStatus(forms[forms.length - 1]!, fontSize, maxWidth, outsideWidth)
   );
 }
 
@@ -353,11 +438,28 @@ export function minNameWidth(name: string, fontSize: number): number {
   return textWidth(chars.length > 8 ? middle(chars, 8) : name, fontSize);
 }
 
-/** The first and last characters of a name with "…" between them; `kept` characters in all. */
+/** A space, dot or "…": none of them may stand beside the "…" of a cut name. */
+const BESIDE_CUT = /^[\s.…]/u;
+
+/**
+ * The first and last characters of a name with "…" between them; about `kept` characters in all. When nothing
+ * would be left out, the name itself.
+ */
 function middle(chars: string[], kept: number): string {
   const tail = Math.max(1, Math.floor(kept * 0.4));
-  const head = chars.slice(0, kept - tail).join('');
-  return `${head.trimEnd()}…${chars.slice(-tail).join('').trimStart()}`;
+  const solid = (i: number) => !BESIDE_CUT.test(chars[i]!);
+  let end = kept - tail;
+  let start = chars.length - tail;
+  while (end > 0 && !solid(end - 1)) end--;
+  while (start < chars.length && !solid(start)) start++;
+  // the name's own start and end stay, also when they are dots: take more of them
+  if (end === 0) end = chars.findIndex((_, i) => solid(i)) + 1;
+  if (start === chars.length) {
+    start = chars.length - 1;
+    while (start > 0 && !solid(start)) start--;
+  }
+  if (start <= end) return chars.join('');
+  return `${chars.slice(0, end).join('')}…${chars.slice(start).join('')}`;
 }
 
 /**
@@ -376,11 +478,16 @@ export function fitName(name: string, fontSize: number, maxWidth: number): strin
 }
 
 /** A status without listed short forms: the alarm's own text is cut, ", seen" and "+2" stay. */
-function cutStatus(status: string, fontSize: number, maxWidth: number): string {
+function cutStatus(
+  status: string,
+  fontSize: number,
+  maxWidth: number,
+  widthOf = textWidth,
+): string {
   const suffix = /(, seen)?( \+\d+)?$/.exec(status)![0];
   const head = status.slice(0, status.length - suffix.length);
-  if (textWidth(status, fontSize) <= maxWidth) return status;
-  return `${fitText(head, fontSize, maxWidth - textWidth(suffix, fontSize))}${suffix}`;
+  if (widthOf(status, fontSize) <= maxWidth) return status;
+  return `${fitText(head, fontSize, maxWidth - widthOf(suffix, fontSize), widthOf)}${suffix}`;
 }
 
 /**

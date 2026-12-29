@@ -76,26 +76,47 @@ const STATES: [string, Plate][] = [
   ['No name', { ...live, name: '' }],
   ['Seven places', { ...live, icon: 'pump', kw: 123456.7, amps: -12345.6 }],
   ['Nine places', { ...live, icon: 'fan', kw: 99999999.9, amps: 99999999.9, kwh: 99999999.9 }],
+  ['Six places', { ...live, kw: 99999.9 }],
+  ['Eight places', { ...live, kw: 1234567.8 }],
+  ['Seven places, energy only', { ...live, kwh: 123456.7 }],
   ['Negative and very large', { ...live, kw: -546.5, amps: 999999999.9, kwh: 99999999.9 }],
 ];
 
-const SHOWN: { size: PlateSize; title: string; width: number; statusInHeader?: boolean }[] = [
+const SHOWN: {
+  id: string;
+  size: PlateSize;
+  title: string;
+  width: number;
+  statusInHeader?: boolean;
+}[] = [
   {
+    id: 'full',
     size: 'full',
     title: 'Full size, 400 px, status in the header',
     width: 400,
     statusInHeader: true,
   },
-  { size: 'diagram', title: 'Diagram size, 240 px, status outside', width: 240 },
-  { size: 'compact', title: 'Compact size, 149 px (the smallest), status outside', width: 149 },
+  { id: 'diagram', size: 'diagram', title: 'Diagram size, 240 px, status outside', width: 240 },
+  {
+    id: 'diagram-200',
+    size: 'diagram',
+    title: 'Diagram size, 200 px, status outside',
+    width: 200,
+  },
+  {
+    id: 'compact',
+    size: 'compact',
+    title: 'Compact size, 149 px (the smallest), status outside',
+    width: 149,
+  },
 ];
 
 /** Practice page of the meter faceplate: `/__fidelity/faceplate` (mock builds only). */
 export default function FaceplatePage() {
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: 16, background: '#fff' }}>
-      {SHOWN.map(({ size, title, width, statusInHeader }) => (
-        <section key={size} data-testid={`fp-${size}`} style={{ marginBottom: 24 }}>
+      {SHOWN.map(({ id, size, title, width, statusInHeader }) => (
+        <section key={id} data-testid={`fp-${id}`} style={{ marginBottom: 24 }}>
           <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>{title}</h2>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
             {STATES.map(([label, shown]) => (
@@ -108,10 +129,13 @@ export default function FaceplatePage() {
                 />
                 {!statusInHeader && shown.status !== 'Live' && (
                   <div
+                    data-part="outside-status"
                     style={{
                       color: shown.statusColour,
-                      font: '600 11px Inter Variable, sans-serif',
+                      // the font fitStatus() measures
+                      font: "600 11px 'Segoe UI', Arial, sans-serif",
                       textAlign: 'center',
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     {fitStatus(shown.status, shown.statusShort, 11, width)}
