@@ -1,6 +1,6 @@
 import {
   MeterFaceplateSvg,
-  statusText,
+  statusProps,
   type MeterFaceplateProps,
   type PlateSize,
 } from '@/design/faceplate';
@@ -16,7 +16,7 @@ const live: Plate = {
   ...values,
   name: 'Spinning',
   state: 'live',
-  status: statusText({ state: 'live' }),
+  ...statusProps({ state: 'live' }),
 };
 const overcurrent = { message: 'Average current high', highCurrent: { value: 848.2, limit: 800 } };
 const alarm = (over: Partial<Plate>): Plate => ({
@@ -26,35 +26,32 @@ const alarm = (over: Partial<Plate>): Plate => ({
   alarmRow: 'i',
   kw: 546.5,
   amps: 848.2,
-  status: statusText({ state: 'alarm', alarm: overcurrent }),
+  ...statusProps({ state: 'alarm', alarm: overcurrent }),
   ...over,
 });
 const lost = (over: Partial<Plate>): Plate => ({
   ...live,
   state: 'lost',
-  status: statusText({ state: 'lost', since: TODAY, now: NOW }),
+  ...statusProps({ state: 'lost', since: TODAY, now: NOW }),
   ...over,
 });
 
 /** Every row of the state table of the faceplate plan, and the edge cases of the digits. */
 const STATES: [string, Plate][] = [
   ['Live', live],
-  ['Late', { ...live, state: 'late', status: statusText({ state: 'late' }) }],
+  ['Late', { ...live, state: 'late', ...statusProps({ state: 'late' }) }],
   ['Bad value', { ...live, amps: null, notes: 'Current: bad value' }],
   ['No data', lost({})],
-  [
-    'No data since yesterday',
-    lost({ status: statusText({ state: 'lost', since: OLDER, now: NOW }) }),
-  ],
-  ['Never read', { ...live, state: 'never', status: statusText({ state: 'never' }) }],
-  ['Screen not updating', lost({ status: statusText({ state: 'lost', screenStale: true }) })],
+  ['No data since yesterday', lost({ ...statusProps({ state: 'lost', since: OLDER, now: NOW }) })],
+  ['Never read', { ...live, state: 'never', ...statusProps({ state: 'never' }) }],
+  ['Screen not updating', lost({ ...statusProps({ state: 'lost', screenStale: true }) })],
   ['Alarm high', alarm({})],
   [
     'Alarm medium',
     alarm({
       priority: 'medium',
       alarmRow: 'p',
-      status: statusText({ state: 'alarm', alarm: { message: 'Demand above limit' } }),
+      ...statusProps({ state: 'alarm', alarm: { message: 'Demand above limit' } }),
     }),
   ],
   [
@@ -62,29 +59,29 @@ const STATES: [string, Plate][] = [
     alarm({
       priority: 'low',
       alarmRow: null,
-      status: statusText({ state: 'alarm', alarm: { message: 'Power factor low' } }),
+      ...statusProps({ state: 'alarm', alarm: { message: 'Power factor low' } }),
     }),
   ],
   [
     'Several alarms',
-    alarm({ status: statusText({ state: 'alarm', alarm: { ...overcurrent, others: 2 } }) }),
+    alarm({ ...statusProps({ state: 'alarm', alarm: { ...overcurrent, others: 2 } }) }),
   ],
   [
     'Acknowledged',
     alarm({
-      status: statusText({ state: 'alarm', alarm: { ...overcurrent, acknowledged: true } }),
+      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, acknowledged: true } }),
     }),
   ],
   [
     'Ended, not acknowledged',
     alarm({
       alarmRow: null,
-      status: statusText({ state: 'alarm', alarm: { ...overcurrent, ended: true } }),
+      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, ended: true } }),
     }),
   ],
   ['Shelved', { ...live, notes: '1 alarm shelved' }],
   ['No data and alarm', lost({ priority: 'high' })],
-  ['Retired', { ...live, state: 'retired', status: statusText({ state: 'retired' }) }],
+  ['Retired', { ...live, state: 'retired', ...statusProps({ state: 'retired' }) }],
   [
     'Energy partial',
     { ...live, energyLabel: 'Shift, partial', notes: 'Data for 82 % of this shift' },
@@ -93,6 +90,27 @@ const STATES: [string, Plate][] = [
     'Long name and text',
     alarm({ name: 'Ring frame department, north hall, feeder panel number three' }),
   ],
+  [
+    'Long name, seen +2',
+    alarm({
+      name: 'Compressor house 2',
+      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, acknowledged: true, others: 2 } }),
+    }),
+  ],
+  [
+    'Long name, older day',
+    lost({ name: 'Compressor house 2', ...statusProps({ state: 'lost', since: OLDER, now: NOW }) }),
+  ],
+  [
+    'Long name, ended',
+    alarm({
+      name: 'Compressor house 2',
+      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, ended: true } }),
+    }),
+  ],
+  ['Chinese and emoji', { ...live, name: '纺纱车间第三号馈电柜西侧总开关' }],
+  ['Emoji', { ...live, name: 'Line 🏭🏭🏭👨‍🔧🏭🏭🏭🏭🏭🏭' }],
+  ['No name', { ...live, name: '' }],
   ['Negative and very large', { ...live, kw: -546.5, amps: 999999999.9, kwh: 99999999.9 }],
 ];
 

@@ -38,30 +38,76 @@ export interface StatusInput {
   alarm?: PlateAlarm;
 }
 
-function alarmText(a: PlateAlarm): string {
+/** The alarm's status and its shorter forms; ", seen" and "+2" stay in all of them. */
+function alarmForms(a: PlateAlarm): string[] {
   const more = a.others && a.others > 0 ? ` +${a.others}` : '';
-  if (a.ended) return `Ended, not acknowledged${more}`;
+  if (a.ended) {
+    return ['Ended, not acknowledged', 'Ended, not seen', 'Ended'].map((t) => `${t}${more}`);
+  }
+  const suffix = `${a.acknowledged ? ', seen' : ''}${more}`;
   const value = a.highCurrent?.value;
   const limit = a.highCurrent?.limit;
-  const text =
+  if (
     typeof value === 'number' &&
     typeof limit === 'number' &&
     Number.isFinite(value) &&
     Number.isFinite(limit) &&
     limit > 0
-      ? `Overcurrent ${Math.round((value / limit) * 100)}%`
-      : a.message;
-  return `${text}${a.acknowledged ? ', seen' : ''}${more}`;
+  ) {
+    const percent = `${Math.round((value / limit) * 100)}%${suffix}`;
+    return [`Overcurrent ${percent}`, percent];
+  }
+  return [`${a.message}${suffix}`];
+}
+
+function lostForms(since: string | null | undefined, now: Date | undefined): string[] {
+  if (!since) return ['Comm lost'];
+  const when = fmtSince(since, now);
+  // today "13:47", an older day "28 Dec 13:47"
+  const cut = when.lastIndexOf(' ');
+  if (cut < 0) return [`Comm lost since ${when}`, `Comm lost ${when}`, 'Comm lost'];
+  const day = when.slice(0, cut);
+  return [`Comm lost since ${when}`, `Comm lost since ${day}`, `Comm lost ${day}`, 'Comm lost'];
+}
+
+/** The status of the plate: the exact text first, then shorter forms for a plate without the room. */
+export function statusForms({
+  state,
+  since,
+  now,
+  screenStale,
+  alarm,
+}: StatusInput): [string, ...string[]] {
+  if (state === 'off' || state === 'retired') return ['Retired'];
+  if (screenStale) return ['Screen not updating', 'Not updating'];
+  if (state === 'never') return ['Never connected', 'Not connected'];
+  if (state === 'lost') return lostForms(since, now) as [string, ...string[]];
+  if (alarm) return alarmForms(alarm) as [string, ...string[]];
+  return state === 'late' ? ['Late reading', 'Late'] : ['Live'];
 }
 
 /** The exact status text of the plate. */
-export function statusText({ state, since, now, screenStale, alarm }: StatusInput): string {
-  if (state === 'off' || state === 'retired') return 'Retired';
-  if (screenStale) return 'Screen not updating';
-  if (state === 'never') return 'Never connected';
-  if (state === 'lost') return since ? `Comm lost since ${fmtSince(since, now)}` : 'Comm lost';
-  if (alarm) return alarmText(alarm);
-  return state === 'late' ? 'Late reading' : 'Live';
+export function statusText(input: StatusInput): string {
+  return statusForms(input)[0];
+}
+
+/** Everything the plate takes from the status, as simple values (the plate is memoised). */
+export function statusProps(input: StatusInput): {
+  status: string;
+  statusShort: string;
+  alarmText: string | undefined;
+  alarmEnded: boolean;
+} {
+  const [status, ...shorter] = statusForms(input);
+  const { alarm } = input;
+  // a meter without data says "Comm lost": the alarm is then told beside the status
+  const untold = alarm && (isDead(input.state) || input.screenStale);
+  return {
+    status,
+    statusShort: shorter.join('\n'),
+    alarmText: untold ? alarmForms(alarm)[0] : undefined,
+    alarmEnded: alarm?.ended === true,
+  };
 }
 
 /** Which row an alarm on this tag colours; other tags colour no row. */
@@ -108,10 +154,25 @@ export interface PlateValues {
   amps: number | null;
   kwh: number | null;
   energyLabel: string;
+  priority?: PlatePriority;
+  /** the alarm's text when the status does not carry it */
+  alarmText?: string;
+  notes?: string;
+}
+
+export function displayName(name: string): string {
+  return name.trim() || 'Unnamed meter';
+}
+
+const PRIORITY: Record<PlatePriority, string> = { high: 'High', medium: 'Medium', low: 'Low' };
+
+function alarmLine({ priority, alarmText }: PlateValues): string | null {
+  if (!priority) return null;
+  return `${PRIORITY[priority]} alarm${alarmText ? `: ${alarmText}` : ''}`;
 }
 
 /** The values as lines of the hover text; a meter without data has no values to tell. */
-export function valueLines({ state, kw, amps, kwh, energyLabel }: PlateValues): string[] {
+function valueLines({ state, kw, amps, kwh, energyLabel }: PlateValues): string[] {
   if (isDead(state)) return [];
   return [
     `Power ${spoken(kw, 'kW')}`,
@@ -120,13 +181,35 @@ export function valueLines({ state, kw, amps, kwh, energyLabel }: PlateValues): 
   ];
 }
 
+/** The whole hover text: nothing that is shortened on the plate is shortened here. */
+export function hoverText(plate: PlateValues): string {
+  return [
+    displayName(plate.name),
+    plate.status,
+    alarmLine(plate),
+    ...valueLines(plate),
+    plate.notes,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 /** The one label of the clickable plate; everything drawn inside it is hidden from screen readers. */
 export function ariaLabel(plate: PlateValues, action?: string): string {
-  const { name, state, status, kw, amps, kwh, energyLabel } = plate;
+  const { name, state, status, kw, amps, kwh, energyLabel, notes } = plate;
+  const alarm = alarmLine(plate);
   const values = isDead(state)
-    ? ''
-    : ` Power ${spoken(kw, 'kW')}, current ${spoken(amps, 'A')}, energy ${energyLabel.toLowerCase()} ${spoken(kwh, 'kWh')}.`;
-  return `${name}: ${status}.${values}${action ? ` ${action}` : ''}`;
+    ? null
+    : `Power ${spoken(kw, 'kW')}, current ${spoken(amps, 'A')}, energy ${energyLabel.toLowerCase()} ${spoken(kwh, 'kWh')}`;
+  const sentences = [
+    `${displayName(name)}: ${status}`,
+    alarm,
+    values,
+    ...(notes?.split('\n') ?? []),
+  ]
+    .filter(Boolean)
+    .map((s) => `${s}.`);
+  return [...sentences, action].filter(Boolean).join(' ');
 }
 
 /** Size of the plate from its width on screen (never drawn narrower than 149 px by the diagram). */
@@ -166,31 +249,71 @@ const ADVANCES: [number, string][] = [
 ];
 const ADVANCE = new Map(ADVANCES.flatMap(([w, chars]) => [...chars].map((c) => [c, w] as const)));
 
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+const segmenter = new Intl.Segmenter();
+/** A text as the characters a reader sees: an emoji of several code points is one. */
+const graphemes = (text: string) => Array.from(segmenter.segment(text), (s) => s.segment);
+
+/** Width by estimate. A character that was not measured counts as wide, so that the text is never too long. */
 export function textWidth(text: string, fontSize: number): number {
   let em = 0;
-  for (const c of text) em += ADVANCE.get(c) ?? 700;
+  for (const g of graphemes(text)) {
+    em += PICTURE.test(g) ? 1400 : (ADVANCE.get(g.normalize('NFD')[0]!) ?? 1000);
+  }
   return (em / 1000) * fontSize;
 }
 
-/** Cuts a text with an ellipsis so that it fits (by estimate; the plate also clips it). */
+/**
+ * Cuts a text so that it fits and ends it with "…". A word with a digit in it (a time, a date, a number, a
+ * percentage) is kept whole or left out.
+ */
 export function fitText(text: string, fontSize: number, maxWidth: number): string {
   if (textWidth(text, fontSize) <= maxWidth) return text;
-  const chars = [...text];
-  while (chars.length > 1 && textWidth(`${chars.join('')}…`, fontSize) > maxWidth) chars.pop();
-  return `${chars.join('').trimEnd()}…`;
+  const chars = graphemes(text);
+  for (let n = chars.length - 1; n > 0; n--) {
+    const head = chars.slice(0, n).join('');
+    const rest = chars.slice(n).join('');
+    const word = (/\S*$/.exec(head)?.[0] ?? '') + (/^\S*/.exec(rest)?.[0] ?? '');
+    if (/\S$/.test(head) && /^\S/.test(rest) && /\d/.test(word)) continue;
+    const cut = `${head.replace(/[\s,;:]+$/, '')}…`;
+    if (textWidth(cut, fontSize) <= maxWidth) return cut;
+  }
+  return '…';
 }
 
-/** Name and status of the header line: the name gets the room that is left, at least 8 characters. */
+/** A status without listed short forms: the alarm's own text is cut, ", seen" and "+2" stay. */
+function cutStatus(status: string, fontSize: number, maxWidth: number): string {
+  const suffix = /(, seen)?( \+\d+)?$/.exec(status)![0];
+  const head = status.slice(0, status.length - suffix.length);
+  if (textWidth(status, fontSize) <= maxWidth) return status;
+  return `${fitText(head, fontSize, maxWidth - textWidth(suffix, fontSize))}${suffix}`;
+}
+
+/**
+ * Name and status of the header line. The first form of the status that leaves the name 8 characters is taken and
+ * the name gets the room that is left.
+ */
 export function fitHeader(
   name: string,
-  status: string,
+  forms: readonly string[],
   nameSize: number,
   statusSize: number,
   room: number,
 ): { name: string; status: string; nameRoom: number } {
   const gap = 8;
-  const short = [...name].length > 8 ? `${[...name].slice(0, 8).join('')}…` : name;
-  const fittedStatus = fitText(status, statusSize, room - gap - textWidth(short, nameSize));
-  const nameRoom = room - gap - textWidth(fittedStatus, statusSize);
-  return { name: fitText(name, nameSize, nameRoom), status: fittedStatus, nameRoom };
+  const chars = graphemes(name);
+  const atLeast = (n: number) =>
+    textWidth(chars.length > n ? `${chars.slice(0, n).join('')}…` : name, nameSize);
+  const statusRoom = room - gap - atLeast(8);
+  let status = forms.find((f) => textWidth(f, statusSize) <= statusRoom);
+  if (status === undefined) {
+    const shortest = forms[forms.length - 1]!;
+    // a listed short form is kept whole and the name gives way; a single long text is cut
+    status =
+      forms.length > 1 && textWidth(shortest, statusSize) <= room - gap - atLeast(1)
+        ? shortest
+        : cutStatus(shortest, statusSize, statusRoom);
+  }
+  const nameRoom = room - gap - textWidth(status, statusSize);
+  return { name: fitText(name, nameSize, nameRoom), status, nameRoom };
 }
