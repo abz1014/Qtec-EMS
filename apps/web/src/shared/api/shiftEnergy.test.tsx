@@ -38,7 +38,7 @@ function stub(
   energy: (from: number, siteId: string) => Reply<Meter[]>,
   rules: CalendarRule[] | (() => Reply<CalendarRule[]>) = [DEFAULT_CALENDAR_RULE],
   calendarHeld?: Promise<void>,
-  sites: () => Response = () =>
+  sites: () => Response | Promise<Response> = () =>
     json([
       { id: 's1', name: 'Plant' },
       { id: 's2', name: 'Annex' },
@@ -46,11 +46,14 @@ function stub(
 ) {
   const asked: URL[] = [];
   const calendarAsked: URL[] = [];
+  /** The cancel signal of every calendar and energy request. */
+  const signals: AbortSignal[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = new URL(String(input), 'http://x');
       if (u.pathname.endsWith('/sites')) return sites();
+      signals.push(init!.signal!);
       if (u.pathname.endsWith('/production-calendar')) {
         calendarAsked.push(u);
         await calendarHeld;
@@ -66,13 +69,17 @@ function stub(
     }),
   );
   // not listed among the array's own values: `toEqual([])` still means that no energy was asked
-  return Object.defineProperty(asked, 'calendarAsked', { value: calendarAsked }) as URL[] & {
-    calendarAsked: URL[];
-  };
+  return Object.defineProperties(asked, {
+    calendarAsked: { value: calendarAsked },
+    signals: { value: signals },
+  }) as URL[] & { calendarAsked: URL[]; signals: AbortSignal[] };
 }
 
-function run(start: number) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** As the app's own defaults where they matter here: no read again on focus unless the query asks for it. */
+const newClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+
+function run(start: number, client = newClient()) {
   const seen: ShiftEnergy[] = [];
   const hook = renderHook(
     ({ now }) => {
@@ -448,6 +455,208 @@ describe('useShiftEnergy without a good answer', () => {
     await tick();
     nothing(result.current, 'error');
     expect(asked).toHaveLength(0);
+  });
+});
+
+/** Six and six hours by day, in place of DAY twelve: at 07:00 another end, at 13:00 another start. */
+const day = (shifts: [string, string, number][]): CalendarRule => ({
+  effectiveFrom: null,
+  dayStart: '06:00',
+  shifts: shifts.map(([name, start, lengthMinutes]) => ({ name, start, lengthMinutes })),
+});
+const TWELVES = day([
+  ['Day', '06:00', 720],
+  ['Night', '18:00', 720],
+]);
+const SPLIT = day([
+  ['Morning', '06:00', 360],
+  ['Noon', '12:00', 360],
+  ['Night', '18:00', 720],
+]);
+
+describe('useShiftEnergy, further cases', () => {
+  it('keeps the figures when the list of sites was read and a later read of it fails', async () => {
+    let fail = false;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => (fail ? json({ message: 'no' }, 500) : json([{ id: 's1', name: 'Plant' }])),
+    );
+    const client = newClient();
+    const { result } = run(at('13:59:59'), client);
+    await tick();
+    fail = true;
+    await act(() => client.refetchQueries({ queryKey: ['sites'] }));
+    await tick();
+    expect(client.getQueryState(['sites'])!.status).toBe('error');
+    expect(kwh(result.current)).toEqual({ m1: 5 });
+  });
+
+  it('asks for the list of sites again every minute while it was never read', async () => {
+    let fail = true;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => (fail ? json({ message: 'no' }, 500) : json([{ id: 's1', name: 'Plant' }])),
+    );
+    const { result } = run(at('13:59:59'));
+    await tick();
+    nothing(result.current, 'error');
+    fail = false;
+    await tick(MINUTE);
+    expect(kwh(result.current)).toEqual({ m1: 5 });
+  });
+
+  it('reads the calendar again after 5 minutes, not before', async () => {
+    const asked = stub(() => one(5));
+    run(at('10:00:00'));
+    await tick();
+    await tick(5 * MINUTE - 1_000);
+    expect(asked.calendarAsked).toHaveLength(1);
+    await tick(1_000);
+    expect(asked.calendarAsked).toHaveLength(2);
+  });
+
+  it('reads both again as soon as a hidden tab comes back', async () => {
+    const asked = stub(() => one(5));
+    run(at('10:00:00'));
+    await tick();
+    act(() => focusManager.setFocused(false));
+    await tick(2 * MINUTE);
+    const before = [asked.length, asked.calendarAsked.length];
+    act(() => focusManager.setFocused(true));
+    await tick();
+    expect([asked.length, asked.calendarAsked.length]).toEqual([before[0]! + 1, before[1]! + 1]);
+  });
+
+  it('does not ask for the list of sites again once it has been read', async () => {
+    let reads = 0;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => {
+        reads++;
+        return json([{ id: 's1', name: 'Plant' }]);
+      },
+    );
+    run(at('10:00:00'));
+    await tick();
+    await tick(4 * MINUTE);
+    expect(reads).toBe(1);
+  });
+
+  it('stays in error while a list of sites that was never read is asked again', async () => {
+    let reads = 0;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => (reads++ === 0 ? json({ message: 'no' }, 500) : new Promise<Response>(() => undefined)),
+    );
+    const { result, seen } = run(at('10:00:00'));
+    await tick();
+    nothing(result.current, 'error');
+    seen.length = 0;
+    await tick(MINUTE);
+    expect(reads).toBe(2);
+    for (const r of seen) nothing(r, 'error');
+    nothing(result.current, 'error');
+  });
+
+  it('marks "partial" anew when a new answer brings the same figures', async () => {
+    stub(() => [{ deviceId: 'm1', total: 5, coverage: 0.89 }]);
+    // the first hour settles at 07:10, between the two answers
+    vi.setSystemTime(at('07:09:30'));
+    const { result } = run(at('07:09:30'));
+    await tick();
+    const first = result.current.byDevice;
+    expect(first.get('m1')!.partial).toBe(false);
+    await tick(MINUTE);
+    expect(result.current.byDevice).not.toBe(first);
+    expect(result.current.byDevice.get('m1')!.partial).toBe(true);
+  });
+
+  it('hands on the same figures while nothing new has arrived', async () => {
+    stub(() => one(5));
+    const { result, rerender } = run(at('13:00:00'));
+    await tick();
+    const first = result.current.byDevice;
+    rerender({ now: at('13:00:30') });
+    expect(result.current.state).toBe('ready');
+    expect(result.current.byDevice).toBe(first);
+  });
+
+  it('says loading, not error, when the page is opened again on an old answer', async () => {
+    let reply: Reply<Meter[]> = one(100);
+    stub(() => reply);
+    const client = newClient();
+    const first = run(at('10:00:00'), client);
+    await tick();
+    first.unmount();
+    await tick(4 * MINUTE);
+    let answer!: (r: Response) => void;
+    reply = new Promise<Response>((r) => (answer = r));
+    const second = run(at('10:00:00'), client);
+    await tick();
+    for (const r of second.seen) nothing(r, 'loading');
+    answer(json({ devices: one(130) }));
+    await tick();
+    expect(kwh(second.result.current)).toEqual({ m1: 130 });
+  });
+
+  it.each([
+    ['start', '13:00:00', '12:00:00', '18:00:00'],
+    ['end', '07:00:00', '06:00:00', '12:00:00'],
+  ])('shows nothing of a shift that had another %s', async (_, now, from, to) => {
+    let rules = [TWELVES];
+    const asked = stub(
+      () => (rules[0] === TWELVES ? one(100) : HANG),
+      () => rules,
+    );
+    vi.setSystemTime(at(now));
+    const { result } = run(at(now));
+    await tick();
+    expect(kwh(result.current)).toEqual({ m1: 100 });
+    rules = [SPLIT];
+    await tick(5 * MINUTE);
+    expect(spans(asked).at(-1)).toEqual([iso(at(from)), iso(at(to))]);
+    nothing(result.current, 'loading');
+  });
+
+  it('drops the figure when the PC clock is set back', async () => {
+    stub(() => one(100));
+    vi.setSystemTime(at('10:00:00'));
+    const { result } = run(at('10:00:00'));
+    await tick();
+    act(() => onlineManager.setOnline(false));
+    vi.setSystemTime(at('09:00:00'));
+    await tick(10_000);
+    nothing(result.current, 'error');
+  });
+
+  it.each(['calendar', 'energy'])('cancels the %s request when the page is left', async (which) => {
+    const asked = stub(
+      () => (which === 'energy' ? HANG : one(5)),
+      which === 'calendar' ? () => HANG : [DEFAULT_CALENDAR_RULE],
+    );
+    const { unmount } = run(at('10:00:00'));
+    await tick();
+    const signal = asked.signals.at(-1)!;
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('judges "partial" at the time the answer arrived, not at `now`', async () => {
+    // 9 % of the one hour judged at 08:09 is under 6 minutes; of the seven judged by 13:59 it is not
+    stub(() => [{ deviceId: 'm1', total: 5, coverage: 0.91 }]);
+    vi.setSystemTime(at('08:09:00'));
+    const { result } = run(at('13:59:00'));
+    await tick();
+    expect(result.current.byDevice.get('m1')!.partial).toBe(false);
   });
 });
 
