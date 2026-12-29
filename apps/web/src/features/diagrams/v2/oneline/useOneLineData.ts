@@ -1,8 +1,10 @@
 import { useEffect, useMemo } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { WeatherDto } from '@qtech-ems/contracts';
 import { request } from '@/shared/api/client';
-import { useActiveAlarms, useAlarmHistory, useOverview } from '@/shared/api/queries';
+import { useAlarmHistory, useAlarmListPoll, useOverview } from '@/shared/api/queries';
+import { alarmsV2Api } from '@/features/alarms/v2/api';
+import { ALARM_QUERY_PREFIX } from '@/shared/alarms/frames';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { mergeLiveOverview } from '@/shared/live/meterRows';
 import { useLiveStore } from '@/shared/live/store';
@@ -12,7 +14,10 @@ import { layoutOneLine } from './layout';
 import { liveMapOf, meterBadgesAd3, sortVoltageAlarms, withoutRetired } from './model';
 
 const WEATHER_STALE_MS = 5 * 60_000;
-/** Pages of 50 read per alarm list (300 alarms); beyond that the oldest are left out. */
+/**
+ * Pages read per alarm list: 6 of 100 for each badge list (600 alarms), 6 of 50 for the voltage alarms (300);
+ * beyond that the oldest are left out.
+ */
 export const MAX_ALARM_PAGES = 6;
 
 /** GET /weather; the temperature beside the utility shows only when a location is set and the feed is online (DEV-011). */
@@ -50,24 +55,49 @@ export function usePagesUpTo(
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, pages, cap]);
 }
 
+/**
+ * One view of `GET /alarms` for the badges. It holds every alarm kind, unlike `/alarms/active` and
+ * `/alarms/history`. `info` alarms are never counted, so they are not asked for and take no room in the pages.
+ * The key starts with the alarm prefix, so a live alarm message reads the list again.
+ */
+function useBadgeAlarms(
+  view: 'active' | 'unacked',
+  siteId: string | undefined,
+  refetchInterval: number | false,
+) {
+  const q = useInfiniteQuery({
+    queryKey: [...ALARM_QUERY_PREFIX, 'oneline', view, siteId ?? null] as const,
+    initialPageParam: undefined as string | undefined,
+    // no abort signal, as on the Alarms pages: a request left behind finishes into the cache (X3Q-P3-04)
+    queryFn: ({ pageParam }) =>
+      alarmsV2Api.list({
+        siteId,
+        view,
+        priority: 'high,medium,low',
+        limit: 100,
+        cursor: pageParam,
+      }),
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    refetchInterval,
+    enabled: siteId !== undefined,
+  });
+  usePagesUpTo(q, MAX_ALARM_PAGES);
+  return q.data;
+}
+
 /** Everything the one-line diagram reads: layout, live values, alarm badges (AD-B3), voltage alarms, temperature. */
 export function useOneLineData() {
   const hierarchy = useHierarchy();
   const { siteId } = useActiveSite();
   const overview = useOverview({ refetchMs: useOverviewRefetchMs() });
   const liveDevices = useLiveStore((s) => s.devices);
-  const active = useActiveAlarms(siteId);
-  const unacked = useAlarmHistory(
-    { siteId, state: 'cleared', acknowledged: false },
-    { refetchMs: 15_000 },
-  );
+  const active = useBadgeAlarms('active', siteId, useAlarmListPoll());
+  const unacked = useBadgeAlarms('unacked', siteId, 15_000);
   const voltage = useAlarmHistory({ siteId, kind: 'voltage_ln' }, { refetchMs: 30_000 });
   const tempC = useWeatherTemp();
 
-  // read the remaining pages of both lists (bounded): the navigator counts every voltage alarm and the badges
-  // must see every unacknowledged one
+  // read the remaining pages (bounded): the navigator counts every voltage alarm
   usePagesUpTo(voltage, MAX_ALARM_PAGES);
-  usePagesUpTo(unacked, MAX_ALARM_PAGES);
 
   const model = useMemo(
     () => (hierarchy.data ? layoutOneLine(hierarchy.data) : null),
@@ -80,10 +110,10 @@ export function useOneLineData() {
   const badges = useMemo(
     () =>
       meterBadgesAd3([
-        ...(active.data?.items ?? []),
-        ...(unacked.data?.pages.flatMap((p) => p.items) ?? []),
+        ...(active?.pages.flatMap((p) => p.items) ?? []),
+        ...(unacked?.pages.flatMap((p) => p.items) ?? []),
       ]),
-    [active.data, unacked.data],
+    [active, unacked],
   );
   const voltageAlarms = useMemo(
     () =>
