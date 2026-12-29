@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   COVERAGE_LOSS_MIN,
@@ -7,12 +8,19 @@ import {
 } from '@qtech-ems/contracts';
 import { useActiveSite, useSites } from '@/shared/site';
 import { api } from './client';
-import { useCalendarCut } from './queries';
+import { productionCalendarKey } from './queries';
 
 // Energy of the running shift per meter, for the meter faceplate. Import it only from diagram pages (bundle budget).
 
 const HOUR_MS = 3_600_000;
 const REFETCH_MS = 60_000;
+/** Shift times changed in Setup on another PC reach an open page this often. */
+const CALENDAR_REFETCH_MS = 5 * 60_000;
+/** A read that has not answered by then is given up, so that the next one can start. */
+const TIME_LIMIT_MS = 30_000;
+/** An answer that arrived longer ago than this is no longer shown. */
+const MAX_AGE_MS = 3 * 60_000;
+const AGE_CHECK_MS = 10_000;
 /** "Partial" needs more than this much time missing, besides the share (`COVERAGE_LOSS_MIN`). */
 const PARTIAL_MISSING_MS = 6 * 60_000;
 
@@ -42,7 +50,40 @@ const NONE: ReadonlyMap<string, ShiftEnergyMeter> = new Map();
 export function isShiftPartial(coverage: number | null, start: number, readAt: number): boolean {
   if (coverage === null || coverage >= COVERAGE_LOSS_MIN) return false;
   const judged = Math.floor((readAt - ENERGY_SETTLE_MIN * 60_000) / HOUR_MS) * HOUR_MS - start;
-  return (1 - coverage) * judged > PARTIAL_MISSING_MS;
+  return Math.round((1 - coverage) * judged) > PARTIAL_MISSING_MS;
+}
+
+/** Runs a read with a time limit, also ended when the query itself is cancelled. */
+async function inTime<T>(signal: AbortSignal, read: (s: AbortSignal) => Promise<T>): Promise<T> {
+  const limit = new AbortController();
+  const stop = () => limit.abort();
+  const timer = setTimeout(stop, TIME_LIMIT_MS);
+  signal.addEventListener('abort', stop);
+  try {
+    return await read(limit.signal);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', stop);
+  }
+}
+
+/**
+ * True once the answer that arrived at `arrivedAt` (this PC's clock, as is "now": the server's plays no part) is too
+ * old to show. Looked at again on a timer, because without an answer nothing else draws the page.
+ */
+function useTooOld(arrivedAt: number): boolean {
+  // a clock set back counts as too old as well: the age cannot be told
+  const tooOld = () => arrivedAt > 0 && Math.abs(Date.now() - arrivedAt) > MAX_AGE_MS;
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (tooOld()) redraw(arrivedAt);
+    }, AGE_CHECK_MS);
+    return () => clearInterval(t);
+    // `tooOld` reads nothing but `arrivedAt`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [arrivedAt]);
+  return tooOld();
 }
 
 /**
@@ -52,34 +93,50 @@ export function isShiftPartial(coverage: number | null, start: number, readAt: n
 export function useShiftEnergy(now: number): ShiftEnergy {
   const { siteId } = useActiveSite();
   const sitesFailed = useSites().isError;
-  const cut = useCalendarCut();
-  const running = cut.settled ? shiftAt(cut.rules, cut.timeZone, now) : null;
+  // the calendar is read here as well: the shared read never repeats, and stands in the built-in shifts on failure
+  const calendar = useQuery({
+    queryKey: productionCalendarKey(siteId ?? null),
+    queryFn: ({ signal }) => inTime(signal, (s) => api.productionCalendar(siteId!, s)),
+    enabled: !!siteId,
+    staleTime: 60_000,
+    retry: false,
+    refetchInterval: (query) => (query.state.data ? CALENDAR_REFETCH_MS : REFETCH_MS),
+  });
+  // never read and failed: no shift of ours may stand in for the site's (also while it is asked again)
+  const noCalendar = !calendar.data && calendar.errorUpdateCount > 0;
+  const cut = calendar.data;
+  const running = cut ? shiftAt(cut.rules, cut.timeZone, now) : null;
   const shift = running
     ? { name: running.shift.name, start: running.shift.start, end: running.shift.end }
     : null;
-  const halfHour = running ? needsSubHourData(cut.rules, cut.timeZone, running.day.label) : false;
+  const halfHour =
+    cut && running ? needsSubHourData(cut.rules, cut.timeZone, running.day.label) : false;
 
   const q = useQuery({
     queryKey: ['shift-energy', siteId, shift?.start, shift?.end] as const,
     queryFn: ({ signal }) =>
-      api.nodeEnergy(
-        {
-          siteId: siteId!,
-          tagKey: 'e_act_del',
-          from: new Date(shift!.start).toISOString(),
-          to: new Date(shift!.end).toISOString(),
-          grain: 'hour',
-        },
-        signal,
+      inTime(signal, (s) =>
+        api.nodeEnergy(
+          {
+            siteId: siteId!,
+            tagKey: 'e_act_del',
+            from: new Date(shift!.start).toISOString(),
+            to: new Date(shift!.end).toISOString(),
+            grain: 'hour',
+          },
+          s,
+        ),
       ),
     enabled: !!siteId && !!shift && !halfHour,
     refetchInterval: REFETCH_MS,
     // no placeholderData: the last shift's figures must never stand under the new shift's name
   });
+  const tooOld = useTooOld(q.dataUpdatedAt);
 
   if (halfHour) return { shift, byDevice: NONE, state: 'half_hour' };
   // a failed read again keeps the old answer in the cache: it is not shown
-  if (q.isError || sitesFailed) return { shift, byDevice: NONE, state: 'error' };
+  if (noCalendar || sitesFailed || q.isError || tooOld)
+    return { shift, byDevice: NONE, state: 'error' };
   if (!shift || !q.data) return { shift, byDevice: NONE, state: 'loading' };
   const byDevice = new Map(
     q.data.devices.map((d) => {

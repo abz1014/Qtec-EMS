@@ -1,8 +1,14 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query';
 import { act, renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_CALENDAR_RULE, type CalendarRule } from '@qtech-ems/contracts';
+import { useActiveSite } from '@/shared/site';
 import { isShiftPartial, useShiftEnergy, type ShiftEnergy } from './shiftEnergy';
 
 /** Karachi (+05:00) wall time on 29 Dec 2026, unless another date is given. */
@@ -18,28 +24,51 @@ interface Meter {
   coverage?: number;
 }
 
-/** The API: one site, its calendar, and `/energy/nodes` answered by `energy` for the asked start. */
+/** A read that no answer comes to: it ends only when the caller gives it up. */
+const HANG = 'hang' as const;
+const never = (signal?: AbortSignal | null) =>
+  new Promise<Response>((_, reject) =>
+    signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+  );
+
+type Reply<T> = T | Response | Promise<Response> | typeof HANG;
+
+/** The API: its sites, their calendar, and `/energy/nodes` answered by `energy` for the asked start and site. */
 function stub(
-  energy: (from: number) => Meter[] | Response | Promise<Response>,
-  rules: CalendarRule[] = [DEFAULT_CALENDAR_RULE],
+  energy: (from: number, siteId: string) => Reply<Meter[]>,
+  rules: CalendarRule[] | (() => Reply<CalendarRule[]>) = [DEFAULT_CALENDAR_RULE],
   calendarHeld?: Promise<void>,
+  sites: () => Response = () =>
+    json([
+      { id: 's1', name: 'Plant' },
+      { id: 's2', name: 'Annex' },
+    ]),
 ) {
   const asked: URL[] = [];
+  const calendarAsked: URL[] = [];
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const u = new URL(String(input), 'http://x');
-      if (u.pathname.endsWith('/sites')) return json([{ id: 's1', name: 'Plant' }]);
+      if (u.pathname.endsWith('/sites')) return sites();
       if (u.pathname.endsWith('/production-calendar')) {
+        calendarAsked.push(u);
         await calendarHeld;
-        return json({ siteId: 's1', timeZone: 'Asia/Karachi', weekStartDay: 1, rules });
+        const c = typeof rules === 'function' ? rules() : rules;
+        if (c === HANG) return never(init?.signal);
+        if (!Array.isArray(c)) return c;
+        return json({ siteId: 's1', timeZone: 'Asia/Karachi', weekStartDay: 1, rules: c });
       }
       asked.push(u);
-      const r = energy(Date.parse(u.searchParams.get('from')!));
+      const r = energy(Date.parse(u.searchParams.get('from')!), u.searchParams.get('siteId')!);
+      if (r === HANG) return never(init?.signal);
       return Array.isArray(r) ? json({ devices: r }) : r;
     }),
   );
-  return asked;
+  // not listed among the array's own values: `toEqual([])` still means that no energy was asked
+  return Object.defineProperty(asked, 'calendarAsked', { value: calendarAsked }) as URL[] & {
+    calendarAsked: URL[];
+  };
 }
 
 function run(start: number) {
@@ -75,6 +104,9 @@ beforeEach(() => {
   vi.setSystemTime(at('13:59:59'));
 });
 afterEach(() => {
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -245,6 +277,180 @@ describe('useShiftEnergy', () => {
   });
 });
 
+/** Day and Night of twelve hours, from 07:00. */
+const DAY_NIGHT: CalendarRule = {
+  effectiveFrom: null,
+  dayStart: '07:00',
+  shifts: [
+    { name: 'Day', start: '07:00', lengthMinutes: 720 },
+    { name: 'Night', start: '19:00', lengthMinutes: 720 },
+  ],
+};
+const MINUTE = 60_000;
+const one = (total: number) => [{ deviceId: 'm1', total }];
+const nothing = (r: ShiftEnergy, state: ShiftEnergy['state']) =>
+  expect([r.state, r.byDevice.size]).toEqual([state, 0]);
+
+describe('useShiftEnergy without a good answer', () => {
+  it('shows no built-in shift when the calendar cannot be read, and asks again every minute', async () => {
+    let reply: Reply<CalendarRule[]> = json({ message: 'no' }, 500);
+    const asked = stub(
+      () => one(5),
+      () => reply,
+    );
+    const { result, seen } = run(at('13:59:59'));
+    await tick();
+    nothing(result.current, 'error');
+    expect(result.current.shift).toBeNull();
+    expect(asked).toHaveLength(0);
+
+    // still failing a minute later: asked again, and never anything but dashes
+    seen.length = 0;
+    await tick(MINUTE);
+    expect(asked.calendarAsked).toHaveLength(2);
+    for (const r of seen) expect([r.shift, r.state]).toEqual([null, 'error']);
+
+    reply = [DAY_NIGHT];
+    await tick(MINUTE);
+    expect(result.current.shift!.name).toBe('Day');
+    expect(kwh(result.current)).toEqual({ m1: 5 });
+  });
+
+  it('gives up a calendar read that hangs, and asks again', async () => {
+    let reply: Reply<CalendarRule[]> = HANG;
+    const asked = stub(
+      () => one(5),
+      () => reply,
+    );
+    const { result } = run(at('13:59:59'));
+    await tick();
+    nothing(result.current, 'loading');
+    await tick(30_000);
+    nothing(result.current, 'error');
+    reply = [DEFAULT_CALENDAR_RULE];
+    await tick(MINUTE);
+    expect(asked.calendarAsked).toHaveLength(2);
+    expect(kwh(result.current)).toEqual({ m1: 5 });
+  });
+
+  it('learns of shift times saved on another PC while the page stays open', async () => {
+    let rules: CalendarRule[] = [DAY_NIGHT];
+    const asked = stub(
+      () => one(5),
+      () => rules,
+    );
+    const { result, rerender, unmount } = run(at('13:59:59'));
+    await tick();
+    expect(result.current.shift!.name).toBe('Day');
+
+    // another PC saves 06:00 A/B/C from the next day
+    rules = [DAY_NIGHT, { ...DEFAULT_CALENDAR_RULE, effectiveFrom: '2026-12-30' }];
+    await tick(5 * MINUTE);
+    vi.setSystemTime(at('15:00:00', '2026-12-30'));
+    rerender({ now: at('15:00:00', '2026-12-30') });
+    await tick();
+    expect(result.current.shift).toEqual({
+      name: 'B',
+      start: at('14:00:00', '2026-12-30'),
+      end: at('22:00:00', '2026-12-30'),
+    });
+
+    // only while it is on screen
+    const reads = asked.calendarAsked.length;
+    unmount();
+    await tick(20 * MINUTE);
+    expect(asked.calendarAsked).toHaveLength(reads);
+  });
+
+  it.each([
+    [
+      'the network is gone',
+      () => onlineManager.setOnline(false),
+      () => onlineManager.setOnline(true),
+    ],
+    [
+      'the tab is hidden',
+      () => focusManager.setFocused(false),
+      () => focusManager.setFocused(true),
+    ],
+  ])('drops a figure 3 minutes old when %s, until the next answer', async (_, stop, back) => {
+    let total = 100;
+    const asked = stub(() => one(total));
+    vi.setSystemTime(at('10:00:00'));
+    const { result } = run(at('10:00:00'));
+    await tick();
+    act(() => void stop());
+    await tick(3 * MINUTE - 10_000);
+    expect(kwh(result.current)).toEqual({ m1: 100 });
+    await tick(30_000);
+    nothing(result.current, 'error');
+
+    total = 130;
+    const before = asked.length;
+    act(() => void back());
+    await tick(MINUTE);
+    expect(asked.length).toBeGreaterThan(before);
+    expect(kwh(result.current)).toEqual({ m1: 130 });
+  });
+
+  it('gives up a read that hangs, so the next one can start', async () => {
+    let reply: Reply<Meter[]> = one(100);
+    const asked = stub(() => reply);
+    vi.setSystemTime(at('10:00:00'));
+    const { result } = run(at('10:00:00'));
+    await tick();
+    reply = HANG;
+    await tick(MINUTE);
+    expect(kwh(result.current)).toEqual({ m1: 100 });
+    await tick(30_000);
+    nothing(result.current, 'error');
+    reply = one(130);
+    await tick(MINUTE);
+    expect(asked).toHaveLength(3);
+    expect(kwh(result.current)).toEqual({ m1: 130 });
+  });
+
+  it('shows nothing of the last site while the next one is read', async () => {
+    stub((_, siteId) => (siteId === 's1' ? one(100) : HANG));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seen: ShiftEnergy[] = [];
+    const { result } = renderHook(
+      () => {
+        const shift = useShiftEnergy(at('13:59:59'));
+        seen.push(shift);
+        return { shift, setSiteId: useActiveSite().setSiteId };
+      },
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await tick();
+    expect(kwh(result.current.shift)).toEqual({ m1: 100 });
+    seen.length = 0;
+    act(() => result.current.setSiteId('s2'));
+    await tick();
+    expect(seen.length).toBeGreaterThan(0);
+    for (const r of seen) nothing(r, 'loading');
+    // the choice of site outlives the test
+    act(() => result.current.setSiteId('s1'));
+  });
+
+  it('is in error when the list of sites cannot be read', async () => {
+    const asked = stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => json({ message: 'no' }, 500),
+    );
+    const { result } = run(at('13:59:59'));
+    await tick();
+    nothing(result.current, 'error');
+    expect(asked).toHaveLength(0);
+  });
+});
+
 describe('isShiftPartial', () => {
   const start = at('06:00:00');
   it('needs both over 5 % and over 6 minutes missing', () => {
@@ -254,6 +460,15 @@ describe('isShiftPartial', () => {
     // seven judged hours: 4 % is 17 minutes but under 5 %
     expect(isShiftPartial(0.96, start, at('13:30:00'))).toBe(false);
     expect(isShiftPartial(0.94, start, at('13:30:00'))).toBe(true);
+  });
+  it('is not partial at exactly 6 minutes or exactly 5 %', () => {
+    // one judged hour: a tenth is 6 minutes, and 9 % is under them
+    expect(isShiftPartial(0.9, start, at('07:20:00'))).toBe(false);
+    expect(isShiftPartial(0.8999, start, at('07:20:00'))).toBe(true);
+    expect(isShiftPartial(0.91, start, at('07:20:00'))).toBe(false);
+    // seven judged hours: 5 % is 21 minutes
+    expect(isShiftPartial(0.95, start, at('13:30:00'))).toBe(false);
+    expect(isShiftPartial(0.9499, start, at('13:30:00'))).toBe(true);
   });
   it('judges an hour only once it has settled (10 minutes after it ends)', () => {
     expect(isShiftPartial(0.89, start, at('07:09:00'))).toBe(false);
