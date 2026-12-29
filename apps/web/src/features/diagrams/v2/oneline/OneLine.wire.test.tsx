@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { layoutOneLine, M } from './layout';
+import { BARE_BUS_Y, layoutOneLine, MEASURES } from './layout';
+const M = MEASURES.m;
 import { OneLine } from './OneLine';
 import { flat, twoBranch } from './testTree';
 
@@ -20,14 +21,17 @@ const wires = (h: ReturnType<typeof flat>) => {
   return [...container.querySelectorAll('path.dg-w')].map((p) => p.getAttribute('d') ?? '');
 };
 
+const above = (d: string[], busY: number) =>
+  d.filter((x) => new RegExp(`^M[\\d.]+ [\\d.]+V${busY}$`).test(x));
+
 describe('feeder wire above a branch', () => {
-  it('a branch with no supply has no dangling stub above the bus', () => {
-    const d = wires(flat(2));
-    expect(d.some((x) => /^M[\d.]+ 50V62$/.test(x))).toBe(false);
-    expect(d.some((x) => new RegExp(`^M[\\d.]+ 62V${M.busY}$`).test(x))).toBe(true);
+  it('a branch with no supply, transformer or main meter has no stub above its bus', () => {
+    expect(above(wires(flat(2)), BARE_BUS_Y)).toEqual([]);
   });
 
   it('a branch fed by a supply keeps its wire from the supply line', () => {
-    expect(wires(twoBranch(1, 1)).some((x) => /^M[\d.]+ 50V62$/.test(x))).toBe(true);
+    const { supplyY, c1, r } = M.top;
+    const d = wires(twoBranch(1, 1));
+    expect(d.some((x) => new RegExp(`^M[\\d.]+ ${supplyY}V${c1 - r}$`).test(x))).toBe(true);
   });
 });

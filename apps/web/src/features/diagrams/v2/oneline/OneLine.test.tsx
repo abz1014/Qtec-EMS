@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
-import { layoutOneLine, SRC_MAX, M } from './layout';
+import { layoutOneLine, SRC_MAX, MEASURES } from './layout';
+const M = MEASURES.m;
 import type { LiveMap, MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
 import { tree, twoBranch } from './testTree';
@@ -308,15 +309,15 @@ describe('OneLine zoom (FP-4)', () => {
   const model = layoutOneLine(twoBranch(1, 3));
   const at = (scale: number) => Math.round(model.width * scale);
 
-  it('opens on "Fit", never under 0.85', () => {
+  it('opens on "Fit", never under 100 %', () => {
     card(100, 100);
     setup({ model });
-    expect(width()).toBe(at(0.85));
-    expect(svg().getAttribute('data-plate')).toBe('diagram');
+    expect(width()).toBe(at(1));
+    expect(svg().getAttribute('data-plate')).toBe('m');
     expect(button('Fit').getAttribute('aria-pressed')).toBe('true');
     expect(button('Zoom out').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(button('Zoom out'));
-    expect(width()).toBe(at(0.85));
+    expect(width()).toBe(at(1));
   });
 
   it('opens with the supply in view when the card is too narrow for the whole tree', () => {
@@ -324,37 +325,33 @@ describe('OneLine zoom (FP-4)', () => {
     setup({ model });
     const main = model.branches[0]!;
     const area = document.querySelector('.dg-area')!;
-    expect(area.scrollLeft).toBeCloseTo(main.cxI * 0.85 - 150, 0);
+    expect(area.scrollLeft).toBeCloseTo(main.cxI - 150, 0);
   });
 
-  it('"Fit" uses the card, up to 1.25', () => {
+  it('"Fit" uses the card, up to a plate 240 px wide', () => {
     card(10_000, 10_000);
     setup({ model });
-    expect(width()).toBe(at(1.25));
-    expect(pct()).toContain('125%');
+    expect(width()).toBe(at(240 / M.plateW));
+    expect(pct()).toContain('154%');
   });
 
-  it('plus, minus, "100%" and "Fit" change the size and the look of the plates', () => {
+  it('plus, minus, "100%" and "Fit" change the size of the drawing', () => {
     card(100, 100);
     setup({ model });
     fireEvent.click(button('Zoom in'));
-    expect(width()).toBe(at(1));
+    expect(width()).toBe(at(1.25));
     fireEvent.click(button('100%'));
     expect(width()).toBe(at(1));
     expect(button('100%').getAttribute('aria-pressed')).toBe('true');
-    expect(svg().getAttribute('data-plate')).toBe('diagram');
-    fireEvent.click(button('Zoom in'));
-    fireEvent.click(button('Zoom in'));
-    expect(width()).toBe(at(1.5));
-    expect(svg().getAttribute('data-plate')).toBe('full');
-    fireEvent.click(button('Zoom in'));
-    fireEvent.click(button('Zoom in'));
-    expect(width()).toBe(at(2));
+    for (const next of [1.25, 1.5, 2, 2.5]) {
+      fireEvent.click(button('Zoom in'));
+      expect(width()).toBe(at(next));
+    }
     expect(button('Zoom in').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(button('Zoom out'));
-    expect(width()).toBe(at(1.5));
+    expect(width()).toBe(at(2));
     fireEvent.click(button('Fit'));
-    expect(width()).toBe(at(0.85));
+    expect(width()).toBe(at(1));
   });
 
   it('works by keyboard (+ - 0) from the diagram, and leaves the browser shortcuts alone', () => {
@@ -363,13 +360,15 @@ describe('OneLine zoom (FP-4)', () => {
     const region = screen.getByRole('region', { name: /plus and minus keys zoom/ });
     expect(region.getAttribute('tabindex')).toBe('0');
     fireEvent.keyDown(region, { key: '+' });
-    expect(width()).toBe(at(1));
+    expect(width()).toBe(at(1.25));
     fireEvent.keyDown(container.querySelector('.dg-meter[data-device]')!, { key: '=' });
+    expect(width()).toBe(at(1.5));
+    fireEvent.keyDown(region, { key: '-' });
     expect(width()).toBe(at(1.25));
     fireEvent.keyDown(region, { key: '-' });
     expect(width()).toBe(at(1));
     fireEvent.keyDown(region, { key: '-' });
-    expect(width()).toBe(at(0.85));
+    expect(width()).toBe(at(1));
     fireEvent.keyDown(region, { key: '0' });
     expect(width()).toBe(at(1));
     for (const mod of ['ctrlKey', 'metaKey', 'altKey'])
@@ -407,7 +406,7 @@ describe('OneLine zoom (FP-4)', () => {
       M.plateH,
     ]);
     const ring = meter.querySelector('.dg-ring')!;
-    expect(at(ring, 'width')).toBe(M.plateW + 6);
+    expect(at(ring, 'width')).toBe(M.plateW + 2 * M.ring);
   });
 });
 
@@ -517,7 +516,7 @@ describe('no loose values on the drawing', () => {
     const svg = draw([site, node('a', 'site', 'area'), node('m', 'a', 'meter')], null);
     const hover = svg.querySelector('[data-testid="dg-gv-a"]')!;
     expect(hover.querySelector('.dg-bus')).toBeNull();
-    expect(hover.querySelector('.dg-over')!.getAttribute('d')).toMatch(/^M[\d.]+ \d+V\d+$/);
+    expect(hover.querySelector('.dg-over')!.getAttribute('d')).toMatch(/^M[\d.]+ [\d.]+V[\d.]+$/);
     expect(hover.querySelector('title')!.textContent).toBe('Bus voltage: avg of 1 meter: 399.0 V');
   });
 
@@ -563,8 +562,8 @@ describe('no loose values on the drawing', () => {
     };
     const pct = () => container.querySelector('.dg-zoom-pct')!.textContent;
     rows();
-    expect(pct()).toBe('85%');
-    for (const next of ['100%', '125%', '150%', '200%']) {
+    expect(pct()).toBe('100%');
+    for (const next of ['125%', '150%', '200%', '250%']) {
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
       expect(pct()).toBe(next);
       rows();

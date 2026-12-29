@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
-import { FONT, layoutOneLine, M } from './layout';
+import { FONT, layoutOneLine } from './layout';
 import type { LeadingAlarm, MeterLive } from './model';
 import { OneLine, type OneLineProps } from './OneLine';
 import { tree, twoBranch } from './testTree';
@@ -12,9 +12,9 @@ vi.mock('@/design/faceplate', async (original) => {
   return {
     ...real,
     // counts the plates that are drawn again
-    MeterFaceplate: (props: Parameters<typeof real.MeterFaceplate>[0]) => {
+    SmallFaceplate: (props: Parameters<typeof real.SmallFaceplate>[0]) => {
       drawn.names.push(props.name);
-      return <real.MeterFaceplate {...props} />;
+      return <real.SmallFaceplate {...props} />;
     },
   };
 });
@@ -56,18 +56,15 @@ afterEach(() => {
 });
 
 describe('faceplates in the one-line (FP-5)', () => {
-  it('takes the diagram or the full look from the width of the plate on screen, never the compact one', () => {
+  it('draws the small plate of the drawing at every zoom, never the big component', () => {
     const { container } = render(<OneLine {...base()} />);
     const look = () => unit(container, 'd-m1-1').getAttribute('data-size');
-    const scaled = () => unit(container, 'd-m1-1').parentElement!.getAttribute('transform');
-    expect(look()).toBe('diagram');
-    for (let i = 0; i < 4; i += 1)
-      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
-    expect(look()).toBe('diagram');
-    expect(scaled()).not.toContain('scale');
+    expect(look()).toBe('m');
     for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(look()).toBe('full');
-    expect(scaled()).toContain(`scale(${M.plateW / 400})`);
+    expect(look()).toBe('m');
+    expect(unit(container, 'd-m1-1').parentElement!.getAttribute('transform')).not.toContain(
+      'scale',
+    );
   });
 
   it('keeps the names outside the plates at 11 px or more at every zoom', () => {
@@ -77,7 +74,7 @@ describe('faceplates in the one-line (FP-5)', () => {
     const px = () => FONT * (Number(svg.getAttribute('width')) / units);
     for (let i = 0; i < 6; i += 1) {
       fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
-      expect(px()).toBeGreaterThanOrEqual(10.99);
+      expect(px()).toBeGreaterThanOrEqual(11.99);
     }
   });
 

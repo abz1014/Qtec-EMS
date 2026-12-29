@@ -1,18 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   areaName,
+  BARE_BUS_Y,
   clip,
   FONT,
   itemBoxes,
   layoutOneLine,
-  M,
+  MEASURES,
   nameLines,
   nameWidth,
   overlappingLeaves,
-  plateSizeFor,
   type Box,
   type OneLineModel,
 } from './layout';
+const M = MEASURES.m;
 import { flat, tree, twoBranch } from './testTree';
 
 const leaves = (m: ReturnType<typeof layoutOneLine>) => m.items.filter((i) => i.kind === 'leaf');
@@ -170,7 +171,7 @@ describe('layoutOneLine', () => {
     const a = m.items.find((i) => i.id === 'a')!;
     expect(a.children.map((c) => c.id)).toEqual(['f', 'm2']);
     expect(a.sumDeviceIds).toEqual(['d-m1', 'd-m2']);
-    expect(m.height).toBeGreaterThan(M.busY + 2 * M.busRel);
+    expect(m.height).toBeGreaterThan(BARE_BUS_Y + 2 * M.busRel);
   });
 
   it('cuts a long name with an ellipsis', () => {
@@ -246,15 +247,18 @@ const nestedMetered = tree([
 ]);
 
 describe('room for the meter plates (FP-4)', () => {
-  it('gives a plate 240 x 162 and an area the room for its name of two lines above what is below', () => {
-    expect([M.plateW, M.plateH, M.plateTop, M.slot]).toEqual([240, 162, 44, 252]);
-    // the second line ends above the area's own plate (and its ring) and above its sub-bus
-    const nameEnd = M.nameTop + M.nameLine + 4;
-    expect(nameEnd).toBeLessThan(M.groupPlateTop - 3);
-    expect(nameEnd).toBeLessThan(M.busRel - 2);
-    expect(M.busRelMetered).toBeGreaterThan(M.groupPlateTop + M.plateH + 19);
-    expect(M.leafH).toBeGreaterThan(M.plateTop + M.plateH + 19);
-  });
+  it.each(['m', 's'] as const)(
+    'gives an area in size %s room for its name of two lines',
+    (size) => {
+      const at = MEASURES[size];
+      // the second line ends above the area's own plate (and its ring) and above its sub-bus
+      const nameEnd = at.nameTop + at.nameLine + 3;
+      expect(nameEnd).toBeLessThan(at.groupPlateTop - at.ring);
+      expect(nameEnd).toBeLessThan(at.busRel - 2);
+      expect(at.busRelMetered).toBeGreaterThan(at.groupPlateTop + at.plateH + at.statusBelow);
+      expect(at.leafH).toBeGreaterThanOrEqual(at.plateTop + at.plateH + at.statusBelow - 2);
+    },
+  );
 
   it('puts a sub-bus lower only under an area that has its own meter', () => {
     const m = layoutOneLine(nestedMetered);
@@ -326,11 +330,6 @@ describe('room for the meter plates (FP-4)', () => {
     expect(a!.cxI - a!.x0).toBeGreaterThanOrEqual(M.plateW / 2);
     expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 12 + M.plateW);
     expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);
-  });
-
-  it('names the look of a plate by its width on screen: never the compact one', () => {
-    for (const w of [0, 149, 199.9, 200, 204, 319.9]) expect(plateSizeFor(w)).toBe('diagram');
-    expect(plateSizeFor(320)).toBe('full');
   });
 });
 
