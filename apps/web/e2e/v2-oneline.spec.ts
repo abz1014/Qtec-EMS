@@ -115,6 +115,86 @@ test.describe('v2 one-line diagram', () => {
     await expect(svg).toBeVisible();
   });
 
+  for (const [what, url] of [
+    ['one transformer', PAGE],
+    ['two transformers', TWO],
+  ] as const) {
+    test(`the status words outside the plates keep clear of everything, ${what}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await page.goto(url);
+      const svg = page.getByRole('group', { name: 'One-line diagram' });
+      await expect(svg.locator('.dg-status').first()).toBeVisible();
+      /** The font the status is written in, and every status that breaks a rule, from the boxes on screen. */
+      const read = () =>
+        svg.evaluate((el: SVGSVGElement) => {
+          const drawing = el.getBoundingClientRect();
+          const plates = [...el.querySelectorAll('.dg-meter .dg-hit')];
+          const texts = [...el.querySelectorAll('text.dg-t')];
+          const statuses = texts.filter((t) => t.classList.contains('dg-status'));
+          const meets = (a: DOMRect, b: DOMRect) =>
+            Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+            Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+          /** The box of the letters themselves: an SVG text's box also has the font's empty room above and below. */
+          const canvas = document.createElement('canvas').getContext('2d')!;
+          const ink = (t: Element) => {
+            const f = getComputedStyle(t);
+            canvas.font = `${f.fontWeight} ${f.fontSize} ${f.fontFamily}`;
+            const m = canvas.measureText(t.textContent!);
+            const at = (t as SVGTextElement).getScreenCTM()!;
+            const base = at.f + at.d * Number(t.getAttribute('y'));
+            const box = t.getBoundingClientRect();
+            const top = base - at.d * m.actualBoundingBoxAscent;
+            const bottom = base + at.d * m.actualBoundingBoxDescent;
+            return new DOMRect(box.x, top, box.width, bottom - top);
+          };
+          const faults: string[] = [];
+          let beside = 0;
+          for (const s of statuses) {
+            const box = ink(s);
+            const words = s.textContent!;
+            const own = s.parentElement!.querySelector('.dg-hit')!.getBoundingClientRect();
+            // beside a main meter the status has the room up to the end of its branch, under a plate the plate's
+            if (s.getAttribute('text-anchor') === 'start') {
+              beside += 1;
+              if (box.right > drawing.right + 0.5) faults.push(`${words}: leaves the drawing`);
+            } else if (box.width > own.width + 0.5) faults.push(`${words}: wider than its plate`);
+            if (plates.some((p) => meets(box, p.getBoundingClientRect())))
+              faults.push(`${words}: over a plate`);
+            for (const other of texts)
+              if (other !== s && meets(box, ink(other)))
+                faults.push(`${words}: over "${other.textContent}"`);
+          }
+          const fonts = statuses.map((s) => {
+            const f = getComputedStyle(s);
+            return `${f.fontFamily} | ${f.fontWeight} | ${f.fontSize}`;
+          });
+          return {
+            fonts: [...new Set(fonts)],
+            size: el.style.getPropertyValue('--dg-name'),
+            below: statuses.length - beside,
+            beside,
+            faults,
+          };
+        });
+      for (const zoom of ['Fit', '100%']) {
+        await page.getByRole('button', { name: zoom }).click();
+        await expect(svg).toHaveAttribute('data-plate', zoom === 'Fit' ? 'compact' : 'diagram');
+        for (const media of ['screen', 'print'] as const) {
+          await page.emulateMedia({ media });
+          const got = await read();
+          // the font the status is measured in before it is written (fitStatus)
+          expect(got.fonts).toEqual([`"Segoe UI", Arial, sans-serif | 600 | ${got.size}`]);
+          expect(got.below, `${zoom} ${media}`).toBeGreaterThan(0);
+          expect(got.beside, `${zoom} ${media}`).toBeGreaterThan(0);
+          expect(got.faults, `${zoom} ${media}`).toEqual([]);
+        }
+        await page.emulateMedia({ media: 'screen' });
+      }
+    });
+  }
+
   for (const width of [1366, 390]) {
     test(`at ${width}px the diagram scrolls inside its card, never the page`, async ({ page }) => {
       await page.setViewportSize({ width, height: 844 });
