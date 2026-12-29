@@ -23,6 +23,7 @@ import {
 import { breakerNames, busTitleText, NO_SUPPLY, supplyLines, transformerLines } from './labels';
 import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER, type EquipmentKind } from './symbols';
 import { SMALL_PLATES } from '@/design/faceplate';
+import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 const M = MEASURES.m;
 import { flat, tree, twoBranch } from './testTree';
@@ -422,7 +423,8 @@ describe('an area name beside its drop wire', () => {
           y0: n.y - FONT,
           y1: n.y + (n.lines.length - 1) * M.nameLine + 4,
         };
-        expect(box.x1, `seed ${seed} ${it.id} leaves its slot`).toBeLessThanOrEqual(it.x0 + it.w);
+        // a name may use free room beyond its area's column: it has to lie on nothing, checked below
+        expect(box.x1, `seed ${seed} ${it.id} leaves the drawing`).toBeLessThanOrEqual(m.width);
         own.push(box);
       }
       own.forEach((p, i) => {
@@ -1025,5 +1027,151 @@ describe('the practice plants on a 1920 x 1080 screen', () => {
     if (id === 'image') expect(o.size).toBe('l');
     expect(needs(o).w).toBeLessThanOrEqual(CARD.w);
     expect(needs(o).h).toBeLessThanOrEqual(CARD.h);
+  });
+});
+
+describe('a bus is named after what feeds it, and "Main" only where there is one bus', () => {
+  const named = (h: ReturnType<typeof site>) => layoutOneLine(h).groups.map((g) => g.named);
+  const renamed = (h: ReturnType<typeof site>, id: string, name: string) => ({
+    ...h,
+    nodes: h.nodes.map((n) => (n.id === id ? { ...n, name } : n)),
+  });
+
+  it('its transformer, else its supply', () => {
+    expect(named(site([{ id: 'u', tx: 1 }, { id: 'v' }]))).toEqual(['TX u1', 'v']);
+    // solar and generator without a utility, each on a bus of its own
+    expect(named(site([solar(), diesel()]))).toEqual(['pv', 'gen']);
+    expect(named(site([{ id: 'u' }, { id: 'v' }, solar()]))).toEqual(['u', 'v', 'pv']);
+  });
+
+  it('a common bus after the utility, also when solar stands first in Setup', () => {
+    const tx = site([solar({ tx: 1, loads: 2 }), { id: 'u', tx: 1 }], 2);
+    expect(named(tx)).toEqual(['TX u1', NO_SUPPLY]);
+  });
+
+  it('cut as long names are, and the bus is as wide as the title', () => {
+    const long = 'Rooftop solar plant of the north and south halls';
+    const h = renamed(site([{ id: 'u' }, { id: 'v' }]), 'v', long);
+    const g = layoutOneLine(h).groups[1]!;
+    expect(g.named).toBe(clip(long, SRC_MAX));
+    const title = busTitleText(396, g.named);
+    expect(title.endsWith('… bus, 396 V')).toBe(true);
+    expect(g.busX2 - g.busX1).toBeGreaterThanOrEqual(nameWidth(title, MEASURES.m.srcFont) - 0.001);
+  });
+});
+
+/** The owner's picture as the practice plant has it, and the diagram area of a 1366 x 768 window. */
+const practice = (id: PlantId) => ({
+  siteId: 's',
+  revision: 1,
+  nodes: plantOf(id).nodes.map((n, i) => ({ ...n, sortOrder: i, path: '/', depth: 0 })),
+  unassigned: [],
+  retired: [],
+});
+const SMALL_CARD = { w: 1070, h: 584 };
+
+describe('size M in one row is spread over the card too', () => {
+  const columns = (o: OneLineModel, xs: number[]) =>
+    xs.forEach((x, i) => expect(Math.abs(x - (o.width * (i + 0.5)) / xs.length)).toBeLessThan(1));
+
+  it('the picture at 1366 x 768: sources and loads spread evenly, the bus over the whole width', () => {
+    const o = layoutOneLine(practice('image'), SMALL_CARD);
+    expect(o.choice).toEqual({ size: 'm', head: 'stacked', rows: 1 });
+    // the generator's name is long: the outer sources move in, evenly about the middle
+    const [a, b, c] = o.branches.map((br) => br.cxI);
+    expect(Math.abs(b! - o.width / 2)).toBeLessThan(1);
+    expect(Math.abs(b! - a! - (c! - b!))).toBeLessThan(1);
+    expect(c! - a!).toBeGreaterThan(o.width / 2);
+    columns(
+      o,
+      o.items.map((i) => i.cx),
+    );
+    const { busX1, busX2 } = o.groups[0]!;
+    expect(Math.abs(busX1 - (o.width - busX2))).toBeLessThan(1);
+    expect(o.width * Math.min(SMALL_CARD.w / o.width, SMALL_CARD.h / o.height)).toBeGreaterThan(
+      SMALL_CARD.w - 2,
+    );
+    expect(overlaps(o)).toEqual([]);
+  });
+
+  it('keeps the spread while the card changes by a scroll bar', () => {
+    const first = layoutOneLine(practice('image'), SMALL_CARD);
+    const near = { w: SMALL_CARD.w - 15, h: SMALL_CARD.h };
+    const o = layoutOneLine(practice('image'), near, first.choice, first.wide);
+    expect(o.width * MEASURES.m.zooms[0]!).toBeLessThanOrEqual(near.w);
+    expect(o.width).toBe(first.width);
+  });
+
+  it('leaves wrapped columns and a drawing of several buses as they are', () => {
+    for (const h of [practice('30'), twoBranch(2, 4)]) {
+      const o = layoutOneLine(h, { w: 1574, h: 891 });
+      expect(o.choice.rows > 1 || o.groups.length > 1 || o.beside).toBe(true);
+      expect(o.wide).toBe(0);
+    }
+  });
+});
+
+describe('an area name takes the free room beside it', () => {
+  const long = 'Refrigeration Compressors';
+  /** A utility over one area of one meter, then `beyond` meters. */
+  const h = (name: string, beyond = 6) => {
+    const t = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'sup', parent: 'site', kind: 'supply', name: 'Utility' },
+      { id: 'x', parent: 'sup', kind: 'transformer', name: 'TX' },
+      { id: 'inc', parent: 'x', kind: 'meter', total: true },
+      { id: 'a', parent: 'x', kind: 'area', name },
+      { id: 'm0', parent: 'a', kind: 'meter' },
+      ...Array.from({ length: beyond }, (_, i) => ({
+        id: `m${i + 1}`,
+        parent: 'x',
+        kind: 'meter' as const,
+      })),
+    ]);
+    return t;
+  };
+  const written = (o: OneLineModel) =>
+    areaName(
+      o.items.find((i) => i.kind === 'group')!,
+      MEASURES[o.size],
+    );
+
+  // the card of size m is too narrow for size L; its height sets the scale, so the drawing is spread
+  it.each([
+    ['l', { w: 1574, h: 891 }, long, 6],
+    ['m', { w: 990, h: 660 }, 'Compressed Air', 5],
+  ] as const)(
+    'size %s, spread: the whole name, in front of the next column',
+    (size, card, name, beyond) => {
+      const o = layoutOneLine(h(name, beyond), card);
+      expect(o.size).toBe(size);
+      expect(o.wide).toBeGreaterThan(0);
+      const n = written(o);
+      expect(n.lines.join(' ')).toBe(name);
+      const next = itemBoxes(o).plates.find((p) => p.id === 'd-m1')!;
+      for (const line of n.lines)
+        expect(n.x + nameWidth(line, MEASURES[size].font)).toBeLessThan(next.x0);
+    },
+  );
+
+  it.each([
+    ['1920 x 1080', { w: 1574, h: 891 }],
+    ['1366 x 768', SMALL_CARD],
+  ])('the demo plant at %s: no area name is cut', (_, card) => {
+    const o = layoutOneLine(mockHierarchy(), card);
+    for (const it of o.items.filter((i) => i.kind === 'group'))
+      expect(areaName(it, MEASURES[o.size]).lines.join(' ')).toBe(it.node.name);
+  });
+
+  it('is cut where it would touch the next column, and ends before it', () => {
+    const o = layoutOneLine(h('W'.repeat(60)), { w: 1574, h: 891 });
+    const [line] = written(o).lines;
+    expect(line!.endsWith('…')).toBe(true);
+    const n = written(o);
+    const next = itemBoxes(o).plates.find((p) => p.id === 'd-m1')!;
+    expect(n.x + nameWidth(line!, MEASURES[o.size].font)).toBeLessThan(next.x0);
+    // and it uses that room, not only its own column
+    const area = o.items.find((i) => i.kind === 'group')!;
+    expect(n.x + n.max).toBeGreaterThan(area.x0 + area.w);
   });
 });

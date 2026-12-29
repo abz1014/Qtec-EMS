@@ -270,6 +270,8 @@ export interface OlItem {
   H: number;
   children: OlItem[];
   breaker: OlBreaker;
+  /** an area: the widest its name may be written, up to what it would touch */
+  nameMax?: number;
   /** from the bus to the plate, or to the area's own bus; broken where the breaker stands */
   wire: string;
   busX1: number;
@@ -318,7 +320,7 @@ export interface OlGroup {
   busX1: number;
   busX2: number;
   busLabel: Spot;
-  /** when there are several buses: the transformer's name, or `NO_SUPPLY` for meters under neither */
+  /** when there are several buses: the transformer's name, else the supply's, or `NO_SUPPLY` for neither */
   named: string | null;
 }
 
@@ -326,7 +328,7 @@ export interface OneLineModel {
   empty: boolean;
   size: DiagramSize;
   choice: Choice;
-  /** size L: the width asked for, so that the card's drawing can be made again */
+  /** the width it was spread over (0: not spread), so that the card's drawing can be made again */
   wide: number;
   width: number;
   height: number;
@@ -1074,15 +1076,23 @@ function sharedBus(
   let loads: Loads[] = [];
   let width = 0;
   let loadsAt = 0;
-  if (ctx.m === MEASURES.l) {
+  // spread over a width: size L always, size M where a width is asked for
+  const even = ctx.m === MEASURES.l || ctx.wide > 0;
+  if (even) {
     // sources and loads stand at even columns of one width
     const n = sources.length;
     let column = 0;
     sources.forEach((p, i) => {
       if (i > 0) column = Math.max(column, sources[i - 1]!.right + p.left + 8);
     });
-    width = Math.max(1000, ctx.wide, loadsW + 2 * m.pad, n * column);
-    if (n) {
+    // size M may move the outer sources inwards, so that a long name beside one does not stop the spreading;
+    // size L, and a picture that several branches share, keep the columns exact
+    const inwards = ctx.m !== MEASURES.l && sources.every((p) => p.fed === 1);
+    const least = ctx.m === MEASURES.l ? 1000 : 0;
+    const edge = n ? Math.max(sources[0]!.left, m.pad + labelW + 6, sources[n - 1]!.right) + 8 : 0;
+    width = Math.max(least, ctx.wide, loadsW + 2 * m.pad, inwards ? 0 : n * column);
+    if (n && inwards) width = Math.max(width, 2 * edge + (n - 1) * column);
+    else if (n) {
       // the outer ones stay inside, and the bus's title ends before the first wire
       width = Math.max(
         width,
@@ -1099,7 +1109,12 @@ function sharedBus(
         width = Math.max(width, n * need);
       });
     }
-    cxs = sources.map((_, i) => (width * (i + 0.5)) / n);
+    const inset =
+      inwards && n > 1
+        ? Math.min(Math.max(width / (2 * n), edge), (width - (n - 1) * column) / 2)
+        : width / (2 * n);
+    const step = n > 1 ? (width - 2 * inset) / (n - 1) : 0;
+    cxs = sources.map((_, i) => inset + i * step);
     // each column grows by half a unit of the first drop's place for a unit of width
     for (let pass = 0; loaded.length && pass < 2; pass += 1) {
       const extra = (width - loadsW) / widths.length;
@@ -1147,7 +1162,7 @@ function sharedBus(
   const last = row.placed[row.placed.length - 1]?.last;
   let busX1: number;
   let busX2: number;
-  if (ctx.m === MEASURES.l) {
+  if (even) {
     busX1 = m.pad;
     busX2 = width - m.pad;
   } else {
@@ -1181,26 +1196,82 @@ function sharedBus(
       loads: own,
     };
   });
-  // the name of a picture that several branches share ends right of their middle (size L: inside `width`)
-  const shared =
-    ctx.m === MEASURES.l
-      ? []
-      : sources.flatMap((p, i) =>
-          p.spec.drawsUtility && p.fed > 1
-            ? [(cxs[i]! + cxs[i + p.fed - 1]!) / 2 + p.supplyRight]
-            : [],
-        );
+  // the name of a picture that several branches share ends right of their middle (spread: inside `width`)
+  const shared = even
+    ? []
+    : sources.flatMap((p, i) =>
+        p.spec.drawsUtility && p.fed > 1
+          ? [(cxs[i]! + cxs[i + p.fed - 1]!) / 2 + p.supplyRight]
+          : [],
+      );
   const right = Math.max(
-    ctx.m === MEASURES.l ? width - m.pad : busX2,
+    even ? width - m.pad : busX2,
     row.end,
-    // in size L a source may stand nearer to the edge than the padding, so that both margins stay the same
-    ...placedPlans.map((p) => (ctx.m === MEASURES.l ? p.x1 + 8 - m.pad : p.x1)),
+    // spread, a source may stand nearer to the edge than the padding, so that both margins stay the same
+    ...placedPlans.map((p) => (even ? p.x1 + 8 - m.pad : p.x1)),
     ...shared,
   );
   return { plans: placedPlans, busX1, busX2, named, right };
 }
 
-/** The drawing of one choice. `cardH` is used by rows 0 only, `wide` by size L with one bus. */
+/** The boxes of the straight runs of a wire's path (M, H, V). */
+function runsOf(d: string): { x0: number; x1: number; y0: number; y1: number }[] {
+  const out: { x0: number; x1: number; y0: number; y1: number }[] = [];
+  let x = 0;
+  let y = 0;
+  for (const [, c, a, b] of d.matchAll(/([MHV])\s*([-\d.]+)(?:[ ,]+([-\d.]+))?/g)) {
+    const nx = c === 'V' ? x : Number(a);
+    const ny = c === 'V' ? Number(a) : c === 'M' ? Number(b) : y;
+    if (c !== 'M')
+      out.push({
+        x0: Math.min(x, nx),
+        x1: Math.max(x, nx),
+        y0: Math.min(y, ny),
+        y1: Math.max(y, ny),
+      });
+    x = nx;
+    y = ny;
+  }
+  return out;
+}
+
+/**
+ * How wide each area's name may be written: its own column, and beyond it the free room up to the first thing at
+ * its height (a neighbour's wire, breaker, plate or bus, a bus of wrapped columns, or the drawing's edge).
+ */
+function nameRooms(items: OlItem[], wires: OlWire[], width: number, m: Measures) {
+  const half = (BREAKER.w / 2) * m.breakerK;
+  const taken = wires.flatMap((w) => runsOf(w.d));
+  for (const it of items) {
+    const top = it.y0 + plateTopOf(it, m);
+    taken.push({
+      x0: it.cx - half,
+      x1: it.cx + half,
+      y0: it.y0,
+      y1: it.kind === 'group' ? it.busY : top,
+    });
+    if (it.node.deviceId)
+      taken.push({
+        x0: it.cx - m.plateW / 2,
+        x1: it.cx + m.plateW / 2,
+        y0: top,
+        y1: top + m.plateH + m.statusBelow,
+      });
+    if (it.kind === 'group')
+      taken.push({ x0: it.busX1 - 8, x1: it.busX2 + 8, y0: it.busY - 2, y1: it.busY + 2 });
+  }
+  for (const it of items) {
+    if (it.kind !== 'group') continue;
+    const x = it.cx + m.nameLeft;
+    const y0 = it.y0 + m.nameTop - m.font;
+    const y1 = it.y0 + m.nameTop + m.nameLine + 4;
+    let end = width;
+    for (const b of taken) if (b.x1 > x && b.y0 < y1 && b.y1 > y0) end = Math.min(end, b.x0);
+    it.nameMax = Math.max(it.x0 + it.w - x, end - x) - m.edge;
+  }
+}
+
+/** The drawing of one choice. `cardH` is used by rows 0 only, `wide` by a spread drawing with one bus. */
 export function arrangeOneLine(
   h: HierarchyResponse,
   choice: Choice,
@@ -1295,11 +1366,12 @@ export function arrangeOneLine(
   // the main-meter lines a supply already has, for the picture its branches share
   const placedCx = new Map<HierarchyNode, number[]>();
   for (const bus of buses) {
-    // one bus is the main bus; of several, each is named after its (first, on a common bus the utility's) branch
+    // one bus is the main bus; of several, each is named after what feeds it: on a common bus the utility first
     const main = bus.find((p) => kindOf(p) === 'utility') ?? bus[0]!;
     const { supply: s, transformer: t } = main.spec;
-    // a supply without a transformer keeps "Main"; meters under neither must not be called the main bus
-    const named = buses.length === 1 ? null : t ? clip(t.name, SRC_MAX) : s ? null : NO_SUPPLY;
+    // its transformer, else its supply; meters under neither have none
+    const feeds = t ?? s;
+    const named = buses.length === 1 ? null : feeds ? clip(feeds.name, SRC_MAX) : NO_SUPPLY;
     // a common bus comes first, so it starts at the left edge as `sharedBus` does
     if (buses.length === 1 || bus.length > 1)
       laid.push(sharedBus(bus, titleW(named), named, bare, busY, ctx));
@@ -1379,6 +1451,12 @@ export function arrangeOneLine(
     const next = heads[i + 1];
     b.room = (next ? next.cx - (BREAKER.w / 2) * m.breakerK : width) - b.tag.x - 2;
   });
+  nameRooms(
+    groups.flatMap((g) => g.items),
+    wires,
+    width,
+    m,
+  );
   return {
     ...empty,
     empty: false,
@@ -1455,13 +1533,14 @@ const scrolling = (o: OneLineModel, c: Card) => {
 const sameChoice = (a: Choice, b: Choice) =>
   a.size === b.size && a.head === b.head && a.rows === b.rows;
 
-/** Widest drawing that size L is spread over, so that a very wide card does not pull its parts far apart. */
+/** Widest drawing that is spread over a card, so that a very wide card does not pull its parts far apart. */
 const WIDEST = 1600;
 
 /**
  * The drawing of a hierarchy for a card; without a card, size M in one line. `previous` is the choice on screen.
- * Size L is then spread over the card's width, at the scale it will be shown at. The choice is made before that,
- * so the spreading never changes it. `keep` is the width spread over on screen, for a card that has hardly changed:
+ * A drawing with one bus and one row is then spread over the card's width, at the scale it will be shown at (size
+ * L, and size M with the head above and no wrapped columns). The choice is made before that, so the spreading
+ * never changes it. `keep` is the width spread over on screen, for a card that has hardly changed:
  * it stays while the drawing fits, so that a scroll bar that comes and goes with the drawing cannot set up a loop.
  */
 export function layoutOneLine(
@@ -1471,15 +1550,19 @@ export function layoutOneLine(
   keep: number | null = null,
 ): OneLineModel {
   const o = chosen(h, card, previous);
-  if (!card || o.empty || o.size !== 'l') return o;
+  if (!card || o.empty) return o;
+  const oneRow = o.size === 'm' && o.choice.rows === 1 && !o.beside && o.groups.length === 1;
+  if (o.size !== 'l' && !oneRow) return o;
   if (keep !== null) {
     const held = arrangeOneLine(h, o.choice, card.h, keep);
     if (scrolling(held, card) === 0) return held;
   }
-  const m = MEASURES.l;
+  const m = MEASURES[o.size];
   const scale = Math.max(m.zooms[0]!, Math.min(card.w / o.width, card.h / o.height, m.fitMax));
   const wide = Math.floor(Math.min(card.w / scale, WIDEST));
-  return wide > o.width ? arrangeOneLine(h, o.choice, card.h, wide) : o;
+  if (wide <= o.width) return o;
+  const spread = arrangeOneLine(h, o.choice, card.h, wide);
+  return scrolling(spread, card) <= scrolling(o, card) ? spread : o;
 }
 
 function chosen(h: HierarchyResponse, card: Card | null, previous: Choice | null): OneLineModel {
@@ -1521,13 +1604,13 @@ export interface Box {
   y1: number;
 }
 
-/** An area's name as drawn: its lines, where they start, and the room up to the right edge of the area's slot. */
+/** An area's name as drawn: its lines, where they start, and the room they have (`nameRooms`). */
 export function areaName(
   it: OlItem,
   m: Measures = MEASURES.m,
 ): { x: number; y: number; max: number; lines: string[] } {
   const x = it.cx + m.nameLeft;
-  const max = it.x0 + it.w - m.edge - x;
+  const max = it.nameMax ?? it.x0 + it.w - m.edge - x;
   return { x, y: it.y0 + m.nameTop, max, lines: nameLines(it.node.name, max, m.font) };
 }
 
