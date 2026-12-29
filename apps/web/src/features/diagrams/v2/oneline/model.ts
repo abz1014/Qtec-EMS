@@ -1,5 +1,6 @@
-import type { AlarmDto, AlarmPriority } from '@qtech-ems/contracts';
-import { isCountedAd3, type CountableAlarm } from '@/shared/alarms/counts';
+import type { AlarmDto, AlarmPriority, AlarmV2Dto } from '@qtech-ems/contracts';
+import { isCountedAd3 } from '@/shared/alarms/counts';
+import { alarmMessage } from '@/shared/alarms/message';
 import { fmtNumber } from '@/shared/lib/format';
 import type { Overview } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
@@ -89,40 +90,80 @@ export function busTitle(b: BusVoltage): string {
 }
 
 export type BadgeLetter = 'H' | 'M' | 'L';
+/** The alarm a meter shows first: the highest priority, and among equals the one that started last. */
+export interface LeadingAlarm {
+  id: string;
+  priority: AlarmPriority;
+  message: string;
+  tagKey: string | null;
+  direction: AlarmV2Dto['direction'];
+  state: AlarmV2Dto['state'];
+  acknowledged: boolean;
+  startedAt: string;
+  /** The reading and the limit of the alarm rule, as `GET /alarms` gives them; null when the alarm has none. */
+  lastValue: number | null;
+  peakValue: number | null;
+  threshold: number | null;
+  unit: string;
+}
 export interface MeterBadge {
   priority: AlarmPriority;
   letter: BadgeLetter;
   count: number;
+  lead: LeadingAlarm;
 }
 
 const RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 const LETTER: Record<string, BadgeLetter> = { high: 'H', medium: 'M', low: 'L' };
 
+const leads = (a: AlarmV2Dto, cur: LeadingAlarm): boolean => {
+  const d = (RANK[a.priority] ?? 0) - (RANK[cur.priority] ?? 0);
+  return d > 0 || (d === 0 && Date.parse(a.startedAt) > Date.parse(cur.startedAt));
+};
+
+const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
+  id: a.id,
+  priority: a.priority as AlarmPriority,
+  message: alarmMessage(a),
+  tagKey: a.tagKey,
+  direction: a.direction,
+  state: a.state,
+  acknowledged: a.acknowledgedAt !== null,
+  startedAt: a.startedAt,
+  lastValue: a.lastValue,
+  peakValue: a.peakValue,
+  threshold: a.threshold,
+  unit: a.unit,
+});
+
 /**
  * Per meter badge, counted per AD-B3: an alarm counts while it is active (acknowledged or not) or returned to
- * normal and still unacknowledged; shelved ones and `info` do not. The badge shows the highest priority.
+ * normal and still unacknowledged; shelved ones and `info` do not. An alarm listed twice counts once. The badge
+ * shows the priority of the leading alarm, which is the highest of the meter.
  */
 export function meterBadgesAd3(
-  items: readonly AlarmDto[],
+  items: readonly AlarmV2Dto[],
   now = Date.now(),
 ): Map<string, MeterBadge> {
-  const out = new Map<string, MeterBadge>();
+  const counts = new Map<string, number>();
+  const lead = new Map<string, LeadingAlarm>();
   const seen = new Set<string>();
   for (const a of items) {
     if (a.deviceId === null || seen.has(a.id)) continue;
     seen.add(a.id);
-    if (!isCountedAd3(a as CountableAlarm, now)) continue;
-    const rank = RANK[a.priority] ?? 0;
-    const cur = out.get(a.deviceId);
-    if (!cur) out.set(a.deviceId, { priority: a.priority, letter: LETTER[a.priority]!, count: 1 });
-    else {
-      cur.count += 1;
-      if (rank > RANK[cur.priority]!) {
-        cur.priority = a.priority;
-        cur.letter = LETTER[a.priority]!;
-      }
-    }
+    if (!isCountedAd3(a, now)) continue;
+    counts.set(a.deviceId, (counts.get(a.deviceId) ?? 0) + 1);
+    const cur = lead.get(a.deviceId);
+    if (!cur || leads(a, cur)) lead.set(a.deviceId, leadingOf(a));
   }
+  const out = new Map<string, MeterBadge>();
+  for (const [id, l] of lead)
+    out.set(id, {
+      priority: l.priority,
+      letter: LETTER[l.priority]!,
+      count: counts.get(id)!,
+      lead: l,
+    });
   return out;
 }
 
