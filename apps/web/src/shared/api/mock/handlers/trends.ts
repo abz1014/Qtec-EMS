@@ -1,6 +1,8 @@
 import {
   VIRTUAL_TAG_KEYS,
   incomerDeviceIds,
+  singleMainMeter,
+  SINGLE_MAIN_TAG_KEYS,
   parseTrendSeriesParam,
   phaseUnbalancePct,
   type TrendBatchResponse,
@@ -27,9 +29,18 @@ const PHASES: Record<string, readonly string[]> = {
 };
 const isVirtual = (k: string) => (VIRTUAL_TAG_KEYS as readonly string[]).includes(k);
 
-type Resolved = { deviceId: string } | { error: 'not_found' | 'no_total_meter' };
+type Resolved =
+  | { deviceId: string }
+  | {
+      error:
+        | 'not_found'
+        | 'no_total_meter'
+        | 'several_main_meters'
+        | 'no_single_main_meter'
+        | 'main_meter_off';
+    };
 
-function resolveNode(id: string): Resolved {
+function resolveNode(id: string, tagKey: string): Resolved {
   const nodes = mockHierarchy().nodes;
   const node = nodes.find((n) => n.id === id);
   if (!node) return { error: 'not_found' };
@@ -45,6 +56,19 @@ function resolveNode(id: string): Resolved {
             c.deviceId &&
             engine.getDevice(c.deviceId)?.enabled,
         );
+  if (!meter?.deviceId && node.kind !== 'meter' && SINGLE_MAIN_TAG_KEYS.includes(tagKey)) {
+    // the API's rule: the single main meter below the node (contracts `singleMainMeter`)
+    const off = new Set(
+      nodes.flatMap((n) =>
+        n.deviceId && !engine.getDevice(n.deviceId)?.enabled ? [n.deviceId] : [],
+      ),
+    );
+    const below = singleMainMeter(nodes, id, off);
+    if (below === 'several') return { error: 'several_main_meters' };
+    if (below === 'part') return { error: 'no_single_main_meter' };
+    if (below === 'off') return { error: 'main_meter_off' };
+    return below ?? { error: 'no_total_meter' };
+  }
   if (!meter?.deviceId) return { error: 'no_total_meter' };
   const dev = engine.getDevice(meter.deviceId);
   if (!dev) return { error: 'not_found' };
@@ -83,7 +107,7 @@ function sumIncomers(
   if (!node || node.kind === 'meter' || isVirtual(tagKey)) return null;
   const retired = new Set(h.retired.map((d) => d.id));
   const ids = incomerDeviceIds(h.nodes, id, retired).filter((d) => engine.getDevice(d)?.enabled);
-  if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id)))) return null;
+  if (ids.length === 0 || (ids.length === 1 && !('error' in resolveNode(id, tagKey)))) return null;
   const parts = ids.map((d) => trendOf(d, tagKey));
   if (!parts.every((t): t is Trend => t !== null)) return null;
   const { unit, resolution } = parts[0]!;
@@ -126,7 +150,7 @@ function batch(q: URLSearchParams): Response {
     }
     const r: Resolved =
       s.source.kind === 'node'
-        ? resolveNode(s.source.id)
+        ? resolveNode(s.source.id, s.tagKey)
         : engine.getDevice(s.source.id)
           ? { deviceId: s.source.id }
           : { error: 'not_found' };
