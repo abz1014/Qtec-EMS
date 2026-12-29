@@ -111,7 +111,7 @@ describe('load icon', () => {
 describe('status outside the header', () => {
   it.each(SIZES)('%s: no status text, only the lamp; hover keeps the status', (size) => {
     const c = draw({ size, status: 'Never connected' });
-    expect(q(c, '[data-part="status"]')?.textContent ?? '').toBe('');
+    expect(q(c, '[data-part="status"]')).toBeNull();
     expect(q(c, '[data-part="lamp"]')).not.toBeNull();
     expect(q(c, 'title')!.textContent).toContain('Never connected');
   });
