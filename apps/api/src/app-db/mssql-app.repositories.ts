@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Logger, NotImplementedException } from '@nestjs/common';
+import { Logger, NotImplementedException, UnprocessableEntityException } from '@nestjs/common';
 import {
   AlarmRule,
   HierarchyIcon,
@@ -625,6 +625,19 @@ export class MssqlHierarchyRepository implements HierarchyRepository {
     sha256: string,
     createdBy: string,
   ): Promise<HierarchyReplaceResult> {
+    // SQL Server is frozen at version 15 (OD-09) and has no columns for these: refuse, never drop them silently.
+    if (
+      nodes.some(
+        (n) =>
+          n.breakerName !== undefined ||
+          n.primaryWinding !== undefined ||
+          n.secondaryWinding !== undefined,
+      )
+    ) {
+      throw new UnprocessableEntityException(
+        'Breaker names and transformer windings cannot be saved on SQL Server; use PostgreSQL.',
+      );
+    }
     return this.db.transaction<HierarchyReplaceResult>(async (tx) => {
       // Serialise concurrent saves of the same site; released when the transaction ends.
       const lock = await tx.query<{ rc: number }>(

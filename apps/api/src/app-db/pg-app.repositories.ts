@@ -5,6 +5,7 @@ import {
   HierarchyNode,
   HierarchyIcon,
   SupplyType,
+  Winding,
   HierarchyKind,
   LibraryKind,
   LibraryScope,
@@ -697,6 +698,9 @@ interface NodeRow {
   rating_kv: number | null;
   rating_kva: number | null;
   supply_type: SupplyType | null;
+  breaker_name: string | null;
+  primary_winding: Winding | null;
+  secondary_winding: Winding | null;
   path: string;
   depth: number;
 }
@@ -817,7 +821,8 @@ export class PgHierarchyRepository implements HierarchyRepository {
       [siteId],
     );
     const rows = await this.db.query<NodeRow>(
-      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth
+      `SELECT id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type,
+              breaker_name, primary_winding, secondary_winding, path, depth
          FROM hierarchy_node WHERE site_id = $1 ORDER BY depth, sort_order, id`,
       [siteId],
     );
@@ -834,6 +839,9 @@ export class PgHierarchyRepository implements HierarchyRepository {
         ...(r.rating_kv !== null ? { ratingKv: Number(r.rating_kv) } : {}),
         ...(r.rating_kva !== null ? { ratingKva: Number(r.rating_kva) } : {}),
         ...(r.supply_type !== null ? { supplyType: r.supply_type } : {}),
+        ...(r.breaker_name !== null ? { breakerName: r.breaker_name } : {}),
+        ...(r.primary_winding !== null ? { primaryWinding: r.primary_winding } : {}),
+        ...(r.secondary_winding !== null ? { secondaryWinding: r.secondary_winding } : {}),
       })),
     );
     return { revision: rev[0] ? Number(rev[0].id) : 0, nodes };
@@ -864,8 +872,9 @@ export class PgHierarchyRepository implements HierarchyRepository {
         // `nodes` is parents-first, so the self-FK is satisfied row by row.
         await tx.execute(
           `INSERT INTO hierarchy_node
-             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type, path, depth)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+             (site_id, id, parent_id, kind, name, device_id, is_total, sort_order, icon, rating_kv, rating_kva, supply_type,
+              breaker_name, primary_winding, secondary_winding, path, depth)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
           [
             siteId,
             n.id,
@@ -879,6 +888,9 @@ export class PgHierarchyRepository implements HierarchyRepository {
             n.ratingKv ?? null,
             n.ratingKva ?? null,
             n.supplyType ?? null,
+            n.breakerName ?? null,
+            n.primaryWinding ?? null,
+            n.secondaryWinding ?? null,
             n.path,
             n.depth,
           ],

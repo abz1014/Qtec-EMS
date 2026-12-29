@@ -684,6 +684,12 @@ paths:
         totals, OD-05; null = no known date, never counted); `retiredUnplaced` = disabled devices not placed in the
         tree (Setup warns about them), with their `retiredAt`. Types: `HierarchyResponse` in
         `@qtech-ems/contracts`.
+        A node may also carry `breakerName` (any kind; 1 to 16 characters, no control characters, not unique),
+        `primaryWinding` and `secondaryWinding` (`delta` or `star`; transformer nodes only, each may be there
+        alone). Each is present only when entered; nothing is filled in. A breaker name belongs to the node whose
+        drop has the breaker: the incomer's to the transformer (for a supply with no transformer the supply, with no
+        supply the site root), an area's or feeder's to that node, a meter's to that meter node. A meter marked
+        total has no breaker of its own: it belongs to its parent. SQL Server stores none of the three.
       parameters:
         - $ref: '#/components/parameters/SiteId'
       responses:
@@ -698,6 +704,14 @@ paths:
         `details.currentRevision` when stale). Rule violations return 422 with
         `details.issues[{code, nodeId?, message}]`. Saving an unchanged document creates no new
         revision. Returns the new `HierarchyResponse`.
+        Optional node fields, left out when not entered (leaving one out removes it): `breakerName` (any kind;
+        stored trimmed; 1 to 16 characters after trimming, no control characters, not unique; empty or blanks only
+        is a 400), `primaryWinding` and `secondaryWinding` (`delta` or `star`, another value is a 400; on a node
+        that is not a transformer 422 `winding_not_allowed`). A breaker name belongs to the node whose drop has the
+        breaker (incomer: the transformer, else the supply, else the site root; area, feeder, meter: that node; a
+        total meter's: its parent); a name on a node that draws no breaker is kept, not refused.
+        On SQL Server a document carrying any of the three is refused with 422 and writes nothing:
+        "Breaker names and transformer windings cannot be saved on SQL Server; use PostgreSQL."
       parameters:
         - name: If-Match
           in: header

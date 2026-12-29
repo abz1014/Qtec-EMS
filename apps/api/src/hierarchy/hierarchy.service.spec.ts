@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { UnprocessableEntityException } from '@nestjs/common';
 import type { HierarchyRepository } from '../app-db/app.repositories';
 import { HierarchyService } from './hierarchy.service';
@@ -101,5 +102,62 @@ describe('HierarchyService.onSaved', () => {
     svc.onSaved(ok);
     await expect(svc.save(doc, 6, actor)).resolves.toBeDefined();
     expect(ok).toHaveBeenCalled();
+  });
+});
+
+describe('HierarchyService.save: breaker names and windings in the revision doc', () => {
+  const actor = { id: 'u', username: 'u' };
+  const capture = async (nodes: unknown[]) => {
+    let seen: { doc: { nodes: Record<string, unknown>[] }; sha256: string } | undefined;
+    const repo = {
+      siteExists: async () => true,
+      listSiteDevices: async () => [{ id: 'd1', name: 'D1', enabled: true }],
+      replace: async (_s: string, _r: number, _n: unknown, doc: never, sha256: string) => {
+        seen = { doc, sha256 };
+        return { kind: 'ok', revision: 1, changed: true };
+      },
+      getCurrent: async () => ({ revision: 1, nodes: [] }),
+    } as unknown as HierarchyRepository;
+    await new HierarchyService(repo, { record: async () => undefined } as never).save(
+      { siteId: 's1', nodes },
+      0,
+      actor,
+    );
+    return seen!;
+  };
+  /** The revision document of `base` as it was stored before the three fields existed. */
+  const BEFORE =
+    '{"siteId":"s1","nodes":[' +
+    '{"id":"inc","parentId":"site","kind":"meter","name":"Incomer","deviceId":"d1","isTotal":true,"sortOrder":0},' +
+    '{"id":"site","parentId":null,"kind":"site","name":"Site","deviceId":null,"isTotal":false,"sortOrder":0}]}';
+
+  it('leaves the sha256 of a tree without them unchanged', async () => {
+    const seen = await capture(base);
+    expect(seen.sha256).toBe(createHash('sha256').update(BEFORE).digest('hex'));
+    expect(JSON.stringify(seen.doc)).toBe(BEFORE);
+  });
+
+  it('carries each one only on the node that has it', async () => {
+    const seen = await capture([
+      ...base,
+      { id: 'u', parentId: 'site', kind: 'supply', name: 'Utility' },
+      {
+        id: 't',
+        parentId: 'u',
+        kind: 'transformer',
+        name: 'TX',
+        breakerName: ' Q1 ',
+        primaryWinding: 'delta',
+        secondaryWinding: 'star',
+      },
+    ]);
+    const node = (id: string) => seen.doc.nodes.find((n) => n.id === id)!;
+    expect(node('t')).toMatchObject({
+      breakerName: 'Q1',
+      primaryWinding: 'delta',
+      secondaryWinding: 'star',
+    });
+    for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+      expect(key in node('u')).toBe(false);
   });
 });
