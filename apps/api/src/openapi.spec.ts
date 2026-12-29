@@ -55,6 +55,19 @@ describe('openapi.yaml', () => {
     }
   });
 
+  it('lists no value twice in any enum', () => {
+    const twice: unknown[] = [];
+    const walk = (node: unknown): void => {
+      if (node === null || typeof node !== 'object') return;
+      for (const [key, v] of Object.entries(node)) {
+        if (key === 'enum' && Array.isArray(v) && new Set(v).size !== v.length) twice.push(v);
+        walk(v);
+      }
+    };
+    walk([loadMerged().paths, doc.components]);
+    expect(twice).toEqual([]);
+  });
+
   it('resolves every $ref', () => {
     const text = readFileSync(join(__dirname, '..', 'openapi.yaml'), 'utf8');
     for (const [, ref] of text.matchAll(/\$ref: '#\/([^']+)'/g)) {
