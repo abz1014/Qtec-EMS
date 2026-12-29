@@ -244,22 +244,7 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
     await open(page, B);
     await expect(titles(page)).toHaveText(B_TITLES);
     await changeAndSave(page, B);
-    // TEMP DIAGNOSTIC (to be reverted)
-    page.on('pageerror', (e) => console.log('DIAG pageerror', e.stack ?? e.message));
-    page.on('console', (m) => console.log('DIAG console', m.type(), m.text()));
-    page.on('requestfailed', (r) => console.log('DIAG requestfailed', r.url()));
     await page.reload();
-    const t0 = Date.now();
-    for (let n = 0; n < 8; n++) {
-      const seen = await page.evaluate(() => ({
-        url: location.pathname + location.search,
-        titles: document.querySelectorAll('.gadget .g-title').length,
-        body: document.body.innerText.slice(0, 700),
-      }));
-      console.log('DIAG', Date.now() - t0, JSON.stringify(seen));
-      if (seen.titles) break;
-      await page.waitForTimeout(1500);
-    }
     await expect
       .soft(titles(page), 'what B shows after reload')
       .toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
