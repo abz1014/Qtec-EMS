@@ -309,7 +309,7 @@ const Diagram = memo(function Diagram({
             key={i}
             className="dg-t dg-src"
             x={x}
-            y={midY + top.utility / 2 + 13 + i * at.nameLine}
+            y={midY + top.utility / 2 + 13 + i * (at.srcFont + 2)}
             textAnchor="middle"
             style={{ fontSize: at.srcFont }}
           >

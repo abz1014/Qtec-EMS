@@ -278,7 +278,7 @@ export interface OneLineModel {
 }
 
 /** Room a utility or transformer name needs beside its symbol (bold). */
-const srcW = (name: string, m: Measures) => clip(name, SRC_MAX).length * m.srcFont * 0.64;
+const srcW = (name: string, m: Measures) => nameWidth(clip(name, SRC_MAX), m.srcFont);
 
 /** Width by estimate of a word in bold outside the plates. */
 export const nameWidth = (s: string, font: number = FONT) => outsideWidth(s, font) * 1.06;
