@@ -1,4 +1,5 @@
 import {
+  fitStatus,
   MeterFaceplateSvg,
   statusProps,
   type MeterFaceplateProps,
@@ -7,7 +8,7 @@ import {
   type StatusInput,
 } from '@/design/faceplate';
 
-type Plate = Omit<MeterFaceplateProps, 'size' | 'ghostId'>;
+type Plate = Omit<MeterFaceplateProps, 'size' | 'ghostId'> & { statusColour?: string };
 
 const NOW = new Date('2026-12-29T09:30:00Z'); // 14:30 at the site
 const TODAY = '2026-12-29T08:47:00Z';
@@ -27,6 +28,7 @@ const PF: PlateAlarm = { message: 'Power factor low', priority: 'low', tagKey: '
 const plate = (input: StatusInput, over: Partial<Plate> = {}): Plate => ({
   ...values,
   name: 'Spinning',
+  icon: 'motor',
   ...statusProps({ now: NOW, ...input }),
   ...over,
 });
@@ -72,27 +74,50 @@ const STATES: [string, Plate][] = [
   ['Chinese', { ...live, name: '纺纱车间第三号馈电柜西侧总开关' }],
   ['Emoji', { ...live, name: 'Line 🏭🏭🏭👨‍🔧🏭🏭🏭🏭🏭🏭' }],
   ['No name', { ...live, name: '' }],
+  ['Seven places', { ...live, icon: 'pump', kw: 123456.7, amps: -12345.6 }],
+  ['Nine places', { ...live, icon: 'fan', kw: 99999999.9, amps: 99999999.9, kwh: 99999999.9 }],
   ['Negative and very large', { ...live, kw: -546.5, amps: 999999999.9, kwh: 99999999.9 }],
 ];
 
-const SHOWN: { size: PlateSize; title: string; width: number }[] = [
-  { size: 'full', title: 'Full size, 400 px', width: 400 },
-  { size: 'diagram', title: 'Diagram size, 240 px', width: 240 },
-  { size: 'compact', title: 'Compact size, 149 px (the smallest)', width: 149 },
+const SHOWN: { size: PlateSize; title: string; width: number; statusInHeader?: boolean }[] = [
+  {
+    size: 'full',
+    title: 'Full size, 400 px, status in the header',
+    width: 400,
+    statusInHeader: true,
+  },
+  { size: 'diagram', title: 'Diagram size, 240 px, status outside', width: 240 },
+  { size: 'compact', title: 'Compact size, 149 px (the smallest), status outside', width: 149 },
 ];
 
 /** Practice page of the meter faceplate: `/__fidelity/faceplate` (mock builds only). */
 export default function FaceplatePage() {
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: 16, background: '#fff' }}>
-      {SHOWN.map(({ size, title, width }) => (
+      {SHOWN.map(({ size, title, width, statusInHeader }) => (
         <section key={size} data-testid={`fp-${size}`} style={{ marginBottom: 24 }}>
           <h2 style={{ margin: '0 0 8px', fontSize: 16 }}>{title}</h2>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-            {STATES.map(([label, plate]) => (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
+            {STATES.map(([label, shown]) => (
               <figure key={label} style={{ margin: 0, width }}>
-                <MeterFaceplateSvg {...plate} size={size} width={width} />
-                <figcaption style={{ fontSize: 11 }}>{label}</figcaption>
+                <MeterFaceplateSvg
+                  {...shown}
+                  size={size}
+                  width={width}
+                  statusInHeader={statusInHeader}
+                />
+                {!statusInHeader && shown.status !== 'Live' && (
+                  <div
+                    style={{
+                      color: shown.statusColour,
+                      font: '600 11px Inter Variable, sans-serif',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {fitStatus(shown.status, shown.statusShort, 11, width)}
+                  </div>
+                )}
+                <figcaption style={{ fontSize: 10, color: '#8a929c' }}>{label}</figcaption>
               </figure>
             ))}
           </div>

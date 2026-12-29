@@ -1,11 +1,16 @@
 /**
  * Seven-segment digits of the meter faceplate, ported from `digits()` of the owner's design (direction A). Every row
- * is right-aligned in nine cells; the dot shares a cell. Digits are shapes, not text, so they need no font.
+ * is right-aligned in six cells (up to nine); the dot shares a cell. Digits are shapes, not text, so they need no font.
  */
 
-import { CELLS, type DigitGeometry } from './look';
+import { PLACES, type DigitGeometry } from './look';
 
-export { CELLS, COMPACT_DIGITS, FULL_DIGITS, type DigitGeometry } from './look';
+export { CELLS, COMPACT_DIGITS, FULL_DIGITS, PLACES, type DigitGeometry } from './look';
+
+/** Places of a row: six, or more when the text needs them (the dot shares a place). */
+export function placesOf(text: string): number {
+  return Math.max(PLACES, text.replace('.', '').length);
+}
 
 const SEGMENTS: Record<string, string> = {
   0: 'abcdef',
@@ -29,6 +34,7 @@ export function digitPaths(
   geom: DigitGeometry,
   top: number,
   decimals = 1,
+  places = placesOf(text),
 ): { on: string; off: string } {
   const { right, w, h, t, pitch } = geom;
   const a = t / 2;
@@ -65,9 +71,9 @@ export function digitPaths(
   }
   let on = '';
   let off = '';
-  for (let i = 0; i < CELLS; i++) {
-    const x = right - (CELLS - i) * pitch + (pitch - w) / 2;
-    const cell = cells[i - CELLS + cells.length];
+  for (let i = 0; i < places; i++) {
+    const x = right - (places - i) * pitch + (pitch - w) / 2;
+    const cell = cells[i - places + cells.length];
     for (const [s, points] of shapes) {
       const d =
         'M' +
@@ -103,6 +109,6 @@ export function litPath(text: string, geom: DigitGeometry, top: number): string 
 }
 
 /** All segments of one row at y = 0: drawn once in `<defs>` and repeated with `<use>`. */
-export function ghostPath(geom: DigitGeometry): string {
-  return digitPaths('', geom, 0).off;
+export function ghostPath(geom: DigitGeometry, places: number = PLACES): string {
+  return digitPaths('', geom, 0, 1, places).off;
 }

@@ -20,6 +20,7 @@ const base: MeterFaceplateProps = {
   kwh: 2884.15,
   energyLabel: 'This shift',
   size: 'full',
+  statusInHeader: true,
   ghostId: 'g',
 };
 
@@ -175,7 +176,7 @@ describe('MeterFaceplate states', () => {
 describe.each(['full', 'diagram', 'compact'] as PlateSize[])('size %s', (size) => {
   it('draws with the unlit digits shared, not repeated', () => {
     const got = draw({ size });
-    const ref = size === 'compact' ? '#g-compact' : '#g';
+    const ref = size === 'compact' ? '#g-compact-6' : '#g-6';
     expect(got.q('use')!.getAttribute('href')).toBe(ref);
     expect(got.q('[data-testid="faceplate"]')!.innerHTML.length).toBeLessThan(12_000);
   });

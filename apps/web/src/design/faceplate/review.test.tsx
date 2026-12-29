@@ -28,6 +28,7 @@ const base: Omit<MeterFaceplateProps, 'ghostId'> = {
   kwh: 2884.15,
   energyLabel: 'This shift',
   size: 'full',
+  statusInHeader: true,
 };
 const SIZES: PlateSize[] = ['full', 'diagram', 'compact'];
 const draw = (over: Partial<MeterFaceplateProps> = {}) =>
@@ -207,23 +208,23 @@ describe('the digits', () => {
   it.each(['full', 'diagram'] as PlateSize[])('%s: a very large power reads MW', (size) => {
     const c = draw({ size, kw: 999999999.9 });
     expect(q(c, '[data-unit="p"]').textContent).toBe('MW');
-    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', FULL_DIGITS, 70));
+    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', FULL_DIGITS, 67));
   });
 
   it('the small plate draws MW digits under an MW label', () => {
     const c = draw({ size: 'compact', kw: 999999999.9 });
     expect(q(c, '[data-part="label"]').textContent).toBe('P MW');
-    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', COMPACT_DIGITS, 99));
+    expect(q(c, '[data-row="p"]').getAttribute('d')).toBe(litPath('1000000.0', COMPACT_DIGITS, 94));
   });
 
   it('the small plate has the decimal dot', () => {
     const d = q(draw({ size: 'compact' }), '[data-row="p"]').getAttribute('d')!;
-    expect(d).toBe(litPath('412.4', COMPACT_DIGITS, 99));
+    expect(d).toBe(litPath('412.4', COMPACT_DIGITS, 94));
     expect(d.match(/a/g)).toHaveLength(2);
   });
 
   it('7 and 1 differ by the top bar', () => {
-    const bars = (t: string) => litPath(t, FULL_DIGITS, 70).match(/M/g)!.length;
+    const bars = (t: string) => litPath(t, FULL_DIGITS, 67).match(/M/g)!.length;
     expect(bars('1')).toBe(2);
     expect(bars('7')).toBe(3);
   });

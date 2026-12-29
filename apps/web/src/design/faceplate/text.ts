@@ -1,6 +1,6 @@
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSince, SITE_TZ } from '@/shared/lib/time';
-import { CELLS } from './look';
+import { CELLS, STATUS_INK } from './look';
 
 export type PlateState = 'live' | 'late' | 'alarm' | 'lost' | 'never' | 'off' | 'retired';
 export type PlatePriority = 'high' | 'medium' | 'low';
@@ -104,11 +104,18 @@ function plateState({ state, screenStale, alarm }: StatusInput): PlateState {
   return alarm ? 'alarm' : 'live';
 }
 
+/** Colour of the status outside the plate: the same meaning as the lamp and frame. */
+export function statusColour(state: PlateState, priority?: PlatePriority): string {
+  if (isDead(state)) return STATUS_INK.lost;
+  return priority ? STATUS_INK[priority] : STATUS_INK.normal;
+}
+
 /** Everything the plate takes from the status, as simple values (the plate is memoised). */
 export function statusProps(input: StatusInput): {
   state: PlateState;
   status: string;
   statusShort: string;
+  statusColour: string;
   priority: PlatePriority | undefined;
   alarmRow: PlateRow;
   alarmText: string | undefined;
@@ -121,6 +128,7 @@ export function statusProps(input: StatusInput): {
     state,
     status,
     statusShort: shorter.join('\n'),
+    statusColour: statusColour(state, alarm?.priority),
     priority: alarm?.priority,
     alarmRow: alarm && !alarm.ended ? alarmRowOf(alarm.tagKey) : null,
     // a meter without data says "Comm lost": the alarm is then told beside the status
@@ -325,6 +333,26 @@ export function fitText(text: string, fontSize: number, maxWidth: number): strin
   return '…';
 }
 
+/** The status for a place outside the plate: the first form that fits, else the shortest one cut between words. */
+export function fitStatus(
+  status: string,
+  statusShort: string | undefined,
+  fontSize: number,
+  maxWidth: number,
+): string {
+  const forms = [status, ...(statusShort ? statusShort.split('\n') : [])];
+  return (
+    forms.find((f) => textWidth(f, fontSize) <= maxWidth) ??
+    cutStatus(forms[forms.length - 1]!, fontSize, maxWidth)
+  );
+}
+
+/** The room a name of this size needs for its 8 characters. */
+export function minNameWidth(name: string, fontSize: number): number {
+  const chars = graphemes(name);
+  return textWidth(chars.length > 8 ? middle(chars, 8) : name, fontSize);
+}
+
 /** The first and last characters of a name with "…" between them; `kept` characters in all. */
 function middle(chars: string[], kept: number): string {
   const tail = Math.max(1, Math.floor(kept * 0.4));
@@ -369,7 +397,7 @@ export function fitHeader(
   const gap = 8;
   const chars = graphemes(name);
   const atLeast = (n: number) => textWidth(chars.length > n ? middle(chars, n) : name, nameSize);
-  const statusRoom = room - gap - atLeast(8);
+  const statusRoom = room - gap - minNameWidth(name, nameSize);
   let status = forms.find((f) => textWidth(f, statusSize) <= statusRoom);
   if (status === undefined) {
     const shortest = forms[forms.length - 1]!;
