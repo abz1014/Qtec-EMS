@@ -195,6 +195,77 @@ test.describe('v2 one-line diagram', () => {
     });
   }
 
+  /**
+   * Whether the plate stands inside what the card shows of the diagram. A plate that is wider than the card
+   * (a phone, zoomed in) cannot: it has to show its start and fill the card.
+   */
+  const inView = (hit: Locator) =>
+    hit.evaluate((el) => {
+      const a = el.closest('.dg-area')!;
+      const view = a.getBoundingClientRect();
+      const r = el.getBoundingClientRect();
+      const along = (lo: number, hi: number, size: number) =>
+        hi - lo > size ? Math.abs(lo) <= 1 : lo >= -0.5 && hi <= size + 0.5;
+      return (
+        along(r.left - view.left, r.right - view.left, a.clientWidth) &&
+        along(r.top - view.top, r.bottom - view.top, a.clientHeight)
+      );
+    });
+
+  for (const [w, h] of [
+    [1366, 768],
+    [390, 844],
+  ] as const) {
+    test(`at ${w}px "100%" keeps the main meter in view`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(PAGE);
+      const main = page.locator('.dg-meter[data-device="m01"] .dg-hit');
+      await expect(main).toBeVisible();
+      await expect.poll(() => inView(main)).toBe(true);
+      await page.getByRole('button', { name: '100%' }).click();
+      await expect.poll(() => inView(main)).toBe(true);
+    });
+
+    test(`at ${w}px a zoom by keys keeps the focused plate in view`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(PAGE);
+      // the last plate of the drawing: far to the right of the middle
+      const hit = page.locator('.dg-meter[data-device] .dg-hit').last();
+      await hit.focus();
+      await expect.poll(() => inView(hit)).toBe(true);
+      for (const key of ['+', '+', '+', '+', '-', '-', '0']) {
+        await page.keyboard.press(key);
+        expect(await inView(hit), key).toBe(true);
+      }
+    });
+  }
+
+  test('a zoom keeps the middle of the card, and the top at the top', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(PAGE);
+    const svg = page.getByRole('group', { name: 'One-line diagram' });
+    await page.getByRole('button', { name: '100%' }).click();
+    await expect(svg).toHaveAttribute('data-plate', 'diagram');
+    const area = page.getByRole('region', { name: /plus and minus keys zoom/ });
+    await area.evaluate((el) => (el.scrollLeft = 300));
+    /** The point of the drawing, in its own units, under the middle of the card's upper edge. */
+    const middle = () =>
+      area.evaluate((a) => {
+        const el = a.querySelector<SVGSVGElement>('.dg-svg > svg')!;
+        const d = el.getBoundingClientRect();
+        const scale = d.width / el.viewBox.baseVal.width;
+        const x = a.getBoundingClientRect().left + a.clientWidth / 2;
+        return { u: (x - d.left) / scale, top: a.scrollTop };
+      });
+    const before = await middle();
+    for (const name of ['Zoom in', 'Zoom in', 'Zoom out']) {
+      await page.getByRole('button', { name }).click();
+      const now = await middle();
+      expect(Math.abs(now.u - before.u), name).toBeLessThan(3);
+      expect(now.top, name).toBe(0);
+    }
+  });
+
   test('a plate with the red ring of the voltage navigator shows the keyboard focus too', async ({
     page,
   }) => {

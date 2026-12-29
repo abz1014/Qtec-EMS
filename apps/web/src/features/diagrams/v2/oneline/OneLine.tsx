@@ -543,6 +543,16 @@ export interface OneLineProps {
 const NO_ENERGY: ShiftEnergy = { shift: null, byDevice: new Map(), state: 'loading' };
 const NO_SHELVED: ReadonlyMap<string, number> = new Map();
 
+/** What a zoom keeps in place: a point of the drawing (in its units) and where it stands in the card (px). */
+interface ZoomAnchor {
+  u: number;
+  v: number;
+  x: number;
+  y: number;
+  /** The focused plate, which also has to stay wholly in view. */
+  plate: Element | null;
+}
+
 interface Tip {
   id: string;
   x: number;
@@ -604,6 +614,60 @@ export function OneLine({
   const current = list[safeIdx];
   const hlId = current?.deviceId ?? null;
   const onDiagram = hlId !== null && model.meterDeviceIds.includes(hlId);
+
+  // a zoom keeps a point where it is: the middle of the card's width at its upper edge, or the focused plate
+  const anchor = useRef<ZoomAnchor | null>(null);
+  const zoomTo = (next: number) => {
+    const a = area.current;
+    const svg = a?.querySelector('.dg-svg > svg');
+    // no change of size draws nothing, and an anchor left waiting would move a later "Fit"
+    if (a && svg && Math.abs(next - scale) > 0.0001) {
+      const view = a.getBoundingClientRect();
+      const drawing = svg.getBoundingClientRect();
+      const focused = document.activeElement;
+      let plate: Element | null = null;
+      let x = a.clientWidth / 2;
+      let y = 0;
+      if (focused?.classList.contains('dg-hit') && a.contains(focused)) {
+        const r = focused.getBoundingClientRect();
+        const left = r.left - view.left;
+        const top = r.top - view.top;
+        if (
+          left + r.width > 0 &&
+          left < a.clientWidth &&
+          top + r.height > 0 &&
+          top < a.clientHeight
+        ) {
+          plate = focused;
+          x = left + r.width / 2;
+          y = top + r.height / 2;
+        }
+      }
+      // measured from the drawing itself, which stands centred when it is narrower than the card
+      const u = (view.left + x - drawing.left) / scale;
+      const v = (view.top + y - drawing.top) / scale;
+      anchor.current = { u, v, x, y, plate };
+    }
+    setZoom(next);
+  };
+  useLayoutEffect(() => {
+    const a = area.current;
+    const svg = a?.querySelector('.dg-svg > svg');
+    const at = anchor.current;
+    anchor.current = null;
+    if (!a || !svg || !at) return;
+    const view = a.getBoundingClientRect();
+    const drawing = svg.getBoundingClientRect();
+    a.scrollLeft += drawing.left + at.u * scale - view.left - at.x;
+    a.scrollTop += drawing.top + at.v * scale - view.top - at.y;
+    if (!at.plate) return;
+    // a plate near an edge grows over it: in by what is missing (a plate larger than the card shows its start)
+    const r = at.plate.getBoundingClientRect();
+    const past = (lo: number, hi: number, size: number) =>
+      lo < 0 ? lo : hi > size ? Math.min(hi - size, lo) : 0;
+    a.scrollLeft += past(r.left - view.left, r.right - view.left, a.clientWidth);
+    a.scrollTop += past(r.top - view.top, r.bottom - view.top, a.clientHeight);
+  }, [scale]);
 
   // the navigator must never cover a label or a plate: if it would, it takes its own row for good
   const clearNav = useCallback(() => {
@@ -685,7 +749,7 @@ export function OneLine({
       dir > 0
         ? ZOOMS.find((z) => z > scale + 0.001)
         : [...ZOOMS].reverse().find((z) => z < scale - 0.001);
-    if (next !== undefined) setZoom(next);
+    if (next !== undefined) zoomTo(next);
   };
   /**
    * The supply stands over the middle of its meters. Where the card opens too narrow to show it, it is scrolled
@@ -717,7 +781,7 @@ export function OneLine({
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === '+' || e.key === '=') step(1);
     else if (e.key === '-') step(-1);
-    else if (e.key === '0') setZoom(1);
+    else if (e.key === '0') zoomTo(1);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return;
@@ -788,7 +852,7 @@ export function OneLine({
           type="button"
           className="q-btn sm"
           aria-pressed={zoom === 1}
-          onClick={() => setZoom(1)}
+          onClick={() => zoomTo(1)}
         >
           100%
         </button>
