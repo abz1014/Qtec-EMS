@@ -324,7 +324,7 @@ func TestMeterWithOneDeadBlockStaysOnline(t *testing.T) {
 						}
 					}
 				}
-				// one read a minute (3 tries), one extra at its first failure
+				// one read a minute (3 tries); no extra one, the group never answered
 				assert.LessOrEqual(t, r.tries(2, dead), (10+1)*3)
 				assert.GreaterOrEqual(t, r.tries(2, dead), 10*3)
 			})
@@ -721,4 +721,176 @@ func runSlowBlock(t *testing.T, serial bool) lineResult {
 		res.reqs = rd.log
 	})
 	return res
+}
+
+// deadEverywhere makes the given block time out on every meter of the line.
+func deadEverywhere(block uint16) func(time.Time) func(uint8, uint16, time.Time) error {
+	return func(time.Time) func(uint8, uint16, time.Time) error {
+		return func(_ uint8, start uint16, _ time.Time) error {
+			if start == block {
+				return driver.ErrTimeout
+			}
+			return nil
+		}
+	}
+}
+
+// neverAnsweredSums are checksums like unchangedSums, taken on main 6204957e: a register group that has
+// not answered since the collector started never starts the pause, so such a line reads and writes what
+// it did before, however many meters share the group (owner answer 1 of 2026-12-29).
+var neverAnsweredSums = map[string]string{
+	"12 meters serial=false, block 21299 dead on all": "bca7674a61d5",
+	"12 meters serial=false, block 21299 dead on one": "a697ee535807",
+	"12 meters serial=false, block 21337 dead on all": "5eb0a65903e8",
+	"12 meters serial=false, block 21337 dead on one": "5a1df84bb4fa",
+	"12 meters serial=false, block 3203 dead on all":  "0beb00c925ab",
+	"12 meters serial=false, block 3203 dead on one":  "64d6ff5aa034",
+	"12 meters serial=false, block 3763 dead on all":  "eaf2ddeec25c",
+	"12 meters serial=false, block 3763 dead on one":  "70bacce30944",
+	"12 meters serial=true, block 21299 dead on all":  "8f4ae9545ca9",
+	"12 meters serial=true, block 21299 dead on one":  "2ed333873df8",
+	"12 meters serial=true, block 21337 dead on all":  "6c0b8fdd40f4",
+	"12 meters serial=true, block 21337 dead on one":  "05360b0cc567",
+	"12 meters serial=true, block 3203 dead on all":   "1172c7852a20",
+	"12 meters serial=true, block 3203 dead on one":   "49d17d80f72a",
+	"12 meters serial=true, block 3763 dead on all":   "e7a5b26c310f",
+	"12 meters serial=true, block 3763 dead on one":   "203e0b0505bd",
+	"13 meters serial=false, block 21299 dead on all": "084fc8162167",
+	"13 meters serial=false, block 21299 dead on one": "770170988be9",
+	"13 meters serial=false, block 21337 dead on all": "aa82915472ff",
+	"13 meters serial=false, block 21337 dead on one": "7543f5214589",
+	"13 meters serial=false, block 3203 dead on all":  "0ac4aff5f355",
+	"13 meters serial=false, block 3203 dead on one":  "d770a4382149",
+	"13 meters serial=false, block 3763 dead on all":  "e52da7395009",
+	"13 meters serial=false, block 3763 dead on one":  "c4a69015924f",
+	"13 meters serial=true, block 21299 dead on all":  "bc85a629db32",
+	"13 meters serial=true, block 21299 dead on one":  "882a2a1099b4",
+	"13 meters serial=true, block 21337 dead on all":  "655b3a962035",
+	"13 meters serial=true, block 21337 dead on one":  "89aa57c82000",
+	"13 meters serial=true, block 3203 dead on all":   "24ac23b1cdde",
+	"13 meters serial=true, block 3203 dead on one":   "476627793ff1",
+	"13 meters serial=true, block 3763 dead on all":   "253fb8e5c895",
+	"13 meters serial=true, block 3763 dead on one":   "b461ae996eef",
+	"18 meters serial=false, block 21299 dead on all": "1a8596b37e3f",
+	"18 meters serial=false, block 21299 dead on one": "4c8fa68707a9",
+	"18 meters serial=false, block 21337 dead on all": "d9cbf1b61be5",
+	"18 meters serial=false, block 21337 dead on one": "13586c29b752",
+	"18 meters serial=false, block 3203 dead on all":  "1964ded29378",
+	"18 meters serial=false, block 3203 dead on one":  "5bf2f2fca9d6",
+	"18 meters serial=false, block 3763 dead on all":  "77f8141a0be7",
+	"18 meters serial=false, block 3763 dead on one":  "9de5e929bbbd",
+	"18 meters serial=true, block 21299 dead on all":  "5bcf74bfd94c",
+	"18 meters serial=true, block 21299 dead on one":  "3346e216416e",
+	"18 meters serial=true, block 21337 dead on all":  "dde9817e66d9",
+	"18 meters serial=true, block 21337 dead on one":  "67e3994bcc5f",
+	"18 meters serial=true, block 3203 dead on all":   "dff1b5b79867",
+	"18 meters serial=true, block 3203 dead on one":   "dc095df7814b",
+	"18 meters serial=true, block 3763 dead on all":   "712a223b6e87",
+	"18 meters serial=true, block 3763 dead on one":   "855a1d4d450b",
+	"20 meters serial=false, block 21299 dead on all": "b3a173d1f5fa",
+	"20 meters serial=false, block 21299 dead on one": "3040cae44ef2",
+	"20 meters serial=false, block 21337 dead on all": "5a0e80b670e6",
+	"20 meters serial=false, block 21337 dead on one": "afc04c8c534f",
+	"20 meters serial=false, block 3203 dead on all":  "309d057bbb51",
+	"20 meters serial=false, block 3203 dead on one":  "d3f59d006c1c",
+	"20 meters serial=false, block 3763 dead on all":  "8f622862afb5",
+	"20 meters serial=false, block 3763 dead on one":  "1c0bac56e2a5",
+	"20 meters serial=true, block 21299 dead on all":  "9f181883c334",
+	"20 meters serial=true, block 21299 dead on one":  "6034efd6b519",
+	"20 meters serial=true, block 21337 dead on all":  "d8acdcb80801",
+	"20 meters serial=true, block 21337 dead on one":  "f9e92c136a64",
+	"20 meters serial=true, block 3203 dead on all":   "06c7723db500",
+	"20 meters serial=true, block 3203 dead on one":   "91906e637522",
+	"20 meters serial=true, block 3763 dead on all":   "c51b0db151e3",
+	"20 meters serial=true, block 3763 dead on one":   "20c45ffabf56",
+	"4 meters serial=false, block 21299 dead on all":  "1917f29010fe",
+	"4 meters serial=false, block 21299 dead on one":  "c782a1b9e4ae",
+	"4 meters serial=false, block 21337 dead on all":  "57bfe04a84b2",
+	"4 meters serial=false, block 21337 dead on one":  "68bd9a5ac989",
+	"4 meters serial=false, block 3203 dead on all":   "e39a6509e28c",
+	"4 meters serial=false, block 3203 dead on one":   "2a393b5a9705",
+	"4 meters serial=false, block 3763 dead on all":   "b3fa5616e038",
+	"4 meters serial=false, block 3763 dead on one":   "2e819e085399",
+	"4 meters serial=true, block 21299 dead on all":   "0cf35736af61",
+	"4 meters serial=true, block 21299 dead on one":   "5416b4c92abe",
+	"4 meters serial=true, block 21337 dead on all":   "85abd79a66ff",
+	"4 meters serial=true, block 21337 dead on one":   "abdc86865463",
+	"4 meters serial=true, block 3203 dead on all":    "fb2740d375af",
+	"4 meters serial=true, block 3203 dead on one":    "42908916e8b8",
+	"4 meters serial=true, block 3763 dead on all":    "a58fcf6ecbca",
+	"4 meters serial=true, block 3763 dead on one":    "cce3009a6888",
+}
+
+// Test 13.
+func TestGroupThatNeverAnsweredChangesNothing(t *testing.T) {
+	got := map[string]string{}
+	check := func(name string, o lineRun) {
+		h := sha256.New()
+		record(h, name, o.run(t))
+		got[name] = hex.EncodeToString(h.Sum(nil))[:12]
+	}
+	for _, n := range []int{4, 12, 13, 18, 20} {
+		for _, serial := range []bool{false, true} {
+			for _, dead := range slowAddrs {
+				check(fmt.Sprintf("%d meters serial=%t, block %d dead on all", n, serial, dead),
+					lineRun{n: n, serial: serial, phase: sec(0.5), dur: 10 * time.Minute, fault: deadEverywhere(dead)})
+				check(fmt.Sprintf("%d meters serial=%t, block %d dead on one", n, serial, dead),
+					lineRun{n: n, serial: serial, phase: sec(0.5), dur: 10 * time.Minute,
+						fault: deadBlocks(2, driver.ErrTimeout, dead)})
+			}
+		}
+	}
+	for name, sum := range got {
+		assert.Equal(t, neverAnsweredSums[name], sum, name)
+	}
+	assert.Len(t, got, len(neverAnsweredSums))
+}
+
+// pausedAfter says for every read of the block that had no answer, in order, whether the meter's next
+// request was its main block (the pause) or the next register group.
+func (r lineResult) pausedAfter(unit uint8, block uint16) (paused []bool) {
+	timedOut := false
+	for _, q := range r.reqs {
+		switch {
+		case q.unit != unit:
+		case q.start == block:
+			timedOut = q.err != nil
+		case timedOut:
+			paused = append(paused, q.start == addrBasic)
+			timedOut = false
+		}
+	}
+	return paused
+}
+
+// Test 14. A group that worked and then gets no answer starts the pause the first time, not again while
+// it stays dead; after it has worked once more, the next failure is a first one again.
+func TestPauseStartsOnlyAtTheFirstFailureOfAGroupThatWorked(t *testing.T) {
+	for _, serial := range []bool{false, true} {
+		t.Run(fmt.Sprintf("serial=%t", serial), func(t *testing.T) {
+			dead := func(t0 time.Time) func(uint8, uint16, time.Time) error {
+				return func(unit uint8, start uint16, at time.Time) error {
+					d := at.Sub(t0)
+					if unit == 2 && start == addrDemand && (d >= sec(30) && d < sec(210) || d >= sec(330)) {
+						return driver.ErrTimeout
+					}
+					return nil
+				}
+			}
+			r := lineRun{n: 4, serial: serial, phase: sec(0.5), dur: sec(450), fault: dead}.run(t)
+			assert.Empty(t, r.sink.events(model.EventCommFail, ""))
+			// Dead at minutes 1, 2, 3, working at 4 and 5, dead at 6 and 7. At minutes 1 and 6 there are two
+			// entries: the failure that starts the pause, and the one read after it, which leaves nothing else
+			// to read, so the main block is next anyway. In the other minutes the next group follows at once.
+			assert.Equal(t, []bool{true, true, false, false, true, true, false}, r.pausedAfter(2, addrDemand))
+			// three tries a read; one read more in the two minutes with a pause
+			tries := map[int]int{}
+			for _, q := range r.reqs {
+				if q.unit == 2 && q.start == addrDemand && q.err != nil {
+					tries[int(q.at.Sub(r.t0)/time.Minute)]++
+				}
+			}
+			assert.Equal(t, map[int]int{1: 6, 2: 3, 3: 3, 6: 6, 7: 3}, tries)
+		})
+	}
 }

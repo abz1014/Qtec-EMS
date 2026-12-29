@@ -100,7 +100,7 @@ type Worker struct {
 
 	states    map[string]*quality.DeviceState
 	partial   map[string]*partialRead
-	silent    map[string]bool // device -> another block timed out; only the main block is read
+	silent    map[string]bool // device -> paused: only its first block is read
 	sched     *scheduler
 	hb        beat
 	lineDown  bool      // every enabled device on the connection is offline (two or more)
@@ -248,10 +248,12 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 		w.sink.Enqueue(batch)
 	}
 
-	// A meter that gave no answer at all to another block is not asked for more
-	// until its first block has been read again (owner answer 3 of 2026-12-26):
-	// each such read would hold the line for all its timeouts. Only where the
-	// first block is fast, else good blocks could wait a whole slow interval.
+	// A register group that has answered before and now gets no answer at all for the first time since
+	// means the meter may be gone: it is not asked for more until its first block has been read again
+	// (owner answer 3 of 2026-12-26), because each such read would hold the line for all its timeouts.
+	// A group that never answered, or is already failing, starts no pause (owner answer 1 of
+	// 2026-12-29): it would make the meter's good groups wait every slow interval. Only where the first
+	// block is fast, else good blocks could wait a whole slow interval.
 	switch {
 	case first:
 		delete(w.silent, dev.ID)
@@ -260,10 +262,10 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 			w.sched.expediteAgain(dev, time.Now())
 		}
 	case out.CommFail && out.Reason == ReasonTimeout && dev.Blocks[0].Rate == config.RateFast:
-		w.silent[dev.ID] = true
-		// read again after the hold only on its first failure in a row, so a
-		// block that never answers is not tried twice every slow interval
-		t.again = t.slow() && w.partial[dev.ID].fails[blk.Name] == 1
+		if p := w.partial[dev.ID]; p.answered[blk.Name] && p.fails[blk.Name] == 1 {
+			w.silent[dev.ID] = true
+			t.again = t.slow() // it is read again after the pause
+		}
 	}
 
 	// A device that just came back: re-read its slow blocks now so demand and

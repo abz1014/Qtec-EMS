@@ -247,8 +247,9 @@ The owner set four aims (answer 67, 24 December 2026, **provisional**): no unexp
 
 The collector reads one meter at a time. A meter counts as offline after 3 failed rounds of its main block,
 and "line down" comes when every meter is offline. Each failed read takes about 3 s (1 s, tried 3 times).
-If a meter gives no answer to a once-a-minute block, the collector asks it for nothing else until its main block
-has been read again, so a silent meter costs at most one more failed read before its rounds are counted. The
+When a once-a-minute block that used to answer gets no answer for the first time, the collector asks that meter
+for nothing else until its main block has been read again, so a silent meter costs one more failed read before its
+rounds are counted. The
 worst case, with the silence beginning just before the full minute, is about `meters x 12 s`: about 120 s for
 10 meters, 145 s for 12 and 240 s for 20. At another moment it is about `meters x 9 s`. Meanwhile the meters
 are still shown as online. With the default settings the 300 s limit holds for up to 24 meters on one
