@@ -27,13 +27,22 @@ export function OneLineEntry() {
   const shiftEnd = energy.shift?.end;
   useEffect(() => {
     if (shiftEnd === undefined) return;
-    // 50 ms later: a timer may fire a moment early by this PC's clock
-    const wait = Math.max(0, shiftEnd - Date.now()) + 50;
-    // beyond what a timer can wait for it would fire at once: the 30 s tick is enough there
-    if (wait > MAX_TIMER_MS) return;
-    const t = window.setTimeout(() => setNow(Date.now()), wait);
+    let t: number | undefined;
+    const arm = () => {
+      // 50 ms later: a timer may fire a moment early by this PC's clock
+      const wait = Math.max(0, shiftEnd - Date.now()) + 50;
+      // beyond what a timer can wait for it would fire at once: the 30 s tick is enough there
+      if (wait > MAX_TIMER_MS) return;
+      t = window.setTimeout(() => {
+        // still early by the clock (set back, or the timer ran ahead): wait for the rest
+        if (Date.now() < shiftEnd) arm();
+        else setNow(Date.now());
+      }, wait);
+    };
+    arm();
     return () => window.clearTimeout(t);
   }, [shiftEnd]);
+  // built only on export and in the maximized card (`csvReady`): `csv` always has a table, also without rows
   const csv = useMemo(
     () => () => ({
       headers: ['Meter', 'Name', 'kW', 'V L-L', 'A', 'kWh this shift'],
@@ -69,7 +78,13 @@ export function OneLineEntry() {
       <GadgetGrid cols={1} rows={1} minRow={300} cells={[{}]}>
         {[
           <div className="dg-ref" key="oneline">
-            <GadgetCard title="One-line Diagram" subtitle="" trendId="site-load" toCsv={csv}>
+            <GadgetCard
+              title="One-line Diagram"
+              subtitle=""
+              trendId="site-load"
+              toCsv={csv}
+              csvReady
+            >
               {() => {
                 if (d.loading) return <Skeleton height={240} />;
                 if (d.error)

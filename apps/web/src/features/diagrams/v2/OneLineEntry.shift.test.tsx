@@ -81,4 +81,29 @@ describe('OneLineEntry at the change of shift', () => {
     page().unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('sets the timer again when it fires before the end by this PC’s clock', () => {
+    const end = T + 10_000;
+    shift.endAt = (now) => (now < end ? end : end + 8 * HOUR);
+    page();
+    // the clock is set back 5 s after the timer was set: it now fires 5 s early
+    vi.setSystemTime(T - 5_000);
+    wait(14_999);
+    expect(Date.now()).toBeLessThan(end);
+    expect(shift.asked.at(-1)).toBeLessThan(end);
+    // the end has passed by the clock: not only at the next 30 s tick
+    wait(100);
+    expect(shift.asked.at(-1)).toBeGreaterThanOrEqual(end);
+    // once when it fired early is not asked: "now" moved only after the end
+    expect(shift.asked).toHaveLength(2);
+  });
+
+  it('leaves no timer behind after it was set again', () => {
+    shift.endAt = () => T + 10_000;
+    const view = page();
+    vi.setSystemTime(T - 5_000);
+    wait(10_100);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
