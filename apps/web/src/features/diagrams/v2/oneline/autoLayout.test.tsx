@@ -374,59 +374,82 @@ const CARDS: Card[] = [
   { w: 2400, h: 1200 },
 ];
 
+/**
+ * The 300 random trees, in blocks that are tests of their own and with a macrotask between two trees: in one unbroken
+ * loop the worker cannot answer the runner, and the run ends in "Timeout calling onTaskUpdate".
+ */
+const TREES = 300;
+const BLOCK = 25;
+const BLOCKS = Array.from({ length: TREES / BLOCK }, (_, i) => [i * BLOCK + 1, (i + 1) * BLOCK]);
+const breathe = () => new Promise((done) => setTimeout(done, 0));
+
 describe('the drawing of any tree on any card', () => {
-  it('has no crossing or loose wires and nothing on anything else, in 300 random trees', () => {
-    const seen = {
-      wrapped: 0,
-      beside: 0,
-      sharedBus: 0,
-      severalBuses: 0,
-      noTransformer: 0,
-      noLoads: 0,
-    };
-    const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
-    const bad: string[] = [];
-    const tags = { whole: 0, cut: 0, none: 0 };
-    for (let seed = 1; seed <= 300; seed += 1) {
-      const h = anyTree(seed);
-      const model = layoutOneLine(h, CARDS[seed % CARDS.length]!);
-      if (model.empty) continue;
-      const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
-      sizes[model.size] += 1;
-      seen.wrapped += model.wires.length ? 1 : 0;
-      seen.beside += model.beside ? 1 : 0;
-      seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
-      seen.severalBuses += supplies > 1 && model.groups.length > 1 ? 1 : 0;
-      seen.noTransformer += model.branches.some((b) => b.supply && !b.transformer) ? 1 : 0;
-      seen.noLoads += supplies > 1 && model.items.length === 0 ? 1 : 0;
-      const { container, unmount } = render(element(model));
-      const found = faults(model, svgOf(container));
-      if (found.length)
-        bad.push(`seed ${seed} ${model.size} ${model.width}x${model.height}: ${found.join('; ')}`);
-      expect(container.querySelectorAll('.dg-meter')).toHaveLength(model.meterDeviceIds.length);
-      // a tag is the whole name or its start with "…"; the breaker itself always says the whole name
-      const names = breakerNames(model);
-      const said = [...svgOf(container).querySelectorAll('.dg-breaker')].map((b) => {
-        const tag = b.nextElementSibling;
-        const label = b.getAttribute('aria-label')!.replace(': position not monitored', '');
-        const text = tag?.classList.contains('dg-tag') ? tag.textContent! : '';
-        if (!text) tags.none += 1;
-        else if (text === label) tags.whole += 1;
-        else {
-          expect(text.endsWith('…') && label.startsWith(text.slice(0, -1)), text).toBe(true);
-          tags.cut += 1;
-        }
-        return label;
-      });
-      expect(said.filter((n) => n !== 'Breaker').sort()).toEqual([...names.values()].sort());
-      unmount();
-    }
-    expect(bad).toEqual([]);
+  const seen = {
+    wrapped: 0,
+    beside: 0,
+    sharedBus: 0,
+    severalBuses: 0,
+    noTransformer: 0,
+    noLoads: 0,
+  };
+  const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
+  const tags = { whole: 0, cut: 0, none: 0 };
+  const visited = new Set<number>();
+  const check = (seed: number, bad: string[]) => {
+    const h = anyTree(seed);
+    const model = layoutOneLine(h, CARDS[seed % CARDS.length]!);
+    if (model.empty) return;
+    const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
+    sizes[model.size] += 1;
+    seen.wrapped += model.wires.length ? 1 : 0;
+    seen.beside += model.beside ? 1 : 0;
+    seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
+    seen.severalBuses += supplies > 1 && model.groups.length > 1 ? 1 : 0;
+    seen.noTransformer += model.branches.some((b) => b.supply && !b.transformer) ? 1 : 0;
+    seen.noLoads += supplies > 1 && model.items.length === 0 ? 1 : 0;
+    const { container, unmount } = render(element(model));
+    const found = faults(model, svgOf(container));
+    if (found.length)
+      bad.push(`seed ${seed} ${model.size} ${model.width}x${model.height}: ${found.join('; ')}`);
+    expect(container.querySelectorAll('.dg-meter')).toHaveLength(model.meterDeviceIds.length);
+    // a tag is the whole name or its start with "…"; the breaker itself always says the whole name
+    const names = breakerNames(model);
+    const said = [...svgOf(container).querySelectorAll('.dg-breaker')].map((b) => {
+      const tag = b.nextElementSibling;
+      const label = b.getAttribute('aria-label')!.replace(': position not monitored', '');
+      const text = tag?.classList.contains('dg-tag') ? tag.textContent! : '';
+      if (!text) tags.none += 1;
+      else if (text === label) tags.whole += 1;
+      else {
+        expect(text.endsWith('…') && label.startsWith(text.slice(0, -1)), text).toBe(true);
+        tags.cut += 1;
+      }
+      return label;
+    });
+    expect(said.filter((n) => n !== 'Breaker').sort()).toEqual([...names.values()].sort());
+    unmount();
+  };
+
+  it.each(BLOCKS)(
+    'has no crossing or loose wires and nothing on anything else, in random trees %i to %i',
+    async (from, to) => {
+      const bad: string[] = [];
+      for (let seed = from!; seed <= to!; seed += 1) {
+        check(seed, bad);
+        visited.add(seed);
+        await breathe();
+      }
+      expect(bad).toEqual([]);
+    },
+  );
+
+  it('met every shape, size and kind of tag in all 300 random trees', () => {
+    expect(visited.size).toBe(TREES);
     for (const [how, count] of Object.entries(tags)) expect(count, how).toBeGreaterThan(0);
     expect(seen.wrapped).toBeGreaterThan(50);
     for (const [shape, count] of Object.entries(seen)) expect(count, shape).toBeGreaterThan(0);
     for (const [size, count] of Object.entries(sizes)) expect(count, size).toBeGreaterThan(0);
-  }, 120_000);
+  });
 
   it('never draws under size S or a zoom of 100 %', () => {
     const model = layoutOneLine(twoBranch(3, 40), { w: 300, h: 300 });
@@ -516,31 +539,42 @@ describe('the choice of size, head and columns', () => {
     expect(layoutOneLine(small, under, of('m')).choice).not.toEqual(of('m'));
   });
 
-  it('is steady while a card is changed by up to 10 px back and forth, in random trees', () => {
-    for (let seed = 1; seed <= 300; seed += 1) {
-      const h = anyTree(seed);
-      const r = random(seed + 1000);
-      const base = { w: 300 + Math.floor(r() * 1600), h: 300 + Math.floor(r() * 700) };
-      const d = 1 + Math.floor(r() * 10);
-      let previous: Choice | null = null;
-      const go = (w: number, height: number) => {
-        previous = layoutOneLine(h, { w, h: height }, previous).choice;
-        return JSON.stringify(previous);
-      };
-      // a scroll bar is no input (the card's outer size is), so only the size moves
-      const round = () => [
-        go(base.w, base.h),
-        go(base.w - d, base.h),
-        go(base.w, base.h - d),
-        go(base.w + d, base.h + d),
-        go(base.w, base.h),
-      ];
-      const first = round();
-      const second = round();
-      const third = round();
-      expect(third, `seed ${seed} ${JSON.stringify(first)}`).toEqual(second);
-    }
-  }, 120_000);
+  const steadied = new Set<number>();
+
+  it.each(BLOCKS)(
+    'is steady while a card is changed by up to 10 px back and forth, in random trees %i to %i',
+    async (from, to) => {
+      for (let seed = from!; seed <= to!; seed += 1) {
+        const h = anyTree(seed);
+        const r = random(seed + 1000);
+        const base = { w: 300 + Math.floor(r() * 1600), h: 300 + Math.floor(r() * 700) };
+        const d = 1 + Math.floor(r() * 10);
+        let previous: Choice | null = null;
+        const go = (w: number, height: number) => {
+          previous = layoutOneLine(h, { w, h: height }, previous).choice;
+          return JSON.stringify(previous);
+        };
+        // a scroll bar is no input (the card's outer size is), so only the size moves
+        const round = () => [
+          go(base.w, base.h),
+          go(base.w - d, base.h),
+          go(base.w, base.h - d),
+          go(base.w + d, base.h + d),
+          go(base.w, base.h),
+        ];
+        const first = round();
+        const second = round();
+        const third = round();
+        expect(third, `seed ${seed} ${JSON.stringify(first)}`).toEqual(second);
+        steadied.add(seed);
+        await breathe();
+      }
+    },
+  );
+
+  it('was steady in all 300 random trees', () => {
+    expect(steadied.size).toBe(TREES);
+  });
 });
 
 describe('wrapped columns', () => {
