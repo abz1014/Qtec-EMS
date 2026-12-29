@@ -138,7 +138,9 @@ describe('OneLine', () => {
 
   it('marks offline meters (grey and hatched) and renders the alarm badge', () => {
     const { container } = setup({
-      badges: new Map([['d-m1-1', { priority: 'high', letter: 'H', count: 2 }]]),
+      badges: new Map([
+        ['d-m1-1', { priority: 'high', letter: 'H', count: 2, lead: {} as MeterBadge['lead'] }],
+      ]),
     });
     expect(container.querySelector('.dg-meter.off[data-device="d-m1-3"] .dg-hatch')).toBeTruthy();
     expect(

@@ -30,4 +30,18 @@ describe('usePagesUpTo', () => {
     expect(done.fetchNextPage).not.toHaveBeenCalled();
     expect(busy.fetchNextPage).not.toHaveBeenCalled();
   });
+
+  it('after a failure asks again only after 15 s, and not while the list is read', () => {
+    vi.useFakeTimers();
+    const failed = { ...q(1, true), isError: true };
+    renderHook(() => usePagesUpTo(failed, MAX_ALARM_PAGES));
+    vi.advanceTimersByTime(14_999);
+    expect(failed.fetchNextPage).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(failed.fetchNextPage).toHaveBeenCalledTimes(1);
+    const reading = { ...q(1, true), isFetching: true };
+    renderHook(() => usePagesUpTo(reading, MAX_ALARM_PAGES));
+    expect(reading.fetchNextPage).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });
