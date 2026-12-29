@@ -5,7 +5,20 @@
 
 import { PLACES, type DigitGeometry } from './look';
 
-export { CELLS, COMPACT_DIGITS, FULL_DIGITS, PLACES, type DigitGeometry } from './look';
+export {
+  CELLS,
+  COMPACT_DIGITS,
+  FULL_DIGITS,
+  NARROW_COMPACT_DIGITS,
+  NARROW_FULL_DIGITS,
+  PLACES,
+  type DigitGeometry,
+} from './look';
+
+/** A plate takes the narrow digits when any of the rows it draws needs more than six places. */
+export function isNarrow(texts: readonly string[]): boolean {
+  return texts.some((t) => placesOf(t) > PLACES);
+}
 
 /** Places of a row: six, or more when the text needs them (the dot shares a place). */
 export function placesOf(text: string): number {
@@ -98,7 +111,7 @@ const cache = new Map<string, string>();
 
 /** Lit segments of one row, cached by text and place (a plant has many meters and few different rows per update). */
 export function litPath(text: string, geom: DigitGeometry, top: number): string {
-  const key = `${geom.right}|${geom.h}|${top}|${text}`;
+  const key = `${geom.right}|${geom.w}|${geom.pitch}|${geom.h}|${geom.t}|${top}|${text}`;
   let path = cache.get(key);
   if (path === undefined) {
     if (cache.size >= CACHE_LIMIT) cache.clear();

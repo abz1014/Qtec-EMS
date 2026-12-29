@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import design from './designPaths.fixture.json';
-import { COMPACT_DIGITS, digitPaths, ghostPath } from './digits';
+import { digitPaths, ghostPath, NARROW_COMPACT_DIGITS } from './digits';
 
 /** The expected paths are the output of `digits()` of the owner's design (380, w 19, h 38, t 4.6, pitch 25.6). */
 const rows = Object.entries(design);
@@ -44,7 +44,7 @@ describe('faceplate digits', () => {
   });
 
   it('nine cells of the compact row fit the 240 wide plate', () => {
-    const xs = numbers(ghostPath(COMPACT_DIGITS, 9)).filter((_, i) => i % 2 === 0);
+    const xs = numbers(ghostPath(NARROW_COMPACT_DIGITS, 9)).filter((_, i) => i % 2 === 0);
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(10);
     expect(Math.max(...xs)).toBeLessThanOrEqual(230);
   });

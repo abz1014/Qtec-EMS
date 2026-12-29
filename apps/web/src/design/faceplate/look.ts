@@ -19,12 +19,28 @@ export interface DigitGeometry {
 }
 
 /**
- * Digits of the 400 x 270 drawing. One size for every row: nine places still fit the dark panel, and a row that
- * needs more than six grows to the left while the right edge stays.
+ * Digits of the 400 x 270 drawing, as wide as in the picture of Version A (owner, 2026-12-29), for a plate whose
+ * rows need at most six places.
  */
-export const FULL_DIGITS: DigitGeometry = { right: 380, w: 22, h: 44, t: 5.4, pitch: 27.2 };
+export const FULL_DIGITS: DigitGeometry = { right: 380, w: 26, h: 44, t: 5.4, pitch: 36 };
 /** The one large row of the compact plate (240 x 162). */
-export const COMPACT_DIGITS: DigitGeometry = { right: 226, w: 19, h: 44, t: 4.8, pitch: 23.6 };
+export const COMPACT_DIGITS: DigitGeometry = { right: 226, w: 24, h: 44, t: 4.8, pitch: 33 };
+/**
+ * When a row of the plate needs seven to nine places, all its rows take these: nine places still fit the dark
+ * panel, and the ink of the last digit ends where the wide digits end.
+ */
+export const NARROW_FULL_DIGITS: DigitGeometry = {
+  ...FULL_DIGITS,
+  right: 377.6,
+  w: 22,
+  pitch: 27.2,
+};
+export const NARROW_COMPACT_DIGITS: DigitGeometry = {
+  ...COMPACT_DIGITS,
+  right: 223.8,
+  w: 19,
+  pitch: 23.6,
+};
 
 /** The three rows of the full drawing: top of the first panel, height of a panel, space between panels. */
 export const ROW = { first: 58, height: 62, gap: 2, digitInset: 9 } as const;

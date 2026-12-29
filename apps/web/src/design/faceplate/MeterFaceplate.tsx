@@ -1,11 +1,13 @@
 import { memo, useId } from 'react';
 import './faceplate.css';
-import { ghostPath, litPath, placesOf } from './digits';
+import { ghostPath, isNarrow, litPath, placesOf } from './digits';
 import {
   CELLS,
   COMPACT_DIGITS,
   COMPACT_ROW,
   FULL_DIGITS,
+  NARROW_COMPACT_DIGITS,
+  NARROW_FULL_DIGITS,
   PLACES,
   PLATE_BOX,
   PLATE_COLOURS,
@@ -39,7 +41,7 @@ export interface MeterFaceplateProps {
   status: string;
   /** shorter forms of the status, one per line, longest first */
   statusShort?: string;
-  /** the alarm's text when the status does not carry it */
+  /** which alarm it is, for hover text and label, when the status does not say it */
   alarmText?: string;
   /** an alarm that has ended colours no digits */
   alarmEnded?: boolean;
@@ -126,24 +128,34 @@ function Lamp({
   );
 }
 
-/** Numbers of places a row can have: each has its unlit shape. */
+/** Places a narrow plate's row can have, six to nine. */
 const PLACE_COUNTS = Array.from({ length: CELLS - PLACES + 1 }, (_, i) => PLACES + i);
+
+const ghostName = (ghostId: string, compact: boolean, narrow: boolean, places: number) =>
+  `${ghostId}-${compact ? 'compact-' : ''}${narrow ? 'narrow-' : ''}${places}`;
+
+/**
+ * Every unlit shape a plate can point at: a wide plate has six places. A narrow plate has six to nine, on the
+ * compact plate (one row) seven to nine.
+ */
+const SHAPES = [false, true].flatMap((compact) => [
+  { compact, narrow: false, places: PLACES, geom: compact ? COMPACT_DIGITS : FULL_DIGITS },
+  ...PLACE_COUNTS.filter((n) => !compact || n > PLACES).map((places) => ({
+    compact,
+    narrow: true,
+    places,
+    geom: compact ? NARROW_COMPACT_DIGITS : NARROW_FULL_DIGITS,
+  })),
+]);
 
 /** The unlit segments, once per page: put it in the `<defs>` of the svg that draws the plates. */
 export function FaceplateDefs({ ghostId }: { ghostId: string }) {
   return (
     <>
-      {PLACE_COUNTS.map((n) => (
-        <path key={n} id={`${ghostId}-${n}`} d={ghostPath(FULL_DIGITS, n)} fill={C.unlit} />
-      ))}
-      {PLACE_COUNTS.map((n) => (
-        <path
-          key={`c${n}`}
-          id={`${ghostId}-compact-${n}`}
-          d={ghostPath(COMPACT_DIGITS, n)}
-          fill={C.unlit}
-        />
-      ))}
+      {SHAPES.map(({ compact, narrow, places, geom }) => {
+        const id = ghostName(ghostId, compact, narrow, places);
+        return <path key={id} id={id} d={ghostPath(geom, places)} fill={C.unlit} />;
+      })}
     </>
   );
 }
@@ -264,6 +276,9 @@ function Plate(props: MeterFaceplateProps) {
   let body;
   if (compact) {
     const p = row('p', 'kW');
+    // only the drawn row counts
+    const narrow = isNarrow([p.text]);
+    const geom = narrow ? NARROW_COMPACT_DIGITS : COMPACT_DIGITS;
     body = (
       <>
         <rect
@@ -304,15 +319,18 @@ function Plate(props: MeterFaceplateProps) {
           rx={5}
           fill={C.digitPanel}
         />
-        <use href={`#${ghostId}-compact-${placesOf(p.text)}`} y={COMPACT_ROW.digitTop} />
-        <path
-          data-row="p"
-          d={litPath(p.text, COMPACT_DIGITS, COMPACT_ROW.digitTop)}
-          fill={p.fill}
+        <use
+          href={`#${ghostName(ghostId, true, narrow, placesOf(p.text))}`}
+          y={COMPACT_ROW.digitTop}
         />
+        <path data-row="p" d={litPath(p.text, geom, COMPACT_ROW.digitTop)} fill={p.fill} />
       </>
     );
   } else {
+    const shownRows = ROWS.map((r) => ({ ...r, shown: row(r.key, r.unit) }));
+    // one size for the three rows
+    const narrow = isNarrow(shownRows.map((r) => r.shown.text));
+    const geom = narrow ? NARROW_FULL_DIGITS : FULL_DIGITS;
     body = (
       <>
         <rect
@@ -356,20 +374,32 @@ function Plate(props: MeterFaceplateProps) {
         <rect x={14} y={48} width={372} height={3} fill={C.teal} />
         {ROWS.map((r) => (
           <g key={r.key}>
-            <rect x={14} y={r.y} width={116} height={ROW.height} rx={4} fill={C.labelPanel} />
-            <rect x={132} y={r.y} width={254} height={ROW.height} rx={4} fill={C.digitPanel} />
+            <rect
+              data-part="label-panel"
+              x={14}
+              y={r.y}
+              width={116}
+              height={ROW.height}
+              rx={4}
+              fill={C.labelPanel}
+            />
+            <rect
+              data-part="digit-panel"
+              x={132}
+              y={r.y}
+              width={254}
+              height={ROW.height}
+              rx={4}
+              fill={C.digitPanel}
+            />
           </g>
         ))}
-        {ROWS.map((r) => {
-          const shown = row(r.key, r.unit);
+        {shownRows.map((r) => {
+          const { shown } = r;
           return (
             <g key={r.key}>
-              <use href={`#${ghostId}-${placesOf(shown.text)}`} y={r.top} />
-              <path
-                data-row={r.key}
-                d={litPath(shown.text, FULL_DIGITS, r.top)}
-                fill={shown.fill}
-              />
+              <use href={`#${ghostName(ghostId, false, narrow, placesOf(shown.text))}`} y={r.top} />
+              <path data-row={r.key} d={litPath(shown.text, geom, r.top)} fill={shown.fill} />
               <text x={28} y={r.labelY} fontSize={f.label} fontWeight={700} fill={C.label}>
                 {r.letter}
               </text>
