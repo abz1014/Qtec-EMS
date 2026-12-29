@@ -60,7 +60,9 @@ function alarmForms(a: PlateAlarm): string[] {
   return [`${a.message}${suffix}`];
 }
 
-const siteYear = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: SITE_TZ }).slice(0, 4);
+const siteDate = new Intl.DateTimeFormat('en-CA', { timeZone: SITE_TZ });
+// format() throws on an invalid date; "Inva" is what the cut of "Invalid Date" gave.
+const siteYear = (d: Date) => (Number.isNaN(d.getTime()) ? 'Inva' : siteDate.format(d).slice(0, 4));
 
 function lostForms(since: string | null | undefined, now = new Date()): string[] {
   const at = since ? new Date(since) : null;

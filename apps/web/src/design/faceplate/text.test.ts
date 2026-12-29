@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { alarmRowOf, ariaLabel, formatRow, sizeForWidth, statusText } from './text';
+import { describe, expect, it, vi } from 'vitest';
+import { alarmRowOf, ariaLabel, formatRow, sizeForWidth, statusForms, statusText } from './text';
 
 const NOW = new Date('2026-12-29T09:30:00Z'); // 14:30 at the site
 
@@ -130,5 +130,67 @@ describe('other texts', () => {
       'compact',
       'compact',
     ]);
+  });
+});
+
+describe('the status of a lost meter with reused formatters', () => {
+  const lost = (since: string, now: string) =>
+    statusText({ state: 'lost', since, now: new Date(now) });
+
+  it.each([
+    ['same day', '2026-12-29T08:47:00Z', '2026-12-29T09:30:00Z', 'Comm lost since 13:47'],
+    ['other day', '2026-12-28T08:47:00Z', '2026-12-29T09:30:00Z', 'Comm lost since 28 Dec 13:47'],
+    [
+      'other year',
+      '2025-12-28T08:47:00Z',
+      '2026-12-29T09:30:00Z',
+      'Comm lost since 28 Dec 2025 13:47',
+    ],
+    [
+      'before new year at site midnight',
+      '2026-12-31T18:59:00Z',
+      '2026-12-31T18:59:59Z',
+      'Comm lost since 23:59',
+    ],
+    [
+      'after new year at site midnight',
+      '2026-12-31T18:59:00Z',
+      '2026-12-31T19:00:00Z',
+      'Comm lost since 31 Dec 2026 23:59',
+    ],
+    ['invalid now', '2026-12-28T08:47:00Z', 'no time', 'Comm lost since 28 Dec 2026 13:47'],
+  ])('%s', (_, since, now, text) => {
+    expect(lost(since, now)).toBe(text);
+  });
+
+  it('keeps the shorter forms with a year', () => {
+    const now = new Date('2026-12-29T09:30:00Z');
+    expect(statusForms({ state: 'lost', since: '2025-12-28T08:47:00Z', now })).toEqual([
+      'Comm lost since 28 Dec 2025 13:47',
+      'Comm lost since 28 Dec 2025',
+      'Comm lost 28 Dec 2025',
+      'Comm lost',
+    ]);
+  });
+
+  it('creates no new formatter on repeated calls', () => {
+    const now = '2026-12-29T09:30:00Z';
+    lost('2025-12-28T08:47:00Z', now);
+    const made = vi.spyOn(Intl, 'DateTimeFormat');
+    const locale = [
+      vi.spyOn(Date.prototype, 'toLocaleString'),
+      vi.spyOn(Date.prototype, 'toLocaleDateString'),
+      vi.spyOn(Date.prototype, 'toLocaleTimeString'),
+    ];
+    try {
+      for (let i = 0; i < 50; i++) {
+        lost('2025-12-28T08:47:00Z', now);
+        lost('2026-12-28T08:47:00Z', now);
+      }
+      expect(made).toHaveBeenCalledTimes(0);
+      for (const spy of locale) expect(spy).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
