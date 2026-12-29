@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // Dashboards page in the redesign shell (?ui=v2): built-in read-only, copy, edit, maximize, open in Trends.
 const SUMMARY = '/dashboards/plant-energy/summary?ui=v2';
@@ -137,5 +137,136 @@ test.describe('dashboards v2', () => {
     await expect(page.locator('.gadget').first()).toBeVisible();
     const res = await new AxeBuilder({ page }).include('.ems-grid').analyze();
     expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  });
+});
+
+// An edit draft belongs to one stored dashboard. Everything below is done by clicking: a page.goto would
+// reload the app and throw the draft away.
+test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () => {
+  const A = 'Copy of Plant Summary';
+  const B = 'Copy of Energy - Annual';
+  const B_TITLES = [
+    'Total Active Energy (kWh)',
+    'Total Reactive Energy (kvarh)',
+    'Monthly Peak Demand (kW)',
+  ];
+
+  const titles = (page: Page) => page.locator('.gadget .g-title');
+  const panel = (page: Page) => page.getByRole('complementary', { name: 'Library' });
+  const editNames = async (page: Page) =>
+    (
+      await page
+        .getByRole('list', { name: 'Gadgets' })
+        .getByRole('button', { name: /^Remove / })
+        .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')!))
+    ).map((n) => n.replace('Remove ', ''));
+  const rowMenu = async (page: Page, name: string, entry: string) => {
+    await panel(page)
+      .getByRole('button', { name: `More actions for ${name}` })
+      .click();
+    await page.getByRole('menuitem', { name: entry, exact: true }).click();
+  };
+  const open = async (page: Page, name: string) => {
+    await panel(page).getByRole('link', { name }).click();
+    await expect(page.locator('.pl-private')).toContainText(name);
+  };
+  const stored = (page: Page, name: string) =>
+    page.evaluate((n) => {
+      const all = JSON.parse(localStorage.getItem('qtech.mock.library')!) as {
+        id: string;
+        name: string;
+        revision: number;
+        doc: { id: string; name: string; gadgets: { title: string }[] };
+      }[];
+      const i = all.find((x) => x.name === n)!;
+      return {
+        id: i.id,
+        revision: i.revision,
+        docName: i.doc.name,
+        gadgets: i.doc.gadgets.map((g) => g.title),
+      };
+    }, name);
+
+  /** Copy the two built-ins, then edit A (remove Weather) without saving. */
+  const setUp = async (page: Page, bName: string) => {
+    await page.goto(SUMMARY);
+    await rowMenu(page, 'Plant Summary', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(A);
+    await panel(page).getByRole('button', { name: 'Back' }).click();
+    await panel(page).getByRole('button', { name: '1 - Plant Energy' }).click();
+    await rowMenu(page, 'Energy - Annual', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(B);
+    // the panel is still on the Plant Energy folder: go back to My Dashboards
+    await panel(page).getByRole('button', { name: 'Back' }).click();
+    await panel(page).getByRole('button', { name: 'My Dashboards' }).click();
+    if (bName !== B) {
+      // a rename is one more saved revision of B
+      await rowMenu(page, B, 'Rename');
+      const box = panel(page).getByRole('textbox', { name: `Rename ${B}` });
+      await box.fill(bName);
+      await box.press('Enter');
+      await expect(page.locator('.pl-private')).toContainText(bName);
+    }
+    await open(page, A);
+    await rowMenu(page, A, 'Edit');
+    await page.getByRole('button', { name: 'Remove Weather' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'unsaved changes' })).toBeVisible();
+  };
+
+  test('same revision: B edits, saves and reloads with its own content', async ({ page }) => {
+    await setUp(page, B);
+    const before = { a: await stored(page, A), b: await stored(page, B) };
+    console.log('before', JSON.stringify(before));
+    await open(page, B);
+    await expect(titles(page)).toHaveText(B_TITLES);
+    await rowMenu(page, B, 'Edit');
+    await expect(page.getByRole('toolbar', { name: 'Dashboard actions' })).toBeVisible();
+    expect.soft(await editNames(page), 'gadgets offered for editing on B').toEqual(B_TITLES);
+
+    await page
+      .getByRole('list', { name: 'Gadgets' })
+      .getByRole('button', { name: /^Remove / })
+      .nth(1)
+      .click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page).not.toHaveURL(/edit=1/);
+    await page.reload();
+    await expect(titles(page).first()).toBeVisible();
+    console.log('after', JSON.stringify(await stored(page, B)));
+    await expect
+      .soft(titles(page), 'what B shows after reload')
+      .toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
+  });
+
+  test('different revisions: B still edits and saves its own content', async ({ page }) => {
+    const renamed = 'Annual, renamed';
+    await setUp(page, renamed);
+    console.log(
+      'before',
+      JSON.stringify({ a: await stored(page, A), b: await stored(page, renamed) }),
+    );
+    await open(page, renamed);
+    await rowMenu(page, renamed, 'Edit');
+    await expect(page.getByRole('toolbar', { name: 'Dashboard actions' })).toBeVisible();
+    expect.soft(await editNames(page), 'gadgets offered for editing on B').toEqual(B_TITLES);
+
+    await page
+      .getByRole('list', { name: 'Gadgets' })
+      .getByRole('button', { name: /^Remove / })
+      .nth(1)
+      .click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    const alert = page.getByRole('alert').filter({ hasText: 'changed elsewhere' });
+    await page.waitForTimeout(1000);
+    console.log('alerts', JSON.stringify(await page.getByRole('alert').allTextContents()));
+    console.log('stored B after Save', JSON.stringify(await stored(page, renamed)));
+    await expect.soft(alert, 'no conflict message').toHaveCount(0);
+    if (await alert.count()) {
+      await alert.getByRole('button', { name: 'Reload' }).click();
+      await expect(alert).toHaveCount(0);
+      console.log('edit list after Reload', JSON.stringify(await editNames(page)));
+      await open(page, A);
+      console.log('A on screen afterwards', JSON.stringify(await titles(page).allTextContents()));
+    }
   });
 });
