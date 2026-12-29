@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
-import type { AlarmDto } from '@qtech-ems/contracts';
+import type { AlarmDto, HierarchyNode } from '@qtech-ems/contracts';
 import { SmallFaceplate, SmallFaceplateDefs, ariaLabel, fitStatus } from '@/design/faceplate';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
@@ -306,6 +306,36 @@ const Diagram = memo(function Diagram({
   const volts = (bv: BusVoltage) =>
     bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
 
+  /** The meters that stand under the site itself, not under a supply: their device ids. */
+  const looseIds = () => {
+    const nodes = model.source.nodes;
+    const site = nodes.find((n) => n.kind === 'site')?.id;
+    const under = new Set(nodes.filter((n) => n.parentId === site && n.kind !== 'supply'));
+    for (const at of under) for (const n of nodes) if (n.parentId === at.id) under.add(n);
+    return new Set([...under].map((n) => n.deviceId));
+  };
+  /**
+   * The total of a supply, over all its transformers: a line's main meter, else what hangs from it. The latter says
+   * nothing where another source shares the bus, nor for loose meters under solar or a generator (Setup does not say
+   * that it feeds them): then the whole total is a dash.
+   */
+  const supplyKw = (s: HierarchyNode) => {
+    const ids: string[] = [];
+    for (const g of model.groups) {
+      const shared = g.branches.filter((b) => b.supply).length > 1;
+      for (const b of g.branches.filter((o) => o.supply?.id === s.id)) {
+        const loose = () => {
+          const free = looseIds();
+          return b.totalDeviceIds.some((id) => free.has(id));
+        };
+        if (!b.incomerDeviceId && (shared || (supplyKind(s) !== 'utility' && loose())))
+          return fmtKwText(null);
+        ids.push(...b.totalDeviceIds);
+      }
+    }
+    return kwOf(ids);
+  };
+
   // the utility's temperature stands on the first supply drawn
   const firstSupply = model.branches.find((b) => b.supply && b.drawsUtility)?.key;
 
@@ -318,9 +348,6 @@ const Diagram = memo(function Diagram({
     const trendX = cxI + at.plateW / 2 + 8 * at.arrowK;
     const trendY = model.incomerTop + 8 * at.arrowK;
     const temp = b.key === firstSupply && tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
-    // one supply over several transformers has the sum of them all
-    const fed = () =>
-      model.branches.filter((o) => o.supply?.id === s?.id).flatMap((o) => o.totalDeviceIds);
     return (
       <g key={b.key}>
         {h.wires.map((d) => (
@@ -328,7 +355,7 @@ const Diagram = memo(function Diagram({
         ))}
         {s && b.drawsUtility && (h.picture || h.supplyLabel) && (
           <g data-testid={`dg-supply-${s.id}`}>
-            <title>{screenStale ? s.name : `${s.name}: ${kwOf(fed())}${temp}`}</title>
+            <title>{screenStale ? s.name : `${s.name}: ${supplyKw(s)}${temp}`}</title>
             {h.picture && (
               <g className="dg-eq">
                 <Equipment kind={supplyKind(s)} cx={h.picture.cx} y={h.picture.y} k={h.picture.k} />
@@ -447,7 +474,8 @@ const Diagram = memo(function Diagram({
     const onBus = mains.length
       ? mains
       : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
-    const busV = mains.length ? mainsVoltage(mains, live) : busVoltage(onBus, live);
+    const unmetered = g.branches.filter((b) => b.supply && !b.incomerDeviceId).length;
+    const busV = mains.length ? mainsVoltage(mains, live, unmetered) : busVoltage(onBus, live);
     // without a main meter's plate the hover text has the sum too
     const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
     return (
@@ -495,6 +523,28 @@ const Diagram = memo(function Diagram({
     </svg>
   );
 });
+
+/** Whether any part of `plate` shows in the diagram's area. */
+function inView(area: HTMLElement, plate: Element): boolean {
+  const view = area.getBoundingClientRect();
+  const r = plate.getBoundingClientRect();
+  return (
+    r.right > view.left &&
+    r.left < view.left + area.clientWidth &&
+    r.bottom > view.top &&
+    r.top < view.top + area.clientHeight
+  );
+}
+
+/** Scrolls by what a plate is past an edge of the area; a plate larger than the area shows its start. */
+function showPlate(area: HTMLElement, plate: Element) {
+  const view = area.getBoundingClientRect();
+  const r = plate.getBoundingClientRect();
+  const past = (lo: number, hi: number, size: number) =>
+    lo < 0 ? lo : hi > size ? Math.min(hi - size, lo) : 0;
+  area.scrollLeft += past(r.left - view.left, r.right - view.left, area.clientWidth);
+  area.scrollTop += past(r.top - view.top, r.bottom - view.top, area.clientHeight);
+}
 
 export interface OneLineProps {
   model: OneLineModel;
@@ -681,20 +731,11 @@ export function OneLine({
       let plate: Element | null = null;
       let x = a.clientWidth / 2;
       let y = 0;
-      if (focused?.classList.contains('dg-hit') && a.contains(focused)) {
+      if (focused?.classList.contains('dg-hit') && a.contains(focused) && inView(a, focused)) {
         const r = focused.getBoundingClientRect();
-        const left = r.left - view.left;
-        const top = r.top - view.top;
-        if (
-          left + r.width > 0 &&
-          left < a.clientWidth &&
-          top + r.height > 0 &&
-          top < a.clientHeight
-        ) {
-          plate = focused;
-          x = left + r.width / 2;
-          y = top + r.height / 2;
-        }
+        plate = focused;
+        x = r.left - view.left + r.width / 2;
+        y = r.top - view.top + r.height / 2;
       }
       // measured from the drawing itself, which stands centred when it is smaller than the card
       const u = (view.left + x - drawing.left) / scale;
@@ -713,13 +754,8 @@ export function OneLine({
     const drawing = svg.getBoundingClientRect();
     a.scrollLeft += drawing.left + at.u * scale - view.left - at.x;
     a.scrollTop += drawing.top + at.v * scale - view.top - at.y;
-    if (!at.plate) return;
-    // a plate near an edge grows over it: in by what is missing (a plate larger than the card shows its start)
-    const r = at.plate.getBoundingClientRect();
-    const past = (lo: number, hi: number, size: number) =>
-      lo < 0 ? lo : hi > size ? Math.min(hi - size, lo) : 0;
-    a.scrollLeft += past(r.left - view.left, r.right - view.left, a.clientWidth);
-    a.scrollTop += past(r.top - view.top, r.bottom - view.top, a.clientHeight);
+    // a plate near an edge grows over it: in by what is missing
+    if (at.plate) showPlate(a, at.plate);
   }, [scale]);
 
   // the navigator must never cover a label or a plate: if it would, it takes its own row for good
@@ -760,6 +796,22 @@ export function OneLine({
   }, [roomNow, room, zoom, given, laid]);
   useLayoutEffect(clearNav, [clearNav, scale, model, list.length, areaHeight]);
 
+  // whether the focused plate was in view when last looked at: on focus and on every scroll
+  const seen = useRef(false);
+  const focusedPlate = () => {
+    const e = document.activeElement;
+    return e?.classList.contains('dg-hit') && area.current?.contains(e) ? e : null;
+  };
+  const noteSeen = () => {
+    const plate = focusedPlate();
+    seen.current = !!plate && inView(area.current!, plate);
+  };
+  // a card of another size, or the navigator's own row, must not cut off the focused plate
+  useLayoutEffect(() => {
+    const plate = focusedPlate();
+    if (plate && seen.current) showPlate(area.current!, plate);
+  }, [flow, areaHeight, room, model]);
+
   const deviceOf = (t: EventTarget | null): string | null => {
     const g = (t as Element | null)?.closest?.('.dg-meter[data-device]');
     return g ? g.getAttribute('data-device') : null;
@@ -776,6 +828,10 @@ export function OneLine({
   const focus = (e: FocusEvent) => {
     const id = deviceOf(e.target);
     if (!id || !body.current) return;
+    // the browser does not scroll to a plate that is partly in view; a mouse click must not move the drawing
+    if (area.current && (e.target as Element).matches(':focus-visible'))
+      showPlate(area.current, e.target as Element);
+    noteSeen();
     const r = (e.target as Element).getBoundingClientRect();
     clampTip(id, r.right + 8, r.top);
   };
@@ -914,7 +970,10 @@ export function OneLine({
       <div
         className="dg-area"
         ref={area}
-        onScroll={clearNav}
+        onScroll={() => {
+          noteSeen();
+          clearNav();
+        }}
         tabIndex={0}
         role="region"
         aria-label="Diagram area. Scroll to pan; plus and minus keys zoom."

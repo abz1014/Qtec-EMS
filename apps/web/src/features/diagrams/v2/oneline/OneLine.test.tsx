@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
 import { layoutOneLine, SRC_MAX, MEASURES, type DiagramSize } from './layout';
@@ -957,5 +957,186 @@ describe('a source that shows no voltage on the common bus', () => {
   it('gives a dash without a reading on a main meter, never the voltage of the loads', () => {
     const { bus } = draw(readings(off, off, off));
     expect(bus()).toEqual({ name: 'Main bus, — V', hover: 'Bus voltage: no meter online' });
+  });
+});
+
+describe('a source on a bus without a main meter', () => {
+  type Spec = Parameters<typeof tree>[0][number];
+  const site: Spec = { id: 'site', parent: null, kind: 'site' };
+  const supply = (id: string): Spec => ({ id, parent: 'site', kind: 'supply' });
+  const meter = (id: string, parent: string, total = false): Spec => ({
+    id,
+    parent,
+    kind: 'meter',
+    total,
+  });
+  /** The plant with these supply types; the readings are of the meters named. */
+  const draw = (
+    specs: Spec[],
+    types: Record<string, 'solar' | 'generator'>,
+    live: Record<string, MeterLive>,
+  ) => {
+    const h = tree(specs);
+    const model = layoutOneLine({
+      ...h,
+      nodes: h.nodes.map((n) => (types[n.id] ? { ...n, supplyType: types[n.id] } : n)),
+    });
+    const utils = live1(model, new Map(Object.entries(live)));
+    const buses = () =>
+      [...utils.container.querySelectorAll('.dg-busname')].map((t) => t.textContent);
+    return { model, buses };
+  };
+
+  it.each([
+    ['has no main meter', [] as Spec[]],
+    ['has a retired main meter', [{ ...meter('um', 'u', true), retired: true }]],
+  ])('never says 0 V when the utility %s and the generator is stopped', (_what, main) => {
+    const { model, buses } = draw(
+      [site, supply('u'), ...main, meter('load', 'u'), supply('gen'), meter('genm', 'gen', true)],
+      { gen: 'generator' },
+      { 'd-genm': on(0, 0), 'd-load': on(5, 380) },
+    );
+    expect(model.groups).toHaveLength(1);
+    expect(buses()).toEqual(['Main bus, — V']);
+    expect(title(`dg-bus-${model.groups[0]!.key}`)).toBe('Bus voltage: not known');
+  });
+
+  it('gives a dash for the total of a supply without a main meter on a shared bus', () => {
+    draw(
+      [site, supply('u'), meter('load', 'u'), supply('pv'), meter('pvm', 'pv', true)],
+      { pv: 'solar' },
+      { 'd-load': on(50), 'd-pvm': on(20) },
+    );
+    expect(title('dg-supply-u')).toBe('u: —');
+    expect(title('dg-supply-pv')).toBe('pv: 20.0 kW');
+  });
+
+  it('keeps the sum of its loads for a supply that is alone on its bus', () => {
+    draw([site, supply('u'), meter('load', 'u')], {}, { 'd-load': on(50) });
+    expect(title('dg-supply-u')).toBe('u: 50.0 kW');
+  });
+
+  it.each(['solar', 'generator'] as const)(
+    'does not say that a %s supply without a main meter feeds the loose meters',
+    (type) => {
+      // solar and generator alone: each has its own bus, and the loose meter stands under the first
+      draw(
+        [
+          site,
+          supply('a'),
+          meter('own', 'a'),
+          supply('b'),
+          meter('bm', 'b', true),
+          meter('lm', 'site'),
+        ],
+        { a: type, b: 'generator' },
+        { 'd-own': on(10), 'd-bm': on(20), 'd-lm': on(1) },
+      );
+      expect(title('dg-supply-a')).toBe('a: —');
+      expect(title('dg-supply-b')).toBe('b: 20.0 kW');
+    },
+  );
+});
+
+describe('a plate with the focus stays in view', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * jsdom has no layout: the area is 300 px wide and `page.h` high (100 less once the alarm navigator has its own
+   * row), the plate of the first load stands at `page.x`, `page.y` of the drawing, 130 x 80.
+   */
+  function stage(keyboard: boolean) {
+    const page = { h: 300, x: 250, y: 50, navOver: false, resize: () => {} };
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          page.resize = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const flow = () => !!document.querySelector('.dg-nav.flow');
+    const height = () => page.h - (flow() ? 100 : 0);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(height);
+    const rect = (x: number, y: number, w: number, h: number) =>
+      ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const area = document.querySelector('.dg-area') as HTMLElement | null;
+      if (this.classList.contains('dg-sld-body')) return rect(0, 0, 600, 600);
+      if (this.classList.contains('dg-area')) return rect(0, 0, 300, height());
+      if (this.classList.contains('dg-nav')) return rect(200, 0, 100, 40);
+      if (this.classList.contains('dg-hit') && area) {
+        const first = this.closest('[data-device="d-m1-1"]');
+        if (first) return rect(page.x - area.scrollLeft, page.y - area.scrollTop, 130, 80);
+        // under the navigator, when asked to be
+        if (page.navOver) return rect(220, 10, 20, 20);
+      }
+      return rect(0, 0, 0, 0);
+    });
+    const real = Element.prototype.matches;
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, sel) {
+      return sel === ':focus-visible' ? keyboard : real.call(this, sel);
+    });
+    setup();
+    const area = document.querySelector('.dg-area') as HTMLElement;
+    const hit = document.querySelector<SVGElement>('[data-device="d-m1-1"] .dg-hit')!;
+    return { page, area, focus: () => act(() => hit.focus()) };
+  }
+
+  it('brings a partly hidden plate in on keyboard focus, and sets the hover box beside it there', () => {
+    const { area, focus } = stage(true);
+    focus();
+    // the plate ended at 380 of 300
+    expect(area.scrollLeft).toBe(80);
+    expect(screen.getByRole('tooltip', { hidden: true }).style.top).toBe('50px');
+  });
+
+  it('does not move the drawing on a focus by the mouse', () => {
+    const { area, focus } = stage(false);
+    focus();
+    expect([area.scrollLeft, area.scrollTop]).toEqual([0, 0]);
+  });
+
+  it('keeps it in view when the card becomes lower', () => {
+    const { page, area, focus } = stage(true);
+    page.x = 100;
+    page.y = 200;
+    focus();
+    expect(area.scrollTop).toBe(0);
+    page.h = 220;
+    act(() => page.resize());
+    expect(area.scrollTop).toBe(60);
+  });
+
+  it('keeps it in view when the alarm navigator takes its own row', () => {
+    const { page, area, focus } = stage(true);
+    page.x = 100;
+    page.y = 200;
+    focus();
+    expect(document.querySelector('.dg-nav.flow')).toBeNull();
+    page.navOver = true;
+    fireEvent.scroll(area);
+    expect(document.querySelector('.dg-nav.flow')).not.toBeNull();
+    expect(area.scrollTop).toBe(80);
+  });
+
+  it('leaves a plate that was scrolled out of view where it is', () => {
+    const { page, area, focus } = stage(true);
+    page.x = 100;
+    page.y = 100;
+    focus();
+    area.scrollTop = 250;
+    fireEvent.scroll(area);
+    page.h = 220;
+    act(() => page.resize());
+    expect(area.scrollTop).toBe(250);
   });
 });

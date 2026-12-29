@@ -106,6 +106,18 @@ describe('OneLineEntry CSV', () => {
     expect(page.rows).toBe(2);
   });
 
+  it('has no old kW, voltage, current or energy while the screen is not updating', () => {
+    page.data = { ...page.data, screenStale: true };
+    show();
+    fireEvent.click(exportEntry());
+    expect(page.files).toEqual([
+      {
+        name: 'one-line-diagram.csv',
+        text: 'Meter,Name,kW,V L-L,A,kWh this shift\r\nm1,Main,,,,\r\n',
+      },
+    ]);
+  });
+
   it('keeps the table of the maximized card current and downloadable', () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));

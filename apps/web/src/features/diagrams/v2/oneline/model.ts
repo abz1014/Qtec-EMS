@@ -109,15 +109,17 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
 
 /**
  * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none. A meter at exactly
- * 0 V is left out while another one reads something else. The bus is at 0 V only when EVERY main meter is online and
- * reads 0; with only zeros and a reading missing it is not known (null with n > 0): missing is never dead.
+ * 0 V is left out while another one reads something else. The bus is at 0 V only when EVERY source on it has a main
+ * meter (`unmetered` counts those without one) that is online and reads 0; else it is not known (null): missing is
+ * never dead.
  */
-export function mainsVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
+export function mainsVoltage(ids: readonly string[], live: LiveMap, unmetered = 0): BusVoltage {
   const showing = ids.filter((id) => onlineOf(live, id)?.vll !== 0);
   const rest = busVoltage(showing, live);
   if (rest.n) return rest;
   const zeros = busVoltage(ids, live);
-  return zeros.n < new Set(ids).size ? { value: null, n: zeros.n } : zeros;
+  const allRead = !unmetered && zeros.n === new Set(ids).size;
+  return allRead ? zeros : { value: null, n: zeros.n };
 }
 
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);

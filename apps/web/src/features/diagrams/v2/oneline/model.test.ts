@@ -90,6 +90,14 @@ describe('mainsVoltage', () => {
     expect(at(396, null, 'off')).toEqual({ value: 396, n: 1 });
   });
 
+  it('does not call the bus dead while a source on it has no main meter', () => {
+    const bv = mainsVoltage(['g'], live({ g: on(0, 0) }), 1);
+    expect(bv).toEqual({ value: null, n: 1 });
+    expect(busTitle(bv)).toBe('Bus voltage: not known');
+    // a meter that shows voltage is the voltage of the bus, whatever stands beside it
+    expect(mainsVoltage(['g'], live({ g: on(0, 396) }), 1)).toEqual({ value: 396, n: 1 });
+  });
+
   it('counts a meter listed twice once', () => {
     expect(mainsVoltage(['a', 'a'], live({ a: on(1, 396) }))).toEqual({ value: 396, n: 1 });
   });
