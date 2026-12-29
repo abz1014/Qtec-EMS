@@ -56,9 +56,16 @@ export function breakerNames(model: OneLineModel): ReadonlyMap<string, string> {
   return out;
 }
 
-/** The title of a bus, e.g. "Main LV bus, 396 V"; `name` (a transformer's) replaces "Main" when there are several. */
+/** In place of a transformer's name: the bus of the loose meters, beside other buses. No name in Setup can hold NUL. */
+export const NO_SUPPLY = '\u0000';
+
+/**
+ * The title of a bus, e.g. "Main LV bus, 396 V"; `name` (a transformer's) replaces "Main" when there are several.
+ * `NO_SUPPLY` gives "Supply not set, 396 V".
+ */
 export function busTitleText(volts: number | null, name: string | null): string {
   const lv = name === null && volts !== null && volts < 1000 ? ' LV' : '';
   const v = volts === null ? '—' : fmtNumber(volts, 0);
+  if (name === NO_SUPPLY) return `Supply not set, ${v} V`;
   return `${name ?? 'Main'}${lv} bus, ${v} V`;
 }

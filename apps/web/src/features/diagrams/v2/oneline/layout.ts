@@ -7,7 +7,7 @@ import {
 import { SMALL_PLATES, type SmallPlateSize } from '@/design/faceplate';
 import { outsideWidth } from '@/design/faceplate/text';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
-import { busTitleText, supplyKind, supplyLines, transformerLines } from './labels';
+import { busTitleText, NO_SUPPLY, supplyKind, supplyLines, transformerLines } from './labels';
 import { BREAKER, EQUIPMENT_EDGE, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
 
 /**
@@ -306,7 +306,7 @@ export interface OlGroup {
   busX1: number;
   busX2: number;
   busLabel: Spot;
-  /** the transformer's name when there are several buses */
+  /** when there are several buses: the transformer's name, or `NO_SUPPLY` for meters under neither */
   named: string | null;
 }
 
@@ -1201,8 +1201,10 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
     let x: number = m.pad;
     const placedCx = new Map<HierarchyNode, number[]>();
     for (const p of plans) {
-      const named = p.spec.transformer ? clip(p.spec.transformer.name, SRC_MAX) : null;
       const s = p.spec.supply;
+      const t = p.spec.transformer;
+      // a supply without a transformer keeps "Main"; meters under neither must not be called the main bus
+      const named = t ? clip(t.name, SRC_MAX) : s ? null : NO_SUPPLY;
       const before = (s && placedCx.get(s)) || [];
       const bus = ownBus(p, x, titleW(named), named, before, bare, busY, ctx);
       if (s) placedCx.set(s, [...before, bus.plans[0]!.cx]);

@@ -699,3 +699,22 @@ describe('no plate, name or tag on another', () => {
       }
   });
 });
+
+it('the bus of the loose meters is as wide as its title "Supply not set, 396 V"', () => {
+  const o = layoutOneLine(
+    tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'sup', parent: 'site', kind: 'supply' },
+      { id: 't1', parent: 'sup', kind: 'transformer' },
+      { id: 'a', parent: 't1', kind: 'meter' },
+      { id: 't2', parent: 'sup', kind: 'transformer' },
+      { id: 'b', parent: 't2', kind: 'meter' },
+      { id: 'c', parent: 'site', kind: 'meter' },
+    ]),
+  );
+  const g = o.groups.at(-1)!;
+  expect(busTitleText(396, g.named)).toBe('Supply not set, 396 V');
+  expect(g.busX2 - g.busX1).toBeGreaterThanOrEqual(
+    nameWidth('Supply not set, 396 V', MEASURES[o.size].srcFont) - 0.001, // rounding of x2 - x1
+  );
+});

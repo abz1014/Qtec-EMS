@@ -5,6 +5,7 @@ import { layoutOneLine } from './layout';
 import {
   breakerNames,
   busTitleText,
+  NO_SUPPLY,
   supplyKind,
   supplyLines,
   transformerLines,
@@ -162,5 +163,13 @@ describe('busTitleText', () => {
 
   it('names the bus after its transformer where there are several, without "LV"', () => {
     expect(busTitleText(396, 'Transformer 1')).toBe('Transformer 1 bus, 396 V');
+  });
+});
+
+describe('busTitleText of the loose meters beside other buses', () => {
+  it('says that their supply is not set, with the voltage or a dash', () => {
+    expect(busTitleText(396, NO_SUPPLY)).toBe('Supply not set, 396 V');
+    expect(busTitleText(11000, NO_SUPPLY)).toBe('Supply not set, 11,000 V');
+    expect(busTitleText(null, NO_SUPPLY)).toBe('Supply not set, — V');
   });
 });

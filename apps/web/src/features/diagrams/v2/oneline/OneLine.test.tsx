@@ -753,3 +753,102 @@ describe("the owner's design", () => {
     expect(meter.querySelector('title')!.textContent).not.toMatch(/\b0(\.0+)? (kW|A|kWh)\b/);
   });
 });
+
+/** A diagram that can be given new readings: the props stay, only `live` changes. */
+function live1(model: ReturnType<typeof layoutOneLine>, first: LiveMap, screenStale = false) {
+  const draw = (live: LiveMap) => (
+    <OneLine
+      model={model}
+      live={live}
+      badges={new Map<string, MeterBadge>()}
+      tempC={null}
+      names={new Map()}
+      voltageAlarms={[]}
+      now={Date.parse('2026-12-04T00:00:00Z')}
+      onOpen={vi.fn()}
+      screenStale={screenStale}
+    />
+  );
+  const utils = render(draw(first));
+  return { ...utils, read: (live: LiveMap) => utils.rerender(draw(live)) };
+}
+
+describe('the voltage arrow of a main meter', () => {
+  it('points down after a falling reading and up again after a rising one', () => {
+    const at = (v: number): LiveMap => new Map([['d-inc1', on(60, v)]]);
+    const { read } = live1(layoutOneLine(twoBranch(1, 1)), at(400));
+    const arrow = () => {
+      const g = screen.getByTestId('dg-trend-d-inc1');
+      return {
+        title: g.querySelector('title')!.textContent,
+        down: g.classList.contains('down'),
+        turned: /scale\(1 -1\)/.test(g.querySelector('.dg-arr')!.getAttribute('transform') ?? ''),
+      };
+    };
+    const rising = { title: 'Voltage rising', down: false, turned: false };
+    const falling = { title: 'Voltage falling', down: true, turned: true };
+    expect(arrow()).toEqual(rising);
+    read(at(390));
+    expect(arrow()).toEqual(falling);
+    read(at(395));
+    expect(arrow()).toEqual(rising);
+  });
+});
+
+describe('a supply over two transformers', () => {
+  it('says the sum of both main meters on hover', () => {
+    live1(
+      layoutOneLine(twoBranch(2, 1)),
+      new Map([
+        ['d-inc1', on(60)],
+        ['d-inc2', on(40)],
+      ]),
+    );
+    expect(title('dg-supply-sup')).toBe('Utility 11 kV: 100.0 kW');
+  });
+});
+
+describe('the words under the plates on a screen that is not updating', () => {
+  const words = (c: HTMLElement) =>
+    [...c.querySelectorAll('.dg-meter .dg-status')].map((t) => t.textContent);
+
+  it('says it under every plate, and not on a fresh screen', () => {
+    const model = layoutOneLine(twoBranch(1, 2));
+    const live: LiveMap = new Map(model.meterDeviceIds.map((id) => [id, on(5)]));
+    const fresh = live1(model, live);
+    expect(words(fresh.container)).toEqual([]);
+    fresh.unmount();
+    const stale = live1(model, live, true);
+    expect(words(stale.container)).toHaveLength(model.meterDeviceIds.length);
+    for (const w of words(stale.container))
+      expect(['Screen not updating', 'Not updating']).toContain(w);
+  });
+});
+
+describe('loose meters under the site beside buses named after transformers', () => {
+  const h = twoBranch(2, 1);
+  const loose = {
+    ...h,
+    nodes: [
+      ...h.nodes,
+      { ...h.nodes.at(-1)!, id: 'lm', parentId: 'site', name: 'Loose', deviceId: 'd-lm' },
+    ],
+  };
+  const busNames = () => [...document.querySelectorAll('.dg-busname')].map((t) => t.textContent);
+
+  it('are on a bus titled "Supply not set", not "Main LV bus"', () => {
+    const model = layoutOneLine(loose);
+    const { read } = live1(model, new Map(model.meterDeviceIds.map((id) => [id, on(5, 396)])));
+    expect(busNames()).toEqual([
+      'Transformer 1 bus, 396 V',
+      'Transformer 2 bus, 396 V',
+      'Supply not set, 396 V',
+    ]);
+    read(new Map());
+    expect(busNames()).toEqual([
+      'Transformer 1 bus, — V',
+      'Transformer 2 bus, — V',
+      'Supply not set, — V',
+    ]);
+  });
+});
