@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
 
 // G1: the redesign one-line diagram (fixture mode: the mockup's plant, deterministic live values).
@@ -29,8 +29,9 @@ function hoverTexts(svg: Locator) {
 }
 
 /**
- * What lies where on screen: every plate's rows, every pair of things that overlap, every value written outside
- * a plate, and the smallest letter on a plate in px.
+ * What lies where on screen, from the real boxes: every plate's three rows, every pair of things that overlap,
+ * every wire that runs through a plate or through words, every value written outside a plate, and the smallest
+ * letter and digit in px.
  */
 function read(svg: Locator) {
   return svg.evaluate((el: SVGSVGElement) => {
@@ -51,17 +52,43 @@ function read(svg: Locator) {
       const top = base - at.d * m.actualBoundingBoxAscent;
       return new DOMRect(box.x, top, box.width, base + at.d * m.actualBoundingBoxDescent - top);
     };
-    type Thing = { kind: 'plate' | 'breaker' | 'symbol' | 'words'; name: string; box: DOMRect };
+    type Thing = {
+      kind: 'plate' | 'breaker' | 'symbol' | 'words';
+      name: string;
+      box: DOMRect;
+      of?: Element;
+    };
     const things: Thing[] = [];
     const add = (kind: Thing['kind'], name: string, box: DOMRect) =>
       things.push({ kind, name, box });
     const rows: string[] = [];
+    const digits: number[] = [];
     const meters = [...el.querySelectorAll('.dg-meter[data-device]')];
     for (const m of meters) {
       const id = m.getAttribute('data-device')!;
-      add('plate', `plate ${id}`, m.querySelector('.dg-hit')!.getBoundingClientRect());
-      const got = [...m.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('data-row'));
-      if (got.join() !== 'p,i,e') rows.push(`${id}: ${got.join() || 'no row'}`);
+      const plate = m.querySelector('.dg-hit')!.getBoundingClientRect();
+      things.push({
+        kind: 'plate',
+        name: `plate ${id}`,
+        box: plate,
+        of: m,
+      });
+      const lit = [...m.querySelectorAll('path[data-row]')];
+      const got = lit.map((p) => p.getAttribute('data-row')).join();
+      if (got !== 'p,i,e') rows.push(`${id}: ${got || 'no row'}`);
+      // the unlit segments under each row's digits have the digits' full height, also where a row reads "----"
+      const cells = lit.map((p) => p.previousElementSibling!.getBoundingClientRect());
+      for (const [i, c] of cells.entries()) {
+        digits.push(c.height);
+        const inside =
+          c.width > 0 &&
+          c.left >= plate.left &&
+          c.right <= plate.right + 0.5 &&
+          c.top >= plate.top &&
+          c.bottom <= plate.bottom + 0.5;
+        if (!inside) rows.push(`${id}: row ${i + 1} leaves its plate`);
+        if (i && c.top < cells[i - 1]!.bottom - 0.5) rows.push(`${id}: row ${i + 1} over row ${i}`);
+      }
     }
     for (const b of el.querySelectorAll('path.dg-zig'))
       add('breaker', `breaker at ${b.getAttribute('d')}`, b.getBoundingClientRect());
@@ -93,14 +120,240 @@ function read(svg: Locator) {
     for (const [i, a] of things.entries())
       for (const b of things.slice(i + 1))
         if (meets(a.box, b.box)) faults.push(`${a.name} over ${b.name}`);
-    const letters = [...el.querySelectorAll<SVGTextElement>('.fp text')]
+
+    // the wires and buses: straight runs (M, H, V), each as wide on screen as its stroke
+    let wires = 0;
+    for (const p of el.querySelectorAll<SVGPathElement>('path.dg-w, path.dg-bus')) {
+      const d = p.getAttribute('d')!;
+      const at = p.getScreenCTM()!;
+      const half = (parseFloat(getComputedStyle(p).strokeWidth) * at.d) / 2;
+      let x = 0;
+      let y = 0;
+      if (/[^MHV\d\s.,-]/.test(d)) faults.push(`a wire this check cannot read: ${d}`);
+      for (const [, cmd, rest] of d.matchAll(/([MHV])([^MHV]*)/g)) {
+        const n = rest!
+          .trim()
+          .split(/[\s,]+/)
+          .map(Number);
+        const [px, py] = [x, y];
+        if (cmd === 'M') [x, y] = [n[0]!, n[1]!];
+        else if (cmd === 'H') x = n[0]!;
+        else y = n[0]!;
+        if (cmd === 'M' || (x === px && y === py)) continue;
+        wires += 1;
+        const [x0, x1] = [at.e + at.a * Math.min(px, x), at.e + at.a * Math.max(px, x)];
+        const [y0, y1] = [at.f + at.d * Math.min(py, y), at.f + at.d * Math.max(py, y)];
+        const run =
+          cmd === 'H'
+            ? new DOMRect(x0, y0 - half, x1 - x0, 2 * half)
+            : new DOMRect(x0 - half, y0, 2 * half, y1 - y0);
+        for (const t of things) {
+          if (t.kind !== 'plate' && t.kind !== 'words') continue;
+          // a wire ends at its plate's edge: only what goes further in counts
+          const b =
+            t.kind === 'plate'
+              ? new DOMRect(t.box.x + 1, t.box.y + 1, t.box.width - 2, t.box.height - 2)
+              : t.box;
+          // the line through a meter in series with it (main meter, an area's own meter): it enters the middle
+          // of the top, leaves the middle of the bottom and is painted under the opaque plate, so is not seen
+          const inSeries =
+            !!t.of &&
+            cmd === 'V' &&
+            Math.abs(x0 - (t.box.left + t.box.right) / 2) <= 1 &&
+            y0 <= t.box.top + 1 &&
+            y1 >= t.box.bottom - 1 &&
+            !!(p.compareDocumentPosition(t.of) & Node.DOCUMENT_POSITION_FOLLOWING);
+          if (!inSeries && meets(run, b)) faults.push(`wire ${d} through ${t.name}`);
+        }
+      }
+    }
+    const letters = [...el.querySelectorAll<SVGTextElement>('text')]
       .filter((t) => words(t))
-      .map((t) => parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM()!.d);
+      .map((t) => ({
+        px: parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM()!.d,
+        of: words(t),
+      }))
+      .sort((a, b) => a.px - b.px);
     const kinds = { plate: 0, breaker: 0, symbol: 0, words: 0 };
     for (const t of things) kinds[t.kind] += 1;
-    return { plates: meters.length, rows, kinds, faults, values, letter: Math.min(...letters) };
+    return {
+      plates: meters.length,
+      rows,
+      kinds,
+      wires,
+      faults,
+      values,
+      letter: letters[0]!,
+      digit: Math.min(...digits),
+    };
   });
 }
+
+/** Screen pixels per unit of the drawing: 1 is 100 %. */
+const scaleOf = (svg: Locator) =>
+  svg.evaluate((el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width);
+
+/** The size and the arrangement of the drawing, in its own units: what a value or an alarm must not change. */
+const layoutOf = (svg: Locator) =>
+  svg.evaluate((el: SVGSVGElement) => ({
+    plate: el.getAttribute('data-plate'),
+    box: el.getAttribute('viewBox'),
+    drawn: el.getAttribute('width'),
+    meters: [...el.querySelectorAll('.dg-meter[data-device]')].map((m) => {
+      const r = m.querySelector('.dg-hit')!;
+      return `${m.getAttribute('data-device')} ${r.getAttribute('x')},${r.getAttribute('y')}`;
+    }),
+    wires: [...el.querySelectorAll('path.dg-w, path.dg-bus')].map((p) => p.getAttribute('d')),
+  }));
+
+/** The same once nothing has moved for half a second (the card is measured and the drawing laid out again). */
+async function settled(svg: Locator) {
+  let last = '';
+  await expect
+    .poll(
+      async () => {
+        const now = JSON.stringify(await layoutOf(svg));
+        const same = now === last;
+        last = now;
+        return same;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  return layoutOf(svg);
+}
+
+/** What the card shows of the drawing without scrolling: meters wholly in view, and what is left to scroll. */
+const inCard = (svg: Locator) =>
+  svg.evaluate((el) => {
+    const a = el.closest('.dg-area')!;
+    const v = a.getBoundingClientRect();
+    const out = [...el.querySelectorAll('.dg-meter[data-device]')]
+      .filter((m) => {
+        const r = m.querySelector('.dg-hit')!.getBoundingClientRect();
+        return !(
+          r.left >= v.left - 0.5 &&
+          r.right <= v.left + a.clientWidth + 0.5 &&
+          r.top >= v.top - 0.5 &&
+          r.bottom <= v.top + a.clientHeight + 0.5
+        );
+      })
+      .map((m) => m.getAttribute('data-device'));
+    return {
+      out,
+      right: a.scrollWidth - a.clientWidth,
+      down: a.scrollHeight - a.clientHeight,
+    };
+  });
+
+interface TreeNode {
+  id: string;
+  parentId: string | null;
+  kind: string;
+  deviceId: string | null;
+  isTotal: boolean;
+}
+
+/**
+ * Tab goes: a main meter before what it feeds, then area by area from the left, an area's own meter first, and
+ * among meters side by side the left column from the top, then the next one. With two transformers it is said
+ * for each branch and for the branches from the left; where the second main meter comes is not decided here.
+ */
+async function checkTabOrder(page: Page, svg: Locator, meters: number) {
+  const nodes: TreeNode[] = await page.evaluate(
+    async () => (await (await fetch('/api/v1/hierarchy?siteId=site1')).json()).nodes,
+  );
+  const boxes = new Map<string, { x: number; y: number }>(
+    await svg.evaluate((el) =>
+      [...el.querySelectorAll('.dg-meter[data-device]')].map((m) => {
+        const r = m.querySelector('.dg-hit')!;
+        return [
+          m.getAttribute('data-device')!,
+          { x: Number(r.getAttribute('x')), y: Number(r.getAttribute('y')) },
+        ] as [string, { x: number; y: number }];
+      }),
+    ),
+  );
+  const kids = (id: string) => nodes.filter((n) => n.parentId === id);
+  const drawn = (n: TreeNode) => n.kind === 'meter' && !!n.deviceId && boxes.has(n.deviceId);
+  const leftOf = (ids: string[]) => Math.min(...ids.map((id) => boxes.get(id)!.x));
+  const walk = (list: TreeNode[]): string[] => {
+    const total = list.find((n) => drawn(n) && n.isTotal);
+    const out: string[] = total ? [total.deviceId!] : [];
+    let run: string[] = [];
+    let left = -Infinity;
+    const next = (ids: string[]) => {
+      if (!ids.length) return;
+      expect(leftOf(ids), `${ids[0]} stands left of what comes before it`).toBeGreaterThan(left);
+      left = leftOf(ids);
+      out.push(...ids);
+    };
+    const flush = () => {
+      next(
+        run.sort((a, b) => boxes.get(a)!.x - boxes.get(b)!.x || boxes.get(a)!.y - boxes.get(b)!.y),
+      );
+      run = [];
+    };
+    for (const n of list) {
+      if (n === total) continue;
+      if (drawn(n)) run.push(n.deviceId!);
+      else {
+        flush();
+        next(walk(kids(n.id)));
+      }
+    }
+    flush();
+    return out;
+  };
+  const transformers = nodes.filter((n) => n.kind === 'transformer');
+  const roots = transformers.length ? transformers : nodes.filter((n) => n.parentId === null);
+  const branches = roots.map((r) => walk(kids(r.id)));
+  await page.locator('.dg-area').focus();
+  const got: string[] = [];
+  for (let i = 0; i < meters; i += 1) {
+    await page.keyboard.press('Tab');
+    got.push(
+      await page.evaluate(
+        () =>
+          document.activeElement?.closest('.dg-meter')?.getAttribute('data-device') ??
+          'not a meter',
+      ),
+    );
+  }
+  expect([...got].sort()).toEqual([...branches.flat()].sort());
+  expect(got[0]).toBe(branches[0]![0]);
+  for (const b of branches) expect(got.filter((id) => b.includes(id))).toEqual(b);
+}
+
+/** The rules every drawing keeps, at any window: sizes, rows, letters, and nothing over anything. */
+async function checkDrawing(svg: Locator, meters: number, when: string) {
+  await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(meters);
+  await svg.page().evaluate(() => document.fonts.ready);
+  await settled(svg);
+  await expect(svg, when).toHaveAttribute('data-plate', /^(m|s)$/);
+  // never drawn smaller than 100 %: a larger plant scrolls
+  const scale = await scaleOf(svg);
+  expect(scale, when).toBeGreaterThanOrEqual(0.999);
+  const got = await read(svg);
+  expect(got.plates, when).toBe(meters);
+  expect(got.rows, when).toEqual([]);
+  expect(got.kinds.plate, when).toBe(meters);
+  expect(got.kinds.breaker, when).toBeGreaterThanOrEqual(meters);
+  expect(got.wires, when).toBeGreaterThanOrEqual(meters);
+  expect(got.faults, when).toEqual([]);
+  expect(got.values, when).toEqual([]);
+  expect(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99);
+  expect(got.digit, when).toBeGreaterThanOrEqual(11.9);
+  await expect(svg.locator('.dg-field')).toHaveCount(0);
+  const size = await svg.getAttribute('data-plate');
+  // M is taken only where the whole tree is then on the card
+  if (size === 'm') expect(await inCard(svg), when).toEqual({ out: [], right: 0, down: 0 });
+  console.log(
+    `${when}: size ${size}, ${(scale * 100).toFixed(0)} %, smallest letter ${got.letter.px.toFixed(1)} px, digits ${got.digit.toFixed(1)} px`,
+  );
+}
+
+const oneLine = (page: Page) => page.getByRole('group', { name: 'One-line diagram' });
 
 test.describe('v2 one-line diagram', () => {
   test.beforeEach(async ({ page }) => {
@@ -212,37 +465,40 @@ test.describe('v2 one-line diagram', () => {
   }) => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(PAGE);
-    const svg = page.getByRole('group', { name: 'One-line diagram' });
+    const svg = oneLine(page);
+    await expect(svg).toBeVisible();
+    await settled(svg);
     await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
-    // on a laptop "Fit" stops at the smallest scale, where a plate still has its three rows
-    await expect(svg).toHaveAttribute('data-plate', 'diagram');
-    const scale = () =>
-      svg.evaluate(
-        (el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width,
-      );
-    expect(await scale()).toBeCloseTo(0.85, 2);
-    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+    const fit = await scaleOf(svg);
+    expect(fit).toBeGreaterThanOrEqual(0.999);
+    const size = (await svg.getAttribute('data-plate'))!;
     await page.getByRole('button', { name: '100%' }).click();
-    await expect(svg).toHaveAttribute('data-plate', 'diagram');
-    expect(await scale()).toBeCloseTo(1, 2);
+    expect(await scaleOf(svg)).toBeCloseTo(1, 2);
+    // the smallest step is 100 %
+    await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     await page.getByRole('region', { name: /plus and minus keys zoom/ }).focus();
-    await page.keyboard.press('+');
-    await page.keyboard.press('+');
-    await expect(svg).toHaveAttribute('data-plate', 'full');
     await page.keyboard.press('-');
-    expect(await scale()).toBeCloseTo(1.25, 2);
+    expect(await scaleOf(svg)).toBeCloseTo(1, 2);
+    await page.keyboard.press('+');
+    await page.keyboard.press('+');
+    expect(await scaleOf(svg)).toBeCloseTo(1.5, 2);
+    await page.keyboard.press('-');
+    expect(await scaleOf(svg)).toBeCloseTo(1.25, 2);
     await page.keyboard.press('0');
-    expect(await scale()).toBeCloseTo(1, 2);
+    expect(await scaleOf(svg)).toBeCloseTo(1, 2);
     // the buttons themselves work from the keyboard
-    await page.getByRole('button', { name: 'Zoom out' }).focus();
+    await page.getByRole('button', { name: 'Zoom in' }).focus();
     await page.keyboard.press('Enter');
-    expect(await scale()).toBeCloseTo(0.85, 2);
-    // the steps of the buttons, up to the largest
-    for (const step of [1, 1.25, 1.5, 2]) {
+    expect(await scaleOf(svg)).toBeCloseTo(1.25, 2);
+    // the steps of the buttons, up to the largest of the size; the size itself stays
+    for (const step of size === 's' ? [1.5, 2, 2.5, 3] : [1.5, 2, 2.5]) {
       await page.getByRole('button', { name: 'Zoom in' }).click();
-      expect(await scale()).toBeCloseTo(step, 2);
+      expect(await scaleOf(svg)).toBeCloseTo(step, 2);
+      await expect(svg).toHaveAttribute('data-plate', size);
     }
     await expect(page.getByRole('button', { name: 'Zoom in' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Fit' }).click();
+    expect(await scaleOf(svg)).toBeCloseTo(fit, 2);
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('.dg-zoom')).toBeHidden();
     await expect(svg).toBeVisible();
@@ -305,8 +561,14 @@ test.describe('v2 one-line diagram', () => {
           });
           return {
             fonts: [...new Set(fonts)],
-            // the size on screen: the drawing's 13 units times its scale
-            px: Math.min(...statuses.map((s) => 13 * (s as SVGTextElement).getScreenCTM()!.d)),
+            // the size on screen: the drawing's units times its scale
+            px: Math.min(
+              ...statuses.map(
+                (s) =>
+                  parseFloat(getComputedStyle(s).fontSize) *
+                  (s as SVGTextElement).getScreenCTM()!.d,
+              ),
+            ),
             below: statuses.length - beside,
             beside,
             faults,
@@ -314,13 +576,15 @@ test.describe('v2 one-line diagram', () => {
         });
       for (const zoom of ['Fit', '100%']) {
         await page.getByRole('button', { name: zoom }).click();
-        await expect(svg).toHaveAttribute('data-plate', 'diagram');
+        await settled(svg);
+        await expect(svg).toHaveAttribute('data-plate', /^(m|s)$/);
+        const font = (await svg.getAttribute('data-plate')) === 'm' ? 11 : 10;
         for (const media of ['screen', 'print'] as const) {
           await page.emulateMedia({ media });
           const got = await read();
           // the font the status is measured in before it is written (fitStatus)
-          expect(got.fonts).toEqual([`"Segoe UI", Arial, sans-serif | 600 | 13px`]);
-          if (media === 'screen') expect(got.px, zoom).toBeGreaterThanOrEqual(11);
+          expect(got.fonts).toEqual([`"Segoe UI", Arial, sans-serif | 600 | ${font}px`]);
+          if (media === 'screen') expect(got.px, zoom).toBeGreaterThanOrEqual(9.99);
           expect(got.below, `${zoom} ${media}`).toBeGreaterThan(0);
           expect(got.beside, `${zoom} ${media}`).toBeGreaterThan(0);
           expect(got.faults, `${zoom} ${media}`).toEqual([]);
@@ -335,56 +599,88 @@ test.describe('v2 one-line diagram', () => {
     [1366, 768],
     [390, 844],
   ] as const) {
-    for (const [what, url] of [
-      ['one transformer', PAGE],
-      ['two transformers', TWO],
+    for (const [what, url, transformers] of [
+      ['one transformer', PAGE, 1],
+      ['two transformers', TWO, 2],
     ] as const) {
       test(`at ${w}px every plate has its three rows and nothing lies over anything, ${what}`, async ({
         page,
       }) => {
         await page.setViewportSize({ width: w, height: h });
         await page.goto(url);
-        const svg = page.getByRole('group', { name: 'One-line diagram' });
-        await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
-        await page.evaluate(() => document.fonts.ready);
-        const scale = () =>
-          svg.evaluate(
-            (el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width,
-          );
-        for (const when of ['on opening', 'at the smallest zoom']) {
-          if (when === 'at the smallest zoom') {
-            const out = page.getByRole('button', { name: 'Zoom out' });
-            for (let i = 0; i < 6 && (await out.isEnabled()); i += 1) await out.click();
-            await expect(out).toBeDisabled();
-            expect(await scale(), when).toBeCloseTo(0.85, 2);
-          }
-          expect(await scale(), when).toBeGreaterThanOrEqual(0.849);
-          await expect(svg).toHaveAttribute('data-plate', /^(diagram|full)$/);
-          const got = await read(svg);
-          expect(got.plates, when).toBe(11);
-          expect(got.rows, when).toEqual([]);
-          expect(got.kinds, when).toEqual({
-            plate: 11,
-            breaker: expect.any(Number),
-            symbol: expect.any(Number),
-            words: expect.any(Number),
-          });
-          expect(got.kinds.breaker, when).toBeGreaterThanOrEqual(11);
-          expect(got.kinds.symbol, when).toBeGreaterThanOrEqual(3);
-          expect(got.kinds.words, when).toBeGreaterThanOrEqual(4);
-          expect(got.faults, when).toEqual([]);
-          expect(got.values, when).toEqual([]);
-          await expect(svg.locator('.dg-field')).toHaveCount(0);
-          test.info().annotations.push({
-            type: 'smallest letter on a plate',
-            description: `${what}, ${w}px ${when}: ${got.letter.toFixed(1)} px`,
-          });
-          console.log(
-            `smallest letter on a plate, ${what}, ${w}px ${when}: ${got.letter.toFixed(1)} px at ${((await scale()) * 100).toFixed(0)} %`,
-          );
+        const svg = oneLine(page);
+        await checkDrawing(svg, 11, `${what}, ${w}px, library open`);
+        const opened = await settled(svg);
+        const got = await read(svg);
+        expect(got.kinds.symbol).toBeGreaterThanOrEqual(2 + transformers);
+        expect(got.kinds.words).toBeGreaterThanOrEqual(4);
+        // on opening the main meter is seen
+        const main = page.locator('.dg-meter[data-device="m01"] .dg-hit');
+        await expect.poll(() => inView(main)).toBe(true);
+        // the supply: above its meters, or in a line at the left of the main meter (one transformer only)
+        const head = await svg.evaluate((el) => {
+          const s = el.querySelector('[data-testid^="dg-supply-"] svg')!.getBoundingClientRect();
+          const m = el
+            .querySelector('.dg-meter[data-device="m01"] .dg-hit')!
+            .getBoundingClientRect();
+          return s.bottom <= m.top ? 'above' : s.right <= m.left ? 'beside' : 'elsewhere';
+        });
+        expect(head).toMatch(transformers === 2 ? /^above$/ : /^(above|beside)$/);
+        // on a laptop it stands beside the main meter, where one transformer allows. A phone is not checked:
+        // there the plant fits neither way, and the line beside is the wider one
+        if (transformers === 1 && w === 1366) expect(head).toBe('beside');
+        console.log(`${what}, ${w}px: supply ${head}`);
+
+        // the library panel changes the card; a phone has none to close
+        const collapse = page.getByRole('button', { name: 'Collapse library panel' });
+        if (!(await collapse.isVisible())) {
+          expect(w, 'no library panel to close').toBe(390);
+          return;
         }
+        await collapse.click();
+        await expect(page.getByRole('button', { name: 'Expand library panel' })).toBeVisible();
+        await checkDrawing(svg, 11, `${what}, ${w}px, library closed`);
+        const closed = await settled(svg);
+        // more room never gives the smaller plate
+        if (opened.plate === 'm') expect(closed.plate).toBe('m');
+        // the same window and panel give the same drawing, however one came to it
+        await page.reload();
+        await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
+        expect((await settled(svg)).meters).toEqual(closed.meters);
+        await page.getByRole('button', { name: 'Expand library panel' }).click();
+        await expect.poll(async () => (await layoutOf(svg)).meters).toEqual(opened.meters);
+        expect((await settled(svg)).plate).toBe(opened.plate);
+      });
+
+      test(`at ${w}px Tab goes from the main meter area by area, ${what}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        await page.goto(url);
+        const svg = oneLine(page);
+        await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
+        await settled(svg);
+        await checkTabOrder(page, svg, 11);
       });
     }
+  }
+
+  for (const [w, h] of [
+    [1920, 1080],
+    [1366, 768],
+  ] as const) {
+    test(`at ${w}px a zoom chosen by hand keeps size and arrangement`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(PAGE);
+      const svg = oneLine(page);
+      await expect(svg).toBeVisible();
+      await settled(svg);
+      await page.getByRole('button', { name: 'Zoom in' }).click();
+      const chosen = await settled(svg);
+      await page.getByRole('button', { name: 'Collapse library panel' }).click();
+      await expect(page.getByRole('button', { name: 'Expand library panel' })).toBeVisible();
+      expect(await settled(svg)).toEqual(chosen);
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await settled(svg)).toEqual(chosen);
+    });
   }
 
   /**
@@ -414,8 +710,11 @@ test.describe('v2 one-line diagram', () => {
       const main = page.locator('.dg-meter[data-device="m01"] .dg-hit');
       await expect(main).toBeVisible();
       await expect.poll(() => inView(main)).toBe(true);
-      await page.getByRole('button', { name: '100%' }).click();
-      await expect.poll(() => inView(main)).toBe(true);
+      for (const name of ['100%', 'Zoom in', 'Zoom in']) {
+        await page.getByRole('button', { name }).click();
+        await page.getByRole('button', { name: '100%' }).click();
+        await expect.poll(() => inView(main), name).toBe(true);
+      }
     });
 
     test(`at ${w}px a zoom by keys keeps the focused plate in view`, async ({ page }) => {
@@ -438,10 +737,13 @@ test.describe('v2 one-line diagram', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await page.goto(PAGE);
     const svg = page.getByRole('group', { name: 'One-line diagram' });
+    await settled(svg);
     await page.getByRole('button', { name: '100%' }).click();
-    await expect(svg).toHaveAttribute('data-plate', 'diagram');
+    // 150 %: the drawing is wider than the card, so that there is a middle to keep
+    for (let i = 0; i < 2; i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
     const area = page.getByRole('region', { name: /plus and minus keys zoom/ });
-    await area.evaluate((el) => (el.scrollLeft = 300));
+    await area.evaluate((el) => (el.scrollLeft = 150));
+    expect(await area.evaluate((el) => el.scrollLeft)).toBe(150);
     /** The point of the drawing, in its own units, under the middle of the card's upper edge. */
     const middle = () =>
       area.evaluate((a) => {
@@ -526,6 +828,241 @@ test.describe('v2 one-line diagram', () => {
         .withRules(['color-contrast'])
         .analyze();
       expect(contrast.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+    });
+  }
+});
+
+// Generated plants. The mock answers inside the page (page.route cannot reach it), so the spec wraps fetch and
+// gives its own tree and meters for GET /hierarchy and GET /overview.
+const NAMES = [
+  'Ring Frame 1',
+  'Ring Frame 2',
+  'Carding',
+  'Draw Frame',
+  'Winder',
+  'Humidifier',
+  'Lighting',
+  'Blow Room',
+  'Compressor',
+  'Chiller',
+  'Boiler Fan',
+  'Water Pump',
+];
+
+interface Plant {
+  /** A main meter under the transformer. */
+  main: boolean;
+  /** [name, meters in it, meters of an area inside it, has its own meter] */
+  areas: readonly (readonly [string, number, number?, boolean?])[];
+}
+
+function plantNodes(plant: Plant) {
+  const nodes: (TreeNode & Record<string, unknown>)[] = [];
+  let meters = 0;
+  const add = (id: string, parentId: string | null, kind: string, name: string, extra = {}) => {
+    const parent = nodes.find((n) => n.id === parentId);
+    nodes.push({
+      id,
+      parentId,
+      kind,
+      name,
+      deviceId: null,
+      isTotal: false,
+      sortOrder: nodes.filter((n) => n.parentId === parentId).length,
+      path: `${parent ? parent.path : '/'}${id}/`,
+      depth: parent ? (parent.depth as number) + 1 : 0,
+      ...extra,
+    });
+  };
+  const meter = (parentId: string, name: string, isTotal = false) => {
+    meters += 1;
+    add(`n${meters}`, parentId, 'meter', name, { deviceId: `g${meters}`, isTotal });
+  };
+  add('site1', null, 'site', 'Practice plant');
+  add('grid', 'site1', 'supply', 'Utility Supply', { ratingKv: 11 });
+  add('tx1', 'grid', 'transformer', 'Transformer 1', { ratingKv: 0.4, ratingKva: 1600 });
+  if (plant.main) meter('tx1', 'Main Incomer', true);
+  let k = 0;
+  plant.areas.forEach(([name, count, inner = 0, own = false], a) => {
+    add(`a${a}`, 'tx1', 'area', name);
+    if (own) meter(`a${a}`, `${name} total`, true);
+    for (let i = 0; i < count; i += 1) meter(`a${a}`, NAMES[k++ % NAMES.length]!);
+    if (inner) {
+      add(`a${a}-in`, `a${a}`, 'area', 'Compressed Air');
+      for (let i = 0; i < inner; i += 1) meter(`a${a}-in`, `Compressor ${i + 1}`);
+    }
+  });
+  return { nodes, meters };
+}
+
+/** Meter 3 (where there is one) has never answered, so that a status stands in words among the plates. */
+async function servePlant(page: Page, plant: Plant) {
+  const { nodes, meters } = plantNodes(plant);
+  await page.addInitScript(
+    ({ nodes, meters }) => {
+      const native = window.fetch.bind(window);
+      let mock: typeof fetch = native;
+      const wrapped: typeof fetch = async (input, init) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+          location.origin,
+        );
+        if (!url.pathname.startsWith('/api/v1/')) return native(input, init);
+        const res = await mock(input, init);
+        const path = url.pathname.slice('/api/v1'.length);
+        if (path !== '/hierarchy' && path !== '/overview') return res;
+        const body = await res.json();
+        if (path === '/hierarchy') Object.assign(body, { nodes, unassigned: [], retired: [] });
+        else {
+          const like = body.devices.find((d: { online: boolean }) => d.online);
+          body.devices = Array.from({ length: meters }, (_, i) => ({
+            ...like,
+            id: `g${i + 1}`,
+            name: `Meter ${i + 1}`,
+            ...(i === 2 ? { online: false, last_seen: null } : {}),
+          }));
+        }
+        return new Response(JSON.stringify(body), {
+          status: res.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      };
+      Object.defineProperty(window, 'fetch', {
+        configurable: true,
+        get: () => wrapped,
+        set: (v: typeof fetch) => {
+          mock = v;
+        },
+      });
+    },
+    { nodes, meters },
+  );
+  return meters;
+}
+
+const PLANTS: Record<string, Plant> = {
+  '20 meters': {
+    main: true,
+    areas: [
+      ['Spinning', 6],
+      ['Weaving', 5],
+      ['Utilities', 2, 2],
+      ['Finishing', 4],
+    ],
+  },
+  '30 meters': {
+    main: true,
+    areas: [
+      ['Spinning', 9],
+      ['Weaving', 7],
+      ['Utilities', 3, 2],
+      ['Finishing', 5],
+      ['Warehouse', 3],
+    ],
+  },
+  'one area with 30 meters': { main: true, areas: [['Spinning', 30]] },
+  'no main meter': {
+    main: false,
+    areas: [
+      ['Spinning', 4],
+      ['Weaving', 3],
+    ],
+  },
+  'an area with its own meter': {
+    main: true,
+    areas: [
+      ['Spinning', 4, 0, true],
+      ['Weaving', 3],
+    ],
+  },
+  'one meter': { main: true, areas: [] },
+};
+
+test.describe('v2 one-line diagram, generated plants', () => {
+  test.beforeEach(async ({ page }) => {
+    await freezeMockupClock(page);
+  });
+
+  for (const [what, plant] of Object.entries(PLANTS)) {
+    for (const [w, h] of [
+      [1920, 1080],
+      [1366, 768],
+      [390, 844],
+    ] as const) {
+      test(`${what} at ${w}px: rows, sizes, nothing over anything, Tab order`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        const meters = await servePlant(page, plant);
+        await page.goto(PAGE);
+        const svg = oneLine(page);
+        await checkDrawing(svg, meters, `${what}, ${w}px`);
+        // the 20 and the 30 meters of the owner's request: all on one desktop screen, no scrolling
+        if (w === 1920 && (what === '20 meters' || what === '30 meters'))
+          expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+        ).toBeLessThanOrEqual(0);
+        await checkTabOrder(page, svg, meters);
+      });
+    }
+  }
+});
+
+test.describe('v2 one-line diagram, while it runs', () => {
+  // no frozen clock and no fixture: the simulated plant sends live values and raises alarms
+  for (const [w, h] of [
+    [1920, 1080],
+    [1366, 768],
+  ] as const) {
+    test(`at ${w}px values, a new alarm and a scroll bar change neither size nor arrangement`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      test.setTimeout(90_000);
+      // a browser of its own: the headless one hides every scroll bar unless told not to
+      const browser = await playwright.chromium.launch({
+        ignoreDefaultArgs: ['--hide-scrollbars'],
+      });
+      const page = await browser.newPage({
+        baseURL,
+        viewport: { width: w, height: h },
+        locale: 'en-GB',
+        timezoneId: 'Asia/Karachi',
+      });
+      await page.goto('/diagrams/one-line?ui=v2');
+      const svg = oneLine(page);
+      await expect(svg.locator('.dg-meter[data-device="mtr-10"]')).toBeVisible();
+      const before = await settled(svg);
+      const kw = () => svg.locator('.dg-meter [data-testid^="dg-kw-"]').allTextContents();
+      const first = await kw();
+      await expect
+        .poll(async () => (await kw()).join(), { timeout: 20_000 })
+        .not.toBe(first.join());
+      expect(await settled(svg), 'after live values').toEqual(before);
+
+      const badges = svg.locator('[data-part="badge"]');
+      const had = await badges.count();
+      await page.evaluate(() =>
+        (
+          window as unknown as { __qtecMock: { setFault: (id: string, f: string) => void } }
+        ).__qtecMock.setFault('mtr-10', 'undervoltage'),
+      );
+      await expect.poll(() => badges.count(), { timeout: 30_000 }).toBeGreaterThan(had);
+      expect(await settled(svg), 'after a new alarm').toEqual(before);
+
+      const area = page.locator('.dg-area');
+      const width = () => area.evaluate((a) => a.clientWidth);
+      const wide = await width();
+      await page.addStyleTag({ content: '.dg-area { overflow: scroll !important }' });
+      // the bars really take room from the card
+      expect(await width()).toBeLessThan(wide);
+      await page.waitForTimeout(1500);
+      // the drawing in its own units. The width on screen is left out: these bars are forced onto a plant that
+      // fits, and "Fit" then scales it into what is left; a plant that scrolls by itself stays at 100 %
+      expect({ ...(await settled(svg)), drawn: null }, 'with scroll bars').toEqual({
+        ...before,
+        drawn: null,
+      });
+      await browser.close();
     });
   }
 });
