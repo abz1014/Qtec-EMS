@@ -298,6 +298,9 @@ export function HierarchyEditor({
   const map = useMemo(() => byId(nodes), [nodes]);
   const sel = selected ? map.get(selected) : undefined;
   const place = sel ? breakerPlace(nodes, sel.id) : undefined;
+  /** The node that holds the breaker name of a node that draws none. */
+  const holderNode = place && !place.own && place.at ? map.get(place.at) : undefined;
+  const holderName = holderNode ? holderNode.name || '(unnamed)' : 'its parent';
 
   // Rows in display order, plus anything not reachable from the root (e.g. a bad import).
   const { rows, detached } = useMemo(() => {
@@ -846,11 +849,11 @@ export function HierarchyEditor({
                     <Field
                       key={`${sel.id}-breaker`}
                       label="Breaker name"
-                      hint={`Example: Q1. Shown at the breaker on the one-line diagram.${
+                      hint={`Example: Q1. Name of the breaker on the one-line diagram.${
                         sel.kind === 'transformer'
                           ? ' For a transformer this is the breaker below it, the incomer.'
                           : ''
-                      }${place.own ? '' : ` Not shown on the diagram now: ${place.why}.`}`}
+                      }${place.own ? '' : ` Not used on the diagram: ${place.why}.`}`}
                       error={breakerProblems([sel])[0]?.message}
                     >
                       <TextInput
@@ -861,9 +864,7 @@ export function HierarchyEditor({
                     </Field>
                   )}
                   {sel.kind === 'meter' && sel.isTotal && sel.breakerName === undefined && (
-                    <p className="q-hed-sub m-0">
-                      Breaker name: entered on the parent, {parentName ?? 'its parent'}.
-                    </p>
+                    <p className="q-hed-sub m-0">Breaker name: entered on {holderName}.</p>
                   )}
                   {takesRating(sel.kind, 'ratingKv') && (
                     <RatingField

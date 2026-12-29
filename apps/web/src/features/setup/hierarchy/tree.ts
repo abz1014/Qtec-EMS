@@ -247,31 +247,53 @@ export const setWinding = (
     return next;
   });
 
-/** Whether a node draws its own breaker on the one-line diagram, and when not, why. */
-export type BreakerPlace = { own: true } | { own: false; why: string };
+/**
+ * Whether a node draws its own breaker on the one-line diagram. When not: why, and `at`, the id of the node that
+ * holds the name instead (absent when several nodes or none qualify).
+ */
+export type BreakerPlace = { own: true } | { own: false; why: string; at?: string };
 
 export function breakerPlace(nodes: Nodes, id: string): BreakerPlace {
-  const me = nodes.find((n) => n.id === id);
+  const map = byId(nodes);
+  const me = map.get(id);
   if (!me) return { own: false, why: 'the node is not in the tree' };
-  const hasTransformer = (supply: EditNode) =>
-    nodes.some((n) => n.parentId === supply.id && n.kind === 'transformer');
+  const transformersOf = (supply: EditNode) =>
+    nodes.filter((n) => n.parentId === supply.id && n.kind === 'transformer');
+  /** The diagram gives the site root's own children to the first supply without a transformer. */
+  const bareSupply = (site: EditNode) =>
+    childrenOf(nodes, site.id).find((n) => n.kind === 'supply' && transformersOf(n).length === 0);
+  const elsewhere = (lead: string, at: EditNode | undefined, unknown: string): BreakerPlace => ({
+    own: false,
+    why: `${lead} ${at ? at.name || '(unnamed)' : unknown}`,
+    ...(at ? { at: at.id } : {}),
+  });
   switch (me.kind) {
-    case 'meter':
-      return me.isTotal
-        ? { own: false, why: 'a meter marked Total has no breaker of its own, its parent has it' }
-        : { own: true };
-    case 'supply':
-      return hasTransformer(me)
-        ? { own: false, why: 'the breaker of this supply is named on its transformer' }
-        : { own: true };
+    case 'meter': {
+      if (!me.isTotal) return { own: true };
+      const parent = me.parentId === null ? undefined : map.get(me.parentId);
+      return elsewhere(
+        'a meter marked Total has no breaker of its own, it is named on',
+        parent?.kind === 'site' ? (bareSupply(parent) ?? parent) : parent,
+        'its parent',
+      );
+    }
+    case 'supply': {
+      const under = transformersOf(me);
+      if (under.length === 0) return { own: true };
+      return elsewhere(
+        'the breaker of this supply is named on',
+        under.length === 1 ? under[0] : undefined,
+        'its transformers',
+      );
+    }
     case 'site': {
-      const supplies = nodes.filter((n) => n.kind === 'supply');
-      if (supplies.length === 0) return { own: true };
-      if (!supplies.every(hasTransformer))
-        return { own: false, why: 'the incomer breaker is named on the supply' };
-      return childrenOf(nodes, me.id).some((c) => c.kind !== 'supply')
-        ? { own: true }
-        : { own: false, why: 'the incomer breaker is named on the transformer' };
+      const lead = 'the incomer breaker is named on';
+      const bare = bareSupply(me);
+      if (bare) return elsewhere(lead, bare, '');
+      if (!nodes.some((n) => n.kind === 'supply')) return { own: true };
+      if (childrenOf(nodes, me.id).some((c) => c.kind !== 'supply')) return { own: true };
+      const all = nodes.filter((n) => n.kind === 'transformer');
+      return elsewhere(lead, all.length === 1 ? all[0] : undefined, 'the transformers');
     }
     default:
       return { own: true }; // area, feeder, transformer

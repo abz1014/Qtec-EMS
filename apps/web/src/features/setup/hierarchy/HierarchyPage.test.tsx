@@ -801,7 +801,7 @@ describe('breaker names and transformer windings', () => {
     clickNode('Transformer 1');
     expect(screen.getByLabelText(FIELD)).toHaveValue('');
     expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(
-      /Example: Q1\. Shown at the breaker on the one-line diagram\..*the incomer/,
+      /Example: Q1\. Name of the breaker on the one-line diagram\..*the incomer/,
     );
     expect(screen.getByLabelText('Primary winding')).toHaveValue('');
     expect(screen.getByLabelText('Secondary winding')).toHaveValue('');
@@ -859,9 +859,7 @@ describe('breaker names and transformer windings', () => {
     await open();
     clickNode('Main Incomer');
     expect(screen.queryByLabelText(FIELD)).toBeNull();
-    expect(
-      screen.getByText('Breaker name: entered on the parent, Transformer 1.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Breaker name: entered on Transformer 1.')).toBeInTheDocument();
   });
 
   it('a stored name stays editable where no breaker is drawn, and says why', async () => {
@@ -871,9 +869,9 @@ describe('breaker names and transformer windings', () => {
     fireEvent.click(screen.getByLabelText(/Measures the total of/));
     expect(screen.getByLabelText(FIELD)).toHaveValue('Q4');
     expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(
-      /Not shown on the diagram now: a meter marked Total has no breaker of its own/,
+      /Not used on the diagram: a meter marked Total has no breaker of its own/,
     );
-    expect(screen.queryByText(/entered on the parent/)).toBeNull();
+    expect(screen.queryByText(/Breaker name: entered on/)).toBeNull();
     expect(isOff(btn('Save'))).toBe(false); // never makes the tree unsaveable
   });
 
@@ -885,6 +883,34 @@ describe('breaker names and transformer windings', () => {
     expect(screen.queryByLabelText(FIELD)).toBeNull();
     fireEvent.click(btn('Add supply'));
     expect(screen.getByLabelText(FIELD)).toBeInTheDocument(); // no transformer yet
+  });
+
+  it('a total meter at the root beside a supply without transformer names the supply, which has the box', async () => {
+    await open();
+    await openImport(
+      JSON.stringify({
+        siteId: 'site1',
+        nodes: [
+          { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant' },
+          { id: 'grid', parentId: 'site1', kind: 'supply', name: 'Utility Supply' },
+          {
+            id: 'main',
+            parentId: 'site1',
+            kind: 'meter',
+            name: 'Main Incomer',
+            deviceId: 'mtr-10',
+            isTotal: true,
+          },
+        ],
+      }),
+    );
+    clickNode('Main Incomer');
+    expect(screen.queryByLabelText(FIELD)).toBeNull();
+    expect(screen.getByText('Breaker name: entered on Utility Supply.')).toBeInTheDocument();
+    clickNode('Utility Supply');
+    expect(screen.getByLabelText(FIELD)).toBeInTheDocument();
+    clickNode('Demo Plant');
+    expect(screen.queryByLabelText(FIELD)).toBeNull();
   });
 
   it('blocks Save for a name over 16 characters', async () => {
@@ -914,7 +940,7 @@ describe('breaker names and transformer windings', () => {
     }
     clickNode('Utility Supply');
     expect(screen.getByLabelText(FIELD)).toHaveValue('QS');
-    expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(/on its transformer/);
+    expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(/named on Transformer 1\./);
   });
 
   it('export and import carry the fields', async () => {

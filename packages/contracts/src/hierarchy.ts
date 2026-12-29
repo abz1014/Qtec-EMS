@@ -52,8 +52,9 @@ export const HIERARCHY_RATING_MAX = 10_000_000;
  * Name of a breaker on the one-line diagram (Q1, Q2). It belongs to the node whose drop has the breaker: the
  * incomer breaker to the transformer (for a supply with no transformer, the supply; with no supply, the site root),
  * an area's or feeder's to that node, a meter's to that meter node. A meter marked total has no breaker of its own:
- * it belongs to its parent. The validator does not refuse a name on a node that draws no breaker, so that changing
- * the total mark never makes a tree unsaveable or loses text.
+ * its name belongs to its parent, except directly under the site root, where it belongs to the first supply (in
+ * sibling order) with no transformer, else to the site root. The validator does not refuse a name on a node that
+ * draws no breaker, so that changing the total mark never makes a tree unsaveable or loses text.
  */
 export const BREAKER_NAME_MAX = 16;
 /** A breaker name may not contain these (Unicode control characters). */
@@ -140,7 +141,7 @@ export interface HierarchyNode {
   supplyType?: SupplyType;
   /**
    * Name of the breaker in this node's drop (incomer: the transformer, else the supply, else the site root; area,
-   * feeder or meter: that node; a total meter's belongs to its parent). Absent = not entered.
+   * feeder or meter: that node; a total meter's: see BREAKER_NAME_MAX). Absent = not entered.
    */
   breakerName?: string;
   /** Transformer nodes only; absent = not entered. */

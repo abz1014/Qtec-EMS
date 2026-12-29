@@ -294,35 +294,72 @@ describe('breaker names and transformer windings', () => {
   });
 
   const own = (nodes: EditNode[], id: string) => breakerPlace(nodes, id).own;
+  const at = (nodes: EditNode[], id: string) => {
+    const p = breakerPlace(nodes, id);
+    return p.own ? 'own' : p.at;
+  };
   const why = (nodes: EditNode[], id: string) => {
     const p = breakerPlace(nodes, id);
     return p.own ? null : p.why;
   };
+  const site = n('site', null, 'site');
+  const total = (parent: string) => n('t', parent, 'meter', { deviceId: 'd9', isTotal: true });
 
-  it('area, feeder, meter and transformer draw their own breaker; a total meter does not', () => {
-    const nodes = [
-      ...tree,
-      n('f', 'a', 'feeder'),
-      n('m', 'f', 'meter', { deviceId: 'd1' }),
-      n('t', 'f', 'meter', { deviceId: 'd2', isTotal: true }),
-    ];
+  it('area, feeder, meter and transformer draw their own breaker', () => {
+    const nodes = [...tree, n('f', 'a', 'feeder'), n('m', 'f', 'meter', { deviceId: 'd1' })];
     for (const id of ['tx', 'a', 'f', 'm']) expect(own(nodes, id), id).toBe(true);
-    expect(why(nodes, 't')).toMatch(/parent has it/);
   });
 
-  it('a supply draws its own breaker only while it has no transformer', () => {
-    expect(why(tree, 'grid')).toMatch(/on its transformer/);
+  it('a total meter under an area points at the area', () => {
+    const nodes = [...tree, total('a')];
+    expect(at(nodes, 't')).toBe('a');
+    expect(why(nodes, 't')).toMatch(/named on a$/);
+  });
+
+  it('a total meter under the site with a bare supply points at that supply', () => {
+    const nodes = [site, n('grid', 'site', 'supply'), total('site')];
+    expect(at(nodes, 't')).toBe('grid');
+    expect(at(nodes, 'site')).toBe('grid');
+    expect(why(nodes, 'site')).toMatch(/named on grid$/);
+    expect(own(nodes, 'grid')).toBe(true);
+  });
+
+  it('of two bare supplies the first by sortOrder, not by array order, takes it', () => {
+    const nodes = [
+      site,
+      n('second', 'site', 'supply', { sortOrder: 1 }),
+      n('first', 'site', 'supply', { sortOrder: 0 }),
+      total('site'),
+    ];
+    expect(at(nodes, 't')).toBe('first');
+    expect(at(nodes, 'site')).toBe('first');
+  });
+
+  it('with every supply on a transformer, a total meter at the root points at the site', () => {
+    const nodes = [...tree.slice(0, 3), total('site')];
+    expect(at(nodes, 't')).toBe('site');
+    expect(own(nodes, 'site')).toBe(true);
+  });
+
+  it('with no supply the site draws the incomer', () => {
+    expect(own([site], 'site')).toBe(true);
+    expect(own([site, n('a', 'site', 'area')], 'site')).toBe(true);
+    expect(at([site, total('site')], 't')).toBe('site');
+    expect(own([site, total('site')], 'site')).toBe(true);
+  });
+
+  it('a supply with one transformer, and the site above it, point at the transformer', () => {
+    expect(at(tree, 'grid')).toBe('tx');
+    expect(why(tree, 'grid')).toMatch(/named on tx$/);
+    expect(at(tree, 'site')).toBe('tx');
+    expect(own([...tree, n('yard', 'site', 'area')], 'site')).toBe(true);
     expect(own([...tree, n('gen', 'site', 'supply')], 'gen')).toBe(true);
   });
 
-  it('the site root draws the incomer only with no supply, or beside transformers', () => {
-    expect(own([n('site', null, 'site')], 'site')).toBe(true);
-    expect(own([n('site', null, 'site'), n('a', 'site', 'area')], 'site')).toBe(true);
-    // every supply has a transformer, nothing else under the site
-    expect(why(tree, 'site')).toMatch(/on the transformer/);
-    expect(own([...tree, n('yard', 'site', 'area')], 'site')).toBe(true);
-    // one supply without a transformer: the incomer is named there, whatever else the site has
-    const bare = [...tree, n('gen', 'site', 'supply'), n('yard', 'site', 'area')];
-    expect(why(bare, 'site')).toMatch(/on the supply/);
+  it('names no single node when there are several transformers', () => {
+    const two = [...tree, n('tx2', 'grid', 'transformer')];
+    expect(at(two, 'grid')).toBeUndefined();
+    expect(why(two, 'grid')).toMatch(/its transformers$/);
+    expect(at(two, 'site')).toBeUndefined();
   });
 });
