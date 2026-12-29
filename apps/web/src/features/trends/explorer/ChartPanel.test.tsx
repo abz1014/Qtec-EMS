@@ -431,9 +431,15 @@ describe('a node that lost its incomer (F-11)', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    const drawn = JSON.stringify(options.at(-1));
-    expect(drawn).toContain('111');
-    expect(drawn).not.toContain('999');
+    // the drawn values only: the option also holds time stamps, whose digits can spell 111 or 999
+    const { series } = options.at(-1) as {
+      series: Array<{ name: string; data: Array<[t: number, v: number | null, n?: number]> }>;
+    };
+    const values = (s: (typeof series)[number]) => s.data.map(([, v]) => v);
+    expect(series.filter((s) => s.name === '15-min demand (hourly peak)').map(values)).toEqual([
+      [111],
+    ]);
+    expect(series.flatMap(values)).not.toContain(999);
   });
 
   it('has no extra line where nothing is missing', () => {
