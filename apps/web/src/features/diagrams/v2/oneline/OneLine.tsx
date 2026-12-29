@@ -193,7 +193,7 @@ function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<str
   useEffect(() => {
     let changed = false;
     const next = new Map(asked.current);
-    // a meter that left the diagram (removed, or another site) starts afresh if it comes back
+    // a meter that is no longer a main meter on the diagram is forgotten: it starts afresh if it comes back
     const shown = new Set(branches.map((b) => b.incomerDeviceId));
     for (const id of next.keys())
       if (!shown.has(id)) {
@@ -206,7 +206,9 @@ function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<str
       const l = id ? live.get(id) : undefined;
       if (!id || !l || !l.online || l.vll === null) continue;
       const before = prev.current.get(id);
-      const dir: Trend = before === undefined || l.vll >= before ? 'up' : 'down';
+      // the same voltage keeps the arrow: a message for another value or meter must not turn it
+      if (l.vll === before) continue;
+      const dir: Trend = before === undefined || l.vll > before ? 'up' : 'down';
       prev.current.set(id, l.vll);
       if (next.get(id) !== dir) {
         next.set(id, dir);

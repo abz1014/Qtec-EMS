@@ -49,16 +49,22 @@ afterEach(() => {
 
 const model = layoutOneLine(twoBranch(1, 1));
 const other = layoutOneLine(twoBranch(0, 0));
-const message = (vll: number, m = model) =>
+const two = layoutOneLine(twoBranch(2, 1));
+const meter = (vll: number | null, kw = 1, online = true): MeterLive => ({
+  online,
+  lastSeen: null,
+  kw,
+  vll,
+  iAvg: 1,
+  pf: 0.9,
+});
+/** One drawing of the diagram with these readings, as after one live message. */
+const draw = (readings: Record<string, MeterLive>, m = model) =>
   flushSync(() =>
     root.render(
       <OneLine
         model={m}
-        live={
-          new Map<string, MeterLive>([
-            ['d-inc1', { online: true, lastSeen: null, kw: 1, vll, iAvg: 1, pf: 0.9 }],
-          ])
-        }
+        live={new Map(Object.entries(readings))}
         badges={new Map()}
         tempC={null}
         names={new Map()}
@@ -68,8 +74,10 @@ const message = (vll: number, m = model) =>
       />,
     ),
   );
+const message = (vll: number, m = model) => draw({ 'd-inc1': meter(vll) }, m);
 const settle = () => new Promise((r) => setTimeout(r, 50));
-const arrow = () => host.querySelector('[data-testid="dg-trend-d-inc1"] title')?.textContent;
+const arrow = (id = 'd-inc1') =>
+  host.querySelector(`[data-testid="dg-trend-${id}"] title`)?.textContent;
 
 describe('voltage trend arrow with a fast stream', () => {
   it('asks once for each change of direction and ends right', async () => {
@@ -110,6 +118,77 @@ describe('voltage trend arrow with a fast stream', () => {
     await settle();
     // back with a lower reading than before: there is no earlier reading to fall from
     message(380);
+    await settle();
+    expect(arrow()).toBe('Voltage rising');
+  });
+
+  // the API sends one message per value: the next one usually brings the same voltage again
+  it('keeps falling through messages for other values and another meter', async () => {
+    draw({ 'd-inc1': meter(400), 'd-m1-1': meter(400, 1) });
+    await settle();
+    draw({ 'd-inc1': meter(399), 'd-m1-1': meter(400, 1) });
+    draw({ 'd-inc1': meter(399, 2), 'd-m1-1': meter(400, 1) });
+    draw({ 'd-inc1': meter(399, 2), 'd-m1-1': meter(401, 3) });
+    await settle();
+    expect(arrow()).toBe('Voltage falling');
+  });
+
+  it('keeps the direction while the voltage is the same, after a rise and after a fall', async () => {
+    message(400);
+    await settle();
+    message(401);
+    message(401);
+    await settle();
+    expect(arrow()).toBe('Voltage rising');
+    message(399);
+    await settle();
+    message(399);
+    await settle();
+    expect(arrow()).toBe('Voltage falling');
+  });
+
+  it('changes nothing for a meter that is offline or has no voltage', async () => {
+    message(400);
+    await settle();
+    message(399);
+    await settle();
+    asked.length = 0;
+    draw({ 'd-inc1': meter(500, 1, false) });
+    draw({ 'd-inc1': meter(null) });
+    draw({});
+    await settle();
+    expect(arrow()).toBe('Voltage falling');
+    expect(asked).toHaveLength(0);
+    // the reading before the outage is still the one compared with
+    message(399.5);
+    await settle();
+    expect(arrow()).toBe('Voltage rising');
+    draw({ 'd-inc1': meter(null) });
+    await settle();
+    expect(arrow()).toBe('Voltage rising');
+  });
+
+  it('gives a second main meter its own arrow', async () => {
+    draw({ 'd-inc1': meter(400), 'd-inc2': meter(410) }, two);
+    await settle();
+    draw({ 'd-inc1': meter(401), 'd-inc2': meter(409) }, two);
+    await settle();
+    expect(arrow('d-inc1')).toBe('Voltage rising');
+    expect(arrow('d-inc2')).toBe('Voltage falling');
+    draw({ 'd-inc1': meter(401), 'd-inc2': meter(412) }, two);
+    await settle();
+    expect(arrow('d-inc1')).toBe('Voltage rising');
+    expect(arrow('d-inc2')).toBe('Voltage rising');
+  });
+
+  it('drops the direction of a meter that left, also when it comes back without a reading', async () => {
+    message(400);
+    await settle();
+    message(390);
+    await settle();
+    message(390, other);
+    await settle();
+    draw({ 'd-inc1': meter(null) });
     await settle();
     expect(arrow()).toBe('Voltage rising');
   });
