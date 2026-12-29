@@ -92,45 +92,32 @@
 }
 
 /* svg text and lines */
-/* --dg-name is set by the diagram from its scale, so that the words outside the plates stay readable */
+/* 13 units are 11 px or more on screen at the smallest scale, 0.85 */
 .dg-t {
   font:
-    var(--dg-name, 13px) 'Segoe UI',
+    13px 'Segoe UI',
     Arial,
     sans-serif;
   fill: #111;
-}
-/* the words outside the plates take .dg-t's size, --dg-name: 11 px or more on screen at every zoom */
-.dg-sub,
-.dg-bv {
-  fill: #5f6b7d;
 }
 .dg-gn {
   font-weight: 700;
 }
 /* the utility and the transformer: a little larger than the other words */
 .dg-src {
-  font-size: calc(var(--dg-name, 13px) * 1.15);
+  font-size: 15px;
   font-weight: 700;
 }
 /* a wire that runs behind a word is broken around its letters */
 .dg-gn,
-.dg-sub,
 .dg-status {
   paint-order: stroke;
-  stroke: #f2f5f7;
+  stroke: #fff;
   stroke-width: 4px;
   stroke-linejoin: round;
 }
 .dg-status {
   font-weight: 600;
-}
-.dg-field {
-  fill: #f2f5f7;
-  stroke: #dbe2e7;
-}
-.dg-field.d1 {
-  fill: #e9eef2;
 }
 .dg-w {
   stroke: #46525b;
@@ -141,6 +128,11 @@
   stroke: #2f3a42;
   stroke-width: 4;
   stroke-linecap: round;
+  fill: none;
+}
+.dg-over {
+  stroke: transparent;
+  stroke-width: 14;
   fill: none;
 }
 .dg-zig {

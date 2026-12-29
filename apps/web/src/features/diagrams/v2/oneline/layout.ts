@@ -5,6 +5,7 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import { PLATE_MEASURES } from '@/design/faceplate';
+import { outsideWidth } from '@/design/faceplate/text';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 
 /**
@@ -25,30 +26,35 @@ export const M = {
   plateW: PLATE_MEASURES.width,
   plateH: PLATE_MEASURES.height,
   incomerTop: 156 /* y of the incomer's plate */,
-  /** An area's field: space to the edge of its slot, its top, and the room around what is inside it. */
-  fieldInset: 4,
-  fieldTop: 36,
-  groupPad: 10,
-  groupPlateTop: 88 /* drop-relative y of an area's own plate: under the area's name and sum */,
+  /** Least space from a branch's left edge to its incomer's plate. */
+  edge: 4,
+  /** Extra room at each side of an area: two areas stand clearly further apart than two meters of one area. */
+  groupPad: 14,
+  groupPlateTop: 76 /* drop-relative y of an area's own plate: under the area's breaker and name */,
   leafH: 236 /* drop-relative height of a leaf: plate and the status under it */,
-  busRel: 120 /* drop-relative y of a sub-bus */,
-  busRelMetered: 302 /* the same under an area that has its own meter */,
-  groupName: 10 /* extra height under a group: the edge of its field */,
+  busRel: 84 /* drop-relative y of a sub-bus */,
+  busRelMetered: 290 /* the same under an area that has its own meter */,
+  /** An area's name, right of its drop wire and under its breaker: from the wire, first baseline, next line. */
+  nameLeft: 12,
+  nameTop: 50,
+  nameLine: 16,
   /** Free space between two branches (two transformers side by side). */
   branchGap: 24,
 } as const;
 
-/** The three looks of a meter's plate. */
-export type PlateSize = 'full' | 'diagram' | 'compact';
+/** Size of the words outside the plates, in units: 11 px or more at the smallest scale (0.85). */
+export const FONT = 13;
+/** The utility's and the transformer's names: a little larger. */
+export const SRC_FONT = 15;
+
+/** The two looks of a meter's plate on this diagram; all three rows are on both. */
+export type PlateSize = 'full' | 'diagram';
 
 /** Which look a plate takes, from its width on screen in px (not from the zoom number). */
 export function plateSizeFor(widthPx: number): PlateSize {
-  if (widthPx >= 320) return 'full';
-  return widthPx >= 200 ? 'diagram' : 'compact';
+  return widthPx >= 320 ? 'full' : 'diagram';
 }
 
-/** Characters of an area name the layout keeps room for. */
-export const NAME_MAX = 19;
 /** Characters of a utility's or transformer's name beside its symbol; the whole name is on the hover title. */
 export const SRC_MAX = 26;
 
@@ -117,12 +123,30 @@ export interface OneLineModel {
   meterDeviceIds: string[];
 }
 
-export function textW(s: string, fs: number, bold = false): number {
-  return String(s).length * fs * (bold ? 0.64 : 0.58);
+/** Room a utility or transformer name needs beside its symbol (bold). */
+const srcW = (name: string) => clip(name, SRC_MAX).length * SRC_FONT * 0.64;
+
+/** Width by estimate of a word in bold outside the plates. */
+export const nameWidth = (s: string) => outsideWidth(s, FONT) * 1.06;
+
+/** The longest start of `text` that fits with an ellipsis behind it. */
+function cutTo(text: string, max: number): string {
+  const chars = [...text];
+  while (chars.length > 1 && nameWidth(`${chars.join('').trimEnd()}…`) > max) chars.pop();
+  return `${chars.join('').trimEnd()}…`;
 }
 
-/** Room a utility or transformer name needs at the largest size it is written in (small zoom). */
-const srcW = (name: string) => textW(clip(name, SRC_MAX), 21, true);
+/** An area's name in one or two lines of at most `max` units, broken between words; the rest is cut. */
+export function nameLines(name: string, max: number): string[] {
+  const words = name.trim().split(/\s+/);
+  let first = words[0]!;
+  let n = 1;
+  while (n < words.length && nameWidth(`${first} ${words[n]}`) <= max) first += ` ${words[n++]}`;
+  if (nameWidth(first) > max) first = cutTo(first, max);
+  const rest = words.slice(n).join(' ');
+  if (!rest) return [first];
+  return [first, nameWidth(rest) <= max ? rest : cutTo(rest, max)];
+}
 
 /** Shortens `text` to at most `max` characters, ending in an ellipsis when it was cut. */
 export function clip(text: string, max: number): string {
@@ -223,7 +247,7 @@ function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem 
   it.busX2 = Math.max(l.cx, it.cx);
   it.busY = y0 + rel;
   const mh = Math.max(...it.children.map((c) => c.H));
-  it.H = rel + mh + M.groupName;
+  it.H = rel + mh;
   const below = leafDevices(n);
   it.busDeviceIds = below.length ? below : n.deviceId ? [n.deviceId] : [];
   return it;
@@ -300,7 +324,7 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (!inc && drawn.length === 0 && !spec.supply && !spec.transformer) continue;
 
     const x0 = x;
-    const minCx = x0 + M.plateW / 2 + M.fieldInset;
+    const minCx = x0 + M.plateW / 2 + M.edge;
     const placeAll = (start: number) => {
       const its: OlItem[] = [];
       const roots: OlItem[] = [];
@@ -379,6 +403,13 @@ export interface Box {
   x1: number;
   y0: number;
   y1: number;
+}
+
+/** An area's name as drawn: its lines, where they start, and the room up to the right edge of the area's slot. */
+export function areaName(it: OlItem): { x: number; y: number; max: number; lines: string[] } {
+  const x = it.cx + M.nameLeft;
+  const max = it.x0 + it.w - M.edge - x;
+  return { x, y: it.y0 + M.nameTop, max, lines: nameLines(it.node.name, max) };
 }
 
 /** Drop-relative y of an item's plate. */

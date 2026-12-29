@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 import type { AlarmDto } from '@qtech-ems/contracts';
 import {
   FaceplateDefs,
@@ -22,12 +22,13 @@ import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
 import {
+  FONT,
   M,
   SRC_MAX,
+  areaName,
   clip,
   plateSizeFor,
   plateTopOf,
-  textW,
   type OlBranch,
   type LoadIconName,
   type OlItem,
@@ -88,40 +89,8 @@ function Breaker({ cx, y }: { cx: number; y: number }) {
   );
 }
 
-interface TProps {
-  x: number;
-  y: number;
-  cls?: string;
-  anchor?: 'start' | 'middle' | 'end';
-  children: string;
-  title?: string;
-  testId?: string;
-}
-function T({ x, y, cls, anchor, children, title, testId }: TProps) {
-  const text = (
-    <text
-      className={`dg-t ${cls ?? ''}`.trim()}
-      x={x}
-      y={y}
-      textAnchor={anchor}
-      data-testid={testId}
-    >
-      {children}
-    </text>
-  );
-  // the hover title sits beside the text so the text node itself stays clean
-  return title ? (
-    <g>
-      <title>{title}</title>
-      {text}
-    </g>
-  ) : (
-    text
-  );
-}
-
 /** Zoom steps of the buttons; the lowest is also the smallest scale of "Fit". */
-const ZOOMS = [0.6, 0.8, 1, 1.25, 1.5, 2] as const;
+const ZOOMS = [0.85, 1, 1.25, 1.5, 2] as const;
 const MIN_SCALE = ZOOMS[0];
 const MAX_SCALE = ZOOMS[ZOOMS.length - 1]!;
 /** The full plate is the design's 400 x 270, drawn into the same place as the two smaller ones. */
@@ -138,8 +107,6 @@ interface MeterPlateProps extends PlateData {
   /** Highlighted by the voltage alarm navigator. */
   hl: boolean;
   icon?: SldName;
-  /** Size of the words outside the plates, in units. */
-  fontSize: number;
   /** Room for the status beside the plate (the incomer); 0 writes it under the plate. */
   beside?: number;
 }
@@ -150,7 +117,7 @@ interface MeterPlateProps extends PlateData {
  * values changed.
  */
 const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
-  const { cx, y, hl, fontSize, beside = 0, statusColour, ...plate } = props;
+  const { cx, y, hl, beside = 0, statusColour, ...plate } = props;
   const { deviceId, name, size, ...data } = plate;
   const dead = data.state === 'lost' || data.state === 'never';
   const x = cx - M.plateW / 2;
@@ -193,15 +160,12 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
           textAnchor={beside ? 'start' : 'middle'}
           style={{ fill: statusColour }}
         >
-          {fitStatus(data.status, data.statusShort, fontSize, beside || M.plateW)}
+          {fitStatus(data.status, data.statusShort, FONT, beside || M.plateW)}
         </text>
       )}
     </g>
   );
 });
-
-/** A name outside the plates is never under 11 px on screen; 13 units from 0.85 on. */
-const nameSize = (scale: number) => Math.max(13, Math.ceil((11 / scale) * 10) / 10);
 
 interface DiagramProps {
   model: OneLineModel;
@@ -263,7 +227,6 @@ const Diagram = memo(function Diagram({
   const nodes: JSX.Element[] = [];
   const size = plateSizeFor(M.plateW * scale);
   const ctx: PlateContext = { live, badges, shelved, energy, screenStale, now };
-  const fontSize = nameSize(scale);
   const plate = (
     deviceId: string,
     name: string,
@@ -283,16 +246,26 @@ const Diagram = memo(function Diagram({
       ghostId={ghostId}
       hl={highlightDeviceId === deviceId}
       icon={(LOAD_ICONS.has(icon) ? icon : 'generic') as SldName}
-      fontSize={fontSize}
       beside={beside}
     />
   );
-  // a screen that is not updating has no current figure: sums and bus voltages are dashes, as the plates are
+  // a screen that is not updating has no current figure: the hover texts give the names only
   const figures = screenStale ? NO_LIVE : live;
-  /** An area's name cut to the width of its field; the whole name is on the hover title. */
-  const fitted = (name: string, width: number) =>
-    clip(name, Math.max(6, Math.floor(width / textW('a', fontSize, true))));
   const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, figures));
+  // the wider, invisible hover lines of the buses; drawn last, so that nothing lies over them
+  const overs: JSX.Element[] = [];
+  /** A bus is thin: the hover text of its figures sits on a wider line over it. */
+  const over = (key: string, testId: string, d: string, title: string) =>
+    overs.push(
+      <g key={key} data-testid={testId}>
+        <title>{title}</title>
+        <path className="dg-over" d={d} />
+      </g>,
+    );
+  const volts = (ids: readonly string[]) => {
+    const bv = busVoltage(ids, live);
+    return bv.value === null ? busTitle(bv) : `${busTitle(bv)}: ${fmtVoltText(bv.value)}`;
+  };
 
   // supplies: one utility column per supply, wired to every branch it feeds
   const bySupply = new Map<string, OlBranch[]>();
@@ -307,24 +280,20 @@ const Diagram = memo(function Diagram({
     if (b.supply && b.drawsUtility && b.cxU !== null) {
       const cu = b.cxU;
       const xs = fed.map((x) => x.cxI);
-      const supplyKw = kwOf(fed.flatMap((x) => x.totalDeviceIds));
-      const withTemp = firstUtility && tempC !== null;
+      const temp = firstUtility && tempC !== null ? `, ${fmtNumber(tempC, 0)} °C` : '';
       nodes.push(
         <g key={`${k}-u`} data-testid={`dg-supply-${b.supply.id}`}>
-          <Sld name="utility" x={cu - 22} y={2} size={42} />
-          <T
-            x={cu + 30}
-            y={22}
-            cls="dg-src"
-            title={b.supply.name.length > SRC_MAX ? b.supply.name : undefined}
-          >
-            {clip(b.supply.name, SRC_MAX)}
-          </T>
-          <text className="dg-t dg-sub" x={cu + 30} y={44}>
-            {supplyKw}
-            {withTemp && ' · '}
-            {withTemp && <tspan data-testid="dg-temp">{`${fmtNumber(tempC, 0)} °C`}</tspan>}
-          </text>
+          <g>
+            <title>
+              {screenStale
+                ? b.supply.name
+                : `${b.supply.name}: ${kwOf(fed.flatMap((x) => x.totalDeviceIds))}${temp}`}
+            </title>
+            <Sld name="utility" x={cu - 22} y={2} size={42} />
+            <text className="dg-t dg-src" x={cu + 30} y={28}>
+              {clip(b.supply.name, SRC_MAX)}
+            </text>
+          </g>
           <path
             className="dg-w"
             d={`M${cu} 44V50M${Math.min(...xs, cu)} 50H${Math.max(...xs, cu)}`}
@@ -339,22 +308,14 @@ const Diagram = memo(function Diagram({
       const t = b.transformer;
       nodes.push(
         <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
-          <circle cx={cxI} cy={76} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
-          <circle cx={cxI} cy={92} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
-          <T
-            x={cxI + 24}
-            y={82}
-            cls="dg-src"
-            anchor="start"
-            title={t.name.length > SRC_MAX ? t.name : undefined}
-          >
-            {clip(t.name, SRC_MAX)}
-          </T>
-          {t.ratingKva ? (
-            <T x={cxI + 24} y={104} cls="dg-sub" anchor="start">
-              {`${fmtNumber(t.ratingKva, 0)} kVA`}
-            </T>
-          ) : null}
+          <g>
+            <title>{t.ratingKva ? `${t.name}: ${fmtNumber(t.ratingKva, 0)} kVA` : t.name}</title>
+            <circle cx={cxI} cy={76} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
+            <circle cx={cxI} cy={92} r={14} fill="#fff" stroke="#111" strokeWidth={1.8} />
+            <text className="dg-t dg-src" x={cxI + 24} y={89}>
+              {clip(t.name, SRC_MAX)}
+            </text>
+          </g>
           <path className="dg-w" d={`M${cxI} 106V${M.busY}`} />
         </g>,
       );
@@ -410,37 +371,20 @@ const Diagram = memo(function Diagram({
         </g>,
       );
     }
-    // main bus
-    const bv = busVoltage(
-      b.incomerDeviceId ? [b.incomerDeviceId] : b.roots.flatMap((r) => r.busDeviceIds),
-      figures,
-    );
-    nodes.push(
-      <g key={`${k}-b`}>
-        <path className="dg-bus" d={`M${b.busX1} ${M.busY}H${b.busX2}`} />
-        {!screenStale && <title>{busTitle(bv)}</title>}
-        <text
-          className="dg-t dg-bv"
-          x={b.busX1 + 8}
-          y={M.busY - 9}
-          textAnchor="start"
-          data-testid={`dg-bus-${b.key}`}
-        >
-          {/* the incomer's plate shows its power: the sum is written only where no plate does */}
-          {b.incomerDeviceId
-            ? fmtVoltText(bv.value)
-            : bv.value === null && sumKw(b.totalDeviceIds, figures) === null
-              ? '—'
-              : `${fmtVoltText(bv.value)} · ${kwOf(b.totalDeviceIds)}`}
-        </text>
-      </g>,
-    );
+    // main bus; without a main meter's plate the hover text has the sum too
+    nodes.push(<path key={`${k}-b`} className="dg-bus" d={`M${b.busX1} ${M.busY}H${b.busX2}`} />);
+    const onBus = b.incomerDeviceId ? [b.incomerDeviceId] : b.roots.flatMap((r) => r.busDeviceIds);
+    const sum = b.incomerDeviceId ? '' : ` · Sum: ${kwOf(b.totalDeviceIds)}`;
+    if (!screenStale)
+      over(
+        `${k}-o`,
+        `dg-bus-${b.key}`,
+        `M${b.busX1 - 8} ${M.busY}H${b.busX2 + 8}`,
+        volts(onBus) + sum,
+      );
   });
 
   // drops
-  const depthOf = new Map<string, number>();
-  for (const it of model.items)
-    for (const child of it.children) depthOf.set(child.id, (depthOf.get(it.id) ?? 0) + 1);
   const drop = (it: OlItem) => {
     const n = it.node;
     const { cx, y0 } = it;
@@ -451,55 +395,40 @@ const Diagram = memo(function Diagram({
       els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
       if (id) els.push(plate(id, n.name, cx, y0 + M.plateTop, n.icon));
     } else {
-      const x = it.x0 + M.fieldInset;
-      const w = it.w - 2 * M.fieldInset;
-      const top = y0 + M.fieldTop;
-      const bv = busVoltage(it.busDeviceIds, figures);
-      // one drop under the area: no length of bus to draw, the voltage stands beside the wire
+      // one drop under the area: no length of bus to draw, its voltage is on the wire
       const single = it.busX1 === it.busX2;
-      els.push(
-        <rect
-          key="field"
-          className={`dg-field d${Math.min(depthOf.get(it.id) ?? 0, 1)}`}
-          x={x}
-          y={top}
-          width={w}
-          height={it.H - M.fieldTop - 2}
-          rx={14}
-        />,
-      );
+      const name = areaName(it);
       els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${it.busY}`} />);
       els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
       els.push(
-        <g key="gn">
-          <title>{n.name}</title>
-          <text className="dg-t dg-gn" x={x + 12} y={top + 24}>
-            {fitted(n.name, w - 24)}
-          </text>
-          <text className="dg-t dg-sub" x={x + 12} y={top + 46} data-testid={`dg-gkw-${it.id}`}>
-            {kwOf(it.sumDeviceIds)}
+        <g key="gn" data-testid={`dg-gn-${it.id}`}>
+          <title>{screenStale ? n.name : `${n.name}: ${kwOf(it.sumDeviceIds)}`}</title>
+          <text className="dg-t dg-gn" x={name.x} y={name.y}>
+            {name.lines.map((line, i) => (
+              <tspan key={i} x={name.x} dy={i ? M.nameLine : 0}>
+                {line}
+              </tspan>
+            ))}
           </text>
         </g>,
       );
       if (id) els.push(plate(id, n.name, cx, y0 + plateTopOf(it), n.icon));
       if (!single)
         els.push(<path key="bus" className="dg-bus" d={`M${it.busX1} ${it.busY}H${it.busX2}`} />);
-      els.push(
-        <T
-          key="gv"
-          x={single ? it.busX2 + 8 : it.busX2}
-          y={it.busY - 9}
-          cls="dg-bv"
-          anchor={single ? 'start' : 'end'}
-          title={screenStale ? undefined : busTitle(bv)}
-          testId={`dg-gv-${it.id}`}
-        >
-          {fmtVoltText(bv.value)}
-        </T>,
-      );
+      if (!screenStale) {
+        // under the breaker and, with a plate of its own, under that plate's status
+        const from = y0 + (id ? M.groupPlateTop + M.plateH + PLATE_MEASURES.statusBelow : 36);
+        over(
+          `${it.id}-o`,
+          `dg-gv-${it.id}`,
+          single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
+          volts(it.busDeviceIds),
+        );
+      }
     }
     return <g key={it.id}>{els}</g>;
   };
+  const drops = model.items.map(drop);
 
   return (
     <svg
@@ -511,13 +440,13 @@ const Diagram = memo(function Diagram({
       aria-label="One-line diagram"
       data-plate={size}
       data-highlight={highlightDeviceId ?? undefined}
-      style={{ '--dg-name': `${nameSize(scale)}px` } as CSSProperties}
     >
       <defs>
         <FaceplateDefs ghostId={ghostId} />
       </defs>
       {nodes}
-      {model.items.map(drop)}
+      {drops}
+      {overs}
     </svg>
   );
 });
