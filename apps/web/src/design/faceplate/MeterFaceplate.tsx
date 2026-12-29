@@ -1,25 +1,33 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import './faceplate.css';
 import { COMPACT_DIGITS, FULL_DIGITS, ghostPath, litPath } from './digits';
 import {
   ariaLabel,
+  displayName,
   fitHeader,
   fitText,
   formatRow,
+  hoverText,
   isDead,
-  valueLines,
   type PlatePriority,
   type PlateRow,
   type PlateSize,
   type PlateState,
   type RowUnit,
 } from './text';
+import { fmtNumber } from '@/shared/lib/format';
 
 export interface MeterFaceplateProps {
   name: string;
   state: PlateState;
-  /** exact text, from statusText() */
+  /** exact text; spread statusProps() for this and the next three */
   status: string;
+  /** shorter forms of the status, one per line, longest first */
+  statusShort?: string;
+  /** the alarm's text when the status does not carry it */
+  alarmText?: string;
+  /** an alarm that has ended colours no digits */
+  alarmEnded?: boolean;
   /** a counted alarm: state 'alarm', or together with a meter that has no data */
   priority?: PlatePriority;
   /** the row whose digits turn to the alarm colour (high and medium alarms) */
@@ -34,6 +42,8 @@ export interface MeterFaceplateProps {
   ghostId: string;
   /** more lines of the hover text, one per line ("Current: bad value", "1 alarm shelved") */
   notes?: string;
+  /** adds `<desc data-testid="dg-kw-<id>">` with the power as text */
+  deviceId?: number | string;
 }
 
 /** Colours of the design; `med` and `lo` of the alarm frame are --p-med and --p-lo of tokens.css. */
@@ -136,8 +146,11 @@ function Badge({
  * The meter faceplate (owner's design, direction A) as an svg group at 0,0. It only draws: no requests, no router,
  * no store. Everything inside is hidden from screen readers; the clickable parent carries `ariaLabel()`.
  */
-export function MeterFaceplate(props: MeterFaceplateProps) {
-  const { name, state, status, priority, alarmRow, size, ghostId, energyLabel, notes } = props;
+function Plate(props: MeterFaceplateProps) {
+  const { state, status, priority, size, ghostId, energyLabel, deviceId } = props;
+  const name = displayName(props.name);
+  const alarmRow = props.alarmEnded ? null : props.alarmRow;
+  const forms = [status, ...(props.statusShort ? props.statusShort.split('\n') : [])];
   const clipId = `fp-name-${useId().replaceAll(':', '')}`;
   const dead = isDead(state);
   const frame = priority ? ALARM_FRAME[priority] : C.frame;
@@ -159,7 +172,6 @@ export function MeterFaceplate(props: MeterFaceplateProps) {
           : C.green;
     return { ...shown, fill };
   };
-  const title = [name, status, ...valueLines(props), ...(notes ? [notes] : [])].join('\n');
   const compact = size === 'compact';
   const f = SIZES[size === 'full' ? 'full' : 'diagram'];
   const nameSize = compact ? 22 : f.name;
@@ -167,7 +179,7 @@ export function MeterFaceplate(props: MeterFaceplateProps) {
   // the compact plate has no status text: the name runs up to the lamp
   const header = compact
     ? { name: fitText(name, nameSize, 214 - nameX), status: '', nameRoom: 214 - nameX }
-    : fitHeader(name, status, nameSize, f.status, 362 - nameX);
+    : fitHeader(name, forms, nameSize, f.status, 362 - nameX);
   const nameText = (y: number) => (
     <>
       <clipPath id={clipId}>
@@ -314,13 +326,23 @@ export function MeterFaceplate(props: MeterFaceplateProps) {
 
   return (
     <g className="fp" data-testid="faceplate" data-state={state} data-size={size}>
-      <title>{title}</title>
+      <title>{hoverText(props)}</title>
+      {deviceId !== undefined && (
+        <desc data-testid={`dg-kw-${deviceId}`}>
+          {dead || props.kw === null || !Number.isFinite(props.kw)
+            ? '—'
+            : `${fmtNumber(props.kw, 1)} kW`}
+        </desc>
+      )}
       <g aria-hidden="true" transform={size === 'diagram' ? `scale(${DIAGRAM_SCALE})` : undefined}>
         {body}
       </g>
     </g>
   );
 }
+
+/** Memoised: give it simple values only, so that a plant redraws just the plates that changed. */
+export const MeterFaceplate = memo(Plate);
 
 /** One plate in its own `<svg>`, for normal pages. */
 export function MeterFaceplateSvg({

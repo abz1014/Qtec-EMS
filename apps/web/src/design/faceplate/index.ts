@@ -11,6 +11,7 @@ export {
   ariaLabel,
   formatRow,
   sizeForWidth,
+  statusProps,
   statusText,
   type PlateAlarm,
   type PlatePriority,

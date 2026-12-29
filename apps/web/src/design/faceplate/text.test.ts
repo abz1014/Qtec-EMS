@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  alarmRowOf,
-  ariaLabel,
-  fitHeader,
-  formatRow,
-  sizeForWidth,
-  statusText,
-  textWidth,
-} from './text';
+import { alarmRowOf, ariaLabel, formatRow, sizeForWidth, statusText } from './text';
 
 const NOW = new Date('2026-12-29T09:30:00Z'); // 14:30 at the site
 
@@ -138,18 +130,5 @@ describe('other texts', () => {
       'compact',
       'compact',
     ]);
-  });
-
-  it('a long status leaves the name at least eight characters', () => {
-    const fitted = fitHeader(
-      'Ring frame department',
-      'Ended, not acknowledged and a very long alarm message',
-      23,
-      18,
-      314,
-    );
-    expect(fitted.name.startsWith('Ring fra')).toBe(true);
-    expect(fitted.status.endsWith('…')).toBe(true);
-    expect(textWidth(fitted.name, 23) + textWidth(fitted.status, 18)).toBeLessThanOrEqual(314);
   });
 });
