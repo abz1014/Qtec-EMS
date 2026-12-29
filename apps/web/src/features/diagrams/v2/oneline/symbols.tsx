@@ -34,6 +34,15 @@ export const EQUIPMENT_SIZE: Record<EquipmentKind, { w: number; h: number }> = {
   solar: { w: 160, h: 130 },
   generator: { w: 160, h: 120 },
 };
+/**
+ * How far right of its centre line each drawing really reaches at half its height, where a wire leaves it: the
+ * tower's right leg, the solar panel's slanted edge, the generator's cabinet.
+ */
+export const EQUIPMENT_EDGE: Record<EquipmentKind, number> = {
+  utility: 11,
+  solar: 55,
+  generator: 64,
+};
 /** The breaker's box at scale 1: connected at the middle of its short sides. */
 export const BREAKER = { w: 24, h: 44 };
 /** The transformer's box at scale 1, connected the same way. */

@@ -8,7 +8,7 @@ import { SMALL_PLATES, type SmallPlateSize } from '@/design/faceplate';
 import { outsideWidth } from '@/design/faceplate/text';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { busTitleText, supplyKind, supplyLines, transformerLines } from './labels';
-import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
+import { BREAKER, EQUIPMENT_EDGE, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
 
 /**
  * One-line diagram auto-layout (port of the mockup's `js/views/sld-layout.js`). Pure geometry over the
@@ -798,7 +798,7 @@ function headBeside(p: Plan, cx: number, at: Levels): OlHead {
     const picCx = x + c.picture / 2;
     head.picture = { cx: picCx, y: midY - picH / 2, k };
     head.supplyLabel = { x: picCx, y: under(picH), anchor: 'middle' };
-    from = picCx + (EQUIPMENT_SIZE[kind].w * k) / 2;
+    from = picCx + EQUIPMENT_EDGE[kind] * k;
   }
   x += c.picture;
   if (transformer) {
@@ -1079,10 +1079,20 @@ function sharedBus(plans: Plan[], labelW: number, bare: boolean, y: number, ctx:
       loads: plan === loaded ? loads : null,
     };
   });
+  // the name of a picture that several branches share ends right of their middle (size L: inside `width`)
+  const shared =
+    ctx.m === MEASURES.l
+      ? []
+      : sources.flatMap((p, i) =>
+          p.spec.drawsUtility && p.fed > 1
+            ? [(cxs[i]! + cxs[i + p.fed - 1]!) / 2 + p.supplyRight]
+            : [],
+        );
   const right = Math.max(
     ctx.m === MEASURES.l ? width - m.pad : busX2,
     loads?.end ?? 0,
     ...placedPlans.map((p) => p.x1),
+    ...shared,
   );
   return { plans: placedPlans, busX1, busX2, named: null, right };
 }

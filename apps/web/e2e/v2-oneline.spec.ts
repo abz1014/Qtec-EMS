@@ -62,6 +62,8 @@ function read(svg: Locator) {
       ends?: [number, number][];
       /** or one wire's end anywhere at its edge */
       joined?: boolean;
+      /** a source's picture: whether paint of the drawing is at a screen point, and its screen px per unit */
+      art?: { at: (x: number, y: number) => boolean; px: number };
     };
     const things: Thing[] = [];
     const add = (kind: Thing['kind'], name: string, box: DOMRect) =>
@@ -114,7 +116,18 @@ function read(svg: Locator) {
     for (const s of el.querySelectorAll('g.dg-equipment')) {
       const box = s.getBoundingClientRect();
       const name = `${s.getAttribute('data-kind')} picture`;
-      things.push({ kind: 'symbol', name, box, joined: true });
+      const shapes = [...s.querySelectorAll<SVGGeometryElement>('path, rect, circle')];
+      const painted = (x: number, y: number) =>
+        shapes.some((e) => {
+          const p = new DOMPoint(x, y).matrixTransform(e.getScreenCTM()!.inverse());
+          const style = getComputedStyle(e);
+          return (
+            (style.fill !== 'none' && e.isPointInFill(p)) ||
+            (style.stroke !== 'none' && e.isPointInStroke(p))
+          );
+        });
+      const art = { at: painted, px: (s as SVGGElement).getScreenCTM()!.a };
+      things.push({ kind: 'symbol', name, box, joined: true, art });
       for (const t of s.querySelectorAll('text')) {
         const r = t.getBoundingClientRect();
         const mid = r.y + r.height / 2;
@@ -186,12 +199,34 @@ function read(svg: Locator) {
         for (const t of things) {
           // a wire ends at the edge of its plate or symbol: only what goes further in counts
           const in_ = t.kind === 'words' ? 0 : t.kind === 'plate' ? 1 : 2 * at.d;
-          const b = new DOMRect(
+          let b = new DOMRect(
             t.box.x + in_,
             t.box.y + in_,
             t.box.width - 2 * in_,
             t.box.height - 2 * in_,
           );
+          // a wire that leaves a source's picture at its right starts on what is drawn there, inside the
+          // picture's box, and nothing of the drawing lies further right along it
+          const from = at.e + at.a * px;
+          const leaves =
+            !!t.art &&
+            cmd === 'H' &&
+            x > px &&
+            y0 > t.box.top &&
+            y0 < t.box.bottom &&
+            from > t.box.left &&
+            from <= t.box.right + 0.5;
+          if (leaves) {
+            const { at: painted, px: unit } = t.art!;
+            if (!painted(from - 0.5 * unit, y0))
+              faults.push(`wire ${d} starts beside the drawing of ${t.name}`);
+            for (let dx = 3 * unit; from + dx < t.box.right; dx += unit)
+              if (painted(from + dx, y0)) {
+                faults.push(`wire ${d} starts inside the drawing of ${t.name}`);
+                break;
+              }
+            b = new DOMRect(b.x, b.y, from - b.x, b.height);
+          }
           // the line through a meter in series with it (main meter, an area's own meter): it enters the middle
           // of the top, leaves the middle of the bottom and is painted under the opaque plate, so is not seen
           const inSeries =
@@ -731,23 +766,49 @@ test.describe('v2 one-line diagram', () => {
 
         // the library panel changes the card; a phone has none to close
         const collapse = page.getByRole('button', { name: 'Collapse library panel' });
+        const expand = page.getByRole('button', { name: 'Expand library panel' });
         if (!(await collapse.isVisible())) {
           expect(w, 'no library panel to close').toBe(390);
           return;
         }
+        const scrolls = async () => {
+          const c = await inCard(svg);
+          return c.right + c.down;
+        };
+        const openScroll = await scrolls();
         await collapse.click();
-        await expect(page.getByRole('button', { name: 'Expand library panel' })).toBeVisible();
+        await expect(expand).toBeVisible();
         await checkDrawing(svg, 11, `${what}, ${w}px, library closed`);
-        const closed = await settled(svg);
+        let closed = await settled(svg);
         // more room never gives the smaller plate
         expect(RANK.indexOf(closed.plate!)).toBeGreaterThanOrEqual(RANK.indexOf(opened.plate!));
+        let before = opened;
+        if (w === 1366) {
+          // At 1366x768 the card is within SPARE (24 px) of a better drawing, so the one on screen is kept
+          // (no jumping while a window is resized): closed, a head above would have only 16 x 11 px to spare
+          // (one transformer); reopened, the kept drawing scrolls 30 px where the best one scrolls 14 (two).
+          // What is kept must still be whole: on the card when closed, at most SPARE more to scroll after.
+          expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
+          await expand.click();
+          await expect(collapse).toBeVisible();
+          await checkDrawing(svg, 11, `${what}, ${w}px, library reopened`);
+          expect(await scrolls()).toBeLessThanOrEqual(openScroll + 24);
+          // so what one window gives however one came to it is asked outside that band
+          await page.setViewportSize({ width: 1440, height: 900 });
+          await page.reload();
+          await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
+          before = await settled(svg);
+          await collapse.click();
+          await expect(expand).toBeVisible();
+          closed = await settled(svg);
+        }
         // the same window and panel give the same drawing, however one came to it
         await page.reload();
         await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
         expect((await settled(svg)).meters).toEqual(closed.meters);
-        await page.getByRole('button', { name: 'Expand library panel' }).click();
-        await expect.poll(async () => (await layoutOf(svg)).meters).toEqual(opened.meters);
-        expect((await settled(svg)).plate).toBe(opened.plate);
+        await expand.click();
+        await expect.poll(async () => (await layoutOf(svg)).meters).toEqual(before.meters);
+        expect((await settled(svg)).plate).toBe(before.plate);
       });
 
       test(`at ${w}px Tab goes from the main meter area by area, ${what}`, async ({ page }) => {

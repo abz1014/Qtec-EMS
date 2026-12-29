@@ -14,7 +14,13 @@ import {
 } from './layout';
 import type { MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
-import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER, type EquipmentKind } from './symbols';
+import {
+  BREAKER,
+  EQUIPMENT_EDGE,
+  EQUIPMENT_SIZE,
+  TRANSFORMER,
+  type EquipmentKind,
+} from './symbols';
 import { flat, tree, twoBranch } from './testTree';
 
 type Spec = Parameters<typeof tree>[0][number];
@@ -213,8 +219,11 @@ function drawn(svg: SVGSVGElement) {
   });
   const pictures = all('.dg-equipment').map((g, i) => {
     const at = placing(g);
-    const size = EQUIPMENT_SIZE[g.getAttribute('data-kind') as EquipmentKind];
-    return rect(`supply ${i}`, at.x, at.y, size.w * at.k, size.h * at.k);
+    const kind = g.getAttribute('data-kind') as EquipmentKind;
+    const size = EQUIPMENT_SIZE[kind];
+    // where a wire leaves the drawing at its right, at half its height
+    const edge = at.x + (size.w / 2 + EQUIPMENT_EDGE[kind]) * at.k;
+    return { ...rect(`supply ${i}`, at.x, at.y, size.w * at.k, size.h * at.k), edge };
   });
   // the voltage arrow beside a main meter: a box of 26, made smaller about its corner
   const arrows = all('.dg-trend rect').map((e, i) => {
@@ -316,8 +325,15 @@ function faults(model: OneLineModel, svg: SVGSVGElement): string[] {
     for (const b of breakers)
       if (hits(line, b) && (b.lying ? w.y0 !== w.y1 : w.x0 !== w.x1))
         out.push(`wire ${w.x0},${w.y0} through ${b.id}`);
-    // a wire ends at a symbol's side: it does not run on inside it
-    for (const s of [...breakers, ...transformers, ...pictures, ...arrows])
+    // a wire ends at a symbol's side: it does not run on inside it. A source's picture is reached at the edge of
+    // what is drawn at its half height, which is inside its box
+    const sides = pictures.map((p) => {
+      if (w.y0 !== w.y1 || Math.abs(w.y0 - (p.y0 + p.y1) / 2) > 0.5 || w.x0 < p.x0 || w.x0 > p.x1)
+        return p;
+      if (Math.abs(w.x0 - p.edge) > 0.5) out.push(`wire ${w.x0},${w.y0} off the edge of ${p.id}`);
+      return { ...p, x1: p.edge };
+    });
+    for (const s of [...breakers, ...transformers, ...sides, ...arrows])
       if (
         Math.min(line.x1, s.x1) - Math.max(line.x0, s.x0) > 1.5 &&
         Math.min(line.y1, s.y1) - Math.max(line.y0, s.y0) > 1.5
