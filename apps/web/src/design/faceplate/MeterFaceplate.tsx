@@ -21,6 +21,7 @@ import {
   hoverText,
   isDead,
   minNameWidth,
+  textWidth,
   type PlatePriority,
   type PlateRow,
   type PlateSize,
@@ -337,17 +338,19 @@ function Plate(props: MeterFaceplateProps) {
         />
         {icon}
         {nameText(34)}
-        <text
-          data-part="status"
-          x={362}
-          y={33}
-          fontSize={f.status}
-          fontWeight={500}
-          textAnchor="end"
-          fill={C.status}
-        >
-          {header.status}
-        </text>
+        {props.statusInHeader && (
+          <text
+            data-part="status"
+            x={362}
+            y={33}
+            fontSize={f.status}
+            fontWeight={500}
+            textAnchor="end"
+            fill={C.status}
+          >
+            {header.status}
+          </text>
+        )}
         {priority && <Badge priority={priority} cx={31} cy={26} r={11} fontSize={17} />}
         <Lamp cx={374} cy={28} colour={lamp} hollow={state === 'late'} />
         <rect x={14} y={48} width={372} height={3} fill={C.teal} />
@@ -385,7 +388,8 @@ function Plate(props: MeterFaceplateProps) {
         })}
         <text
           data-part="energy-label"
-          x={28}
+          // "Shift, partial" starts further left, so that it ends inside its panel
+          x={Math.min(28, 127 - textWidth(energyLabel, f.shift))}
           y={238}
           fontSize={f.shift}
           fontWeight={500}
