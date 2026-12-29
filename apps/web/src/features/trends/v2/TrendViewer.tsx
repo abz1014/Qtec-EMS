@@ -6,7 +6,14 @@ import { usePeriodCut, useSiteSettings, useTodayLabel } from '@/shared/api/queri
 import { useIncomerDemand } from '../useIncomerDemand';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { feederNotesUnder } from '@/shared/hierarchy/resolveSources';
-import { alignBatch, emptyMessage, LIVE_MS, useLiveTrendBatch, useNow } from './batch';
+import {
+  alignBatch,
+  emptyMessage,
+  LIVE_MS,
+  NO_SINGLE_LINE,
+  useLiveTrendBatch,
+  useNow,
+} from './batch';
 import {
   axisLabel,
   fmtDateTime,
@@ -201,6 +208,15 @@ export function TrendViewer({ def }: { def: SystemTrend }) {
         csvDisabled={!hasData}
       />
       <Legend items={legend} />
+      {hasData &&
+        tagged.map((s, i) => {
+          const why = NO_SINGLE_LINE[aligned.errors[i] ?? ''];
+          return why ? (
+            <p key={s.name} className="trends-warn">
+              {s.name}: {why}
+            </p>
+          ) : null;
+        })}
       {(lost ? lost.isError : q.isError) ? (
         <div className="g-error" role="alert">
           Trend data could not be loaded.
