@@ -38,7 +38,7 @@ function stub(
   energy: (from: number, siteId: string) => Reply<Meter[]>,
   rules: CalendarRule[] | (() => Reply<CalendarRule[]>) = [DEFAULT_CALENDAR_RULE],
   calendarHeld?: Promise<void>,
-  sites: () => Response = () =>
+  sites: () => Response | Promise<Response> = () =>
     json([
       { id: 's1', name: 'Plant' },
       { id: 's2', name: 'Annex' },
@@ -529,6 +529,54 @@ describe('useShiftEnergy, further cases', () => {
     act(() => focusManager.setFocused(true));
     await tick();
     expect([asked.length, asked.calendarAsked.length]).toEqual([before[0]! + 1, before[1]! + 1]);
+  });
+
+  it('does not ask for the list of sites again once it has been read', async () => {
+    let reads = 0;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => {
+        reads++;
+        return json([{ id: 's1', name: 'Plant' }]);
+      },
+    );
+    run(at('10:00:00'));
+    await tick();
+    await tick(4 * MINUTE);
+    expect(reads).toBe(1);
+  });
+
+  it('stays in error while a list of sites that was never read is asked again', async () => {
+    let reads = 0;
+    stub(
+      () => one(5),
+      [DEFAULT_CALENDAR_RULE],
+      undefined,
+      () => (reads++ === 0 ? json({ message: 'no' }, 500) : new Promise<Response>(() => undefined)),
+    );
+    const { result, seen } = run(at('10:00:00'));
+    await tick();
+    nothing(result.current, 'error');
+    seen.length = 0;
+    await tick(MINUTE);
+    expect(reads).toBe(2);
+    for (const r of seen) nothing(r, 'error');
+    nothing(result.current, 'error');
+  });
+
+  it('marks "partial" anew when a new answer brings the same figures', async () => {
+    stub(() => [{ deviceId: 'm1', total: 5, coverage: 0.89 }]);
+    // the first hour settles at 07:10, between the two answers
+    vi.setSystemTime(at('07:09:30'));
+    const { result } = run(at('07:09:30'));
+    await tick();
+    const first = result.current.byDevice;
+    expect(first.get('m1')!.partial).toBe(false);
+    await tick(MINUTE);
+    expect(result.current.byDevice).not.toBe(first);
+    expect(result.current.byDevice.get('m1')!.partial).toBe(true);
   });
 
   it('hands on the same figures while nothing new has arrived', async () => {

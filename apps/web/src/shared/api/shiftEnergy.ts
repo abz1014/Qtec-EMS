@@ -155,9 +155,9 @@ export function useShiftEnergy(now: number): ShiftEnergy {
   }, [q.data, q.dataUpdatedAt, start]);
 
   if (halfHour) return { shift, byDevice: NONE, state: 'half_hour' };
-  // a failed read again keeps the old answer in the cache: it is not shown
   // the answer left in memory from an earlier visit of the page: not shown, and no error before the first new one
   if (tooOld && !q.isFetchedAfterMount) return { shift, byDevice: NONE, state: 'loading' };
+  // a failed read again keeps the old answer in the cache: it is not shown
   if (noCalendar || noSites || q.isError || tooOld)
     return { shift, byDevice: NONE, state: 'error' };
   if (!shift || !q.data) return { shift, byDevice: NONE, state: 'loading' };
