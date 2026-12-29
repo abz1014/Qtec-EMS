@@ -10,7 +10,6 @@ import {
   nameWidth,
   overlappingLeaves,
   plateSizeFor,
-  plateTopOf,
   type Box,
   type OneLineModel,
 } from './layout';

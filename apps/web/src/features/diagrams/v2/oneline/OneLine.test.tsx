@@ -496,7 +496,7 @@ describe('no loose values on the drawing', () => {
     const summed = titles(svg, 'dg-bus-').filter((t) => t.includes('Sum:'));
     const plain = spec.filter((n) => n.kind === 'transformer').length || 1;
     expect(summed).toHaveLength(
-      plain - spec.filter((n) => n.total && n.parent.startsWith('x')).length,
+      plain - spec.filter((n) => n.total && n.parent?.startsWith('x')).length,
     );
   });
 
