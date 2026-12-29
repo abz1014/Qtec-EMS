@@ -171,6 +171,16 @@ describe('plateData', () => {
     });
   });
 
+  it('tells no overcurrent percentage from the last current of a meter without data', () => {
+    const stale = data(on(), badge(), { screenStale: true });
+    expect([stale.status, stale.alarmText]).toEqual([
+      'Screen not updating',
+      'Average current high',
+    ]);
+    const off = data(on({ online: false, lastSeen: '2026-12-29T08:47:00Z' }), badge());
+    expect([off.status, off.alarmText]).toEqual(['Comm lost since 13:47', 'Average current high']);
+  });
+
   it('says how many alarms are shelved', () => {
     expect(data(on(), undefined, { shelved: new Map([['m', 1]]) }).notes).toBe('1 alarm shelved');
     const a = (id: string, shelvedUntil: string | null, priority = 'high') =>

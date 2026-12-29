@@ -19,7 +19,10 @@ export interface PlateData {
   statusColour: string;
   /** Shorter forms of the status, for a plate without the room. */
   statusShort: string;
-  /** The alarm's text when the status says something else (no data). */
+  /**
+   * Which alarm it is, where the status does not say it: a live "Overcurrent n%", an ended alarm, and every
+   * alarm of a meter without data.
+   */
   alarmText?: string;
   alarmEnded: boolean;
   priority?: PlatePriority;
@@ -87,7 +90,15 @@ export function plateData(deviceId: string, ctx: PlateContext): PlateData {
     now: new Date(ctx.now),
     screenStale: ctx.screenStale,
     ...(badge
-      ? { alarm: plateAlarm(badge.lead, badge.count, l, badge.priority as PlatePriority) }
+      ? {
+          // a meter without current data has no live current: no percentage from the last one read
+          alarm: plateAlarm(
+            badge.lead,
+            badge.count,
+            dead ? undefined : l,
+            badge.priority as PlatePriority,
+          ),
+        }
       : {}),
   });
 

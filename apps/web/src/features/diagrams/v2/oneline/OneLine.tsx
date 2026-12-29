@@ -855,10 +855,12 @@ export function OneLine({
                   </div>
                 ))}
                 <div>
-                  {tipData.energyLabel === 'This shift'
-                    ? 'Energy this shift'
-                    : 'Energy, shift partial'}{' '}
-                  <span>{tipData.kwh === null ? '—' : `${fmtNumber(tipData.kwh, 1)} kWh`}</span>
+                  Energy this shift{' '}
+                  <span>
+                    {tipData.kwh === null
+                      ? '—'
+                      : `${fmtNumber(tipData.kwh, 1)} kWh${tipData.energyLabel === 'Shift, partial' ? ', partial' : ''}`}
+                  </span>
                 </div>
                 {energy.shift && <div className="dg-tip-h">{shiftText(energy)}</div>}
               </>

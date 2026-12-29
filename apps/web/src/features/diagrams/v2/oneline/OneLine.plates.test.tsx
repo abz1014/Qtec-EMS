@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { layoutOneLine, M } from './layout';
-import type { MeterLive } from './model';
+import type { LeadingAlarm, MeterLive } from './model';
 import { OneLine, type OneLineProps } from './OneLine';
 import { tree, twoBranch } from './testTree';
 
@@ -107,6 +107,91 @@ describe('faceplates in the one-line (FP-5)', () => {
     expect(tip.textContent).toContain('Shift A since 06:00');
     fireEvent.blur(meter(container, 'd-m1-1'));
     expect(tip.textContent).toBe('');
+  });
+
+  const tipOf = (props: Partial<OneLineProps>) => {
+    const { container } = render(<OneLine {...base(props)} />);
+    fireEvent.focus(meter(container, 'd-m1-1'));
+    const tip = screen.getByRole('tooltip', { hidden: true });
+    const line = (start: string) =>
+      [...tip.querySelectorAll('div')]
+        .map((d) => d.textContent!)
+        .filter((t) => t.startsWith(start));
+    return { line, text: tip.textContent! };
+  };
+
+  it.each([
+    ['partial', 2884.15, 'Energy this shift 2,884.2 kWh, partial'],
+    ['partial without a value', null, 'Energy this shift —'],
+  ])('writes the energy of a %s shift in the hover box as the plate says it', (_c, kwh, said) => {
+    const energy: ShiftEnergy = {
+      shift: null,
+      byDevice: new Map([['d-m1-1', { kwh, coverage: 0.82, partial: true }]]),
+      state: 'ready',
+    };
+    expect(tipOf({ energy }).line('Energy this')).toEqual([said]);
+  });
+
+  const alarmed = (over: Partial<LeadingAlarm> = {}): OneLineProps['badges'] =>
+    new Map([
+      [
+        'd-m1-1',
+        {
+          priority: 'high',
+          letter: 'H',
+          count: 1,
+          lead: {
+            id: 'a',
+            priority: 'high',
+            message: 'Average current high',
+            ruleType: 'threshold',
+            tagKey: 'i_avg',
+            direction: 'high',
+            state: 'active',
+            acknowledged: false,
+            startedAt: '2026-12-29T08:00:00Z',
+            lastValue: 636,
+            peakValue: 640,
+            threshold: 600,
+            unit: 'A',
+            ...over,
+          },
+        },
+      ],
+    ]);
+  const current: MeterLive = { ...on(10), iAvg: 636, currents: { i_avg: 636 } };
+  const gone: MeterLive = { ...current, online: false, lastSeen: '2026-12-29T08:47:00Z' };
+  // a limit nobody is above: an alarm on current that is not a high-current one
+  const normal = { threshold: null };
+  const ended = { state: 'cleared' as const };
+  const lost = 'Status Comm lost since 13:47';
+  const stale = 'Status Screen not updating';
+  const named = ['Alarm Average current high'];
+
+  it.each([
+    ['a normal live alarm', current, normal, false, 'Status Average current high', []],
+    ['a live overcurrent', current, {}, false, 'Status Overcurrent 106%', named],
+    ['an ended alarm', current, ended, false, 'Status Ended, not acknowledged', named],
+    ['no data and a normal alarm', gone, normal, false, lost, named],
+    ['no data and a high-current alarm', gone, {}, false, lost, named],
+    [
+      'no data and an ended alarm',
+      gone,
+      ended,
+      false,
+      lost,
+      ['Alarm Average current high, ended, not acknowledged'],
+    ],
+    ['a stale screen and an alarm', current, {}, true, stale, named],
+  ])('names the alarm once in the hover box: %s', (_c, l, over, screenStale, status, alarm) => {
+    const tip = tipOf({
+      live: new Map([['d-m1-1', l]]),
+      badges: alarmed(over),
+      screenStale,
+    });
+    expect(tip.line('Status')).toEqual([status]);
+    expect(tip.line('Alarm ')).toEqual(alarm);
+    expect(tip.text.split('Average current high').length - 1).toBe(1);
   });
 
   it('says what is live in the footer', () => {
