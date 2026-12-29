@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   COVERAGE_LOSS_MIN,
@@ -6,7 +6,7 @@ import {
   needsSubHourData,
   shiftAt,
 } from '@qtech-ems/contracts';
-import { useActiveSite, useSites } from '@/shared/site';
+import { sitesKey, useActiveSite } from '@/shared/site';
 import { api } from './client';
 import { productionCalendarKey } from './queries';
 
@@ -92,7 +92,15 @@ function useTooOld(arrivedAt: number): boolean {
  */
 export function useShiftEnergy(now: number): ShiftEnergy {
   const { siteId } = useActiveSite();
-  const sitesFailed = useSites().isError;
+  // the same list as `useActiveSite` reads; asked again from here only while it has never been read
+  const sites = useQuery({
+    queryKey: sitesKey,
+    queryFn: ({ signal }) => api.sites(signal),
+    staleTime: 5 * 60_000,
+    refetchInterval: (query) => (query.state.data ? false : REFETCH_MS),
+  });
+  // a later read that fails leaves the list in memory, and the figures with it
+  const noSites = !sites.data && sites.errorUpdateCount > 0;
   // the calendar is read here as well: the shared read never repeats, and stands in the built-in shifts on failure
   const calendar = useQuery({
     queryKey: productionCalendarKey(siteId ?? null),
@@ -101,6 +109,7 @@ export function useShiftEnergy(now: number): ShiftEnergy {
     staleTime: 60_000,
     retry: false,
     refetchInterval: (query) => (query.state.data ? CALENDAR_REFETCH_MS : REFETCH_MS),
+    refetchOnWindowFocus: true,
   });
   // never read and failed: no shift of ours may stand in for the site's (also while it is asked again)
   const noCalendar = !calendar.data && calendar.errorUpdateCount > 0;
@@ -129,21 +138,28 @@ export function useShiftEnergy(now: number): ShiftEnergy {
       ),
     enabled: !!siteId && !!shift && !halfHour,
     refetchInterval: REFETCH_MS,
+    refetchOnWindowFocus: true,
     // no placeholderData: the last shift's figures must never stand under the new shift's name
   });
   const tooOld = useTooOld(q.dataUpdatedAt);
+  const start = shift?.start;
+  const read = useMemo(() => {
+    if (!q.data || start === undefined) return NONE;
+    return new Map(
+      q.data.devices.map((d) => {
+        const coverage = d.coverage ?? null;
+        const partial = isShiftPartial(coverage, start, q.dataUpdatedAt);
+        return [d.deviceId, { kwh: d.total, coverage, partial }] as const;
+      }),
+    );
+  }, [q.data, q.dataUpdatedAt, start]);
 
   if (halfHour) return { shift, byDevice: NONE, state: 'half_hour' };
   // a failed read again keeps the old answer in the cache: it is not shown
-  if (noCalendar || sitesFailed || q.isError || tooOld)
+  // the answer left in memory from an earlier visit of the page: not shown, and no error before the first new one
+  if (tooOld && !q.isFetchedAfterMount) return { shift, byDevice: NONE, state: 'loading' };
+  if (noCalendar || noSites || q.isError || tooOld)
     return { shift, byDevice: NONE, state: 'error' };
   if (!shift || !q.data) return { shift, byDevice: NONE, state: 'loading' };
-  const byDevice = new Map(
-    q.data.devices.map((d) => {
-      const coverage = d.coverage ?? null;
-      const partial = isShiftPartial(coverage, shift.start, q.dataUpdatedAt);
-      return [d.deviceId, { kwh: d.total, coverage, partial }] as const;
-    }),
-  );
-  return { shift, byDevice, state: 'ready' };
+  return { shift, byDevice: read, state: 'ready' };
 }
