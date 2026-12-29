@@ -6,6 +6,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/compon
 import { LegacyGridContainLabel } from 'echarts/features';
 import { mergeOption, optionEqual } from './mergeOption';
 import { PRESET_BUILDERS, PRESET_MODULES, type EchartsModule, type PresetName } from './registry';
+import { keepTopLabel } from './topLabel';
 import type { PresetChartProps } from './PresetChart';
 
 echarts.use([
@@ -115,7 +116,7 @@ export default function PresetChartCore(props: PresetChartProps) {
     const chart = inst.current;
     if (!chart || ready !== preset) return;
     const build = PRESET_BUILDERS[preset] as (d: unknown) => Record<string, unknown>;
-    chart.setOption(mergeOption(build(data), option), true);
+    chart.setOption(keepTopLabel(mergeOption(build(data), option)), true);
   }, [ready, preset, data, option]);
 
   if (failed)

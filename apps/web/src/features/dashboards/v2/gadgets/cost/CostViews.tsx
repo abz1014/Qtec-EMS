@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   bucketStarts,
   coverageNote,
+  isNoMoneyNote,
   type CostBucket,
   type CostComponents,
   type CostResponse,
@@ -38,6 +39,9 @@ interface ViewProps {
 }
 
 const NO_AMOUNT = 'No cost could be computed for this period.';
+/** Why there is no amount: the API's own sentence where an incomer is missing (it names the area). */
+const noAmount = (cost: CostResponse | undefined) =>
+  cost?.warnings.filter(isNoMoneyNote).join(' ') || NO_AMOUNT;
 const NO_SOURCE = 'The selected sources have no meters in the hierarchy to price.';
 const PREVIEW_CSV = 'Preview — sample values';
 /** Shown in the tooltip and the table when a bucket has energy for only some of its hours. */
@@ -221,7 +225,7 @@ export function DayCostView({
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
   if (!cost || !buckets || buckets.length === 0 || buckets.every((b) => b.total === null))
-    return <EnState kind="empty" message={NO_AMOUNT} />;
+    return <EnState kind="empty" message={noAmount(cost)} />;
   const C = readPresetColors();
   const clearance = noteClearance(cost);
   const data = {
@@ -284,7 +288,7 @@ export function ComponentCostView({ doc, preset, sources, fallback }: ViewProps)
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
   if (!cost || !totals || totals.total === null)
-    return <EnState kind="empty" message={NO_AMOUNT} />;
+    return <EnState kind="empty" message={noAmount(cost)} />;
   const C = readPresetColors();
   return (
     <Wrapped cost={cost}>
@@ -414,7 +418,7 @@ export function AreaCostView({ doc, preset, sources, fallback }: ViewProps) {
   if (state?.kind === 'error')
     return <EnState kind="error" message={state.message} onRetry={state.retry} />;
   if (!total.data || !model || model.rows.length === 0)
-    return <EnState kind="empty" message={NO_AMOUNT} />;
+    return <EnState kind="empty" message={noAmount(total.data)} />;
   const C = readPresetColors();
   const overText =
     model.overBy === null

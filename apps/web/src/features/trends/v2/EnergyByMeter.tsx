@@ -35,6 +35,7 @@ import {
 } from './model';
 import { csvNum, Legend, saveCsv, Toolbar, withNote, type CsvData } from './parts';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
+import { feederNotesOf } from '@/shared/hierarchy/resolveSources';
 import { builderMeters, deviceCoverage, energyGrid, stackSources, subtreeMeters } from './stack';
 import { trendStackedOption } from './trendOption';
 
@@ -173,7 +174,10 @@ export function EnergyByMeter({
     [view, grain, range],
   );
   const [heldText, setHeldText] = useState<string | null>(null);
-  const csv = (): CsvData => withNote(table(), heldText);
+  // a bar of an area that lost its incomer is its feeders' sum (F-11)
+  const feeders = h.index ? feederNotesOf(sources, h.index) : [];
+  const csv = (): CsvData =>
+    withNote(table(), [heldText, ...feeders].filter(Boolean).join(' ') || null);
   const table = (): CsvData => ({
     filename: `energy-by-meter-${range.id}-${grain}`,
     headers: ['Time', ...view.rows.map((r) => `${r.name} (kWh)`)],
@@ -211,6 +215,11 @@ export function EnergyByMeter({
           </span>
         }
       />
+      {feeders.length > 0 && (
+        <p className="trends-warn" role="note" data-testid="incomer-note">
+          {feeders.join(' ')}
+        </p>
+      )}
       {(notes.length > 0 || legacy.notes.length > 0 || narrowed) && (
         <div className="trends-warn" role="status">
           {[...notes, ...legacy.notes].map((n) => (

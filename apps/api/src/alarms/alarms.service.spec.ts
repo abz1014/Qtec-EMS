@@ -149,6 +149,48 @@ describe('covering incomers (demand sum)', () => {
     );
     expect(r.coveringTotals(nested, null)).toEqual(['inc']);
   });
+  describe('a missing incomer', () => {
+    // two transformers, each with its incomer and a feeder that has its own Total; below the first, a third level
+    const nodes = [
+      node('site', null, 'site'),
+      node('t1', 'site', 'transformer'),
+      node('i1', 't1', 'meter', { deviceId: 'm1', isTotal: true }),
+      node('a1', 't1', 'area'),
+      node('a1tot', 'a1', 'meter', { deviceId: 'a1', isTotal: true }),
+      node('sub', 'a1', 'feeder'),
+      node('subtot', 'sub', 'meter', { deviceId: 'sub', isTotal: true }),
+      node('t2', 'site', 'transformer'),
+      node('i2', 't2', 'meter', { deviceId: 'm2', isTotal: true }),
+      node('a2', 't2', 'feeder'),
+      node('a2tot', 'a2', 'meter', { deviceId: 'f2', isTotal: true }),
+    ];
+    const without = (...out: string[]) => {
+      const all = ['m1', 'a1', 'sub', 'm2', 'f2'];
+      const d = dir(
+        nodes,
+        all.filter((id) => !out.includes(id)),
+      ) as object;
+      return { ...d, retiredIds: out } as never;
+    };
+    const lost = (name: string) => ({
+      ids: [],
+      mode: 'sum',
+      unresolved: `incomer "${name}" is disabled or retired`,
+    });
+    it('one of two incomers gone: no figure, never the other one plus feeders', () => {
+      expect(r.demandSources(without('m2'), null, undefined)).toEqual(lost('i2'));
+      expect(r.demandSources(without('m2'), 't2', undefined)).toEqual(lost('i2'));
+      expect(r.coveringTotals(without('m2'), 't1')).toEqual(['m1']);
+    });
+    it('a retired feeder below a live incomer changes nothing', () => {
+      expect(r.coveringTotals(without('f2', 'a1', 'sub'), null)).toEqual(['m1', 'm2']);
+    });
+    it('three levels: only what measures the rule node counts', () => {
+      expect(r.coveringTotals(without('a1'), null)).toEqual(['m1', 'm2']);
+      expect(r.demandSources(without('a1'), 'a1', undefined)).toEqual(lost('a1tot'));
+      expect(r.coveringTotals(without('a1'), 'sub')).toEqual(['sub']);
+    });
+  });
   it('leaves a retired incomer out', () => {
     const nodes = [
       node('site', null, 'site'),

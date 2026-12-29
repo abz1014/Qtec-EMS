@@ -13,6 +13,7 @@ import {
   inPlaceGap,
   metersBefore,
   nodesAt,
+  successorsAsTotals,
   placeCuts,
   placeSegments,
   retiredIdsForWindow,
@@ -172,6 +173,9 @@ export class DemandService {
     // as it was
     const stored = await this.replacements.list(siteId);
     const links = stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    // a successor beside the old meter's node holds its Total
+    const off = new Set(devices.filter((d) => !d.enabled).map((d) => d.id));
+    const tree = successorsAsTotals(nodes, links, off);
     const meters = new Map(devices.map((d) => [d.id, d]));
     // a meter asked for by id: an old one is only that meter, the newest one is its place with the
     // history
@@ -200,7 +204,7 @@ export class DemandService {
         const utility = there !== undefined ? [there] : [];
         return { start, end, gap, src: { utility, excluded: [], unmetered: [], mixed: [] } };
       }
-      const at = nodesAt(nodes, links, meters, start, end);
+      const at = nodesAt(tree, links, meters, start, end);
       for (const d of [...at.standing, ...at.gaps]) retired.delete(d);
       // a meter standing in for a later one is no "retiring" total: a total retired beside the
       // place keeps its turn
@@ -230,7 +234,7 @@ export class DemandService {
     // every meter the scope has ever expected, also one retired before the range: see the first reading below
     const ever = [
       ...new Set([
-        ...sourcesOf(scope, nodes, new Set(), retiring).utility,
+        ...sourcesOf(scope, tree, new Set(), retiring).utility,
         ...parts.flatMap((p) => p.src.utility),
       ]),
     ];

@@ -13,6 +13,8 @@ import {
   type HierarchyKind,
   type MeterCoverage,
   SUB_HOUR_DAY_START_MESSAGE,
+  isFromFeedersNote,
+  isStoppedNote,
 } from '@qtech-ems/contracts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -273,6 +275,9 @@ export function EnergyPage() {
     return i < 0 ? 'transparent' : (palette.series[i % palette.series.length] ?? palette.brand);
   };
   const hasData = !!model && model.rows.length > 0;
+  const incomerLines = [...new Set(node.data?.warnings ?? [])].filter(
+    (w) => isFromFeedersNote(w) || isStoppedNote(w),
+  );
   const refreshing = node.isFetching && !node.isPending;
   // Total in range: the Total meter (or the sum of the top-level nodes without one) when every
   // meter is shown; the sum of the chosen meters otherwise. Never the Total plus its own feeders.
@@ -576,6 +581,12 @@ export function EnergyPage() {
         />
       ) : (
         <>
+          {/* the API says where a total is the feeders' sum, or stops at a retirement date (F-11) */}
+          {incomerLines.length > 0 && (
+            <p className="text-xs text-muted" role="note" data-testid="incomer-note">
+              {incomerLines.join(' ')}
+            </p>
+          )}
           <Panel aria-label="Key figures">
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 lg:grid-cols-4">
               <div>
