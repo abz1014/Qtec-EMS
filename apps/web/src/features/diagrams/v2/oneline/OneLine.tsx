@@ -13,7 +13,7 @@ import type { AlarmDto } from '@qtech-ems/contracts';
 import { SLD_SVG, type SldName } from '@/design/icons/sldMarkup';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
-import { M, sideName, type OlBranch, type OlItem, type OneLineModel } from './layout';
+import { M, plateSizeFor, sideName, type OlBranch, type OlItem, type OneLineModel } from './layout';
 import {
   busTitle,
   busVoltage,
@@ -123,11 +123,19 @@ function SideName({ x, y, max, name }: { x: number; y: number; max: number; name
 /** Characters of a 12 px label that fit between `left` and `right` (the same 0.58 em estimate the layout uses). */
 const fitChars = (left: number, right: number) => Math.max(8, Math.floor((right - left) / 6.96));
 
+/** Zoom steps of the buttons; the lowest is also the smallest scale of "Fit". */
+const ZOOMS = [0.62, 0.8, 1, 1.25, 1.5, 2] as const;
+const MIN_SCALE = ZOOMS[0];
+const MAX_SCALE = ZOOMS[ZOOMS.length - 1]!;
+/** The meter symbol (36) sits in the middle of the plate's place. */
+const SYMBOL_DY = (M.plateH - 36) / 2;
+
 interface MeterGProps {
   deviceId: string;
   name: string;
   cx: number;
-  y: number;
+  /** Top of the meter's plate. */
+  plateY: number;
   off: boolean;
   badge?: MeterBadge;
   hatch: string;
@@ -136,7 +144,9 @@ interface MeterGProps {
 }
 
 /** Clickable meter symbol with the alarm badge and the highlight ring. */
-const MeterG = memo(function MeterG({ deviceId, name, cx, y, off, badge, hatch, hl }: MeterGProps) {
+const MeterG = memo(function MeterG(props: MeterGProps) {
+  const { deviceId, name, cx, plateY, off, badge, hatch, hl } = props;
+  const y = plateY + SYMBOL_DY;
   return (
     <g
       className={`dg-meter${off ? ' off' : ''}${hl === deviceId ? ' hl' : ''}`}
@@ -292,6 +302,9 @@ const Diagram = memo(function Diagram({
       const id = b.incomerDeviceId;
       const l = live.get(id);
       const t = trend.get(id) ?? 'up';
+      // the voltage arrow stands to the right of the incomer's plate
+      const trendX = cxI + M.plateW / 2 + 8;
+      const trendY = M.incomerTop + M.plateH / 2 - 13;
       nodes.push(
         <g key={`${k}-i`}>
           <MeterG
@@ -300,21 +313,21 @@ const Diagram = memo(function Diagram({
             deviceId={id}
             name={b.incomerName}
             cx={cxI}
-            y={136}
+            plateY={M.incomerTop}
             off={off(id)}
             badge={badges.get(id)}
           />
           <SideName
-            x={cxI - 26}
-            y={158}
-            max={fitChars(b.cxU !== null ? b.cxU + 10 : 4, cxI - 26)}
+            x={cxI - M.plateW / 2 - 8}
+            y={M.incomerTop + M.plateH / 2}
+            max={fitChars(b.cxU !== null ? b.cxU - 20 : b.x0 + 4, cxI - M.plateW / 2 - 8)}
             name={b.incomerName}
           />
           <g className={`dg-trend ${t}`} data-testid={`dg-trend-${id}`}>
             <title>{t === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
             <rect
-              x={cxI + 22}
-              y={136}
+              x={trendX}
+              y={trendY}
               width={26}
               height={26}
               rx={3}
@@ -323,15 +336,15 @@ const Diagram = memo(function Diagram({
             />
             <path
               className="dg-arr"
-              d={`M${cxI + 29} ${136 + 19}v-11m-3.5 4 3.5-4 3.5 4`}
+              d={`M${trendX + 7} ${trendY + 19}v-11m-3.5 4 3.5-4 3.5 4`}
               fill="none"
               strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
-              transform={t === 'up' ? undefined : `translate(0 ${2 * 136 + 27}) scale(1 -1)`}
+              transform={t === 'up' ? undefined : `translate(0 ${2 * trendY + 27}) scale(1 -1)`}
             />
             <path
-              d={`M${cxI + 35} ${136 + 8}l3 11 3-11 3 11`}
+              d={`M${trendX + 13} ${trendY + 8}l3 11 3-11 3 11`}
               fill="none"
               stroke="#7a838c"
               strokeWidth={1.6}
@@ -341,7 +354,7 @@ const Diagram = memo(function Diagram({
           </g>
           <T
             x={cxI + 24}
-            y={186}
+            y={M.incomerTop + SYMBOL_DY + 22}
             cls={`dg-kw${l?.online ? '' : ' off'}`}
             anchor="start"
             testId={`dg-kw-${id}`}
@@ -394,13 +407,13 @@ const Diagram = memo(function Diagram({
               deviceId={id}
               name={n.name}
               cx={cx}
-              y={y0 + M.meter}
+              plateY={y0 + M.plateTop}
               off={off(id)}
               badge={badges.get(id)}
             />
             <T
               x={cx + 24}
-              y={y0 + M.kwY}
+              y={y0 + M.plateTop + SYMBOL_DY + 22}
               cls={`dg-kw${l?.online ? '' : ' off'}`}
               anchor="start"
               testId={`dg-kw-${id}`}
@@ -434,13 +447,13 @@ const Diagram = memo(function Diagram({
               deviceId={id}
               name={n.name}
               cx={cx}
-              y={y0 + M.meter}
+              plateY={y0 + M.plateTop}
               off={off(id)}
               badge={badges.get(id)}
             />
             <T
               x={cx + 24}
-              y={y0 + M.kwY}
+              y={y0 + M.plateTop + SYMBOL_DY + 22}
               cls={`dg-kw${l?.online ? '' : ' off'}`}
               anchor="start"
               testId={`dg-kw-${id}`}
@@ -494,6 +507,7 @@ const Diagram = memo(function Diagram({
       height={Math.round(model.height * scale)}
       role="group"
       aria-label="One-line diagram"
+      data-plate={plateSizeFor(M.plateW * scale)}
       data-highlight={highlightDeviceId ?? undefined}
     >
       <defs>
@@ -545,10 +559,12 @@ export function OneLine({
 }: OneLineProps) {
   const body = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
-  const svgHost = useRef<HTMLDivElement>(null);
   const nav = useRef<HTMLDivElement>(null);
   const tipEl = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
+  // null = "Fit": the scale follows the card. A chosen zoom is kept while the page is open.
+  const [zoom, setZoom] = useState<number | null>(null);
+  const [fitScale, setFitScale] = useState(1);
+  const scale = zoom ?? fitScale;
   const [flow, setFlow] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
@@ -559,8 +575,7 @@ export function OneLine({
     const cw = a.clientWidth - 4;
     const ch = a.clientHeight - 4;
     if (cw <= 0 || ch <= 0) return;
-    const sc = Math.max(Math.min(cw / model.width, ch / model.height, 1.25), 0.62);
-    setScale(sc);
+    setFitScale(Math.max(Math.min(cw / model.width, ch / model.height, 1.25), MIN_SCALE));
   }, [model.width, model.height]);
 
   useLayoutEffect(() => {
@@ -582,11 +597,10 @@ export function OneLine({
   useLayoutEffect(() => {
     if (flow) return;
     const n = nav.current;
-    const host = svgHost.current;
-    if (!n || !host) return;
+    if (!n) return;
     const nr = n.getBoundingClientRect();
     let hit = false;
-    host.querySelectorAll('text,svg svg').forEach((e) => {
+    body.current?.querySelectorAll('.dg-zoom button,.dg-svg text,.dg-svg svg svg').forEach((e) => {
       const r = e.getBoundingClientRect();
       if (
         r.width &&
@@ -618,6 +632,30 @@ export function OneLine({
     const y = Math.max(4, Math.min(e.clientY - r.top + 14, r.height - th - 6));
     setTip({ id, x, y });
   };
+  const canZoomIn = scale < MAX_SCALE - 0.001;
+  const canZoomOut = scale > MIN_SCALE + 0.001;
+  /** The next step above or below the scale on screen (which may be a "Fit" scale between two steps). */
+  const step = (dir: 1 | -1) => {
+    const next =
+      dir > 0
+        ? ZOOMS.find((z) => z > scale + 0.001)
+        : [...ZOOMS].reverse().find((z) => z < scale - 0.001);
+    if (next !== undefined) setZoom(next);
+  };
+  const fitAll = () => {
+    setZoom(null);
+    if (area.current) {
+      area.current.scrollLeft = 0;
+      area.current.scrollTop = 0;
+    }
+  };
+  const onZoomKey = (e: KeyboardEvent) => {
+    // leave the browser's own zoom shortcuts alone
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '+' || e.key === '=') step(1);
+    else if (e.key === '-') step(-1);
+    else if (e.key === '0') setZoom(1);
+  };
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return;
     const id = deviceOf(e.target);
@@ -647,11 +685,57 @@ export function OneLine({
     : '';
 
   return (
-    <div className="dg-sld-body" ref={body} data-testid="oneline-body">
-      <div className="dg-area" ref={area}>
+    <div
+      className="dg-sld-body"
+      ref={body}
+      data-testid="oneline-body"
+      onKeyDown={onZoomKey}
+      role="presentation"
+    >
+      {/* aria-disabled, not disabled: the button keeps the focus (and the keys) at the last step */}
+      <div className="dg-zoom" role="group" aria-label="Zoom">
+        <button
+          type="button"
+          className="q-btn sm"
+          aria-label="Zoom out"
+          aria-disabled={!canZoomOut}
+          onClick={() => step(-1)}
+        >
+          −
+        </button>
+        <span className="dg-zoom-pct" aria-live="polite">
+          {Math.round(scale * 100)}%
+        </span>
+        <button
+          type="button"
+          className="q-btn sm"
+          aria-label="Zoom in"
+          aria-disabled={!canZoomIn}
+          onClick={() => step(1)}
+        >
+          +
+        </button>
+        <button type="button" className="q-btn sm" aria-pressed={zoom === null} onClick={fitAll}>
+          Fit
+        </button>
+        <button
+          type="button"
+          className="q-btn sm"
+          aria-pressed={zoom === 1}
+          onClick={() => setZoom(1)}
+        >
+          100%
+        </button>
+      </div>
+      <div
+        className="dg-area"
+        ref={area}
+        tabIndex={0}
+        role="region"
+        aria-label="Diagram area. Scroll to pan; plus and minus keys zoom."
+      >
         <div
           className="dg-svg"
-          ref={svgHost}
           onMouseOver={move}
           onMouseMove={move}
           onMouseOut={(e) => {

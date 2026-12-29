@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
-import { layoutOneLine } from './layout';
+import { layoutOneLine, M } from './layout';
 import type { LiveMap, MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
 import { tree, twoBranch } from './testTree';
@@ -246,5 +246,105 @@ describe('OneLine', () => {
     expect(
       (screen.getByRole('button', { name: 'Older voltage alarm' }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+});
+
+describe('OneLine zoom (FP-4)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** jsdom has no layout: give every element the size of the card, so that "Fit" can work. */
+  const card = (w: number, h: number) => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(w);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(h);
+  };
+  const svg = () => screen.getByRole('group', { name: 'One-line diagram' });
+  const button = (name: string) => screen.getByRole('button', { name });
+  const pct = () => svg().parentElement!.parentElement!.parentElement!.textContent;
+  const width = () => Number(svg().getAttribute('width'));
+  const model = layoutOneLine(twoBranch(1, 3));
+  const at = (scale: number) => Math.round(model.width * scale);
+
+  it('opens on "Fit", never under 0.62', () => {
+    card(100, 100);
+    setup({ model });
+    expect(width()).toBe(at(0.62));
+    expect(svg().getAttribute('data-plate')).toBe('compact');
+    expect(button('Fit').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Zoom out').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button('Zoom out'));
+    expect(width()).toBe(at(0.62));
+  });
+
+  it('"Fit" uses the card, up to 1.25', () => {
+    card(10_000, 10_000);
+    setup({ model });
+    expect(width()).toBe(at(1.25));
+    expect(pct()).toContain('125%');
+  });
+
+  it('plus, minus, "100%" and "Fit" change the size and the look of the plates', () => {
+    card(100, 100);
+    setup({ model });
+    fireEvent.click(button('Zoom in'));
+    expect(width()).toBe(at(0.8));
+    fireEvent.click(button('100%'));
+    expect(width()).toBe(at(1));
+    expect(button('100%').getAttribute('aria-pressed')).toBe('true');
+    expect(svg().getAttribute('data-plate')).toBe('diagram');
+    fireEvent.click(button('Zoom in'));
+    fireEvent.click(button('Zoom in'));
+    expect(width()).toBe(at(1.5));
+    expect(svg().getAttribute('data-plate')).toBe('full');
+    fireEvent.click(button('Zoom in'));
+    fireEvent.click(button('Zoom in'));
+    expect(width()).toBe(at(2));
+    expect(button('Zoom in').getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(button('Zoom out'));
+    expect(width()).toBe(at(1.5));
+    fireEvent.click(button('Fit'));
+    expect(width()).toBe(at(0.62));
+  });
+
+  it('works by keyboard (+ - 0) from the diagram, and leaves the browser shortcuts alone', () => {
+    card(100, 100);
+    const { container } = setup({ model });
+    const region = screen.getByRole('region', { name: /plus and minus keys zoom/ });
+    expect(region.getAttribute('tabindex')).toBe('0');
+    fireEvent.keyDown(region, { key: '+' });
+    expect(width()).toBe(at(0.8));
+    fireEvent.keyDown(container.querySelector('.dg-meter[data-device]')!, { key: '=' });
+    expect(width()).toBe(at(1));
+    fireEvent.keyDown(region, { key: '-' });
+    expect(width()).toBe(at(0.8));
+    fireEvent.keyDown(region, { key: '0' });
+    expect(width()).toBe(at(1));
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey'])
+      fireEvent.keyDown(region, { key: '-', [mod]: true });
+    expect(width()).toBe(at(1));
+  });
+
+  it('keeps a chosen zoom when new values arrive', () => {
+    card(100, 100);
+    const props = {
+      model,
+      live: new Map<string, MeterLive>(),
+      badges: new Map<string, MeterBadge>(),
+      tempC: null,
+      names: new Map<string, string>(),
+      voltageAlarms: [],
+      now: 0,
+      onOpen: () => undefined,
+    };
+    const { rerender } = render(<OneLine {...props} />);
+    fireEvent.click(button('100%'));
+    rerender(<OneLine {...props} live={new Map([['d-m1-1', on(5)]])} />);
+    expect(width()).toBe(Math.round(model.width));
+  });
+
+  it('draws the meter symbol in the middle of the place of its plate', () => {
+    const { container } = setup({ model });
+    const symbol = container.querySelector('.dg-meter[data-device="d-inc1"] svg')!;
+    expect(Number(symbol.getAttribute('x'))).toBe(model.branches[0]!.cxI - 18);
+    expect(Number(symbol.getAttribute('y'))).toBe(M.incomerTop + M.plateH / 2 - 18);
   });
 });

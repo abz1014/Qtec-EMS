@@ -15,6 +15,37 @@
   flex: 1;
   min-height: 0;
 }
+.dg-zoom {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  order: -2;
+  padding: 2px 6px 4px;
+}
+.dg-zoom .q-btn {
+  min-width: 34px;
+}
+.dg-zoom .q-btn[aria-pressed='true'] {
+  border-color: var(--brand-dark);
+  background: var(--brand-bg);
+}
+.dg-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .dg-zoom {
+    display: none;
+  }
+}
+.dg-area:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
 .dg-area {
   flex: 1;
   min-height: 0;

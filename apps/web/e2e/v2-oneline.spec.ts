@@ -81,6 +81,58 @@ test.describe('v2 one-line diagram', () => {
     await expect(page.locator('.dg-meter[data-device]')).toHaveCount(11);
   });
 
+  test('zoom: opens on "Fit", steps by button and by keyboard, is not printed', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(PAGE);
+    const svg = page.getByRole('group', { name: 'One-line diagram' });
+    await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
+    // on a laptop "Fit" stops at the smallest scale: a plate 149 px wide, the compact look
+    await expect(svg).toHaveAttribute('data-plate', 'compact');
+    const scale = () =>
+      svg.evaluate(
+        (el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width,
+      );
+    expect(await scale()).toBeCloseTo(0.62, 2);
+    await page.getByRole('button', { name: '100%' }).click();
+    await expect(svg).toHaveAttribute('data-plate', 'diagram');
+    expect(await scale()).toBeCloseTo(1, 2);
+    await page.getByRole('region', { name: /plus and minus keys zoom/ }).focus();
+    await page.keyboard.press('+');
+    await page.keyboard.press('+');
+    await expect(svg).toHaveAttribute('data-plate', 'full');
+    await page.keyboard.press('-');
+    expect(await scale()).toBeCloseTo(1.25, 2);
+    await page.keyboard.press('0');
+    expect(await scale()).toBeCloseTo(1, 2);
+    // the buttons themselves work from the keyboard
+    await page.getByRole('button', { name: 'Zoom out' }).focus();
+    await page.keyboard.press('Enter');
+    expect(await scale()).toBeCloseTo(0.8, 2);
+    await page.emulateMedia({ media: 'print' });
+    await expect(page.locator('.dg-zoom')).toBeHidden();
+    await expect(svg).toBeVisible();
+  });
+
+  for (const width of [1366, 390]) {
+    test(`at ${width}px the diagram scrolls inside its card, never the page`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(PAGE);
+      await expect(page.getByRole('group', { name: 'One-line diagram' })).toBeVisible();
+      for (let i = 0; i < 5; i += 1) await page.getByRole('button', { name: 'Zoom in' }).click();
+      const over = await page.evaluate(() => {
+        const area = document.querySelector('.dg-area')!;
+        return {
+          page: document.documentElement.scrollWidth - window.innerWidth,
+          card: area.scrollWidth - area.clientWidth,
+        };
+      });
+      expect(over.page).toBeLessThanOrEqual(0);
+      expect(over.card).toBeGreaterThan(0);
+    });
+  }
+
   for (const [w, h] of [
     [1366, 768],
     [390, 844],

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { clip, layoutOneLine, M, overlappingLeaves, sideName, wrap } from './layout';
+import {
+  clip,
+  itemBoxes,
+  layoutOneLine,
+  M,
+  overlappingLeaves,
+  plateSizeFor,
+  sideName,
+  wrap,
+  type Box,
+  type OneLineModel,
+} from './layout';
 import { flat, tree, twoBranch } from './testTree';
 
 const leaves = (m: ReturnType<typeof layoutOneLine>) => m.items.filter((i) => i.kind === 'leaf');
@@ -201,5 +212,119 @@ describe('layoutOneLine', () => {
     }
     const flat200 = layoutOneLine(flat(200));
     expect(leaves(flat200)).toHaveLength(200);
+  });
+});
+
+/** Strict overlap of two rectangles (touching edges do not count). */
+const hits = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/** Everything a plate must stay clear of: other plates, the buses, the load symbols and names, the edges. */
+function plateClashes(m: OneLineModel): string[] {
+  const { plates } = itemBoxes(m);
+  const lines: Box[] = [];
+  for (const b of m.branches)
+    lines.push({ id: `bus ${b.key}`, x0: b.busX1, x1: b.busX2, y0: M.busY - 1, y1: M.busY + 1 });
+  for (const it of m.items)
+    if (it.kind === 'group')
+      lines.push({
+        id: `bus ${it.id}`,
+        x0: it.busX1,
+        x1: it.busX2,
+        y0: it.busY - 1,
+        y1: it.busY + 1,
+      });
+    else
+      lines.push({
+        id: `load ${it.id}`,
+        x0: it.x0,
+        x1: it.x0 + it.w,
+        y0: it.y0 + M.leafLoad,
+        y1: it.y0 + it.H,
+      });
+  const out: string[] = [];
+  plates.forEach((p, i) => {
+    for (const q of [...plates.slice(i + 1), ...lines])
+      if (hits(p, q)) out.push(`${p.id} x ${q.id}`);
+    if (p.x0 < 0 || p.x1 > m.width || p.y1 > m.height) out.push(`${p.id} outside`);
+  });
+  return out;
+}
+
+/** An area with its own meter inside an area with its own meter. */
+const nestedMetered = tree([
+  { id: 'site', parent: null, kind: 'site' },
+  { id: 'a', parent: 'site', kind: 'area', name: 'Spinning' },
+  { id: 'at', parent: 'a', kind: 'meter', total: true },
+  { id: 'f', parent: 'a', kind: 'area', name: 'Ring frames' },
+  { id: 'ft', parent: 'f', kind: 'meter', total: true },
+  { id: 'm1', parent: 'f', kind: 'meter' },
+  { id: 'm2', parent: 'f', kind: 'meter' },
+  { id: 'm3', parent: 'a', kind: 'meter' },
+]);
+
+describe('room for the meter plates (FP-4)', () => {
+  it('has the sizes of the plan', () => {
+    expect([M.slot, M.plateW, M.plateH, M.plateTop]).toEqual([256, 240, 162, 44]);
+    expect([M.leafLoad, M.leafName, M.leafH]).toEqual([218, 266, 306]);
+    expect([M.busRel, M.busRelMetered, M.incomerTop, M.busY, M.minGap]).toEqual([
+      120, 240, 136, 330, 230,
+    ]);
+  });
+
+  it('puts a sub-bus lower only under an area that has its own meter', () => {
+    const m = layoutOneLine(nestedMetered);
+    const a = m.items.find((i) => i.id === 'a')!;
+    const f = m.items.find((i) => i.id === 'f')!;
+    expect(a.busY - a.y0).toBe(M.busRelMetered);
+    expect(f.busY - f.y0).toBe(M.busRelMetered);
+    const plain = layoutOneLine(twoBranch(1, 2)).items.find((i) => i.id === 'a1')!;
+    expect(plain.busY - plain.y0).toBe(M.busRel);
+  });
+
+  it.each([
+    ['1 meter', flat(1)],
+    ['10 meters', twoBranch(2, 5)],
+    ['200 meters', twoBranch(2, 100)],
+    ['300 meters', flat(300)],
+    ['two transformers', twoBranch(2, 4)],
+    ['an area with its own meter inside another', nestedMetered],
+    [
+      'no supply, with an incomer',
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'inc', parent: 'site', kind: 'meter', total: true },
+        { id: 'm1', parent: 'site', kind: 'meter' },
+      ]),
+    ],
+    [
+      'an incomer alone',
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'inc', parent: 'site', kind: 'meter', total: true },
+      ]),
+    ],
+  ])('%s: a plate for every meter, none overlapping anything', (_name, h) => {
+    const m = layoutOneLine(h);
+    expect(itemBoxes(m).plates.map((p) => p.id)).toEqual(expect.arrayContaining(m.meterDeviceIds));
+    expect(itemBoxes(m).plates).toHaveLength(m.meterDeviceIds.length);
+    expect(plateClashes(m)).toEqual([]);
+  });
+
+  it('keeps the incomer plate clear of the utility column, or of the left edge for its name', () => {
+    const fed = layoutOneLine(twoBranch(2, 1));
+    const [a, b] = fed.branches;
+    expect(a!.cxI - a!.cxU!).toBeGreaterThanOrEqual(M.minGap);
+    expect(b!.cxI - b!.x0).toBeGreaterThanOrEqual(M.minGap);
+    // the voltage arrow to the right of the plate stays inside its own branch
+    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 40);
+    expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);
+  });
+
+  it('names the look of a plate by its width on screen', () => {
+    expect(plateSizeFor(149)).toBe('compact');
+    expect(plateSizeFor(199.9)).toBe('compact');
+    expect(plateSizeFor(200)).toBe('diagram');
+    expect(plateSizeFor(319.9)).toBe('diagram');
+    expect(plateSizeFor(320)).toBe('full');
   });
 });

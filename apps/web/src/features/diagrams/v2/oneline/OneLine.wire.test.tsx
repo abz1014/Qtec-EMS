@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { layoutOneLine } from './layout';
+import { layoutOneLine, M } from './layout';
 import { OneLine } from './OneLine';
 import { flat, twoBranch } from './testTree';
 
@@ -24,7 +24,7 @@ describe('feeder wire above a branch', () => {
   it('a branch with no supply has no dangling stub above the bus', () => {
     const d = wires(flat(2));
     expect(d.some((x) => /^M[\d.]+ 16V52$/.test(x))).toBe(false);
-    expect(d.some((x) => /^M[\d.]+ 52V238$/.test(x))).toBe(true);
+    expect(d.some((x) => new RegExp(`^M[\\d.]+ 52V${M.busY}$`).test(x))).toBe(true);
   });
 
   it('a branch fed by a supply keeps its wire from the supply line', () => {

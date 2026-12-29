@@ -16,22 +16,35 @@ import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
  * own incomer and children form a single branch with no utility or transformer.
  */
 export const M = {
-  slot: 112 /* min width of one leaf slot */,
+  slot: 256 /* min width of one leaf slot: the plate and 16 between two plates */,
   pad: 28 /* outer padding */,
-  busY: 238 /* y of the main bus */,
+  busY: 330 /* y of the main bus */,
   cxU: 132 /* x of the utility column (first branch, absolute) */,
-  minGap: 214 /* min distance utility column -> incomer column */,
+  minGap: 230 /* min distance utility column -> incomer column; also left edge -> incomer without a utility */,
   breaker: 12 /* drop-relative y: breaker top */,
-  meter: 44 /* drop-relative y: meter icon top (icon is 36x36) */,
-  kwY: 66 /* drop-relative baseline of the kW label */,
-  leafLoad: 102 /* drop-relative y: load icon top (32x32) */,
-  leafName: 150 /* drop-relative baseline of first name line */,
-  leafH: 190 /* drop-relative height of a leaf (two name lines) */,
+  plateTop: 44 /* drop-relative y of a meter's plate */,
+  plateW: 240 /* width of a meter's plate (the faceplate's diagram size) */,
+  plateH: 162 /* height of a meter's plate */,
+  incomerTop: 136 /* y of the incomer's plate */,
+  kwY: 66 /* drop-relative baseline of the sum of an area without a meter */,
+  leafLoad: 218 /* drop-relative y: load icon top (32x32) */,
+  leafName: 266 /* drop-relative baseline of first name line */,
+  leafH: 306 /* drop-relative height of a leaf (two name lines) */,
   busRel: 120 /* drop-relative y of a sub-bus */,
+  busRelMetered: 240 /* the same under an area that has its own meter */,
   groupName: 30 /* extra height under a group for its bold name */,
   /** Free space between two branches (two transformers side by side). */
   branchGap: 24,
 } as const;
+
+/** The three looks of a meter's plate. */
+export type PlateSize = 'full' | 'diagram' | 'compact';
+
+/** Which look a plate takes, from its width on screen in px (not from the zoom number). */
+export function plateSizeFor(widthPx: number): PlateSize {
+  if (widthPx >= 320) return 'full';
+  return widthPx >= 200 ? 'diagram' : 'compact';
+}
 
 export type LoadIconName = HierarchyIcon;
 
@@ -191,6 +204,8 @@ function width(n: DrawNode): number {
 
 function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem {
   const wd = width(n);
+  // an area with its own meter needs room for that plate above its bus
+  const rel = n.deviceId ? M.busRelMetered : M.busRel;
   const it: OlItem = {
     id: n.id,
     node: n,
@@ -217,7 +232,7 @@ function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem 
   const tot = n.children.reduce((a, c) => a + width(c), 0);
   let x = xLeft + (wd - tot) / 2;
   for (const c of n.children) {
-    const ci = place(c, x, y0 + M.busRel, items);
+    const ci = place(c, x, y0 + rel, items);
     it.children.push(ci);
     x += ci.w;
   }
@@ -226,10 +241,10 @@ function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem 
   it.cx = (f.cx + l.cx) / 2;
   it.busX1 = Math.min(f.cx, it.cx);
   it.busX2 = Math.max(l.cx, it.cx);
-  it.busY = y0 + M.busRel;
+  it.busY = y0 + rel;
   const mh = Math.max(...it.children.map((c) => c.H));
-  it.nameY = y0 + M.busRel + mh + 14;
-  it.H = M.busRel + mh + M.groupName;
+  it.nameY = y0 + rel + mh + 14;
+  it.H = rel + mh + M.groupName;
   const below = leafDevices(n);
   it.busDeviceIds = below.length ? below : n.deviceId ? [n.deviceId] : [];
   return it;
@@ -306,7 +321,9 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (!inc && drawn.length === 0 && !spec.supply && !spec.transformer) continue;
 
     const x0 = x;
-    const minCx = x0 + (spec.drawsUtility ? M.cxU - M.pad + M.minGap : 120);
+    // left of the incomer's plate there is room for the utility column, or at least for the incomer's name
+    const minCx =
+      x0 + (spec.drawsUtility ? M.cxU - M.pad + M.minGap : inc?.deviceId ? M.minGap : M.plateW / 2);
     const placeAll = (start: number) => {
       const its: OlItem[] = [];
       const roots: OlItem[] = [];
@@ -335,7 +352,8 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (inc?.deviceId) meterIds.push(inc.deviceId);
     for (const it of placed.its) if (it.node.deviceId) meterIds.push(it.node.deviceId);
     for (const r of roots) maxH = Math.max(maxH, r.H);
-    const end = Math.max(placed.end, cxI + 120);
+    // the incomer's plate and the voltage arrow to its right belong to the branch
+    const end = Math.max(placed.end, cxI + (inc?.deviceId ? M.plateW / 2 + 40 : M.plateW / 2));
     branches.push({
       key: spec.key,
       supply: spec.supply,
@@ -367,17 +385,40 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
   };
 }
 
-/** Rectangles (x0,y0,x1,y1) of every drawn item, for overlap tests. Leaves and groups share the slot width. */
-export function itemBoxes(
-  m: OneLineModel,
-): { id: string; x0: number; x1: number; y0: number; y1: number }[] {
-  return m.items.map((it) => ({
+export interface Box {
+  id: string;
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+}
+
+const plateBox = (id: string, cx: number, y0: number): Box => ({
+  id,
+  x0: cx - M.plateW / 2,
+  x1: cx + M.plateW / 2,
+  y0,
+  y1: y0 + M.plateH,
+});
+
+/**
+ * Rectangles of every drawn item (leaves and groups share the slot width) and of every meter plate, incomers
+ * included, for overlap tests. A plate's id is its device id.
+ */
+export function itemBoxes(m: OneLineModel): { items: Box[]; plates: Box[] } {
+  const items = m.items.map((it) => ({
     id: it.id,
     x0: it.x0,
     x1: it.x0 + it.w,
     y0: it.y0,
     y1: it.y0 + it.H,
   }));
+  const plates: Box[] = [];
+  for (const b of m.branches)
+    if (b.incomerDeviceId) plates.push(plateBox(b.incomerDeviceId, b.cxI, M.incomerTop));
+  for (const it of m.items)
+    if (it.node.deviceId) plates.push(plateBox(it.node.deviceId, it.cx, it.y0 + M.plateTop));
+  return { items, plates };
 }
 
 /** Pairs of leaf slots that overlap horizontally (used by the layout test). */
