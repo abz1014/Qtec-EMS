@@ -56,7 +56,11 @@ const DASH = '#7C8B8F';
 
 const allGreen = [GREEN, GREEN, GREEN];
 const allDead = [DASH, DASH, DASH];
-const overcurrent = { message: 'Average current high', highCurrent: { value: 848, limit: 800 } };
+const overcurrent = {
+  message: 'Average current high',
+  highCurrent: { value: 848, limit: 800 },
+  priority: 'high' as const,
+};
 const inAlarm: Partial<MeterFaceplateProps> = { state: 'alarm', priority: 'high', alarmRow: 'i' };
 
 /** Every row of the state table of the plan: frame, lamp, digit colours, exact text, badge. */
@@ -65,7 +69,7 @@ const TABLE: [string, Partial<MeterFaceplateProps>, unknown[]][] = [
   [
     'Late',
     { state: 'late', status: statusText({ state: 'late' }) },
-    [FRAME, AMBER, allGreen, 'Late reading', null],
+    [FRAME, 'none', allGreen, 'Late reading', null],
   ],
   [
     'Poor quality or missing value',
@@ -183,7 +187,7 @@ describe.each(['full', 'diagram', 'compact'] as PlateSize[])('size %s', (size) =
     const got = draw({ size, name: long });
     expect(long).toHaveLength(60);
     expect(got.title).toContain(long);
-    expect(got.q('[data-part="name"]')!.textContent!.endsWith('…')).toBe(true);
+    expect(got.q('[data-part="name"]')!.textContent).toMatch(/.…./);
     expect(got.q('[data-testid="faceplate"] > g')!.getAttribute('aria-hidden')).toBe('true');
   });
 

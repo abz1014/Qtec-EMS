@@ -143,13 +143,11 @@ describe('plate drawing', () => {
     const c = draw({
       size,
       name: 'Spinning',
-      priority: 'high',
       ...statusProps({
         state: 'lost',
         since: '2026-12-28T08:47:00Z',
         now: new Date('2026-12-29T09:30:00Z'),
       }),
-      state: 'lost',
     });
     const status = c.querySelector('[data-part="status"]')!.textContent;
     expect(status).toBe(

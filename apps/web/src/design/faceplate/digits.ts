@@ -3,22 +3,9 @@
  * is right-aligned in nine cells; the dot shares a cell. Digits are shapes, not text, so they need no font.
  */
 
-export const CELLS = 9;
+import { CELLS, type DigitGeometry } from './look';
 
-export interface DigitGeometry {
-  /** right edge of the last cell */
-  right: number;
-  w: number;
-  h: number;
-  /** segment thickness */
-  t: number;
-  pitch: number;
-}
-
-/** The design's 400 x 270 drawing. */
-export const FULL_DIGITS: DigitGeometry = { right: 380, w: 19, h: 38, t: 4.6, pitch: 25.6 };
-/** The one large row of the compact plate (240 x 162). */
-export const COMPACT_DIGITS: DigitGeometry = { right: 226, w: 17, h: 34, t: 4.1, pitch: 23 };
+export { CELLS, COMPACT_DIGITS, FULL_DIGITS, type DigitGeometry } from './look';
 
 const SEGMENTS: Record<string, string> = {
   0: 'abcdef',

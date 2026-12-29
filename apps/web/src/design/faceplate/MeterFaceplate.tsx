@@ -1,11 +1,12 @@
 import { memo, useId } from 'react';
 import './faceplate.css';
-import { COMPACT_DIGITS, FULL_DIGITS, ghostPath, litPath } from './digits';
+import { ghostPath, litPath } from './digits';
+import { COMPACT_DIGITS, FULL_DIGITS, PLATE_COLOURS, ROW } from './look';
 import {
   ariaLabel,
   displayName,
   fitHeader,
-  fitText,
+  fitName,
   formatRow,
   hoverText,
   isDead,
@@ -16,6 +17,8 @@ import {
   type RowUnit,
 } from './text';
 import { fmtNumber } from '@/shared/lib/format';
+
+export { PLATE_COLOURS };
 
 export interface MeterFaceplateProps {
   name: string;
@@ -46,29 +49,6 @@ export interface MeterFaceplateProps {
   deviceId?: number | string;
 }
 
-/** Colours of the design; `med` and `lo` of the alarm frame are --p-med and --p-lo of tokens.css. */
-export const PLATE_COLOURS = {
-  case: '#29323A',
-  rim: '#4C5963',
-  frame: '#12181C',
-  name: '#FFFFFF',
-  status: '#DCE3E7',
-  teal: '#14B8B0',
-  labelPanel: '#E8ECEE',
-  digitPanel: '#0E1517',
-  unlit: '#1A2426',
-  label: '#18212A',
-  unit: '#43505A',
-  green: '#5BF07A',
-  amber: '#FFB23E',
-  red: '#FF6B5E',
-  med: '#E6A423',
-  lo: '#4F86D9',
-  lampOff: '#8C989F',
-  dashes: '#7C8B8F',
-  badgeInk: '#12181C',
-} as const;
-
 const C = PLATE_COLOURS;
 
 const ALARM_FRAME: Record<PlatePriority, string> = { high: C.red, medium: C.med, low: C.lo };
@@ -96,11 +76,50 @@ const SIZES = {
   },
 };
 
-const ROWS = [
-  { key: 'p', letter: 'P', unit: 'kW', top: 70, labelY: 98, unitY: 97 },
-  { key: 'i', letter: 'I', unit: 'A', top: 134, labelY: 162, unitY: 161 },
-  { key: 'e', letter: 'E', unit: 'kWh', top: 198, labelY: 219, unitY: 218 },
-] as const;
+const rowY = (index: number) => ROW.first + index * (ROW.height + ROW.gap);
+/** the third row has "This shift" under its label, so its label sits higher */
+const ROWS = (
+  [
+    { key: 'p', letter: 'P', unit: 'kW', label: 40 },
+    { key: 'i', letter: 'I', unit: 'A', label: 40 },
+    { key: 'e', letter: 'E', unit: 'kWh', label: 33 },
+  ] as const
+).map((r, i) => ({
+  ...r,
+  top: rowY(i) + ROW.digitInset,
+  labelY: rowY(i) + r.label,
+  unitY: rowY(i) + r.label - 1,
+}));
+
+const [Y1, Y2, Y3] = [rowY(0), rowY(1), rowY(2)];
+const END = Y3 + ROW.height;
+const LABEL_PANELS = `M14 ${Y1}H138V${Y1 + ROW.height}H14ZM14 ${Y2}H138V${Y2 + ROW.height}H14ZM14 ${Y3}H138V${END}H20Q14 ${END} 14 ${END - 6}Z`;
+const DIGIT_PANELS = `M140 ${Y1}H386V${Y1 + ROW.height}H140ZM140 ${Y2}H386V${Y2 + ROW.height}H140ZM140 ${Y3}H386V${END - 6}Q386 ${END} 380 ${END}H140Z`;
+
+/** A late reading is a ring, not a full lamp: seen without colour. */
+function Lamp({
+  cx,
+  cy,
+  colour,
+  hollow,
+}: {
+  cx: number;
+  cy: number;
+  colour: string;
+  hollow: boolean;
+}) {
+  return (
+    <circle
+      data-part="lamp"
+      cx={cx}
+      cy={cy}
+      r={hollow ? 4.5 : 5}
+      fill={hollow ? 'none' : colour}
+      stroke={hollow ? colour : undefined}
+      strokeWidth={hollow ? 2.5 : undefined}
+    />
+  );
+}
 
 /** The unlit segments, once per page: put it in the `<defs>` of the svg that draws the plates. */
 export function FaceplateDefs({ ghostId }: { ghostId: string }) {
@@ -178,7 +197,7 @@ function Plate(props: MeterFaceplateProps) {
   const nameX = compact ? (priority ? 36 : 12) : priority ? 48 : 20;
   // the compact plate has no status text: the name runs up to the lamp
   const header = compact
-    ? { name: fitText(name, nameSize, 214 - nameX), status: '', nameRoom: 214 - nameX }
+    ? { name: fitName(name, nameSize, 214 - nameX), status: '', nameRoom: 214 - nameX }
     : fitHeader(name, forms, nameSize, f.status, 362 - nameX);
   const nameText = (y: number) => (
     <>
@@ -227,7 +246,7 @@ function Plate(props: MeterFaceplateProps) {
         />
         {nameText(28)}
         {priority && <Badge priority={priority} cx={21} cy={20} r={10} fontSize={15} />}
-        <circle data-part="lamp" cx={225} cy={20} r={5} fill={lamp} />
+        <Lamp cx={225} cy={20} colour={lamp} hollow={state === 'late'} />
         <rect x={10} y={40} width={220} height={3} fill={C.teal} />
         <text data-part="label" x={14} y={74} fontSize={18} fontWeight={600} fill={C.status}>
           {`P ${p.unit}`}
@@ -274,16 +293,10 @@ function Plate(props: MeterFaceplateProps) {
           {header.status}
         </text>
         {priority && <Badge priority={priority} cx={31} cy={26} r={11} fontSize={17} />}
-        <circle data-part="lamp" cx={374} cy={28} r={5} fill={lamp} />
+        <Lamp cx={374} cy={28} colour={lamp} hollow={state === 'late'} />
         <rect x={14} y={48} width={372} height={3} fill={C.teal} />
-        <path
-          d="M14 58H138V120H14ZM14 122H138V184H14ZM14 186H138V248H20Q14 248 14 242Z"
-          fill={C.labelPanel}
-        />
-        <path
-          d="M140 58H386V120H140ZM140 122H386V184H140ZM140 186H386V242Q386 248 380 248H140Z"
-          fill={C.digitPanel}
-        />
+        <path data-part="label-panels" d={LABEL_PANELS} fill={C.labelPanel} />
+        <path data-part="digit-panels" d={DIGIT_PANELS} fill={C.digitPanel} />
         {ROWS.map((r) => {
           const shown = row(r.key, r.unit);
           return (

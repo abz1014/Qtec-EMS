@@ -2,7 +2,9 @@ import {
   MeterFaceplateSvg,
   statusProps,
   type MeterFaceplateProps,
+  type PlateAlarm,
   type PlateSize,
+  type StatusInput,
 } from '@/design/faceplate';
 
 type Plate = Omit<MeterFaceplateProps, 'size' | 'ghostId'>;
@@ -12,103 +14,62 @@ const TODAY = '2026-12-29T08:47:00Z';
 const OLDER = '2026-12-28T08:47:00Z';
 
 const values = { kw: 412.36, amps: 639.42, kwh: 2884.15, energyLabel: 'This shift' };
-const live: Plate = {
+const HIGH_CURRENT: PlateAlarm = {
+  message: 'Average current high',
+  highCurrent: { value: 848.2, limit: 800 },
+  priority: 'high',
+  tagKey: 'i_avg',
+};
+const DEMAND: PlateAlarm = { message: 'Demand above limit', priority: 'medium', tagKey: 'p_total' };
+const PF: PlateAlarm = { message: 'Power factor low', priority: 'low', tagKey: 'pf_total' };
+
+/** A plate from the status input, as the diagrams will build it. */
+const plate = (input: StatusInput, over: Partial<Plate> = {}): Plate => ({
   ...values,
   name: 'Spinning',
-  state: 'live',
-  ...statusProps({ state: 'live' }),
-};
-const overcurrent = { message: 'Average current high', highCurrent: { value: 848.2, limit: 800 } };
-const alarm = (over: Partial<Plate>): Plate => ({
-  ...live,
-  state: 'alarm',
-  priority: 'high',
-  alarmRow: 'i',
-  kw: 546.5,
-  amps: 848.2,
-  ...statusProps({ state: 'alarm', alarm: overcurrent }),
+  ...statusProps({ now: NOW, ...input }),
   ...over,
 });
-const lost = (over: Partial<Plate>): Plate => ({
-  ...live,
-  state: 'lost',
-  ...statusProps({ state: 'lost', since: TODAY, now: NOW }),
-  ...over,
-});
+const live = plate({ state: 'live' });
+const alarm = (a: Partial<PlateAlarm> = {}, over: Partial<Plate> = {}): Plate =>
+  plate({ state: 'alarm', alarm: { ...HIGH_CURRENT, ...a } }, { kw: 546.5, amps: 848.2, ...over });
+const other = (a: PlateAlarm): Plate =>
+  plate({ state: 'alarm', alarm: a }, { kw: 546.5, amps: 848.2 });
+const lost = (input: Partial<StatusInput> = {}, over: Partial<Plate> = {}): Plate =>
+  plate({ state: 'lost', since: TODAY, ...input }, over);
 
-/** Every row of the state table of the faceplate plan, and the edge cases of the digits. */
+/** Every row of the state table of the faceplate plan, and the edge cases of names and digits. */
 const STATES: [string, Plate][] = [
   ['Live', live],
-  ['Late', { ...live, state: 'late', ...statusProps({ state: 'late' }) }],
+  ['Late', plate({ state: 'late' })],
+  ['Late with alarm', plate({ state: 'late', alarm: HIGH_CURRENT }, { amps: 848.2 })],
   ['Bad value', { ...live, amps: null, notes: 'Current: bad value' }],
-  ['No data', lost({})],
-  ['No data since yesterday', lost({ ...statusProps({ state: 'lost', since: OLDER, now: NOW }) })],
-  ['Never read', { ...live, state: 'never', ...statusProps({ state: 'never' }) }],
-  ['Screen not updating', lost({ ...statusProps({ state: 'lost', screenStale: true }) })],
-  ['Alarm high', alarm({})],
-  [
-    'Alarm medium',
-    alarm({
-      priority: 'medium',
-      alarmRow: 'p',
-      ...statusProps({ state: 'alarm', alarm: { message: 'Demand above limit' } }),
-    }),
-  ],
-  [
-    'Alarm low',
-    alarm({
-      priority: 'low',
-      alarmRow: null,
-      ...statusProps({ state: 'alarm', alarm: { message: 'Power factor low' } }),
-    }),
-  ],
-  [
-    'Several alarms',
-    alarm({ ...statusProps({ state: 'alarm', alarm: { ...overcurrent, others: 2 } }) }),
-  ],
-  [
-    'Acknowledged',
-    alarm({
-      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, acknowledged: true } }),
-    }),
-  ],
-  [
-    'Ended, not acknowledged',
-    alarm({
-      alarmRow: null,
-      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, ended: true } }),
-    }),
-  ],
+  ['No data', lost()],
+  ['No data since yesterday', lost({ since: OLDER })],
+  ['No data since last year', lost({ since: '2025-12-28T08:47:00Z' })],
+  ['Never read', plate({ state: 'never' })],
+  ['Screen not updating', lost({ screenStale: true })],
+  ['Alarm high', alarm()],
+  ['Alarm medium', other(DEMAND)],
+  ['Alarm low', other(PF)],
+  ['Several alarms', alarm({ others: 2 })],
+  ['Acknowledged', alarm({ acknowledged: true })],
+  ['Ended, not acknowledged', alarm({ ended: true })],
   ['Shelved', { ...live, notes: '1 alarm shelved' }],
-  ['No data and alarm', lost({ priority: 'high' })],
-  ['Retired', { ...live, state: 'retired', ...statusProps({ state: 'retired' }) }],
+  ['No data and alarm', lost({ alarm: HIGH_CURRENT })],
+  ['Retired', plate({ state: 'retired' })],
   [
     'Energy partial',
     { ...live, energyLabel: 'Shift, partial', notes: 'Data for 82 % of this shift' },
   ],
-  [
-    'Long name and text',
-    alarm({ name: 'Ring frame department, north hall, feeder panel number three' }),
-  ],
-  [
-    'Long name, seen +2',
-    alarm({
-      name: 'Compressor house 2',
-      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, acknowledged: true, others: 2 } }),
-    }),
-  ],
-  [
-    'Long name, older day',
-    lost({ name: 'Compressor house 2', ...statusProps({ state: 'lost', since: OLDER, now: NOW }) }),
-  ],
-  [
-    'Long name, ended',
-    alarm({
-      name: 'Compressor house 2',
-      ...statusProps({ state: 'alarm', alarm: { ...overcurrent, ended: true } }),
-    }),
-  ],
-  ['Chinese and emoji', { ...live, name: '纺纱车间第三号馈电柜西侧总开关' }],
+  ['Long name and text', alarm({}, { name: 'Ring frame department, north hall, feeder no. 12' })],
+  ['Long name, seen +2', alarm({ acknowledged: true, others: 2 }, { name: 'Compressor house 2' })],
+  ['Long name, older day', lost({ since: OLDER }, { name: 'Compressor house 2' })],
+  ['Long name, ended', alarm({ ended: true }, { name: 'Compressor house 2' })],
+  ['Panel number', { ...live, name: 'LT-PANEL-01-INCOMER-A' }],
+  ['Underscores', { ...live, name: 'Compressor_House_Feeder_2' }],
+  ['Arabic script', { ...live, name: 'کمپریسر ہاؤس نمبر دو مغربی جانب فیڈر' }],
+  ['Chinese', { ...live, name: '纺纱车间第三号馈电柜西侧总开关' }],
   ['Emoji', { ...live, name: 'Line 🏭🏭🏭👨‍🔧🏭🏭🏭🏭🏭🏭' }],
   ['No name', { ...live, name: '' }],
   ['Negative and very large', { ...live, kw: -546.5, amps: 999999999.9, kwh: 99999999.9 }],

@@ -6,6 +6,7 @@ export {
   PLATE_BOX,
   type MeterFaceplateProps,
 } from './MeterFaceplate';
+export { CELLS, PLATE_COLOURS, ROW } from './look';
 export {
   alarmRowOf,
   ariaLabel,
