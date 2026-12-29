@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
-import { layoutOneLine, M } from './layout';
+import { layoutOneLine, SRC_MAX, M } from './layout';
 import type { LiveMap, MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
 import { tree, twoBranch } from './testTree';
@@ -90,7 +90,8 @@ describe('OneLine', () => {
       'Bus voltage: avg of 2 meters',
     );
     expect(screen.getByTestId('dg-bus-sup/x1').textContent).toContain('400.0 V');
-    expect(screen.getByTestId('dg-bus-sup/x1').textContent).toContain('60.0 kW');
+    // the incomer's plate shows its power: it is not written a second time at the bus
+    expect(screen.getByTestId('dg-bus-sup/x1').textContent).not.toContain('kW');
   });
 
   it('shows a dash for an area with no online meter and omits the temperature when unknown', () => {
@@ -115,24 +116,31 @@ describe('OneLine', () => {
     expect(screen.getByTestId('dg-supply-sup').textContent).toContain('Utility 11 kV');
   });
 
-  it('a long utility or incomer name wraps, is cut with an ellipsis and keeps its full name on a title (B-5, G24)', () => {
+  it('a long utility or transformer name is cut with an ellipsis and keeps its full name on a title (B-5, G24)', () => {
     const long = 'Lahore Grid Station Feeder Number Eleven';
     const h = twoBranch(1, 1);
     const named = {
       ...h,
       nodes: h.nodes.map((n) =>
-        n.id === 'sup' || n.id === 'inc1' ? { ...n, name: `${long} ${n.id}` } : n,
+        n.id === 'sup' || n.id === 'x1' ? { ...n, name: `${long} ${n.id}` } : n,
       ),
     };
     setup({ model: layoutOneLine(named), live: new Map() });
-    const supply = screen.getByTestId('dg-supply-sup');
-    const label = supply.querySelector('title')!.parentElement!;
-    const lines = [...label.querySelectorAll('text')].map((t) => t.textContent ?? '');
-    expect(lines.length).toBeGreaterThan(1);
-    for (const l of lines) expect(l.length).toBeLessThanOrEqual(14);
-    expect(lines.at(-1)).toMatch(/…$/);
-    expect(supply.querySelector('title')?.textContent).toBe(`${long} sup`);
-    // a short name is left alone and needs no extra title
+    for (const [testId, id] of [
+      ['dg-supply-sup', 'sup'],
+      ['dg-transformer-x1', 'x1'],
+    ] as const) {
+      const block = screen.getByTestId(testId);
+      const name = block.querySelector('.dg-src')!.textContent!;
+      expect(name.length).toBeLessThanOrEqual(SRC_MAX);
+      expect(name).toMatch(/…$/);
+      expect(block.querySelector('title')?.textContent).toBe(`${long} ${id}`);
+    }
+  });
+
+  it('gives a short utility or transformer name no extra title', () => {
+    setup();
+    expect(screen.getByTestId('dg-supply-sup').querySelector('title')).toBeNull();
     expect(screen.getByTestId('dg-transformer-x1').querySelector('title')).toBeNull();
   });
 
@@ -290,15 +298,23 @@ describe('OneLine zoom (FP-4)', () => {
   const model = layoutOneLine(twoBranch(1, 3));
   const at = (scale: number) => Math.round(model.width * scale);
 
-  it('opens on "Fit", never under 0.62', () => {
+  it('opens on "Fit", never under 0.6', () => {
     card(100, 100);
     setup({ model });
-    expect(width()).toBe(at(0.62));
+    expect(width()).toBe(at(0.6));
     expect(svg().getAttribute('data-plate')).toBe('compact');
     expect(button('Fit').getAttribute('aria-pressed')).toBe('true');
     expect(button('Zoom out').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(button('Zoom out'));
-    expect(width()).toBe(at(0.62));
+    expect(width()).toBe(at(0.6));
+  });
+
+  it('opens with the supply in view when the card is too narrow for the whole tree', () => {
+    card(300, 600);
+    setup({ model });
+    const main = model.branches[0]!;
+    const area = document.querySelector('.dg-area')!;
+    expect(area.scrollLeft).toBeCloseTo(main.cxI * 0.6 - 150, 0);
   });
 
   it('"Fit" uses the card, up to 1.25', () => {
@@ -328,7 +344,7 @@ describe('OneLine zoom (FP-4)', () => {
     fireEvent.click(button('Zoom out'));
     expect(width()).toBe(at(1.5));
     fireEvent.click(button('Fit'));
-    expect(width()).toBe(at(0.62));
+    expect(width()).toBe(at(0.6));
   });
 
   it('works by keyboard (+ - 0) from the diagram, and leaves the browser shortcuts alone', () => {

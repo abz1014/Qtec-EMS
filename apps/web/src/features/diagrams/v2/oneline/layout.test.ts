@@ -6,8 +6,7 @@ import {
   M,
   overlappingLeaves,
   plateSizeFor,
-  sideName,
-  wrap,
+  plateTopOf,
   type Box,
   type OneLineModel,
 } from './layout';
@@ -23,16 +22,16 @@ describe('layoutOneLine', () => {
     ).toBe(true);
   });
 
-  it('lays out one transformer: utility column, incomer, bus and one drop per leaf', () => {
+  it('lays out one transformer: utility above it, incomer, bus and one drop per leaf', () => {
     const m = layoutOneLine(twoBranch(1, 3));
     expect(m.branches).toHaveLength(1);
     const b = m.branches[0]!;
     expect(b.supply?.name).toBe('Utility 11 kV');
     expect(b.transformer?.id).toBe('x1');
     expect(b.drawsUtility).toBe(true);
-    expect(b.cxU).toBe(M.cxU);
+    // the utility stands above its transformer
+    expect(b.cxU).toBe(b.cxI);
     expect(b.incomerDeviceId).toBe('d-inc1');
-    expect(b.cxI - b.cxU!).toBeGreaterThanOrEqual(M.minGap);
     expect(leaves(m)).toHaveLength(3);
     expect(m.items.filter((i) => i.kind === 'group').map((i) => i.id)).toEqual(['a1']);
     expect(m.meterDeviceIds).toEqual(['d-inc1', 'd-m1-1', 'd-m1-2', 'd-m1-3']);
@@ -171,20 +170,9 @@ describe('layoutOneLine', () => {
     expect(m.height).toBeGreaterThan(M.busY + 2 * M.busRel);
   });
 
-  it('sideName keeps every line within the limit and cuts with an ellipsis (B-5, G24)', () => {
-    expect(sideName('Utility 11 kV', 14)).toEqual(['Utility 11 kV']);
-    expect(sideName('Lahore Grid Station Feeder Number Eleven', 14)).toEqual([
-      'Lahore Grid',
-      'Station Feede…',
-    ]);
-    expect(sideName('Supercalifragilistic', 14)).toEqual(['Supercalifrag…']);
+  it('cuts a long name with an ellipsis', () => {
     expect(clip('abc', 3)).toBe('abc');
     expect(clip('abcd', 3)).toBe('ab…');
-  });
-
-  it('wraps load names on two lines', () => {
-    expect(wrap('Warehouse Lighting', 15)).toEqual(['Warehouse', 'Lighting']);
-    expect(wrap('Press', 15)).toEqual(['Press']);
   });
 
   it('a supply with no transformer feeds the site children directly', () => {
@@ -233,14 +221,6 @@ function plateClashes(m: OneLineModel): string[] {
         y0: it.busY - 1,
         y1: it.busY + 1,
       });
-    else
-      lines.push({
-        id: `load ${it.id}`,
-        x0: it.x0,
-        x1: it.x0 + it.w,
-        y0: it.y0 + M.leafLoad,
-        y1: it.y0 + it.H,
-      });
   const out: string[] = [];
   plates.forEach((p, i) => {
     for (const q of [...plates.slice(i + 1), ...lines])
@@ -263,12 +243,11 @@ const nestedMetered = tree([
 ]);
 
 describe('room for the meter plates (FP-4)', () => {
-  it('has the sizes of the plan', () => {
-    expect([M.slot, M.plateW, M.plateH, M.plateTop]).toEqual([256, 240, 162, 44]);
-    expect([M.leafLoad, M.leafName, M.leafH]).toEqual([218, 266, 306]);
-    expect([M.busRel, M.busRelMetered, M.incomerTop, M.busY, M.minGap]).toEqual([
-      120, 240, 136, 330, 230,
-    ]);
+  it('gives a plate 240 x 162 and an area the room for its name above its own plate', () => {
+    expect([M.plateW, M.plateH, M.plateTop, M.slot]).toEqual([240, 162, 44, 252]);
+    expect(M.groupPlateTop).toBeGreaterThan(M.fieldTop + 46);
+    expect(M.busRelMetered).toBeGreaterThan(M.groupPlateTop + M.plateH + 19);
+    expect(M.leafH).toBeGreaterThan(M.plateTop + M.plateH + 19);
   });
 
   it('puts a sub-bus lower only under an area that has its own meter', () => {
@@ -310,13 +289,34 @@ describe('room for the meter plates (FP-4)', () => {
     expect(plateClashes(m)).toEqual([]);
   });
 
-  it('keeps the incomer plate clear of the utility column and inside its own branch', () => {
+  it('keeps 12 units between a plate and the edge of every area field around it', () => {
+    for (const h of [nestedMetered, twoBranch(2, 5), twoBranch(1, 1)]) {
+      const m = layoutOneLine(h);
+      const groups = m.items.filter((i) => i.kind === 'group');
+      expect(groups.length).toBeGreaterThan(0);
+      const below = (g: (typeof groups)[number]): typeof m.items => [
+        g,
+        ...m.items.filter((i) => i !== g && i.y0 > g.y0 && i.x0 >= g.x0 && i.x0 < g.x0 + g.w),
+      ];
+      for (const g of groups) {
+        const left = g.x0 + M.fieldInset;
+        const right = g.x0 + g.w - M.fieldInset;
+        const bottom = g.y0 + g.H - 2;
+        for (const it of below(g)) {
+          if (!it.node.deviceId) continue;
+          expect(it.cx - M.plateW / 2 - left).toBeGreaterThanOrEqual(12);
+          expect(right - (it.cx + M.plateW / 2)).toBeGreaterThanOrEqual(12);
+          expect(bottom - (it.y0 + plateTopOf(it) + M.plateH)).toBeGreaterThanOrEqual(12);
+        }
+      }
+    }
+  });
+
+  it('keeps room beside the incomer plate for the arrow and the status, in its own branch', () => {
     const fed = layoutOneLine(twoBranch(2, 1));
     const [a, b] = fed.branches;
-    expect(a!.cxI - a!.cxU!).toBeGreaterThanOrEqual(M.minGap);
-    expect(b!.cxI - b!.x0).toBeGreaterThanOrEqual(M.plateW / 2);
-    // the voltage arrow to the right of the plate stays inside its own branch
-    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 40);
+    expect(a!.cxI - a!.x0).toBeGreaterThanOrEqual(M.plateW / 2);
+    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 12 + M.plateW);
     expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);
   });
 

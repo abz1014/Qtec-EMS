@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { statusColour } from '@/design/faceplate';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
@@ -21,10 +22,21 @@ describe('one-line contrast', () => {
     expect(contrast('#8a929c', '#ffffff')).toBeLessThan(4.5); // the old colour failed
   });
 
-  it('offline kW text meets WCAG AA (4.5:1) on white', () => {
+  it('the words on an area field meet WCAG AA (4.5:1), the status colours too', () => {
     const css = readFileSync(new URL('./oneline.css', import.meta.url), 'utf8');
-    const fill = /\.dg-kw\.off\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{6})/.exec(css)?.[1];
-    expect(fill).toBeDefined();
-    expect(contrast(fill!, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    const fillOf = (selector: string) =>
+      new RegExp(`${selector}\\s*\\{[^}]*fill:\\s*(#[0-9a-fA-F]{6})`).exec(css)![1]!;
+    const fields = [fillOf('\\.dg-field'), fillOf('\\.dg-field\\.d1'), '#ffffff'];
+    const inks = [
+      fillOf('\\.dg-bv'),
+      statusColour('lost'),
+      statusColour('never'),
+      statusColour('late'),
+      statusColour('alarm', 'high'),
+      statusColour('alarm', 'medium'),
+      statusColour('alarm', 'low'),
+    ];
+    for (const ink of inks)
+      for (const field of fields) expect(contrast(ink, field)).toBeGreaterThanOrEqual(4.5);
   });
 });

@@ -88,8 +88,9 @@ describe('faceplates in the one-line (FP-5)', () => {
     const outside = [...container.querySelectorAll('.dg-t')].map((t) => t.textContent);
     expect(outside).not.toContain('Incomer 1');
     expect(unit(container, 'd-inc1').textContent).toContain('Incomer 1');
-    // a load keeps its name under its load symbol
-    expect(outside).toContain('Load 1.1');
+    // a load's name is on its plate too; only areas, the utility and the transformer are named outside
+    expect(outside).not.toContain('Load 1.1');
+    expect(unit(container, 'd-m1-1').textContent).toContain('Load 1.1');
   });
 
   it('shows the hover box on keyboard focus, with the energy and the shift', () => {
@@ -152,8 +153,9 @@ describe('faceplates in the one-line (FP-5)', () => {
     const kw = (id: string) => screen.getByTestId(`dg-kw-${id}`).textContent;
     expect([kw('d-at'), kw('d-m1'), kw('d-m2')]).toEqual(['100.0 kW', '30.0 kW', '40.0 kW']);
     expect(screen.getByTestId('dg-gkw-f').textContent).toBe('70.0 kW');
-    // the area with its own meter shows that meter, not a sum; the bus total takes it once
-    expect(container.querySelector('[data-testid="dg-gkw-a"]')).toBeNull();
+    // the area with its own meter shows its name and that meter's figure, not a sum with what is below
+    expect(container.querySelector('.dg-gn')!.textContent).toBe('Spinning');
+    expect(screen.getByTestId('dg-gkw-a').textContent).toBe('100.0 kW');
     expect(screen.getByTestId('dg-bus-site').textContent).toContain('100.0 kW');
   });
 

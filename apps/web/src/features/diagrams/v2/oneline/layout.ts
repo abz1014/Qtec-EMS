@@ -4,6 +4,7 @@ import {
   type HierarchyNode,
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
+import { PLATE_MEASURES } from '@/design/faceplate';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 
 /**
@@ -16,23 +17,23 @@ import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
  * own incomer and children form a single branch with no utility or transformer.
  */
 export const M = {
-  slot: 256 /* min width of one leaf slot: the plate and 16 between two plates */,
-  pad: 28 /* outer padding */,
-  busY: 330 /* y of the main bus */,
-  cxU: 178 /* x of the utility column (first branch, absolute): room for its name at the largest size */,
-  minGap: 230 /* min distance utility column -> incomer column */,
+  slot: 252 /* width of one leaf: the plate and 6 on each side */,
+  pad: 8 /* outer padding */,
+  busY: 350 /* y of the main bus */,
   breaker: 12 /* drop-relative y: breaker top */,
-  plateTop: 44 /* drop-relative y of a meter's plate */,
-  plateW: 240 /* width of a meter's plate (the faceplate's diagram size) */,
-  plateH: 162 /* height of a meter's plate */,
-  incomerTop: 136 /* y of the incomer's plate */,
-  kwY: 66 /* drop-relative baseline of the sum of an area without a meter */,
-  leafLoad: 218 /* drop-relative y: load icon top (32x32) */,
-  leafName: 266 /* drop-relative baseline of first name line */,
-  leafH: 306 /* drop-relative height of a leaf (two name lines) */,
+  plateTop: 44 /* drop-relative y of a leaf's plate */,
+  plateW: PLATE_MEASURES.width,
+  plateH: PLATE_MEASURES.height,
+  incomerTop: 156 /* y of the incomer's plate */,
+  /** An area's field: space to the edge of its slot, its top, and the room around what is inside it. */
+  fieldInset: 4,
+  fieldTop: 36,
+  groupPad: 10,
+  groupPlateTop: 88 /* drop-relative y of an area's own plate: under the area's name and sum */,
+  leafH: 236 /* drop-relative height of a leaf: plate and the status under it */,
   busRel: 120 /* drop-relative y of a sub-bus */,
-  busRelMetered: 240 /* the same under an area that has its own meter */,
-  groupName: 30 /* extra height under a group for its bold name */,
+  busRelMetered: 302 /* the same under an area that has its own meter */,
+  groupName: 10 /* extra height under a group: the edge of its field */,
   /** Free space between two branches (two transformers side by side). */
   branchGap: 24,
 } as const;
@@ -46,8 +47,10 @@ export function plateSizeFor(widthPx: number): PlateSize {
   return widthPx >= 200 ? 'diagram' : 'compact';
 }
 
-/** Largest size of a name outside the plates, in units: 11 px on screen at the smallest scale (0.62). */
-export const NAME_MAX = 18;
+/** Characters of an area name the layout keeps room for. */
+export const NAME_MAX = 19;
+/** Characters of a utility's or transformer's name beside its symbol; the whole name is on the hover title. */
+export const SRC_MAX = 26;
 
 export type LoadIconName = HierarchyIcon;
 
@@ -73,12 +76,10 @@ export interface OlItem {
   y0: number;
   cx: number;
   H: number;
-  nameLines: string[];
   children: OlItem[];
   busX1: number;
   busX2: number;
   busY: number;
-  nameY: number;
   /** Device ids of the meters drawn below this item (leaf meters; the item's own meter only when it has none below). */
   busDeviceIds: string[];
   /** Device ids whose power adds up to this item (hierarchy resolver: an own total meter wins over its children). */
@@ -93,6 +94,7 @@ export interface OlBranch {
   transformer: HierarchyNode | null;
   incomerDeviceId: string | null;
   incomerName: string;
+  /** x of the utility symbol: centred over the branches its supply feeds. */
   cxU: number | null;
   cxI: number;
   busX1: number;
@@ -119,30 +121,12 @@ export function textW(s: string, fs: number, bold = false): number {
   return String(s).length * fs * (bold ? 0.64 : 0.58);
 }
 
+/** Room a utility or transformer name needs at the largest size it is written in (small zoom). */
+const srcW = (name: string) => textW(clip(name, SRC_MAX), 21, true);
+
 /** Shortens `text` to at most `max` characters, ending in an ellipsis when it was cut. */
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
-}
-
-/**
- * The name of a utility or incomer, drawn right-aligned in a fixed column: two lines of at most `max` characters,
- * the rest cut with an ellipsis. Left alone, a long name ran past the left edge of the drawing and was cut off.
- * The caller puts the full name on the label's `<title>` (B-5, G24).
- */
-export function sideName(name: string, max: number): string[] {
-  return wrap(name, max).map((l) => clip(l, max));
-}
-
-/** Two-line word wrap of a load name (the mockup's rule). */
-export function wrap(name: string, max: number): string[] {
-  const words = String(name).split(/\s+/);
-  const lines = [''];
-  for (const wd of words) {
-    const cur = lines[lines.length - 1]!;
-    if (cur && `${cur} ${wd}`.length > max && lines.length < 2) lines.push(wd);
-    else lines[lines.length - 1] = cur ? `${cur} ${wd}` : wd;
-  }
-  return lines;
 }
 
 function isRetiredMeter(n: HierarchyNode, idx: HierarchyIndex): boolean {
@@ -196,13 +180,8 @@ function sumDevices(n: DrawNode): string[] {
 }
 
 function width(n: DrawNode): number {
-  if (n.children.length === 0) {
-    const lines = wrap(n.name, 15);
-    const lw = Math.max(...lines.map((l) => textW(l, NAME_MAX)));
-    return Math.max(M.slot, Math.ceil(lw + 18));
-  }
-  const s = n.children.reduce((a, c) => a + width(c), 0);
-  return Math.max(s, Math.ceil(textW(n.name, NAME_MAX, true) + 18));
+  if (n.children.length === 0) return M.slot;
+  return n.children.reduce((a, c) => a + width(c), 0) + 2 * M.groupPad;
 }
 
 function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem {
@@ -218,12 +197,10 @@ function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem 
     y0,
     cx: xLeft + wd / 2,
     H: M.leafH,
-    nameLines: wrap(n.name, 15),
     children: [],
     busX1: 0,
     busX2: 0,
     busY: 0,
-    nameY: 0,
     busDeviceIds: [],
     sumDeviceIds: sumDevices(n),
   };
@@ -246,7 +223,6 @@ function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem 
   it.busX2 = Math.max(l.cx, it.cx);
   it.busY = y0 + rel;
   const mh = Math.max(...it.children.map((c) => c.H));
-  it.nameY = y0 + rel + mh + 14;
   it.H = rel + mh + M.groupName;
   const below = leafDevices(n);
   it.busDeviceIds = below.length ? below : n.deviceId ? [n.deviceId] : [];
@@ -324,8 +300,7 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (!inc && drawn.length === 0 && !spec.supply && !spec.transformer) continue;
 
     const x0 = x;
-    // left of the incomer's plate there is room for the utility column
-    const minCx = x0 + (spec.drawsUtility ? M.cxU - M.pad + M.minGap : M.plateW / 2);
+    const minCx = x0 + M.plateW / 2 + M.fieldInset;
     const placeAll = (start: number) => {
       const its: OlItem[] = [];
       const roots: OlItem[] = [];
@@ -354,8 +329,11 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (inc?.deviceId) meterIds.push(inc.deviceId);
     for (const it of placed.its) if (it.node.deviceId) meterIds.push(it.node.deviceId);
     for (const r of roots) maxH = Math.max(maxH, r.H);
-    // the incomer's plate and the voltage arrow to its right belong to the branch
-    const end = Math.max(placed.end, cxI + (inc?.deviceId ? M.plateW / 2 + 40 : M.plateW / 2));
+    // beside the incomer's plate: the voltage arrow and the status
+    const end = Math.max(
+      placed.end,
+      cxI + M.plateW / 2 + (inc?.deviceId ? PLATE_MEASURES.statusBeside + M.plateW : 0),
+    );
     branches.push({
       key: spec.key,
       supply: spec.supply,
@@ -363,7 +341,7 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
       transformer: spec.transformer,
       incomerDeviceId: inc?.deviceId ?? null,
       incomerName: inc?.name ?? '',
-      cxU: spec.drawsUtility ? x0 + (M.cxU - M.pad) : null,
+      cxU: null,
       cxI,
       busX1,
       busX2,
@@ -374,15 +352,21 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     });
     items.push(...placed.its);
     // the transformer's name stands to the right of its symbol
-    const named = spec.transformer ? textW(spec.transformer.name, NAME_MAX) : 0;
-    right = Math.max(right, end, cxI + Math.max(200, 30 + named) - M.pad);
+    const named = spec.transformer ? srcW(spec.transformer.name) : 0;
+    right = Math.max(right, end, cxI + 30 + named);
     x = end + M.branchGap;
   }
   if (branches.length === 0) return empty;
+  for (const b of branches) {
+    if (!b.drawsUtility || !b.supply) continue;
+    const fed = branches.filter((o) => o.supply?.id === b.supply!.id).map((o) => o.cxI);
+    b.cxU = (Math.min(...fed) + Math.max(...fed)) / 2;
+    right = Math.max(right, b.cxU + 30 + srcW(b.supply.name));
+  }
   return {
     empty: false,
     width: Math.ceil(right + M.pad),
-    height: Math.ceil(M.busY + maxH + 18),
+    height: Math.ceil(M.busY + maxH + M.pad),
     branches,
     items,
     meterDeviceIds: meterIds,
@@ -396,6 +380,10 @@ export interface Box {
   y0: number;
   y1: number;
 }
+
+/** Drop-relative y of an item's plate. */
+export const plateTopOf = (it: OlItem): number =>
+  it.kind === 'group' ? M.groupPlateTop : M.plateTop;
 
 const plateBox = (id: string, cx: number, y0: number): Box => ({
   id,
@@ -421,7 +409,7 @@ export function itemBoxes(m: OneLineModel): { items: Box[]; plates: Box[] } {
   for (const b of m.branches)
     if (b.incomerDeviceId) plates.push(plateBox(b.incomerDeviceId, b.cxI, M.incomerTop));
   for (const it of m.items)
-    if (it.node.deviceId) plates.push(plateBox(it.node.deviceId, it.cx, it.y0 + M.plateTop));
+    if (it.node.deviceId) plates.push(plateBox(it.node.deviceId, it.cx, it.y0 + plateTopOf(it)));
   return { items, plates };
 }
 

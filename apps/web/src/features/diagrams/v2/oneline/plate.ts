@@ -1,5 +1,4 @@
 import {
-  alarmRowOf,
   statusProps,
   type PlateAlarm,
   type PlatePriority,
@@ -16,6 +15,8 @@ import type { LeadingAlarm, LiveMap, MeterBadge, MeterLive } from './model';
 export interface PlateData {
   state: PlateState;
   status: string;
+  /** Colour of the status written outside the plate. */
+  statusColour: string;
   /** Shorter forms of the status, for a plate without the room. */
   statusShort: string;
   /** The alarm's text when the status says something else (no data). */
@@ -47,6 +48,7 @@ export function plateAlarm(
   lead: LeadingAlarm,
   count: number,
   live: MeterLive | undefined,
+  priority: PlatePriority,
 ): PlateAlarm {
   const ended = lead.state !== 'active';
   const limit = lead.threshold;
@@ -62,6 +64,8 @@ export function plateAlarm(
     value > limit;
   return {
     message: lead.message,
+    priority,
+    tagKey: lead.tagKey,
     ...(highCurrent ? { highCurrent: { value, limit } } : {}),
     acknowledged: lead.acknowledged,
     ended,
@@ -73,25 +77,18 @@ export function plateData(deviceId: string, ctx: PlateContext): PlateData {
   const l = ctx.live.get(deviceId);
   const badge = ctx.badges.get(deviceId);
   const meter = meterStateOf(!!l?.online, l?.lastSeen);
-  const priority = badge?.priority as PlatePriority | undefined;
-  const state: PlateState =
-    meter.kind === 'never'
-      ? 'never'
-      : !meter.online || ctx.screenStale
-        ? 'lost'
-        : badge
-          ? 'alarm'
-          : l?.late
-            ? 'late'
-            : 'live';
-  const dead = state === 'lost' || state === 'never';
+  const link: PlateState =
+    meter.kind === 'never' ? 'never' : !meter.online ? 'lost' : l?.late ? 'late' : 'live';
+  const dead = link === 'never' || link === 'lost' || ctx.screenStale;
   const e = ctx.energy.state === 'ready' ? ctx.energy.byDevice.get(deviceId) : undefined;
   const status = statusProps({
-    state,
+    state: link,
     since: meter.since,
     now: new Date(ctx.now),
     screenStale: ctx.screenStale,
-    ...(badge ? { alarm: plateAlarm(badge.lead, badge.count, l) } : {}),
+    ...(badge
+      ? { alarm: plateAlarm(badge.lead, badge.count, l, badge.priority as PlatePriority) }
+      : {}),
   });
 
   const notes: string[] = [];
@@ -112,10 +109,7 @@ export function plateData(deviceId: string, ctx: PlateContext): PlateData {
   if (shelved) notes.push(`${shelved} ${shelved === 1 ? 'alarm' : 'alarms'} shelved`);
 
   return {
-    state,
     ...status,
-    priority,
-    alarmRow: badge ? alarmRowOf(badge.lead.tagKey) : null,
     kw: dead ? null : (l?.kw ?? null),
     amps: dead ? null : (l?.iAvg ?? null),
     kwh: dead ? null : (e?.kwh ?? null),
