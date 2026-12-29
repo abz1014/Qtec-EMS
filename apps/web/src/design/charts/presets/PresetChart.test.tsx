@@ -264,6 +264,15 @@ describe('preset options (kit additions)', () => {
     expect(m.series[1]).toEqual({ type: 'line' });
     expect(base.grid.top).toBe(8);
   });
+  it('draws every value scale with its top number kept', async () => {
+    render(<PresetChart preset="bar" data={DATA.bar} />);
+    await waitFor(() => expect(inst.setOption).toHaveBeenCalled());
+    const opt = inst.setOption.mock.calls.at(-1)![0] as {
+      yAxis: { axisLabel: { showMaxLabel?: boolean } };
+    };
+    expect(opt.yAxis.axisLabel.showMaxLabel).toBe(true);
+  });
+
   it('PresetChart applies option overrides to the chart', async () => {
     render(<PresetChart preset="bar" data={DATA.bar} option={{ grid: { top: 1 } }} />);
     await waitFor(() => expect(inst.setOption).toHaveBeenCalled());

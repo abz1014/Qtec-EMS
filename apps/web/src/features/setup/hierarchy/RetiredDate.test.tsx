@@ -111,12 +111,16 @@ describe('RetiredDate (C-4, OD-05)', () => {
         : undefined,
     );
     wrap(qc, ui(null));
-    const use = await screen.findByRole('button', { name: 'Use last good reading for Meter 10' });
+    const use = await screen.findByRole('button', {
+      name: 'Use this time: last good reading for Meter 10',
+    });
     expect(screen.getByTestId('retired-suggestion-mtr-10')).toHaveTextContent(
       'Last good reading: 1 Dec 2026, 08:15',
     );
     expect(box().value).toBe('');
     expect(save()).toBeDisabled();
+    // the words on the button are part of its name (WCAG 2.5.3)
+    expect(use.getAttribute('aria-label')).toContain(use.textContent);
     fireEvent.click(use);
     expect(box().value).toBe('2026-12-01T08:15');
     fireEvent.click(save());
