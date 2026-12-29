@@ -11,6 +11,7 @@ import {
   METERED_STATUS,
   nameLines,
   nameWidth,
+  tagText,
   needs,
   overlappingLeaves,
   SPARE,
@@ -517,14 +518,22 @@ function drawing(o: OneLineModel) {
     const w = onWire ? METERED_STATUS.room : at.plateW;
     words.push(box(`status ${id}`, x0, x0 + w, y - at.statusFont * 0.8, y + at.statusFont * 0.2));
   };
-  const names = breakerNames(o);
+  // the longest name there can be, on every node: the widest each breaker's tag can get
+  const names = breakerNames({
+    ...o,
+    source: {
+      ...o.source,
+      nodes: o.source.nodes.map((n) => ({ ...n, breakerName: 'W'.repeat(16) })),
+    },
+  });
   const breaker = (
     key: string,
     b: NonNullable<OneLineModel['branches'][number]['head']['breaker']>,
   ) => {
     const k = at.breakerK;
     symbol(`breaker ${key}`, b.cx, b.cy, BREAKER.w * k, BREAKER.h * k, b.lying);
-    text(`tag ${key}`, b.tag, names.get(key)!, at.tagFont);
+    const tag = tagText(names.get(key) ?? '', b.room, at.tagFont);
+    if (tag) text(`tag ${key}`, b.tag, tag, at.tagFont);
   };
   const path = (id: string, d: string) => {
     let x = 0;

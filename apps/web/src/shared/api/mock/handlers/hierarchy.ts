@@ -158,8 +158,14 @@ export function mockHierarchy(): HierarchyResponse {
   return respond();
 }
 
+/** A practice plant's breaker names: `layoutHierarchy` drops what the contract does not know yet. */
+const BREAKERS = new Map(PLANT?.nodes.map((n) => [n.id, n.breakerName]));
+
 function respond(): HierarchyResponse {
-  const nodes = layoutHierarchy(doc.nodes);
+  const nodes = layoutHierarchy(doc.nodes).map((n) => {
+    const breakerName = BREAKERS.get(n.id);
+    return breakerName ? { ...n, breakerName } : n;
+  });
   const placed = new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null));
   const devices = engine.listDevices().map((d) => ({ id: d.id, name: d.name, enabled: true }));
   const known = new Set(devices.map((d) => d.id));

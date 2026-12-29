@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { HierarchyNode } from '@qtech-ems/contracts';
+import type { HierarchyNode, HierarchyResponse } from '@qtech-ems/contracts';
+import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 import { layoutOneLine } from './layout';
 import {
   breakerNames,
@@ -9,7 +10,7 @@ import {
   transformerLines,
   windingsOf,
 } from './labels';
-import { flat, twoBranch } from './testTree';
+import { flat, tree, twoBranch } from './testTree';
 
 const node = (more: Partial<HierarchyNode> = {}): HierarchyNode => ({
   id: 'n',
@@ -51,30 +52,99 @@ describe('transformerLines and windingsOf', () => {
     expect(transformerLines(node({ kind: 'transformer' }))).toEqual([]);
   });
 
-  it('is delta-delta while Setup stores no windings', () => {
+  it('is delta-delta where Setup stores no windings', () => {
     expect(windingsOf(node({ kind: 'transformer' }))).toEqual({
       primary: 'delta',
       secondary: 'delta',
     });
   });
+
+  it('takes each stored side alone', () => {
+    const of = (more: object) => windingsOf({ ...node({ kind: 'transformer' }), ...more });
+    expect(of({ secondaryWinding: 'star' })).toEqual({ primary: 'delta', secondary: 'star' });
+    expect(of({ primaryWinding: 'star' })).toEqual({ primary: 'star', secondary: 'delta' });
+    expect(of({ primaryWinding: 'star', secondaryWinding: 'star' })).toEqual({
+      primary: 'star',
+      secondary: 'star',
+    });
+  });
 });
 
+/** The same tree with breaker names stored on the given nodes. */
+const stored = (h: HierarchyResponse, names: Record<string, string>): HierarchyResponse => ({
+  ...h,
+  nodes: h.nodes.map((n) => (n.id in names ? { ...n, breakerName: names[n.id] } : n)),
+});
+const namesOf = (h: HierarchyResponse) => Object.fromEntries(breakerNames(layoutOneLine(h)));
+
 describe('breakerNames', () => {
-  it('numbers per bus: its head breakers first, then its drops in drawing order, each once', () => {
-    const names = breakerNames(layoutOneLine(twoBranch(2, 2)));
-    expect([...names]).toEqual(
-      ['branch:sup/x1', 'a1', 'm1-1', 'm1-2', 'branch:sup/x2', 'a2', 'm2-1', 'm2-2'].map(
-        (key, i) => [key, `Q${i + 1}`],
-      ),
-    );
+  it('invents none: a plant with no stored name has no name at all', () => {
+    expect(namesOf(twoBranch(2, 2))).toEqual({});
+    expect(namesOf(flat(2))).toEqual({});
   });
 
-  it('gives no number to a branch without a breaker', () => {
-    expect([...breakerNames(layoutOneLine(flat(2)))]).toEqual([
-      ['m0', 'Q1'],
-      ['m1', 'Q2'],
-    ]);
+  it("takes a main breaker's from the transformer, any other from its own node; blank is none", () => {
+    const h = stored(twoBranch(2, 2), {
+      x1: ' T1-CB ',
+      x2: '   ',
+      sup: 'not this one',
+      inc1: 'nor this',
+      a1: 'F1',
+      'm1-1': 'F2',
+    });
+    expect(namesOf(h)).toEqual({ 'branch:sup/x1': 'T1-CB', a1: 'F1', 'm1-1': 'F2' });
   });
+
+  it('takes it from the supply without a transformer, and from the site without a supply', () => {
+    const supply = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'pv', parent: 'site', kind: 'supply' },
+      { id: 'pvm', parent: 'pv', kind: 'meter', total: true },
+    ]);
+    expect(namesOf(stored(supply, { pv: 'PV-CB', pvm: 'no' }))).toEqual({ 'branch:pv': 'PV-CB' });
+    const bare = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'inc', parent: 'site', kind: 'meter', total: true },
+      { id: 'm', parent: 'site', kind: 'meter' },
+    ]);
+    expect(namesOf(stored(bare, { site: 'MAIN', inc: 'no' }))).toEqual({ 'branch:site': 'MAIN' });
+  });
+
+  it('gives a second meter marked Total none of its own', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'i1', parent: 'site', kind: 'meter', total: true },
+      { id: 'i2', parent: 'site', kind: 'meter', total: true },
+    ]);
+    expect(namesOf(stored(h, { i2: 'Q9' }))).toEqual({});
+  });
+
+  it.each(['image', '20', '30'] as PlantId[])(
+    'the practice plant %s names every drawn breaker Q1, Q2 ... in drawing order',
+    (id) => {
+      const h: HierarchyResponse = {
+        siteId: 'site1',
+        revision: 1,
+        nodes: plantOf(id).nodes.map((n, i) => ({
+          ...n,
+          parentId: n.parentId ?? null,
+          deviceId: n.deviceId ?? null,
+          isTotal: n.isTotal ?? false,
+          sortOrder: i,
+          path: `/${n.id}/`,
+          depth: 0,
+        })),
+        unassigned: [],
+        retired: [],
+      };
+      const o = layoutOneLine(h);
+      const drawn = o.groups.flatMap((g) => [
+        ...g.branches.filter((b) => b.head.breaker).map((b) => `branch:${b.key}`),
+        ...g.items.map((it) => it.id),
+      ]);
+      expect([...breakerNames(o)]).toEqual(drawn.map((key, i) => [key, `Q${i + 1}`]));
+    },
+  );
 });
 
 describe('busTitleText', () => {

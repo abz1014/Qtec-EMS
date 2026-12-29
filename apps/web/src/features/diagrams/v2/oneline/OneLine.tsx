@@ -23,7 +23,9 @@ import {
   areaName,
   clip,
   plateTopOf,
+  tagText,
   type OlBranch,
+  type OlBreaker,
   type Measures,
   type OlGroup,
   type OlItem,
@@ -189,16 +191,12 @@ function Named({
   );
 }
 
-/** A breaker and its name. Its position is not monitored; the symbol itself says so to a screen reader. */
-function NamedBreaker({
-  at,
-  b,
-  label,
-}: {
-  at: Measures;
-  b: { cx: number; cy: number; lying: boolean; tag: Spot };
-  label: string;
-}) {
+/**
+ * A breaker and its stored name, cut to its room. Its position is not monitored; the symbol itself says so to a
+ * screen reader, with the whole name.
+ */
+function NamedBreaker({ at, b, name }: { at: Measures; b: OlBreaker; name: string | undefined }) {
+  const tag = name ? tagText(name, b.room, at.tagFont) : '';
   return (
     <>
       <Breaker
@@ -206,19 +204,21 @@ function NamedBreaker({
         cy={b.cy}
         k={at.breakerK}
         lying={b.lying}
-        label={label}
+        label={name ?? 'Breaker'}
         state="notMonitored"
       />
-      <text
-        className="dg-t dg-tag"
-        aria-hidden="true"
-        x={b.tag.x}
-        y={b.tag.y}
-        textAnchor={b.tag.anchor}
-        style={{ fontSize: at.tagFont }}
-      >
-        {label}
-      </text>
+      {tag && (
+        <text
+          className="dg-t dg-tag"
+          aria-hidden="true"
+          x={b.tag.x}
+          y={b.tag.y}
+          textAnchor={b.tag.anchor}
+          style={{ fontSize: at.tagFont }}
+        >
+          {tag}
+        </text>
+      )}
     </>
   );
 }
@@ -350,9 +350,7 @@ const Diagram = memo(function Diagram({
             )}
           </g>
         )}
-        {h.breaker && (
-          <NamedBreaker at={at} b={h.breaker} label={names.get(`branch:${b.key}`) ?? ''} />
-        )}
+        {h.breaker && <NamedBreaker at={at} b={h.breaker} name={names.get(`branch:${b.key}`)} />}
         {id && (
           <>
             {plate(id, b.incomerName, cxI, model.incomerTop, true)}
@@ -403,7 +401,7 @@ const Diagram = memo(function Diagram({
     const breaker = (
       <>
         <path className="dg-w" d={it.wire} />
-        <NamedBreaker at={at} b={it.breaker} label={names.get(it.id) ?? ''} />
+        <NamedBreaker at={at} b={it.breaker} name={names.get(it.id)} />
       </>
     );
     if (it.kind === 'leaf')

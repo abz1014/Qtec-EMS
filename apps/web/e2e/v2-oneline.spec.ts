@@ -429,7 +429,7 @@ const smallest = (size: string) => (size === 'l' ? 0.9 : 1);
 const RANK = ['s', 'm', 'l'];
 
 /** The rules every drawing keeps, at any window: sizes, rows, letters, and nothing over anything. */
-async function checkDrawing(svg: Locator, meters: number, when: string) {
+async function checkDrawing(svg: Locator, meters: number, when: string, named = true) {
   await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(meters);
   await svg.page().evaluate(() => document.fonts.ready);
   await settled(svg);
@@ -448,9 +448,9 @@ async function checkDrawing(svg: Locator, meters: number, when: string) {
   // soft, as the letters below: the test fails, and still says what else it finds
   expect.soft(got.open, when).toEqual([]);
   expect(got.values, when).toEqual([]);
-  // every bus has its title, every breaker its number
+  // every bus has its title. Every breaker has its name where the plant stores one; the default mock stores none
   expect(got.busTitles.length, when).toBe(got.buses);
-  expect(got.tags, when).toBe(got.kinds.breaker);
+  expect(got.tags, when).toBe(named ? got.kinds.breaker : 0);
   expect.soft(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99);
   expect(got.digit, when).toBeGreaterThanOrEqual(11.9);
   await expect(svg.locator('.dg-field')).toHaveCount(0);
@@ -740,7 +740,7 @@ test.describe('v2 one-line diagram', () => {
         await page.setViewportSize({ width: w, height: h });
         await page.goto(url);
         const svg = oneLine(page);
-        await checkDrawing(svg, 11, `${what}, ${w}px, library open`);
+        await checkDrawing(svg, 11, `${what}, ${w}px, library open`, false);
         const opened = await settled(svg);
         const got = await read(svg);
         expect(got.kinds.symbol).toBeGreaterThanOrEqual(2 + transformers);
@@ -778,7 +778,7 @@ test.describe('v2 one-line diagram', () => {
         const openScroll = await scrolls();
         await collapse.click();
         await expect(expand).toBeVisible();
-        await checkDrawing(svg, 11, `${what}, ${w}px, library closed`);
+        await checkDrawing(svg, 11, `${what}, ${w}px, library closed`, false);
         let closed = await settled(svg);
         // more room never gives the smaller plate
         expect(RANK.indexOf(closed.plate!)).toBeGreaterThanOrEqual(RANK.indexOf(opened.plate!));
@@ -791,7 +791,7 @@ test.describe('v2 one-line diagram', () => {
           expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
           await expand.click();
           await expect(collapse).toBeVisible();
-          await checkDrawing(svg, 11, `${what}, ${w}px, library reopened`);
+          await checkDrawing(svg, 11, `${what}, ${w}px, library reopened`, false);
           expect(await scrolls()).toBeLessThanOrEqual(openScroll + 24);
           // so what one window gives however one came to it is asked outside that band
           await page.setViewportSize({ width: 1440, height: 900 });
@@ -1018,7 +1018,15 @@ interface Plant {
 function plantNodes(plant: Plant) {
   const nodes: (TreeNode & Record<string, unknown>)[] = [];
   let meters = 0;
-  const add = (id: string, parentId: string | null, kind: string, name: string, extra = {}) => {
+  // a breaker name on whatever a breaker of the drawing feeds, as Setup stores it: not on a main meter
+  let q = 0;
+  const add = (
+    id: string,
+    parentId: string | null,
+    kind: string,
+    name: string,
+    extra: { isTotal?: boolean } & Record<string, unknown> = {},
+  ) => {
     const parent = nodes.find((n) => n.id === parentId);
     nodes.push({
       id,
@@ -1030,6 +1038,9 @@ function plantNodes(plant: Plant) {
       sortOrder: nodes.filter((n) => n.parentId === parentId).length,
       path: `${parent ? parent.path : '/'}${id}/`,
       depth: parent ? (parent.depth as number) + 1 : 0,
+      ...(['transformer', 'area', 'meter'].includes(kind) && !extra.isTotal
+        ? { breakerName: `Q${(q += 1)}` }
+        : {}),
       ...extra,
     });
   };

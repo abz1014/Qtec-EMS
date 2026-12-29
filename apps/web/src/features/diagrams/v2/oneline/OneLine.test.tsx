@@ -621,8 +621,42 @@ describe("the owner's design", () => {
   const texts = (root: Element) => [...root.querySelectorAll('text')].map((t) => t.textContent!);
   const busNames = () => [...svg().querySelectorAll('.dg-busname')].map((t) => t.textContent);
 
+  /** The plant with a breaker name stored on every node but the site's. */
+  const named = (name: (id: string) => string) => {
+    const o = plant();
+    const nodes = o.source.nodes.map((n) =>
+      n.kind === 'site' ? n : { ...n, breakerName: name(n.id) },
+    );
+    return layoutOneLine({ ...o.source, nodes });
+  };
+  const NAMES: Record<string, string> = { tx: 'Q1', solar: 'Q2', gen: 'Q3', a: 'Q4', b: 'Q5' };
+  const tags = () => [...svg().querySelectorAll('.dg-tag')].map((t) => t.textContent);
+
+  it('writes no name where none is stored, and says only "Breaker"', () => {
+    draw();
+    const breakers = [...svg().querySelectorAll('.dg-breaker')];
+    expect(breakers).toHaveLength(5);
+    for (const b of breakers) {
+      expect(b.getAttribute('aria-label')).toBe('Breaker: position not monitored');
+      expect(b.querySelector('title')!.textContent).toBe('Breaker: position not monitored');
+    }
+    expect(tags()).toEqual([]);
+  });
+
+  it('cuts a long name on the drawing; title and label keep it whole', () => {
+    const long = 'WWWWWWWWWWWWWWWW';
+    draw({ model: named(() => long) });
+    for (const b of svg().querySelectorAll('.dg-breaker'))
+      expect(b.getAttribute('aria-label')).toBe(`${long}: position not monitored`);
+    expect(tags()).toHaveLength(5);
+    // whole where there is room (beside a main breaker), cut beside the two loads' breakers in their slots
+    for (const t of tags()) expect(t).toMatch(/^(W{16}|W{2,15}…)$/);
+    expect(tags().slice(-2)).toEqual([expect.stringMatching(/…$/), expect.stringMatching(/…$/)]);
+  });
+
   it('says of every breaker only that its position is not monitored, in the drawing and the strip', () => {
-    const { container } = draw();
+    const { container } = draw({ model: named((id) => NAMES[id] ?? '') });
+    expect(tags().sort()).toEqual(['Q1', 'Q2', 'Q3', 'Q4', 'Q5']);
     const breakers = [...svg().querySelectorAll('.dg-breaker')];
     // three incomers and two loads
     expect(breakers).toHaveLength(5);

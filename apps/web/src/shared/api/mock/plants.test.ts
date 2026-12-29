@@ -45,6 +45,23 @@ describe.each([
     expect(new Set(nodes.map((n) => n.id)).size).toBe(nodes.length);
   });
 
+  it('names every breaker: the three sources, then each area and load, none on a main meter', () => {
+    const names = nodes.map((n) => [n.id, n.breakerName] as const);
+    expect(names.filter(([, q]) => q).map(([node]) => node)).toEqual(
+      nodes
+        .filter(
+          (n) =>
+            ['transformer', 'area'].includes(n.kind) ||
+            (n.kind === 'supply' && n.id !== 'grid') ||
+            (n.kind === 'meter' && !n.isTotal),
+        )
+        .map((n) => n.id),
+    );
+    expect(new Set(names.flatMap(([, q]) => (q ? [q] : []))).size).toBe(
+      names.filter(([, q]) => q).length,
+    );
+  });
+
   it('has a tree and meters that agree', () => {
     const placed = nodes.filter((n) => n.deviceId !== null);
     expect(placed.map((n) => [n.deviceId, n.name])).toEqual(
@@ -94,6 +111,14 @@ describe.each(['image', '20', '30'] as PlantId[])('the mock running plant %s', (
       // 2.5 hours at the meter's load, within the 0.4 % the mock moves it
       expect(Math.abs(kwh - m.kw * 2.5), m.name).toBeLessThanOrEqual(m.kw * 2.5 * 0.005);
     }
+  });
+
+  it('answers GET /hierarchy with the breaker names', async () => {
+    const { mockHierarchy } = await import('./handlers/hierarchy');
+    const got = mockHierarchy().nodes as { id: string; breakerName?: string }[];
+    const names = (l: { id: string; breakerName?: string }[]) =>
+      Object.fromEntries(l.flatMap((n) => (n.breakerName ? [[n.id, n.breakerName]] : [])));
+    expect(names(got)).toEqual(names(plantOf(id).nodes));
   });
 
   it('gives a meter with 0 kW 0 A, and no reading is NaN', async () => {

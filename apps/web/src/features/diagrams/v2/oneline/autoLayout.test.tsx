@@ -12,6 +12,7 @@ import {
   type DiagramSize,
   type OneLineModel,
 } from './layout';
+import { breakerNames } from './labels';
 import type { MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
 import {
@@ -90,7 +91,20 @@ function anyTree(seed: number): HierarchyResponse {
     }
   }
   const out = tree(s);
-  return { ...out, nodes: out.nodes.map((node) => ({ ...node, ...stored.get(node.id) })) };
+  // breaker names of 1 to 16 characters, wide ones among them; drawn apart, so that the shapes stay the same
+  const q = random(Math.imul(seed, 40503) >>> 0);
+  const breakerName = () =>
+    Array.from({ length: 1 + Math.floor(q() * 16) }, () => 'WMQ1-il .'[Math.floor(q() * 9)]).join(
+      '',
+    );
+  return {
+    ...out,
+    nodes: out.nodes.map((node) => ({
+      ...node,
+      ...stored.get(node.id),
+      breakerName: breakerName(),
+    })),
+  };
 }
 
 const NOW = Date.parse('2026-12-29T09:00:00Z');
@@ -372,6 +386,7 @@ describe('the drawing of any tree on any card', () => {
     };
     const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
     const bad: string[] = [];
+    const tags = { whole: 0, cut: 0, none: 0 };
     for (let seed = 1; seed <= 300; seed += 1) {
       const h = anyTree(seed);
       const model = layoutOneLine(h, CARDS[seed % CARDS.length]!);
@@ -389,9 +404,25 @@ describe('the drawing of any tree on any card', () => {
       if (found.length)
         bad.push(`seed ${seed} ${model.size} ${model.width}x${model.height}: ${found.join('; ')}`);
       expect(container.querySelectorAll('.dg-meter')).toHaveLength(model.meterDeviceIds.length);
+      // a tag is the whole name or its start with "…"; the breaker itself always says the whole name
+      const names = breakerNames(model);
+      const said = [...svgOf(container).querySelectorAll('.dg-breaker')].map((b) => {
+        const tag = b.nextElementSibling;
+        const label = b.getAttribute('aria-label')!.replace(': position not monitored', '');
+        const text = tag?.classList.contains('dg-tag') ? tag.textContent! : '';
+        if (!text) tags.none += 1;
+        else if (text === label) tags.whole += 1;
+        else {
+          expect(text.endsWith('…') && label.startsWith(text.slice(0, -1)), text).toBe(true);
+          tags.cut += 1;
+        }
+        return label;
+      });
+      expect(said.filter((n) => n !== 'Breaker').sort()).toEqual([...names.values()].sort());
       unmount();
     }
     expect(bad).toEqual([]);
+    for (const [how, count] of Object.entries(tags)) expect(count, how).toBeGreaterThan(0);
     expect(seen.wrapped).toBeGreaterThan(50);
     for (const [shape, count] of Object.entries(seen)) expect(count, shape).toBeGreaterThan(0);
     for (const [size, count] of Object.entries(sizes)) expect(count, size).toBeGreaterThan(0);

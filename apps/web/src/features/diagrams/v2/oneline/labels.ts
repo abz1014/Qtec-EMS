@@ -19,23 +19,39 @@ export function transformerLines(node: HierarchyNode): string[] {
   return node.ratingKva === undefined ? [] : [`${fmtNumber(node.ratingKva, 0)} kVA`];
 }
 
-/** Delta-delta until Setup stores the windings. */
-export function windingsOf(_node: HierarchyNode): { primary: Winding; secondary: Winding } {
-  return { primary: 'delta', secondary: 'delta' };
+/** The fields of Setup that GET /hierarchy is about to carry. This type goes when the contract has them. */
+type SetupNode = HierarchyNode & {
+  breakerName?: string;
+  primaryWinding?: Winding;
+  secondaryWinding?: Winding;
+};
+
+/** The stored windings, each side alone; a side that is not stored is delta. */
+export function windingsOf(node: HierarchyNode): { primary: Winding; secondary: Winding } {
+  const n = node as SetupNode;
+  return { primary: n.primaryWinding ?? 'delta', secondary: n.secondaryWinding ?? 'delta' };
 }
 
-/*
- * !!! PLACEHOLDER BREAKER NUMBERS. MUST NOT REACH A PLANT. !!!
- * "Q1", "Q2", ... are only the drawing order: they are not the numbers on the plant's panels, and they move when
- * a meter is added. Somebody switching a breaker by these numbers would switch the wrong one.
+/**
+ * The stored name of each drawn breaker, by `branch:<key>` or item id; a breaker without one has no entry.
+ * A main breaker's name is on the transformer, else the supply, else the site; any other on the node it feeds.
+ * A meter marked Total has none of its own.
  */
-/** Per bus: first the branches that draw a breaker (`branch:<key>`), then the items in drawing order. */
 export function breakerNames(model: OneLineModel): ReadonlyMap<string, string> {
+  const nodes = new Map(model.source.nodes.map((n) => [n.id, n]));
+  const site = model.source.nodes.find((n) => n.parentId === null);
   const out = new Map<string, string>();
-  const add = (key: string) => out.set(key, `Q${out.size + 1}`);
+  const add = (key: string, node: HierarchyNode | undefined) => {
+    const name = (node as SetupNode | undefined)?.breakerName?.trim();
+    if (name) out.set(key, name);
+  };
   for (const g of model.groups) {
-    for (const b of g.branches) if (b.head.breaker) add(`branch:${b.key}`);
-    for (const it of g.items) add(it.id);
+    for (const b of g.branches)
+      if (b.head.breaker) add(`branch:${b.key}`, b.transformer ?? b.supply ?? site);
+    for (const it of g.items) {
+      const n = nodes.get(it.node.id);
+      if (!(n?.kind === 'meter' && n.isTotal)) add(it.id, n);
+    }
   }
   return out;
 }

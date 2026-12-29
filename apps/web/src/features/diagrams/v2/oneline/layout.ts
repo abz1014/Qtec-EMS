@@ -217,6 +217,8 @@ export interface OlBreaker {
   cy: number;
   lying: boolean;
   tag: Spot;
+  /** widest its name may be written: up to what stands next to it */
+  room: number;
 }
 
 /** What stands above (or left of) a main meter. */
@@ -352,6 +354,17 @@ export function nameLines(name: string, max: number, font: number = FONT): strin
   return [first, nameWidth(rest, font) <= max ? rest : cutTo(rest, max, font)];
 }
 
+/** A breaker's name in its room: whole, else cut behind two characters or more, else none. */
+export function tagText(name: string, room: number, font: number): string {
+  if (nameWidth(name, font) <= room) return name;
+  const chars = [...name];
+  for (let n = chars.length - 1; n >= 2; n -= 1) {
+    const start = chars.slice(0, n).join('').trimEnd();
+    if ([...start].length >= 2 && nameWidth(`${start}…`, font) <= room) return `${start}…`;
+  }
+  return '';
+}
+
 /** Shortens `text` to at most `max` characters, ending in an ellipsis when it was cut. */
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`;
@@ -421,14 +434,17 @@ interface Part {
   put: (x: number) => { items: OlItem[]; first: number; main: number; last: number; H: number };
 }
 
-/** A breaker standing on the drop at `cx` under the bus at `y0`, and the wire through it down to `end`. */
-function standing(cx: number, y0: number, end: number, m: Measures) {
+/**
+ * A breaker standing on the drop at `cx` under the bus at `y0`, and the wire through it down to `end`; its name
+ * ends before `right`, the right edge of its slot.
+ */
+function standing(cx: number, y0: number, end: number, right: number, m: Measures) {
   const h = BREAKER.h * m.breakerK;
   const top = y0 + m.breaker;
   const cy = top + h / 2;
   const tag: Spot = { x: cx + 12 * m.breakerK + 6, y: cy + m.tagFont * 0.35, anchor: 'start' };
   return {
-    breaker: { cx, cy, lying: false, tag },
+    breaker: { cx, cy, lying: false, tag, room: right - tag.x - 2 },
     wire: `M${cx} ${y0}V${top}M${cx} ${top + h}V${end}`,
   };
 }
@@ -440,7 +456,8 @@ function lyingBreaker(it: OlItem, dir: -1 | 1, spineX: number, m: Measures) {
   const half = (dir * BREAKER.h * m.breakerK) / 2;
   const tag: Spot = { x: cx, y: cy - 12 * m.breakerK - 4, anchor: 'middle' };
   return {
-    breaker: { cx, cy, lying: true, tag },
+    // between the vertical bus and the plate
+    breaker: { cx, cy, lying: true, tag, room: m.stub - 4 },
     wire: `M${spineX} ${cy}H${cx - half}M${cx + half} ${cy}H${it.cx - (dir * m.plateW) / 2}`,
   };
 }
@@ -462,7 +479,7 @@ const leafItem = (
   cx,
   H: m.leafH,
   children: [],
-  ...standing(cx, y0, y0 + m.plateTop, m),
+  ...standing(cx, y0, y0 + m.plateTop, x0 + w, m),
   busX1: 0,
   busX2: 0,
   busY: 0,
@@ -597,7 +614,7 @@ function group(n: DrawNode, y0: number, ctx: Ctx): { w: number; put: (x: number)
         y0,
         cx,
         H: rel + Math.max(...placed.map((r) => r.H)),
-        ...standing(cx, y0, y0 + rel, m),
+        ...standing(cx, y0, y0 + rel, xLeft + w, m),
         children: placed.flatMap((r) => childrenOf(r.items)),
         busX1: Math.min(f.first, cx),
         busX2: Math.max(l.last, cx),
@@ -787,6 +804,8 @@ function headBeside(p: Plan, cx: number, at: Levels): OlHead {
       cy: midY,
       lying: true,
       tag: tagAbove(breakerCx, midY, m),
+      // its column, from the transformer's side to the main meter's plate
+      room: c.breaker - 4,
     },
     wires: [],
   };
@@ -838,6 +857,8 @@ function headStacked(p: Plan, cx: number, fed: number[], at: Levels): OlHead {
       cy,
       lying: false,
       tag: { x: cx + 12 * m.breakerK + 6, y: cy + m.tagFont * 0.35, anchor: 'start' },
+      // set once every head has its place
+      room: 0,
     },
     wires: [],
   };
@@ -1247,10 +1268,20 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
       named: bus.named,
     });
   }
+  const width = Math.ceil(Math.max(...buses.map((b) => b.right)) + m.pad);
+  // a standing main breaker's name ends before the next main breaker and its wire
+  const heads = groups
+    .flatMap((g) => g.branches)
+    .flatMap((b) => (b.head.breaker && !b.head.breaker.lying ? [b.head.breaker] : []))
+    .sort((a, b) => a.cx - b.cx);
+  heads.forEach((b, i) => {
+    const next = heads[i + 1];
+    b.room = (next ? next.cx - (BREAKER.w / 2) * m.breakerK : width) - b.tag.x - 2;
+  });
   return {
     ...empty,
     empty: false,
-    width: Math.ceil(Math.max(...buses.map((b) => b.right)) + m.pad),
+    width,
     height: Math.ceil(busY + Math.max(maxH, bare ? m.srcFont + 8 : 0) + m.pad),
     wires,
     groups,

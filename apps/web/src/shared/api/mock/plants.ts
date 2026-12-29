@@ -17,9 +17,12 @@ export interface PlantMeter {
   online: boolean;
 }
 
+/** With the breaker's name, which the contract does not carry yet: the mock's GET adds it again. */
+export type PlantNode = HierarchyDoc['nodes'][number] & { breakerName?: string };
+
 export interface Plant {
   meters: PlantMeter[];
-  nodes: HierarchyDoc['nodes'];
+  nodes: PlantNode[];
 }
 
 const KEY = 'ems.plant';
@@ -62,13 +65,16 @@ function build(
   feederPf: number,
 ): Plant {
   const meters: PlantMeter[] = [];
-  const nodes: HierarchyDoc['nodes'] = [];
+  const nodes: PlantNode[] = [];
+  // breaker names in drawing order: Q1 to Q3 are the three sources', then the loads' depth first
+  let q = 3;
+  const breaker = () => ({ breakerName: `Q${(q += 1)}` });
   const add = (
     id: string,
     parentId: string | null,
     kind: HierarchyDoc['nodes'][number]['kind'],
     name: string,
-    more: Partial<HierarchyDoc['nodes'][number]> = {},
+    more: Partial<PlantNode> = {},
   ) => nodes.push({ id, parentId, kind, name, deviceId: null, isTotal: false, ...more });
   const meter = (
     parentId: string,
@@ -87,24 +93,32 @@ function build(
       lead: state === 'leading',
       online: state !== 'offline',
     });
-    add(`m-${unit}`, parentId, 'meter', name, { deviceId: `mtr-${unit}`, isTotal });
+    add(`m-${unit}`, parentId, 'meter', name, {
+      deviceId: `mtr-${unit}`,
+      isTotal,
+      ...(isTotal ? {} : breaker()),
+    });
   };
   const area = (a: Area, parentId: string, id: string) => {
-    add(id, parentId, 'area', a.name);
+    add(id, parentId, 'area', a.name, breaker());
     for (const [name, kw, state] of a.feeders) meter(id, name, kw, feederPf, false, state);
     a.areas?.forEach((sub, i) => area(sub, id, `${id}-${i + 1}`));
   };
 
   add('site1', null, 'site', 'Demo Plant');
   add('grid', 'site1', 'supply', 'Utility', { ratingKv: 11 });
-  add('tx1', 'grid', 'transformer', 'Transformer 1', { ratingKv: 0.4, ratingKva: 1600 });
+  add('tx1', 'grid', 'transformer', 'Transformer 1', {
+    ratingKv: 0.4,
+    ratingKva: 1600,
+    breakerName: 'Q1',
+  });
   meter('tx1', 'Grid Incomer', mains.grid, mains.gridPf, true);
   for (const [name, kw] of direct) meter('tx1', name, kw, feederPf);
   areas.forEach((a, i) => area(a, 'tx1', `area${i + 1}`));
   // Setup's validation does not allow a meter directly under a supply; GET /hierarchy does not validate.
-  add('solar', 'site1', 'supply', 'Solar', { supplyType: 'solar' });
+  add('solar', 'site1', 'supply', 'Solar', { supplyType: 'solar', breakerName: 'Q2' });
   meter('solar', 'Solar Incomer', 210, 0.999, true);
-  add('gen', 'site1', 'supply', 'Generator', { supplyType: 'generator' });
+  add('gen', 'site1', 'supply', 'Generator', { supplyType: 'generator', breakerName: 'Q3' });
   meter('gen', 'Generator', 0, 1, true);
   return { meters, nodes };
 }
