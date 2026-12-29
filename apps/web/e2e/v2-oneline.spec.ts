@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
 
 // G1: the redesign one-line diagram (fixture mode: the mockup's plant, deterministic live values).
@@ -194,6 +194,32 @@ test.describe('v2 one-line diagram', () => {
       }
     });
   }
+
+  test('a plate with the red ring of the voltage navigator shows the keyboard focus too', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(PAGE);
+    const lit = page.locator('.dg-meter.hl');
+    await expect(lit).toHaveCount(1);
+    const style = (meter: Locator, part: string) =>
+      meter.locator(part).evaluate((el) => {
+        const f = getComputedStyle(el);
+        return { stroke: f.stroke, width: f.strokeWidth, pulse: f.animationName };
+      });
+    const red = await style(lit, '.dg-ring');
+    expect(red).toMatchObject({ width: '3px', pulse: 'dgpulse' });
+    const other = page.locator('.dg-meter[data-device]:not(.hl)').first();
+    await other.locator('.dg-hit').focus();
+    const focus = await style(other, '.dg-ring');
+    expect(focus.stroke).not.toBe(red.stroke);
+    await lit.locator('.dg-hit').focus();
+    // the ring is the focus ring of every plate, and the red one is still there, at the plate's edge
+    expect(await style(lit, '.dg-ring')).toEqual(focus);
+    expect(await style(lit, '.dg-hit')).toEqual(red);
+    await lit.locator('.dg-hit').blur();
+    expect(await style(lit, '.dg-ring')).toEqual(red);
+  });
 
   for (const width of [1366, 390]) {
     test(`at ${width}px the diagram scrolls inside its card, never the page`, async ({ page }) => {

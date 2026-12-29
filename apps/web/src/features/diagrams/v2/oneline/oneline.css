@@ -175,13 +175,27 @@
   stroke-width: 3;
   animation: dgpulse 1.1s ease-in-out infinite;
 }
+/* the focus ring must be seen on a highlighted plate too: it takes the ring, as on every plate, and the red
+   one moves in to the plate's edge */
+.dg-meter.hl .dg-hit:focus-visible + .dg-ring {
+  stroke: var(--info);
+  stroke-width: 1.6;
+  animation: none;
+}
+.dg-meter.hl .dg-hit:focus-visible {
+  stroke: var(--bad);
+  stroke-width: 3;
+  rx: 9px;
+  animation: dgpulse 1.1s ease-in-out infinite;
+}
 @keyframes dgpulse {
   50% {
     stroke-opacity: 0.35;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dg-meter.hl .dg-ring {
+  .dg-meter.hl .dg-ring,
+  .dg-meter.hl .dg-hit:focus-visible {
     animation: none;
   }
 }
