@@ -2,6 +2,8 @@ import { validateHierarchy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   addNode,
+  breakerPlace,
+  breakerProblems,
   canContain,
   childrenOf,
   diffNodes,
@@ -10,9 +12,11 @@ import {
   newId,
   fromDocNodes,
   ratingProblems,
+  setBreakerName,
   setIcon,
   setRating,
   setSupplyType,
+  setWinding,
   takesIcon,
   takesRating,
   toEditNodes,
@@ -217,5 +221,145 @@ describe('supply type (F-2)', () => {
     expect(validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code)).toContain(
       'supply_type_not_allowed',
     );
+  });
+});
+
+describe('breaker names and transformer windings', () => {
+  const tree = [
+    n('site', null, 'site'),
+    n('grid', 'site', 'supply'),
+    n('tx', 'grid', 'transformer'),
+    n('a', 'tx', 'area'),
+  ];
+  const of = (nodes: EditNode[], id: string) => nodes.find((x) => x.id === id)!;
+
+  it('keeps the name as typed, and blanks only removes the key', () => {
+    let nodes = setBreakerName(tree, 'a', 'Q ');
+    expect(of(nodes, 'a').breakerName).toBe('Q ');
+    nodes = setBreakerName(nodes, 'a', 'Q 1');
+    expect(of(nodes, 'a').breakerName).toBe('Q 1');
+    for (const blank of ['', '   '])
+      expect('breakerName' in of(setBreakerName(nodes, 'a', blank), 'a')).toBe(false);
+  });
+
+  it('sets and clears each winding on its own; clearing removes the key', () => {
+    let nodes = setWinding(tree, 'tx', 'primaryWinding', 'delta');
+    nodes = setWinding(nodes, 'tx', 'secondaryWinding', 'star');
+    expect(of(nodes, 'tx')).toMatchObject({ primaryWinding: 'delta', secondaryWinding: 'star' });
+    nodes = setWinding(nodes, 'tx', 'primaryWinding', undefined);
+    expect('primaryWinding' in of(nodes, 'tx')).toBe(false);
+    expect(of(nodes, 'tx').secondaryWinding).toBe('star');
+  });
+
+  it('round trips the document shapes and adds no keys where nothing is entered', () => {
+    const nodes = setWinding(setBreakerName(tree, 'tx', 'Q1'), 'tx', 'primaryWinding', 'delta');
+    expect(fromDocNodes(nodes.map((x) => ({ ...x })))).toEqual(nodes);
+    const back = toEditNodes(nodes.map((x) => ({ ...x, path: `/${x.id}/`, depth: 0 })));
+    expect(back).toStrictEqual(nodes);
+    for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+      expect(key in of(back, 'a')).toBe(false);
+  });
+
+  it('signature and diff see each field, and compare a name trimmed', () => {
+    const named = setBreakerName(tree, 'a', 'Q1');
+    for (const edited of [
+      named,
+      setWinding(tree, 'tx', 'primaryWinding', 'star'),
+      setWinding(tree, 'tx', 'secondaryWinding', 'star'),
+    ]) {
+      expect(signature(edited)).not.toBe(signature(tree));
+      expect(diffNodes(edited, tree).changed).toHaveLength(1);
+    }
+    const padded = setBreakerName(tree, 'a', ' Q1 ');
+    expect(signature(padded)).toBe(signature(named));
+    expect(diffNodes(padded, named).changed).toEqual([]);
+  });
+
+  it('flags a name over 16 characters after trimming, and control characters', () => {
+    expect(breakerProblems(tree)).toEqual([]);
+    expect(breakerProblems(setBreakerName(tree, 'a', ` ${'x'.repeat(16)} `))).toEqual([]);
+    expect(breakerProblems(setBreakerName(tree, 'a', 'x'.repeat(17)))).toEqual([
+      { nodeId: 'a', message: 'Breaker name must be at most 16 characters' },
+    ]);
+    expect(breakerProblems(setBreakerName(tree, 'a', 'Q\t1'))).toEqual([
+      { nodeId: 'a', message: 'Breaker name must not contain control characters' },
+    ]);
+  });
+
+  it('a winding on another kind is a problem of the tree', () => {
+    const bad = setWinding(tree, 'a', 'primaryWinding', 'star');
+    expect(validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code)).toEqual([
+      'winding_not_allowed',
+    ]);
+  });
+
+  const own = (nodes: EditNode[], id: string) => breakerPlace(nodes, id).own;
+  const at = (nodes: EditNode[], id: string) => {
+    const p = breakerPlace(nodes, id);
+    return p.own ? 'own' : p.at;
+  };
+  const why = (nodes: EditNode[], id: string) => {
+    const p = breakerPlace(nodes, id);
+    return p.own ? null : p.why;
+  };
+  const site = n('site', null, 'site');
+  const total = (parent: string) => n('t', parent, 'meter', { deviceId: 'd9', isTotal: true });
+
+  it('area, feeder, meter and transformer draw their own breaker', () => {
+    const nodes = [...tree, n('f', 'a', 'feeder'), n('m', 'f', 'meter', { deviceId: 'd1' })];
+    for (const id of ['tx', 'a', 'f', 'm']) expect(own(nodes, id), id).toBe(true);
+  });
+
+  it('a total meter under an area points at the area', () => {
+    const nodes = [...tree, total('a')];
+    expect(at(nodes, 't')).toBe('a');
+    expect(why(nodes, 't')).toMatch(/named on a$/);
+  });
+
+  it('a total meter under the site with a bare supply points at that supply', () => {
+    const nodes = [site, n('grid', 'site', 'supply'), total('site')];
+    expect(at(nodes, 't')).toBe('grid');
+    expect(at(nodes, 'site')).toBe('grid');
+    expect(why(nodes, 'site')).toMatch(/named on grid$/);
+    expect(own(nodes, 'grid')).toBe(true);
+  });
+
+  it('of two bare supplies the first by sortOrder, not by array order, takes it', () => {
+    const nodes = [
+      site,
+      n('second', 'site', 'supply', { sortOrder: 1 }),
+      n('first', 'site', 'supply', { sortOrder: 0 }),
+      total('site'),
+    ];
+    expect(at(nodes, 't')).toBe('first');
+    expect(at(nodes, 'site')).toBe('first');
+  });
+
+  it('with every supply on a transformer, a total meter at the root points at the site', () => {
+    const nodes = [...tree.slice(0, 3), total('site')];
+    expect(at(nodes, 't')).toBe('site');
+    expect(own(nodes, 'site')).toBe(true);
+  });
+
+  it('with no supply the site draws the incomer', () => {
+    expect(own([site], 'site')).toBe(true);
+    expect(own([site, n('a', 'site', 'area')], 'site')).toBe(true);
+    expect(at([site, total('site')], 't')).toBe('site');
+    expect(own([site, total('site')], 'site')).toBe(true);
+  });
+
+  it('a supply with one transformer, and the site above it, point at the transformer', () => {
+    expect(at(tree, 'grid')).toBe('tx');
+    expect(why(tree, 'grid')).toMatch(/named on tx$/);
+    expect(at(tree, 'site')).toBe('tx');
+    expect(own([...tree, n('yard', 'site', 'area')], 'site')).toBe(true);
+    expect(own([...tree, n('gen', 'site', 'supply')], 'gen')).toBe(true);
+  });
+
+  it('names no single node when there are several transformers', () => {
+    const two = [...tree, n('tx2', 'grid', 'transformer')];
+    expect(at(two, 'grid')).toBeUndefined();
+    expect(why(two, 'grid')).toMatch(/its transformers$/);
+    expect(at(two, 'site')).toBeUndefined();
   });
 });

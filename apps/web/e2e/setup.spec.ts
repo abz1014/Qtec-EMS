@@ -142,6 +142,31 @@ test('a second transformer, a bad rating that blocks Save, and the icon picker (
   expect(seen.consoleEntries).toEqual([]);
 });
 
+test('a breaker name and the transformer windings are saved and kept', async ({ page }) => {
+  const seen = watchPage(page);
+  await page.goto('/setup/hierarchy');
+  await settle(page);
+  await row(page, 'Transformer 1').click();
+  await page.getByLabel('Breaker name').fill('Q1');
+  await page.getByLabel('Primary winding').selectOption('delta');
+  await page.getByLabel('Secondary winding').selectOption('star');
+  const axe = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  expect(axe.violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved as revision 2.')).toBeVisible();
+
+  await goSetupPage(page, 'settings');
+  await goSetupPage(page, 'hierarchy');
+  await row(page, 'Transformer 1').click();
+  await expect(row(page, 'Transformer 1').getByText('Q1', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Breaker name')).toHaveValue('Q1');
+  await expect(page.getByLabel('Primary winding')).toHaveValue('delta');
+  await expect(page.getByLabel('Secondary winding')).toHaveValue('star');
+  expect(seen.consoleEntries).toEqual([]);
+});
+
 test('operator sees the hierarchy read-only with the reason', async ({ page }) => {
   const seen = watchPage(page);
   await page.goto('/setup/hierarchy?mockRole=operator');

@@ -606,3 +606,149 @@ describe('hierarchy revision history past revision 9 and past the page limit', (
     expect(await revisions('siteId=s1&before=12&limit=3')).toEqual([11, 10, 9]);
   });
 });
+
+describe('hierarchy e2e: breaker names and transformer windings', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    const c = new Client({ connectionString: fixture.dsn });
+    await c.connect();
+    try {
+      await c.query(
+        `INSERT INTO device (id, site_id, name, template, unit_id, connection, enabled) VALUES
+           ('h-a', 's1', 'Hier A', 'generic', 40, 'tcp1', true),
+           ('h-b', 's1', 'Hier B', 'generic', 41, 'tcp1', true)`,
+      );
+    } finally {
+      await c.end();
+    }
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  type Body = Record<string, unknown>;
+  const get = async () =>
+    (await app.inject({ method: 'GET', url: '/api/v1/hierarchy?siteId=s1' })).json<{
+      revision: number;
+      nodes: (Body & { id: string })[];
+    }>();
+  const put = async (nodes: unknown[]) => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/hierarchy',
+      headers: { 'if-match': String((await get()).revision), 'content-type': 'application/json' },
+      payload: JSON.stringify({ siteId: 's1', nodes }),
+    });
+    return { status: res.statusCode, body: res.json() };
+  };
+
+  const FIELDS = ['breakerName', 'primaryWinding', 'secondaryWinding'];
+  const PLAIN = [
+    node('plant', null, 'site'),
+    node('grid', 'plant', 'supply'),
+    node('tx-1', 'grid', 'transformer'),
+    node('area-1', 'tx-1', 'area'),
+    node('feed-1', 'area-1', 'feeder'),
+    node('m-a', 'feed-1', 'meter', { deviceId: 'h-a' }),
+  ];
+  const EXTRA: Record<string, Body> = {
+    plant: { breakerName: 'Q0' },
+    grid: { breakerName: 'QS' },
+    'tx-1': { breakerName: 'Q1', primaryWinding: 'delta', secondaryWinding: 'star' },
+    'area-1': { breakerName: 'Q2' },
+    'feed-1': { breakerName: 'Q3' },
+    'm-a': { breakerName: 'Q4' },
+  };
+  const withExtra = (extra: Record<string, Body>, over: Record<string, Body> = {}) =>
+    PLAIN.map((n) => ({ ...n, ...extra[n.id], ...over[n.id] }));
+  const fieldsOf = (nodes: (Body & { id: string })[]) =>
+    Object.fromEntries(
+      nodes
+        .map((n) => [n.id, Object.fromEntries(FIELDS.filter((k) => k in n).map((k) => [k, n[k]]))])
+        .filter(([, v]) => Object.keys(v as Body).length > 0),
+    );
+
+  it('saves and reads back all three; the revision doc holds them; the GET document is unchanged', async () => {
+    const plain = await put(PLAIN);
+    expect(plain.status).toBe(200);
+    expect(fieldsOf(plain.body.nodes)).toEqual({});
+
+    const saved = await put(withExtra(EXTRA));
+    expect(saved.status).toBe(200);
+    expect(saved.body.revision).toBeGreaterThan(plain.body.revision);
+    const got = await get();
+    expect(fieldsOf(got.nodes)).toEqual(EXTRA);
+
+    const rev = await app.inject({
+      method: 'GET',
+      url: `/api/v1/hierarchy/revisions/${got.revision}?siteId=s1`,
+    });
+    expect(fieldsOf(rev.json().doc.nodes)).toEqual(EXTRA);
+
+    const again = await put(got.nodes);
+    expect(again.status).toBe(200);
+    expect(again.body.revision).toBe(got.revision);
+  });
+
+  it('stores a name trimmed, takes one winding alone, and removes what is left out', async () => {
+    const trimmed = await put(
+      withExtra({
+        'area-1': { breakerName: '  Q 2  ' },
+        'tx-1': { secondaryWinding: 'star' },
+      }),
+    );
+    expect(trimmed.status).toBe(200);
+    expect(fieldsOf((await get()).nodes)).toEqual({
+      'area-1': { breakerName: 'Q 2' },
+      'tx-1': { secondaryWinding: 'star' },
+    });
+
+    expect((await put(PLAIN)).status).toBe(200);
+    expect(fieldsOf((await get()).nodes)).toEqual({});
+  });
+
+  it('keeps the name of a meter node when only its device changes', async () => {
+    expect((await put(withExtra({ 'm-a': { breakerName: 'Q4' } }))).status).toBe(200);
+    const swapped = (await get()).nodes.map((n) =>
+      n.id === 'm-a' ? { ...n, deviceId: 'h-b' } : n,
+    );
+    expect((await put(swapped)).status).toBe(200);
+    expect((await get()).nodes.find((n) => n.id === 'm-a')).toMatchObject({
+      deviceId: 'h-b',
+      breakerName: 'Q4',
+    });
+  });
+
+  it.each([
+    ['an empty name', 'area-1', { breakerName: '' }],
+    ['a blank name', 'area-1', { breakerName: '   ' }],
+    ['17 characters', 'area-1', { breakerName: 'Q'.repeat(17) }],
+    ['a control character', 'area-1', { breakerName: 'Q\u00011' }],
+    ['the winding "wye"', 'tx-1', { primaryWinding: 'wye' }],
+  ])('answers 400 for %s and writes nothing', async (_what, id, extra) => {
+    const cur = await get();
+    expect((await put(withExtra({}, { [id]: extra }))).status).toBe(400);
+    expect(await get()).toEqual(cur);
+  });
+
+  it('answers 422 for a winding on a supply and writes nothing', async () => {
+    const cur = await get();
+    const r = await put(withExtra({}, { grid: { primaryWinding: 'delta' } }));
+    expect(r.status).toBe(422);
+    expect(r.body.details.issues).toEqual([
+      expect.objectContaining({ code: 'winding_not_allowed', nodeId: 'grid' }),
+    ]);
+    expect(await get()).toEqual(cur);
+  });
+});

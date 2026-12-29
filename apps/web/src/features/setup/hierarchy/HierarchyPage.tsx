@@ -4,12 +4,14 @@ import {
   HIERARCHY_ICONS,
   SUPPLY_TYPES,
   validateHierarchy,
+  WINDINGS,
   type HierarchyDoc,
   type HierarchyIcon,
   type HierarchyIssue,
   type HierarchyKind,
   type HierarchyResponse,
   type SupplyType,
+  type Winding,
 } from '@qtech-ems/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import {
@@ -38,6 +40,8 @@ import { RetiredDate } from './RetiredDate';
 import { WiringField } from './WiringField';
 import {
   addNode,
+  breakerPlace,
+  breakerProblems,
   byId,
   canContain,
   childrenOf,
@@ -49,8 +53,10 @@ import {
   removeNode,
   reparent,
   ratingProblems,
+  setBreakerName,
   setIcon,
   setSupplyType,
+  setWinding,
   setRating,
   setTotal,
   signature,
@@ -83,6 +89,13 @@ const SUPPLY_TYPE_LABEL: Record<SupplyType, string> = {
   generator: 'Generator',
   solar: 'Solar',
 };
+
+const WINDING_LABEL: Record<Winding, string> = { delta: 'Delta', star: 'Star' };
+
+const WINDING_FIELDS = [
+  ['primaryWinding', 'Primary winding'],
+  ['secondaryWinding', 'Secondary winding'],
+] as const;
 
 const ICON_LABEL: Record<HierarchyIcon, string> = {
   motor: 'Motor',
@@ -262,7 +275,7 @@ export function HierarchyEditor({
     );
     for (const n of nodes)
       if (!n.name.trim()) list.push({ nodeId: n.id, message: 'Name is required' });
-    list.push(...ratingProblems(nodes));
+    list.push(...ratingProblems(nodes), ...breakerProblems(nodes));
     // The same finding from the browser and the server is shown once.
     const seen = new Set<string>();
     return list.filter((p) => {
@@ -284,6 +297,10 @@ export function HierarchyEditor({
 
   const map = useMemo(() => byId(nodes), [nodes]);
   const sel = selected ? map.get(selected) : undefined;
+  const place = sel ? breakerPlace(nodes, sel.id) : undefined;
+  /** The node that holds the breaker name of a node that draws none. */
+  const holderNode = place && !place.own && place.at ? map.get(place.at) : undefined;
+  const holderName = holderNode ? holderNode.name || '(unnamed)' : 'its parent';
 
   // Rows in display order, plus anything not reachable from the root (e.g. a bad import).
   const { rows, detached } = useMemo(() => {
@@ -580,6 +597,7 @@ export function HierarchyEditor({
                 .join(' · ')}
             </span>
           )}
+          {n.breakerName?.trim() && <span className="q-hed-sub">{n.breakerName}</span>}
           {n.isTotal && <Pill tone="info">Total</Pill>}
           {retiredIds.has(n.id) && (
             <Pill tone="warn" shape>
@@ -827,6 +845,27 @@ export function HierarchyEditor({
                     )}
                     {parentName && <> · inside {parentName}</>}
                   </p>
+                  {place && (place.own || sel.breakerName !== undefined) && (
+                    <Field
+                      key={`${sel.id}-breaker`}
+                      label="Breaker name"
+                      hint={`Example: Q1. Name of the breaker on the one-line diagram.${
+                        sel.kind === 'transformer'
+                          ? ' For a transformer this is the breaker below it, the incomer.'
+                          : ''
+                      }${place.own ? '' : ` Not used on the diagram: ${place.why}.`}`}
+                      error={breakerProblems([sel])[0]?.message}
+                    >
+                      <TextInput
+                        value={sel.breakerName ?? ''}
+                        readOnly={!writable}
+                        onChange={(e) => edit(setBreakerName(nodes, sel.id, e.target.value))}
+                      />
+                    </Field>
+                  )}
+                  {sel.kind === 'meter' && sel.isTotal && sel.breakerName === undefined && (
+                    <p className="q-hed-sub m-0">Breaker name: entered on {holderName}.</p>
+                  )}
                   {takesRating(sel.kind, 'ratingKv') && (
                     <RatingField
                       key={`${sel.id}-kv`}
@@ -876,6 +915,41 @@ export function HierarchyEditor({
                       solar supplies never do. Not used by the screens, reports, cost or alarms yet;
                       they switch in the next update.
                     </span>
+                  )}
+                  {sel.kind === 'transformer' && (
+                    <>
+                      {WINDING_FIELDS.map(([field, label]) => (
+                        <label key={field} className="flex items-center gap-2 text-sm">
+                          {label}
+                          <select
+                            className="q-input"
+                            value={sel[field] ?? ''}
+                            disabled={!writable}
+                            aria-describedby="hed-winding-hint"
+                            onChange={(e) =>
+                              edit(
+                                setWinding(
+                                  nodes,
+                                  sel.id,
+                                  field,
+                                  (e.target.value || undefined) as Winding | undefined,
+                                ),
+                              )
+                            }
+                          >
+                            <option value="">Not entered</option>
+                            {WINDINGS.map((w) => (
+                              <option key={w} value={w}>
+                                {WINDING_LABEL[w]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                      <span id="hed-winding-hint" className="q-hed-sub">
+                        As on the nameplate.
+                      </span>
+                    </>
                   )}
                   {takesIcon(sel.kind) && (
                     <IconPicker

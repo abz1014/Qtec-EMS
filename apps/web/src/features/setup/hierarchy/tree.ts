@@ -1,5 +1,7 @@
 import {
   ALLOWED_CHILD_KINDS,
+  BREAKER_NAME_FORBIDDEN_RE,
+  BREAKER_NAME_MAX,
   HIERARCHY_NODE_ID_RE,
   HIERARCHY_RATING_MAX,
   type HierarchyIcon,
@@ -7,6 +9,7 @@ import {
   type HierarchyNode,
   type HierarchyNodeInput,
   type SupplyType,
+  type Winding,
 } from '@qtech-ems/contracts';
 
 /** Editing model: the same shape PUT /hierarchy takes. Sibling order is `sortOrder` (dense, per parent). */
@@ -26,6 +29,11 @@ export interface EditNode {
   ratingKva?: number;
   /** Supply only: utility (the default when absent), generator or solar. */
   supplyType?: SupplyType;
+  /** Name at the breaker on the one-line diagram, as typed (the server trims it); absent = not entered. */
+  breakerName?: string;
+  /** Transformer only; absent = not entered. */
+  primaryWinding?: Winding;
+  secondaryWinding?: Winding;
 }
 
 export type Nodes = readonly EditNode[];
@@ -36,11 +44,26 @@ const extras = (n: {
   ratingKv?: number;
   ratingKva?: number;
   supplyType?: SupplyType;
-}): Pick<EditNode, 'icon' | 'ratingKv' | 'ratingKva' | 'supplyType'> => ({
+  breakerName?: string;
+  primaryWinding?: Winding;
+  secondaryWinding?: Winding;
+}): Pick<
+  EditNode,
+  | 'icon'
+  | 'ratingKv'
+  | 'ratingKva'
+  | 'supplyType'
+  | 'breakerName'
+  | 'primaryWinding'
+  | 'secondaryWinding'
+> => ({
   ...(n.icon !== undefined ? { icon: n.icon } : {}),
   ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
   ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
   ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
+  ...(n.breakerName !== undefined ? { breakerName: n.breakerName } : {}),
+  ...(n.primaryWinding !== undefined ? { primaryWinding: n.primaryWinding } : {}),
+  ...(n.secondaryWinding !== undefined ? { secondaryWinding: n.secondaryWinding } : {}),
 });
 
 /** A GET /hierarchy node as an editable node (drops the derived path and depth). */
@@ -199,6 +222,101 @@ export const setRating = (
     return next;
   });
 
+/** Sets the breaker name as typed; blanks only removes it (not entered). */
+export const setBreakerName = (nodes: Nodes, id: string, value: string): EditNode[] =>
+  nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next: EditNode = { ...n };
+    if (value.trim() === '') delete next.breakerName;
+    else next.breakerName = value;
+    return next;
+  });
+
+/** Sets or clears (undefined = not entered) one winding of a transformer. */
+export const setWinding = (
+  nodes: Nodes,
+  id: string,
+  field: 'primaryWinding' | 'secondaryWinding',
+  value: Winding | undefined,
+): EditNode[] =>
+  nodes.map((n) => {
+    if (n.id !== id) return n;
+    const next: EditNode = { ...n };
+    if (value === undefined) delete next[field];
+    else next[field] = value;
+    return next;
+  });
+
+/**
+ * Whether a node draws its own breaker on the one-line diagram. When not: why, and `at`, the id of the node that
+ * holds the name instead (absent when several nodes or none qualify).
+ */
+export type BreakerPlace = { own: true } | { own: false; why: string; at?: string };
+
+export function breakerPlace(nodes: Nodes, id: string): BreakerPlace {
+  const map = byId(nodes);
+  const me = map.get(id);
+  if (!me) return { own: false, why: 'the node is not in the tree' };
+  const transformersOf = (supply: EditNode) =>
+    nodes.filter((n) => n.parentId === supply.id && n.kind === 'transformer');
+  /** The diagram gives the site root's own children to the first supply without a transformer. */
+  const bareSupply = (site: EditNode) =>
+    childrenOf(nodes, site.id).find((n) => n.kind === 'supply' && transformersOf(n).length === 0);
+  const elsewhere = (lead: string, at: EditNode | undefined, unknown: string): BreakerPlace => ({
+    own: false,
+    why: `${lead} ${at ? at.name || '(unnamed)' : unknown}`,
+    ...(at ? { at: at.id } : {}),
+  });
+  switch (me.kind) {
+    case 'meter': {
+      if (!me.isTotal) return { own: true };
+      const parent = me.parentId === null ? undefined : map.get(me.parentId);
+      return elsewhere(
+        'a meter marked Total has no breaker of its own, it is named on',
+        parent?.kind === 'site' ? (bareSupply(parent) ?? parent) : parent,
+        'its parent',
+      );
+    }
+    case 'supply': {
+      const under = transformersOf(me);
+      if (under.length === 0) return { own: true };
+      return elsewhere(
+        'the breaker of this supply is named on',
+        under.length === 1 ? under[0] : undefined,
+        'its transformers',
+      );
+    }
+    case 'site': {
+      const lead = 'the incomer breaker is named on';
+      const bare = bareSupply(me);
+      if (bare) return elsewhere(lead, bare, '');
+      if (!nodes.some((n) => n.kind === 'supply')) return { own: true };
+      if (childrenOf(nodes, me.id).some((c) => c.kind !== 'supply')) return { own: true };
+      const all = nodes.filter((n) => n.kind === 'transformer');
+      return elsewhere(lead, all.length === 1 ? all[0] : undefined, 'the transformers');
+    }
+    default:
+      return { own: true }; // area, feeder, transformer
+  }
+}
+
+/** Breaker names the schema would reject (too long, control characters). Judged trimmed, as the server does. */
+export function breakerProblems(nodes: Nodes): { nodeId: string; message: string }[] {
+  const out: { nodeId: string; message: string }[] = [];
+  for (const n of nodes) {
+    const name = n.breakerName?.trim();
+    if (!name) continue;
+    if (name.length > BREAKER_NAME_MAX)
+      out.push({
+        nodeId: n.id,
+        message: `Breaker name must be at most ${BREAKER_NAME_MAX} characters`,
+      });
+    if (BREAKER_NAME_FORBIDDEN_RE.test(name))
+      out.push({ nodeId: n.id, message: 'Breaker name must not contain control characters' });
+  }
+  return out;
+}
+
 /** Whether the node kind takes the given rating. */
 export const takesRating = (kind: HierarchyKind, field: 'ratingKv' | 'ratingKva'): boolean =>
   field === 'ratingKv' ? kind === 'supply' || kind === 'transformer' : kind === 'transformer';
@@ -329,6 +447,9 @@ export function signature(nodes: Nodes): string {
       n.ratingKv ?? null,
       n.ratingKva ?? null,
       n.supplyType ?? null,
+      n.breakerName?.trim() || null,
+      n.primaryWinding ?? null,
+      n.secondaryWinding ?? null,
     ])
     .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return JSON.stringify(flat);
@@ -347,7 +468,10 @@ export function diffNodes(mine: Nodes, theirs: Nodes) {
     x.icon === y.icon &&
     x.ratingKv === y.ratingKv &&
     x.ratingKva === y.ratingKva &&
-    x.supplyType === y.supplyType;
+    x.supplyType === y.supplyType &&
+    (x.breakerName?.trim() || '') === (y.breakerName?.trim() || '') &&
+    x.primaryWinding === y.primaryWinding &&
+    x.secondaryWinding === y.secondaryWinding;
   return {
     /** Only in your edits. */
     onlyMine: mine.filter((n) => !b.has(n.id)).map((n) => n.name),

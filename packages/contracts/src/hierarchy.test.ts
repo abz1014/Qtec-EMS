@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   ALLOWED_CHILD_KINDS,
+  BREAKER_NAME_MAX,
   HIERARCHY_KINDS,
   HierarchyNodeInputSchema,
   isNonMeteredKind,
   layoutHierarchy,
   validateHierarchy,
+  WINDINGS,
   type HierarchyNodeInput,
 } from "./hierarchy";
 import { planNodeEnergy } from "./nodeEnergy";
@@ -163,5 +165,60 @@ describe("energy plan ignores non-metered nodes", () => {
     expect(site.childrenTotal).toBe(40);
     expect(site.unmeteredTotal).toBe(60);
     expect(plan.get("site")!.complete).toBe(true);
+  });
+});
+
+describe("breaker names and transformer windings", () => {
+  const meter = base[3]!;
+  const parse = (extra: Record<string, unknown>) =>
+    HierarchyNodeInputSchema.safeParse({ ...meter, ...extra });
+  const chain: HierarchyNodeInput[] = [
+    ...base,
+    { id: "sup", parentId: "site", kind: "supply", name: "Utility" },
+    { id: "tr", parentId: "sup", kind: "transformer", name: "TX1" },
+  ];
+  const withNode = (id: string, extra: Partial<HierarchyNodeInput>) =>
+    chain.map((n) => (n.id === id ? { ...n, ...extra } : n));
+
+  it("limits a name to 1 to 16 characters after trimming", () => {
+    expect(BREAKER_NAME_MAX).toBe(16);
+    expect(parse({ breakerName: "  Q1  " }).data?.breakerName).toBe("Q1");
+    expect(parse({ breakerName: "Q 1" }).data?.breakerName).toBe("Q 1");
+    expect(parse({ breakerName: "x".repeat(16) }).success).toBe(true);
+    expect(parse({ breakerName: ` ${"x".repeat(16)} ` }).success).toBe(true);
+    for (const bad of ["", "   ", "x".repeat(17), "Q\u00001", "Q\t1", "Q\n1", "Q\u007f1", "Q\u00851", 5, null])
+      expect(parse({ breakerName: bad }).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it("takes a name on every kind, a total meter included", () => {
+    const named = chain.map((n) => ({ ...n, breakerName: "Q1" }));
+    expect(codes(named)).toEqual([]);
+    expect(layoutHierarchy(named).map((n) => n.breakerName)).toEqual(named.map(() => "Q1"));
+  });
+
+  it("takes delta or star on a transformer, each alone", () => {
+    expect(WINDINGS).toEqual(["delta", "star"]);
+    expect(parse({ primaryWinding: "wye" }).success).toBe(false);
+    expect(parse({ secondaryWinding: "" }).success).toBe(false);
+    expect(codes(withNode("tr", { primaryWinding: "delta" }))).toEqual([]);
+    expect(codes(withNode("tr", { secondaryWinding: "star" }))).toEqual([]);
+  });
+
+  it.each(["site", "inc", "a1", "sup"])("refuses a winding on %s", (id) => {
+    for (const field of ["primaryWinding", "secondaryWinding"] as const)
+      expect(codes(withNode(id, { [field]: "star" }))).toEqual(["winding_not_allowed"]);
+  });
+
+  it("layout keeps the fields and adds none when not entered", () => {
+    const laid = layoutHierarchy(
+      withNode("tr", { breakerName: " Q1 ", primaryWinding: "delta", secondaryWinding: "star" }),
+    );
+    expect(laid.find((n) => n.id === "tr")).toMatchObject({
+      breakerName: "Q1",
+      primaryWinding: "delta",
+      secondaryWinding: "star",
+    });
+    for (const key of ["breakerName", "primaryWinding", "secondaryWinding"])
+      expect(laid.find((n) => n.id === "sup")).not.toHaveProperty(key);
   });
 });

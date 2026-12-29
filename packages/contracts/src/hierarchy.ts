@@ -48,6 +48,22 @@ export type HierarchyIcon = (typeof HIERARCHY_ICONS)[number];
 
 export const HIERARCHY_RATING_MAX = 10_000_000;
 
+/**
+ * Name of a breaker on the one-line diagram (Q1, Q2). It belongs to the node whose drop has the breaker: the
+ * incomer breaker to the transformer (for a supply with no transformer, the supply; with no supply, the site root),
+ * an area's or feeder's to that node, a meter's to that meter node. A meter marked total has no breaker of its own:
+ * its name belongs to its parent, except directly under the site root, where it belongs to the first supply (in
+ * sibling order) with no transformer, else to the site root. The validator does not refuse a name on a node that
+ * draws no breaker, so that changing the total mark never makes a tree unsaveable or loses text.
+ */
+export const BREAKER_NAME_MAX = 16;
+/** A breaker name may not contain these (Unicode control characters). */
+export const BREAKER_NAME_FORBIDDEN_RE = /\p{Cc}/u;
+
+/** Winding connection of a transformer, as on its nameplate. */
+export const WINDINGS = ["delta", "star"] as const;
+export type Winding = (typeof WINDINGS)[number];
+
 /** Which kinds may be placed directly under a parent of the given kind. */
 export const ALLOWED_CHILD_KINDS: Readonly<
   Record<HierarchyKind, readonly HierarchyKind[]>
@@ -88,6 +104,17 @@ export const HierarchyNodeInputSchema = /* @__PURE__ */ z.object({
   ratingKva: /* @__PURE__ */ z.number().finite().positive().max(HIERARCHY_RATING_MAX).optional(),
   /** Only on `supply`: utility (default), generator or solar. */
   supplyType: /* @__PURE__ */ z.enum(SUPPLY_TYPES).optional(),
+  /** Any kind; absent = not entered. See BREAKER_NAME_MAX for the node a name belongs to. */
+  breakerName: /* @__PURE__ */ z
+    .string()
+    .trim()
+    .min(1)
+    .max(BREAKER_NAME_MAX)
+    .refine((v) => !BREAKER_NAME_FORBIDDEN_RE.test(v), "must not contain control characters")
+    .optional(),
+  /** Only on `transformer`; absent = not entered. Each may be present without the other. */
+  primaryWinding: /* @__PURE__ */ z.enum(WINDINGS).optional(),
+  secondaryWinding: /* @__PURE__ */ z.enum(WINDINGS).optional(),
 });
 export type HierarchyNodeInput = z.input<typeof HierarchyNodeInputSchema>;
 
@@ -112,6 +139,15 @@ export interface HierarchyNode {
   ratingKva?: number;
   /** Supply nodes only; absent reads as utility. */
   supplyType?: SupplyType;
+  /**
+   * Name of the breaker in this node's drop (incomer: the transformer, else the supply, else the site root; area,
+   * feeder or meter: that node; a total meter's: see BREAKER_NAME_MAX). Absent = not entered.
+   */
+  breakerName?: string;
+  /** Transformer nodes only; absent = not entered. */
+  primaryWinding?: Winding;
+  /** Transformer nodes only; absent = not entered. */
+  secondaryWinding?: Winding;
   /** e.g. `/site1/prod/f3/` */
   path: string;
   depth: number;
@@ -178,6 +214,8 @@ export const HIERARCHY_ISSUE_CODES = [
   "rating_not_allowed",
   /** supplyType on a node that is not a supply. */
   "supply_type_not_allowed",
+  /** primaryWinding or secondaryWinding on a node that is not a transformer. */
+  "winding_not_allowed",
 ] as const;
 export type HierarchyIssueCode = (typeof HIERARCHY_ISSUE_CODES)[number];
 
@@ -362,6 +400,18 @@ export function validateHierarchy(
       );
   }
 
+  for (const n of nodes) {
+    if (n.kind === "transformer") continue;
+    const field =
+      n.primaryWinding !== undefined
+        ? "primaryWinding"
+        : n.secondaryWinding !== undefined
+          ? "secondaryWinding"
+          : null;
+    if (field)
+      add("winding_not_allowed", `${field} is not allowed on a ${n.kind}`, n.id);
+  }
+
   // Path length, only when the structure is sound enough to walk.
   if (issues.every((i) => i.code !== "cycle" && i.code !== "parent_missing")) {
     for (const n of nodes) {
@@ -420,6 +470,9 @@ export function layoutHierarchy(
         ...(n.ratingKv !== undefined ? { ratingKv: n.ratingKv } : {}),
         ...(n.ratingKva !== undefined ? { ratingKva: n.ratingKva } : {}),
         ...(n.supplyType !== undefined ? { supplyType: n.supplyType } : {}),
+        ...(n.breakerName !== undefined ? { breakerName: n.breakerName.trim() } : {}),
+        ...(n.primaryWinding !== undefined ? { primaryWinding: n.primaryWinding } : {}),
+        ...(n.secondaryWinding !== undefined ? { secondaryWinding: n.secondaryWinding } : {}),
         path,
         depth,
       });
