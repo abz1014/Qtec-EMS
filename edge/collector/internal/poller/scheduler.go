@@ -14,6 +14,9 @@ type task struct {
 	blk *registry.Block
 	due time.Time
 	seq int // insertion order, the tie-break for equal due times
+	// again: a slow block that did not get its read for this minute; it is read
+	// as soon as the meter's main read works again.
+	again bool
 }
 
 func (t *task) slow() bool { return t.blk.Rate == config.RateSlow }
@@ -42,6 +45,7 @@ func (h *taskHeap) Pop() any {
 // belongs to one worker goroutine.
 type scheduler struct {
 	h    taskHeap
+	held []*task // blocks of silent meters, out of the queue until release
 	fast time.Duration
 	slow time.Duration
 }
@@ -81,6 +85,40 @@ func (s *scheduler) expedite(dev *registry.Device, now time.Time) {
 	changed := false
 	for _, t := range s.h {
 		if t.dev == dev && t.slow() && t.due.After(now) {
+			t.due = now
+			changed = true
+		}
+	}
+	if changed {
+		heap.Init(&s.h)
+	}
+}
+
+// hold takes t (already popped) out of the queue until release. Its due time
+// stays as it is, so after release it is due at once.
+func (s *scheduler) hold(t *task) {
+	s.held = append(s.held, t)
+}
+
+// release queues the held tasks of dev again, with their old due time.
+func (s *scheduler) release(dev *registry.Device) {
+	kept := s.held[:0]
+	for _, t := range s.held {
+		if t.dev == dev {
+			heap.Push(&s.h, t)
+		} else {
+			kept = append(kept, t)
+		}
+	}
+	clear(s.held[len(kept):])
+	s.held = kept
+}
+
+// expediteAgain is expedite for the tasks of dev that are marked again.
+func (s *scheduler) expediteAgain(dev *registry.Device, now time.Time) {
+	changed := false
+	for _, t := range s.h {
+		if t.dev == dev && t.again && t.due.After(now) {
 			t.due = now
 			changed = true
 		}

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/abz1014/Qtec-EMS/edge/collector/internal/config"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/driver"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/live"
 	"github.com/abz1014/Qtec-EMS/edge/collector/internal/metrics"
@@ -99,6 +100,7 @@ type Worker struct {
 
 	states    map[string]*quality.DeviceState
 	partial   map[string]*partialRead
+	silent    map[string]bool // device -> paused: only its first block is read
 	sched     *scheduler
 	hb        beat
 	lineDown  bool      // every enabled device on the connection is offline (two or more)
@@ -121,6 +123,7 @@ func NewWorker(conn registry.Connection, reader driver.Reader, cache *live.Cache
 		log:       log.With("connection", conn.Config.ID),
 		states:    make(map[string]*quality.DeviceState, len(conn.Devices)),
 		partial:   make(map[string]*partialRead, len(conn.Devices)),
+		silent:    make(map[string]bool, len(conn.Devices)),
 		lastCfgLg: map[string]time.Time{},
 	}
 	pacer := beatPacer{b: &w.hb, inner: NewPacer(cfg.InterRequestDelay)}
@@ -208,11 +211,18 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 		if b := w.commFailCounters(dev, blk, model.Now()); b.Len() > 0 {
 			w.sink.Enqueue(b)
 		}
+		t.again = t.slow() && st.State() != quality.StateOffline && dev.Blocks[0].Rate == config.RateFast
 		w.reschedule(t, at, interval, t.slow())
+		return
+	}
+	if w.silent[dev.ID] && !first {
+		// Held until the next read of the first block says whether the meter is there.
+		w.sched.hold(t)
 		return
 	}
 	probe := st.State() == quality.StateOffline
 
+	t.again = false
 	data, out := w.br.Read(ctx, dev, blk, probe)
 	if ctx.Err() != nil {
 		return
@@ -236,6 +246,26 @@ func (w *Worker) runTask(ctx context.Context, t *task, at time.Time) {
 	}
 	if batch.Len() > 0 {
 		w.sink.Enqueue(batch)
+	}
+
+	// A register group that has answered before and now gets no answer at all for the first time since
+	// means the meter may be gone: it is not asked for more until its first block has been read again
+	// (owner answer 3 of 2026-12-26), because each such read would hold the line for all its timeouts.
+	// A group that never answered, or is already failing, starts no pause (owner answer 1 of
+	// 2026-12-29): it would make the meter's good groups wait every slow interval. Only where the first
+	// block is fast, else good blocks could wait a whole slow interval.
+	switch {
+	case first:
+		delete(w.silent, dev.ID)
+		w.sched.release(dev)
+		if !out.CommFail {
+			w.sched.expediteAgain(dev, time.Now())
+		}
+	case out.CommFail && out.Reason == ReasonTimeout && dev.Blocks[0].Rate == config.RateFast:
+		if p := w.partial[dev.ID]; p.answered[blk.Name] && p.fails[blk.Name] == 1 {
+			w.silent[dev.ID] = true
+			t.again = t.slow() // it is read again after the pause
+		}
 	}
 
 	// A device that just came back: re-read its slow blocks now so demand and
