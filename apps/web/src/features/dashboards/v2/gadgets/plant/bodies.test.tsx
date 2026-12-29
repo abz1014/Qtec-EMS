@@ -658,3 +658,20 @@ describe('Meter Ranking by Day: a meter without data (F-10)', () => {
     expect((await screen.findByTestId('coverage-note')).textContent).toMatch(/data from \d+ of/);
   });
 });
+
+describe('a total that stops at a retirement date (F-11)', () => {
+  const line = 'Main Incomer was retired on 10 Nov 07:00; nothing is counted for it after that.';
+  it.each([
+    ['ranking', RankingBody],
+    ['sankey', SankeyBody],
+  ] as const)('%s shows the API sentence, and only it', async (type, Body) => {
+    const h = serve();
+    const answer = nodeEnergy(TREE, TOTALS, [], {});
+    calls = stubApi({
+      '/hierarchy': () => h,
+      '/energy/nodes': () => ({ ...answer, warnings: [line, 'another warning'] }),
+    });
+    renderBody(Body, { type, period: 'last_7d' }, h);
+    expect((await screen.findByTestId('stopped-note')).textContent).toBe(line);
+  });
+});

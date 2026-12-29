@@ -50,6 +50,8 @@ import {
   type Preset,
 } from './model';
 import { SaveTrend } from './SaveTrend';
+import { useIncomerDemand } from '../useIncomerDemand';
+import { feederNotesUnder } from '@/shared/hierarchy/resolveSources';
 
 const HOUR = 3_600_000;
 
@@ -128,6 +130,9 @@ export function ChartPanel(p: ChartPanelProps) {
     paused: zoomed,
     enabled: plan.series.length > 0,
   });
+  // a site that lost its incomer: its maximum demand is not read from the node, which is the feeders' sum (F-11)
+  const demandNode = demand ? p.entities.find((e) => e.kind === 'node')?.id : undefined;
+  const lost = useIncomerDemand(hier.index, demandNode, range.from, range.to);
   const grain = range.to - range.from > 48 * HOUR ? 'day' : 'hour';
   // a window that starts on a production day start reads its days as production days (F-1b)
   const prodDays =
@@ -181,6 +186,7 @@ export function ChartPanel(p: ChartPanelProps) {
   const { tagUnits, preset } = p;
   const built = useMemo(() => {
     const notes: string[] = [];
+    const incomer: string[] = [];
     const rows: Array<ExploreSeries & { tag: string; entity: EntityIn }> = [];
     if (energyMode) {
       const g = energyGrid(
@@ -199,11 +205,15 @@ export function ChartPanel(p: ChartPanelProps) {
           points: g.times.map((t, k): XY => ({ t, v: g.values[i]?.[k] ?? null })),
         });
       });
-      return { rows, notes, step: grain === 'day' ? 24 * HOUR : HOUR };
+      return { rows, notes, incomer: [], step: grain === 'day' ? 24 * HOUR : HOUR };
     }
     const r = res.data;
     plan.series.forEach((s, k) => {
-      const got = r?.series[k];
+      const peak = demand && s.tag === 'p_total';
+      const own = peak && s.entity.id === demandNode ? lost : null;
+      const got = own ? own.data?.series[0] : r?.series[k];
+      if (own?.note) incomer.push(`${s.name}: ${own.note}`);
+      if (own?.isError) notes.push(`${s.name}: its readings could not be loaded.`);
       if (!got) return;
       if (got.error) {
         notes.push(
@@ -213,7 +223,13 @@ export function ChartPanel(p: ChartPanelProps) {
         );
         return;
       }
-      const peak = demand && s.tag === 'p_total';
+      // a node that lost its incomer is read from the feeders (F-11): said
+      const feeders =
+        !own && hier.index && s.entity.kind === 'node'
+          ? feederNotesUnder(hier.index, s.entity.id)
+          : [];
+      const line = feeders.join(' ');
+      if (line && !incomer.includes(line)) incomer.push(line);
       const unit = got.unit ?? tagUnits.get(s.tag) ?? '';
       const siteLoad = s.entity.kind === 'node' && preset && s.tag === 'p_total';
       rows.push({
@@ -233,7 +249,7 @@ export function ChartPanel(p: ChartPanelProps) {
         ...(peak ? { area: true } : {}),
       });
     });
-    return { rows, notes, step: stepOf(r?.resolution) };
+    return { rows, notes: [...incomer, ...notes], incomer, step: stepOf(r?.resolution) };
   }, [
     energyMode,
     energy.data,
@@ -246,6 +262,9 @@ export function ChartPanel(p: ChartPanelProps) {
     demandDef,
     loadDef,
     energyEntities,
+    hier.index,
+    demandNode,
+    lost,
   ]);
 
   const axes = useMemo(() => planAxes(built.rows.map((r) => r.unit)), [built.rows]);
@@ -322,7 +341,8 @@ export function ChartPanel(p: ChartPanelProps) {
         : null;
 
   const [heldText, setHeldText] = useState<string | null>(null);
-  const csv = (): CsvData => withNote(table(), heldText);
+  const csv = (): CsvData =>
+    withNote(table(), [heldText, ...built.incomer].filter(Boolean).join(' ') || null);
   const table = (): CsvData => {
     const times = [...new Set(data.flatMap((r) => r.points.map((x) => x.t)))].sort((a, b) => a - b);
     const at = data.map((r) => new Map(r.points.map((x) => [x.t, x.v])));

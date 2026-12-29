@@ -17,6 +17,7 @@ import { useLibraryItem } from '@/shared/library/useLibrary';
 import { useTariffPreviewBadge } from '../gadgets/cost/useTariffPreviewBadge';
 import { getV2Gadget } from '../gadgets/registry';
 import { ENERGY_GADGET_PERIOD, GadgetHeldNote } from './heldNote';
+import { incomerNote } from './incomerNote';
 
 /** Library id of a system dashboard (`sys-<folder>-<item>`, SD1); other ids are stored items as they are. */
 export const dashboardDocId = (folder: string, item: string) =>
@@ -117,6 +118,18 @@ function GadgetCell({
   const badge = g.badge ?? tariffBadge;
   const sub = g.subtitle;
   const sources = () => resolveGadgetSources(g.sources, hierarchy);
+  // figures read from the feeders of a missing incomer say so, on the card, maximised and in its CSV
+  const feeders = (p: PeriodPreset | null) =>
+    incomerNote({
+      g,
+      period: p,
+      cut,
+      sources: sources(),
+      hierarchy,
+      ...(now != null ? { now } : {}),
+    });
+  const held = !!ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending';
+  const notes = [heldText, feeders(period)].filter(Boolean).join(' ');
   return (
     <PeriodCutContext.Provider value={cut}>
       <GadgetCard
@@ -138,10 +151,17 @@ function GadgetCell({
             }
           : {})}
         periods={g.periods ?? []}
-        csvNote={heldText}
-        {...(ENERGY_GADGET_PERIOD[g.type] && hierarchyState !== 'pending'
-          ? {
-              notice: (p: PeriodPreset | null, info: { maximized: boolean }) => (
+        csvNote={notes || null}
+        notice={(p: PeriodPreset | null, info: { maximized: boolean }) => {
+          const note = feeders(p);
+          return (
+            <>
+              {note && (
+                <p className="held-note" role="note" data-testid="incomer-note">
+                  {note}
+                </p>
+              )}
+              {held && (
                 <GadgetHeldNote
                   maximized={info.maximized}
                   // the grid card's note is always there, so it alone feeds the CSV
@@ -153,9 +173,10 @@ function GadgetCell({
                   hierarchy={hierarchy}
                   {...(now != null ? { now } : {})}
                 />
-              ),
-            }
-          : {})}
+              )}
+            </>
+          );
+        }}
         {...((hasPeriods || showRange) && period ? { period } : {})}
         {...(hasPeriods ? { onPeriodChange: setPeriod } : {})}
         {...(g.trendId ? { trendId: g.trendId } : {})}

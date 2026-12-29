@@ -240,4 +240,27 @@ describe('useReportCost (answer 200)', () => {
       partial: 'The energy cost is partial: incomplete data (M1: 96% of period).',
     });
   });
+
+  const sentence = 'one: incomer missing, so no cost or maximum demand is given. Mark it.';
+  const ask = async (total: number | null) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ configured: true, totals: { total }, warnings: [sentence] })),
+    );
+    const { result } = renderHook(() => useReportCost({ nodeIds: [], from: 0, to: 1 }), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client()}>{children}</QueryClientProvider>
+      ),
+    });
+    await waitFor(() => expect(result.current.state).not.toBe('loading'));
+    return result.current;
+  };
+
+  it('no cost for a missing incomer is not "set tariff": the tile gets the sentence', async () => {
+    expect(await ask(null)).toEqual({ state: 'noIncomer', note: sentence });
+  });
+
+  it('a cost up to the date an incomer was lost carries the sentence', async () => {
+    expect(await ask(100)).toMatchObject({ state: 'value', total: 100, money: [sentence] });
+  });
 });

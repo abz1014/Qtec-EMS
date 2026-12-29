@@ -5,6 +5,8 @@ import {
   makeNodeLayout,
   planBalance,
   planNodeEnergy,
+  SINGLE_MAIN_TAG_KEYS,
+  singleMainMeter,
   type BalanceNode,
   type NodeLike,
 } from "./nodeEnergy";
@@ -323,5 +325,146 @@ describe("coverage at the 95% line (answer 18)", () => {
   it("exactly 95% is not low; just under is", () => {
     expect(lowOf(0.95)).toEqual([]);
     expect(lowOf(0.9499)).toEqual(["m"]);
+  });
+});
+
+describe("singleMainMeter (the site only; every other node is null)", () => {
+  const main = (id: string, parent: string, device: string) =>
+    n(id, parent, "meter", device, true);
+  const plain = (id: string, parent: string, device: string) =>
+    n(id, parent, "meter", device);
+  // site -> supply -> transformer
+  const top = [
+    n("s", null, "site"),
+    n("sup", "s", "supply"),
+    n("tx", "sup", "transformer"),
+  ];
+  const inc = main("i", "tx", "M");
+  const second = [n("tx2", "sup", "transformer"), main("i2", "tx2", "M2")];
+  const M = { deviceId: "M" };
+
+  it.each<[string, BalanceNode[], Record<string, unknown>, string[]?]>([
+    ["below the transformer", [...top, inc], { s: M, sup: null, tx: null }],
+    [
+      "below a transformer below a transformer",
+      [...top, n("tx9", "tx", "transformer"), main("i", "tx9", "M")],
+      { s: M, tx: null, tx9: null },
+    ],
+    [
+      "a feeder in between",
+      [...top, n("f", "tx", "feeder"), main("i", "f", "M")],
+      { s: null, sup: null, tx: null, f: null },
+    ],
+    [
+      "an area's Total, a transformer without a meter beside it",
+      [...top, n("a", "s", "area"), n("b", "a", "area"), main("i", "b", "M")],
+      { s: null, tx: null, a: null, b: null },
+    ],
+    [
+      "an area's Total two areas below the transformer",
+      [...top, n("a", "tx", "area"), n("b", "a", "area"), main("i", "b", "M")],
+      { s: null, sup: null, tx: null, b: null },
+    ],
+    [
+      "an area's Total, an area without a meter beside it",
+      [
+        n("s", null, "site"),
+        n("a", "s", "area"),
+        main("i", "a", "M"),
+        n("b", "s", "area"),
+      ],
+      { s: null, a: null },
+    ],
+    [
+      "an area's Total beside the main meter",
+      [
+        ...top,
+        inc,
+        n("a", "tx", "area"),
+        main("t", "a", "A"),
+        n("x", "s", "area"),
+        main("u", "x", "X"),
+      ],
+      { s: "part", tx: null },
+    ],
+    [
+      "a plain meter beside the main meter",
+      [...top, inc, plain("g", "s", "G")],
+      { s: "part", tx: null },
+    ],
+    [
+      "two main meters",
+      [...top, inc, ...second],
+      { s: "several", sup: null, tx: null },
+    ],
+    ["the other main meter off", [...top, inc, ...second], { s: "off", tx: null }, ["M2"]],
+    ["the only main meter off", [...top, inc, plain("g", "tx", "G")], { s: "off", tx: null }, ["M"]],
+    [
+      "the main meter off and an area's Total working",
+      [...top, inc, n("a", "s", "area"), main("t", "a", "A")],
+      { s: "off", tx: null },
+      ["M"],
+    ],
+    [
+      "an area beside the main meter with its Total off",
+      [...top, inc, n("a", "s", "area"), main("t", "a", "A")],
+      { s: M, tx: null },
+      ["A"],
+    ],
+    [
+      "an old main meter used again as an area's Total, switched off later",
+      [...top, inc, n("a", "s", "area"), n("b", "a", "area"), main("t", "b", "OLD")],
+      { s: M, a: null },
+      ["OLD"],
+    ],
+    [
+      "a replaced main meter, old off and new on",
+      [...top, main("old", "tx", "OLD"), inc],
+      { s: M, sup: null, tx: null },
+      ["OLD"],
+    ],
+    [
+      "a replaced sub-total below the main meter",
+      [
+        ...top,
+        inc,
+        n("a", "tx", "area"),
+        main("o", "a", "OLD"),
+        main("t", "a", "NEW"),
+      ],
+      { s: M, tx: null },
+      ["OLD"],
+    ],
+    [
+      "a plain meter off elsewhere",
+      [...top, inc, plain("g", "s", "G")],
+      { s: M },
+      ["G"],
+    ],
+  ])("%s", (_name, nodes, expected, off = []) => {
+    const got = Object.fromEntries(
+      Object.keys(expected).map((id) => [
+        id,
+        singleMainMeter(nodes, id, new Set(off)),
+      ]),
+    );
+    expect(got).toEqual(expected);
+  });
+});
+
+describe("SINGLE_MAIN_TAG_KEYS", () => {
+  // a tag added here is read from one meter for the whole site: an owner decision, not a detail
+  it("holds voltage and total power factor, nothing else", () => {
+    expect(SINGLE_MAIN_TAG_KEYS).toEqual([
+      "v_an",
+      "v_bn",
+      "v_cn",
+      "v_ln_avg",
+      "v_ab",
+      "v_bc",
+      "v_ca",
+      "v_ll_avg",
+      "pf_total",
+    ]);
   });
 });
