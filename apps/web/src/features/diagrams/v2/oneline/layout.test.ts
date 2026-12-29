@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  areaName,
   clip,
+  FONT,
   itemBoxes,
   layoutOneLine,
   M,
+  nameLines,
+  nameWidth,
   overlappingLeaves,
   plateSizeFor,
   plateTopOf,
@@ -243,9 +247,12 @@ const nestedMetered = tree([
 ]);
 
 describe('room for the meter plates (FP-4)', () => {
-  it('gives a plate 240 x 162 and an area the room for its name above its own plate', () => {
+  it('gives a plate 240 x 162 and an area the room for its name of two lines above what is below', () => {
     expect([M.plateW, M.plateH, M.plateTop, M.slot]).toEqual([240, 162, 44, 252]);
-    expect(M.groupPlateTop).toBeGreaterThan(M.fieldTop + 46);
+    // the second line ends above the area's own plate (and its ring) and above its sub-bus
+    const nameEnd = M.nameTop + M.nameLine + 4;
+    expect(nameEnd).toBeLessThan(M.groupPlateTop - 3);
+    expect(nameEnd).toBeLessThan(M.busRel - 2);
     expect(M.busRelMetered).toBeGreaterThan(M.groupPlateTop + M.plateH + 19);
     expect(M.leafH).toBeGreaterThan(M.plateTop + M.plateH + 19);
   });
@@ -289,27 +296,29 @@ describe('room for the meter plates (FP-4)', () => {
     expect(plateClashes(m)).toEqual([]);
   });
 
-  it('keeps 12 units between a plate and the edge of every area field around it', () => {
-    for (const h of [nestedMetered, twoBranch(2, 5), twoBranch(1, 1)]) {
-      const m = layoutOneLine(h);
-      const groups = m.items.filter((i) => i.kind === 'group');
-      expect(groups.length).toBeGreaterThan(0);
-      const below = (g: (typeof groups)[number]): typeof m.items => [
-        g,
-        ...m.items.filter((i) => i !== g && i.y0 > g.y0 && i.x0 >= g.x0 && i.x0 < g.x0 + g.w),
-      ];
-      for (const g of groups) {
-        const left = g.x0 + M.fieldInset;
-        const right = g.x0 + g.w - M.fieldInset;
-        const bottom = g.y0 + g.H - 2;
-        for (const it of below(g)) {
-          if (!it.node.deviceId) continue;
-          expect(it.cx - M.plateW / 2 - left).toBeGreaterThanOrEqual(12);
-          expect(right - (it.cx + M.plateW / 2)).toBeGreaterThanOrEqual(12);
-          expect(bottom - (it.y0 + plateTopOf(it) + M.plateH)).toBeGreaterThanOrEqual(12);
-        }
-      }
-    }
+  it('leaves clearly more space between two areas than between two meters of one area', () => {
+    const area = (id: string, parent: string) => ({ id, parent, kind: 'area' as const });
+    const meter = (id: string, parent: string) => ({ id, parent, kind: 'meter' as const });
+    const m = layoutOneLine(
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        area('a', 'site'),
+        meter('a1', 'a'),
+        meter('a2', 'a'),
+        area('b', 'site'),
+        area('c', 'b'),
+        meter('c1', 'c'),
+        meter('c2', 'c'),
+        meter('b1', 'b'),
+      ]),
+    );
+    const plate = (id: string) => itemBoxes(m).plates.find((p) => p.id === `d-${id}`)!;
+    const gap = (l: string, r: string) => plate(r).x0 - plate(l).x1;
+    const inOne = gap('a1', 'a2');
+    expect(gap('c1', 'c2')).toBe(inOne);
+    // two areas side by side, an area in an area beside its sister meter
+    expect(gap('a2', 'c1')).toBeGreaterThanOrEqual(3 * inOne);
+    expect(gap('c2', 'b1')).toBeGreaterThanOrEqual(2 * inOne);
   });
 
   it('keeps room beside the incomer plate for the arrow and the status, in its own branch', () => {
@@ -320,11 +329,87 @@ describe('room for the meter plates (FP-4)', () => {
     expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);
   });
 
-  it('names the look of a plate by its width on screen', () => {
-    expect(plateSizeFor(149)).toBe('compact');
-    expect(plateSizeFor(199.9)).toBe('compact');
-    expect(plateSizeFor(200)).toBe('diagram');
-    expect(plateSizeFor(319.9)).toBe('diagram');
+  it('names the look of a plate by its width on screen: never the compact one', () => {
+    for (const w of [0, 149, 199.9, 200, 204, 319.9]) expect(plateSizeFor(w)).toBe('diagram');
     expect(plateSizeFor(320)).toBe('full');
+  });
+});
+
+describe('an area name beside its drop wire', () => {
+  it('breaks between words into two lines at most and cuts what is longer', () => {
+    expect(nameLines('Utilities', 124)).toEqual(['Utilities']);
+    expect(nameLines('Weaving Shed North', 124)).toEqual(['Weaving Shed', 'North']);
+    const [first, second] = nameLines('Production and Finishing Department Block', 124);
+    expect(first).toBe('Production and');
+    expect(second).toMatch(/^Finishing.*…$/);
+    const word = nameLines('Supercalifragilisticexpialidocious', 124);
+    expect(word).toHaveLength(1);
+    expect(word[0]).toMatch(/^Super.*…$/);
+    for (const line of [first!, second!, ...word, ...nameLines('WWWW WWWWWWWWWWWWWWWW', 124)])
+      expect(nameWidth(line)).toBeLessThanOrEqual(124);
+  });
+
+  /** A small seeded generator, so that a failing tree can be drawn again. */
+  const random = (seed: number) => () =>
+    (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const WORDS = ['A', 'Utilities', 'Compressed', 'Air', 'WWWWWWWW', 'Ring', 'Department', 'No. 12'];
+
+  function randomTree(seed: number) {
+    const r = random(seed);
+    const pick = (n: number) => Math.floor(r() * n);
+    const name = () =>
+      Array.from({ length: 1 + pick(5) }, () => WORDS[pick(WORDS.length)]).join(' ');
+    const s: Parameters<typeof tree>[0] = [{ id: 'site', parent: null, kind: 'site' }];
+    let n = 0;
+    const fill = (parent: string, depth: number) => {
+      for (let i = 1 + pick(3); i > 0; i -= 1) {
+        const id = `n${(n += 1)}`;
+        if (depth < 3 && r() < 0.45) {
+          s.push({ id, parent, kind: 'area', name: name() });
+          if (r() < 0.4) s.push({ id: `${id}t`, parent: id, kind: 'meter', total: true });
+          fill(id, depth + 1);
+        } else s.push({ id, parent, kind: 'meter', name: name() });
+      }
+    };
+    if (r() < 0.5) s.push({ id: 'inc', parent: 'site', kind: 'meter', total: true });
+    fill('site', 0);
+    return tree(s);
+  }
+
+  it('lies on no plate, bus, wire, breaker or other name, in random trees', () => {
+    let names = 0;
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const m = layoutOneLine(randomTree(seed));
+      const taken: Box[] = [...itemBoxes(m).plates];
+      const own: Box[] = [];
+      const line = (id: string, x0: number, x1: number, y0: number, y1: number) =>
+        taken.push({ id, x0, x1, y0, y1 });
+      for (const b of m.branches) line(`bus ${b.key}`, b.busX1, b.busX2, M.busY - 2, M.busY + 2);
+      for (const it of m.items) {
+        // the drop wire and the breaker of every item
+        const end = it.kind === 'group' ? it.busY : it.y0 + M.plateTop;
+        line(`wire ${it.id}`, it.cx - 1.1, it.cx + 1.1, it.y0, end);
+        line(`breaker ${it.id}`, it.cx - 7, it.cx + 7, it.y0 + M.breaker, it.y0 + M.breaker + 24);
+        if (it.kind !== 'group') continue;
+        line(`bus ${it.id}`, it.busX1, it.busX2, it.busY - 2, it.busY + 2);
+        const n = areaName(it);
+        const box = {
+          id: `name ${it.id}`,
+          x0: n.x - 2,
+          x1: n.x + Math.max(...n.lines.map(nameWidth)) + 2,
+          y0: n.y - FONT,
+          y1: n.y + (n.lines.length - 1) * M.nameLine + 4,
+        };
+        expect(box.x1, `seed ${seed} ${it.id} leaves its slot`).toBeLessThanOrEqual(it.x0 + it.w);
+        own.push(box);
+      }
+      own.forEach((p, i) => {
+        const clash = [...taken, ...own.slice(i + 1)].filter((q) => hits(p, q)).map((q) => q.id);
+        expect(clash, `seed ${seed} ${p.id}`).toEqual([]);
+      });
+      expect(plateClashes(m), `seed ${seed}`).toEqual([]);
+      names += own.length;
+    }
+    expect(names).toBeGreaterThan(300);
   });
 });

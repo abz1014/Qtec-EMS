@@ -44,6 +44,9 @@ const off: MeterLive = {
   pf: null,
 };
 
+/** The hover text of a part of the drawing. */
+const title = (testId: string) => screen.getByTestId(testId).querySelector('title')?.textContent;
+
 function setup(over: Partial<Parameters<typeof OneLine>[0]> = {}) {
   const model = over.model ?? layoutOneLine(twoBranch(1, 3));
   const live: LiveMap =
@@ -77,24 +80,19 @@ function setup(over: Partial<Parameters<typeof OneLine>[0]> = {}) {
 }
 
 describe('OneLine', () => {
-  it('shows live kW, the area sum and the bus voltage averaged over online meters', () => {
+  it('gives live kW on the plates, the area sum and the bus voltage over online meters on hover', () => {
     setup();
     expect(screen.getByTestId('dg-kw-d-m1-1').textContent).toBe('10.0 kW');
     expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
     expect(screen.getByTestId('dg-kw-d-inc1').textContent).toBe('60.0 kW');
     // area: 10 + 20 (the offline meter adds nothing); bus V = (399 + 401) / 2 over the 2 online meters
-    expect(screen.getByTestId('dg-gkw-a1').textContent).toBe('30.0 kW');
-    const gv = screen.getByTestId('dg-gv-a1');
-    expect(gv.textContent).toBe('400.0 V');
-    expect(gv.parentElement!.querySelector('title')?.textContent).toBe(
-      'Bus voltage: avg of 2 meters',
-    );
-    expect(screen.getByTestId('dg-bus-sup/x1').textContent).toContain('400.0 V');
-    // the incomer's plate shows its power: it is not written a second time at the bus
-    expect(screen.getByTestId('dg-bus-sup/x1').textContent).not.toContain('kW');
+    expect(title('dg-gn-a1')).toBe('Area 1: 30.0 kW');
+    expect(title('dg-gv-a1')).toBe('Bus voltage: avg of 2 meters: 400.0 V');
+    // the incomer's plate shows its power: it is not said a second time at the bus
+    expect(title('dg-bus-sup/x1')).toBe('Bus voltage: avg of 1 meter: 400.0 V');
   });
 
-  it('shows a dash for an area with no online meter and omits the temperature when unknown', () => {
+  it('says a dash for an area with no online meter and omits the temperature when unknown', () => {
     setup({
       live: new Map([
         ['d-inc1', on(60)],
@@ -104,16 +102,26 @@ describe('OneLine', () => {
       ]),
       tempC: null,
     });
-    expect(screen.getByTestId('dg-gkw-a1').textContent).toBe('—');
-    expect(screen.getByTestId('dg-gv-a1').textContent).toBe('—');
-    expect(screen.queryByTestId('dg-temp')).toBeNull();
+    expect(title('dg-gn-a1')).toBe('Area 1: —');
+    expect(title('dg-gv-a1')).toBe('Bus voltage: no meter online');
+    expect(title('dg-supply-sup')).toBe('Utility 11 kV: 60.0 kW');
   });
 
-  it('shows the utility temperature and the transformer', () => {
-    setup();
-    expect(screen.getByTestId('dg-temp').textContent).toBe('19 °C');
-    expect(screen.getByTestId('dg-transformer-x1').textContent).toContain('Transformer 1');
-    expect(screen.getByTestId('dg-supply-sup').textContent).toContain('Utility 11 kV');
+  it('names the utility and the transformer, with temperature and rating on hover', () => {
+    const h = twoBranch(1, 1);
+    const rated = {
+      ...h,
+      nodes: h.nodes.map((n) => (n.id === 'x1' ? { ...n, ratingKva: 1600 } : n)),
+    };
+    setup({ model: layoutOneLine(rated), live: new Map([['d-inc1', on(231.3)]]), tempC: 31 });
+    expect(title('dg-supply-sup')).toBe('Utility 11 kV: 231.3 kW, 31 °C');
+    expect(title('dg-transformer-x1')).toBe('Transformer 1: 1,600 kVA');
+    expect(screen.getByTestId('dg-supply-sup').querySelector('.dg-src')!.textContent).toBe(
+      'Utility 11 kV',
+    );
+    expect(screen.getByTestId('dg-transformer-x1').querySelector('.dg-src')!.textContent).toBe(
+      'Transformer 1',
+    );
   });
 
   it('a long utility or transformer name is cut with an ellipsis and keeps its full name on a title (B-5, G24)', () => {
@@ -134,14 +142,13 @@ describe('OneLine', () => {
       const name = block.querySelector('.dg-src')!.textContent!;
       expect(name.length).toBeLessThanOrEqual(SRC_MAX);
       expect(name).toMatch(/…$/);
-      expect(block.querySelector('title')?.textContent).toBe(`${long} ${id}`);
+      expect(block.querySelector('title')?.textContent).toMatch(new RegExp(`^${long} ${id}`));
     }
   });
 
-  it('gives a short utility or transformer name no extra title', () => {
+  it('gives a transformer without a rating its name alone on hover', () => {
     setup();
-    expect(screen.getByTestId('dg-supply-sup').querySelector('title')).toBeNull();
-    expect(screen.getByTestId('dg-transformer-x1').querySelector('title')).toBeNull();
+    expect(title('dg-transformer-x1')).toBe('Transformer 1');
   });
 
   it('draws two transformers as two branches', () => {
@@ -301,15 +308,15 @@ describe('OneLine zoom (FP-4)', () => {
   const model = layoutOneLine(twoBranch(1, 3));
   const at = (scale: number) => Math.round(model.width * scale);
 
-  it('opens on "Fit", never under 0.6', () => {
+  it('opens on "Fit", never under 0.85', () => {
     card(100, 100);
     setup({ model });
-    expect(width()).toBe(at(0.6));
-    expect(svg().getAttribute('data-plate')).toBe('compact');
+    expect(width()).toBe(at(0.85));
+    expect(svg().getAttribute('data-plate')).toBe('diagram');
     expect(button('Fit').getAttribute('aria-pressed')).toBe('true');
     expect(button('Zoom out').getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(button('Zoom out'));
-    expect(width()).toBe(at(0.6));
+    expect(width()).toBe(at(0.85));
   });
 
   it('opens with the supply in view when the card is too narrow for the whole tree', () => {
@@ -317,7 +324,7 @@ describe('OneLine zoom (FP-4)', () => {
     setup({ model });
     const main = model.branches[0]!;
     const area = document.querySelector('.dg-area')!;
-    expect(area.scrollLeft).toBeCloseTo(main.cxI * 0.6 - 150, 0);
+    expect(area.scrollLeft).toBeCloseTo(main.cxI * 0.85 - 150, 0);
   });
 
   it('"Fit" uses the card, up to 1.25', () => {
@@ -331,7 +338,7 @@ describe('OneLine zoom (FP-4)', () => {
     card(100, 100);
     setup({ model });
     fireEvent.click(button('Zoom in'));
-    expect(width()).toBe(at(0.8));
+    expect(width()).toBe(at(1));
     fireEvent.click(button('100%'));
     expect(width()).toBe(at(1));
     expect(button('100%').getAttribute('aria-pressed')).toBe('true');
@@ -347,7 +354,7 @@ describe('OneLine zoom (FP-4)', () => {
     fireEvent.click(button('Zoom out'));
     expect(width()).toBe(at(1.5));
     fireEvent.click(button('Fit'));
-    expect(width()).toBe(at(0.6));
+    expect(width()).toBe(at(0.85));
   });
 
   it('works by keyboard (+ - 0) from the diagram, and leaves the browser shortcuts alone', () => {
@@ -356,11 +363,13 @@ describe('OneLine zoom (FP-4)', () => {
     const region = screen.getByRole('region', { name: /plus and minus keys zoom/ });
     expect(region.getAttribute('tabindex')).toBe('0');
     fireEvent.keyDown(region, { key: '+' });
-    expect(width()).toBe(at(0.8));
+    expect(width()).toBe(at(1));
     fireEvent.keyDown(container.querySelector('.dg-meter[data-device]')!, { key: '=' });
+    expect(width()).toBe(at(1.25));
+    fireEvent.keyDown(region, { key: '-' });
     expect(width()).toBe(at(1));
     fireEvent.keyDown(region, { key: '-' });
-    expect(width()).toBe(at(0.8));
+    expect(width()).toBe(at(0.85));
     fireEvent.keyDown(region, { key: '0' });
     expect(width()).toBe(at(1));
     for (const mod of ['ctrlKey', 'metaKey', 'altKey'])
@@ -399,5 +408,166 @@ describe('OneLine zoom (FP-4)', () => {
     ]);
     const ring = meter.querySelector('.dg-ring')!;
     expect(at(ring, 'width')).toBe(M.plateW + 6);
+  });
+});
+
+describe('no loose values on the drawing', () => {
+  afterEach(() => vi.restoreAllMocks());
+  type Spec = Parameters<typeof tree>[0][number];
+  const site: Spec = { id: 'site', parent: null, kind: 'site' };
+  const node = (id: string, parent: string, kind: Spec['kind'], total = false): Spec => ({
+    id,
+    parent,
+    kind,
+    total,
+    name: `Part ${id}`,
+  });
+  const supplied = (main: boolean, sup: string): Spec[] => [
+    node(sup, 'site', 'supply'),
+    node(`x${sup}`, sup, 'transformer'),
+    ...(main ? [node(`inc${sup}`, `x${sup}`, 'meter', true)] : []),
+    node(`a${sup}`, `x${sup}`, 'area'),
+    node(`m${sup}`, `a${sup}`, 'meter'),
+    node(`n${sup}`, `a${sup}`, 'meter'),
+  ];
+  const TREES: [string, Spec[]][] = [
+    ['with a main meter', [site, ...supplied(true, 's')]],
+    ['without a main meter', [site, ...supplied(false, 's')]],
+    ['with two supplies', [site, ...supplied(true, 's'), ...supplied(false, 't')]],
+    [
+      'with an area in an area',
+      [
+        site,
+        node('a', 'site', 'area'),
+        node('at', 'a', 'meter', true),
+        node('b', 'a', 'area'),
+        node('m', 'b', 'meter'),
+      ],
+    ],
+  ];
+  const cases = TREES.flatMap(([what, spec]) =>
+    [31, null].map((temp) => [what, temp === null ? 'without' : 'with', spec, temp] as const),
+  );
+
+  const draw = (spec: Spec[], tempC: number | null, screenStale = false) => {
+    const h = tree(spec);
+    const rated = {
+      ...h,
+      nodes: h.nodes.map((n) => (n.kind === 'transformer' ? { ...n, ratingKva: 1600 } : n)),
+    };
+    const model = layoutOneLine(rated);
+    const { container } = render(
+      <OneLine
+        model={model}
+        live={new Map(model.meterDeviceIds.map((id) => [id, on(123.4, 399)]))}
+        badges={new Map()}
+        tempC={tempC}
+        names={new Map()}
+        voltageAlarms={[]}
+        now={0}
+        onOpen={() => undefined}
+        screenStale={screenStale}
+      />,
+    );
+    return container.querySelector<SVGSVGElement>('.dg-svg > svg')!;
+  };
+  /** Words written in the drawing, plates left out. */
+  const written = (svg: Element) =>
+    [...svg.querySelectorAll('text')]
+      .filter((t) => !t.closest('[data-testid="faceplate"]'))
+      .map((t) => t.textContent!);
+  const FIGURE = /kW|kVA|°C|\d\s*V\b|—/;
+  const titles = (svg: Element, testId: string) =>
+    [...svg.querySelectorAll(`[data-testid^="${testId}"] title`)].map((t) => t.textContent!);
+
+  it.each(cases)('%s, %s temperature: figures on hover only', (_what, _with, spec, temp) => {
+    const svg = draw(spec, temp);
+    expect(written(svg).filter((t) => FIGURE.test(t))).toEqual([]);
+    expect(svg.querySelector('.dg-field')).toBeNull();
+    for (const t of titles(svg, 'dg-bus-')) expect(t).toMatch(/: 399\.0 V/);
+    for (const t of titles(svg, 'dg-gn-')) expect(t).toMatch(/: [\d,.]+ kW$/);
+    for (const t of titles(svg, 'dg-transformer-')) expect(t).toMatch(/: 1,600 kVA$/);
+    titles(svg, 'dg-supply-').forEach((t, i) => {
+      expect(t).toMatch(/: [\d,.]+ kW/);
+      // the temperature is said once, at the first supply
+      expect(t.endsWith(', 31 °C')).toBe(i === 0 && temp !== null);
+    });
+    // a bus without a main meter says the sum of its branch too
+    const summed = titles(svg, 'dg-bus-').filter((t) => t.includes('Sum:'));
+    const plain = spec.filter((n) => n.kind === 'transformer').length || 1;
+    expect(summed).toHaveLength(
+      plain - spec.filter((n) => n.total && n.parent.startsWith('x')).length,
+    );
+  });
+
+  it.each(cases)('%s, %s temperature, stale screen: no old figure at all', (_w, _t, spec, temp) => {
+    const svg = draw(spec, temp, true);
+    expect(written(svg).filter((t) => FIGURE.test(t))).toEqual([]);
+    const said = [...svg.querySelectorAll('title')]
+      .map((t) => t.textContent!)
+      .filter((t) => !t.startsWith('Voltage ') && !t.includes('\n'));
+    // the transformer's rating is no reading
+    for (const t of said) expect(t.replace(/: 1,600 kVA$/, '')).not.toMatch(/\d+\.\d|°C|kW|—/);
+    for (const t of titles(svg, 'dg-gn-')) expect(t).toMatch(/^Part \w+$/);
+    for (const t of titles(svg, 'dg-supply-')) expect(t).toMatch(/^Part \w+$/);
+    expect(titles(svg, 'dg-bus-')).toEqual([]);
+  });
+
+  it('puts the voltage of an area with one drop on that wire', () => {
+    const svg = draw([site, node('a', 'site', 'area'), node('m', 'a', 'meter')], null);
+    const hover = svg.querySelector('[data-testid="dg-gv-a"]')!;
+    expect(hover.querySelector('.dg-bus')).toBeNull();
+    expect(hover.querySelector('.dg-over')!.getAttribute('d')).toMatch(/^M[\d.]+ \d+V\d+$/);
+    expect(hover.querySelector('title')!.textContent).toBe('Bus voltage: avg of 1 meter: 399.0 V');
+  });
+
+  it('writes a long area name in two lines, cut, with the whole name on hover', () => {
+    const long = 'Production and Finishing Department Block';
+    const svg = draw(
+      [site, { id: 'a', parent: 'site', kind: 'area', name: long }, node('m', 'a', 'meter')],
+      null,
+    );
+    const lines = [...svg.querySelectorAll('[data-testid="dg-gn-a"] tspan')].map(
+      (t) => t.textContent!,
+    );
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(/…$/);
+    expect(titles(svg, 'dg-gn-')).toEqual([`${long}: 123.4 kW`]);
+  });
+
+  it('shows all three rows on every plate of a big plant, at "Fit" and at every zoom step', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1366);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    const model = layoutOneLine(twoBranch(2, 20));
+    const { container } = render(
+      <OneLine
+        model={model}
+        live={new Map(model.meterDeviceIds.map((id) => [id, on(5)]))}
+        badges={new Map()}
+        tempC={null}
+        names={new Map()}
+        voltageAlarms={[]}
+        now={0}
+        onOpen={() => undefined}
+      />,
+    );
+    const svg = container.querySelector('.dg-svg > svg')!;
+    const rows = () => {
+      expect(svg.getAttribute('data-plate')).not.toBe('compact');
+      const plates = [...svg.querySelectorAll('[data-testid="faceplate"]')];
+      expect(plates).toHaveLength(42);
+      for (const p of plates)
+        expect(
+          [...p.querySelectorAll('path[data-row]')].map((r) => r.getAttribute('data-row')),
+        ).toEqual(['p', 'i', 'e']);
+    };
+    const pct = () => container.querySelector('.dg-zoom-pct')!.textContent;
+    rows();
+    expect(pct()).toBe('85%');
+    for (const next of ['100%', '125%', '150%', '200%']) {
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      expect(pct()).toBe(next);
+      rows();
+    }
   });
 });

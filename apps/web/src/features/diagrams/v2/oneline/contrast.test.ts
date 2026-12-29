@@ -22,13 +22,13 @@ describe('one-line contrast', () => {
     expect(contrast('#8a929c', '#ffffff')).toBeLessThan(4.5); // the old colour failed
   });
 
-  it('the words on an area field meet WCAG AA (4.5:1), the status colours too', () => {
+  it('the words beside the wires and under the plates meet WCAG AA (4.5:1) on the white card', () => {
     const css = readFileSync(new URL('./oneline.css', import.meta.url), 'utf8');
-    const fillOf = (selector: string) =>
-      new RegExp(`${selector}\\s*\\{[^}]*fill:\\s*(#[0-9a-fA-F]{6})`).exec(css)![1]!;
-    const fields = [fillOf('\\.dg-field'), fillOf('\\.dg-field\\.d1'), '#ffffff'];
+    // no shaded field behind an area, and the halo of the letters is the card's white
+    expect(css).not.toContain('dg-field');
+    expect(/\.dg-status\s*\{[^}]*stroke:\s*(#[0-9a-fA-F]{3,6})/.exec(css)![1]).toBe('#fff');
     const inks = [
-      fillOf('\\.dg-bv'),
+      /\.dg-t\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{3})/.exec(css)![1]!.replace(/[0-9a-f]/gi, '$&$&'),
       statusColour('lost'),
       statusColour('never'),
       statusColour('late'),
@@ -36,7 +36,6 @@ describe('one-line contrast', () => {
       statusColour('alarm', 'medium'),
       statusColour('alarm', 'low'),
     ];
-    for (const ink of inks)
-      for (const field of fields) expect(contrast(ink, field)).toBeGreaterThanOrEqual(4.5);
+    for (const ink of inks) expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
   });
 });

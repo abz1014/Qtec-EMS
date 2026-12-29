@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
-import { layoutOneLine, M } from './layout';
+import { FONT, layoutOneLine, M } from './layout';
 import type { LeadingAlarm, MeterLive } from './model';
 import { OneLine, type OneLineProps } from './OneLine';
 import { tree, twoBranch } from './testTree';
@@ -56,14 +56,14 @@ afterEach(() => {
 });
 
 describe('faceplates in the one-line (FP-5)', () => {
-  it('takes the compact, diagram and full look from the width of the plate on screen', () => {
+  it('takes the diagram or the full look from the width of the plate on screen, never the compact one', () => {
     const { container } = render(<OneLine {...base()} />);
     const look = () => unit(container, 'd-m1-1').getAttribute('data-size');
     const scaled = () => unit(container, 'd-m1-1').parentElement!.getAttribute('transform');
     expect(look()).toBe('diagram');
     for (let i = 0; i < 4; i += 1)
       fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
-    expect(look()).toBe('compact');
+    expect(look()).toBe('diagram');
     expect(scaled()).not.toContain('scale');
     for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     expect(look()).toBe('full');
@@ -74,10 +74,8 @@ describe('faceplates in the one-line (FP-5)', () => {
     const { container } = render(<OneLine {...base()} />);
     const svg = container.querySelector<SVGSVGElement>('.dg-svg > svg')!;
     const units = Number(svg.getAttribute('viewBox')!.split(' ')[2]);
-    const px = () =>
-      parseFloat(svg.style.getPropertyValue('--dg-name')) *
-      (Number(svg.getAttribute('width')) / units);
-    for (let i = 0; i < 4; i += 1) {
+    const px = () => FONT * (Number(svg.getAttribute('width')) / units);
+    for (let i = 0; i < 6; i += 1) {
       fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
       expect(px()).toBeGreaterThanOrEqual(10.99);
     }
@@ -237,14 +235,15 @@ describe('faceplates in the one-line (FP-5)', () => {
     );
     const kw = (id: string) => screen.getByTestId(`dg-kw-${id}`).textContent;
     expect([kw('d-at'), kw('d-m1'), kw('d-m2')]).toEqual(['100.0 kW', '30.0 kW', '40.0 kW']);
-    expect(screen.getByTestId('dg-gkw-f').textContent).toBe('70.0 kW');
-    // the area with its own meter shows its name and that meter's figure, not a sum with what is below
+    const said = (id: string) => screen.getByTestId(id).querySelector('title')!.textContent;
+    expect(said('dg-gn-f')).toBe('Ring: 70.0 kW');
+    // the area with its own meter says its name and that meter's figure, not a sum with what is below
     expect(container.querySelector('.dg-gn')!.textContent).toBe('Spinning');
-    expect(screen.getByTestId('dg-gkw-a').textContent).toBe('100.0 kW');
-    expect(screen.getByTestId('dg-bus-site').textContent).toContain('100.0 kW');
+    expect(said('dg-gn-a')).toBe('Spinning: 100.0 kW');
+    expect(said('dg-bus-site')).toContain('Sum: 100.0 kW');
   });
 
-  it('with a retired or missing main meter there is no incomer plate, the sum stays as text', () => {
+  it('with a retired or missing main meter there is no incomer plate, the sum stays on the bus', () => {
     for (const retired of [true, false]) {
       const h = tree([
         { id: 'site', parent: null, kind: 'site' },
@@ -274,7 +273,9 @@ describe('faceplates in the one-line (FP-5)', () => {
         />,
       );
       expect(container.querySelectorAll('.dg-meter[data-device]')).toHaveLength(2);
-      expect(screen.getByTestId('dg-bus-site').textContent).toContain('70.0 kW');
+      expect(screen.getByTestId('dg-bus-site').querySelector('title')!.textContent).toContain(
+        'Sum: 70.0 kW',
+      );
       unmount();
     }
   });
@@ -302,28 +303,26 @@ describe('faceplates in the one-line (FP-5)', () => {
 });
 
 describe('a screen that is not updating', () => {
-  it('shows a dash for the supply power, the bus voltages and the area sums, not the old figures', () => {
+  it('takes the supply power, the bus voltages and the area sums off the hover texts', () => {
     const props = base();
     const { container, rerender } = render(<OneLine {...props} />);
-    const bus = `dg-bus-${props.model.branches[0]!.key}`;
-    const figures = () => [
-      screen.getByTestId('dg-supply-sup').querySelector('.dg-sub')!.textContent,
-      screen.getByTestId(bus).textContent,
-      screen.getByTestId('dg-gkw-a1').textContent,
-      screen.getByTestId('dg-gv-a1').textContent,
-    ];
     const titles = () =>
-      [...container.querySelectorAll('.dg-svg title')]
-        .map((t) => t.textContent!)
-        .filter((t) => t.startsWith('Bus voltage'));
-    expect(figures()).toEqual(['60.0 kW', '400.0 V', '60.0 kW', '400.0 V']);
-    expect(titles()).toEqual(['Bus voltage: avg of 1 meter', 'Bus voltage: avg of 3 meters']);
+      ['dg-supply-sup', `dg-bus-${props.model.branches[0]!.key}`, 'dg-gn-a1', 'dg-gv-a1'].map(
+        (id) => screen.getByTestId(id).querySelector('title')?.textContent ?? null,
+      );
+    expect(titles()).toEqual([
+      'Utility 11 kV: 60.0 kW',
+      'Bus voltage: avg of 1 meter: 400.0 V',
+      'Area 1: 60.0 kW',
+      'Bus voltage: avg of 3 meters: 400.0 V',
+    ]);
     rerender(<OneLine {...props} screenStale />);
-    expect(figures()).toEqual(['—', '—', '—', '—']);
-    expect(titles()).toEqual([]);
+    expect(titles()).toEqual(['Utility 11 kV', null, 'Area 1', null]);
+    // the buses themselves stay drawn
+    expect(container.querySelectorAll('.dg-bus')).toHaveLength(2);
   });
 
-  it('shows one dash on a bus without a main meter', () => {
+  it('says nothing on a bus without a main meter', () => {
     const model = layoutOneLine(
       tree([
         { id: 'site', parent: null, kind: 'site' },
@@ -336,6 +335,6 @@ describe('a screen that is not updating', () => {
       ['d-m2', on(40)],
     ]);
     render(<OneLine {...base({ model, live, screenStale: true })} />);
-    expect(screen.getByTestId('dg-bus-site').textContent).toBe('—');
+    expect(screen.getByTestId('dg-bus-site').textContent).toBe('');
   });
 });
