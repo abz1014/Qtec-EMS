@@ -2,6 +2,8 @@ import { validateHierarchy } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   addNode,
+  breakerPlace,
+  breakerProblems,
   canContain,
   childrenOf,
   diffNodes,
@@ -10,9 +12,11 @@ import {
   newId,
   fromDocNodes,
   ratingProblems,
+  setBreakerName,
   setIcon,
   setRating,
   setSupplyType,
+  setWinding,
   takesIcon,
   takesRating,
   toEditNodes,
@@ -217,5 +221,108 @@ describe('supply type (F-2)', () => {
     expect(validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code)).toContain(
       'supply_type_not_allowed',
     );
+  });
+});
+
+describe('breaker names and transformer windings', () => {
+  const tree = [
+    n('site', null, 'site'),
+    n('grid', 'site', 'supply'),
+    n('tx', 'grid', 'transformer'),
+    n('a', 'tx', 'area'),
+  ];
+  const of = (nodes: EditNode[], id: string) => nodes.find((x) => x.id === id)!;
+
+  it('keeps the name as typed, and blanks only removes the key', () => {
+    let nodes = setBreakerName(tree, 'a', 'Q ');
+    expect(of(nodes, 'a').breakerName).toBe('Q ');
+    nodes = setBreakerName(nodes, 'a', 'Q 1');
+    expect(of(nodes, 'a').breakerName).toBe('Q 1');
+    for (const blank of ['', '   '])
+      expect('breakerName' in of(setBreakerName(nodes, 'a', blank), 'a')).toBe(false);
+  });
+
+  it('sets and clears each winding on its own; clearing removes the key', () => {
+    let nodes = setWinding(tree, 'tx', 'primaryWinding', 'delta');
+    nodes = setWinding(nodes, 'tx', 'secondaryWinding', 'star');
+    expect(of(nodes, 'tx')).toMatchObject({ primaryWinding: 'delta', secondaryWinding: 'star' });
+    nodes = setWinding(nodes, 'tx', 'primaryWinding', undefined);
+    expect('primaryWinding' in of(nodes, 'tx')).toBe(false);
+    expect(of(nodes, 'tx').secondaryWinding).toBe('star');
+  });
+
+  it('round trips the document shapes and adds no keys where nothing is entered', () => {
+    const nodes = setWinding(setBreakerName(tree, 'tx', 'Q1'), 'tx', 'primaryWinding', 'delta');
+    expect(fromDocNodes(nodes.map((x) => ({ ...x })))).toEqual(nodes);
+    const back = toEditNodes(nodes.map((x) => ({ ...x, path: `/${x.id}/`, depth: 0 })));
+    expect(back).toStrictEqual(nodes);
+    for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+      expect(key in of(back, 'a')).toBe(false);
+  });
+
+  it('signature and diff see each field, and compare a name trimmed', () => {
+    const named = setBreakerName(tree, 'a', 'Q1');
+    for (const edited of [
+      named,
+      setWinding(tree, 'tx', 'primaryWinding', 'star'),
+      setWinding(tree, 'tx', 'secondaryWinding', 'star'),
+    ]) {
+      expect(signature(edited)).not.toBe(signature(tree));
+      expect(diffNodes(edited, tree).changed).toHaveLength(1);
+    }
+    const padded = setBreakerName(tree, 'a', ' Q1 ');
+    expect(signature(padded)).toBe(signature(named));
+    expect(diffNodes(padded, named).changed).toEqual([]);
+  });
+
+  it('flags a name over 16 characters after trimming, and control characters', () => {
+    expect(breakerProblems(tree)).toEqual([]);
+    expect(breakerProblems(setBreakerName(tree, 'a', ` ${'x'.repeat(16)} `))).toEqual([]);
+    expect(breakerProblems(setBreakerName(tree, 'a', 'x'.repeat(17)))).toEqual([
+      { nodeId: 'a', message: 'Breaker name must be at most 16 characters' },
+    ]);
+    expect(breakerProblems(setBreakerName(tree, 'a', 'Q\t1'))).toEqual([
+      { nodeId: 'a', message: 'Breaker name must not contain control characters' },
+    ]);
+  });
+
+  it('a winding on another kind is a problem of the tree', () => {
+    const bad = setWinding(tree, 'a', 'primaryWinding', 'star');
+    expect(validateHierarchy({ siteId: 's', nodes: bad }).map((i) => i.code)).toEqual([
+      'winding_not_allowed',
+    ]);
+  });
+
+  const own = (nodes: EditNode[], id: string) => breakerPlace(nodes, id).own;
+  const why = (nodes: EditNode[], id: string) => {
+    const p = breakerPlace(nodes, id);
+    return p.own ? null : p.why;
+  };
+
+  it('area, feeder, meter and transformer draw their own breaker; a total meter does not', () => {
+    const nodes = [
+      ...tree,
+      n('f', 'a', 'feeder'),
+      n('m', 'f', 'meter', { deviceId: 'd1' }),
+      n('t', 'f', 'meter', { deviceId: 'd2', isTotal: true }),
+    ];
+    for (const id of ['tx', 'a', 'f', 'm']) expect(own(nodes, id), id).toBe(true);
+    expect(why(nodes, 't')).toMatch(/parent has it/);
+  });
+
+  it('a supply draws its own breaker only while it has no transformer', () => {
+    expect(why(tree, 'grid')).toMatch(/on its transformer/);
+    expect(own([...tree, n('gen', 'site', 'supply')], 'gen')).toBe(true);
+  });
+
+  it('the site root draws the incomer only with no supply, or beside transformers', () => {
+    expect(own([n('site', null, 'site')], 'site')).toBe(true);
+    expect(own([n('site', null, 'site'), n('a', 'site', 'area')], 'site')).toBe(true);
+    // every supply has a transformer, nothing else under the site
+    expect(why(tree, 'site')).toMatch(/on the transformer/);
+    expect(own([...tree, n('yard', 'site', 'area')], 'site')).toBe(true);
+    // one supply without a transformer: the incomer is named there, whatever else the site has
+    const bare = [...tree, n('gen', 'site', 'supply'), n('yard', 'site', 'area')];
+    expect(why(bare, 'site')).toMatch(/on the supply/);
   });
 });

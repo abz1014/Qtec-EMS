@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within, act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { bumpMockHierarchyRevision } from '@/shared/api/mock/handlers/hierarchy';
+import { bumpMockHierarchyRevision, mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { json } from '@/shared/api/mock/handlers/types';
 import { backend, wrap } from '../testBackend';
 import { HierarchyPage } from './HierarchyPage';
@@ -749,5 +749,240 @@ describe('a save refused with a sentence', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 1' }));
     expect(await within(dlg).findByRole('alert')).toHaveTextContent(SENTENCE);
     expect(screen.queryByText(/^Restored\./)).toBeNull();
+  });
+});
+
+describe('breaker names and transformer windings', () => {
+  const FIELD = 'Breaker name';
+  const type = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  type Calls = ReturnType<typeof backend>['calls'];
+  const sent = (calls: Calls) => {
+    const put = calls.filter((c) => c.method === 'PUT' && c.path === '/hierarchy').at(-1)!;
+    return (put.body as { nodes: Record<string, unknown>[] }).nodes;
+  };
+  const byName = (nodes: Record<string, unknown>[], name: string) =>
+    nodes.find((x) => x.name === name)!;
+  const noEmptyKeys = (nodes: Record<string, unknown>[]) => {
+    for (const x of nodes)
+      for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+        if (key in x) expect(x[key], `${String(x.name)} ${key}`).toBeTruthy();
+  };
+  const save = async (revision: number) => {
+    fireEvent.click(btn('Save'));
+    await screen.findByText(`Saved as revision ${revision}.`);
+  };
+  const open = async (
+    role: 'engineer' | 'viewer' = 'engineer',
+    over?: Parameters<typeof backend>[1],
+  ) => {
+    const b = backend(role, over);
+    wrap(b.qc, <HierarchyPage />);
+    await ready();
+    return b;
+  };
+  /** The demo tree with every field entered somewhere, a place that draws no breaker included. */
+  const entered = (method: string, path: string) =>
+    method === 'GET' && path === '/hierarchy'
+      ? json({
+          ...mockHierarchy(),
+          nodes: mockHierarchy().nodes.map((x) =>
+            x.id === 'tx1'
+              ? { ...x, breakerName: 'Q1', primaryWinding: 'delta', secondaryWinding: 'star' }
+              : x.id === 'grid'
+                ? { ...x, breakerName: 'QS' }
+                : x,
+          ),
+        })
+      : undefined;
+
+  it('a transformer takes a name and both windings, sent with the save and shown after it', async () => {
+    const { calls } = await open();
+    clickNode('Transformer 1');
+    expect(screen.getByLabelText(FIELD)).toHaveValue('');
+    expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(
+      /Example: Q1\. Shown at the breaker on the one-line diagram\..*the incomer/,
+    );
+    expect(screen.getByLabelText('Primary winding')).toHaveValue('');
+    expect(screen.getByLabelText('Secondary winding')).toHaveValue('');
+    expect(
+      within(screen.getByLabelText('Primary winding'))
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Not entered', 'Delta', 'Star']);
+    expect(screen.getByText('As on the nameplate.')).toBeInTheDocument();
+    // a space typed in the middle stays in the box
+    type(FIELD, 'Q ');
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q ');
+    type(FIELD, 'Q 1');
+    type('Primary winding', 'delta');
+    type('Secondary winding', 'star');
+    expect(within(block('Transformer 1')).getByText('Q 1')).toHaveClass('q-hed-sub');
+    await save(2);
+    const nodes = sent(calls);
+    expect(byName(nodes, 'Transformer 1')).toMatchObject({
+      breakerName: 'Q 1',
+      primaryWinding: 'delta',
+      secondaryWinding: 'star',
+    });
+    for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+      expect(key in byName(nodes, 'Production')).toBe(false);
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q 1');
+    expect(screen.getByLabelText('Primary winding')).toHaveValue('delta');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+
+    type(FIELD, '');
+    type('Primary winding', '');
+    type('Secondary winding', '');
+    await save(3);
+    const cleared = byName(sent(calls), 'Transformer 1');
+    for (const key of ['breakerName', 'primaryWinding', 'secondaryWinding'])
+      expect(key in cleared).toBe(false);
+    noEmptyKeys(sent(calls));
+  });
+
+  it('typing and then emptying a box leaves the tree unchanged; blanks are not sent', async () => {
+    const { calls } = await open();
+    clickNode('Production');
+    expect(screen.queryByLabelText('Primary winding')).toBeNull();
+    type(FIELD, 'Q2');
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    type(FIELD, '   ');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+    type('Name', 'Production hall');
+    await save(2);
+    expect('breakerName' in byName(sent(calls), 'Production hall')).toBe(false);
+    noEmptyKeys(sent(calls));
+  });
+
+  it('a total meter has no box: the name is entered on its parent', async () => {
+    await open();
+    clickNode('Main Incomer');
+    expect(screen.queryByLabelText(FIELD)).toBeNull();
+    expect(
+      screen.getByText('Breaker name: entered on the parent, Transformer 1.'),
+    ).toBeInTheDocument();
+  });
+
+  it('a stored name stays editable where no breaker is drawn, and says why', async () => {
+    await open();
+    clickNode('HVAC Plant');
+    type(FIELD, 'Q4');
+    fireEvent.click(screen.getByLabelText(/Measures the total of/));
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q4');
+    expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(
+      /Not shown on the diagram now: a meter marked Total has no breaker of its own/,
+    );
+    expect(screen.queryByText(/entered on the parent/)).toBeNull();
+    expect(isOff(btn('Save'))).toBe(false); // never makes the tree unsaveable
+  });
+
+  it('a supply with a transformer and the site above it have no box', async () => {
+    await open();
+    clickNode('Utility Supply');
+    expect(screen.queryByLabelText(FIELD)).toBeNull();
+    clickNode('Demo Plant');
+    expect(screen.queryByLabelText(FIELD)).toBeNull();
+    fireEvent.click(btn('Add supply'));
+    expect(screen.getByLabelText(FIELD)).toBeInTheDocument(); // no transformer yet
+  });
+
+  it('blocks Save for a name over 16 characters', async () => {
+    await open();
+    clickNode('Production');
+    type(FIELD, 'x'.repeat(17));
+    expect(
+      screen.getAllByText('Breaker name must be at most 16 characters').length,
+    ).toBeGreaterThan(1); // under the box and on the tree
+    expect(isOff(btn('Save'))).toBe(true);
+    type(FIELD, ` ${'x'.repeat(16)} `);
+    expect(isOff(btn('Save'))).toBe(false);
+  });
+
+  it('a viewer sees the values and cannot change them', async () => {
+    await open('viewer', entered);
+    expect(within(block('Transformer 1')).getByText('Q1')).toBeInTheDocument();
+    clickNode('Transformer 1');
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q1');
+    expect(screen.getByLabelText(FIELD)).toHaveAttribute('readonly');
+    for (const [label, value] of [
+      ['Primary winding', 'delta'],
+      ['Secondary winding', 'star'],
+    ] as const) {
+      expect(screen.getByLabelText(label)).toHaveValue(value);
+      expect(screen.getByLabelText(label)).toBeDisabled();
+    }
+    clickNode('Utility Supply');
+    expect(screen.getByLabelText(FIELD)).toHaveValue('QS');
+    expect(screen.getByLabelText(FIELD)).toHaveAccessibleDescription(/on its transformer/);
+  });
+
+  it('export and import carry the fields', async () => {
+    const urls: Blob[] = [];
+    URL.createObjectURL = (b: Blob | MediaSource) => {
+      urls.push(b as Blob);
+      return 'blob:x';
+    };
+    URL.revokeObjectURL = () => undefined;
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    await open('engineer', entered);
+    fireEvent.click(btn('Export JSON'));
+    const text = await new Promise<string>((res) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result));
+      r.readAsText(urls[0]!);
+    });
+    click.mockRestore();
+    const doc = JSON.parse(text) as { nodes: Record<string, unknown>[] };
+    expect(byName(doc.nodes, 'Transformer 1')).toMatchObject({
+      breakerName: 'Q1',
+      primaryWinding: 'delta',
+      secondaryWinding: 'star',
+    });
+    byName(doc.nodes, 'Transformer 1').breakerName = 'Q9';
+    await openImport(JSON.stringify(doc));
+    clickNode('Transformer 1');
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q9');
+    expect(screen.getByLabelText('Primary winding')).toHaveValue('delta');
+    expect(screen.getByLabelText('Secondary winding')).toHaveValue('star');
+  });
+
+  it('counts each field as a difference in a conflict review', async () => {
+    await open();
+    clickNode('Transformer 1');
+    type('Secondary winding', 'star');
+    clickNode('Production');
+    type(FIELD, 'Q2');
+    bumpMockHierarchyRevision();
+    fireEvent.click(btn('Save'));
+    const alert = await screen.findByTestId('conflict');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Review differences' }));
+    await waitFor(() =>
+      expect(alert).toHaveTextContent('Changed differently: Transformer 1, Production'),
+    );
+  });
+
+  it('restoring a revision brings them back', async () => {
+    const { calls } = await open();
+    clickNode('Transformer 1');
+    type(FIELD, 'Q1');
+    type('Primary winding', 'delta');
+    await save(2);
+    type(FIELD, '');
+    type('Primary winding', '');
+    await save(3);
+    fireEvent.click(btn('History'));
+    const dlg = await screen.findByRole('dialog', { name: 'Revision history' });
+    fireEvent.click(await within(dlg).findByRole('button', { name: 'Restore revision 2' }));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Confirm restore of revision 2' }));
+    await screen.findByText('Restored. Saved as revision 4.');
+    expect(byName(sent(calls), 'Transformer 1')).toMatchObject({
+      breakerName: 'Q1',
+      primaryWinding: 'delta',
+    });
+    expect(screen.getByLabelText(FIELD)).toHaveValue('Q1');
+    expect(screen.getByLabelText('Primary winding')).toHaveValue('delta');
   });
 });
