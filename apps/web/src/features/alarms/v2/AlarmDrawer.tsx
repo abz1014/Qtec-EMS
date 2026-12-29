@@ -25,6 +25,8 @@ import {
   RAISED_NOTE,
   RAISED_TEXT,
   raisedToAlarm,
+  meterReplaced,
+  REPLACED_TEXT,
 } from './model';
 import { ENERGY_HELD_TEXT } from '@qtech-ems/contracts';
 import type { AlarmV2Dto } from './contract';
@@ -154,6 +156,12 @@ export function AlarmDrawer({
             <>
               <dt>Why</dt>
               <dd>{RAISED_TEXT}</dd>
+            </>
+          )}
+          {meterReplaced(a) && (
+            <>
+              <dt>Why</dt>
+              <dd>{REPLACED_TEXT}</dd>
             </>
           )}
           {a.detail['foundOnCatchUp'] === true && (

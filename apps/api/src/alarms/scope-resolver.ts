@@ -6,12 +6,13 @@
  * cover its node (`coveringTotals`) or reads one pinned meter. The directory per site is cached and
  * invalidated when the hierarchy is saved (`HierarchyService.onSaved`, P1) and after `TTL_MS` as a safety net.
  */
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { incomerDeviceIds, type DemandSource, type HierarchyNode } from '@qtech-ems/contracts';
 import { HierarchyRepository, type SiteDevice } from '../app-db/app.repositories';
 import type { RuleScope } from '@qtech-ems/contracts';
 import { HierarchyService } from '../hierarchy/hierarchy.service';
 import type { AlarmRuleRecord } from '../app-db/alarm.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
 
 export const SCOPE_CACHE_TTL_MS = 60_000;
 
@@ -26,6 +27,8 @@ export interface SiteDir {
   enabledIds: readonly string[];
   /** Devices disabled by collector sync (retired), placed or not. */
   retiredIds: readonly string[];
+  /** F-11: the old meter of every replacement that is not undone (a chain has several); it may be in use again. */
+  replacedIds: readonly string[];
   loadedAt: number;
 }
 
@@ -44,6 +47,7 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly repo: HierarchyRepository,
     private readonly hierarchy: HierarchyService,
+    @Optional() private readonly replacements?: MeterReplacementRepository,
   ) {}
 
   onModuleInit(): void {
@@ -75,9 +79,10 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
     const hit = this.cache.get(siteId);
     if (hit && this.now() - hit.loadedAt < SCOPE_CACHE_TTL_MS) return hit;
     const generation = this.generation;
-    const [state, devices] = await Promise.all([
+    const [state, devices, links] = await Promise.all([
       this.repo.getCurrent(siteId),
       this.repo.listSiteDevices(siteId),
+      this.replacements?.list(siteId),
     ]);
     const nodeByDevice = new Map<string, HierarchyNode>();
     for (const n of state.nodes) if (n.deviceId) nodeByDevice.set(n.deviceId, n);
@@ -89,6 +94,10 @@ export class ScopeResolver implements OnModuleInit, OnModuleDestroy {
       devices: new Map(devices.map((d) => [d.id, d])),
       enabledIds: devices.filter((d) => d.enabled).map((d) => d.id),
       retiredIds: devices.filter((d) => !d.enabled).map((d) => d.id),
+      // SQL Server keeps no links (`not_available`)
+      replacedIds: Array.isArray(links)
+        ? links.filter((l) => !l.undoneAt).map((l) => l.oldDeviceId)
+        : [],
       loadedAt: this.now(),
     };
     // A save landed while this load was reading: the result may predate it, so hand it out once but do not cache it.

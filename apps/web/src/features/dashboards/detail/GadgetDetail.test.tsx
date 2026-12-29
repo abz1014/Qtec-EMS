@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EnergyBalance, GadgetDoc } from '@qtech-ems/contracts';
+import { siteMidnight, type EnergyBalance, type GadgetDoc } from '@qtech-ems/contracts';
 import { testHierarchy } from '@/shared/hierarchy/fixtures';
 import {
   NOW,
@@ -15,6 +15,7 @@ import {
 } from '../gadgets/test-utils';
 import { GadgetDetail } from './GadgetDetail';
 import '../gadgets/builtin';
+import { TODAY_GAP, YESTERDAY_GAPS, twoPlaces } from '../gadgets/pfPlaces.fixtures';
 
 const charts = vi.hoisted(() => ({ options: [] as Array<Record<string, any>> }));
 vi.mock('@/design/charts/EChart', () => ({
@@ -39,12 +40,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function renderDetail(gadget: GadgetDoc) {
+function renderDetail(gadget: GadgetDoc, now = NOW) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <GadgetDetail gadget={gadget} now={NOW} onClose={onClose} />
+        <GadgetDetail gadget={gadget} now={now} onClose={onClose} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -452,6 +453,115 @@ describe('Power factor detail', () => {
     expect(csv()[1].split('\r\n')[0]).toBe(
       'Hour (Asia/Karachi),Active (kWh),Reactive (kvarh),Power factor,Yesterday power factor',
     );
+  });
+
+  it('a place whose new meter has no kvarh counter: no figure, and it says why', async () => {
+    const routes = pfRoutes(8000, 6000);
+    stubApi({
+      ...routes,
+      '/energy/nodes': (u) => {
+        const body = routes['/energy/nodes']!(u) as {
+          devices: Array<{ deviceId: string; noCounter?: unknown }>;
+        };
+        if (u.searchParams.get('tagKey') === 'e_react_del')
+          for (const d of body.devices)
+            d.noCounter = [
+              {
+                from: u.searchParams.get('from'),
+                to: u.searchParams.get('to'),
+                deviceId: d.deviceId,
+              },
+            ];
+        return body;
+      },
+    });
+    renderDetail(pf());
+    expect(
+      await screen.findByText(/the new meter does not measure reactive energy/),
+    ).toBeInTheDocument();
+  });
+
+  const both = () => ({ ...pf(), sources: srcAB });
+  const NOTE =
+    'Feeder A left out in 4 of 11 intervals: the old meter does not measure reactive energy. The figures here cover only the used part.';
+
+  it('two places, one left out until the change: chart, table, CSV and notes show the used part', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => twoPlaces(u, TODAY_GAP) });
+    renderDetail(both());
+    await summaryList();
+    const data = lastOption().series[0].data;
+    expect(data[0][1]).toBe(1); // B alone
+    expect(data[4][1]).toBeCloseTo(20 / Math.hypot(20, 6));
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+    expect(
+      item('Data quality').getByText('11 of 11 intervals with both energies, not from every meter'),
+    ).toBeInTheDocument();
+    expect(item('Active energy').getByText('used part only')).toBeInTheDocument();
+    const lines = csv()[1].split('\r\n');
+    expect(lines[0]).toBe(
+      'Hour (Asia/Karachi),Active (kWh),Reactive (kvarh),Active used for power factor (kWh),Reactive used for power factor (kvarh),Power factor,Yesterday power factor',
+    );
+    // the full energies of both places (A has no kvarh in that hour, B measured 0), then what the figure was made from
+    expect(lines[1]!.split(',').slice(1, 6)).toEqual(['20', '0', '12', '0', '1']);
+    expect(lines.at(-2)).toContain(NOTE);
+  });
+
+  it('with no figure at all the reason does not speak of a used part', async () => {
+    stubApi({
+      ...base,
+      '/energy/nodes': (u) =>
+        twoPlaces(u, [{ from: 0, to: NOW + 86_400_000 }], (_t, id, reactive) =>
+          id === 'b' || reactive ? null : 8000,
+        ),
+    });
+    renderDetail(both());
+    expect(
+      await screen.findByText(
+        'Feeder A left out in 11 of 11 intervals: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('counts the previous period in its own intervals: September has 30, October 31', async () => {
+    const sep = siteMidnight(2026, 8, 1);
+    stubApi({
+      ...base,
+      '/energy/nodes': (u) => twoPlaces(u, [{ from: sep, to: sep + 10 * 86_400_000 }]),
+    });
+    renderDetail(both(), siteMidnight(2026, 9, 31) + 12 * 3_600_000);
+    await summaryList();
+    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'this_month' } });
+    expect(await screen.findByText(/left out in 10 of 30 intervals/)).toBeInTheDocument();
+  });
+
+  it('two places, only yesterday: the comparison uses the used part, keeps its last point and says so', async () => {
+    stubApi({ ...base, '/energy/nodes': (u) => twoPlaces(u, YESTERDAY_GAPS) });
+    renderDetail(both());
+    await summaryList();
+    const before = lastOption().series[1].data;
+    expect(before[0][1]).toBe(1);
+    expect(before[10][1]).toBeCloseTo(20 / Math.hypot(20, 6));
+    expect(screen.getByText(`Yesterday: ${NOTE}`)).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+    expect(csv()[1].split('\r\n').at(-2)).toContain(`Yesterday: ${NOTE}`);
+  });
+
+  it('a comparison with no figure at all does not speak of a used part', async () => {
+    const todayStart = Date.parse('2026-12-02T01:00:00Z');
+    stubApi({
+      ...base,
+      '/energy/nodes': (u) =>
+        twoPlaces(u, [{ from: 0, to: todayStart }], (t, id, reactive) =>
+          t >= todayStart ? (reactive ? 6000 : 8000) : id === 'b' ? null : 8000,
+        ),
+    });
+    renderDetail(both());
+    await summaryList();
+    expect(
+      screen.getByText(
+        'Yesterday: Feeder A left out in 11 of 11 intervals: the old meter does not measure reactive energy.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('no-data path: a meter that does not measure the reactive energy has no power factor, not 1', async () => {

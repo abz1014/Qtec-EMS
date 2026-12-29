@@ -17,11 +17,11 @@ fail() { echo "FAIL: $1" >&2; [ -f "$work/out" ] && cat "$work/out" >&2; exit 1;
 
 export EMS_TEST_ALLOW_NOLOGIN=1
 id="$$_$RANDOM"
-app="e2t_app_$id"; src="e2t_src_$id"; dst="e2t_dst_$id"
+app="e2t_app_$id"; src="e2t_src_$id"; dst="e2t_dst_$id"; bare="e2t_bare_$id"
 work="$(mktemp -d)"
 admin="$(q postgres -c 'SELECT current_user')"
 cleanup() {
-  for d in "$dst" "$src"; do q postgres -c "DROP DATABASE IF EXISTS $d" 2>/dev/null || true; done
+  for d in "$bare" "$dst" "$src"; do q postgres -c "DROP DATABASE IF EXISTS $d" 2>/dev/null || true; done
   q postgres -c "DROP ROLE IF EXISTS $app" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -81,7 +81,24 @@ rights() { q "$1" -c "SELECT p.oid::regprocedure::text || ' ' || coalesce(p.proa
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('public', 'app')
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
   UNION ALL SELECT c.oid::regclass::text || ' ' || coalesce(c.relacl::text, '-') || ' false' FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'app') ORDER BY 1"; }
+    JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'app')
+  UNION ALL SELECT a.attrelid::regclass::text || '.' || a.attname || ' ' || a.attacl::text || ' false' FROM pg_attribute a
+    JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE n.nspname IN ('public', 'app') AND a.attacl IS NOT NULL ORDER BY 1"; }
+# the rights check-ownership.sql expects, and the rights the migrations really give to ems_app_rw
+listed_sql="$(tr -d '\r' < "$scripts/check-ownership.sql" | sed -n '/^rights (since/,/^held (/p' | sed '$d' | sed '$s/,$//')
+SELECT privilege || ' ' || regexp_replace(object, '^(sequence|function|column):', '') FROM expected_rights ORDER BY 1"
+granted_sql="WITH g AS (SELECT oid FROM pg_roles WHERE rolname = 'ems_app_rw'), x (line) AS (
+  SELECT a.privilege_type || ' ' || n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(c.relacl) a JOIN g ON a.grantee = g.oid WHERE n.nspname IN ('public', 'app')
+  UNION SELECT a.privilege_type || ' ' || n.nspname || '.' || c.relname || '.' || t.attname FROM pg_attribute t
+    JOIN pg_class c ON c.oid = t.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL aclexplode(t.attacl) a JOIN g ON a.grantee = g.oid WHERE n.nspname IN ('public', 'app')
+  UNION SELECT a.privilege_type || ' ' || n.nspname || '.' || p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    CROSS JOIN LATERAL aclexplode(p.proacl) a JOIN g ON a.grantee = g.oid WHERE n.nspname IN ('public', 'app')
+  UNION SELECT a.privilege_type || ' schema:' || n.nspname FROM pg_namespace n
+    CROSS JOIN LATERAL aclexplode(n.nspacl) a JOIN g ON a.grantee = g.oid WHERE n.nspname IN ('public', 'app'))
+SELECT line FROM x ORDER BY 1"
 # the database rules as the restore drill compares them: its own query, so a migration with a rule that a restore
 # writes down differently fails here and not at a site
 drill_sql="$(tr -d '\r' < "$here/../../tools/rehearsal/restore-drill.ps1" | sed -n '/function Get-Rules/,/^"@$/p' | sed '1,/@"$/d; /^"@$/d; s/\$Scope/all/')"
@@ -122,7 +139,62 @@ said "TEST SWITCH: NOLOGIN is allowed" || fail "the test switch is on without a 
 diff <(rules "$src") <(rules "$dst") >"$work/out" || fail "the restore drill would call the database rules of this copy different"
 grep -q meter_replacement_text_chk <(rules "$dst") || fail "the database rules of the restore drill were not read"
 works_as_app "$dst"
-said "ready" || true
+# A copy whose group rights are gone (pg_restore --no-privileges, then the repair): the login owns everything, so the
+# services can run. That is a note, not a reason to stop.
+restore "$dump" "$bare" || fail "restore failed"
+q "$bare" -c "REVOKE ALL ON ALL TABLES IN SCHEMA public, app FROM ems_app_rw" \
+  -c "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, app FROM ems_app_rw" \
+  -c "REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public, app FROM ems_app_rw" -c "REVOKE USAGE ON SCHEMA app FROM ems_app_rw"
+"$scripts/backup.sh" -d "$(dsn "$bare")" -o "$work/bk3" >"$work/out" 2>&1 || fail "backup of the copy without rights"
+q postgres -c "DROP DATABASE $bare"
+restore "$(ls "$work"/bk3/*.dump)" "$bare" || fail "a restore without the group's rights was refused"
+said "ready to start the services that sign in as $app" || fail "a restore without the group's rights is not ready"
+said "note: rights of ems_app_rw are missing" || fail "the missing group rights are not said"
+works_as_app "$bare"
+q postgres -c "DROP DATABASE $bare"
+# migration 0036: the application may change two columns of a saved replacement and nothing else
+[ "$(q "$dst" -c "SELECT has_column_privilege('ems_app_rw', 'app.meter_replacement', 'undone_at', 'UPDATE')
+    AND has_column_privilege('ems_app_rw', 'app.meter_replacement', 'undone_by', 'UPDATE')
+    AND NOT has_column_privilege('ems_app_rw', 'app.meter_replacement', 'note', 'UPDATE')")" = t ] ||
+  fail "the column rights of app.meter_replacement did not survive the restore"
+diff <(q "$dst" -c "WITH $listed_sql") <(q "$dst" -c "$granted_sql") >"$work/out" ||
+  fail "the rights listed in check-ownership.sql are not the rights the migrations give"
+check "$dst"; said "^OK: " || fail "the good copy is not OK"
+q "$dst" -c "ALTER TABLE counter_reading DISABLE TRIGGER ems_note_shift_late"
+check "$dst"; said "^NOT OK" && said "switched off: ems_note_shift_late" || fail "a trigger that is switched off is not reported"
+q "$dst" -c "ALTER TABLE counter_reading ENABLE REPLICA TRIGGER ems_note_shift_late"
+check "$dst"; said "switched off: ems_note_shift_late" || fail "a trigger that fires only on a replica is not reported"
+q "$dst" -c "ALTER TABLE counter_reading ENABLE TRIGGER ems_note_shift_late"
+for right in "UPDATE (undone_at) ON app.meter_replacement|UPDATE on app.meter_replacement.undone_at" \
+             "INSERT ON app.alarm|INSERT on app.alarm" "SELECT ON public.energy_1d|SELECT on public.energy_1d" \
+             "USAGE ON SEQUENCE app.audit_event_id_seq|USAGE on app.audit_event_id_seq" "USAGE ON SCHEMA app|USAGE on schema:app" \
+             "EXECUTE ON FUNCTION app.device_retirement_set(text, timestamptz, text)|EXECUTE on app.device_retirement_set"; do
+  q "$dst" -c "REVOKE ${right%|*} FROM ems_app_rw"
+  check "$dst"; said "^OK: " && said "note: rights of ems_app_rw are missing (1): ${right#*|}" || fail "a missing right is not noted: ${right%|*}"
+  q "$dst" -c "GRANT ${right%|*} TO ems_app_rw"
+done
+check "$dst"; said "^OK: " || fail "not OK after the triggers and rights were put back"
+# a note next to a reason to stop must not say that the services can start
+q "$dst" -c "ALTER TABLE counter_reading DISABLE TRIGGER ems_note_shift_late" -c "REVOKE INSERT ON app.alarm FROM ems_app_rw"
+check "$dst"
+said "^NOT OK" && said "switched off: ems_note_shift_late" && said "note: rights of ems_app_rw are missing (1)" || fail "switched-off trigger with a missing group right"
+said "this alone does not stop the start" || fail "the note does not say that it is not the reason to stop"
+if said "services can start"; then fail "the note says the services can start although the check is NOT OK"; fi
+q "$dst" -c "ALTER TABLE counter_reading ENABLE TRIGGER ems_note_shift_late" -c "GRANT INSERT ON app.alarm TO ems_app_rw"
+# the login does not have the right either: a reason to stop
+q "$dst" -c "REVOKE INSERT ON app.alarm FROM ems_app_rw, $app"
+check "$dst"; said "^NOT OK" && said "does not have them itself (1): INSERT on app.alarm" || fail "a right the login lacks does not stop"
+# a server without the group: the script is run with another group name, the real group is not touched
+sed "s/'ems_app_rw'/'e2t_nogroup_$id'/g" "$scripts/check-ownership.sql" >"$work/nogroup.sql"
+q "$dst" -v allow_nologin=1 -f "$work/nogroup.sql" >"$work/out"
+said "^NOT OK" && said "the group ems_app_rw does not exist" || fail "no group and a right the login lacks: not stopped"
+q "$dst" -c "GRANT INSERT ON app.alarm TO ems_app_rw, $app"
+q "$dst" -v allow_nologin=1 -f "$work/nogroup.sql" >"$work/out"
+said "^OK: " && said "note: the group ems_app_rw does not exist" || fail "a missing group is not only a note"
+q "$dst" -c "DROP TABLE app.kpi_denominator"
+check "$dst"
+said "^NOT OK" && said "missing from the database, so this copy is not complete: table app.kpi_denominator" || fail "a missing table is not named as one"
+if said "rights of ems_app_rw are missing"; then fail "a missing table is reported as missing rights"; fi
 q "$dst" -f "$scripts/check-ownership.sql" >"$work/out"
 said "^NOT OK" || fail "a login that may not sign in is accepted"
 said "may not sign in" || fail "no message about the login that may not sign in"
@@ -136,6 +208,26 @@ check "$dst"; said "primary key" || fail "a missing primary key is not reported"
 q "$dst" -c "UPDATE schema_migrations SET dirty = true"
 check "$dst"; said "stopped half way" || fail "a half-done migration is not reported by the check"
 q postgres -c "DROP DATABASE $dst"
+
+echo "2a. PGHOSTADDR and PGSERVICE do not send the calls to another server"
+# 192.0.2.1 is an address for documentation: nothing answers there
+printf '[e2t_elsewhere]\nhostaddr=192.0.2.1\n' > "$work/pg_service.conf"
+for var in PGHOSTADDR=192.0.2.1 PGSERVICE=e2t_elsewhere; do
+  rm -rf "$work/bk2"
+  env "$var" PGSERVICEFILE="$work/pg_service.conf" PGCONNECT_TIMEOUT=5 "$scripts/backup.sh" -d "$(dsn "$src")" -o "$work/bk2" >"$work/out" 2>&1 ||
+    fail "backup.sh with ${var%=*} set"
+  export "${var?}" PGSERVICEFILE="$work/pg_service.conf" PGCONNECT_TIMEOUT=5
+  rc=0; restore "$dump" "$dst" || rc=$?
+  unset "${var%=*}" PGSERVICEFILE PGCONNECT_TIMEOUT
+  [ "$rc" = 0 ] || fail "restore with ${var%=*} set"
+  said "ready to start the services" || fail "restore with ${var%=*} set is not ready"
+  q postgres -c "DROP DATABASE $dst"
+done
+
+env PGHOSTADDR=192.0.2.1 PGCONNECT_TIMEOUT=5 "$scripts/apply-migrations.sh" "$(dsn "$src")" up >"$work/out" 2>&1 ||
+  fail "apply-migrations.sh with PGHOSTADDR set"
+env PGSERVICE=e2t_elsewhere PGSERVICEFILE="$work/pg_service.conf" PGCONNECT_TIMEOUT=5 "$scripts/apply-migrations.sh" "$(dsn "$src")" up >"$work/out" 2>&1 ||
+  fail "apply-migrations.sh with PGSERVICE set"
 
 echo "2b. a restore that stops half way is never ready"
 fake_pg_restore
@@ -177,11 +269,42 @@ for secret in 'FAKEsecret' 'FAKE/secret'; do
   if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
   if said FAKE; then fail "a password was printed"; fi
 done
+# an @ written as it is in a password (made-up words): psql takes what follows it for the server's name and quotes it
+if restore "$dump" "$dst" "" "" "$scheme://postgres:apple@plum@127.0.0.1:1/postgres"; then fail "an address with a bare @ was accepted"; fi
+if said plum; then fail "restore: part of a password was printed"; fi
+said "database address could not be read" || fail "restore: no general message for a bare @"
+if "$scripts/backup.sh" -d "$scheme://postgres:apple@plum@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took an address with a bare @"; fi
+if said plum; then fail "backup: part of a password was printed"; fi
+said "database address could not be read" || fail "backup: no general message for a bare @"
+# psql reads # and ? in a password correctly: the real reason must show (restore refuses a ? before psql is called)
+for secret in 'kiwi#melon' 'kiwi?melon'; do
+  if "$scripts/backup.sh" -d "$scheme://postgres:$secret@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh reached a server that is not there"; fi
+  if said kiwi || said melon; then fail "backup: part of a password with # or ? was printed"; fi
+  said "onnection refused" || fail "backup: the real reason is hidden for a password with # or ?"
+  if restore "$dump" "$dst" "" "" "$scheme://postgres:$secret@127.0.0.1:1/postgres"; then fail "restore reached a server that is not there"; fi
+  if said kiwi || said melon; then fail "restore: part of a password with # or ? was printed"; fi
+  case "$secret" in
+    *'#'*) said "onnection refused" || fail "restore: the real reason is hidden for a password with #" ;;
+    *) said "unknown setting after the ?" || fail "restore: a password with a ? is not refused" ;;
+  esac
+done
+if "$scripts/backup.sh" -d "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh took a badly written address"; fi
+if said FAKE; then fail "backup: a password with a badly written % was printed"; fi
+if "$scripts/backup.sh" -d "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres" -o "$work/bk4" >"$work/out" 2>&1; then fail "backup.sh reached a server that is not there"; fi
+said "onnection" || fail "backup: the real reason is not shown"
 if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKEsecret@127.0.0.1:1/postgres"; then fail "a server that is not there was accepted"; fi
 said "onnection" || fail "the real reason is not shown"
 if restore "$dump" "$dst" "" "" "$scheme://postgres:FAKE%zz@127.0.0.1:1/postgres"; then fail "a badly written address was accepted"; fi
 if said FAKE; then fail "a password with a badly written % was printed"; fi
 said "database address could not be read" || fail "no general message for a badly written address"
+# "security" and "during" hold the letters URI: the reason must still be shown (a stand-in psql says it)
+if [ "${RESTORE:-sh}" = sh ]; then
+  mkdir -p "$work/fakepsql"
+  printf '#!/usr/bin/env bash\necho "psql: error: security check failed during sign-in" >&2\nexit 2\n' > "$work/fakepsql/psql"
+  chmod +x "$work/fakepsql/psql"
+  if PG_BIN="$work/fakepsql" restore "$dump" "$dst"; then fail "a failing psql was accepted"; fi
+  said "security check failed during sign-in" || fail "the real reason is hidden because it holds the letters URI"
+fi
 [ "$(count "$dst")" = 0 ] || fail "a database was created by a refused restore"
 [ "$(q "$src" -c "SELECT count(*) FROM counter_reading")" = "$rows" ] || fail "a refused restore wrote into the source"
 

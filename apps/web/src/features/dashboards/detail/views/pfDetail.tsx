@@ -5,6 +5,7 @@ import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { NO_SOURCES, lifecycle, useGadgetEnergy, useSourceDevices } from '../../gadgets/data';
 import { alignEnergy, sumBuckets } from '../../gadgets/model';
 import { buildPowerFactor } from '../../gadgets/PowerFactor';
+import { fullKvarh, leftOutNotes, pfSums } from '../../gadgets/pfPlaces';
 import { buildDetailLine } from '../charts';
 import { fmtDigits, fmtQuality, fmtSiteDateTime, seriesStats } from '../model';
 import type { DetailCtx, DetailResult } from '../types';
@@ -45,29 +46,42 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
 
   const upTo = period.inProgressIndex >= 0 ? period.inProgressIndex + 1 : period.buckets.length;
   const buckets = period.buckets.slice(0, upTo);
-  const align = (e: typeof act.data, bs: number[]) =>
-    sumBuckets(
-      ids.map((id) => alignEnergy(e, id, bs)),
-      bs.length,
-    );
-  const a = align(act.data, buckets);
-  const r = align(rea.data, buckets);
-  const head = buildPowerFactor(ids, act.data, rea.data, buckets);
+  const names = new Map(devices.map((x) => [x.id, x.name]));
+  // `figures`: whether there is any power factor to say "only the used part" about
+  const notesOf = (sums: ReturnType<typeof pfSums>, total: number, figures: boolean) =>
+    leftOutNotes(sums.leftOut, total, (id) => names.get(id) ?? id, figures && ids.length > 1);
+  // the used part: what the power factor is made from
+  const sums = pfSums(ids, act.data, rea.data, period.buckets, upTo);
+  const head = buildPowerFactor(ids, act.data, rea.data, period.buckets, upTo);
+  const notes = notesOf(sums, buckets.length, head.pf !== null);
+  const leftOut = sums.leftOut.length > 0;
   if (head.pf === null)
     return {
       state: 'empty',
-      reason:
-        head.quality === 4
+      reason: notes.length
+        ? notes.join(' ')
+        : head.quality === 4
           ? 'These meters do not measure both active and reactive energy.'
           : 'No interval has both active and reactive energy in this period.',
     };
-  const points: Point[] = buckets.map((t, i) => [t, pfOf(a[i] ?? null, r[i] ?? null)]);
+  const points: Point[] = buckets.map((t, i) => [
+    t,
+    pfOf(sums.kwh[i] ?? null, sums.kvarh[i] ?? null),
+  ]);
   let compare: Point[] | null = null;
+  let beforeNotes: string[] = [];
   if (prevRange && period.previous) {
-    const pb = periodBucketStarts(period, period.previous).slice(0, upTo);
-    const pa = align(pAct.data, pb);
-    const pr = align(pRea.data, pb);
-    compare = pb.map((t, i): Point => [t + period.shiftMs, pfOf(pa[i] ?? null, pr[i] ?? null)]);
+    const all = periodBucketStarts(period, period.previous);
+    const before = pfSums(ids, pAct.data, pRea.data, all, upTo);
+    compare = all
+      .slice(0, upTo)
+      .map((t, i): Point => [
+        t + period.shiftMs,
+        pfOf(before.kwh[i] ?? null, before.kvarh[i] ?? null),
+      ]);
+    const label = period.previous.label;
+    const figures = compare.some((c) => c[1] !== null);
+    beforeNotes = notesOf(before, Math.min(upTo, all.length), figures).map((n) => `${label}: ${n}`);
   }
   const stats = seriesStats(points);
   const below = points.filter((p) => p[1] !== null && (p[1] as number) < target).length;
@@ -96,6 +110,12 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
   });
 
   const lowest = stats.min;
+  // all the energy there is, the places left out too
+  const allKwh = sumBuckets(
+    ids.map((id) => alignEnergy(act.data, id, buckets)),
+    buckets.length,
+  );
+  const allKvarh = fullKvarh(ids, rea.data, period.buckets, upTo);
   return {
     state: 'ready',
     data: {
@@ -126,17 +146,29 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           value: stats.present ? `${fmtDigits((below / stats.present) * 100, 0)}%` : '—',
           note: `${below} of ${stats.present} intervals`,
         },
-        { label: 'Active energy', value: fmtDigits(head.activeKwh, 0, 'kWh') },
-        { label: 'Reactive energy', value: fmtDigits(head.reactiveKvarh, 0, 'kvarh') },
+        {
+          label: 'Active energy',
+          value: fmtDigits(head.activeKwh, 0, 'kWh'),
+          note: leftOut ? 'used part only' : undefined,
+        },
+        {
+          label: 'Reactive energy',
+          value: fmtDigits(head.reactiveKvarh, 0, 'kvarh'),
+          note: leftOut ? 'used part only' : undefined,
+        },
         {
           label: 'Data quality',
           value: fmtQuality(stats.qualityPct),
-          note: `${stats.present} of ${stats.total} intervals with both energies`,
+          note: `${stats.present} of ${stats.total} intervals with both energies${
+            leftOut && ids.length > 1 ? ', not from every meter' : ''
+          }`,
         },
       ],
       notes: [
         'Per interval: kWh ÷ √(kWh² + kvarh²). The period figure weights each interval by its energy.',
         'An interval missing either energy is left empty, never drawn as 1 or 0.',
+        ...notes,
+        ...beforeNotes,
       ],
       table: {
         caption: `Power factor, ${period.current.label}`,
@@ -144,6 +176,12 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
           { label: period.grain === 'hour' ? 'Hour (Asia/Karachi)' : 'Day' },
           { label: 'Active (kWh)', numeric: true, digits: 1 },
           { label: 'Reactive (kvarh)', numeric: true, digits: 1 },
+          ...(leftOut
+            ? [
+                { label: 'Active used for power factor (kWh)', numeric: true, digits: 1 },
+                { label: 'Reactive used for power factor (kvarh)', numeric: true, digits: 1 },
+              ]
+            : []),
           { label: 'Power factor', numeric: true, digits: 3 },
           ...(compare && period.previous
             ? [{ label: `${period.previous.label} power factor`, numeric: true, digits: 3 }]
@@ -151,11 +189,13 @@ export function usePowerFactorDetail(d: DetailCtx): DetailResult {
         ],
         rows: buckets.map((t, i) => [
           period.grain === 'hour' ? fmtSiteDateTime(t) : fmtSiteDateTime(t).slice(0, 10),
-          a[i] ?? null,
-          r[i] ?? null,
+          allKwh[i] ?? null,
+          allKvarh[i] ?? null,
+          ...(leftOut ? [sums.kwh[i] ?? null, sums.kvarh[i] ?? null] : []),
           points[i]![1],
           ...(compare ? [compare[i]?.[1] ?? null] : []),
         ]),
+        ...(leftOut || beforeNotes.length ? { csvNote: [...notes, ...beforeNotes].join(' ') } : {}),
       },
     },
   };

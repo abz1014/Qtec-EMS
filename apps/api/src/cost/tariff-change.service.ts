@@ -173,6 +173,7 @@ export class TariffChangeService {
       to: new Date(asOf),
       grain: 'month',
       deviceIds: [],
+      places: true,
       lookups: false,
     });
     const out = new Map<number, number>();

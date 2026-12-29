@@ -891,6 +891,10 @@ paths:
         retirement date. It is absent when the meter has no data or the period is not yet judged. `reason` (same values as above) is set only on a device-only call, and only when the meter has no data in
         the period or is offline now; a meter with some data online shows its
         `coverage` instead.
+
+        Where a meter at a place was changed (F-11) and the meter there had no such counter for a part of the
+        range, the device entry carries `noCounter`: a list of `{from, to, deviceId}`. The series then holds the
+        other meters of the place only. Absent otherwise.
       parameters:
         - $ref: '#/components/parameters/SiteId'
         - name: tagKey

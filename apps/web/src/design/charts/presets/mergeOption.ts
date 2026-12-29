@@ -35,8 +35,12 @@ export function mergeOption(base: Opt, over?: Opt): Opt {
 /** Structural equality for option overrides (plain objects, arrays, primitives; functions by reference). */
 export function optionEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (Array.isArray(a) && Array.isArray(b))
-    return a.length === b.length && a.every((x, i) => optionEqual(x, b[i]));
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    // by index: `every` passes over the holes of a list, and a hole that got a value must be seen
+    for (let i = 0; i < a.length; i++) if (!optionEqual(a[i], b[i])) return false;
+    return true;
+  }
   if (isPlain(a) && isPlain(b)) {
     const ka = Object.keys(a);
     return (

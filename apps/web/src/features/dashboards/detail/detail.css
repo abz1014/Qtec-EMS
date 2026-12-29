@@ -6,6 +6,7 @@
   width: min(1320px, calc(100vw - 32px));
   max-width: none;
   height: min(900px, calc(100dvh - 32px));
+  max-height: none;
   padding: 0;
   overflow: hidden;
 }

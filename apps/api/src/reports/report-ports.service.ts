@@ -5,10 +5,12 @@ import {
   ENERGY_HELD_TEXT,
   type AverageBasis,
   type CostResponse,
+  NODE_ENERGY_COUNTER_UNITS,
   type MissingReason,
   type NodeEnergy,
   type NodeEnergyDevice,
   type PeriodCut,
+  type PlaceLink,
 } from '@qtech-ems/contracts';
 import {
   ALARM_LIST_MAX,
@@ -17,6 +19,9 @@ import {
   type AlarmListFilter,
 } from '../app-db/alarm.repositories';
 import { HierarchyRepository } from '../app-db/app.repositories';
+import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
+import { HistoryRepository } from '../history/history.repository';
+import { metersWithCounter } from '../history/place-energy';
 import { withQuerySignal } from '../db/query-cancel';
 import { CostService, COST_ENERGY_TAG } from '../cost/cost.service';
 import { EnergyGuardService } from '../energy-guard/energy-guard.service';
@@ -85,6 +90,8 @@ export class ReportPortsService implements ReportDataPorts {
     private readonly average: EnergyAverageService,
     private readonly calendar: ProductionCalendarService,
     private readonly guard: EnergyGuardService,
+    private readonly replacements: MeterReplacementRepository,
+    private readonly history: HistoryRepository,
   ) {}
 
   now(): number {
@@ -134,8 +141,34 @@ export class ReportPortsService implements ReportDataPorts {
         to: q.to,
         grain: q.grain,
         deviceIds: [],
+        places: true,
+        // a report picks its own meters and never adds an old one to its place: an old meter asked for alone needs its rows
+        ownRows: true,
       }),
     );
+  }
+
+  places(siteId: string, signal: AbortSignal): Promise<PlaceLink[]> {
+    return withQuerySignal(signal, async () => {
+      const stored = await this.replacements.list(siteId);
+      return stored === 'not_available' ? [] : stored.filter((l) => !l.undoneAt);
+    });
+  }
+
+  countersOf(meters: readonly string[], tagKey: string, signal: AbortSignal): Promise<string[]> {
+    return withQuerySignal(signal, async () => {
+      const found = await this.history.findTags(meters.map((d) => [d, tagKey] as const));
+      // newest first, so that the units are judged against the newest counter, as the screens do
+      const counters = meters.flatMap(
+        (d) => found.find((t) => t.device_id === d && t.is_counter) ?? [],
+      );
+      const newest = counters[0];
+      if (!newest) return [];
+      const counting = metersWithCounter({ key: tagKey, unit: newest.unit, members: counters });
+      return counters
+        .filter((t) => t.unit && NODE_ENERGY_COUNTER_UNITS[t.unit] && counting.has(t.device_id))
+        .map((t) => t.device_id);
+    });
   }
 
   deviceEnergy(
@@ -151,6 +184,7 @@ export class ReportPortsService implements ReportDataPorts {
           to: q.to,
           grain: q.grain,
           deviceIds: [q.deviceId],
+          places: true,
         });
         const reason = r.devices[0] ? undefined : setupReasonOfWarnings(r.warnings);
         return {
@@ -186,6 +220,7 @@ export class ReportPortsService implements ReportDataPorts {
             from: new Date(q.from),
             to: new Date(q.to),
             unit: q.unit,
+            places: true,
           },
           q.now,
         );

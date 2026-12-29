@@ -27,13 +27,28 @@ if (-not (Test-Path $psql)) { throw 'psql not found on PATH or in C:\Program Fil
 $sql = Join-Path $PSScriptRoot 'restore-facts.sql'
 if (-not (Test-Path $sql)) { throw "missing $sql" }
 $prevPgPassword = $env:PGPASSWORD   # put back in the finally at the end of the script
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says:
+# cleared for this script's calls, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+$env:PGHOSTADDR = $null; $env:PGSERVICE = $null
 if ($PasswordFile) {
     if (-not (Test-Path $PasswordFile)) { throw "password file not found: $PasswordFile" }
     $env:PGPASSWORD = "$(Get-Content -LiteralPath $PasswordFile -TotalCount 1)".Trim()
     if (-not $env:PGPASSWORD) { throw "password file is empty: $PasswordFile. Put the password of the login on its first line." }
 }
 
+# psql's own text can quote a piece of an address: no password may come with it
+function Hide-Secrets([string]$text, [string]$dsn) {
+    # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
+    if ($text -match '(?i)\bURI\b|percent-encoded') { return 'the database address could not be read (check how it is written)' }
+    # an unencoded @ or / in the password: psql then quotes a part of it as a server name or port (it reads # and ? correctly)
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@' -and $Matches[1] -match '[@/]') { return 'the database address could not be read (check how it is written)' }
+    $secrets = @($env:PGPASSWORD)
+    if ($dsn -match '^[a-z]+://[^:/?@]*:(.*)@') { $secrets += $Matches[1]; $secrets += [uri]::UnescapeDataString($Matches[1]) }
+    foreach ($s in $secrets) { if ($s) { $text = $text.Replace($s, '****') } }
+    $text -replace '(://[^:/@\s]*):[^@\s]*@', '$1:****@' -replace '(password=)[^&\s]*', '$1****'
+}
 function Get-Facts([string]$dsn) {
     # psql stderr (NOTICE) must not abort under Windows PowerShell 5.1: judge by exit code only
     $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -41,7 +56,7 @@ function Get-Facts([string]$dsn) {
     finally { $ErrorActionPreference = $prev }
     if ($rc -ne 0) {
         $err = ($all | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" }) -join ' | '
-        throw "psql failed ($rc) while reading the facts: $err"
+        throw "psql failed ($rc) while reading the facts: $(Hide-Secrets $err $dsn)"
     }
     @($all | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
 }
@@ -58,4 +73,5 @@ if ($diff.Count -gt 0) {
 Write-Host '[verify] OK: restored database matches the source'
 } finally {
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
 }

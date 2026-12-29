@@ -1,6 +1,7 @@
 import { NestFastifyApplication } from '@nestjs/platform-fastify';
 import { CSRF_HEADER, CSRF_VALUE } from '@qtech-ems/contracts';
 import { Client } from 'pg';
+import { ScopeResolver } from '../src/alarms/scope-resolver';
 import { createApp } from '../src/app.factory';
 import { BillingService } from '../src/billing/billing.service';
 import { DemandService } from '../src/demand/demand.service';
@@ -66,13 +67,17 @@ describe('replaced meters: demand and bill incomers', () => {
     );
     await db.query(`CALL refresh_continuous_aggregate('sample_1h', NULL, NULL)`);
 
+    await start();
+  });
+
+  const start = async () => {
     app = await createApp(
       { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
       false,
     );
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
-  });
+  };
 
   afterAll(async () => {
     await app?.close();
@@ -133,11 +138,14 @@ describe('replaced meters: demand and bill incomers', () => {
     return { max: s.max, maxAt: s.maxAt?.slice(11, 16), unit: s.unit };
   };
 
-  // first: once the table has been seen the repository does not ask about it again
   it('works as before on a database without the table', async () => {
     await tree('b');
+    // an EMS that starts on such a database: the table goes before the app is up
+    await app.close();
     await db.query('ALTER TABLE app.meter_replacement RENAME TO meter_replacement_gone');
     try {
+      await start();
+      expect((await app.get(ScopeResolver).directory('s1')).replacedIds).toEqual([]);
       expect(await series('0:00', '2:00')).toEqual({
         '00:00': 120,
         '00:30': 120,
@@ -148,7 +156,9 @@ describe('replaced meters: demand and bill incomers', () => {
       const bill = await app.get(BillingService).get('s1', Date.parse(t('1:00')));
       expect(bill.connections[0]!.incomerDeviceIds).toEqual(['b']);
     } finally {
+      await app.close();
       await db.query('ALTER TABLE app.meter_replacement_gone RENAME TO meter_replacement');
+      await start();
     }
   });
 

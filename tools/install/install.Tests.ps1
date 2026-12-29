@@ -2378,6 +2378,57 @@ Describe 'review A: the real install.ps1 (every service, database and Windows ca
     Remove-Item -LiteralPath $script:h -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+Describe 'E-2: PGHOSTADDR and PGSERVICE do not reach the database calls of install.ps1 and upgrade.ps1' {
+    # the same stand-ins as above; every database call also writes down what it would be given
+    $script:harness = New-Harness
+    Add-Content -LiteralPath (Join-Path $script:harness 'lib.ps1') -Encoding UTF8 -Value @'
+function seen($who) { note "seen:$who [$env:PGHOSTADDR][$env:PGSERVICE]" }
+$script:sqlStub = ${function:Invoke-PsqlSql}; $script:stateStub = ${function:Get-SchemaState}
+function Invoke-PsqlSql { param($Psql, $HostName, $Port, $User, $Db, $Password, $Sql, $Hide) seen 'sql'; & $script:sqlStub @PSBoundParameters }
+function Get-SchemaState { seen 'state'; & $script:stateStub }
+'@
+    # in one PowerShell, so that what the script leaves behind can be seen
+    function Invoke-Watched($site, [string]$name, [hashtable]$scenario, [string]$more) {
+        Set-Content -LiteralPath "$($site.Rel)\db\scripts\backup.ps1" -Value 'param($Dsn, $Dir, $CopyTo, [switch]$NoPrune, $PasswordFile) Add-Content -LiteralPath $env:F14C_LOG -Value "seen:backup [$env:PGHOSTADDR][$env:PGSERVICE]"; exit 0'
+        $mig = "$($site.Rel)\db\scripts\apply-migrations.ps1"
+        $text = (Get-Content -LiteralPath $mig -Raw) -replace '(param\(\$Dsn, \$Direction\))', "`$1`r`nAdd-Content -LiteralPath `$env:F14C_LOG -Value `"seen:migrate [`$env:PGHOSTADDR][`$env:PGSERVICE]`""
+        Set-Content -LiteralPath $mig -Value $text
+        $sc = @{ status = 'Running'; startType = 'Automatic'; healthy = $true; startFails = @(); modeFails = ''; cut = ''; migrateTo = $null; migrateFails = $false; markerFail = $null; apiStartType = '' }
+        foreach ($k in $scenario.Keys) { $sc[$k] = $scenario[$k] }
+        Set-Content -LiteralPath "$($site.Base)\scenario.json" -Value ($sc | ConvertTo-Json)
+        $wrap = "$($site.Base)\wrap.ps1"
+        Set-Content -LiteralPath $wrap -Value @"
+`$env:PGHOSTADDR = '192.0.2.1'; `$env:PGSERVICE = 'elsewhere'
+& '$(Join-Path $script:harness $name)' -ReleaseDir '$($site.Rel)' -InstallRoot '$($site.Root)' -BackupDir '$($site.Bk)' $more
+"code=`$LASTEXITCODE after=[`$env:PGHOSTADDR][`$env:PGSERVICE]"
+"@
+        $log = "$($site.Base)\log.txt"; Set-Content -LiteralPath $log -Value $null
+        $env:F14C_SCENARIO = "$($site.Base)\scenario.json"; $env:F14C_LOG = $log; $env:F14C_DB = "$($site.Base)\db.txt"; $env:F14C_ROOT = $site.Root
+        try { $out = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $wrap) }
+        finally { Remove-Item Env:\F14C_SCENARIO, Env:\F14C_LOG, Env:\F14C_DB, Env:\F14C_ROOT }
+        @{ Last = $out[-1]; Seen = @(Get-Content -LiteralPath $log | Where-Object { $_ -like 'seen:*' }) }
+    }
+    function Test-Watched($r, [string[]]$who, [string]$code) {
+        foreach ($w in $who) { @($r.Seen | Where-Object { $_ -like "seen:$w *" }).Count | Should BeGreaterThan 0 }
+        @($r.Seen | Where-Object { $_ -notlike '* `[`]`[`]' }).Count | Should Be 0
+        $r.Last | Should Be "code=$code after=[192.0.2.1][elsewhere]"
+    }
+    It 'upgrade.ps1: cleared for the run, put back after it' {
+        Test-Watched (Invoke-Watched (New-Site 'envup') 'upgrade.ps1' @{} '') @('state', 'backup', 'migrate') '0'
+    }
+    It 'upgrade.ps1: put back after an error too' {
+        Test-Watched (Invoke-Watched (New-Site 'envupfail') 'upgrade.ps1' @{ migrateFails = $true } '') @('state', 'backup', 'migrate') '1'
+    }
+    It 'install.ps1: cleared for the run, put back after it' {
+        $s = New-Site 'envin' 'old'
+        Test-Watched (Invoke-Watched $s 'install.ps1' @{} "-DbName ems_site -SkipServices -NodePath '$($s.Base)\node.cmd'") @('sql', 'state', 'backup', 'migrate') '0'
+    }
+    It 'install.ps1: put back after an error too' {
+        $s = New-Site 'envinfail' 'old'
+        Test-Watched (Invoke-Watched $s 'install.ps1' @{ migrateFails = $true } "-DbName ems_site -SkipServices -NodePath '$($s.Base)\node.cmd'") @('sql', 'state', 'backup', 'migrate') '1'
+    }
+}
+
 Describe 'review A2: the gaps a power cut could fall into (the real upgrade.ps1 and install.ps1)' {
     $script:harness = New-Harness
     function mark($s) { Get-UpgradeMarker $s.Root }

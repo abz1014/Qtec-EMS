@@ -553,3 +553,56 @@ describe('hierarchy e2e with auth on', () => {
     ).toBe(401);
   });
 });
+
+describe('hierarchy revision history past revision 9 and past the page limit', () => {
+  let fixture: Fixture;
+  let app: NestFastifyApplication;
+  const SAVES = 55; // more than the default limit of 50
+
+  beforeAll(async () => {
+    fixture = await createFixture(adminDsn);
+    app = await createApp(
+      { databaseUrl: fixture.dsn, host: '127.0.0.1', port: 0, allowRemote: false, auth: 'off' },
+      false,
+    );
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+    for (let n = 0; n < SAVES; n++) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/v1/hierarchy',
+        headers: { 'if-match': String(n), 'content-type': 'application/json' },
+        payload: JSON.stringify({
+          siteId: 's1',
+          nodes: [node('plant', null, 'site', { name: `Plant ${n}` })],
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+    }
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await fixture?.drop();
+  });
+
+  const revisions = async (query: string): Promise<number[]> => {
+    const res = await app.inject({ method: 'GET', url: `/api/v1/hierarchy/revisions?${query}` });
+    expect(res.statusCode).toBe(200);
+    return res.json<{ revision: number }[]>().map((r) => r.revision);
+  };
+  const down = (from: number, to: number) =>
+    Array.from({ length: from - to + 1 }, (_, i) => from - i);
+
+  it('lists the newest revisions first, by number', async () => {
+    expect(await revisions('siteId=s1')).toEqual(down(SAVES, SAVES - 49));
+    expect(await revisions('siteId=s1&limit=200')).toEqual(down(SAVES, 1));
+  });
+
+  it('pages older revisions with `before` without a gap', async () => {
+    expect(await revisions(`siteId=s1&before=${SAVES - 49}&limit=200`)).toEqual(
+      down(SAVES - 50, 1),
+    );
+    expect(await revisions('siteId=s1&before=12&limit=3')).toEqual([11, 10, 9]);
+  });
+});

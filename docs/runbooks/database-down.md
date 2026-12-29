@@ -14,6 +14,8 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
 
 2. Does it answer? (set the password first with `$env:PGPASSWORD = Read-Host 'DB password'`, and run `Remove-Item Env:PGPASSWORD` afterwards; never type it on the command line)
 
+   If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](../ops/restore-ownership.md)).
+
    ```powershell
    & 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h 127.0.0.1 -p 5432 -U ems -d <database-name> -c 'select now()'
    ```
@@ -46,6 +48,7 @@ The web pages show errors or no data. The API `/api/v1/health` says `"status":"d
   ```
 
 - Do not restart or delete anything in the collector. It reconnects and sends the buffered rows by itself (retry every 10 s by default).
+- Do not restart the API service (`QtechEmsApi`) or the PC while the database is down: alarms waiting to be stored can be lost. Start the database first. The API reconnects by itself, and the waiting alarms appear over some minutes.
 - If PostgreSQL will not start because of a settings change (for example `postgresql.conf`): copy the newest saved `postgresql.conf.bak-<timestamp>` in the PostgreSQL data folder over `postgresql.conf`, then start the service. If there is no saved copy, ask the developer.
 - If data is damaged or lost, go to [restoring-from-backup.md](restoring-from-backup.md). Do not do that on your own without the developer.
 

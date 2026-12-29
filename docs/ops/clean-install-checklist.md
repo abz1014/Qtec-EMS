@@ -8,6 +8,8 @@ PC: ______________  Person: ______________  Date: ______________
 
 In every command, write your own database name where you see `ems_site`, and your own backup folder where you see `D:\Backups\ems`. Replace everything in `<...>`, the two brackets included. "Admin PowerShell" means: right-click Windows PowerShell, then "Run as administrator".
 
+If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](restore-ownership.md)).
+
 ## A. Before the install
 
 - [ ] **A1. You have an Administrator account** on the PC. You should see: Admin PowerShell opens with "Administrator" in its title bar.

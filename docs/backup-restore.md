@@ -140,6 +140,8 @@ Use this when the installer says the services are left stopped and you want to g
    **Do not start the services on a restored database until the check says `OK: everything belongs to the application login ems`** (or the login your site uses). A database that belongs to the administrator looks fine on screen, but the collector's readings are refused, database jobs fail and the next upgrade fails.
 
    A current `restore.ps1` keeps the owners and ends with `RESULT: ready to start the services`. An older one (the copy in `previous\<time>` can be older) does not say this, and gives everything to the administrator. In that case, or if it says `do not start the services`, run the repair and then the check, with the two files from the `db\scripts` folder of the newest release you have:
+   If `PGHOSTADDR` or `PGSERVICE` is set on this PC, a `psql` command typed by hand goes to another server than the one in it: clear both first, in the same window, with `$env:PGHOSTADDR = $null; $env:PGSERVICE = $null` (see [restore-ownership.md](ops/restore-ownership.md)).
+
    ```powershell
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database>_restored -v ON_ERROR_STOP=1 -f repair-ownership.sql
    & "C:\Program Files\PostgreSQL\17\bin\psql.exe" -h 127.0.0.1 -U postgres -d <database>_restored -f check-ownership.sql

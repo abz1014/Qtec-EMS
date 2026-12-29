@@ -35,6 +35,8 @@ export interface DetailTableSpec {
   caption: string;
   columns: TableCol[];
   rows: CsvCell[][];
+  /** A sentence about the figures, written as the last row of the CSV. */
+  csvNote?: string;
 }
 
 export interface DetailModel {

@@ -12,6 +12,9 @@ import {
 import { settingsChanges } from './settingsChanges';
 import { tariffChanges } from './tariffChanges';
 import { downloadAuditCsv, useAudit } from './useAudit';
+// the card (`.gadget`): without it a page opened directly has no white background
+import '@/design';
+import '@/design/gadget';
 import '../v2/setupV2.css';
 import './audit.css';
 

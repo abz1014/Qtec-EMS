@@ -4,7 +4,7 @@ import { PERIOD_LABELS, SITE_TIMEZONE, type GadgetDoc } from '@qtech-ems/contrac
 import { Button, Dialog, EmptyState, Select, Skeleton } from '@/design';
 import { usePeriodCut } from '@/shared/api/queries';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
-import { csvFileName, downloadCsv, toCsv } from '../gadgets/csv';
+import { csvFileName, downloadCsv, toCsv, withCsvNote } from '../gadgets/csv';
 import { sourceUnits, useSourceDevices } from '../gadgets/data';
 import { BALANCE_MIDNIGHT_PRESETS } from '../v2/gadgets/registry';
 import {
@@ -53,9 +53,10 @@ interface Controls {
 
 function csvOf(model: DetailModel) {
   const keep = model.table.columns.map((c, i) => (c.render ? -1 : i)).filter((i) => i >= 0);
+  const rows = model.table.rows.map((r) => keep.map((i) => r[i]));
   return {
     header: keep.map((i) => model.table.columns[i]!.label),
-    rows: model.table.rows.map((r) => keep.map((i) => r[i])),
+    rows: withCsvNote(rows, keep.length, model.table.csvNote),
   };
 }
 

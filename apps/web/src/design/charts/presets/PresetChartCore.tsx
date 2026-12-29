@@ -57,8 +57,12 @@ async function ensureModules(preset: PresetName): Promise<void> {
 }
 
 export default function PresetChartCore(props: PresetChartProps) {
-  const { preset, data, height = 260, className, ariaLabel } = props;
-  // option overrides compare by value: an inline literal must not re-run setOption on every render
+  const { preset, height = 260, className, ariaLabel } = props;
+  // data and option overrides compare by value: an inline literal must not re-run setOption on every render (a card
+  // re-renders on every live reading, and rebuilding its chart each time kept the page busy without end)
+  const dataRef = useRef(props.data);
+  if (!optionEqual(dataRef.current, props.data)) dataRef.current = props.data;
+  const data = dataRef.current;
   const optRef = useRef(props.option);
   if (!optionEqual(optRef.current, props.option)) optRef.current = props.option;
   const option = optRef.current;

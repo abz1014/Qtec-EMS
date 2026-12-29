@@ -12,6 +12,9 @@
 # A dirty database is refused; fix it by hand, then set dirty=false (or the right version).
 # Password should come from the DSN or PGPASSWORD; it is masked in log output.
 set -euo pipefail
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql to that address whatever the DSN says.
+# This script runs as its own process, so the caller keeps both.
+unset PGHOSTADDR PGSERVICE
 
 if [ $# -lt 2 ] || [ $# -gt 3 ]; then echo "usage: $0 <dsn> up|down [steps]" >&2; exit 2; fi
 dsn="$1"; dir="$2"; steps="${3:-0}"

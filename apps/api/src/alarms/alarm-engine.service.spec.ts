@@ -106,8 +106,12 @@ async function make(
     noWait?: boolean;
     /** Devices that have no demand tag at all (never report `p_dmd_present`). */
     noDemandTag?: string[];
+    /** Tags of a meter, where its own reference values matter (default: the demand tag only). */
+    tags?: Record<string, { key: string; unit: string; meta: Record<string, unknown> }[]>;
     /** Devices of the site that are retired (disabled by collector sync). */
     retired?: string[];
+    /** F-11: replaced meters (old -> new); a test changes the array to save or undo one. */
+    links?: { oldDeviceId: string; newDeviceId: string; undoneAt: Date | null }[];
     /** The site's contract MDI in kW (setting `contract_mdi_kw`); unset = not configured. */
     contractMdiKw?: number;
     /** "Limits and targets" values by setting key; read at every rule rebuild, so a test may change them. */
@@ -213,7 +217,11 @@ async function make(
     },
   };
   const now = { t: T0 };
-  const resolver = new ScopeResolver(hierarchyRepo as never, hierarchy as never);
+  const resolver = new ScopeResolver(
+    hierarchyRepo as never,
+    hierarchy as never,
+    opts.links ? ({ list: jest.fn(async () => [...opts.links!]) } as never) : undefined,
+  );
   resolver.now = () => now.t;
   let relayListener: any;
   let provider: () => any = () => null;
@@ -265,10 +273,12 @@ async function make(
     { get: jest.fn(async (k: string) => (k === 'incident_window_s' ? 120 : 300)) } as never,
     resolver,
     {
-      listTags: jest.fn(async (id: string) =>
-        opts.noDemandTag?.includes(id)
-          ? []
-          : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }],
+      listTags: jest.fn(
+        async (id: string) =>
+          opts.tags?.[id] ??
+          (opts.noDemandTag?.includes(id)
+            ? []
+            : [{ key: 'p_dmd_present', unit: 'kW', meta: {} as Record<string, unknown> }]),
       ),
       eventsSince: jest.fn(async (_t: string, _i: string, kinds: readonly string[]) =>
         kinds.includes('line_down') && !kinds.includes('counter_reset')
@@ -321,6 +331,16 @@ async function make(
   };
 }
 
+/** F-11: a site with one more meter, `m3`, switched off and replaced; it has nothing to do with the test's meters. */
+const UNRELATED = () => ({
+  devices: ['m1', 'm2', 'm3'],
+  retired: ['m3'],
+  links: [{ oldDeviceId: 'm3', newDeviceId: 'm9', undoneAt: null }],
+});
+const SITES = [
+  ['', () => ({})],
+  [', with an unrelated replaced meter', UNRELATED],
+] as const;
 const alarmFrames = (f: Fixture, type?: string) =>
   f.published
     .filter((p) => p.event === 'alarm')
@@ -1074,13 +1094,56 @@ describe('AlarmEngineService', () => {
           expect.any(Date),
         );
       });
-      it('G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded', async () => {
-        const healthRow = (id: string, dev: string) =>
-          row({
-            id,
+      it.each(SITES)(
+        'G3: an outage that ended minutes before the start keeps the data-health alarms of its meters folded%s',
+        async (_, site) => {
+          const healthRow = (id: string, dev: string) =>
+            row({
+              id,
+              kind: 'data_health',
+              ruleId: systemRuleUuid('sys.data_health'),
+              deviceId: dev,
+              level: '',
+              category: 'system_health',
+              priority: 'medium',
+              tagKey: null,
+              direction: 'low',
+              suppressed: true,
+              detail: { ruleName: 'Data health below 90 % (1 h)' },
+            });
+          const f = await make({
+            devices: ['m1', 'm2'],
+            ...site(),
+            activeRows: [
+              healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
+              healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
+            ],
+            lineEvents: [
+              down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
+              up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
+            ],
+          });
+          await f.host.flush();
+          // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
+          expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+            expect.any(String),
+            false,
+            expect.any(Date),
+          );
+          const m1 = f.host.engine
+            .snapshots()
+            .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
+          expect(m1?.suppressed).toBe(true);
+        },
+      );
+      it.each(SITES)(
+        'P3: a collector start report after the outage ended does not wipe the data gap%s',
+        async (_, site) => {
+          const healthRow = row({
+            id: '99999999-9999-4999-8999-999999999994',
             kind: 'data_health',
             ruleId: systemRuleUuid('sys.data_health'),
-            deviceId: dev,
+            deviceId: 'm1',
             level: '',
             category: 'system_health',
             priority: 'medium',
@@ -1089,66 +1152,31 @@ describe('AlarmEngineService', () => {
             suppressed: true,
             detail: { ruleName: 'Data health below 90 % (1 h)' },
           });
-        const f = await make({
-          devices: ['m1', 'm2'],
-          activeRows: [
-            healthRow('99999999-9999-4999-8999-999999999991', 'm1'),
-            healthRow('99999999-9999-4999-8999-999999999992', 'm2'),
-          ],
-          lineEvents: [
-            down('aaaaaaaa-0000-4000-8000-000000000021', T0 - 20 * 60_000),
-            up('aaaaaaaa-0000-4000-8000-000000000022', T0 - 8 * 60_000),
-          ],
-        });
-        await f.host.flush();
-        // still folded: nothing unsuppressed, so no flicker of per-meter alarms after the restart
-        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-          expect.any(String),
-          false,
-          expect.any(Date),
-        );
-        const m1 = f.host.engine
-          .snapshots()
-          .find((x) => x.ruleId === 'sys.data_health' && x.deviceId === 'm1');
-        expect(m1?.suppressed).toBe(true);
-      });
-      it('P3: a collector start report after the outage ended does not wipe the data gap', async () => {
-        const healthRow = row({
-          id: '99999999-9999-4999-8999-999999999994',
-          kind: 'data_health',
-          ruleId: systemRuleUuid('sys.data_health'),
-          deviceId: 'm1',
-          level: '',
-          category: 'system_health',
-          priority: 'medium',
-          tagKey: null,
-          direction: 'low',
-          suppressed: true,
-          detail: { ruleName: 'Data health below 90 % (1 h)' },
-        });
-        const f = await make({
-          devices: ['m1', 'm2'],
-          activeRows: [healthRow],
-          lineEvents: [
-            down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
-            ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
-              connection: 'gw1',
-              devices: ['m1', 'm2'],
-            }),
-            up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
-            ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
-              connection: 'gw1',
-              start: true,
-            }),
-          ],
-        });
-        await f.host.flush();
-        expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-          expect.any(String),
-          false,
-          expect.any(Date),
-        );
-      });
+          const f = await make({
+            devices: ['m1', 'm2'],
+            ...site(),
+            activeRows: [healthRow],
+            lineEvents: [
+              down('aaaaaaaa-0000-4000-8000-000000000031', T0 - 20 * 60_000),
+              ev('aaaaaaaa-0000-4000-8000-000000000032', T0 - 14 * 60_000, 'line_down', {
+                connection: 'gw1',
+                devices: ['m1', 'm2'],
+              }),
+              up('aaaaaaaa-0000-4000-8000-000000000033', T0 - 8 * 60_000),
+              ev('aaaaaaaa-0000-4000-8000-000000000034', T0 - 5 * 60_000, 'line_restored', {
+                connection: 'gw1',
+                start: true,
+              }),
+            ],
+          });
+          await f.host.flush();
+          expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+            expect.any(String),
+            false,
+            expect.any(Date),
+          );
+        },
+      );
       it('M12: the rebuilt gap starts at the first line_down of the outage, across a collector restart', async () => {
         const f = await make({ devices: ['m1', 'm2'], lineEvents: [] });
         const spy = jest.spyOn(f.host.engine, 'applyGap');
@@ -1418,6 +1446,642 @@ describe('AlarmEngineService', () => {
     await jest.advanceTimersByTimeAsync(120_000);
     expect(flaky).toHaveBeenCalledTimes(2);
     expect(f.host.deadLettered()).toBe(1);
+  });
+
+  describe('F-9: writes while the database is away', () => {
+    const away = (code?: string, message = 'connect failed') =>
+      Object.assign(new Error(message), code ? { code } : {});
+    const enqueue = (f: Fixture, label: string, run: () => Promise<unknown>) =>
+      (f.host as any).enqueue(label, run);
+    const quiet = (f: Fixture) => ({
+      warn: jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined),
+      error: jest.spyOn((f.host as any).log, 'error').mockImplementation(() => undefined),
+    });
+    const writeFailurePickups = (f: Fixture) =>
+      f.instances['pickup']!.mock.calls.filter(
+        (c) => c[0].detail?.ruleName === 'Alarm write failures',
+      );
+    const heartbeats = (puts: [string, unknown][]) => puts.filter((p) => p[0] === HEARTBEAT_KEY);
+
+    it.each([
+      ['refused', away('ECONNREFUSED')],
+      ['reset', away('ECONNRESET')],
+      ['ENETUNREACH', away('ENETUNREACH')],
+      ['ENETDOWN', away('ENETDOWN')],
+      ['ENETRESET', away('ENETRESET')],
+      ['ECONNABORTED', away('ECONNABORTED')],
+      ['ENOTCONN', away('ENOTCONN')],
+      ['ENOBUFS', away('ENOBUFS')],
+      ['EADDRNOTAVAIL', away('EADDRNOTAVAIL')],
+      ['EHOSTDOWN', away('EHOSTDOWN')],
+      ['EACCES', away('EACCES')],
+      ['EPERM', away('EPERM')],
+      ['EMFILE', away('EMFILE')],
+      ['ENFILE', away('ENFILE')],
+      ['shutting down', away('57P01')],
+      ['too many connections', away('53300')],
+      ['connection failure', away('08006')],
+      ['serialisation', away('40001')],
+      ['deadlock', away('40P01')],
+      ['statement timeout', away('57014')],
+      ['no answer', away(undefined, 'Query read timeout')],
+      ['line gone', away(undefined, 'Connection terminated unexpectedly')],
+      ['pool wait', away(undefined, 'timeout exceeded when trying to connect')],
+      ['SQL Server socket', away('ESOCKET')],
+      ['wrong password', away('28P01')],
+      ['may not sign in', away('28000')],
+      ['no right to the database', away('42501', 'permission denied for database "ems"')],
+      ['unknown database', away('3D000')],
+      ['read-only database', away('25006')],
+      ['SQL Server sign-in', away('ELOGIN')],
+    ])('%s never counts towards the 6 tries, and order is kept', async (_name, error) => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      const done: string[] = [];
+      for (const name of ['first', 'second'])
+        enqueue(f, name, async () => {
+          if (down) throw error;
+          done.push(name);
+        });
+      await jest.advanceTimersByTimeAsync(12 * 3600_000);
+      expect(f.host.deadLettered()).toBe(0);
+      expect(done).toEqual([]);
+      down = false;
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(done).toEqual(['first', 'second']);
+    });
+
+    it.each([
+      ['no right on a table', away('42501', 'permission denied for table alarm')],
+      ['missing table', away('42P01', 'relation "app.alarm" does not exist')],
+    ])('%s is given up after 6 tries, with one record', async (_name, error) => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const write = jest.fn(async () => {
+        throw error;
+      });
+      enqueue(f, 'w', write);
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(write).toHaveBeenCalledTimes(6);
+      expect(f.host.deadLettered()).toBe(1);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+    });
+
+    const full = (f: Fixture) =>
+      Object.assign(f.host.limits, { hardCap: 3, stepCap: 100, maxExtreme: 4 });
+    /** One whole alarm (raised and ended) as the queue gets it. */
+    const episode = (f: Fixture, id: string) => {
+      (f.host as any).enqueueState(id, 'pickup', `pickup ${id}`, async () => undefined);
+      (f.host as any).enqueueState(id, 'dropout', `dropout ${id}`, async () => undefined);
+    };
+
+    it.each([
+      ['an ended alarm was thrown out', (f: Fixture) => episode(f, 'e4')],
+      [
+        'a new write was refused',
+        (f: Fixture) => {
+          for (const n of ['a', 'b', 'c', 'd']) enqueue(f, n, async () => undefined);
+        },
+      ],
+    ])(
+      'after %s the sign of life stays until the lost time is on record',
+      async (_name, overflow) => {
+        const puts: [string, unknown][] = [];
+        const opts = { puts, history: () => [], heartbeat: T0 - 600_000, failPendingPut: false };
+        const f = await make(opts);
+        const log = quiet(f);
+        f.now.t += 3600_000;
+        full(f);
+        for (const id of ['e1', 'e2', 'e3']) episode(f, id);
+        overflow(f);
+        await f.host.flush();
+        expect(f.host.queued()).toBe(0);
+        // the record cannot be written: no sign of life either
+        opts.failPendingPut = true;
+        puts.length = 0;
+        await f.host.writeHeartbeat();
+        expect(puts).toEqual([]);
+        opts.failPendingPut = false;
+        await f.host.writeHeartbeat();
+        expect(puts.map((p) => p[0])).toEqual([PENDING_KEY, HEARTBEAT_KEY]);
+        expect((puts[0]![1] as any).windows).toEqual([{ from: T0 - 600_000, to: T0 + 3600_000 }]);
+        expect((puts[1]![1] as any).v).toBe(T0 + 3600_000 + 1);
+        const plain = log.error.mock.calls.filter((c) =>
+          /alarm records are being lost/.test(String(c[0])),
+        );
+        expect(plain).toHaveLength(1);
+        expect(plain[0]![0]).toMatch(/restart the API service/);
+        // raised once for the loss, and ended when the queue was empty
+        expect(writeFailurePickups(f)).toHaveLength(1);
+      },
+    );
+
+    describe('one record that never goes through', () => {
+      const bad = () => away('57014', 'canceling statement due to statement timeout');
+      const pickup = (f: Fixture, id: string, key: string, run: () => Promise<unknown>) =>
+        (f.host as any).enqueueState(id, 'pickup', `pickup ${key}`, run);
+      /** Time passes, for the engine's clock and the timers alike. */
+      const pass = async (f: Fixture, minutes: number) => {
+        for (let i = 0; i < minutes * 2; i++) {
+          f.now.t += 30_000;
+          await jest.advanceTimersByTimeAsync(30_000);
+        }
+      };
+      const start = async () => {
+        jest.useFakeTimers({ now: T0 });
+        const f = await make();
+        quiet(f);
+        const done: string[] = [];
+        const stored = (name: string) => async () => void done.push(name);
+        return { f, done, stored };
+      };
+
+      it('is passed after 10 minutes by another alarm, and only then counts its 6 tries', async () => {
+        const { f, done, stored } = await start();
+        const stuck = jest.fn(async () => {
+          throw bad();
+        });
+        pickup(f, 'a', 'k1', stuck);
+        pickup(f, 'b', 'k2', stored('k2'));
+        await pass(f, 9);
+        expect(done).toEqual([]);
+        expect(f.host.deadLettered()).toBe(0);
+        await pass(f, 10);
+        expect(done).toEqual(['k2']);
+        expect(f.host.deadLettered()).toBe(1);
+        expect(f.host.queued()).toBe(0);
+      });
+
+      it('never lets a later write of its own alarm, or an incident, go first', async () => {
+        const { f, done, stored } = await start();
+        let fixed = false;
+        // (the engine's own "Alarm write failures" alarm is another record too: held like the rest)
+        f.instances['pickup']!.mockImplementation(async () => {
+          if (!fixed) throw bad();
+          return { kind: 'existing', alarm: storedRow() };
+        });
+        pickup(f, 'a', 'k1', async () => {
+          if (!fixed) throw bad();
+          done.push('first');
+        });
+        enqueue(f, 'incident open i1', stored('incident'));
+        pickup(f, 'b', 'k1', stored('second'));
+        await pass(f, 60);
+        expect(done).toEqual([]);
+        fixed = true;
+        await pass(f, 1);
+        expect(done.slice(0, 3)).toEqual(['first', 'incident', 'second']);
+      });
+
+      const change = (f: Fixture, id: string, key: string, run: () => Promise<unknown>) =>
+        (f.host as any).enqueueState(id, 'dropout', `dropout ${key}`, run);
+
+      it('is not proven by a new row when it is a change: stored rows may be locked (F-9)', async () => {
+        const { f, done, stored } = await start();
+        change(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        pickup(f, 'b', 'k2', stored('k2'));
+        await pass(f, 60);
+        expect(f.host.deadLettered()).toBe(0);
+        expect(done).toEqual([]);
+      });
+
+      it('is proven for a change by another change', async () => {
+        const { f, done, stored } = await start();
+        change(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        change(f, 'b', 'k2', stored('k2'));
+        await pass(f, 30);
+        expect(f.host.deadLettered()).toBe(1);
+        expect(done).toEqual(['k2']);
+      });
+
+      it("is never proven by the engine's own record of the failure", async () => {
+        const { f } = await start();
+        pickup(f, 'a', 'k1', async () => {
+          throw bad();
+        });
+        await pass(f, 60);
+        expect(f.host.deadLettered()).toBe(0);
+      });
+
+      it('loses its proof at another kind of error', async () => {
+        const { f } = await start();
+        let proofs = 0;
+        let refused = false;
+        pickup(f, 'a', 'k1', async () => {
+          if (proofs > 0 && !refused) {
+            refused = true;
+            throw away('ECONNREFUSED');
+          }
+          throw bad();
+        });
+        pickup(f, 'b', 'k2', async () => void (proofs += 1));
+        await pass(f, 60);
+        expect(refused).toBe(true);
+        expect(f.host.deadLettered()).toBe(0);
+      });
+
+      it('is tried again before the other one that failed too', async () => {
+        const { f } = await start();
+        const tried: string[] = [];
+        for (const [id, key] of [
+          ['a', 'k1'],
+          ['b', 'k2'],
+        ] as const)
+          pickup(f, id, key, async () => {
+            tried.push(key);
+            throw bad();
+          });
+        await pass(f, 20);
+        const first = tried.indexOf('k2');
+        expect(first).toBeGreaterThan(0);
+        expect(tried[first + 1]).toBe('k1');
+      });
+
+      it('thrown out while the other one runs, takes no good record with it', async () => {
+        const { f, done, stored } = await start();
+        f.instances['touch']!.mockImplementation(async () => {
+          throw bad();
+        });
+        (f.host as any).enqueueTouch('k1', 'a', 1);
+        let once = false;
+        pickup(f, 'b', 'k2', async () => {
+          if (!once) {
+            once = true;
+            // what a full queue does to a value refresh
+            (f.host as any).queue.splice(1, 1);
+            throw bad();
+          }
+          done.push('k2');
+        });
+        enqueue(f, 'w', stored('w'));
+        await pass(f, 20);
+        expect(done).toEqual(['k2', 'w']);
+      });
+
+      it.each([
+        ['the other one fails the same way (the alarm table is held up)', bad()],
+        ['the other one finds the database gone', away('ECONNREFUSED')],
+      ])('counts nothing when %s', async (_name, error) => {
+        const { f, done, stored } = await start();
+        let held = true;
+        f.instances['pickup']!.mockImplementation(async () => {
+          if (held) throw error;
+          return { kind: 'existing', alarm: storedRow() };
+        });
+        const write = (name: string, e: Error) => async () => {
+          if (held) throw e;
+          done.push(name);
+        };
+        pickup(f, 'a', 'k1', write('k1', bad()));
+        pickup(f, 'b', 'k2', write('k2', error));
+        enqueue(f, 'w', stored('w'));
+        await pass(f, 120);
+        expect(f.host.deadLettered()).toBe(0);
+        expect(done).toEqual([]);
+        held = false;
+        await pass(f, 1);
+        expect(done.slice(0, 3).sort()).toEqual(['k1', 'k2', 'w']);
+      });
+    });
+
+    it('after a write given up for an error that can be repaired the time goes on record, in one window that grows', async () => {
+      const puts: [string, unknown][] = [];
+      const opts = { puts, history: () => [], heartbeat: T0 - 600_000 };
+      jest.useFakeTimers({ now: T0 });
+      const f = await make(opts);
+      quiet(f);
+      const windows = () =>
+        puts.filter((p) => p[0] === PENDING_KEY).map((p) => (p[1] as any).windows);
+      const lose = async () => {
+        f.now.t += 3600_000;
+        enqueue(f, 'pickup k', async () => {
+          throw away('42501', 'permission denied for table alarm');
+        });
+        await jest.advanceTimersByTimeAsync(120_000);
+        expect(f.host.queued()).toBe(0);
+        await f.host.writeHeartbeat();
+      };
+      puts.length = 0;
+      await lose();
+      await lose();
+      expect(f.host.deadLettered()).toBe(2);
+      const last = windows().at(-1)!;
+      expect(last).toHaveLength(1);
+      expect(last[0].to).toBe(f.now.t);
+      expect(last[0].from).toBeLessThanOrEqual(T0);
+    });
+
+    it.each([
+      ['72 hours after the first', 72 * 3600_000, 0],
+      ['2 hours after the first', 2 * 3600_000, 0],
+      ['half an hour after it, but ending more than 24 hours after it began', 1800_000, 30],
+    ])('a loss %s gets a window of its own', async (_name, alive, silentHours) => {
+      const puts: [string, unknown][] = [];
+      jest.useFakeTimers({ now: T0 });
+      const opts = { puts, history: () => [], heartbeat: T0 - 600_000 };
+      const f = await make(opts);
+      quiet(f);
+      const lose = async () => {
+        enqueue(f, 'pickup k', async () => {
+          throw away('42501', 'permission denied for table alarm');
+        });
+        await jest.advanceTimersByTimeAsync(120_000);
+        await f.host.writeHeartbeat();
+      };
+      /** A beat, which the next read of the sign of life returns. */
+      const beat = async () => {
+        await f.host.writeHeartbeat();
+        const last = puts.filter((p) => p[0] === HEARTBEAT_KEY).at(-1)!;
+        opts.heartbeat = (last[1] as { v: number }).v;
+      };
+      f.now.t += 3600_000;
+      puts.length = 0;
+      await lose();
+      f.now.t += alive;
+      await beat();
+      f.now.t += silentHours * 3600_000 + 120_000;
+      await lose();
+      const windows = puts.filter((p) => p[0] === PENDING_KEY).map((p) => (p[1] as any).windows);
+      expect(windows.at(-1)).toHaveLength(2);
+    });
+
+    it('a later alarm of an incident whose opening was given up opens it then', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make({ devices: ['m1', 'm2'] });
+      quiet(f);
+      const incidents = new Set<unknown>();
+      let refused = true;
+      f.incidents['create']!.mockImplementation(async (i: { id: unknown }) => {
+        if (refused) throw away('42501', 'permission denied for table incident');
+        incidents.add(i.id);
+      });
+      f.incidents['attach']!.mockImplementation(async (id: unknown) =>
+        incidents.has(id) ? {} : null,
+      );
+      f.incidents['get'] = jest.fn(async (id: unknown) => (incidents.has(id) ? {} : null));
+      let stored = true;
+      f.instances['get'] = jest.fn(async () => (stored ? {} : null));
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(120_000);
+      expect(f.host.deadLettered()).toBe(1);
+      refused = false;
+      await step(f, 'm2', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(incidents.size).toBe(1);
+      expect(f.incidents['attach']!.mock.calls.at(-1)![0]).toBe([...incidents][0]);
+      await expect(f.incidents['attach']!.mock.results.at(-1)!.value).resolves.toEqual({});
+
+      // no incident is opened for an alarm that has no row itself
+      incidents.clear();
+      stored = false;
+      await step(f, 'm1', 'v_an', 100);
+      await step(f, 'm1', 'v_an', 150);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(incidents.size).toBe(0);
+    });
+
+    it('a write that can never succeed puts no time on record', async () => {
+      const puts: [string, unknown][] = [];
+      jest.useFakeTimers({ now: T0 });
+      const f = await make({ puts, history: () => [], heartbeat: T0 - 600_000 });
+      quiet(f);
+      puts.length = 0;
+      enqueue(f, 'pickup k', async () => {
+        throw away('23503', 'violates foreign key constraint');
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      await f.host.writeHeartbeat();
+      expect(puts.filter((p) => p[0] === PENDING_KEY)).toEqual([]);
+    });
+
+    describe('the sign of life and a slow database', () => {
+      const hang = () => new Promise<never>(() => undefined);
+      const beat = async (f: Fixture, puts: [string, unknown][]) => {
+        puts.length = 0;
+        await f.host.writeHeartbeat();
+        return heartbeats(puts).map((p) => (p[1] as { v: number }).v);
+      };
+      const M = 60_000;
+
+      it('does not pass the oldest write that still waits, and is not skipped', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        f.now.t = T0 + 10 * M + 40_000;
+        enqueue(f, 'slow', hang);
+        f.now.t += 5 * M;
+        enqueue(f, 'behind it', hang);
+        (f.host as any).enqueueState('a1', 'pickup', 'pickup a', hang);
+        f.now.t += 5 * M;
+        (f.host as any).enqueueState('a1', 'dropout', 'dropout a', hang);
+        const [v] = await beat(f, puts);
+        expect(v).toBeLessThan(T0 + 10 * M + 40_000);
+        expect(v).toBeGreaterThanOrEqual(T0 + 10 * M - 1);
+        expect(await beat(f, puts)).toEqual([v]);
+      });
+
+      it('stays before the breach of a delayed alarm queued behind another write', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        f.now.t = T0 + 10 * M;
+        enqueue(f, 'first', hang);
+        (f.host as any).enqueueState('a1', 'pickup', 'pickup a', hang, { since: T0 + 3 * M + 5 });
+        expect(await beat(f, puts)).toEqual([T0 + 3 * M - 1]);
+      });
+
+      it('moves on to the next one in turn, and to now when nothing waits', async () => {
+        const puts: [string, unknown][] = [];
+        const f = await make({ puts });
+        await f.host.flush();
+        let free!: () => void;
+        f.now.t = T0 + 10 * M;
+        enqueue(f, 'first', () => new Promise<void>((r) => (free = r)));
+        f.now.t = T0 + 20 * M;
+        enqueue(f, 'second', hang);
+        await new Promise((r) => setTimeout(r, 10));
+        free();
+        await new Promise((r) => setTimeout(r, 10));
+        const [v] = await beat(f, puts);
+        expect(v).toBeGreaterThanOrEqual(T0 + 19 * M);
+        expect(v).toBeLessThan(T0 + 20 * M);
+      });
+    });
+
+    it('pauses longer each time, never more than 30 s', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const at: number[] = [];
+      enqueue(f, 'w', async () => {
+        at.push(Date.now());
+        throw away('ECONNREFUSED');
+      });
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+      const gaps = at.slice(1).map((t, i) => t - at[i]!);
+      expect(gaps.length).toBeGreaterThan(20);
+      expect(Math.max(...gaps)).toBe(Math.min(10 * 2 ** (gaps.length - 1), 30_000));
+      expect(gaps[1]).toBeGreaterThan(gaps[0]!);
+    });
+
+    it('a write that can never succeed gives one record and its full text, and blocks nothing', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      const log = quiet(f);
+      let ran = false;
+      enqueue(f, 'bad value', async () => {
+        throw Object.assign(new Error('value out of range: overflow'), {
+          code: '22003',
+          detail: 'column peak_value',
+        });
+      });
+      enqueue(f, 'after', async () => {
+        ran = true;
+      });
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(ran).toBe(true);
+      expect(f.host.deadLettered()).toBe(1);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringMatching(/bad value.*22003.*value out of range: overflow.*column peak_value/),
+      );
+      // cleared once the queue is empty, so it is one record and not an alarm that stays on
+      expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    });
+
+    it('the record of a given-up write cannot raise itself again', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      f.instances['pickup']!.mockRejectedValue(away('23514', 'check violated'));
+      enqueue(f, 'bad', async () => {
+        throw away('22P02', 'bad input');
+      });
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(writeFailurePickups(f)).toHaveLength(1);
+      expect(f.host.queued()).toBe(0);
+    });
+
+    it('the tries of one step of an alarm are not counted against the next', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      const flaky = () => {
+        let left = 4;
+        return jest.fn(async () => {
+          if (left-- > 0) throw new Error('odd');
+        });
+      };
+      const [a, b] = [flaky(), flaky()];
+      (f.host as any).enqueueState('a1', 'pickup', 'pickup a', a);
+      (f.host as any).enqueueState('a1', 'dropout', 'dropout a', b);
+      await jest.advanceTimersByTimeAsync(60_000);
+      expect(f.host.deadLettered()).toBe(0);
+      expect(b).toHaveBeenCalledTimes(5);
+    });
+
+    it('stores the start and the end that happened, not the time of writing', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      for (const n of ['pickup', 'dropout'])
+        f.instances[n]!.mockImplementation(async (i: any) => {
+          if (down) throw away('ECONNREFUSED');
+          return n === 'pickup' ? { kind: 'opened', alarm: { id: i.id } } : null;
+        });
+      await step(f, 'm1', 'v_an', 150);
+      const started = f.now.t;
+      await step(f, 'm1', 'v_an', 50);
+      const ended = f.now.t;
+      f.now.t += 3600_000;
+      await jest.advanceTimersByTimeAsync(3600_000);
+      down = false;
+      await jest.advanceTimersByTimeAsync(31_000);
+      const own = f.instances['pickup']!.mock.calls.filter((c) => c[0].ruleId === RULE_ID);
+      expect(own.at(-1)![0].at.getTime()).toBe(started);
+      const id = own.at(-1)![0].id;
+      const dropped = f.instances['dropout']!.mock.calls.filter((c) => c[0] === id);
+      expect(dropped.at(-1)![1].getTime()).toBe(ended);
+    });
+
+    it('writes no sign of life while writes are waiting, on the timer or at a stop', async () => {
+      const puts: [string, unknown][] = [];
+      const f = await make({ puts });
+      const log = quiet(f);
+      enqueue(f, 'w', async () => {
+        throw away('ECONNREFUSED');
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      puts.length = 0;
+      await f.host.writeHeartbeat();
+      expect(heartbeats(puts)).toEqual([]);
+      await f.host.onModuleDestroy();
+      expect(heartbeats(puts)).toEqual([]);
+      expect(log.error).toHaveBeenCalledWith(
+        expect.stringMatching(/[1-9]\d* alarm writes were not stored/),
+      );
+    }, 15_000);
+
+    it('a stop tries again at once: a database that is back gets the writes and the sign of life', async () => {
+      const puts: [string, unknown][] = [];
+      const f = await make({ puts });
+      quiet(f);
+      f.host.retryBaseMs = 60_000;
+      let down = true;
+      let stored = false;
+      enqueue(f, 'w', async () => {
+        if (down) throw away('ECONNREFUSED');
+        stored = true;
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      down = false;
+      puts.length = 0;
+      await f.host.onModuleDestroy();
+      expect(stored).toBe(true);
+      expect(heartbeats(puts)).toHaveLength(1);
+    }, 15_000);
+
+    it('closes an incident at the time it ended, however late it is written', async () => {
+      jest.useFakeTimers({ now: T0 });
+      const f = await make();
+      quiet(f);
+      let down = true;
+      enqueue(f, 'blocker', async () => {
+        if (down) throw away('ECONNREFUSED');
+      });
+      const ended = f.now.t;
+      (f.host as any).onIncident(
+        {
+          kind: 'incident',
+          op: 'close',
+          incident: {
+            id: INC_ID,
+            siteId: 's1',
+            signature: 'x',
+            category: 'power_quality',
+            title: 't',
+            startedAt: T0 - 1000,
+            endedAt: null,
+            maxPriority: 'high',
+            alarmCount: 1,
+            deviceCount: 1,
+          },
+        },
+        false,
+      );
+      f.now.t += 3600_000;
+      down = false;
+      await jest.advanceTimersByTimeAsync(31_000);
+      expect(f.incidents['close']!.mock.calls.at(-1)![1].getTime()).toBe(ended);
+    });
   });
 
   it('the fake repositories reject a non-uuid id like the database does', async () => {
@@ -2982,6 +3646,245 @@ describe('AlarmEngineService catch-up after a stop (D-3)', () => {
     expect(b.incidents['close']!.mock.calls.every((c) => c[0] === incId)).toBe(true);
   });
 
+  it('a stored row that began with seconds in the minute the replay finds its alarm is that alarm (F-9)', async () => {
+    // the replay knows an alarm to the minute only; rows the live engine stored carry their seconds
+    const calls = async (startedAt: number) => {
+      const f = await make({
+        heartbeat: T0 - 10 * M,
+        history: history({ 4: 150, 3: 150 }),
+        listRows: (filter) =>
+          filter.startedFrom
+            ? [
+                storedRow({
+                  startedAt: new Date(startedAt),
+                  clearedAt: new Date(T0 - 2 * M - 30_000),
+                  detail: {},
+                }),
+              ]
+            : [],
+      });
+      await f.host.flush();
+      return userPickups(f).length;
+    };
+    expect(await calls(T0 - 4 * M + 45_000)).toBe(0);
+    // one that began in a later minute is not it
+    expect(await calls(T0 - 3 * M + 45_000)).toBe(1);
+  });
+
+  describe('a replay over a row the live engine stored and that is still on (F-9)', () => {
+    const INC = '0f0f0f0f-0000-4000-8000-000000000001';
+    const on = (over: Record<string, unknown> = {}) =>
+      openRow({ startedAt: new Date(T0 - 9 * M), incidentId: INC, ...over });
+    const replay = async (opts: Parameters<typeof make>[0]) => {
+      const f = await make({ heartbeat: T0 - 10 * M, noWait: true, ...opts });
+      f.instances['storeCleared'] = jest.fn(async () => undefined);
+      await f.host.ready;
+      await f.host.flush();
+      return f;
+    };
+
+    const ended = (over: Record<string, unknown> = {}) =>
+      on({ state: 'cleared', clearedAt: new Date(T0 - 7 * M), incidentId: null, ...over });
+    const rows =
+      (...list: unknown[]) =>
+      (filter: { startedFrom?: Date }) =>
+        filter.startedFrom ? list : [];
+
+    it('a stored, ended alarm without an incident gets one', async () => {
+      const f = await replay({ history: history({ 9: 150, 8: 90 }), listRows: rows(ended()) });
+      expect(userPickups(f)).toHaveLength(0);
+      expect(f.incidents['create']).toHaveBeenCalledTimes(1);
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([OPEN_ID]);
+    });
+
+    it('one that began before the window gets one too', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90 }),
+        listRows: rows(ended({ startedAt: new Date(T0 - 12 * M) })),
+      });
+      expect(userPickups(f)).toHaveLength(0);
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1])).toEqual([OPEN_ID]);
+    });
+
+    it('one that has an incident is left as it is', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90 }),
+        listRows: rows(ended({ incidentId: INC, ackState: 'normal' })),
+      });
+      for (const call of ['create', 'attach', 'close'])
+        expect(f.incidents[call]).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['before', ['m2', 'm1']],
+      ['after', ['m1', 'm2']],
+    ])(
+      'joins the incident that already holds another alarm of its group, read %s it',
+      async (_name, devices) => {
+        const other = '33333333-3333-4333-8333-333333333333';
+        const f = await replay({
+          devices,
+          history: (from, to) => [
+            ...history({ 9: 150, 8: 90 })(from, to),
+            ...history({ 9: 150, 8: 90 }, 'm2')(from, to),
+          ],
+          listRows: rows(
+            ended({ incidentId: INC }),
+            ended({ id: other, deviceId: 'm2', incidentId: null }),
+          ),
+        });
+        expect(f.incidents['create']).not.toHaveBeenCalled();
+        expect(f.incidents['close']).not.toHaveBeenCalled();
+        expect(f.incidents['attach']!.mock.calls.map((c) => [c[0], c[1]])).toEqual([[INC, other]]);
+      },
+    );
+
+    it('leaves an incident it joined open while its alarms are still on', async () => {
+      const still = { 9: 150, 8: 150, 7: 150, 6: 150, 5: 150, 4: 150, 3: 150, 2: 150, 1: 150 };
+      const f = await replay({
+        devices: ['m1', 'm2'],
+        history: (from, to) => [...history(still)(from, to), ...history(still, 'm2')(from, to)],
+        listRows: rows(
+          on(),
+          on({
+            id: '33333333-3333-4333-8333-333333333333',
+            deviceId: 'm2',
+            incidentId: null,
+          }),
+        ),
+      });
+      expect(f.incidents['create']).not.toHaveBeenCalled();
+      expect(f.incidents['close']).not.toHaveBeenCalled();
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[0])).toEqual([INC]);
+    });
+
+    it('links every stored alarm that one replayed alarm lies over, and only those without one', async () => {
+      const row = (id: string, from: number, to: number, incidentId: string | null = null) =>
+        ended({ id, startedAt: new Date(T0 - from), clearedAt: new Date(T0 - to), incidentId });
+      const later = '33333333-3333-4333-8333-333333333333';
+      const linked = '44444444-4444-4444-8444-444444444444';
+      // minute readings show one alarm from 9 to 6 minutes ago; live there were three
+      const f = await replay({
+        history: history({ 9: 150, 8: 150, 7: 150, 6: 90, 5: 90 }),
+        listRows: rows(
+          row(OPEN_ID, 9 * M, 8 * M + 10_000),
+          row(later, 8 * M - 20_000, 7 * M),
+          row(linked, 7 * M - 10_000, 6 * M + 20_000, INC),
+        ),
+      });
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[1]).sort()).toEqual(
+        [OPEN_ID, later].sort(),
+      );
+      expect(new Set(f.incidents['attach']!.mock.calls.map((c) => c[0])).size).toBe(1);
+    });
+
+    it('the next alarm of the rule still gets its incident', async () => {
+      const f = await replay({
+        history: history({ 9: 150, 8: 90, 7: 90, 6: 90, 5: 90, 4: 150, 3: 90, 2: 90 }),
+        listRows: (filter) => (filter.startedFrom ? [on()] : []),
+      });
+      expect(userPickups(f)).toHaveLength(1);
+      expect(f.incidents['attach']!.mock.calls.length).toBeGreaterThan(0);
+      expect(f.incidents['create']).toHaveBeenCalled();
+    });
+
+    it('another meter of the same group joins the incident that row has', async () => {
+      const f = await replay({
+        devices: ['m1', 'm2'],
+        history: (from, to) => [
+          ...history({ 9: 150, 8: 90 })(from, to),
+          ...history({ 9: 150, 8: 90 }, 'm2')(from, to),
+        ],
+        listRows: (filter) => (filter.startedFrom ? [on()] : []),
+      });
+      expect(userPickups(f).map((p) => p.deviceId)).toEqual(['m2']);
+      expect(f.incidents['create']).not.toHaveBeenCalled();
+      expect(f.incidents['attach']!.mock.calls.map((c) => c[0])).toEqual([INC]);
+    });
+
+    it('matches up to the minute after it began, not two', async () => {
+      const at = async (ago: number) => {
+        const f = await replay({
+          history: history({ [ago]: 150 }),
+          listRows: (filter) => (filter.startedFrom ? [on()] : []),
+        });
+        return userPickups(f).length;
+      };
+      expect(await at(8)).toBe(0);
+      expect(await at(7)).toBe(1);
+    });
+
+    it('never matches an alarm that had ended before the row began', async () => {
+      const f = await replay({
+        rules: [ruleRec({}, { delayOnS: 60 })],
+        history: history({ 9: 150, 8: 90, 7: 90 }),
+        listRows: (filter) =>
+          filter.startedFrom ? [on({ startedAt: new Date(T0 - 8 * M + 20_000) })] : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
+
+    it('is found for a meter whose rule is split into its own group', async () => {
+      const nominal = (v: number) => [
+        { key: 'v_an', unit: 'V', meta: { nominal: v, tolerance_pct: 5 } },
+      ];
+      const f = await replay({
+        rules: [ruleRec({ kind: 'voltage_ln', legacy: true, doc: {} })],
+        devices: ['m1', 'm2'],
+        tags: { m1: nominal(230), m2: nominal(120) },
+        history: history({ 9: 150, 8: 120, 7: 120, 6: 120 }, 'm2'),
+        listRows: (filter) =>
+          filter.startedFrom
+            ? [
+                on({
+                  deviceId: 'm2',
+                  kind: 'voltage_ln',
+                  level: 'hihi',
+                  startedAt: new Date(T0 - 3 * M),
+                }),
+              ]
+            : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
+
+    it('is found for a demand rule, whose levels are stored under other names', async () => {
+      const doc = {
+        schemaVersion: 1,
+        id: RULE_ID,
+        type: 'demand_mdi',
+        name: 'Demand',
+        enabled: true,
+        priority: 'high',
+        scope: { kind: 'all' },
+        delayOnS: 0,
+        delayOffS: 0,
+        source: { mode: 'meter', deviceId: 'm1' },
+        warnPct: 80,
+      };
+      const demand = (ago: number, avg: number) => ({
+        bucketMs: T0 - ago * M,
+        deviceId: 'm1',
+        tagKey: 'p_dmd_present',
+        avg,
+        quality: 0,
+      });
+      const f = await replay({
+        rules: [ruleRec({ kind: 'demand_mdi', doc })],
+        contractMdiKw: 100,
+        history: (from, to) =>
+          [demand(9, 85), demand(8, 10), demand(7, 10), demand(6, 10)].filter(
+            (r) => r.bucketMs >= from && r.bucketMs < to,
+          ),
+        listRows: (filter) =>
+          filter.startedFrom
+            ? [on({ kind: 'demand_mdi', tagKey: 'p_dmd_present', startedAt: new Date(T0 - 3 * M) })]
+            : [],
+      });
+      expect(f.instances['storeCleared']).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('a row the live engine raised just before is another occurrence, not a duplicate (review round 3, item 2)', async () => {
     const f = await make({
       heartbeat: T0 - 12 * M,
@@ -4135,63 +5038,67 @@ describe('F-12b: meter-offline messages are held for 60 s (owner answer G4)', ()
     );
   });
 
-  it('a restart in the middle of a fold keeps each meter time and releases one offline again', async () => {
-    const ev = (id: string, t: number, kind: string, device: string) => ({
-      id,
-      time: new Date(t).toISOString(),
-      kind,
-      device_id: device,
-      detail: {},
-    });
-    const healthRow = (id: string, dev: string) =>
-      storedRow({
+  it.each(SITES)(
+    'a restart in the middle of a fold keeps each meter time and releases one offline again%s',
+    async (_, site) => {
+      const ev = (id: string, t: number, kind: string, device: string) => ({
         id,
-        kind: 'data_health',
-        ruleId: systemRuleUuid('sys.data_health'),
-        deviceId: dev,
-        level: '',
-        category: 'system_health',
-        priority: 'medium',
-        tagKey: null,
-        direction: 'low',
-        suppressed: true,
-        detail: { ruleName: 'Data health below 90 % (1 h)' },
+        time: new Date(t).toISOString(),
+        kind,
+        device_id: device,
+        detail: {},
       });
-    const { f } = await setup(['m1', 'm2'], {
-      activeRows: [
-        healthRow('99999999-9999-4999-8999-999999999981', 'm1'),
-        healthRow('99999999-9999-4999-8999-999999999982', 'm2'),
-      ],
-      lineEvents: [
-        line('aaaaaaaa-0000-4000-8000-0000000000a1', T0 - 30 * MIN, ['m1', 'm2']),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a2', T0 - 18 * MIN, 'comm_restored', 'm1'),
-        up('aaaaaaaa-0000-4000-8000-0000000000a3', T0 - 18 * MIN),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a4', T0 - 15 * MIN, 'comm_restored', 'm2'),
-        ev('aaaaaaaa-0000-4000-8000-0000000000a5', T0 - 10 * MIN, 'comm_fail', 'm2'),
-      ],
-    });
-    await f.host.flush();
-    // m2 went offline again: its data-health alarm is visible; m1 stays folded
-    expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
-      '99999999-9999-4999-8999-999999999982',
-      false,
-      expect.any(Date),
-    );
-    expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
-      '99999999-9999-4999-8999-999999999981',
-      false,
-      expect.any(Date),
-    );
-    (
-      f.host as unknown as { health: { dataHealth: jest.Mock } }
-    ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
-    await f.host.runHealth(T0 + MIN);
-    const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
-    expect(record?.extra?.['meters']).toEqual([
-      { deviceId: 'm1', minutes: 12 },
-      { deviceId: 'm2', minutes: 15 },
-    ]);
-  });
+      const healthRow = (id: string, dev: string) =>
+        storedRow({
+          id,
+          kind: 'data_health',
+          ruleId: systemRuleUuid('sys.data_health'),
+          deviceId: dev,
+          level: '',
+          category: 'system_health',
+          priority: 'medium',
+          tagKey: null,
+          direction: 'low',
+          suppressed: true,
+          detail: { ruleName: 'Data health below 90 % (1 h)' },
+        });
+      const { f } = await setup(['m1', 'm2'], {
+        ...site(),
+        activeRows: [
+          healthRow('99999999-9999-4999-8999-999999999981', 'm1'),
+          healthRow('99999999-9999-4999-8999-999999999982', 'm2'),
+        ],
+        lineEvents: [
+          line('aaaaaaaa-0000-4000-8000-0000000000a1', T0 - 30 * MIN, ['m1', 'm2']),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a2', T0 - 18 * MIN, 'comm_restored', 'm1'),
+          up('aaaaaaaa-0000-4000-8000-0000000000a3', T0 - 18 * MIN),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a4', T0 - 15 * MIN, 'comm_restored', 'm2'),
+          ev('aaaaaaaa-0000-4000-8000-0000000000a5', T0 - 10 * MIN, 'comm_fail', 'm2'),
+        ],
+      });
+      await f.host.flush();
+      // m2 went offline again: its data-health alarm is visible; m1 stays folded
+      expect(f.instances['setSuppressed']).toHaveBeenCalledWith(
+        '99999999-9999-4999-8999-999999999982',
+        false,
+        expect.any(Date),
+      );
+      expect(f.instances['setSuppressed']).not.toHaveBeenCalledWith(
+        '99999999-9999-4999-8999-999999999981',
+        false,
+        expect.any(Date),
+      );
+      (
+        f.host as unknown as { health: { dataHealth: jest.Mock } }
+      ).health.dataHealth.mockResolvedValue([{ deviceId: 'm1', pct: 40 }]);
+      await f.host.runHealth(T0 + MIN);
+      const record = f.host.engine.snapshots().find((x) => x.ruleId === 'sys.line_gap');
+      expect(record?.extra?.['meters']).toEqual([
+        { deviceId: 'm1', minutes: 12 },
+        { deviceId: 'm2', minutes: 15 },
+      ]);
+    },
+  );
 });
 
 describe('F-12b review: held messages, restarts and the live stream', () => {
@@ -4730,7 +5637,11 @@ describe('an alarm that ends and starts again before its rows are written', () =
     twice(f);
     await f.host.flush();
     expect(pickups(f)).toHaveLength(2);
-    expect(f.instances['dropout']).toHaveBeenCalledTimes(1);
+    // (the given-up write also raises and ends the "write failures" alarm: its own drop-out is not counted)
+    const own = f.instances['dropout']!.mock.calls.filter((c) =>
+      [stored, ...pickups(f)].includes(c[0]),
+    );
+    expect(own).toHaveLength(1);
     expect(f.instances['ack']).not.toHaveBeenCalled();
   });
 
@@ -5166,6 +6077,527 @@ describe('a level taken out of a user threshold rule', () => {
     f.setRules([doc(hihi)]);
     await f.host.requestRebuild();
     expect(open()).toEqual(['hi rtn_unacked']);
+    await f.host.onModuleDestroy();
+  });
+});
+
+describe('F-11: the alarms of a replaced meter', () => {
+  const ROW = '22222222-2222-4222-8222-222222222222';
+  const link = (oldDeviceId = 'm1', newDeviceId = 'm9') => ({
+    oldDeviceId,
+    newDeviceId,
+    undoneAt: null as Date | null,
+  });
+  /** A site with the meters m1 and m2; the arrays are what a test changes to switch off, save or undo. */
+  const site = async (opts: Parameters<typeof make>[0] = {}) => {
+    const retired: string[] = [...(opts.retired ?? [])];
+    const links = opts.links ?? [];
+    const f = await make({ devices: ['m1', 'm2'], ...opts, retired, links });
+    const save = async () => {
+      f.saved();
+      await f.host.requestRebuild();
+      await f.host.flush();
+    };
+    return { f, retired, links, save };
+  };
+  const calls = (f: Fixture, name: string) => f.instances[name]!.mock.calls;
+  /** The engine's alarms of meters that are counted and shown. */
+  const metersAlarms = (f: Fixture) =>
+    f.host.engine
+      .snapshots()
+      .filter((x) => x.deviceId && x.state !== 'normal' && !x.suppressed)
+      .map((x) => `${x.deviceId} ${x.state}`);
+  const dropouts = (f: Fixture) => calls(f, 'dropout').map((c) => [c[0], c[3]]);
+  const raisedId = (f: Fixture) =>
+    (calls(f, 'pickup').find((c) => (c[0] as { ruleId: string }).ruleId === RULE_ID)![0] as any)
+      .id as string;
+
+  it('ends the hidden alarm when the replacement is saved, and leaves it unacknowledged', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const id = raisedId(f);
+    retired.push('m1'); // the collector no longer has it
+    await save();
+    expect(dropouts(f)).toEqual([]); // hidden, as before
+    links.push(link());
+    await save();
+    expect(dropouts(f)).toEqual([[id, 'meter_replaced']]);
+    expect(calls(f, 'setSuppressed').at(-1)!.slice(0, 2)).toEqual([id, false]);
+    expect(calls(f, 'ack')).toEqual([]);
+    expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('a shelf ends with it', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const id = raisedId(f);
+    await f.host.applyShelve(id, { by: 'op', actorId: null }, 60, 'planned');
+    retired.push('m1');
+    links.push(link());
+    await save();
+    expect(calls(f, 'unshelve').map((c) => c[0])).toEqual([id]);
+    expect(dropouts(f)).toEqual([[id, 'meter_replaced']]);
+    await f.host.onModuleDestroy();
+  });
+
+  it('keeps the alarms of an old meter that is used again as a spare', async () => {
+    const { f } = await site({ links: [link()] });
+    await step(f, 'm1', 'v_an', 150);
+    expect(dropouts(f)).toEqual([]);
+    expect(f.host.engine.counts()).toMatchObject({ high: 1 });
+    await f.host.onModuleDestroy();
+  });
+
+  it('a retired meter without a replacement stays as before: hidden, not ended', async () => {
+    const { f, retired, save } = await site({ links: [link('m2')] });
+    await step(f, 'm1', 'v_an', 150);
+    retired.push('m1');
+    await save();
+    expect(dropouts(f)).toEqual([]);
+    expect(f.host.engine.counts()).toMatchObject({ high: 0 });
+    await f.host.onModuleDestroy();
+  });
+
+  it('undo reopens nothing', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    retired.push('m1');
+    links.push(link());
+    await save();
+    const before = calls(f, 'pickup').length;
+    links[0]!.undoneAt = new Date(T0);
+    await save();
+    expect(calls(f, 'pickup')).toHaveLength(before);
+    expect(dropouts(f)).toHaveLength(1);
+    await f.host.onModuleDestroy();
+  });
+
+  it('ends every replaced meter of a chain', async () => {
+    const { f, retired, links, save } = await site({ devices: ['m1', 'm2', 'm3'] });
+    await step(f, 'm1', 'v_an', 150);
+    await step(f, 'm2', 'v_an', 150);
+    retired.push('m1', 'm2');
+    links.push(link('m1', 'm2'), link('m2', 'm3'));
+    await save();
+    expect(dropouts(f).map((d) => d[1])).toEqual(['meter_replaced', 'meter_replaced']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('with the database away the end waits in the queue', async () => {
+    const { f, retired, links } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    let down = true;
+    f.instances['dropout']!.mockImplementation(async () => {
+      if (down) throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' });
+      return null;
+    });
+    jest.spyOn((f.host as any).log, 'warn').mockImplementation(() => undefined);
+    retired.push('m1');
+    links.push(link());
+    f.saved();
+    await f.host.requestRebuild();
+    expect(f.host.queued()).toBeGreaterThan(0);
+    down = false;
+    await f.host.flush();
+    expect(f.host.queued()).toBe(0);
+    expect(f.host.deadLettered()).toBe(0);
+    await f.host.onModuleDestroy();
+  });
+
+  describe('after a restart', () => {
+    const active = (over: Record<string, unknown> = {}) =>
+      storedRow({ deviceId: 'm1', suppressed: true, ...over });
+    const restart = (row: unknown, opts: Parameters<typeof make>[0] = {}) =>
+      site({ retired: ['m1'], links: [link()], activeRows: [row], ...opts }).then(async (x) => {
+        await x.f.host.flush();
+        return x.f;
+      });
+
+    it('ends a stored alarm of the meter and leaves it to be acknowledged', async () => {
+      const f = await restart(active());
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('with time to replay: ends it once, and the replay raises nothing for the meter', async () => {
+      const M = 60_000;
+      const f = await restart(active({ suppressed: false, startedAt: new Date(T0 - 20 * M) }), {
+        heartbeat: T0 - 10 * M,
+        history: (from, to) =>
+          [9, 8, 7, 6, 5, 4, 3, 2, 1]
+            .map((m) => ({
+              bucketMs: T0 - m * M,
+              deviceId: 'm1',
+              tagKey: 'v_an',
+              avg: 150,
+              quality: 0,
+            }))
+            .filter((r) => r.bucketMs >= from && r.bucketMs < to),
+      });
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'pickup').filter((c) => (c[0] as any).deviceId === 'm1')).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('also when its rule no longer exists', async () => {
+      const f = await restart(active({ ruleId: '33333333-3333-4333-8333-333333333333' }));
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'setSuppressed').map((c) => [c[0], c[1]])).toEqual([[ROW, false]]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('keeps an unacknowledged ended alarm as it is', async () => {
+      const f = await restart(
+        active({ state: 'cleared', ackState: 'rtn_unacked', clearedAt: new Date(T0 - 60_000) }),
+      );
+      expect(dropouts(f)).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('without the replacement closes it as before', async () => {
+      const f = await restart(active(), { links: [] });
+      expect(dropouts(f)).toEqual([[ROW, 'rule_removed']]);
+      expect(calls(f, 'ack')).toHaveLength(1);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  describe('a hidden alarm of the old meter', () => {
+    const OLDER = '55555555-5555-4555-8555-555555555555';
+    const ended = (over: Record<string, unknown> = {}) =>
+      storedRow({
+        deviceId: 'm1',
+        state: 'cleared',
+        ackState: 'rtn_unacked',
+        clearedAt: new Date(T0 - 30_000),
+        suppressed: true,
+        ...over,
+      });
+    /** The stored list as the database filters it: the `unacked` view leaves hidden rows out. */
+    const listOf = (rows: ReturnType<typeof ended>[]) => (filter: unknown) => {
+      const q = filter as { view: string; shelved?: string; deviceIds?: string[] };
+      return rows.filter(
+        (r) =>
+          (q.view === 'all' || !r.suppressed) &&
+          (q.shelved === 'include' || !r.shelvedUntil) &&
+          (!q.deviceIds || q.deviceIds.includes(r.deviceId as string)),
+      );
+    };
+    const shown = (f: Fixture) =>
+      calls(f, 'setSuppressed')
+        .filter((c) => c[1] === false)
+        .map((c) => c[0]);
+    const older = (over: Record<string, unknown> = {}) =>
+      ended({
+        id: OLDER,
+        startedAt: new Date(T0 - 3_600_000),
+        lastPickupAt: new Date(T0 - 3_600_000),
+        ...over,
+      });
+    const RULES: [string, string][] = [
+      ['its rule exists', RULE_ID],
+      ['its rule is gone', '33333333-3333-4333-8333-333333333333'],
+    ];
+
+    it.each(RULES)(
+      'comes back to be acknowledged at a start with the link (%s)',
+      async (_, rid) => {
+        const { f } = await site({
+          retired: ['m1'],
+          links: [link()],
+          listRows: listOf([ended({ ruleId: rid }), older({ ruleId: rid })]),
+        });
+        await f.host.flush();
+        expect(shown(f).sort()).toEqual([ROW, OLDER].sort());
+        expect(calls(f, 'ack')).toEqual([]);
+        expect(dropouts(f)).toEqual([]);
+        await f.host.onModuleDestroy();
+      },
+    );
+
+    it.each(RULES)('comes back when the link is saved after the restart (%s)', async (_, rid) => {
+      const { f, links, save } = await site({
+        retired: ['m1'],
+        listRows: listOf([ended({ ruleId: rid }), older({ ruleId: rid })]),
+      });
+      await f.host.flush();
+      expect(shown(f)).toEqual([]);
+      links.push(link());
+      await save();
+      expect([...new Set(shown(f))].sort()).toEqual([ROW, OLDER].sort());
+      expect(calls(f, 'ack')).toEqual([]);
+      if (rid === RULE_ID) expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await save();
+      expect(dropouts(f)).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('stays hidden for a switched-off meter without a link, as before', async () => {
+      const { f, save } = await site({
+        retired: ['m1'],
+        links: [link('m2')],
+        listRows: listOf([ended()]),
+      });
+      await save();
+      expect(shown(f)).toEqual([]);
+      expect(f.host.engine.snapshots().filter((x) => x.deviceId === 'm1')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    /** One save, one rule rebuild: a second one would repair what the first left undone. */
+    const saveOnce = async (f: Fixture) => {
+      const rebuilds = jest.spyOn(f.host as any, 'rebuild');
+      f.saved();
+      await (f.host as any).rebuildP;
+      await f.host.flush();
+      expect(rebuilds).toHaveBeenCalledTimes(1);
+    };
+    /** The row the engine's alarm of the old meter is written to. */
+    const heldRow = (f: Fixture) => (f.host as any).meta.get(`${RULE_ID}|m1|hi`)?.id as string;
+    /** The meter is off, the link is not saved yet. */
+    const offAndStarted = async (rows: ReturnType<typeof ended>[]) => {
+      const x = await site({ retired: ['m1'], listRows: listOf(rows) });
+      await x.f.host.flush();
+      return x;
+    };
+
+    it('of two rows of one rule and level the newer one is taken over', async () => {
+      const { f, links } = await offAndStarted([ended(), older()]);
+      links.push(link());
+      await saveOnce(f);
+      expect(heldRow(f)).toBe(ROW);
+      expect(shown(f).sort()).toEqual([ROW, OLDER].sort());
+      await f.host.onModuleDestroy();
+    });
+
+    it('an older row does not replace the alarm the engine already holds', async () => {
+      const rows: ReturnType<typeof ended>[] = [];
+      const { f, retired, links, save } = await site({ listRows: listOf(rows) });
+      await step(f, 'm1', 'v_an', 150);
+      const id = raisedId(f);
+      retired.push('m1');
+      await save();
+      rows.push(older());
+      links.push(link());
+      await saveOnce(f);
+      expect(heldRow(f)).toBe(id);
+      expect(shown(f)).toContain(OLDER);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a shelved one comes back too', async () => {
+      const { f, links } = await offAndStarted([ended({ shelvedUntil: new Date(T0 + 3_600_000) })]);
+      links.push(link());
+      await saveOnce(f);
+      expect(shown(f)).toContain(ROW);
+      expect(metersAlarms(f)).toEqual(['m1 rtn_unacked']);
+      await f.host.onModuleDestroy();
+    });
+
+    it('one still marked active is ended by the save that brings it back', async () => {
+      const { f, links } = await offAndStarted([
+        ended({ state: 'active', ackState: 'active_unacked', clearedAt: null }),
+      ]);
+      links.push(link());
+      await saveOnce(f);
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a hidden held reading is not brought back with them', async () => {
+      const held = ended({
+        id: OLDER,
+        kind: 'system',
+        ruleId: systemRuleUuid('sys.energy_held'),
+        level: '',
+        tagKey: null,
+        detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+      });
+      const { f, links } = await offAndStarted([ended(), held]);
+      links.push(link());
+      await saveOnce(f);
+      expect(shown(f)).toEqual([ROW]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('an older one still marked active is ended, not acknowledged as a duplicate', async () => {
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [
+          storedRow({ deviceId: 'm1', suppressed: true }),
+          storedRow({
+            id: OLDER,
+            deviceId: 'm1',
+            suppressed: true,
+            lastPickupAt: new Date(T0 - 3_600_000),
+          }),
+        ],
+      });
+      await f.host.flush();
+      expect(dropouts(f).sort()).toEqual(
+        [
+          [ROW, 'meter_replaced'],
+          [OLDER, 'meter_replaced'],
+        ].sort(),
+      );
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  describe('rows the engine cannot take over', () => {
+    const GONE = '33333333-3333-4333-8333-333333333333';
+    const restart = async (row: Record<string, unknown>, rules?: unknown[]) => {
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [row],
+        ...(rules ? { rules } : {}),
+      });
+      await f.host.flush();
+      return f;
+    };
+
+    it('ends a shelf', async () => {
+      const f = await restart(storedRow({ ruleId: GONE, shelvedUntil: new Date(T0 + 3_600_000) }));
+      expect(calls(f, 'unshelve').map((c) => c[0])).toEqual([ROW]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('leaves a held reading alone', async () => {
+      const f = await restart(
+        storedRow({
+          kind: 'system',
+          ruleId: systemRuleUuid('sys.energy_held'),
+          level: '',
+          tagKey: null,
+          detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+        }),
+      );
+      expect(dropouts(f)).toEqual([]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('the duplicate of a held reading is closed as before', async () => {
+      const held = (id: string, ago: number) =>
+        storedRow({
+          id,
+          kind: 'system',
+          ruleId: systemRuleUuid('sys.energy_held'),
+          level: '',
+          tagKey: null,
+          lastPickupAt: new Date(T0 - ago),
+          detail: { ruleName: 'Energy reading held for review: 1 waiting' },
+        });
+      const OLD = '55555555-5555-4555-8555-555555555555';
+      const { f } = await site({
+        retired: ['m1'],
+        links: [link()],
+        activeRows: [held(ROW, 60_000), held(OLD, 3_600_000)],
+      });
+      await f.host.flush();
+      expect(dropouts(f)).toEqual([[OLD, 'startup_close']]);
+      expect(calls(f, 'ack').map((c) => c[0])).toEqual([OLD]);
+      await f.host.onModuleDestroy();
+    });
+
+    it('a row from before levels is ended without a system acknowledgement', async () => {
+      const f = await restart(storedRow({ level: '' }));
+      expect(dropouts(f)).toEqual([[ROW, 'meter_replaced']]);
+      expect(calls(f, 'ack')).toEqual([]);
+      await f.host.onModuleDestroy();
+    });
+  });
+
+  it('the meters are marked replaced before the rules change', async () => {
+    const { f, retired, links, save } = await site();
+    await step(f, 'm1', 'v_an', 150);
+    const order: string[] = [];
+    const reconcile: unknown[] = [];
+    for (const name of ['setReplacedDevices', 'setRules'] as const) {
+      const real = (f.host.engine[name] as (...a: unknown[]) => unknown).bind(f.host.engine);
+      jest.spyOn(f.host.engine, name).mockImplementation((...a: unknown[]) => {
+        order.push(name);
+        if (name === 'setReplacedDevices') reconcile.push(a[2]);
+        return real(...a) as never;
+      });
+    }
+    retired.push('m1');
+    links.push(link());
+    f.setRules([]); // the rule goes with the meter
+    await save();
+    expect(order.slice(0, 2)).toEqual(['setReplacedDevices', 'setRules']);
+    // left to `setRules`: on its own it would reconcile with the old rules
+    expect(reconcile[0]).toBe(false);
+    // the removed rule's own drop-out changes nothing in the database: the row is no longer active by then
+    expect(dropouts(f).find((d) => d[0] === raisedId(f))![1]).toBe('meter_replaced');
+    await f.host.onModuleDestroy();
+  });
+
+  it('saved while a replay runs: the alarm the replay leaves on is ended after it', async () => {
+    const M = 60_000;
+    const retired: string[] = [];
+    const links: ReturnType<typeof link>[] = [];
+    const on: { saved?: () => void } = {};
+    const f = await make({
+      devices: ['m1', 'm2'],
+      retired,
+      links,
+      heartbeat: T0 - 10 * M,
+      noWait: true,
+      history: (from, to) => {
+        if (retired.length === 0) {
+          retired.push('m1');
+          links.push(link());
+          on.saved?.();
+        }
+        return [9, 8, 7, 6, 5, 4, 3, 2, 1]
+          .map((m) => ({
+            bucketMs: T0 - m * M,
+            deviceId: 'm1',
+            tagKey: 'v_an',
+            avg: 150,
+            quality: 0,
+          }))
+          .filter((r) => r.bucketMs >= from && r.bucketMs < to);
+      },
+    });
+    on.saved = f.saved;
+    f.instances['storeCleared'] = jest.fn(async () => undefined);
+    await f.host.ready;
+    await f.host.requestRebuild();
+    await f.host.flush();
+    expect(retired).toEqual(['m1']);
+    expect(dropouts(f).map((d) => d[1])).toEqual(['meter_replaced']);
+    await f.host.onModuleDestroy();
+  });
+
+  it('shows a waiting held reading of the replaced meter, and clears it after the review', async () => {
+    const jumps = new Map([['m1', 1]]);
+    const { f } = await site({ retired: ['m1'], links: [link()], jumps });
+    const poll = async () => {
+      await f.host.pollHeldReadings(f.now.t);
+      await f.host.flush();
+    };
+    await poll();
+    const held = () =>
+      calls(f, 'pickup').filter((c) => (c[0] as { deviceId: string }).deviceId === 'm1');
+    expect(held()).toHaveLength(1);
+    jumps.delete('m1');
+    await poll();
+    expect(dropouts(f)).toHaveLength(1);
+    expect(dropouts(f)[0]![1]).toBeUndefined();
     await f.host.onModuleDestroy();
   });
 });

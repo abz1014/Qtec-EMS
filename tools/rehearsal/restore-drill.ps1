@@ -99,7 +99,11 @@ if ($restoredDsn -notmatch "/$Target(\?|$)") { Stop-Drill '-AdminDsn must end in
 
 $prevPgPassword = $env:PGPASSWORD
 $code = 1
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql and the restore scripts (-ScriptsDir may hold older ones) to that address whatever the DSN says:
+# cleared for this script's calls, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+    $env:PGHOSTADDR = $null; $env:PGSERVICE = $null
     if ($PasswordFile) {
         if (-not (Test-Path -LiteralPath $PasswordFile)) { Stop-Drill "password file not found: $PasswordFile" }
         $env:PGPASSWORD = ((Get-Content -LiteralPath $PasswordFile -TotalCount 1) -as [string]).Trim()
@@ -317,5 +321,6 @@ SELECT regexp_replace(line, '\s+', ' ', 'g') FROM (
     }
 } finally {
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
 }
 exit $code

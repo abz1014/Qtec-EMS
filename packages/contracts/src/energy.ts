@@ -30,7 +30,17 @@ export interface Energy {
     coverage?: number;
     /** From /energy/nodes (F-10): why the meter has no or too little data. */
     reason?: MissingReason;
+    /** From /energy/nodes: see `NodeEnergyDevice.noCounter`. */
+    noCounter?: NoCounterTime[];
   }[];
+}
+
+/** A time in which the meter at a place (F-11) had no counter for the tag asked for. */
+export interface NoCounterTime {
+  from: string;
+  to: string;
+  /** The meter that was there; the device asked for itself when it is the newest one of the place. */
+  deviceId: string;
 }
 
 /** What the amounts of a node-energy response are in: Wh/kWh tags give kWh, VARh/kvarh tags kvarh. */
@@ -91,6 +101,11 @@ export interface NodeEnergyDevice {
    * is offline now (F-10). A meter with some data that is online shows its `coverage` instead.
    */
   reason?: MissingReason;
+  /**
+   * The times of the range in which the meter at this place had no such counter (F-11), so the series holds the other
+   * meters of the place only. Absent without a change of meter.
+   */
+  noCounter?: NoCounterTime[];
 }
 
 export interface NodeEnergyNode {

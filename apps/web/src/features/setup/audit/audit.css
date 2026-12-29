@@ -61,4 +61,12 @@
   .rep-tblwrap {
     position: relative;
   }
+  /* the card header is one row on wide screens; on a phone the export tools go under the title */
+  .g-head:has(.aud-hint) {
+    flex-wrap: wrap;
+  }
+  .g-tools:has(> .aud-hint) {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
 }

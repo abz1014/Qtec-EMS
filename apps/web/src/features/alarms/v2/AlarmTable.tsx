@@ -6,6 +6,8 @@ import { LiveDuration } from './LiveDuration';
 import {
   RAISED_SHORT,
   raisedToAlarm,
+  meterReplaced,
+  REPLACED_SHORT,
   NO_ACK_REASON,
   NO_ACK_REASON_ID,
   NO_SHELVE_REASON,
@@ -105,6 +107,7 @@ function Row({
           {active ? 'Active' : 'Cleared'}
         </span>
         {raisedToAlarm(a) && <span className="alarms-shelf">{RAISED_SHORT}</span>}
+        {meterReplaced(a) && <span className="alarms-shelf">{REPLACED_SHORT}</span>}
         {shelved && a.shelvedUntil && (
           <span
             className="alarms-shelf"

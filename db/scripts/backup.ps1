@@ -73,7 +73,11 @@ function Remove-OldDumps([string]$folder, [string]$current) {
 }
 
 $prevPgPassword = $env:PGPASSWORD   # put back in the finally below, so an in-process caller keeps its own value
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql and pg_dump to that address whatever the DSN says:
+# cleared for this script's calls, put back in the finally
+$prevHostAddr = $env:PGHOSTADDR; $prevService = $env:PGSERVICE
 try {
+$env:PGHOSTADDR = $null; $env:PGSERVICE = $null
 if ($CopyOnly) {
     if (-not $Database -or -not $CopyTo) { throw '-CopyOnly needs -Database and -CopyTo' }
     $db = $Database
@@ -204,4 +208,5 @@ if ($CopyOnly -and $stale) {
 Write-Host 'done'
 } finally {
     if ($null -eq $prevPgPassword) { Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue } else { $env:PGPASSWORD = $prevPgPassword }
+    $env:PGHOSTADDR = $prevHostAddr; $env:PGSERVICE = $prevService
 }

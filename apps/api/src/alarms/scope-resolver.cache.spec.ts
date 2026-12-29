@@ -53,3 +53,29 @@ describe('ScopeResolver cache and HierarchyService.onSaved', () => {
     expect(repo.getCurrent).toHaveBeenCalledTimes(2); // the stale result was not kept
   });
 });
+
+describe('ScopeResolver replaced meters (F-11)', () => {
+  const directory = async (list?: () => Promise<unknown>) =>
+    new ScopeResolver(
+      {
+        getCurrent: async () => ({ revision: 1, nodes: [] }),
+        listSiteDevices: async () => [],
+      } as never,
+      {} as never,
+      list ? ({ list } as never) : undefined,
+    ).directory('s1');
+
+  it('takes the old meter of every replacement that is not undone', async () => {
+    const dir = await directory(async () => [
+      { oldDeviceId: 'a', newDeviceId: 'b', undoneAt: null },
+      { oldDeviceId: 'b', newDeviceId: 'c', undoneAt: null },
+      { oldDeviceId: 'x', newDeviceId: 'y', undoneAt: new Date(0) },
+    ]);
+    expect(dir.replacedIds).toEqual(['a', 'b']);
+  });
+
+  it('has none where no links are kept (SQL Server, or no repository)', async () => {
+    expect((await directory(async () => 'not_available')).replacedIds).toEqual([]);
+    expect((await directory()).replacedIds).toEqual([]);
+  });
+});

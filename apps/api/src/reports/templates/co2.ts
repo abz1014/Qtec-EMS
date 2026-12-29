@@ -19,10 +19,10 @@ import {
   shapeDevice,
   round,
   sumScope,
-  snapshotForWindow,
   type ReportDataPorts,
   heldNotesFor,
 } from './report-scope';
+import { placedSite, replacedNotes, spareNotes } from './report-places';
 
 /** Brand green of the CO2 chart. */
 export const CO2_BRAND_GREEN = '#41934A';
@@ -42,14 +42,32 @@ async function build(
 ): Promise<ReportModel> {
   const now = ports.now();
   const w = await reportWindowFor(ports, params, now, signal);
-  const snap = snapshotForWindow(
+  const placed = await placedSite(
+    ports,
     await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-    w.from,
-    w.to,
+    w,
+    signal,
   );
+  const { site: snap, links } = placed;
   const scope = sumScope(snap, params.sources);
   const held = await heldNotesFor(ports, scope.deviceIds, ['e_act_del'], w, signal);
-  const notes = [...held, ...w.notes, ...scope.notes];
+  const notes = [
+    ...held,
+    ...w.notes,
+    ...scope.notes,
+    ...replacedNotes(snap, links, scope.deviceIds, w, now),
+    ...spareNotes(placed, params.sources, w),
+  ];
+
+  // replaced meters that had left their place before the period, or had not come to it: no energy is no lost link.
+  // (The newest meter of a place means the place with its history, so only an old meter can be "not there yet".)
+  const old = new Set(links.map((l) => l.oldDeviceId));
+  const gone = new Set([
+    ...links.filter((l) => new Date(l.oldEndAt).getTime() <= w.from).map((l) => l.oldDeviceId),
+    ...links
+      .filter((l) => old.has(l.newDeviceId) && new Date(l.newStartAt).getTime() >= w.to)
+      .map((l) => l.newDeviceId),
+  ]);
 
   const factor = (await abortable(signal, () => ports.siteSettings(snap.siteId, signal)))
     .emissionFactorKgPerKwh;
@@ -94,8 +112,13 @@ async function build(
             ...(hasData && dev?.coverage !== undefined ? { pct: dev.coverage } : {}),
           };
         })
-        .filter((m) => !snap.retiredBefore?.includes(m.id)),
+        .filter((m) => !snap.retiredBefore?.includes(m.id) && !(gone.has(m.id) && !m.hasData)),
     );
+    for (const id of ids.filter((d) => gone.has(d)))
+      if (!results[ids.indexOf(id)]?.device?.series.some((b) => b.energy !== null))
+        notes.push(
+          `${snap.devices.find((d) => d.id === id)?.name ?? id}: not at the place in this period.`,
+        );
     const covNote = coverageNote(coverage);
     if (covNote) notes.push(`The total is partial: ${covNote}.`);
     for (const r of results) {

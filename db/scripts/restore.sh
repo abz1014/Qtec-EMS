@@ -21,6 +21,9 @@
 #   'extension "timescaledb" already exists' and the matching COMMENT ON EXTENSION. Anything else fails.
 # Password: PGPASSWORD, -p <file>, or inside the DSN. PG_BIN optional (dir of pg_restore/psql).
 set -euo pipefail
+# PGHOSTADDR, or PGSERVICE with a hostaddr in its service file, sends psql and pg_restore to that address whatever the
+# DSN says. This script runs as its own process, so the caller keeps both.
+unset PGHOSTADDR PGSERVICE
 start_s=$SECONDS
 
 dump=""; admin=""; target=""; force=0; pwfile=""; skipver=0; skipsum=0; appuser=""
@@ -68,7 +71,10 @@ psqla() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$admin" "$@"; }
 psqlt() { "$(bin psql)" -X -q -At -v ON_ERROR_STOP=1 -d "$tdsn" "$@"; }
 # psql quotes a piece of an address it cannot read, which can be the password: try once and keep its text back
 if ! probe="$(psqla -c 'SELECT 1' 2>&1)"; then
-  if printf '%s' "$probe" | grep -qiE 'percent|URI'; then
+  # libpq's own words for an address it cannot read; the letters alone are also in "security" and "during"
+  # an unencoded @ or / in the password: psql then quotes a part of it as a server name or port (it reads # and ? correctly)
+  if printf '%s' "$probe" | grep -qiE '(^|[^[:alnum:]_])URI([^[:alnum:]_]|$)|percent-encoded' ||
+     { [[ "$admin" =~ ^[a-z]+://[^:/?@]*:(.*)@ ]] && [[ "${BASH_REMATCH[1]}" =~ [@/] ]]; }; then
     echo "the database address could not be read (check how it is written). Nothing was restored." >&2
   else printf '%s\n' "$probe" | mask >&2; fi
   exit 1

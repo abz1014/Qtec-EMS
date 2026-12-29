@@ -27,7 +27,6 @@ import {
   reportWindowFor,
   shapeEnergy,
   resolveScope,
-  snapshotForWindow,
   rollupLabel,
   round,
   scopeNotes,
@@ -36,6 +35,7 @@ import {
   type ReportDataPorts,
   heldNotesFor,
 } from './report-scope';
+import { noReactive, placedSite, replacedNotes, spareNotes } from './report-places';
 import { ENERGY_TAG, bucketValue } from './energy-usage';
 
 export const REACTIVE_TAG = 'e_react_del';
@@ -111,11 +111,13 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
       pfThreshold(params.options); // a bad option is refused before any data is read
       const now = ports.now();
       const win = await reportWindowFor(ports, params, now, signal);
-      const site = snapshotForWindow(
+      const placed = await placedSite(
+        ports,
         await abortable(signal, () => ports.hierarchy(params.siteId, signal)),
-        win.from,
-        win.to,
+        win,
+        signal,
       );
+      const { site, links } = placed;
       const scope = resolveScope(site, params.sources);
       const settings = await abortable(signal, () => ports.siteSettings(site.siteId, signal));
       const threshold = pfThreshold(
@@ -144,19 +146,30 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
 
       const kwhSeries = seriesOf(active, ENERGY_TAG);
       const kvarhSeries = seriesOf(reactive, REACTIVE_TAG);
+      // a place where one meter has reactive energy and another has not: no power factor while that one was there
+      const blind = await noReactive(
+        ports,
+        site,
+        links,
+        scope.deviceIds,
+        REACTIVE_TAG,
+        win,
+        signal,
+      );
       const grain = win.grain;
       const multiDay = grain === 'hour' && win.to - win.from > 86_400_000;
       const multiYear = grain === 'month' && siteParts(win.from).y !== siteParts(win.to - 1).y;
       let leftOut = false;
       let bins = win.buckets
         .filter((t) => t <= now)
-        .map((ts) => {
+        .map((ts, bi) => {
+          const end = win.buckets[bi + 1] ?? win.to;
           // A meter counts only when it has both energies in the period, so PF is never mixed up.
           let kwh: number | null = null;
           let kvarh: number | null = null;
           for (const d of scope.deviceIds) {
             const a = kwhSeries.get(d)?.get(ts);
-            const r = kvarhSeries.get(d)?.get(ts);
+            const r = blind.covers(d, ts, end) ? undefined : kvarhSeries.get(d)?.get(ts);
             const ka = a ? bucketValue(a.b, a.unit) : null;
             const kr = r ? bucketValue(r.b, r.unit) : null;
             if (ka !== null && kr !== null) {
@@ -192,6 +205,9 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG, REACTIVE_TAG], win, signal)),
         ...win.longPeriodNotes,
         ...scopeNotes(scope),
+        ...replacedNotes(site, links, scope.deviceIds, win, now),
+        ...spareNotes(placed, params.sources, win),
+        ...blind.notes,
         ...(scope.deviceIds.length === 0 ? ['The selection has no active meter.'] : []),
         ...(leftOut
           ? [
@@ -260,7 +276,8 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
           ]),
         },
         subTables: [],
-        notes: notes.map((n) => clip(n, 500)),
+        // with replaced meters the two energy reads carry the same lines: each said once
+        notes: (links.length > 0 ? [...new Set(notes)] : notes).map((n) => clip(n, 500)),
       };
     },
   };
