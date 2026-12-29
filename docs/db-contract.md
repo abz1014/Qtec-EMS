@@ -278,6 +278,11 @@ Nesting (contracts `ALLOWED_CHILD_KINDS`, validator): `supply` only under the si
 Down: refuses (clear error, nothing changed) while any `supply` or `transformer` node exists; otherwise it drops the three columns
 (documented data loss: every icon and rating) and restores the old kind CHECK. Plan B migration numbers shift by one (db/README.md).
 
+Breaker names and transformer windings (migration PG 0037; **PostgreSQL only**, there is no MSSQL twin because SQL Server is frozen at 15):
+`hierarchy_node.breaker_name` (`text`, nullable, 1 to 16 characters, no outer blanks), `primary_winding` and `secondary_winding`
+(`text`, nullable, `delta` or `star`, kind = `transformer`). NULL = not entered. The SQL Server repository refuses a save that
+carries any of the three (422) before writing, so nothing is dropped silently. Test: `apps/api/test/migration-0037.e2e-spec.ts`.
+
 ### 3.8 Audit list filters (task B1.5)
 
 `AuditRepository.list(filter)` passes the action filter as JSON: PG `jsonb_array_elements_text($n::jsonb)`, MSSQL
