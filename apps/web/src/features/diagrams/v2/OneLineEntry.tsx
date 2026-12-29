@@ -9,6 +9,8 @@ import { fmtNumber } from '@/shared/lib/format';
 import { plateData } from './oneline/plate';
 import { useOneLineData } from './oneline/useOneLineData';
 
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
 /** /diagrams/one-line: the mockup's one-line diagram, auto-laid-out from the hierarchy (G1). */
 export function OneLineEntry() {
   const navigate = useNavigate();
@@ -21,6 +23,17 @@ export function OneLineEntry() {
   const model = d.model;
   // `now` moves every 30 s: that is what turns "This shift" over to the next shift
   const energy = useShiftEnergy(now);
+  // and once more at the moment the shift ends, so that the old shift's energy does not stand until the next tick
+  const shiftEnd = energy.shift?.end;
+  useEffect(() => {
+    if (shiftEnd === undefined) return;
+    // 50 ms later: a timer may fire a moment early by this PC's clock
+    const wait = Math.max(0, shiftEnd - Date.now()) + 50;
+    // beyond what a timer can wait for it would fire at once: the 30 s tick is enough there
+    if (wait > MAX_TIMER_MS) return;
+    const t = window.setTimeout(() => setNow(Date.now()), wait);
+    return () => window.clearTimeout(t);
+  }, [shiftEnd]);
   const csv = useMemo(
     () => () => ({
       headers: ['Meter', 'Name', 'kW', 'V L-L', 'A', 'kWh this shift'],
