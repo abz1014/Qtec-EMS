@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
 import { NO_SOURCES } from '@/features/dashboards/gadgets/data';
+import { maxDemandScope } from '@/features/dashboards/gadgets/DemandMdi';
 import { useSiteSettings } from '@/shared/api/queries';
 import { readPresetColors } from '@/design/charts/presets';
 import { fmtNumber } from '@/shared/lib/format';
 import { useActiveSite } from '@/shared/site';
 import type { V2GadgetProps } from '../registry';
 import { Fill } from './chart';
-import { DAY, buildProfile, profileAxisMax } from './model';
+import { DAY, HOUR, buildProfile, profileAxisMax } from './model';
 import {
   OpsState,
   foldState,
@@ -43,13 +44,23 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
     maxPoints: 1500,
   });
   const mdi = settings.data?.contractMdiKw ?? null;
-  const model = useMemo(
-    () =>
-      cur.data && prev.data
-        ? buildProfile(pointsOf(cur.data.series), pointsOf(prev.data.series), from, mdi)
-        : null,
-    [cur.data, prev.data, from, mdi],
+  // the hourly maximum is a maximum demand: never the feeders' while an incomer is missing
+  const max = maxDemandScope(sources.groups, ids, from, to);
+  const missing = max.ids !== ids;
+  const peakQ = useTrendBatch(
+    max.ids.map((deviceId) => ({ deviceId, tagKey: 'p_total' })),
+    missing && max.ids.length ? { from, to: max.to } : null,
+    { maxPoints: 1500, refetchMs: 60_000 },
   );
+  const model = useMemo(() => {
+    if (!cur.data || !prev.data) return null;
+    const m = buildProfile(pointsOf(cur.data.series), pointsOf(prev.data.series), from, mdi);
+    if (!missing) return m;
+    const own = buildProfile(pointsOf(peakQ.data?.series ?? []), [], from, mdi);
+    const peak = own.peak.map((v, i) => (from + i * HOUR < max.to ? v : null));
+    const shown = [...peak, ...m.load].filter((v): v is number => v !== null);
+    return { ...m, peak, top: Math.max(mdi ?? 0, ...shown, 0) };
+  }, [cur.data, prev.data, peakQ.data, from, mdi, missing, max.to]);
   useBodyCsv(
     model
       ? {
@@ -82,7 +93,7 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
     );
   if (hier.query.isPending) return <OpsState kind="loading" />;
   if (ids.length === 0) return <OpsState kind="empty" message={NO_SOURCES} />;
-  const state = foldState([settings, cur, prev]);
+  const state = foldState([settings, cur, prev, ...(missing && max.ids.length ? [peakQ] : [])]);
   if (state?.kind === 'error')
     return <OpsState kind="error" message={state.message} onRetry={state.retry} />;
   if (state?.kind === 'loading' || !model) return <OpsState kind="loading" />;
@@ -90,24 +101,33 @@ export function LoadProfileBody({ doc, period: preset, sources }: V2GadgetProps)
     return <OpsState kind="empty" message="No good readings for this period." />;
 
   const C = readPresetColors();
+  const chart = (
+    <Fill
+      preset="line"
+      ariaLabel="24 hour load profile"
+      data={{
+        categories: model.labels,
+        yName: 'kW',
+        unit: 'kW',
+        ...(mdi ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } } : {}),
+        yAxis: { max: profileAxisMax(model.top) },
+        series: [
+          { name: 'Average load', data: model.load, area: true, color: C.brand },
+          ...(max.none
+            ? []
+            : [{ name: 'Peak demand (hourly max)', data: model.peak, color: C.med }]),
+          { name: 'Previous day', data: model.previous, dashed: true, color: C.series[3]! },
+        ],
+      }}
+    />
+  );
+  if (!max.note) return <div className="op-chart">{chart}</div>;
   return (
-    <div className="op-chart">
-      <Fill
-        preset="line"
-        ariaLabel="24 hour load profile"
-        data={{
-          categories: model.labels,
-          yName: 'kW',
-          unit: 'kW',
-          ...(mdi ? { limit: { value: mdi, label: `Contract MDI ${fmtNumber(mdi, 0)} kW` } } : {}),
-          yAxis: { max: profileAxisMax(model.top) },
-          series: [
-            { name: 'Average load', data: model.load, area: true, color: C.brand },
-            { name: 'Peak demand (hourly max)', data: model.peak, color: C.med },
-            { name: 'Previous day', data: model.previous, dashed: true, color: C.series[3]! },
-          ],
-        }}
-      />
+    <div className="op-pq">
+      <div className="op-now" role="note">
+        {max.note}
+      </div>
+      <div className="op-pq-chart">{chart}</div>
     </div>
   );
 }

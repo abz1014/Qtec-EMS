@@ -213,6 +213,7 @@ describe('CostService: B-2 partial total', () => {
         };
       },
       // one look-up for the whole period, however many 62-day chunks it took
+      stoppedNotes: async () => [],
       startsFor: async () => new Map<string, number>(Object.entries(starts)),
       reasonsFor: async (ids: string[], opts: { setup?: Map<string, string> } = {}) => {
         calls.reasons.push([...ids]);
@@ -327,6 +328,58 @@ describe('CostService: B-2 partial total', () => {
     };
     expect(await run([0, 1])).toBeUndefined();
     expect(await run([0])).toContain('Feeder C: 50% of period');
+  });
+  it('F-11: the hour that holds the loss of the incomer is judged up to it for the meters still in service', async () => {
+    // area X loses its main meter half way through the second hour; area Y keeps its own
+    const run = async (minutes: number) => {
+      const svc = make({}, ['d-fx', 'd-ty']);
+      const meter = (id: string, parentId: string, deviceId: string, isTotal = false) => ({
+        ...node(id, parentId, 'meter', id, deviceId),
+        isTotal,
+      });
+      const inner = svc as unknown as {
+        hierarchy: { get: () => Promise<unknown> };
+        energy: { nodeEnergy: (q: { deviceIds: string[] }) => Promise<unknown> };
+      };
+      inner.hierarchy.get = async () => ({
+        nodes: [
+          node('s', null, 'site', 'Site', null),
+          node('x', 's', 'area', 'X', null),
+          meter('tx', 'x', 'd-tx', true),
+          meter('fx', 'x', 'd-fx'),
+          node('y', 's', 'area', 'Y', null),
+          meter('ty', 'y', 'd-ty', true),
+        ],
+        retired: [
+          {
+            id: 'd-tx',
+            name: 'tx',
+            enabled: false,
+            nodeId: 'tx',
+            retiredAt: new Date(T0 + 1.5 * H).toISOString(),
+          },
+        ],
+      });
+      inner.energy.nodeEnergy = async (query) => ({
+        warnings: [],
+        devices: [
+          {
+            deviceId: query.deviceIds[0],
+            series: [0, 1].map((h) => ({
+              ...bucket('1000'),
+              ts: new Date(T0 + h * H).toISOString(),
+              ...(h === 1 ? { minutes, complete: false } : {}),
+            })),
+          },
+        ],
+      });
+      const r = await svc.cost({ ...long(), nodeIds: ['x', 'y'] } as never);
+      return r.warnings;
+    };
+    const short = 'Energy data is incomplete for part of the period';
+    expect(await run(30)).not.toContain(short);
+    // a real gap before the date is still said
+    expect(await run(20)).toContain(short);
   });
   it('F-10: a meter is measured from its start; buckets from before it do not hide a gap after it (answer D3)', async () => {
     // data in hours 0-1 (before it was re-enabled), re-enabled at hour 2, data in hour 3 only: the share is 1 of 2

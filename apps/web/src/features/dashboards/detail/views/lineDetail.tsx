@@ -3,7 +3,12 @@ import { useChartPalette, useReducedMotion, type Point } from '@/design/charts';
 import { useSiteSettings } from '@/shared/api/queries';
 import type { Trend } from '@/shared/api/types';
 import { NO_SOURCES, lifecycle, sourceUnits, useSourceDevices } from '../../gadgets/data';
-import { demandPoints, refinePeakAt, useRefinedPeak } from '../../gadgets/DemandMdi';
+import {
+  demandPoints,
+  maxDemandScope,
+  refinePeakAt,
+  useRefinedPeak,
+} from '../../gadgets/DemandMdi';
 import { todayExtremes } from '../../gadgets/Kpi';
 import { trendToPoints } from '../../gadgets/LineProfile';
 import { buildDetailLine, type DetailLineSeries } from '../charts';
@@ -77,10 +82,18 @@ function useLineCore(d: DetailCtx, kind: Kind): DetailResult {
   const { query, devices } = useSourceDevices(ctx);
   const allUnits = sourceUnits(ctx, devices).filter((u) => u.deviceIds.length > 0);
   const units = kind === 'line_profile' ? allUnits.slice(0, o.maxSeries ?? 4) : allUnits;
-  const ids = distinct(units.flatMap((u) => u.deviceIds));
+  const end = Math.min(period.now, period.current.to);
+  const unitIds = distinct(units.flatMap((u) => u.deviceIds));
+  const max = maxDemandScope(
+    kind === 'demand_mdi' ? ctx.groups : null,
+    unitIds,
+    period.current.from,
+    end,
+  );
+  const ids = max.ids;
   const settings = useSiteSettings(kind === 'line_profile' ? undefined : (ctx.siteId ?? undefined));
 
-  const to = Math.min(period.now, period.current.to);
+  const to = max.to;
   const cur = useTrendSets(ids, ctx.measurement, period.current.from, to);
   const prevRange = period.previous
     ? { from: period.previous.from, to: period.previous.from + (to - period.current.from) }
@@ -99,13 +112,20 @@ function useLineCore(d: DetailCtx, kind: Kind): DetailResult {
     cur.flatMap((q) => (q.data ? [q.data] : [])),
   );
 
+  if (query.isSuccess && max.none) return { state: 'empty', reason: max.note! };
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, ...cur, ...prev]);
   if (state) return state;
 
   const aggregate: CombineMode = o.aggregate ?? 'sum';
   const curMap = new Map(ids.map((id, i) => [id, cur[i]!.data!]));
-  const series = lineSeriesFor(kind, units, curMap, aggregate, each);
+  const series = lineSeriesFor(
+    kind,
+    kind === 'demand_mdi' ? [{ name: 'Demand', deviceIds: ids }] : units,
+    curMap,
+    aggregate,
+    each,
+  );
   const primary = series[0]!;
   const first = cur[0]!.data!;
   const pf = powerFactorOf(first.unit);

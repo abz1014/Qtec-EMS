@@ -104,6 +104,39 @@ export function useRefinedPeak(ids: string[], measurement: string, trends: Trend
   return ids.length === 1 && data && data.resolution === '1m' ? data : null;
 }
 
+/**
+ * Pure: what a maximum demand is read from. It is never the feeders' sum: while a source's incomer is missing no
+ * maximum demand is given (owner decision 2026-12-26), and the time before the retirement date keeps its figures.
+ */
+export function maxDemandScope(
+  groups: GadgetContext['groups'],
+  unitIds: string[],
+  from: number,
+  to: number,
+): { ids: string[]; to: number; note: string | null; none: boolean } {
+  const missing = (groups ?? []).flatMap((g) => g.incomerMissing ?? []);
+  if (missing.length === 0) return { ids: unitIds, to, note: null, none: false };
+  const since = Math.min(...missing.map((m) => m.since));
+  if (since <= from)
+    return {
+      ids: [],
+      to,
+      note: 'Incomer missing, so no maximum demand is given.',
+      none: true,
+    };
+  const ids = [
+    ...new Set((groups ?? []).flatMap((g) => g.incomerMissing?.beforeIds ?? g.deviceIds)),
+  ];
+  return since >= to
+    ? { ids, to, note: null, none: false }
+    : {
+        ids,
+        to: since,
+        note: `Up to ${dayLabel(since)} ${hhmm(since)}. Incomer missing after that, so no maximum demand is given.`,
+        none: false,
+      };
+}
+
 /** Pure: the peak load over the period and how it compares with the contract MDI. */
 export function buildDemand(
   trends: Trend[],
@@ -165,10 +198,17 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
   const { query, devices } = useSourceDevices(ctx);
   const units = sourceUnits(ctx, devices).filter((u) => u.deviceIds.length > 0);
   // The site peak is one number: all sources together.
-  const ids = [...new Set(units.flatMap((u) => u.deviceIds))];
   const { period } = ctx;
+  const end = Math.min(period.now, period.current.to);
+  const scope = maxDemandScope(
+    ctx.groups,
+    [...new Set(units.flatMap((u) => u.deviceIds))],
+    period.current.from,
+    end,
+  );
+  const ids = scope.ids;
   const from = toSiteIso(period.current.from);
-  const to = toSiteIso(Math.min(period.now, period.current.to));
+  const to = toSiteIso(scope.to);
   const overview = useLiveOverview(30_000);
   const results = useQueries({
     queries: ids.map((id) => ({
@@ -183,18 +223,25 @@ function useDemand(ctx: GadgetContext<Options>): GadgetResult<DemandData> {
     ctx.measurement,
     results.flatMap((r) => (r.data ? [r.data] : [])),
   );
+  if (query.isSuccess && scope.none)
+    return {
+      state: 'ready',
+      data: buildDemand([], ctx.options.contractMdiKw, scope.note),
+      updatedAt: null,
+    };
   if (query.isSuccess && ids.length === 0) return { state: 'empty', reason: NO_SOURCES };
   const state = lifecycle([query, ...results, liveOptional(overview)]);
   if (state) return state;
   const trends = results.flatMap((r) => (r.data ? [r.data] : []));
   const note =
-    ctx.groups?.length === 1 && units[0]?.note ? `${units[0].name} · ${units[0].note}` : null;
+    scope.note ??
+    (ctx.groups?.length === 1 && units[0]?.note ? `${units[0].name} · ${units[0].note}` : null);
   // a missing meter would make the sum lower than the real peak: show no peak rather than a wrong one
   const data = buildDemand(
     trends.length === ids.length ? trends : [],
     ctx.options.contractMdiKw,
     note,
-    period.current.to >= period.now
+    period.current.to >= period.now && scope.to === end
       ? {
           kw: liveKw(overview.data?.devices ?? [], ids, ctx.measurement),
           at: period.now,
