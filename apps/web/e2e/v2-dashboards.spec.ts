@@ -145,6 +145,7 @@ test.describe('dashboards v2', () => {
 test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () => {
   const A = 'Copy of Plant Summary';
   const B = 'Copy of Energy - Annual';
+  const DISCARD = 'Discard your unsaved changes?';
   const B_TITLES = [
     'Total Active Energy (kWh)',
     'Total Reactive Energy (kvarh)',
@@ -187,8 +188,16 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
       };
     }, name);
 
-  /** Copy the two built-ins, then edit A (remove Weather) without saving. */
+  /**
+   * Copy the two built-ins, then edit A (remove Weather) without saving. Returns the questions the browser
+   * asks from then on; each one is accepted.
+   */
   const setUp = async (page: Page, bName: string) => {
+    const asked: string[] = [];
+    page.on('dialog', (d) => {
+      asked.push(d.message());
+      void d.accept();
+    });
     await page.goto(SUMMARY);
     await rowMenu(page, 'Plant Summary', 'Copy to My Dashboards');
     await expect(page.locator('.pl-private')).toContainText(A);
@@ -211,18 +220,14 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
     await rowMenu(page, A, 'Edit');
     await page.getByRole('button', { name: 'Remove Weather' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'unsaved changes' })).toBeVisible();
+    expect(asked).toEqual([]);
+    return asked;
   };
-
-  test('same revision: B edits, saves and reloads with its own content', async ({ page }) => {
-    await setUp(page, B);
-    const before = { a: await stored(page, A), b: await stored(page, B) };
-    console.log('before', JSON.stringify(before));
-    await open(page, B);
-    await expect(titles(page)).toHaveText(B_TITLES);
-    await rowMenu(page, B, 'Edit');
+  /** Open B's editor, remove its second gadget and Save. */
+  const changeAndSave = async (page: Page, name: string) => {
+    await rowMenu(page, name, 'Edit');
     await expect(page.getByRole('toolbar', { name: 'Dashboard actions' })).toBeVisible();
     expect.soft(await editNames(page), 'gadgets offered for editing on B').toEqual(B_TITLES);
-
     await page
       .getByRole('list', { name: 'Gadgets' })
       .getByRole('button', { name: /^Remove / })
@@ -230,43 +235,63 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
       .click();
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page).not.toHaveURL(/edit=1/);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  };
+
+  test('same revision: B edits, saves and reloads with its own content', async ({ page }) => {
+    const asked = await setUp(page, B);
+    const aBefore = await stored(page, A);
+    await open(page, B);
+    await expect(titles(page)).toHaveText(B_TITLES);
+    await changeAndSave(page, B);
     await page.reload();
-    await expect(titles(page).first()).toBeVisible();
-    console.log('after', JSON.stringify(await stored(page, B)));
     await expect
       .soft(titles(page), 'what B shows after reload')
       .toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
+    expect(await stored(page, A)).toEqual(aBefore);
+    expect(asked).toEqual([DISCARD]);
   });
 
   test('different revisions: B still edits and saves its own content', async ({ page }) => {
     const renamed = 'Annual, renamed';
-    await setUp(page, renamed);
-    console.log(
-      'before',
-      JSON.stringify({ a: await stored(page, A), b: await stored(page, renamed) }),
-    );
+    const asked = await setUp(page, renamed);
     await open(page, renamed);
-    await rowMenu(page, renamed, 'Edit');
-    await expect(page.getByRole('toolbar', { name: 'Dashboard actions' })).toBeVisible();
-    expect.soft(await editNames(page), 'gadgets offered for editing on B').toEqual(B_TITLES);
+    await changeAndSave(page, renamed);
+    await expect(titles(page)).toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
+    expect((await stored(page, renamed)).gadgets).toEqual([B_TITLES[0], B_TITLES[2]]);
+    expect(asked).toEqual([DISCARD]);
+  });
 
-    await page
-      .getByRole('list', { name: 'Gadgets' })
-      .getByRole('button', { name: /^Remove / })
-      .nth(1)
-      .click();
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
-    const alert = page.getByRole('alert').filter({ hasText: 'changed elsewhere' });
-    await page.waitForTimeout(1000);
-    console.log('alerts', JSON.stringify(await page.getByRole('alert').allTextContents()));
-    console.log('stored B after Save', JSON.stringify(await stored(page, renamed)));
-    await expect.soft(alert, 'no conflict message').toHaveCount(0);
-    if (await alert.count()) {
-      await alert.getByRole('button', { name: 'Reload' }).click();
-      await expect(alert).toHaveCount(0);
-      console.log('edit list after Reload', JSON.stringify(await editNames(page)));
-      await open(page, A);
-      console.log('A on screen afterwards', JSON.stringify(await titles(page).allTextContents()));
-    }
+  test('browser Back and reload ask while the change is unsaved', async ({ page }) => {
+    await page.goto(SUMMARY);
+    await rowMenu(page, 'Plant Summary', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(A);
+    // the row menu adds a history entry, so Back stays on this dashboard without ?edit=1
+    await rowMenu(page, A, 'Edit');
+    await page.getByRole('button', { name: 'Remove Weather' }).click();
+    const editUrl = page.url();
+
+    const asked: string[] = [];
+    let accept = false;
+    page.on('dialog', (d) => {
+      asked.push(d.type() === 'beforeunload' ? 'beforeunload' : d.message());
+      void (accept ? d.accept() : d.dismiss());
+    });
+    await page.evaluate(() => history.back());
+    await expect.poll(() => asked).toEqual([DISCARD]);
+    await expect(page).toHaveURL(editUrl);
+    await expect(page.getByRole('button', { name: 'Remove Weather' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+    // a reload that is cancelled keeps the draft
+    await page.evaluate(() => location.reload());
+    await expect.poll(() => asked).toEqual([DISCARD, 'beforeunload']);
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+    accept = true;
+    await page.evaluate(() => history.back());
+    await expect(page).not.toHaveURL(/edit=1/);
+    await expect(titles(page)).toHaveCount(5);
+    expect(asked).toEqual([DISCARD, 'beforeunload', DISCARD]);
   });
 });

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { DashboardPage } from './DashboardPage';
 
@@ -35,14 +35,18 @@ vi.mock('@/shared/library/useLibrary', () => ({
 vi.mock('@/app/auth', () => ({ useAuth: () => ({ can: () => true, status: 'authenticated' }) }));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 
-const mount = (docId: string, url = '/') =>
-  render(
+// a data router: the page's leave guard (useBlocker) needs one
+const mount = (docId: string, url = '/') => {
+  const router = createMemoryRouter([{ path: '/', element: <DashboardPage docId={docId} /> }], {
+    initialEntries: [url],
+  });
+  const view = render(
     <QueryClientProvider client={qc()}>
-      <MemoryRouter initialEntries={[url]}>
-        <DashboardPage docId={docId} />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return Object.assign(view, { router });
+};
 
 describe('DashboardPage', () => {
   it('a stored dashboard shows the Private line and an enabled card Edit', () => {
@@ -85,13 +89,8 @@ describe('save conflicts and revision', () => {
   it('sends the revision the draft started from, not a later one', () => {
     const view = makeDirty();
     current = { ...item('private'), revision: 5 };
-    view.rerender(
-      <QueryClientProvider client={qc()}>
-        <MemoryRouter initialEntries={['/?edit=1']}>
-          <DashboardPage docId="u-1" />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
+    // a navigation that stays on the edit page renders it again, with the newer item
+    act(() => void view.router.navigate('/?edit=1&again=1'));
     lib.mutate.mockReset();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ id: 'u-1', revision: 1 });

@@ -19,6 +19,7 @@ import { editDeniedReason, isSystemDocId, privateLine } from './model';
 import '../../edit/edit.css';
 import './page.css';
 import { useOneAtATime } from '@/shared/lib/useOneAtATime';
+import { DISCARD_TEXT, useLeaveGuard } from './useLeaveGuard';
 
 const sameDoc = (a: DashboardDoc, b: DashboardDoc) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -66,11 +67,22 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const editing = wantsEdit && draft !== null;
   if (wantsEdit && session === null && doc && item)
     setSession({ doc, base: doc, revision: item.revision });
+  // Out of edit mode by the URL (Back, the same library row): nothing of the last edit stays behind.
+  // An unsaved draft gets here only after the leave guard asked.
+  if (params.get('edit') !== '1' && (session !== null || form !== null)) {
+    setSession(null);
+    setForm(null);
+    setError(null);
+    setConflictRev(undefined);
+  }
+  const unsaved = session !== null && !sameDoc(session.doc, session.base);
+  const release = useLeaveGuard(unsaved, docId);
 
   if (q.isError || (item && !doc)) return <DashboardLoadError error={q.error} />;
   if (!doc || !item) return null;
 
   const leave = () => {
+    release();
     setSession(null);
     setForm(null);
     setError(null);
@@ -79,7 +91,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     next.delete('edit');
     setParams(next, { replace: true });
   };
-  const dirty = editing && !sameDoc(session!.doc, session!.base);
+  const dirty = editing && unsaved;
   const save = () => {
     if (!session) return;
     setError(null);
@@ -158,7 +170,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
             </Button>
             <Button
               onClick={() => {
-                if (!dirty || window.confirm('Discard your unsaved changes?')) leave();
+                if (!dirty || window.confirm(DISCARD_TEXT)) leave();
               }}
             >
               Cancel editing

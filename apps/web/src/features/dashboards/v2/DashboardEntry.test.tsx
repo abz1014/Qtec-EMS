@@ -61,6 +61,9 @@ interface Put {
   gadgets: string[];
 }
 let puts: Put[];
+let putStatus: number | null;
+const asked = vi.fn((_text?: string) => true);
+const QUESTION = 'Discard your unsaved changes?';
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
@@ -75,12 +78,21 @@ class NoopEventSource {
 beforeEach(() => {
   items = { [A]: stored(A, 'Dashboard A', 'Alpha'), [B]: stored(B, 'Dashboard B', 'Beta') };
   puts = [];
+  putStatus = null;
+  asked.mockReset().mockReturnValue(true);
+  vi.stubGlobal('confirm', asked);
   vi.stubGlobal('EventSource', NoopEventSource);
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const p = new URL(String(input), 'http://localhost').pathname;
       if (p.endsWith('/auth/me')) return json(ME);
+      if (p.endsWith('/library/items') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { name: string };
+        const id = 'cccccccc-0000-4000-8000-000000000003';
+        items[id] = { ...stored(id, body.name, 'Gamma'), scope: 'shared' };
+        return json(items[id], 201);
+      }
       if (p.endsWith('/sites')) return json([{ id: 's1', name: 'Demo Plant' }]);
       if (p.endsWith('/hierarchy'))
         return json({ siteId: 's1', revision: 0, nodes: [], unassigned: [], retired: [] });
@@ -94,7 +106,12 @@ beforeEach(() => {
       if (m) {
         const item = items[m[1]!];
         if (!item) return json({ statusCode: 404 }, 404);
+        if (init?.method === 'DELETE') {
+          delete items[m[1]!];
+          return new Response(null, { status: 204 });
+        }
         if ((init?.method ?? 'GET') !== 'PUT') return json(item);
+        if (putStatus) return json({ statusCode: putStatus }, putStatus);
         const ifMatch = new Headers(init?.headers).get('If-Match');
         const { doc } = JSON.parse(String(init?.body)) as { doc: (typeof item)['doc'] };
         const gadgets = doc.gadgets.map((g) => g.title);
@@ -144,10 +161,30 @@ const saveButton = () => screen.getByRole('button', { name: 'Save' });
 const removeGadget = (title: string) =>
   fireEvent.click(screen.getByRole('button', { name: `Remove ${title}` }));
 
+const library = () => screen.getByRole('complementary', { name: 'Library' });
+const openRow = async (name: string) =>
+  fireEvent.click(await within(library()).findByRole('link', { name: new RegExp(name) }));
+const rowMenu = async (name: string, entry: RegExp | string) => {
+  fireEvent.click(within(library()).getByRole('button', { name: `More actions for ${name}` }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: entry }));
+};
+const toolbar = () => screen.queryByRole('toolbar', { name: 'Dashboard actions' });
+const here = (router: ReturnType<typeof renderAt>) =>
+  `${router.state.location.pathname}${router.state.location.search}`;
+const askedOnce = () => {
+  expect(asked).toHaveBeenCalledTimes(1);
+  expect(asked).toHaveBeenCalledWith(QUESTION);
+};
+const unloadStopped = () => {
+  const e = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+
 /** Click B in the library panel, then Edit in its row menu. */
 async function openBAndEdit() {
-  const panel = screen.getByRole('complementary', { name: 'Library' });
-  fireEvent.click(await within(panel).findByRole('link', { name: /Dashboard B/ }));
+  const panel = library();
+  await openRow('Dashboard B');
   await screen.findByText('Beta 1');
   expect(screen.queryByRole('toolbar', { name: 'Dashboard actions' })).toBeNull();
   fireEvent.click(within(panel).getByRole('button', { name: 'More actions for Dashboard B' }));
@@ -167,6 +204,7 @@ describe('an unsaved edit does not follow to another dashboard', () => {
   it('same revision: B edits and saves its own document, never A', async () => {
     const router = await editAWithoutSaving();
     await openBAndEdit();
+    askedOnce();
     expect(router.state.location.pathname).toBe(`/dashboards/my/${B}`);
     expect
       .soft(editList(), 'gadgets offered for editing on B')
@@ -196,6 +234,7 @@ describe('an unsaved edit does not follow to another dashboard', () => {
     items[B]!.revision = 4;
     await editAWithoutSaving();
     await openBAndEdit();
+    askedOnce();
     expect
       .soft(editList(), 'gadgets offered for editing on B')
       .toEqual(['Beta 1', 'Beta 2', 'Beta 3']);
@@ -218,5 +257,197 @@ describe('an unsaved edit does not follow to another dashboard', () => {
     await screen.findByRole('toolbar', { name: 'Dashboard actions' });
     await openBAndEdit();
     expect(editList()).toEqual(['Beta 1', 'Beta 2', 'Beta 3']);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+// Straight from one editor into the other: the URL never leaves edit mode, so only the page per
+// dashboard keeps the two apart.
+describe("Edit on B's row menu while A's editor is open", () => {
+  it.each([
+    ['with an unsaved change', true],
+    ['with no change', false],
+  ])('%s: B edits and saves its own document', async (_what, change) => {
+    const router = renderAt(`/dashboards/my/${A}?ui=v2&edit=1`);
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    if (change) removeGadget('Alpha 3');
+    await within(library()).findByRole('link', { name: /Dashboard B/ });
+    await rowMenu('Dashboard B', 'Edit');
+    await screen.findByRole('button', { name: 'Remove Beta 2' });
+    expect(here(router)).toBe(`/dashboards/my/${B}?edit=1`);
+    expect(editList()).toEqual(['Beta 1', 'Beta 2', 'Beta 3']);
+    expect(asked).toHaveBeenCalledTimes(change ? 1 : 0);
+    removeGadget('Beta 2');
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ id: B, ifMatch: '1', docId: B, gadgets: ['Beta 1', 'Beta 3'] });
+  });
+});
+
+describe('leaving an unsaved edit asks first', () => {
+  const A_EDIT = `/dashboards/my/${A}?ui=v2&edit=1`;
+  const keptDraft = (router: ReturnType<typeof renderAt>) => {
+    askedOnce();
+    expect(here(router)).toBe(A_EDIT);
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    expect(saveButton()).toBeEnabled();
+  };
+
+  it.each([
+    ['another library row', () => openRow('Dashboard B')],
+    ['the same library row (same path, no edit=1)', () => openRow('Dashboard A')],
+    ['a top tab', async () => fireEvent.click(screen.getByRole('link', { name: 'TRENDS' }))],
+    ['Home', async () => fireEvent.click(screen.getByRole('button', { name: 'Home' }))],
+  ])('Cancel on %s keeps the draft and the URL', async (_what, move) => {
+    const router = await editAWithoutSaving();
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await move();
+    });
+    keptDraft(router);
+  });
+
+  it('Cancel after "Copy to Shared Dashboards" stays on the draft', async () => {
+    const router = await editAWithoutSaving();
+    asked.mockReturnValue(false);
+    await rowMenu('Dashboard B', 'Copy to Shared Dashboards');
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    keptDraft(router);
+  });
+
+  it('OK drops the draft: A then shows its stored version', async () => {
+    const router = await editAWithoutSaving();
+    await openRow('Dashboard B');
+    await screen.findByText('Beta 1');
+    await openRow('Dashboard A');
+    await screen.findByText('Alpha 3');
+    expect(toolbar()).toBeNull();
+    await rowMenu('Dashboard A', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2', 'Alpha 3']);
+    expect(here(router)).toBe(`/dashboards/my/${A}?edit=1`);
+    askedOnce();
+  });
+
+  it('OK on the same row drops the draft, also without a new page', async () => {
+    await editAWithoutSaving();
+    await openRow('Dashboard A');
+    await screen.findByText('Alpha 3');
+    expect(toolbar()).toBeNull();
+    await rowMenu('Dashboard A', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2', 'Alpha 3']);
+    askedOnce();
+  });
+
+  it('browser Back asks: Cancel keeps the draft, OK leaves it', async () => {
+    const router = renderAt(`/dashboards/my/${A}?ui=v2`);
+    await screen.findByText('Alpha 3');
+    await rowMenu('Dashboard A', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    removeGadget('Alpha 3');
+
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    askedOnce();
+    expect(here(router)).toBe(`/dashboards/my/${A}?edit=1`);
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+
+    asked.mockReset().mockReturnValue(true);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    await screen.findByText('Alpha 3');
+    expect(here(router)).toBe(`/dashboards/my/${A}?ui=v2`);
+    expect(toolbar()).toBeNull();
+    askedOnce();
+  });
+
+  it('Back with an open, not applied gadget form and no change closes the form', async () => {
+    const router = renderAt(`/dashboards/my/${A}?ui=v2`);
+    await screen.findByText('Alpha 3');
+    await rowMenu('Dashboard A', 'Edit');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Alpha 1' }));
+    await screen.findByRole('dialog', { name: 'Edit gadget' });
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('after Save, leaving asks nothing', async () => {
+    const router = await editAWithoutSaving();
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(unloadStopped()).toBe(false);
+    await openRow('Dashboard B');
+    await screen.findByText('Beta 1');
+    expect(here(router)).toBe(`/dashboards/my/${B}`);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('Cancel editing asks once', async () => {
+    const router = await editAWithoutSaving();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    });
+    expect(toolbar()).toBeNull();
+    expect(here(router)).toBe(`/dashboards/my/${A}?ui=v2`);
+    askedOnce();
+  });
+
+  it('a session that ended goes to /login without a question', async () => {
+    const router = await editAWithoutSaving();
+    putStatus = 401;
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(toolbar()).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('a navigation to /login is never held back', async () => {
+    const router = await editAWithoutSaving();
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await router.navigate('/login');
+    });
+    expect(asked).not.toHaveBeenCalled();
+    expect(toolbar()).toBeNull();
+  });
+
+  it('reload or tab close is warned only while there are unsaved changes', async () => {
+    renderAt(A_EDIT);
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    expect(unloadStopped()).toBe(false);
+    removeGadget('Alpha 3');
+    expect(unloadStopped()).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }));
+    });
+    expect(unloadStopped()).toBe(false);
+  });
+
+  it('deleting the open dashboard goes to the next one without a second question', async () => {
+    const router = await editAWithoutSaving();
+    asked.mockReturnValue(false);
+    await rowMenu('Dashboard A', 'Delete');
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+      );
+    });
+    await screen.findByText('Beta 1');
+    expect(here(router)).toBe(`/dashboards/my/${B}`);
+    expect(asked).not.toHaveBeenCalled();
+    expect(unloadStopped()).toBe(false);
   });
 });
