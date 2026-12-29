@@ -20,7 +20,7 @@ import {
   type OneLineModel,
   type Spot,
 } from './layout';
-import { breakerNames, busTitleText, supplyLines, transformerLines } from './labels';
+import { breakerNames, busTitleText, NO_SUPPLY, supplyLines, transformerLines } from './labels';
 import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
 const M = MEASURES.m;
 import { flat, tree, twoBranch } from './testTree';
@@ -639,15 +639,15 @@ describe('sources that feed one bus', () => {
     expect(needs(o).h).toBeLessThanOrEqual(PICTURE_CARD.h);
   });
 
-  it('gives two branches with loads a bus each, the source without loads too', () => {
+  it('joins solar and generator to the utility also when several of them have loads', () => {
     const h = plant(2);
     const nodes = [
       ...h.nodes,
       { ...h.nodes.find((n) => n.id === 'm1')!, id: 'p1', deviceId: 'd-p1', parentId: 'pv' },
     ];
     const o = layoutOneLine({ ...h, nodes }, PICTURE_CARD);
-    expect(o.groups.map((g) => g.items.map((i) => i.id))).toEqual([['m1', 'm2'], ['p1'], []]);
-    expect(o.meterDeviceIds).toEqual(['d-inc', 'd-m1', 'd-m2', 'd-pvm', 'd-p1', 'd-genm']);
+    expect(o.groups.map((g) => g.items.map((i) => i.id))).toEqual([['m1', 'm2', 'p1']]);
+    expect(o.meterDeviceIds).toEqual(['d-inc', 'd-pvm', 'd-genm', 'd-m1', 'd-m2', 'd-p1']);
     expect(layoutOneLine(twoBranch(2, 2)).groups).toHaveLength(2);
   });
 
@@ -717,4 +717,196 @@ it('the bus of the loose meters is as wide as its title "Supply not set, 396 V"'
   expect(g.busX2 - g.busX1).toBeGreaterThanOrEqual(
     nameWidth('Supply not set, 396 V', MEASURES[o.size].srcFont) - 0.001, // rounding of x2 - x1
   );
+});
+
+/* ---------------- which sources share a bus: the structure decides, never which meters are drawn ------------- */
+
+interface Source {
+  id: string;
+  type?: 'solar' | 'generator';
+  /** transformers under it; each gets its own main meter and loads */
+  tx?: number;
+  /** loads of each of its branches */
+  loads?: number;
+}
+
+/** Supplies with a main meter per branch, and `loose` meters directly under the site. */
+function site(sources: Source[], loose = 0) {
+  const s: Spec = [{ id: 'site', parent: null, kind: 'site' }];
+  const branch = (parent: string, loads: number) => {
+    s.push({ id: `${parent}-main`, parent, kind: 'meter', total: true });
+    for (let i = 1; i <= loads; i += 1)
+      s.push({ id: `${parent}-load${i}`, parent, kind: 'meter', name: `Load ${i}` });
+  };
+  for (const { id, tx = 0, loads = 0 } of sources) {
+    s.push({ id, parent: 'site', kind: 'supply' });
+    if (!tx) branch(id, loads);
+    for (let t = 1; t <= tx; t += 1) {
+      s.push({ id: `${id}t${t}`, parent: id, kind: 'transformer', name: `TX ${id}${t}` });
+      branch(`${id}t${t}`, loads);
+    }
+  }
+  for (let i = 1; i <= loose; i += 1) s.push({ id: `free${i}`, parent: 'site', kind: 'meter' });
+  const h = tree(s);
+  const type = new Map(sources.map((x) => [x.id, x.type]));
+  return {
+    ...h,
+    nodes: h.nodes.map((n) => (type.get(n.id) ? { ...n, supplyType: type.get(n.id) } : n)),
+  };
+}
+
+const busesOf = (o: OneLineModel) => o.groups.map((g) => g.branches.map((b) => b.key));
+const solar = (more: Partial<Source> = {}): Source => ({ id: 'pv', type: 'solar', ...more });
+const diesel = (more: Partial<Source> = {}): Source => ({ id: 'gen', type: 'generator', ...more });
+
+const BUSES: [string, ReturnType<typeof site>, string[][]][] = [
+  ['two utilities, one loaded', site([{ id: 'u', loads: 2 }, { id: 'v' }]), [['u'], ['v']]],
+  ['two utilities, none loaded', site([{ id: 'u' }, { id: 'v' }]), [['u'], ['v']]],
+  ['two utility transformers, none loaded', site([{ id: 'u', tx: 2 }]), [['u/ut1'], ['u/ut2']]],
+  [
+    'utility, solar and generator, each with a transformer, none loaded',
+    site([{ id: 'u', tx: 1 }, solar({ tx: 1 }), diesel({ tx: 1 })]),
+    [['u/ut1', 'pv/pvt1', 'gen/gent1']],
+  ],
+  [
+    'the same, loads under two of them',
+    site([{ id: 'u', tx: 1, loads: 2 }, solar({ tx: 1, loads: 2 }), diesel({ tx: 1 })]),
+    [['u/ut1', 'pv/pvt1', 'gen/gent1']],
+  ],
+  [
+    'the same, loads under all three',
+    site([{ id: 'u', tx: 1, loads: 2 }, solar({ tx: 1, loads: 2 }), diesel({ tx: 1, loads: 2 })]),
+    [['u/ut1', 'pv/pvt1', 'gen/gent1']],
+  ],
+  [
+    'two utilities and solar',
+    site([{ id: 'u', loads: 2 }, { id: 'v' }, solar()]),
+    [['u'], ['v'], ['pv']],
+  ],
+  [
+    'two utility transformers and solar',
+    site([{ id: 'u', tx: 2, loads: 1 }, solar({ loads: 1 })]),
+    [['u/ut1'], ['u/ut2'], ['pv']],
+  ],
+  [
+    'solar and generator without a utility',
+    site([solar({ loads: 2 }), diesel()]),
+    [['pv'], ['gen']],
+  ],
+  ['solar and generator without a utility or loads', site([solar(), diesel()]), [['pv'], ['gen']]],
+  ['solar alone and loose meters', site([solar({ tx: 1 })], 2), [['pv/pvt1', 'site']]],
+  [
+    'loose meters beside a loaded utility',
+    site([{ id: 'u', tx: 1, loads: 2 }], 2),
+    [['u/ut1'], ['site']],
+  ],
+  ['loose meters beside an unloaded utility', site([{ id: 'u', tx: 1 }], 2), [['u/ut1', 'site']]],
+  [
+    'loose meters beside an unloaded utility and loaded solar',
+    site([{ id: 'u', tx: 1 }, solar({ tx: 1, loads: 2 })], 2),
+    [['u/ut1', 'pv/pvt1'], ['site']],
+  ],
+  [
+    'loose meters beside two unloaded utilities',
+    site(
+      [
+        { id: 'u', tx: 1 },
+        { id: 'v', tx: 1 },
+      ],
+      2,
+    ),
+    [['u/ut1'], ['v/vt1'], ['site']],
+  ],
+  ['loose meters alone', site([], 3), [['site']]],
+];
+
+describe('which sources share a bus', () => {
+  it.each(BUSES)('%s', (_name, h, buses) => {
+    for (const size of ['l', 'm', 's'] as const)
+      expect(busesOf(arrangeOneLine(h, { size, head: 'stacked', rows: 1 })), size).toEqual(buses);
+  });
+
+  it.each(BUSES)('%s: switching meters off changes no bus', (_name, h, buses) => {
+    const branches = buses.flat().filter((key) => key !== 'site');
+    const off = (ids: string[]) => ({
+      ...h,
+      retired: ids.map((id) => ({ id: `d-${id}`, name: id, enabled: false, nodeId: id })),
+    });
+    for (const key of branches) {
+      const parent = key.split('/').at(-1)!;
+      const loads = h.nodes.filter((n) => n.parentId === parent && n.id.includes('-load'));
+      for (const ids of [loads.map((n) => n.id), [`${parent}-main`]])
+        expect(busesOf(layoutOneLine(off(ids))), `${ids}`).toEqual(buses);
+    }
+    // all of them at once: only loose meters, when they are all off, are gone
+    const all = h.nodes.filter((n) => n.kind === 'meter' && !n.id.startsWith('free'));
+    if (branches.length) expect(busesOf(layoutOneLine(off(all.map((n) => n.id))))).toEqual(buses);
+  });
+
+  it('names a common bus beside the loose meters after the utility’s transformer', () => {
+    const o = layoutOneLine(site([{ id: 'u', tx: 1 }, solar({ tx: 1, loads: 2 })], 2));
+    expect(o.groups.map((g) => g.named)).toEqual(['TX u1', NO_SUPPLY]);
+    expect(layoutOneLine(site([{ id: 'u', tx: 1 }, solar()])).groups[0]!.named).toBeNull();
+  });
+
+  const several = site(
+    [{ id: 'u', tx: 1, loads: 3 }, solar({ tx: 1, loads: 4 }), diesel({ loads: 2 })],
+    0,
+  );
+  const beside = site([{ id: 'u', tx: 1 }, solar({ tx: 1, loads: 3 }), diesel({ tx: 1 })], 3);
+
+  it('hangs the loads of every branch from the common bus, in the order of Setup', () => {
+    for (const size of ['l', 'm', 's'] as const) {
+      const o = arrangeOneLine(several, { size, head: 'stacked', rows: 1 });
+      const [g] = o.groups;
+      const loads = ['ut1', 'pvt1', 'gen'].map((p) =>
+        several.nodes.filter((n) => n.parentId === p && n.id.includes('-load')).map((n) => n.id),
+      );
+      expect(
+        g!.branches.map((b) => b.items.map((i) => i.id)),
+        size,
+      ).toEqual(loads);
+      expect(g!.branches.map((b) => b.roots.map((i) => i.id))).toEqual(loads);
+      expect(g!.items.map((i) => i.id)).toEqual(loads.flat());
+      for (const [i, it] of g!.items.entries()) {
+        expect(it.cx).toBeGreaterThanOrEqual(g!.busX1);
+        expect(it.cx).toBeLessThanOrEqual(g!.busX2);
+        if (i)
+          expect(it.x0).toBeGreaterThanOrEqual(g!.items[i - 1]!.x0 + g!.items[i - 1]!.w - 0.001);
+      }
+      // without a main meter a branch's total is its own loads only
+      const own = arrangeOneLine(
+        {
+          ...several,
+          retired: [{ id: 'd-pvt1-main', name: 'x', enabled: false, nodeId: 'pvt1-main' }],
+        },
+        { size, head: 'stacked', rows: 1 },
+      );
+      expect(own.branches[1]!.totalDeviceIds).toEqual(loads[1]!.map((id) => `d-${id}`));
+    }
+  });
+
+  it('gives the wires of wrapped columns to their own branch', () => {
+    const o = arrangeOneLine(several, { size: 'm', head: 'stacked', rows: 2 });
+    expect(new Set(o.wires.map((w) => w.owner))).toEqual(new Set(['u/ut1', 'pv/pvt1', 'gen']));
+    expect(new Set(o.wires.map((w) => w.key)).size).toBe(o.wires.length);
+  });
+
+  it.each([
+    ['several loaded branches on one bus', several],
+    ['a common bus and the loose meters beside it', beside],
+  ])('%s: nothing lies on anything, and the second bus stands right of the first', (_name, h) => {
+    for (const size of ['l', 'm', 's'] as const)
+      for (const head of ['stacked', 'beside'] as const)
+        for (const rows of [1, 2]) {
+          if (size === 'l' && (head === 'beside' || rows > 1)) continue;
+          const o = arrangeOneLine(h, { size, head, rows });
+          const at = `${size} ${head} ${rows}`;
+          expect(overlaps(o), at).toEqual([]);
+          expect(plateClashes(o), at).toEqual([]);
+          o.groups.slice(1).forEach((g, i) => {
+            expect(g.busX1, at).toBeGreaterThan(o.groups[i]!.busX2);
+          });
+        }
+  });
 });

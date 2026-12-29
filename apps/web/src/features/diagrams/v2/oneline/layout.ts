@@ -676,12 +676,37 @@ function branchSpecs(idx: HierarchyIndex): BranchSpec[] {
   return out;
 }
 
+/**
+ * Which branches share a bus. Only the structure decides, never which meters are drawn, so that switching meters
+ * off moves nothing (owner). Solar and generator join the one utility branch; two utility branches (supplies or
+ * transformers) each keep their own bus, and then so does every other source. Loose meters join only where
+ * that leaves one bus with no loads stored in Setup. A common bus is first, the loose meters last.
+ */
+function busesOf(plans: Plan[]): Plan[][] {
+  const sources = plans.filter((p) => p.spec.supply);
+  const loose = plans.filter((p) => !p.spec.supply);
+  const utilities = sources.filter((p) => kindOf(p) === 'utility').length;
+  const buses = utilities === 1 ? [sources] : sources.map((p) => [p]);
+  if (!sources.length) return [loose];
+  if (!loose.length) return buses;
+  // a retired meter counts: the main meter alone does not
+  const hasLoads = (p: Plan) => {
+    const total = p.spec.kids.find((k) => k.kind === 'meter' && k.isTotal);
+    return p.spec.kids.some((k) => k !== total && !isNonMeteredKind(k.kind));
+  };
+  return buses.length === 1 && !buses[0]!.some(hasLoads)
+    ? [[...buses[0]!, ...loose]]
+    : [...buses, loose];
+}
+
 /** y of the bus where nothing stands above it. */
 export const BARE_BUS_Y = 12;
 
 /** Height of a source's picture beside its main meter, against the plate's; least width of a text column there. */
 const BESIDE_PICTURE = 0.62;
 const BESIDE_COLUMN = 104;
+
+const kindOf = (p: Pick<Plan, 'spec'>) => (p.spec.supply ? supplyKind(p.spec.supply) : null);
 
 /** One branch before it has a place: what it holds, and how far its head reaches from the main meter's line. */
 interface Plan {
@@ -929,11 +954,28 @@ function placeLoads(drawn: DrawNode[], start: number, y: number, owner: string, 
 
 type Loads = ReturnType<typeof placeLoads>;
 
+/** Several branches' loads as one run under their bus. */
+const joined = (all: Loads[]) => ({
+  placed: all.flatMap((l) => l.placed),
+  items: all.flatMap((l) => l.items),
+  end: Math.max(0, ...all.map((l) => l.end)),
+});
+
+/** The loads of each plan, one branch after the other from `start`. */
+function placeRow(loaded: Plan[], start: number, y: number, ctx: Ctx) {
+  let x = start;
+  return loaded.map((p) => {
+    const l = placeLoads(p.drawn, x, y, p.spec.key, ctx);
+    x = l.end;
+    return l;
+  });
+}
+
 /**
  * Where nothing is above the bus its title stands under it: the leftmost x it must end before, being the first
  * drop with its breaker or a plate of wrapped columns, which stands high.
  */
-const underTitle = (l: Loads, m: Measures) =>
+const underTitle = (l: Pick<Loads, 'placed' | 'items'>, m: Measures) =>
   Math.min(
     l.placed[0]!.first,
     ...l.items.filter((i) => i.side).map((i) => i.cx - m.plateW / 2 + 12 * m.breakerK),
@@ -987,16 +1029,27 @@ function ownBus(
   return { plans: [{ plan, cx, x0, x1, loads }], busX1, busX2, named, right: x1 };
 }
 
-/** The bus that every branch feeds: sources in a row over the loads, the narrower centred over the wider. */
-function sharedBus(plans: Plan[], labelW: number, bare: boolean, y: number, ctx: Ctx): Bus {
+/**
+ * A bus that several branches feed (or the only branch): sources in a row over the loads, the narrower centred
+ * over the wider; the loads branch by branch.
+ */
+function sharedBus(
+  plans: Plan[],
+  labelW: number,
+  named: string | null,
+  bare: boolean,
+  y: number,
+  ctx: Ctx,
+): Bus {
   const { m } = ctx;
-  const loaded = plans.find((p) => p.drawn.length) ?? null;
+  const loaded = plans.filter((p) => p.drawn.length);
   const sources = plans.filter((p) => p.hasHead);
-  const probe = loaded ? placeLoads(loaded.drawn, 0, y, loaded.spec.key, ctx) : null;
-  const widths = probe ? parts(loaded!.drawn, y, loaded!.spec.key, { ...ctx, wires: [] }) : [];
+  const probe = joined(placeRow(loaded, 0, y, ctx));
+  const widths = loaded.flatMap((p) => parts(p.drawn, y, p.spec.key, { ...ctx, wires: [] }));
   const loadsW = widths.reduce((a, p) => a + p.w, 0);
   let cxs: number[];
-  let loads: Loads | null = null;
+  // one per entry of `loaded`
+  let loads: Loads[] = [];
   let width = 0;
   let loadsAt = 0;
   if (ctx.m === MEASURES.l) {
@@ -1026,23 +1079,25 @@ function sharedBus(plans: Plan[], labelW: number, bare: boolean, y: number, ctx:
     }
     cxs = sources.map((_, i) => (width * (i + 0.5)) / n);
     // each column grows by half a unit of the first drop's place for a unit of width
-    for (let pass = 0; loaded && pass < 2; pass += 1) {
+    for (let pass = 0; loaded.length && pass < 2; pass += 1) {
       const extra = (width - loadsW) / widths.length;
       let x = extra / 2;
-      const own: Ctx = { ...ctx, wires: [] };
-      const placed = parts(loaded.drawn, y, loaded.spec.key, own).map((p) => {
-        const r = p.put(x);
-        x += p.w + extra;
-        return r;
+      loads = loaded.map((plan) => {
+        const own: Ctx = { ...ctx, wires: [] };
+        const placed = parts(plan.drawn, y, plan.spec.key, own).map((p) => {
+          const r = p.put(x);
+          x += p.w + extra;
+          return r;
+        });
+        return {
+          placed,
+          items: placed.flatMap((r) => r.items),
+          roots: placed.flatMap((r) => childrenOf(r.items)),
+          wires: own.wires,
+          end: width,
+        };
       });
-      loads = {
-        placed,
-        items: placed.flatMap((r) => r.items),
-        roots: placed.flatMap((r) => childrenOf(r.items)),
-        wires: own.wires,
-        end: width,
-      };
-      const short = bare ? m.pad + labelW + 6 - underTitle(loads, m) : 0;
+      const short = bare ? m.pad + labelW + 6 - underTitle(joined(loads), m) : 0;
       if (short <= 0) break;
       width += 2 * widths.length * short;
     }
@@ -1060,44 +1115,48 @@ function sharedBus(plans: Plan[], labelW: number, bare: boolean, y: number, ctx:
           end = Math.max(end, (rel[first]! + at) / 2 + sources[first]!.supplyRight);
       }
     });
-    const inner = Math.max(end, probe?.end ?? 0);
+    const inner = Math.max(end, probe.end);
     cxs = rel.map((x) => m.pad + (inner - end) / 2 + x);
-    loadsAt = m.pad + (inner - (probe?.end ?? 0)) / 2;
-    if (loaded) loads = placeLoads(loaded.drawn, loadsAt, y, loaded.spec.key, ctx);
+    loadsAt = m.pad + (inner - probe.end) / 2;
+    loads = placeRow(loaded, loadsAt, y, ctx);
   }
-  const first = loads?.placed[0]?.first;
-  const last = loads?.placed[loads.placed.length - 1]?.last;
+  let row = joined(loads);
+  const first = row.placed[0]?.first;
+  const last = row.placed[row.placed.length - 1]?.last;
   let busX1: number;
   let busX2: number;
   if (ctx.m === MEASURES.l) {
     busX1 = m.pad;
     busX2 = width - m.pad;
   } else {
-    const things = [...cxs, ...(loads?.placed.length ? [first!, last!] : [])];
+    const things = [...cxs, ...(row.placed.length ? [first!, last!] : [])];
     const anchor = sources.length
       ? cxs[0]!
-      : bare && loads?.placed.length
-        ? underTitle(loads, m)
+      : bare && row.placed.length
+        ? underTitle(row, m)
         : Infinity;
     busX1 = Math.min(...things, anchor - 6 - labelW);
     busX2 = Math.max(...things, busX1 + labelW);
   }
   // a title that reaches past the left edge moves everything right
   const shift = Math.max(0, m.pad - busX1);
-  if (shift > 0 && loaded)
-    loads = placeLoads(loaded.drawn, loadsAt + shift, y, loaded.spec.key, ctx);
+  if (shift > 0) {
+    loads = placeRow(loaded, loadsAt + shift, y, ctx);
+    row = joined(loads);
+  }
   cxs = cxs.map((x) => x + shift);
   busX1 += shift;
   busX2 += shift;
   const placedPlans = plans.map((plan) => {
     const i = sources.indexOf(plan);
-    const cx = i >= 0 ? cxs[i]! : (loads?.placed[0]?.main ?? busX1);
+    const own = loads[loaded.indexOf(plan)] ?? null;
+    const cx = i >= 0 ? cxs[i]! : (own?.placed[0]?.main ?? busX1);
     return {
       plan,
       cx,
       x0: cx - plan.left,
       x1: cx + plan.right,
-      loads: plan === loaded ? loads : null,
+      loads: own,
     };
   });
   // the name of a picture that several branches share ends right of their middle (size L: inside `width`)
@@ -1111,11 +1170,11 @@ function sharedBus(plans: Plan[], labelW: number, bare: boolean, y: number, ctx:
         );
   const right = Math.max(
     ctx.m === MEASURES.l ? width - m.pad : busX2,
-    loads?.end ?? 0,
+    row.end,
     ...placedPlans.map((p) => p.x1),
     ...shared,
   );
-  return { plans: placedPlans, busX1, busX2, named: null, right };
+  return { plans: placedPlans, busX1, busX2, named, right };
 }
 
 /** The drawing of one choice. `cardH` is used by rows 0 only. */
@@ -1192,33 +1251,37 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
   };
   if (plans.length === 0) return empty;
 
-  // one bus for the whole site unless two branches or more have loads of their own
-  const separate = plans.filter((p) => p.drawn.length > 0).length > 1;
+  const buses = busesOf(plans);
   const ctx: Ctx = { m, colsFor, wires: [] };
-  const buses: Bus[] = [];
+  const laid: Bus[] = [];
   const titleW = (named: string | null) => nameWidth(busTitleText(396, named), m.srcFont);
-  if (separate) {
-    let x: number = m.pad;
-    const placedCx = new Map<HierarchyNode, number[]>();
-    for (const p of plans) {
-      const s = p.spec.supply;
-      const t = p.spec.transformer;
-      // a supply without a transformer keeps "Main"; meters under neither must not be called the main bus
-      const named = t ? clip(t.name, SRC_MAX) : s ? null : NO_SUPPLY;
+  let x: number = m.pad;
+  // the main-meter lines a supply already has, for the picture its branches share
+  const placedCx = new Map<HierarchyNode, number[]>();
+  for (const bus of buses) {
+    // one bus is the main bus; of several, each is named after its (first, on a common bus the utility's) branch
+    const main = bus.find((p) => kindOf(p) === 'utility') ?? bus[0]!;
+    const { supply: s, transformer: t } = main.spec;
+    // a supply without a transformer keeps "Main"; meters under neither must not be called the main bus
+    const named = buses.length === 1 ? null : t ? clip(t.name, SRC_MAX) : s ? null : NO_SUPPLY;
+    // a common bus comes first, so it starts at the left edge as `sharedBus` does
+    if (buses.length === 1 || bus.length > 1)
+      laid.push(sharedBus(bus, titleW(named), named, bare, busY, ctx));
+    else {
       const before = (s && placedCx.get(s)) || [];
-      const bus = ownBus(p, x, titleW(named), named, before, bare, busY, ctx);
-      if (s) placedCx.set(s, [...before, bus.plans[0]!.cx]);
-      buses.push(bus);
-      x = bus.right + m.branchGap;
+      const own = ownBus(main, x, titleW(named), named, before, bare, busY, ctx);
+      if (s) placedCx.set(s, [...before, own.plans[0]!.cx]);
+      laid.push(own);
     }
-  } else buses.push(sharedBus(plans, titleW(null), bare, busY, ctx));
+    x = laid[laid.length - 1]!.right + m.branchGap;
+  }
 
-  const cxOf = buses.flatMap((b) => b.plans);
+  const cxOf = laid.flatMap((b) => b.plans);
   const groups: OlGroup[] = [];
   let wires: OlWire[] = [];
   const meterDeviceIds: string[] = [];
   let maxH = 0;
-  for (const bus of buses) {
+  for (const bus of laid) {
     const branches = bus.plans.map(({ plan, cx, x0, x1, loads }): OlBranch => {
       const { spec, inc } = plan;
       const fed = cxOf.filter((o) => o.plan.spec.supply === spec.supply).map((o) => o.cx);
@@ -1270,7 +1333,7 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
       named: bus.named,
     });
   }
-  const width = Math.ceil(Math.max(...buses.map((b) => b.right)) + m.pad);
+  const width = Math.ceil(Math.max(...laid.map((b) => b.right)) + m.pad);
   // a standing main breaker's name ends before the next main breaker and its wire
   const heads = groups
     .flatMap((g) => g.branches)

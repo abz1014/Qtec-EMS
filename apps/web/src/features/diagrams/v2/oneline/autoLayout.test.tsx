@@ -12,7 +12,7 @@ import {
   type DiagramSize,
   type OneLineModel,
 } from './layout';
-import { breakerNames } from './labels';
+import { breakerNames, supplyKind } from './labels';
 import type { MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
 import {
@@ -63,7 +63,7 @@ function anyTree(seed: number): HierarchyResponse {
     main('site');
     fill('site', 0);
   }
-  // in half of the plants at most one branch has loads: then every source feeds one bus
+  // in half of the plants at most one branch has loads, so that both are met often
   const oneLoaded = r() < 0.5;
   let loaded = 0;
   const loads = (parent: string) => {
@@ -106,6 +106,38 @@ function anyTree(seed: number): HierarchyResponse {
     })),
   };
 }
+
+/**
+ * `anyTree` with meters directly under the site, now and then in an area too. Drawn from a generator of its own.
+ */
+function looseTree(seed: number): HierarchyResponse {
+  const h = anyTree(seed);
+  const q = random(Math.imul(seed, 69069) >>> 0);
+  const pick = (n: number) => Math.floor(q() * n);
+  const added: Spec[] = [];
+  for (let i = 1 + pick(4); i > 0; i -= 1)
+    added.push({ id: `free${i}`, parent: 'site', kind: 'meter', name: WORDS[pick(WORDS.length)]! });
+  if (q() < 0.3) {
+    added.push({ id: 'yard', parent: 'site', kind: 'area', name: WORDS[pick(WORDS.length)]! });
+    for (let i = 1 + pick(3); i > 0; i -= 1)
+      added.push({ id: `yard${i}`, parent: 'yard', kind: 'meter', name: 'Air' });
+  }
+  const nodes = tree(added).nodes.map((n, i) => ({
+    ...n,
+    sortOrder: h.nodes.length + i,
+    breakerName: `F${i + 1}`,
+  }));
+  return { ...h, nodes: [...h.nodes, ...nodes] };
+}
+
+/** Meters under the site stand by themselves only where every supply has a transformer. */
+const transformersOnly = (h: HierarchyResponse) => {
+  const supplies = h.nodes.filter((n) => n.kind === 'supply');
+  return (
+    supplies.length > 0 &&
+    supplies.every((s) => h.nodes.some((n) => n.parentId === s.id && n.kind === 'transformer'))
+  );
+};
 
 const NOW = Date.parse('2026-12-29T09:00:00Z');
 const alarm = (state: 'active' | 'cleared'): MeterBadge => ({
@@ -389,24 +421,17 @@ describe('the drawing of any tree on any card', () => {
     beside: 0,
     sharedBus: 0,
     severalBuses: 0,
+    severalLoaded: 0,
     noTransformer: 0,
     noLoads: 0,
   };
   const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
   const tags = { whole: 0, cut: 0, none: 0 };
   const visited = new Set<number>();
-  const check = (seed: number, bad: string[]) => {
-    const h = anyTree(seed);
+  /** Draws one plant and checks the drawing; nothing where the plant is empty. */
+  const check = (seed: number, h: HierarchyResponse, bad: string[], tally: typeof tags) => {
     const model = layoutOneLine(h, CARDS[seed % CARDS.length]!);
-    if (model.empty) return;
-    const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
-    sizes[model.size] += 1;
-    seen.wrapped += model.wires.length ? 1 : 0;
-    seen.beside += model.beside ? 1 : 0;
-    seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
-    seen.severalBuses += supplies > 1 && model.groups.length > 1 ? 1 : 0;
-    seen.noTransformer += model.branches.some((b) => b.supply && !b.transformer) ? 1 : 0;
-    seen.noLoads += supplies > 1 && model.items.length === 0 ? 1 : 0;
+    if (model.empty) return null;
     const { container, unmount } = render(element(model));
     const found = faults(model, svgOf(container));
     if (found.length)
@@ -418,16 +443,36 @@ describe('the drawing of any tree on any card', () => {
       const tag = b.nextElementSibling;
       const label = b.getAttribute('aria-label')!.replace(': position not monitored', '');
       const text = tag?.classList.contains('dg-tag') ? tag.textContent! : '';
-      if (!text) tags.none += 1;
-      else if (text === label) tags.whole += 1;
+      if (!text) tally.none += 1;
+      else if (text === label) tally.whole += 1;
       else {
         expect(text.endsWith('…') && label.startsWith(text.slice(0, -1)), text).toBe(true);
-        tags.cut += 1;
+        tally.cut += 1;
       }
       return label;
     });
     expect(said.filter((n) => n !== 'Breaker').sort()).toEqual([...names.values()].sort());
     unmount();
+    return model;
+  };
+  const count = (seed: number, bad: string[]) => {
+    const h = anyTree(seed);
+    const model = check(seed, h, bad, tags);
+    if (!model) return;
+    const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
+    sizes[model.size] += 1;
+    seen.wrapped += model.wires.length ? 1 : 0;
+    seen.beside += model.beside ? 1 : 0;
+    seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
+    seen.severalBuses += supplies > 1 && model.groups.length > 1 ? 1 : 0;
+    // the loads of two branches or more hanging from one bus
+    seen.severalLoaded += model.groups.some(
+      (g) => g.branches.filter((b) => b.items.length).length > 1,
+    )
+      ? 1
+      : 0;
+    seen.noTransformer += model.branches.some((b) => b.supply && !b.transformer) ? 1 : 0;
+    seen.noLoads += supplies > 1 && model.items.length === 0 ? 1 : 0;
   };
 
   it.each(BLOCKS)(
@@ -435,7 +480,7 @@ describe('the drawing of any tree on any card', () => {
     async (from, to) => {
       const bad: string[] = [];
       for (let seed = from!; seed <= to!; seed += 1) {
-        check(seed, bad);
+        count(seed, bad);
         visited.add(seed);
         await breathe();
       }
@@ -449,6 +494,44 @@ describe('the drawing of any tree on any card', () => {
     expect(seen.wrapped).toBeGreaterThan(50);
     for (const [shape, count] of Object.entries(seen)) expect(count, shape).toBeGreaterThan(0);
     for (const [size, count] of Object.entries(sizes)) expect(count, size).toBeGreaterThan(0);
+  });
+
+  // the 300 have no meter directly under the site beside supplies
+  const LOOSE: number[] = [];
+  for (let seed = 1001; LOOSE.length < 100; seed += 1)
+    if (transformersOnly(anyTree(seed))) LOOSE.push(seed);
+  const loose = { besideCommon: 0, besideUtilities: 0, joined: 0 };
+  const looseTags = { whole: 0, cut: 0, none: 0 };
+  const looseVisited = new Set<number>();
+
+  it.each(BLOCKS.slice(0, LOOSE.length / BLOCK))(
+    'has no fault with meters under the site beside supplies, in random trees %i to %i of those',
+    async (from, to) => {
+      const bad: string[] = [];
+      for (const seed of LOOSE.slice(from! - 1, to!)) {
+        const model = check(seed, looseTree(seed), bad, looseTags)!;
+        const alone = model.groups.some((g) => g.branches.every((b) => !b.supply));
+        const utilities = model.groups.filter((g) =>
+          g.branches.some((b) => b.supply && supplyKind(b.supply) === 'utility'),
+        );
+        const common = model.groups.some((g) => g.branches.filter((b) => b.supply).length > 1);
+        loose.besideCommon += alone && common ? 1 : 0;
+        loose.besideUtilities += alone && utilities.length > 1 ? 1 : 0;
+        loose.joined += model.groups.some(
+          (g) => g.branches.some((b) => b.supply) && g.branches.some((b) => !b.supply),
+        )
+          ? 1
+          : 0;
+        looseVisited.add(seed);
+        await breathe();
+      }
+      expect(bad).toEqual([]);
+    },
+  );
+
+  it('met every way the meters under the site can stand, in all 100 of those', () => {
+    expect(looseVisited.size).toBe(100);
+    for (const [how, n] of Object.entries(loose)) expect(n, how).toBeGreaterThan(0);
   });
 
   it('never draws under size S or a zoom of 100 %', () => {
