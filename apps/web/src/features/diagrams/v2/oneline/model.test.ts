@@ -1,4 +1,4 @@
-import type { AlarmDto } from '@qtech-ems/contracts';
+import type { AlarmDto, AlarmV2Dto } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   busTitle,
@@ -107,14 +107,23 @@ const alarm = (o: Partial<AlarmDto>): AlarmDto => ({
   ...o,
 });
 
+const v2 = (o: Record<string, unknown>): AlarmV2Dto =>
+  ({
+    ...alarm({}),
+    level: '',
+    ruleName: 'Voltage (L-N)',
+    ruleType: 'voltage_ln',
+    ...o,
+  }) as unknown as AlarmV2Dto;
+
 describe('meterBadgesAd3', () => {
   it('counts active (acked or not) and cleared-unacknowledged alarms, nothing else', () => {
     const b = meterBadgesAd3([
-      alarm({ id: '1', deviceId: 'm1', priority: 'low', state: 'active' }),
-      alarm({ id: '2', deviceId: 'm1', priority: 'high', state: 'active', acknowledgedAt: 't' }),
-      alarm({ id: '3', deviceId: 'm2', priority: 'medium', state: 'cleared' }),
-      alarm({ id: '4', deviceId: 'm3', priority: 'high', state: 'cleared', acknowledgedAt: 't' }),
-      alarm({ id: '5', deviceId: null, priority: 'high' }),
+      v2({ id: '1', deviceId: 'm1', priority: 'low', state: 'active' }),
+      v2({ id: '2', deviceId: 'm1', priority: 'high', state: 'active', acknowledgedAt: 't' }),
+      v2({ id: '3', deviceId: 'm2', priority: 'medium', state: 'cleared' }),
+      v2({ id: '4', deviceId: 'm3', priority: 'high', state: 'cleared', acknowledgedAt: 't' }),
+      v2({ id: '5', deviceId: null, priority: 'high' }),
     ]);
     expect(b.get('m1')).toMatchObject({ letter: 'H', count: 2 });
     expect(b.get('m2')).toMatchObject({ letter: 'M', count: 1 });
@@ -126,15 +135,52 @@ describe('meterBadgesAd3', () => {
     const now = Date.parse('2026-12-04T00:00:00Z');
     const b = meterBadgesAd3(
       [
-        { ...alarm({ id: '1', deviceId: 'm1' }), shelvedUntil: '2026-12-05T00:00:00Z' } as AlarmDto,
-        { ...alarm({ id: '2', deviceId: 'm2' }), priority: 'info' } as unknown as AlarmDto,
-        alarm({ id: '3', deviceId: 'm3' }),
-        alarm({ id: '3', deviceId: 'm3' }),
+        { ...v2({ id: '1', deviceId: 'm1' }), shelvedUntil: '2026-12-05T00:00:00Z' } as AlarmV2Dto,
+        { ...v2({ id: '2', deviceId: 'm2' }), priority: 'info' } as unknown as AlarmV2Dto,
+        v2({ id: '3', deviceId: 'm3' }),
+        v2({ id: '3', deviceId: 'm3' }),
       ],
       now,
     );
     expect([...b.keys()]).toEqual(['m3']);
     expect(b.get('m3')!.count).toBe(1);
+  });
+
+  it('leads with the highest priority, then the newest, and carries the reading and the limit', () => {
+    const current = {
+      ruleType: 'threshold',
+      kind: 'threshold',
+      ruleName: 'Average current',
+      direction: 'high',
+      tagKey: 'i_avg',
+      unit: 'A',
+      threshold: 600,
+      lastValue: 636,
+      peakValue: 640,
+    } as const;
+    const items = [
+      v2({ id: 'low-newest', priority: 'low', startedAt: '2026-12-03T12:00:00Z' }),
+      v2({ id: 'high-old', priority: 'high', startedAt: '2026-12-03T08:00:00Z' }),
+      v2({ ...current, id: 'high-new', priority: 'high', startedAt: '2026-12-03T11:00:00Z' }),
+    ];
+    for (const order of [items, [...items].reverse()]) {
+      const b = meterBadgesAd3(order).get('d1')!;
+      expect(b).toMatchObject({ priority: 'high', letter: 'H', count: 3 });
+      expect(b.lead).toEqual({
+        id: 'high-new',
+        priority: 'high',
+        message: 'Average current high',
+        tagKey: 'i_avg',
+        direction: 'high',
+        state: 'active',
+        acknowledged: false,
+        startedAt: '2026-12-03T11:00:00Z',
+        lastValue: 636,
+        peakValue: 640,
+        threshold: 600,
+        unit: 'A',
+      });
+    }
   });
 });
 
@@ -173,11 +219,11 @@ describe('AD-B3 predicate is the shared one', () => {
           for (const shelvedUntil of [null, '2026-12-05T00:00:00Z', '2026-12-03T00:00:00Z'])
             for (const priority of ['high', 'info'] as const) {
               const a = {
-                ...alarm({ id: 'x', state, acknowledgedAt, deviceId: 'm' }),
+                ...v2({ id: 'x', state, acknowledgedAt, deviceId: 'm' }),
                 suppressed,
                 shelvedUntil,
                 priority,
-              } as unknown as AlarmDto;
+              } as unknown as AlarmV2Dto;
               const want = isCountedAd3(a, now);
               expect(meterBadgesAd3([a], now).has('m'), JSON.stringify(a)).toBe(want);
               if (want) counted += 1;
