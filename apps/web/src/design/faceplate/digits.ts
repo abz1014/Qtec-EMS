@@ -1,0 +1,121 @@
+/**
+ * Seven-segment digits of the meter faceplate, ported from `digits()` of the owner's design (direction A). Every row
+ * is right-aligned in nine cells; the dot shares a cell. Digits are shapes, not text, so they need no font.
+ */
+
+export const CELLS = 9;
+
+export interface DigitGeometry {
+  /** right edge of the last cell */
+  right: number;
+  w: number;
+  h: number;
+  /** segment thickness */
+  t: number;
+  pitch: number;
+}
+
+/** The design's 400 x 270 drawing. */
+export const FULL_DIGITS: DigitGeometry = { right: 380, w: 19, h: 38, t: 4.6, pitch: 25.6 };
+/** The one large row of the compact plate (240 x 162). */
+export const COMPACT_DIGITS: DigitGeometry = { right: 226, w: 17, h: 34, t: 4.1, pitch: 23 };
+
+const SEGMENTS: Record<string, string> = {
+  0: 'abcdef',
+  1: 'bc',
+  2: 'abged',
+  3: 'abgcd',
+  4: 'fgbc',
+  5: 'afgcd',
+  6: 'afgedc',
+  7: 'abc',
+  8: 'abcdefg',
+  9: 'abcdfg',
+  '-': 'g',
+};
+
+type Point = [number, number];
+
+/** Lit (`on`) and unlit (`off`) path data of one row. `decimals` is the precision of the coordinates. */
+export function digitPaths(
+  text: string,
+  geom: DigitGeometry,
+  top: number,
+  decimals = 1,
+): { on: string; off: string } {
+  const { right, w, h, t, pitch } = geom;
+  const a = t / 2;
+  const g = t * 0.13;
+  const H = (y: number): Point[] => [
+    [a + g, y],
+    [t + g, y - a],
+    [w - t - g, y - a],
+    [w - a - g, y],
+    [w - t - g, y + a],
+    [t + g, y + a],
+  ];
+  const V = (x: number, p: number, q: number): Point[] => [
+    [x, p + g],
+    [x + a, p + g + a],
+    [x + a, q - g - a],
+    [x, q - g],
+    [x - a, q - g - a],
+    [x - a, p + g + a],
+  ];
+  const shapes: [string, Point[]][] = [
+    ['a', H(a)],
+    ['g', H(h / 2)],
+    ['d', H(h - a)],
+    ['f', V(a, a, h / 2)],
+    ['b', V(w - a, a, h / 2)],
+    ['e', V(a, h / 2, h - a)],
+    ['c', V(w - a, h / 2, h - a)],
+  ];
+  const cells: { c: string; dot?: boolean }[] = [];
+  for (const c of text) {
+    if (c === '.' && cells.length > 0) cells[cells.length - 1]!.dot = true;
+    else cells.push({ c });
+  }
+  let on = '';
+  let off = '';
+  for (let i = 0; i < CELLS; i++) {
+    const x = right - (CELLS - i) * pitch + (pitch - w) / 2;
+    const cell = cells[i - CELLS + cells.length];
+    for (const [s, points] of shapes) {
+      const d =
+        'M' +
+        points
+          .map((p) => `${(x + p[0]).toFixed(decimals)} ${(top + p[1]).toFixed(decimals)}`)
+          .join('L') +
+        'Z';
+      if (cell && SEGMENTS[cell.c]?.includes(s)) on += d;
+      else off += d;
+    }
+    if (cell?.dot) {
+      const r = t * 0.5;
+      const n = (v: number) => Number(v.toFixed(decimals + 1));
+      on += `M${(x + w + (pitch - w) / 2 - r).toFixed(decimals)} ${(top + h - r).toFixed(decimals)}a${n(r)} ${n(r)} 0 1 0 ${n(2 * r)} 0a${n(r)} ${n(r)} 0 1 0 ${n(-2 * r)} 0Z`;
+    }
+  }
+  return { on, off };
+}
+
+const CACHE_LIMIT = 4000;
+const cache = new Map<string, string>();
+
+/** Lit segments of one row, cached by text and place (a plant has many meters and few different rows per update). */
+export function litPath(text: string, geom: DigitGeometry, top: number): string {
+  const key = `${geom.right}|${geom.h}|${top}|${text}`;
+  let path = cache.get(key);
+  if (path === undefined) {
+    if (cache.size >= CACHE_LIMIT) cache.clear();
+    path = digitPaths(text, geom, top).on;
+    cache.set(key, path);
+  }
+  return path;
+}
+
+/** All segments of one row at y = 0: drawn once in `<defs>` and repeated with `<use>`. */
+export function ghostPath(geom: DigitGeometry): string {
+  return digitPaths('', geom, 0).off;
+}

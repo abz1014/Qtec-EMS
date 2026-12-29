@@ -1,0 +1,21 @@
+/** Meter faceplate. Imported by the pages that draw it (`@/design/faceplate`), never by `design/index.ts`. */
+export {
+  FaceplateDefs,
+  MeterFaceplate,
+  MeterFaceplateSvg,
+  PLATE_BOX,
+  type MeterFaceplateProps,
+} from './MeterFaceplate';
+export {
+  alarmRowOf,
+  ariaLabel,
+  formatRow,
+  sizeForWidth,
+  statusText,
+  type PlateAlarm,
+  type PlatePriority,
+  type PlateRow,
+  type PlateSize,
+  type PlateState,
+  type StatusInput,
+} from './text';
