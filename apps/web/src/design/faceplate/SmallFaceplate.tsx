@@ -59,24 +59,24 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
     width: 207,
     height: 138,
     radius: 6.8,
-    name: { size: 10.6, x: 9.4, y: 17.6 },
+    name: { size: 13, x: 9.4, y: 17.6 },
     badge: { cx: 12.5, cy: 14, r: 6 },
     lamp: { cx: 194.4, cy: 14.2, r: 2.8 },
-    word: { size: 8, y: 17 },
+    word: { size: 10, y: 17 },
     teal: 24.6,
     rows: [29.6, 62.8, 96],
     rowH: [32, 32, 32.6],
     label: { x: 6.4, w: 65.2 },
     panel: { x: 71.6, w: 129 },
     letter: 12,
-    unit: 9.6,
-    shift: 8,
+    unit: 11,
+    shift: 10,
     letterX: 14,
     unitX: 30.6,
     shiftX: 14,
     base: 21.2,
-    eBase: 15,
-    shiftBase: 29,
+    eBase: 13.5,
+    shiftBase: 29.4,
     digits: { right: 198.6, w: 10, h: 20, t: 1.8, pitch: 13.4 },
   },
   m: {
@@ -201,12 +201,12 @@ function Plate(props: SmallFaceplateProps) {
 
   return (
     <g className="fp" data-testid="faceplate" data-state={state} data-size={size}>
-      <title>{hoverText(props)}</title>
+      <title>{hoverText(props, 2)}</title>
       {deviceId !== undefined && (
         <desc data-testid={`dg-kw-${deviceId}`}>
           {dead || props.kw === null || !Number.isFinite(props.kw)
             ? '—'
-            : `${fmtNumber(props.kw, 1)} kW`}
+            : `${fmtNumber(props.kw, 2)} kW`}
         </desc>
       )}
       <g aria-hidden="true">

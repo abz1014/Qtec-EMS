@@ -196,8 +196,10 @@ export function formatRow(
 }
 
 /** A value as words, with the thousands comma, for the hover text and screen readers. */
-function spoken(value: number | null, unit: RowUnit): string {
-  return value === null || !Number.isFinite(value) ? 'no value' : `${fmtNumber(value, 1)} ${unit}`;
+function spoken(value: number | null, unit: RowUnit, decimals: number): string {
+  return value === null || !Number.isFinite(value)
+    ? 'no value'
+    : `${fmtNumber(value, decimals)} ${unit}`;
 }
 
 export interface PlateValues {
@@ -226,21 +228,21 @@ function alarmLine({ priority, alarmText }: PlateValues): string | null {
 }
 
 /** "this shift 2,884.2 kWh, partial": the plate's "Shift, partial" in words that read as a sentence. */
-function energyWords({ energyLabel, kwh }: PlateValues): string {
+function energyWords({ energyLabel, kwh }: PlateValues, decimals: number): string {
   const partial = energyLabel === 'Shift, partial';
   const when = partial ? 'this shift' : energyLabel.toLowerCase();
   const known = kwh !== null && Number.isFinite(kwh);
-  return `${when} ${spoken(kwh, 'kWh')}${partial && known ? ', partial' : ''}`;
+  return `${when} ${spoken(kwh, 'kWh', decimals)}${partial && known ? ', partial' : ''}`;
 }
 
 /** The values as lines of the hover text; a meter without data has no values to tell. */
-function valueLines(plate: PlateValues): string[] {
+function valueLines(plate: PlateValues, decimals: number): string[] {
   const { state, kw, amps } = plate;
   if (isDead(state)) return [];
   return [
-    `Power ${spoken(kw, 'kW')}`,
-    `Current ${spoken(amps, 'A')}`,
-    `Energy ${energyWords(plate)}`,
+    `Power ${spoken(kw, 'kW', decimals)}`,
+    `Current ${spoken(amps, 'A', decimals)}`,
+    `Energy ${energyWords(plate, decimals)}`,
   ];
 }
 
@@ -249,14 +251,16 @@ function lateLine({ state, status }: PlateValues): string | null {
   return state === 'late' && !status.startsWith('Late') ? 'Late reading' : null;
 }
 
-/** The whole hover text: nothing that is shortened on the plate is shortened here. */
-export function hoverText(plate: PlateValues): string {
+/**
+ * The whole hover text: nothing that is shortened on the plate is shortened here. `decimals` as the plate shows them.
+ */
+export function hoverText(plate: PlateValues, decimals = 1): string {
   return [
     displayName(plate.name),
     plate.status,
     lateLine(plate),
     alarmLine(plate),
-    ...valueLines(plate),
+    ...valueLines(plate, decimals),
     plate.notes,
   ]
     .filter(Boolean)
@@ -264,12 +268,12 @@ export function hoverText(plate: PlateValues): string {
 }
 
 /** The one label of the clickable plate; everything drawn inside it is hidden from screen readers. */
-export function ariaLabel(plate: PlateValues, action?: string): string {
+export function ariaLabel(plate: PlateValues, action?: string, decimals = 1): string {
   const { name, state, status, kw, amps, notes } = plate;
   const alarm = alarmLine(plate);
   const values = isDead(state)
     ? null
-    : `Power ${spoken(kw, 'kW')}, current ${spoken(amps, 'A')}, energy ${energyWords(plate)}`;
+    : `Power ${spoken(kw, 'kW', decimals)}, current ${spoken(amps, 'A', decimals)}, energy ${energyWords(plate, decimals)}`;
   const sentences = [
     `${displayName(name)}: ${status}`,
     lateLine(plate),

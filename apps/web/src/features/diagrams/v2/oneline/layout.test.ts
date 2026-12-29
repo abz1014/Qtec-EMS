@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import {
   areaName,
+  arrangeOneLine,
   BARE_BUS_Y,
   clip,
   FONT,
   itemBoxes,
   layoutOneLine,
   MEASURES,
+  METERED_STATUS,
   nameLines,
   nameWidth,
+  needs,
   overlappingLeaves,
+  SPARE,
+  SRC_MAX,
   type Box,
   type OneLineModel,
+  type Spot,
 } from './layout';
+import { breakerNames, busTitleText, supplyLines, transformerLines } from './labels';
+import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
 const M = MEASURES.m;
 import { flat, tree, twoBranch } from './testTree';
 
@@ -33,8 +41,10 @@ describe('layoutOneLine', () => {
     expect(b.supply?.name).toBe('Utility 11 kV');
     expect(b.transformer?.id).toBe('x1');
     expect(b.drawsUtility).toBe(true);
-    // the utility stands above its transformer
-    expect(b.cxU).toBe(b.cxI);
+    // the utility stands above its transformer, over the main meter
+    expect(b.head.picture!.cx).toBe(b.cxI);
+    expect(b.head.transformer!.cx).toBe(b.cxI);
+    expect(b.head.picture!.y).toBeLessThan(b.head.transformer!.cy);
     expect(b.incomerDeviceId).toBe('d-inc1');
     expect(leaves(m)).toHaveLength(3);
     expect(m.items.filter((i) => i.kind === 'group').map((i) => i.id)).toEqual(['a1']);
@@ -50,11 +60,15 @@ describe('layoutOneLine', () => {
     expect(b.cxI).toBeGreaterThan(a.cxI);
     expect(overlappingLeaves(m)).toEqual([]);
     expect(leaves(m)).toHaveLength(8);
-    // each branch's bus stays inside its own x range
-    for (const br of m.branches) {
-      expect(br.busX1).toBeGreaterThanOrEqual(br.x0);
-      expect(br.busX2).toBeLessThanOrEqual(br.x1);
+    // two branches with loads: a bus each, inside its branch's x range and apart from the other
+    expect(m.groups.map((g) => g.branches.map((br) => br.key))).toEqual([['sup/x1'], ['sup/x2']]);
+    for (const g of m.groups) {
+      const [br] = g.branches;
+      expect(g.busX1).toBeGreaterThanOrEqual(br!.x0);
+      expect(g.busX2).toBeLessThanOrEqual(br!.x1);
     }
+    expect(m.groups[1]!.busX1).toBeGreaterThan(m.groups[0]!.busX2);
+    expect(m.groups.map((g) => g.named)).toEqual(['Transformer 1', 'Transformer 2']);
     expect(m.width).toBeGreaterThanOrEqual(b.x1);
   });
 
@@ -63,7 +77,9 @@ describe('layoutOneLine', () => {
     expect(m.branches).toHaveLength(1);
     expect(m.branches[0]!.supply).toBeNull();
     expect(m.branches[0]!.transformer).toBeNull();
-    expect(m.branches[0]!.cxU).toBeNull();
+    expect(m.branches[0]!.head.picture).toBeNull();
+    expect(m.branches[0]!.head.transformer).toBeNull();
+    expect(m.branches[0]!.head.wires).toEqual([]);
     expect(leaves(m)).toHaveLength(3);
   });
 
@@ -155,7 +171,7 @@ describe('layoutOneLine', () => {
         expect(it.x0).toBeGreaterThanOrEqual(0);
         expect(it.x0 + it.w).toBeLessThanOrEqual(m.width);
       }
-      expect(m.height).toBeGreaterThan(M.busY);
+      expect(m.height).toBeGreaterThan(m.busY);
     }
   });
 
@@ -214,8 +230,8 @@ const hits = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.
 function plateClashes(m: OneLineModel): string[] {
   const { plates } = itemBoxes(m);
   const lines: Box[] = [];
-  for (const b of m.branches)
-    lines.push({ id: `bus ${b.key}`, x0: b.busX1, x1: b.busX2, y0: M.busY - 1, y1: M.busY + 1 });
+  for (const g of m.groups)
+    lines.push({ id: `bus ${g.key}`, x0: g.busX1, x1: g.busX2, y0: m.busY - 1, y1: m.busY + 1 });
   for (const it of m.items)
     if (it.kind === 'group')
       lines.push({
@@ -247,7 +263,7 @@ const nestedMetered = tree([
 ]);
 
 describe('room for the meter plates (FP-4)', () => {
-  it.each(['m', 's'] as const)(
+  it.each(['l', 'm', 's'] as const)(
     'gives an area in size %s room for its name of two lines',
     (size) => {
       const at = MEASURES[size];
@@ -328,7 +344,9 @@ describe('room for the meter plates (FP-4)', () => {
     const fed = layoutOneLine(twoBranch(2, 1));
     const [a, b] = fed.branches;
     expect(a!.cxI - a!.x0).toBeGreaterThanOrEqual(M.plateW / 2);
-    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 12 + M.plateW);
+    // the arrow is beside the plate, the status under it and right of the wire
+    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 8 + 26 * M.arrowK);
+    expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + METERED_STATUS.gap + METERED_STATUS.room);
     expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);
   });
 });
@@ -382,7 +400,7 @@ describe('an area name beside its drop wire', () => {
       const own: Box[] = [];
       const line = (id: string, x0: number, x1: number, y0: number, y1: number) =>
         taken.push({ id, x0, x1, y0, y1 });
-      for (const b of m.branches) line(`bus ${b.key}`, b.busX1, b.busX2, M.busY - 2, M.busY + 2);
+      for (const g of m.groups) line(`bus ${g.key}`, g.busX1, g.busX2, m.busY - 2, m.busY + 2);
       for (const it of m.items) {
         // the drop wire and the breaker of every item
         const end = it.kind === 'group' ? it.busY : it.y0 + M.plateTop;
@@ -409,5 +427,266 @@ describe('an area name beside its drop wire', () => {
       names += own.length;
     }
     expect(names).toBeGreaterThan(300);
+  });
+});
+
+/* ---------------- the owner's picture: several sources on one bus, and nothing on top of anything ---------- */
+
+type Spec = Parameters<typeof tree>[0];
+type Extra = Record<
+  string,
+  { supplyType?: 'solar' | 'generator'; ratingKv?: number; ratingKva?: number }
+>;
+
+/**
+ * Utility 11 kV with transformer, main meter and `loads` meters; solar and generator with a main meter only.
+ * `solarTx`: the solar supply holds a transformer, the only form Setup can store today.
+ */
+function plant(loads = 4, solarTx = false) {
+  const s: Spec = [
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'grid', parent: 'site', kind: 'supply', name: 'Utility' },
+    { id: 'tx', parent: 'grid', kind: 'transformer', name: 'Transformer 1' },
+    { id: 'inc', parent: 'tx', kind: 'meter', total: true, name: 'Main incomer' },
+  ];
+  for (let i = 1; i <= loads; i += 1)
+    s.push({ id: `m${i}`, parent: 'tx', kind: 'meter', name: `Load ${i}` });
+  s.push({ id: 'pv', parent: 'site', kind: 'supply', name: 'Solar plant' });
+  if (solarTx) s.push({ id: 'pvx', parent: 'pv', kind: 'transformer', name: 'Solar transformer' });
+  s.push({ id: 'pvm', parent: solarTx ? 'pvx' : 'pv', kind: 'meter', total: true, name: 'Solar' });
+  s.push({ id: 'gen', parent: 'site', kind: 'supply', name: 'Generator' });
+  s.push({ id: 'genm', parent: 'gen', kind: 'meter', total: true, name: 'Generator' });
+  const extra: Extra = {
+    grid: { ratingKv: 11 },
+    tx: { ratingKva: 1600 },
+    pv: { supplyType: 'solar' },
+    pvx: { ratingKva: 500 },
+    gen: { supplyType: 'generator' },
+  };
+  const h = tree(s);
+  return { ...h, nodes: h.nodes.map((n) => ({ ...n, ...extra[n.id] })) };
+}
+
+/** Where the last thing above a head's breaker ends: the transformer's foot, else the picture's. */
+function headFoot(b: OneLineModel['branches'][number]) {
+  const t = b.head.transformer;
+  if (t) return t.cy + (TRANSFORMER.h * t.k) / 2;
+  const p = b.head.picture!;
+  const kind = b.supply!.supplyType ?? 'utility';
+  return p.y + EQUIPMENT_SIZE[kind].h * p.k;
+}
+
+/** Every plate, status, name, tag, symbol and arrow as a box; buses and wires as thin boxes. */
+function drawing(o: OneLineModel) {
+  const at = MEASURES[o.size];
+  const solid: Box[] = [...itemBoxes(o).plates];
+  const words: Box[] = [];
+  const lines: Box[] = [];
+  const box = (id: string, x0: number, x1: number, y0: number, y1: number) => ({
+    id,
+    x0,
+    x1,
+    y0,
+    y1,
+  });
+  const text = (id: string, p: Spot, str: string, font: number) => {
+    const w = nameWidth(str, font);
+    const x0 = p.anchor === 'start' ? p.x : p.anchor === 'end' ? p.x - w : p.x - w / 2;
+    words.push(box(id, x0, x0 + w, p.y - font * 0.8, p.y + font * 0.2));
+  };
+  const named = (id: string, p: Spot, name: string, details: string[]) => {
+    text(id, p, clip(name, SRC_MAX), at.srcFont);
+    details.forEach((d, i) =>
+      text(`${id} ${i}`, { ...p, y: p.y + (i + 1) * at.detailLine }, d, at.detailFont),
+    );
+  };
+  const symbol = (id: string, cx: number, cy: number, w: number, h: number, lying: boolean) =>
+    solid.push(
+      box(
+        id,
+        cx - (lying ? h : w) / 2,
+        cx + (lying ? h : w) / 2,
+        cy - (lying ? w : h) / 2,
+        cy + (lying ? w : h) / 2,
+      ),
+    );
+  // status words under a plate: centred, or right of the wire that runs on below the plate
+  const status = (id: string, cx: number, plateTop: number, onWire: boolean) => {
+    const x0 = onWire ? cx + METERED_STATUS.gap : cx - at.plateW / 2;
+    const y = plateTop + at.plateH + at.statusBelow;
+    const w = onWire ? METERED_STATUS.room : at.plateW;
+    words.push(box(`status ${id}`, x0, x0 + w, y - at.statusFont * 0.8, y + at.statusFont * 0.2));
+  };
+  const names = breakerNames(o);
+  const breaker = (
+    key: string,
+    b: NonNullable<OneLineModel['branches'][number]['head']['breaker']>,
+  ) => {
+    const k = at.breakerK;
+    symbol(`breaker ${key}`, b.cx, b.cy, BREAKER.w * k, BREAKER.h * k, b.lying);
+    text(`tag ${key}`, b.tag, names.get(key)!, at.tagFont);
+  };
+  const path = (id: string, d: string) => {
+    let x = 0;
+    let y = 0;
+    for (const [, c, a, b] of d.matchAll(/([MHV])(-?[\d.]+)(?: (-?[\d.]+))?/g)) {
+      const nx = c === 'V' ? x : Number(a);
+      const ny = c === 'M' ? Number(b) : c === 'V' ? Number(a) : y;
+      if (c !== 'M')
+        lines.push(
+          box(
+            id,
+            Math.min(x, nx) - 1,
+            Math.max(x, nx) + 1,
+            Math.min(y, ny) - 1,
+            Math.max(y, ny) + 1,
+          ),
+        );
+      x = nx;
+      y = ny;
+    }
+  };
+  for (const b of o.branches) {
+    const { head: h, supply: s, transformer: t } = b;
+    if (h.picture) {
+      const size = EQUIPMENT_SIZE[s!.supplyType ?? 'utility'];
+      const { cx, y, k } = h.picture;
+      solid.push(
+        box(`picture ${b.key}`, cx - (size.w * k) / 2, cx + (size.w * k) / 2, y, y + size.h * k),
+      );
+    }
+    if (h.supplyLabel) named(`supply ${b.key}`, h.supplyLabel, s!.name, supplyLines(s!));
+    if (h.transformer) {
+      const { cx, cy, k, lying } = h.transformer;
+      symbol(`transformer ${b.key}`, cx, cy, TRANSFORMER.w * k, TRANSFORMER.h * k, lying);
+    }
+    if (h.transformerLabel)
+      named(`transformer name ${b.key}`, h.transformerLabel, t!.name, transformerLines(t!));
+    if (h.breaker) breaker(`branch:${b.key}`, h.breaker);
+    h.wires.forEach((d) => path(`wire ${b.key}`, d));
+    if (b.incomerDeviceId) {
+      status(b.key, b.cxI, o.incomerTop, true);
+      const x = b.cxI + at.plateW / 2 + 8 * at.arrowK;
+      const y = o.incomerTop + 8 * at.arrowK;
+      solid.push(box(`arrow ${b.key}`, x, x + 26 * at.arrowK, y, y + 26 * at.arrowK));
+    }
+  }
+  for (const it of o.items) {
+    breaker(it.id, it.breaker);
+    path(`wire ${it.id}`, it.wire);
+    if (it.kind === 'leaf') status(it.id, it.cx, it.y0 + at.plateTop, false);
+  }
+  o.wires.forEach((w) => path(`wire ${w.key}`, w.d));
+  for (const g of o.groups) {
+    text(`bus name ${g.key}`, g.busLabel, busTitleText(396, g.named), at.srcFont);
+    lines.push(box(`bus ${g.key}`, g.busX1, g.busX2, o.busY - 2, o.busY + 2));
+  }
+  return { solid, words, lines };
+}
+
+/** What lies on what: plates, symbols and words on each other; words on a bus or wire; anything outside. */
+function overlaps(o: OneLineModel): string[] {
+  const { solid, words, lines } = drawing(o);
+  const all = [...solid, ...words];
+  const out: string[] = [];
+  all.forEach((p, i) => {
+    for (const q of all.slice(i + 1)) if (hits(p, q)) out.push(`${p.id} x ${q.id}`);
+    if (p.x0 < 0 || p.y0 < 0 || p.x1 > o.width || p.y1 > o.height) out.push(`${p.id} outside`);
+  });
+  for (const p of words) for (const q of lines) if (hits(p, q)) out.push(`${p.id} x ${q.id}`);
+  return out;
+}
+
+const PICTURE_CARD = { w: 1640, h: 830 };
+
+describe('sources that feed one bus', () => {
+  it.each([
+    ['as drawn by the owner', false],
+    ['with a transformer in the solar supply', true],
+  ])('%s: one group, one bus, main meters first', (_name, solarTx) => {
+    const o = layoutOneLine(plant(4, solarTx), PICTURE_CARD);
+    expect(o.size).toBe('l');
+    expect(o.groups).toHaveLength(1);
+    const g = o.groups[0]!;
+    expect(g.branches).toHaveLength(3);
+    expect(g.named).toBeNull();
+    expect(o.meterDeviceIds).toEqual(['d-inc', 'd-pvm', 'd-genm', 'd-m1', 'd-m2', 'd-m3', 'd-m4']);
+    for (const b of g.branches) {
+      expect(b.cxI).toBeGreaterThanOrEqual(g.busX1);
+      expect(b.cxI).toBeLessThanOrEqual(g.busX2);
+      expect(b.head.wires.at(-1)!.endsWith(`V${o.busY}`)).toBe(true);
+    }
+    for (const it of g.items) {
+      expect(it.cx).toBeGreaterThanOrEqual(g.busX1);
+      expect(it.cx).toBeLessThanOrEqual(g.busX2);
+      expect(it.wire.startsWith(`M${it.cx} ${o.busY}V`)).toBe(true);
+    }
+    // all heads end on one line
+    for (const b of g.branches) {
+      expect(headFoot(b), b.key).toBeCloseTo(headFoot(g.branches[0]!));
+      expect(b.head.breaker!.cy, b.key).toBe(g.branches[0]!.head.breaker!.cy);
+    }
+    expect(needs(o).w).toBeLessThanOrEqual(PICTURE_CARD.w);
+    expect(needs(o).h).toBeLessThanOrEqual(PICTURE_CARD.h);
+  });
+
+  it('gives two branches with loads a bus each, the source without loads too', () => {
+    const h = plant(2);
+    const nodes = [
+      ...h.nodes,
+      { ...h.nodes.find((n) => n.id === 'm1')!, id: 'p1', deviceId: 'd-p1', parentId: 'pv' },
+    ];
+    const o = layoutOneLine({ ...h, nodes }, PICTURE_CARD);
+    expect(o.groups.map((g) => g.items.map((i) => i.id))).toEqual([['m1', 'm2'], ['p1'], []]);
+    expect(o.meterDeviceIds).toEqual(['d-inc', 'd-m1', 'd-m2', 'd-pvm', 'd-p1', 'd-genm']);
+    expect(layoutOneLine(twoBranch(2, 2)).groups).toHaveLength(2);
+  });
+
+  it.each([20, 30])('%i meters and the three supplies need no scrolling in 1640 x 780', (n) => {
+    const card = { w: 1640, h: 780 };
+    const o = layoutOneLine(plant(n), card);
+    expect(o.meterDeviceIds).toHaveLength(n + 3);
+    expect(o.groups).toHaveLength(1);
+    expect(needs(o).w).toBeLessThanOrEqual(card.w);
+    expect(needs(o).h).toBeLessThanOrEqual(card.h);
+    expect(overlaps(o)).toEqual([]);
+  });
+
+  it('keeps the choice on screen while it fits, and leaves it only for one with room to spare', () => {
+    const h = plant(4);
+    const big = layoutOneLine(h, PICTURE_CARD);
+    const small = layoutOneLine(h, { w: 900, h: 600 });
+    expect(small.size).not.toBe('l');
+    const just = { w: Math.ceil(needs(big).w) + 1, h: Math.ceil(needs(big).h) + 1 };
+    expect(layoutOneLine(h, just).size).toBe('l');
+    expect(layoutOneLine(h, just, small.choice).choice).toEqual(small.choice);
+    const spare = { w: just.w + SPARE, h: just.h + SPARE };
+    expect(layoutOneLine(h, spare, small.choice).choice).toEqual(big.choice);
+    expect(layoutOneLine(h, just, big.choice).choice).toEqual(big.choice);
+  });
+});
+
+describe('no plate, name or tag on another', () => {
+  const PLANTS = [
+    ['the picture', plant(4)],
+    ['solar with a transformer', plant(4, true)],
+    ['20 meters', plant(20)],
+    ['two transformers', twoBranch(2, 4)],
+  ] as const;
+
+  it.each(PLANTS)('%s: at the size its card takes', (_name, h) => {
+    expect(overlaps(layoutOneLine(h, PICTURE_CARD))).toEqual([]);
+  });
+
+  it.each(PLANTS)('%s: at every size, stacked and beside', (_name, h) => {
+    for (const size of ['l', 'm', 's'] as const)
+      for (const head of ['stacked', 'beside'] as const) {
+        if (size === 'l' && head === 'beside') continue;
+        for (const rows of [1, 3])
+          expect(
+            overlaps(arrangeOneLine(h, { size, head, rows })),
+            `${size} ${head} ${rows}`,
+          ).toEqual([]);
+      }
   });
 });

@@ -123,7 +123,7 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     tagFont: 15,
     statusBelow: 15,
     ring: 3,
-    zooms: [0.75, 1, 1.25, 1.5, 2],
+    zooms: [0.9, 1, 1.25, 1.5, 2],
     fitMax: 1.6,
   },
   m: {

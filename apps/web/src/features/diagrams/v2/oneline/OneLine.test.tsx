@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
 import { layoutOneLine, SRC_MAX, MEASURES } from './layout';
+import { SMALL_PLATES } from '@/design/faceplate';
+import { litPath } from '@/design/faceplate/digits';
 const M = MEASURES.m;
 import type { LiveMap, MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
@@ -75,6 +77,7 @@ function setup(over: Partial<Parameters<typeof OneLine>[0]> = {}) {
       voltageAlarms={over.voltageAlarms ?? []}
       now={Date.parse('2026-12-04T00:00:00Z')}
       onOpen={onOpen}
+      screenStale={over.screenStale ?? false}
     />,
   );
   return { ...utils, onOpen };
@@ -83,9 +86,9 @@ function setup(over: Partial<Parameters<typeof OneLine>[0]> = {}) {
 describe('OneLine', () => {
   it('gives live kW on the plates, the area sum and the bus voltage over online meters on hover', () => {
     setup();
-    expect(screen.getByTestId('dg-kw-d-m1-1').textContent).toBe('10.0 kW');
+    expect(screen.getByTestId('dg-kw-d-m1-1').textContent).toBe('10.00 kW');
     expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
-    expect(screen.getByTestId('dg-kw-d-inc1').textContent).toBe('60.0 kW');
+    expect(screen.getByTestId('dg-kw-d-inc1').textContent).toBe('60.00 kW');
     // area: 10 + 20 (the offline meter adds nothing); bus V = (399 + 401) / 2 over the 2 online meters
     expect(title('dg-gn-a1')).toBe('Area 1: 30.0 kW');
     expect(title('dg-gv-a1')).toBe('Bus voltage: avg of 2 meters: 400.0 V');
@@ -211,9 +214,9 @@ describe('OneLine', () => {
     fireEvent.mouseOver(container.querySelector('.dg-meter[data-device="d-m1-1"] .dg-hit')!);
     let tip = screen.getByRole('tooltip', { hidden: true });
     expect(within(tip).getByText('Load 1.1')).toBeTruthy();
-    expect(tip.textContent).toContain('Power 10.0 kW');
+    expect(tip.textContent).toContain('Power 10.00 kW');
     expect(tip.textContent).toContain('Voltage L-L 399.0 V');
-    expect(tip.textContent).toContain('Current 12.3 A');
+    expect(tip.textContent).toContain('Current 12.30 A');
     expect(tip.textContent).toContain('Power factor 0.91');
     fireEvent.mouseOut(container.querySelector('.dg-meter[data-device="d-m1-1"] .dg-hit')!);
     fireEvent.mouseOver(container.querySelector('.dg-meter[data-device="d-m1-3"] .dg-hit')!);
@@ -401,7 +404,7 @@ describe('OneLine zoom (FP-4)', () => {
     const at = (e: Element, k: string) => Number(e.getAttribute(k));
     expect([at(hit, 'x'), at(hit, 'y'), at(hit, 'width'), at(hit, 'height')]).toEqual([
       model.branches[0]!.cxI - M.plateW / 2,
-      M.incomerTop,
+      model.incomerTop,
       M.plateW,
       M.plateH,
     ]);
@@ -475,13 +478,20 @@ describe('no loose values on the drawing', () => {
     [...svg.querySelectorAll('text')]
       .filter((t) => !t.closest('[data-testid="faceplate"]'))
       .map((t) => t.textContent!);
-  const FIGURE = /kW|kVA|°C|\d\s*V\b|—/;
+  const FIGURE = /kW|kVA|kV\b|°C|%|\d\s*V\b|—/;
+  /** The only figures the design writes outside the plates: a stored rating, and a bus title. */
+  const RATING = /^(1,600 kVA|[\d.]+ kV)$/;
+  const BUS = / bus, ([\d,]+|—) V$/;
+  const figuresOf = (svg: Element) => written(svg).filter((t) => FIGURE.test(t) && !RATING.test(t));
   const titles = (svg: Element, testId: string) =>
     [...svg.querySelectorAll(`[data-testid^="${testId}"] title`)].map((t) => t.textContent!);
 
   it.each(cases)('%s, %s temperature: figures on hover only', (_what, _with, spec, temp) => {
     const svg = draw(spec, temp);
-    expect(written(svg).filter((t) => FIGURE.test(t))).toEqual([]);
+    const buses = figuresOf(svg);
+    expect(buses.length).toBeGreaterThan(0);
+    for (const t of buses) expect(t).toMatch(/ bus, 399 V$/);
+    expect(buses).toHaveLength(titles(svg, 'dg-bus-').length);
     expect(svg.querySelector('.dg-field')).toBeNull();
     for (const t of titles(svg, 'dg-bus-')) expect(t).toMatch(/: 399\.0 V/);
     for (const t of titles(svg, 'dg-gn-')) expect(t).toMatch(/: [\d,.]+ kW$/);
@@ -501,11 +511,14 @@ describe('no loose values on the drawing', () => {
 
   it.each(cases)('%s, %s temperature, stale screen: no old figure at all', (_w, _t, spec, temp) => {
     const svg = draw(spec, temp, true);
-    expect(written(svg).filter((t) => FIGURE.test(t))).toEqual([]);
+    const buses = figuresOf(svg);
+    expect(buses.length).toBeGreaterThan(0);
+    for (const t of buses) expect(t).toMatch(/ bus, — V$/);
+    for (const t of buses) expect(t).toMatch(BUS);
     const said = [...svg.querySelectorAll('title')]
       .map((t) => t.textContent!)
       .filter((t) => !t.startsWith('Voltage ') && !t.includes('\n'));
-    // the transformer's rating is no reading
+    // the transformer's rating is no reading, and a breaker's words hold no figure
     for (const t of said) expect(t.replace(/: 1,600 kVA$/, '')).not.toMatch(/\d+\.\d|°C|kW|—/);
     for (const t of titles(svg, 'dg-gn-')) expect(t).toMatch(/^Part \w+$/);
     for (const t of titles(svg, 'dg-supply-')) expect(t).toMatch(/^Part \w+$/);
@@ -568,5 +581,141 @@ describe('no loose values on the drawing', () => {
       expect(pct()).toBe(next);
       rows();
     }
+  });
+});
+
+describe("the owner's design", () => {
+  type Spec = Parameters<typeof tree>[0][number];
+  const SPECS: Spec[] = [
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'grid', parent: 'site', kind: 'supply', name: 'Utility' },
+    { id: 'tx', parent: 'grid', kind: 'transformer', name: 'Transformer 1' },
+    { id: 'inc', parent: 'tx', kind: 'meter', total: true, name: 'Grid Incomer' },
+    { id: 'a', parent: 'tx', kind: 'meter', name: 'Spinning' },
+    { id: 'b', parent: 'tx', kind: 'meter', name: 'HVAC' },
+    { id: 'solar', parent: 'site', kind: 'supply', name: 'Solar' },
+    { id: 'sm', parent: 'solar', kind: 'meter', total: true, name: 'Solar Incomer' },
+    { id: 'gen', parent: 'site', kind: 'supply', name: 'Generator' },
+    { id: 'gm', parent: 'gen', kind: 'meter', total: true, name: 'Generator meter' },
+  ];
+  const plant = (rated = true) => {
+    const h = tree(SPECS);
+    const more: Record<string, object> = {
+      grid: rated ? { ratingKv: 11 } : {},
+      tx: rated ? { ratingKva: 1600 } : {},
+      solar: { supplyType: 'solar' },
+      gen: { supplyType: 'generator' },
+    };
+    return layoutOneLine({ ...h, nodes: h.nodes.map((n) => ({ ...n, ...more[n.id] })) });
+  };
+  const readings = (genKw = 0, vll = 396) =>
+    new Map(
+      ['d-inc', 'd-a', 'd-b', 'd-sm', 'd-gm'].map((id) => [
+        id,
+        on(id === 'd-gm' ? genKw : 100, vll),
+      ]),
+    );
+  const draw = (over: Partial<Parameters<typeof OneLine>[0]> = {}) =>
+    setup({ model: plant(), live: readings(), tempC: null, names: new Map(), ...over });
+  const svg = () => screen.getByRole('group', { name: 'One-line diagram' });
+  const texts = (root: Element) => [...root.querySelectorAll('text')].map((t) => t.textContent!);
+  const busNames = () => [...svg().querySelectorAll('.dg-busname')].map((t) => t.textContent);
+
+  it('says of every breaker only that its position is not monitored, in the drawing and the strip', () => {
+    const { container } = draw();
+    const breakers = [...svg().querySelectorAll('.dg-breaker')];
+    // three incomers and two loads
+    expect(breakers).toHaveLength(5);
+    expect(breakers.map((b) => b.getAttribute('aria-label')).sort()).toEqual(
+      [1, 2, 3, 4, 5].map((n) => `Q${n}: position not monitored`),
+    );
+    for (const b of breakers) {
+      expect(b.getAttribute('data-state')).toBe('notMonitored');
+      expect(b.getAttribute('role')).toBe('img');
+      expect(b.querySelector('title')!.textContent).toBe(b.getAttribute('aria-label'));
+    }
+    expect(svg().querySelector('.dg-breaker[aria-label^="Q4:"] title')!.textContent).toBe(
+      'Q4: position not monitored',
+    );
+    const strip = container.querySelector('.dg-foot')!;
+    expect(strip.querySelector('.dg-key')!.textContent).toContain('Position not monitored');
+    // every text, title and label; "Open device page" is what a plate's link does, not a breaker's state
+    const said = [svg(), strip].flatMap((root) => [
+      root.textContent!,
+      ...[...root.querySelectorAll('[aria-label]')].map((e) =>
+        e.getAttribute('aria-label')!.replace('Open device page', ''),
+      ),
+    ]);
+    for (const t of said) expect(t).not.toMatch(/closed|\bopen\b/i);
+  });
+
+  it.each([0, 300])(
+    'says "No status" and "Diesel unknown" of a generator whose meter reads %d kW',
+    (kw) => {
+      draw({ live: readings(kw) });
+      const gen = screen.getByTestId('dg-supply-gen');
+      expect([...gen.querySelectorAll('.dg-sub')].map((t) => t.textContent)).toEqual([
+        'No status',
+        'Diesel unknown',
+      ]);
+      const art = gen.querySelector('.dg-equipment[data-kind="generator"]')!;
+      expect(texts(art)).toEqual(['--']);
+      // the lamp is grey: neither running nor off is known
+      expect(art.querySelector('circle')!.getAttribute('fill')).toBe('#9aa4ab');
+      expect(gen.textContent).not.toMatch(/running|stopped|standby|\boff\b/i);
+    },
+  );
+
+  it('writes the stored ratings under the supply and the transformer', () => {
+    draw();
+    const lines = (id: string) =>
+      [...screen.getByTestId(id).querySelectorAll('.dg-sub')].map((t) => t.textContent);
+    expect(lines('dg-supply-grid')).toEqual(['11 kV']);
+    expect(lines('dg-transformer-tx')).toEqual(['1,600 kVA']);
+    // solar's kWp is not stored in Setup
+    expect(lines('dg-supply-solar')).toEqual([]);
+  });
+
+  it('draws nothing for a figure that is not stored', () => {
+    draw({ model: plant(false) });
+    for (const id of ['dg-supply-grid', 'dg-transformer-tx', 'dg-supply-solar'])
+      expect(screen.getByTestId(id).querySelectorAll('.dg-sub')).toHaveLength(0);
+    const outside = [...svg().querySelectorAll('.dg-t')].map((t) => t.textContent!);
+    expect(outside.filter((t) => /kVA|kWp|kV\b|%/.test(t))).toEqual([]);
+  });
+
+  it('titles the bus with its voltage, and with "—" without a reading or on a stale screen', () => {
+    const first = draw();
+    expect(busNames()).toEqual(['Main LV bus, 396 V']);
+    first.unmount();
+    const none = draw({ live: new Map() });
+    expect(busNames()).toEqual(['Main bus, — V']);
+    none.unmount();
+    draw({ screenStale: true });
+    expect(busNames()).toEqual(['Main bus, — V']);
+  });
+
+  it('names each bus after its transformer, without "LV", when there are several', () => {
+    const model = layoutOneLine(twoBranch(2, 2));
+    setup({ model, live: new Map(model.meterDeviceIds.map((id) => [id, on(5, 396)])) });
+    expect(busNames()).toEqual(['Transformer 1 bus, 396 V', 'Transformer 2 bus, 396 V']);
+  });
+
+  it('shows dashes, never 0, for an offline meter', () => {
+    const live = readings();
+    live.set('d-a', off);
+    draw({ live });
+    const meter = svg().querySelector('.dg-meter[data-device="d-a"]')!;
+    const rows = [...meter.querySelectorAll('path[data-row]')];
+    const dashes = SMALL_PLATES.m.digits;
+    expect(rows).toHaveLength(3);
+    for (const [i, row] of rows.entries()) {
+      const top = SMALL_PLATES.m.rows[i]! + (SMALL_PLATES.m.rowH[i]! - dashes.h) / 2;
+      expect(row.getAttribute('d')).toBe(litPath('----', dashes, top));
+    }
+    expect(screen.getByTestId('dg-kw-d-a').textContent).toBe('—');
+    const label = meter.querySelector('.dg-hit')!.getAttribute('aria-label')!;
+    expect(label).not.toMatch(/\d+(\.\d+)? (kW|A|kWh)\b/);
+    expect(meter.querySelector('title')!.textContent).not.toMatch(/\b0(\.0+)? (kW|A|kWh)\b/);
   });
 });

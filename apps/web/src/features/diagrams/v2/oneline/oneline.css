@@ -47,15 +47,20 @@
   outline-offset: -2px;
 }
 .dg-area {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
   background: #fff;
 }
+/* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
 .dg-svg {
   display: block;
+  flex: none;
+  margin: auto 0;
 }
-/* the tree stands at the top of the card, in the middle of its width */
+/* the tree stands in the middle of the card */
 .dg-svg > svg {
   margin: 0 auto;
 }

@@ -30,8 +30,9 @@ function hoverTexts(svg: Locator) {
 
 /**
  * What lies where on screen, from the real boxes: every plate's three rows, every pair of things that overlap,
- * every wire that runs through a plate or through words, every value written outside a plate, and the smallest
- * letter and digit in px.
+ * every wire that runs through a plate, a symbol or words, every plate and symbol that no wire reaches, every
+ * value written outside a plate (but the bus titles and a transformer's rating), and the smallest letter and
+ * digit in px. The lettering on the generator's screen is part of its picture: it only has to stay inside it.
  */
 function read(svg: Locator) {
   return svg.evaluate((el: SVGSVGElement) => {
@@ -57,6 +58,10 @@ function read(svg: Locator) {
       name: string;
       box: DOMRect;
       of?: Element;
+      /** where its wires join it: every point of one list needs a wire's end */
+      ends?: [number, number][];
+      /** or one wire's end anywhere at its edge */
+      joined?: boolean;
     };
     const things: Thing[] = [];
     const add = (kind: Thing['kind'], name: string, box: DOMRect) =>
@@ -90,25 +95,53 @@ function read(svg: Locator) {
         if (i && c.top < cells[i - 1]!.bottom - 0.5) rows.push(`${id}: row ${i + 1} over row ${i}`);
       }
     }
-    for (const b of el.querySelectorAll('path.dg-zig'))
-      add('breaker', `breaker at ${b.getAttribute('d')}`, b.getBoundingClientRect());
-    for (const s of el.querySelectorAll('[data-testid^="dg-supply-"] svg'))
-      add('symbol', 'supply symbol', s.getBoundingClientRect());
-    for (const g of el.querySelectorAll('[data-testid^="dg-transformer-"]')) {
-      const c = [...g.querySelectorAll('circle')].map((x) => x.getBoundingClientRect());
-      const left = Math.min(...c.map((r) => r.left));
-      const top = Math.min(...c.map((r) => r.top));
-      const right = Math.max(...c.map((r) => r.right));
-      const bottom = Math.max(...c.map((r) => r.bottom));
-      add('symbol', 'transformer symbol', new DOMRect(left, top, right - left, bottom - top));
+    /** The middles of the short sides of a breaker or a transformer. */
+    const shortSides = (r: DOMRect): [number, number][] =>
+      r.height > r.width
+        ? [
+            [r.x + r.width / 2, r.top],
+            [r.x + r.width / 2, r.bottom],
+          ]
+        : [
+            [r.left, r.y + r.height / 2],
+            [r.right, r.y + r.height / 2],
+          ];
+    for (const b of el.querySelectorAll('g.dg-breaker')) {
+      const box = b.getBoundingClientRect();
+      const name = `breaker ${b.getAttribute('aria-label')}`;
+      things.push({ kind: 'breaker', name, box, ends: shortSides(box) });
+    }
+    for (const s of el.querySelectorAll('g.dg-equipment')) {
+      const box = s.getBoundingClientRect();
+      const name = `${s.getAttribute('data-kind')} picture`;
+      things.push({ kind: 'symbol', name, box, joined: true });
+      for (const t of s.querySelectorAll('text')) {
+        const r = t.getBoundingClientRect();
+        const mid = r.y + r.height / 2;
+        if (r.left < box.left || r.right > box.right || mid < box.top || mid > box.bottom)
+          rows.push(`"${words(t)}" leaves the ${name}`);
+      }
+    }
+    for (const g of el.querySelectorAll('g.dg-transformer')) {
+      const box = g.getBoundingClientRect();
+      things.push({ kind: 'symbol', name: 'transformer symbol', box, ends: shortSides(box) });
     }
     for (const t of el.querySelectorAll('.dg-trend rect'))
       add('symbol', 'voltage arrow', t.getBoundingClientRect());
     const values: string[] = [];
+    const busTitles: string[] = [];
+    let tags = 0;
     for (const t of el.querySelectorAll('text')) {
-      if (t.closest('.fp') || !words(t)) continue;
-      if (/\d[\d,.]*\s*(kW|kVA|V|°C)(?![A-Za-z])/.test(words(t)) || words(t).startsWith('—'))
-        values.push(words(t));
+      if (t.closest('.fp, .dg-equipment') || !words(t)) continue;
+      const busTitle = t.classList.contains('dg-busname');
+      if (busTitle) busTitles.push(words(t));
+      if (t.classList.contains('dg-tag')) tags += 1;
+      const allowed = busTitle
+        ? /^(Main|Transformer[^,]*?)( LV)? bus, (\d[\d,]*|—) V$/.test(words(t))
+        : !!t.closest('[data-testid^="dg-transformer-"]') && /^[\d,]+ kVA$/.test(words(t));
+      const value =
+        /\d[\d,.]*\s*(kW|kVA|V|°C)(?![A-Za-z])/.test(words(t)) || words(t).startsWith('—');
+      if (busTitle ? !allowed : value && !allowed) values.push(words(t));
       const lines = [...t.querySelectorAll('tspan')];
       for (const line of lines.length ? lines : [t])
         if (words(line)) add('words', `"${words(line)}"`, ink(line));
@@ -123,6 +156,8 @@ function read(svg: Locator) {
 
     // the wires and buses: straight runs (M, H, V), each as wide on screen as its stroke
     let wires = 0;
+    const tips: [number, number][] = [];
+    const through = new Set<string>();
     for (const p of el.querySelectorAll<SVGPathElement>('path.dg-w, path.dg-bus')) {
       const d = p.getAttribute('d')!;
       const at = p.getScreenCTM()!;
@@ -141,6 +176,7 @@ function read(svg: Locator) {
         else y = n[0]!;
         if (cmd === 'M' || (x === px && y === py)) continue;
         wires += 1;
+        tips.push([at.e + at.a * px, at.f + at.d * py], [at.e + at.a * x, at.f + at.d * y]);
         const [x0, x1] = [at.e + at.a * Math.min(px, x), at.e + at.a * Math.max(px, x)];
         const [y0, y1] = [at.f + at.d * Math.min(py, y), at.f + at.d * Math.max(py, y)];
         const run =
@@ -148,12 +184,14 @@ function read(svg: Locator) {
             ? new DOMRect(x0, y0 - half, x1 - x0, 2 * half)
             : new DOMRect(x0 - half, y0, 2 * half, y1 - y0);
         for (const t of things) {
-          if (t.kind !== 'plate' && t.kind !== 'words') continue;
-          // a wire ends at its plate's edge: only what goes further in counts
-          const b =
-            t.kind === 'plate'
-              ? new DOMRect(t.box.x + 1, t.box.y + 1, t.box.width - 2, t.box.height - 2)
-              : t.box;
+          // a wire ends at the edge of its plate or symbol: only what goes further in counts
+          const in_ = t.kind === 'words' ? 0 : t.kind === 'plate' ? 1 : 2 * at.d;
+          const b = new DOMRect(
+            t.box.x + in_,
+            t.box.y + in_,
+            t.box.width - 2 * in_,
+            t.box.height - 2 * in_,
+          );
           // the line through a meter in series with it (main meter, an area's own meter): it enters the middle
           // of the top, leaves the middle of the bottom and is painted under the opaque plate, so is not seen
           const inSeries =
@@ -163,12 +201,28 @@ function read(svg: Locator) {
             y0 <= t.box.top + 1 &&
             y1 >= t.box.bottom - 1 &&
             !!(p.compareDocumentPosition(t.of) & Node.DOCUMENT_POSITION_FOLLOWING);
-          if (!inSeries && meets(run, b)) faults.push(`wire ${d} through ${t.name}`);
+          if (inSeries) through.add(t.name);
+          else if (meets(run, b)) faults.push(`wire ${d} through ${t.name}`);
         }
       }
     }
+    // every wire reaches its end: within 2 units of the drawing
+    const near = 2 * el.getScreenCTM()!.d;
+    const touches = (r: DOMRect) =>
+      tips.some(
+        ([x, y]) =>
+          x >= r.left - near && x <= r.right + near && y >= r.top - near && y <= r.bottom + near,
+      );
+    const open: string[] = [];
+    for (const t of things) {
+      for (const [x, y] of t.ends ?? [])
+        if (!tips.some(([a, b]) => Math.hypot(a - x, b - y) <= near))
+          open.push(`${t.name}: no wire at ${x.toFixed(0)},${y.toFixed(0)}`);
+      if ((t.kind === 'plate' || t.joined) && !through.has(t.name) && !touches(t.box))
+        open.push(`${t.name}: no wire reaches it`);
+    }
     const letters = [...el.querySelectorAll<SVGTextElement>('text')]
-      .filter((t) => words(t))
+      .filter((t) => words(t) && !t.closest('.dg-equipment'))
       .map((t) => ({
         px: parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM()!.d,
         of: words(t),
@@ -182,7 +236,11 @@ function read(svg: Locator) {
       kinds,
       wires,
       faults,
+      open,
       values,
+      busTitles,
+      buses: el.querySelectorAll('[data-testid^="dg-bus-"]').length,
+      tags,
       letter: letters[0]!,
       digit: Math.min(...digits),
     };
@@ -306,7 +364,13 @@ async function checkTabOrder(page: Page, svg: Locator, meters: number) {
     return out;
   };
   const transformers = nodes.filter((n) => n.kind === 'transformer');
-  const roots = transformers.length ? transformers : nodes.filter((n) => n.parentId === null);
+  // a supply without a transformer (solar, generator) is a branch of its own
+  const bare = nodes.filter(
+    (n) => n.kind === 'supply' && !kids(n.id).some((k) => k.kind === 'transformer'),
+  );
+  const roots = transformers.length
+    ? [...transformers, ...bare]
+    : nodes.filter((n) => n.parentId === null);
   const branches = roots.map((r) => walk(kids(r.id)));
   await page.locator('.dg-area').focus();
   const got: string[] = [];
@@ -323,17 +387,22 @@ async function checkTabOrder(page: Page, svg: Locator, meters: number) {
   expect([...got].sort()).toEqual([...branches.flat()].sort());
   expect(got[0]).toBe(branches[0]![0]);
   for (const b of branches) expect(got.filter((id) => b.includes(id))).toEqual(b);
+  return got;
 }
+
+const smallest = (size: string) => (size === 'l' ? 0.9 : 1);
+const RANK = ['s', 'm', 'l'];
 
 /** The rules every drawing keeps, at any window: sizes, rows, letters, and nothing over anything. */
 async function checkDrawing(svg: Locator, meters: number, when: string) {
   await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(meters);
   await svg.page().evaluate(() => document.fonts.ready);
   await settled(svg);
-  await expect(svg, when).toHaveAttribute('data-plate', /^(m|s)$/);
-  // never drawn smaller than 100 %: a larger plant scrolls
+  await expect(svg, when).toHaveAttribute('data-plate', /^(l|m|s)$/);
+  // never drawn smaller than the size's smallest zoom (L 90 %, else 100 %): a larger plant scrolls
   const scale = await scaleOf(svg);
-  expect(scale, when).toBeGreaterThanOrEqual(0.999);
+  const size = (await svg.getAttribute('data-plate'))!;
+  expect(scale, when).toBeGreaterThanOrEqual(smallest(size) - 0.001);
   const got = await read(svg);
   expect(got.plates, when).toBe(meters);
   expect(got.rows, when).toEqual([]);
@@ -341,13 +410,17 @@ async function checkDrawing(svg: Locator, meters: number, when: string) {
   expect(got.kinds.breaker, when).toBeGreaterThanOrEqual(meters);
   expect(got.wires, when).toBeGreaterThanOrEqual(meters);
   expect(got.faults, when).toEqual([]);
+  // soft, as the letters below: the test fails, and still says what else it finds
+  expect.soft(got.open, when).toEqual([]);
   expect(got.values, when).toEqual([]);
-  expect(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99);
+  // every bus has its title, every breaker its number
+  expect(got.busTitles.length, when).toBe(got.buses);
+  expect(got.tags, when).toBe(got.kinds.breaker);
+  expect.soft(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99);
   expect(got.digit, when).toBeGreaterThanOrEqual(11.9);
   await expect(svg.locator('.dg-field')).toHaveCount(0);
-  const size = await svg.getAttribute('data-plate');
-  // M is taken only where the whole tree is then on the card
-  if (size === 'm') expect(await inCard(svg), when).toEqual({ out: [], right: 0, down: 0 });
+  // L and M are taken only where the whole tree is then on the card
+  if (size !== 's') expect(await inCard(svg), when).toEqual({ out: [], right: 0, down: 0 });
   console.log(
     `${when}: size ${size}, ${(scale * 100).toFixed(0)} %, smallest letter ${got.letter.px.toFixed(1)} px, digits ${got.digit.toFixed(1)} px`,
   );
@@ -409,7 +482,9 @@ test.describe('v2 one-line diagram', () => {
     // retired meter (m12) is not drawn; the 11 live meters are
     await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
     await expect(svg.locator('.dg-meter[data-device="m12"]')).toHaveCount(0);
-    await expect(page.locator('[data-testid^="dg-kw-"]').first()).toHaveText(/^\d[\d,]*\.\d kW$/);
+    await expect(page.locator('[data-testid^="dg-kw-"]').first()).toHaveText(
+      /^\d[\d,]*(\.\d{1,2})? kW$/,
+    );
     // the offline meter is drawn as such
     await expect(page.locator('.dg-meter.off')).toHaveCount(1);
     // no horizontal page scroll with the library open
@@ -470,15 +545,18 @@ test.describe('v2 one-line diagram', () => {
     await settled(svg);
     await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
     const fit = await scaleOf(svg);
-    expect(fit).toBeGreaterThanOrEqual(0.999);
     const size = (await svg.getAttribute('data-plate'))!;
+    const min = smallest(size);
+    expect(fit).toBeGreaterThanOrEqual(min - 0.001);
     await page.getByRole('button', { name: '100%' }).click();
     expect(await scaleOf(svg)).toBeCloseTo(1, 2);
-    // the smallest step is 100 %
+    // the smallest step is 100 %, and 90 % for size L
+    if (size === 'l') await page.getByRole('button', { name: 'Zoom out' }).click();
     await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     await page.getByRole('region', { name: /plus and minus keys zoom/ }).focus();
     await page.keyboard.press('-');
-    expect(await scaleOf(svg)).toBeCloseTo(1, 2);
+    expect(await scaleOf(svg)).toBeCloseTo(min, 2);
+    await page.keyboard.press('0');
     await page.keyboard.press('+');
     await page.keyboard.press('+');
     expect(await scaleOf(svg)).toBeCloseTo(1.5, 2);
@@ -491,14 +569,28 @@ test.describe('v2 one-line diagram', () => {
     await page.keyboard.press('Enter');
     expect(await scaleOf(svg)).toBeCloseTo(1.25, 2);
     // the steps of the buttons, up to the largest of the size; the size itself stays
-    for (const step of size === 's' ? [1.5, 2, 2.5, 3] : [1.5, 2, 2.5]) {
+    const steps = { l: [1.5, 2], m: [1.5, 2, 2.5], s: [1.5, 2, 2.5, 3] }[size as 'l' | 'm' | 's'];
+    for (const step of steps) {
       await page.getByRole('button', { name: 'Zoom in' }).click();
       expect(await scaleOf(svg)).toBeCloseTo(step, 2);
       await expect(svg).toHaveAttribute('data-plate', size);
     }
     await expect(page.getByRole('button', { name: 'Zoom in' })).toBeDisabled();
     await page.getByRole('button', { name: 'Fit' }).click();
-    expect(await scaleOf(svg)).toBeCloseTo(fit, 2);
+    await settled(svg);
+    // "Fit" of the card as it is now: the voltage alarm box may have taken its own row and made the card lower
+    const fitNow = await svg.evaluate(
+      (el: SVGSVGElement, [lo, hi]) => {
+        const a = el.closest('.dg-area')!;
+        const box = el.viewBox.baseVal;
+        const s = Math.min((a.clientWidth - 4) / box.width, (a.clientHeight - 4) / box.height, hi!);
+        return Math.max(s, lo!);
+      },
+      [min, { l: 1.6, m: 240 / 156, s: 240 / 128 }[size as 'l' | 'm' | 's']],
+    );
+    expect(await scaleOf(svg)).toBeCloseTo(fitNow, 2);
+    await expect(page.getByRole('button', { name: 'Fit' })).toHaveAttribute('aria-pressed', 'true');
+    if (!(await page.locator('.dg-nav.flow').count())) expect(fitNow).toBeCloseTo(fit, 2);
     await page.emulateMedia({ media: 'print' });
     await expect(page.locator('.dg-zoom')).toBeHidden();
     await expect(svg).toBeVisible();
@@ -544,9 +636,12 @@ test.describe('v2 one-line diagram', () => {
             const box = ink(s);
             const words = s.textContent!;
             const own = s.parentElement!.querySelector('.dg-hit')!.getBoundingClientRect();
-            // beside a main meter the status has the room up to the end of its branch, under a plate the plate's
+            // a main meter's status (and an area meter's) stands under its plate, right of the wire that runs on,
+            // with the room up to the end of its branch; any other under the middle, no wider than the plate
+            if (box.top < own.bottom - 0.5) faults.push(`${words}: not under its plate`);
             if (s.getAttribute('text-anchor') === 'start') {
               beside += 1;
+              if (box.left < (own.left + own.right) / 2) faults.push(`${words}: left of the wire`);
               if (box.right > drawing.right + 0.5) faults.push(`${words}: leaves the drawing`);
             } else if (box.width > own.width + 0.5) faults.push(`${words}: wider than its plate`);
             if (plates.some((p) => meets(box, p.getBoundingClientRect())))
@@ -577,8 +672,9 @@ test.describe('v2 one-line diagram', () => {
       for (const zoom of ['Fit', '100%']) {
         await page.getByRole('button', { name: zoom }).click();
         await settled(svg);
-        await expect(svg).toHaveAttribute('data-plate', /^(m|s)$/);
-        const font = (await svg.getAttribute('data-plate')) === 'm' ? 11 : 10;
+        await expect(svg).toHaveAttribute('data-plate', /^(l|m|s)$/);
+        const size = (await svg.getAttribute('data-plate')) as 'l' | 'm' | 's';
+        const font = { l: 14, m: 11, s: 10 }[size];
         for (const media of ['screen', 'print'] as const) {
           await page.emulateMedia({ media });
           const got = await read();
@@ -619,7 +715,9 @@ test.describe('v2 one-line diagram', () => {
         await expect.poll(() => inView(main)).toBe(true);
         // the supply: above its meters, or in a line at the left of the main meter (one transformer only)
         const head = await svg.evaluate((el) => {
-          const s = el.querySelector('[data-testid^="dg-supply-"] svg')!.getBoundingClientRect();
+          const s = el
+            .querySelector('[data-testid^="dg-supply-"] g.dg-equipment')!
+            .getBoundingClientRect();
           const m = el
             .querySelector('.dg-meter[data-device="m01"] .dg-hit')!
             .getBoundingClientRect();
@@ -642,7 +740,7 @@ test.describe('v2 one-line diagram', () => {
         await checkDrawing(svg, 11, `${what}, ${w}px, library closed`);
         const closed = await settled(svg);
         // more room never gives the smaller plate
-        if (opened.plate === 'm') expect(closed.plate).toBe('m');
+        expect(RANK.indexOf(closed.plate!)).toBeGreaterThanOrEqual(RANK.indexOf(opened.plate!));
         // the same window and panel give the same drawing, however one came to it
         await page.reload();
         await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(11);
@@ -1064,5 +1162,104 @@ test.describe('v2 one-line diagram, while it runs', () => {
       });
       await browser.close();
     });
+  }
+});
+
+/** The figures of one meter's plate against the overview answer of this moment. */
+async function liveKw(page: Page, svg: Locator) {
+  const said = await svg.locator('.dg-meter [data-testid^="dg-kw-"]').evaluateAll((els) =>
+    els.map((e) => ({
+      id: e.getAttribute('data-testid')!.slice('dg-kw-'.length),
+      text: e.textContent!,
+    })),
+  );
+  const devices: { id: string; values: Record<string, { value: number }> }[] = await page.evaluate(
+    async () => (await (await fetch('/api/v1/overview?siteId=site1')).json()).devices,
+  );
+  return said.map(({ id, text }) => {
+    const live = devices.find((d) => d.id === id)?.values['p_total']?.value;
+    const shown = Number(/^([\d,]+(?:\.\d{1,2})?) kW$/.exec(text)?.[1]?.replaceAll(',', ''));
+    // a practice plant holds its figures within 0.5 %, and 0 stays 0
+    const ok = live !== undefined && Math.abs(shown - live) <= 0.01 * live + 0.005;
+    return ok ? '' : `${id}: plate "${text}", live ${live}`;
+  });
+}
+
+test.describe('v2 one-line diagram, practice plants', () => {
+  // by address, with the simulated plant's own clock: no fixture
+  for (const [plant, meters] of [
+    ['image', 7],
+    ['20', 20],
+    ['30', 30],
+  ] as const) {
+    for (const [w, h] of [
+      [1920, 1080],
+      [1366, 768],
+    ] as const) {
+      test(`plant=${plant} at ${w}px: nothing over anything, no console error`, async ({
+        page,
+      }) => {
+        const errors: string[] = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        page.on('console', (m) => {
+          if (m.type() === 'error') errors.push(m.text());
+        });
+        await page.setViewportSize({ width: w, height: h });
+        await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
+        const svg = oneLine(page);
+        await checkDrawing(svg, meters, `plant=${plant}, ${w}px`);
+        // one screen at 1920, without scrolling
+        if (w === 1920) expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
+        await expect(svg.locator('[data-testid^="dg-bus-"]')).toHaveCount(1);
+        expect(
+          await svg
+            .locator('g.dg-equipment')
+            .evaluateAll((els) => els.map((e) => e.getAttribute('data-kind')).sort()),
+        ).toEqual(['generator', 'solar', 'utility']);
+        // the one breaker of the strip below, outside the drawing
+        await expect(page.locator('.dg-foot g.dg-breaker')).toHaveCount(1);
+        expect(
+          await page
+            .locator('.dg-foot > span')
+            .evaluateAll((els) =>
+              els.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent),
+            ),
+        ).toEqual([]);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+        ).toBeLessThanOrEqual(0);
+        // the three main meters first, then the loads
+        const got = await checkTabOrder(page, svg, meters);
+        const mains = await page.evaluate(async () => {
+          const tree = await (await fetch('/api/v1/hierarchy?siteId=site1')).json();
+          return (tree.nodes as TreeNode[])
+            .filter((n) => n.isTotal && n.deviceId)
+            .map((n) => n.deviceId!);
+        });
+        expect(got.slice(0, 3).sort()).toEqual(mains.sort());
+        if (plant === 'image') {
+          await expect(svg).toHaveAttribute('data-plate', w === 1920 ? 'l' : 'm');
+          await expect
+            .poll(async () => (await liveKw(page, svg)).filter(Boolean), { timeout: 20_000 })
+            .toEqual([]);
+          expect(await liveKw(page, svg)).toHaveLength(meters);
+          // energy of the shift on every plate, the generator's 0 included
+          await expect
+            .poll(
+              () =>
+                svg
+                  .locator('.dg-meter .fp > title')
+                  .evaluateAll((els) =>
+                    els
+                      .map((e) => e.textContent!)
+                      .filter((t) => !/this shift [\d,]+(\.\d+)? kWh/.test(t)),
+                  ),
+              { timeout: 20_000 },
+            )
+            .toEqual([]);
+        }
+        expect(errors).toEqual([]);
+      });
+    }
   }
 });

@@ -42,7 +42,7 @@ export function breakerNames(model: OneLineModel): ReadonlyMap<string, string> {
 
 /** The title of a bus, e.g. "Main LV bus, 396 V"; `name` (a transformer's) replaces "Main" when there are several. */
 export function busTitleText(volts: number | null, name: string | null): string {
-  const lv = volts !== null && volts < 1000 ? ' LV' : '';
+  const lv = name === null && volts !== null && volts < 1000 ? ' LV' : '';
   const v = volts === null ? '—' : fmtNumber(volts, 0);
   return `${name ?? 'Main'}${lv} bus, ${v} V`;
 }

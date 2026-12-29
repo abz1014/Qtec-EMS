@@ -1,7 +1,9 @@
 // @vitest-environment node
 import { statusColour } from '@/design/faceplate';
+import { PLATE_COLOURS } from '@/design/faceplate/look';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SLD_COLOURS } from './symbols';
 
 /** WCAG 2.x relative luminance of #rrggbb. */
 function luminance(hex: string): number {
@@ -37,5 +39,22 @@ describe('one-line contrast', () => {
       statusColour('alarm', 'low'),
     ];
     for (const ink of inks) expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the lines under a supply or transformer meet AA on the white card', () => {
+    const css = readFileSync(new URL('./oneline.css', import.meta.url), 'utf8');
+    const ink = /\.dg-sub\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{6})/.exec(css)![1]!;
+    expect(ink.toLowerCase()).toBe('#53606a');
+    expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the green of a breaker stands out from the white card (3:1, a graphic)', () => {
+    const { fill, ring } = SLD_COLOURS.breaker.notMonitored;
+    expect(contrast(fill, '#ffffff')).toBeGreaterThanOrEqual(3);
+    expect(contrast(ring, '#ffffff')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the word at the lamp ("Live") meets AA on the case of the plate', () => {
+    expect(contrast(PLATE_COLOURS.status, PLATE_COLOURS.case)).toBeGreaterThanOrEqual(4.5);
   });
 });

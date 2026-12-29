@@ -98,7 +98,7 @@ describe('faceplates in the one-line (FP-5)', () => {
     const tip = screen.getByRole('tooltip', { hidden: true });
     fireEvent.focus(meter(container, 'd-m1-1'));
     expect(tip.textContent).toContain('Status Live');
-    expect(tip.textContent).toContain('Energy this shift 2,884.2 kWh');
+    expect(tip.textContent).toContain('Energy this shift 2,884.15 kWh');
     expect(tip.textContent).toContain('Shift A since 06:00');
     fireEvent.blur(meter(container, 'd-m1-1'));
     expect(tip.textContent).toBe('');
@@ -116,7 +116,7 @@ describe('faceplates in the one-line (FP-5)', () => {
   };
 
   it.each([
-    ['partial', 2884.15, 'Energy this shift 2,884.2 kWh, partial'],
+    ['partial', 2884.15, 'Energy this shift 2,884.15 kWh, partial'],
     ['partial without a value', null, 'Energy this shift —'],
   ])('writes the energy of a %s shift in the hover box as the plate says it', (_c, kwh, said) => {
     const energy: ShiftEnergy = {
@@ -189,9 +189,14 @@ describe('faceplates in the one-line (FP-5)', () => {
     expect(tip.text.split('Average current high').length - 1).toBe(1);
   });
 
-  it('says what is live in the footer', () => {
+  it('says in the strip what the breakers do not tell and what is live', () => {
     const { container } = render(<OneLine {...base()} />);
-    expect(container.querySelector('.dg-foot')!.textContent).toBe(
+    const spans = [...container.querySelector('.dg-foot')!.children];
+    expect(spans).toHaveLength(2);
+    // the key: the breaker as drawn, and its words
+    expect(spans[0]!.querySelector('.dg-breaker')!.getAttribute('data-state')).toBe('notMonitored');
+    expect([...spans[0]!.childNodes].at(-1)!.textContent).toBe('Position not monitored');
+    expect(spans[1]!.textContent).toBe(
       'Power and current are live. Energy this shift is updated about every 5 minutes.',
     );
   });
@@ -231,7 +236,7 @@ describe('faceplates in the one-line (FP-5)', () => {
       />,
     );
     const kw = (id: string) => screen.getByTestId(`dg-kw-${id}`).textContent;
-    expect([kw('d-at'), kw('d-m1'), kw('d-m2')]).toEqual(['100.0 kW', '30.0 kW', '40.0 kW']);
+    expect([kw('d-at'), kw('d-m1'), kw('d-m2')]).toEqual(['100.00 kW', '30.00 kW', '40.00 kW']);
     const said = (id: string) => screen.getByTestId(id).querySelector('title')!.textContent;
     expect(said('dg-gn-f')).toBe('Ring: 70.0 kW');
     // the area with its own meter says its name and that meter's figure, not a sum with what is below

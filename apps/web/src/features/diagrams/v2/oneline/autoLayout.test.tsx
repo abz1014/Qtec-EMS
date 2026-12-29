@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HierarchyResponse } from '@qtech-ems/contracts';
+import type { HierarchyNode, HierarchyResponse } from '@qtech-ems/contracts';
 import {
   arrangeOneLine,
   layoutOneLine,
@@ -9,10 +9,12 @@ import {
   SPARE,
   type Card,
   type Choice,
+  type DiagramSize,
   type OneLineModel,
 } from './layout';
 import type { MeterBadge, MeterLive } from './model';
 import { OneLine } from './OneLine';
+import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER, type EquipmentKind } from './symbols';
 import { flat, tree, twoBranch } from './testTree';
 
 type Spec = Parameters<typeof tree>[0][number];
@@ -22,12 +24,17 @@ const random = (seed: number) => () =>
   (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
 const WORDS = ['A', 'Utilities', 'Compressed', 'Air', 'WWWWWWWW', 'Ring', 'Department', 'No. 12'];
 
-/** Every shape: no, one or two supplies, up to three transformers, with and without main and area meters. */
+/**
+ * Every shape: up to three supplies of any kind, each with no or up to three transformers, with and without loads,
+ * main and area meters and stored ratings; or no supply at all.
+ */
 function anyTree(seed: number): HierarchyResponse {
-  const r = random(seed);
+  // neighbouring seeds give nearly the same first draws: spread them over the whole range
+  const r = random(Math.imul(seed, 2654435761) >>> 0);
   const pick = (n: number) => Math.floor(r() * n);
   const name = () => Array.from({ length: 1 + pick(5) }, () => WORDS[pick(WORDS.length)]).join(' ');
   const s: Spec[] = [{ id: 'site', parent: null, kind: 'site' }];
+  const stored = new Map<string, Partial<HierarchyNode>>();
   let n = 0;
   const fill = (parent: string, depth: number) => {
     const wide = r() < 0.1 ? 14 : 4;
@@ -44,21 +51,40 @@ function anyTree(seed: number): HierarchyResponse {
   const main = (parent: string) => {
     if (r() < 0.6) s.push({ id: `i${parent}`, parent, kind: 'meter', total: true, name: name() });
   };
-  const supplies = pick(3);
+  const supplies = pick(4);
   if (supplies === 0) {
     main('site');
     fill('site', 0);
   }
+  // in half of the plants at most one branch has loads: then every source feeds one bus
+  const oneLoaded = r() < 0.5;
+  let loaded = 0;
+  const loads = (parent: string) => {
+    if (r() < (oneLoaded && loaded ? 0 : 0.8)) {
+      loaded += 1;
+      fill(parent, 0);
+    }
+  };
   for (let u = 0; u < supplies; u += 1) {
     s.push({ id: `u${u}`, parent: 'site', kind: 'supply', name: name() });
-    const transformers = 1 + pick(3);
+    stored.set(`u${u}`, {
+      supplyType: (['utility', 'solar', 'generator'] as const)[pick(3)]!,
+      ...(r() < 0.5 ? { ratingKv: [0.4, 11, 132][pick(3)]! } : {}),
+    });
+    const transformers = pick(4);
+    if (transformers === 0) {
+      main(`u${u}`);
+      loads(`u${u}`);
+    }
     for (let t = 0; t < transformers; t += 1) {
       s.push({ id: `x${u}${t}`, parent: `u${u}`, kind: 'transformer', name: name() });
+      if (r() < 0.6) stored.set(`x${u}${t}`, { ratingKva: [100, 1600, 25000][pick(3)]! });
       main(`x${u}${t}`);
-      if (r() < 0.9) fill(`x${u}${t}`, 0);
+      loads(`x${u}${t}`);
     }
   }
-  return tree(s);
+  const out = tree(s);
+  return { ...out, nodes: out.nodes.map((node) => ({ ...node, ...stored.get(node.id) })) };
 }
 
 const NOW = Date.parse('2026-12-29T09:00:00Z');
@@ -127,11 +153,25 @@ const rect = (id: string, x: number, y: number, w: number, h: number): Rect => (
 const hits = (a: Rect, b: Rect, by = 0.5) =>
   a.x0 < b.x1 - by && b.x0 < a.x1 - by && a.y0 < b.y1 - by && b.y0 < a.y1 - by;
 
+/** `translate(x y)`, the turn and the scale of a symbol's group. */
+function placing(g: Element) {
+  const t = g.getAttribute('transform')!;
+  const [, x, y] = t.match(/translate\(([-\d.]+) ([-\d.]+)\)/)!;
+  return {
+    x: Number(x),
+    y: Number(y),
+    k: Number(t.match(/scale\(([\d.]+)\)/)![1]),
+    turn: Number(t.match(/rotate\((-?\d+)\)/)?.[1] ?? 0),
+  };
+}
+const centred = (id: string, x: number, y: number, w: number, h: number) =>
+  rect(id, x - w / 2, y - h / 2, w, h);
+
 /** What is on the drawing, read from the drawing itself. */
 function drawn(svg: SVGSVGElement) {
   const num = (e: Element, k: string) => Number(e.getAttribute(k));
   const all = <T extends Element = Element>(q: string) => [...svg.querySelectorAll<T>(q)];
-  const wires: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  const wires: { x0: number; y0: number; x1: number; y1: number; bus: boolean }[] = [];
   for (const p of all('path.dg-w, path.dg-bus')) {
     let x = 0;
     let y = 0;
@@ -144,6 +184,7 @@ function drawn(svg: SVGSVGElement) {
           y0: Math.min(y, ny),
           x1: Math.max(x, nx),
           y1: Math.max(y, ny),
+          bus: p.classList.contains('dg-bus'),
         });
       [x, y] = [nx, ny];
     }
@@ -159,69 +200,101 @@ function drawn(svg: SVGSVGElement) {
     );
   });
   const breakers = all('.dg-breaker').map((g, i) => {
-    const [, cx, cy, turn, k] = g
-      .getAttribute('transform')!
-      .match(/translate\(([\d.]+) ([\d.]+)\) rotate\((-?\d+)\) scale\(([\d.]+)\)/)!;
-    const [w, h] = turn === '0' ? [14, 22] : [22, 14];
-    const s = Number(k);
-    return {
-      ...rect(`breaker ${i}`, Number(cx) - (w * s) / 2, Number(cy) - (h * s) / 2, w * s, h * s),
-      lying: turn !== '0',
-    };
+    const at = placing(g);
+    const [w, h] = at.turn ? [BREAKER.h, BREAKER.w] : [BREAKER.w, BREAKER.h];
+    return { ...centred(`breaker ${i}`, at.x, at.y, w * at.k, h * at.k), lying: at.turn !== 0 };
   });
-  // a transformer is two circles that lie over each other: one thing
-  const circles = all('circle')
-    .filter((c) => num(c, 'r') > 3 && !c.closest('.dg-meter, .dg-breaker'))
-    .map((c, i) =>
-      rect(
-        `circle ${i}`,
-        num(c, 'cx') - num(c, 'r'),
-        num(c, 'cy') - num(c, 'r'),
-        2 * num(c, 'r'),
-        2 * num(c, 'r'),
-      ),
+  const transformers = all('.dg-transformer').map((g, i) => {
+    const at = placing(g);
+    // lying, its circles stand side by side
+    const lying = num(g.querySelector('circle')!, 'cx') !== 0;
+    const [w, h] = lying ? [TRANSFORMER.h, TRANSFORMER.w] : [TRANSFORMER.w, TRANSFORMER.h];
+    return centred(`transformer ${i}`, at.x, at.y, w * at.k, h * at.k);
+  });
+  const pictures = all('.dg-equipment').map((g, i) => {
+    const at = placing(g);
+    const size = EQUIPMENT_SIZE[g.getAttribute('data-kind') as EquipmentKind];
+    return rect(`supply ${i}`, at.x, at.y, size.w * at.k, size.h * at.k);
+  });
+  // the voltage arrow beside a main meter: a box of 26, made smaller about its corner
+  const arrows = all('.dg-trend rect').map((e, i) => {
+    const k = Number(
+      e.parentElement!.getAttribute('transform')?.match(/scale\(([\d.]+)\)/)?.[1] ?? 1,
     );
-  const transformers = circles
-    .filter((_, i) => i % 2 === 0)
-    .map((a, i) => {
-      const b = circles[2 * i + 1]!;
-      return {
-        id: `transformer ${i}`,
-        x0: Math.min(a.x0, b.x0),
-        x1: Math.max(a.x1, b.x1),
-        y0: Math.min(a.y0, b.y0),
-        y1: Math.max(a.y1, b.y1),
-      };
-    });
-  const symbols: Rect[] = [
-    ...transformers,
-    ...all('svg[x]')
-      .filter((e) => !e.closest('.dg-meter'))
-      .map((e, i) =>
-        rect(`supply ${i}`, num(e, 'x'), num(e, 'y'), num(e, 'width'), num(e, 'height')),
-      ),
-  ];
+    return rect(`arrow ${i}`, num(e, 'x'), num(e, 'y'), 26 * k, 26 * k);
+  });
   const words: Rect[] = [];
   for (const t of all<SVGTextElement>('text.dg-t')) {
     const font = parseFloat(t.style.fontSize);
     const x = num(t, 'x');
+    const anchor = t.getAttribute('text-anchor');
     const spans = [...t.querySelectorAll('tspan')];
     let y = num(t, 'y');
     for (const line of spans.length ? spans : [t]) {
       y += Number(line.getAttribute('dy') ?? 0);
       const text = line.textContent!;
       const w = nameWidth(text, font);
-      const at = t.getAttribute('text-anchor') === 'middle' ? x - w / 2 : x;
+      const at = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
       words.push(rect(`"${text}"`, at, y - font * 0.8, w, font * 1.05));
     }
   }
-  return { wires, plates, breakers, symbols, words };
+  return { wires, plates, breakers, transformers, pictures, arrows, words };
 }
 
-/** Everything that may not be: crossings, wires through things, things on things. */
-function faults(model: OneLineModel, svg: SVGSVGElement): string[] {
-  const { wires, plates, breakers, symbols, words } = drawn(svg);
+/** Wires that end in nothing, and whether every symbol hangs on a bus. */
+function loose(model: OneLineModel, svg: SVGSVGElement): string[] {
+  const { wires, plates, breakers, transformers, pictures } = drawn(svg);
+  const things = [...plates, ...breakers, ...transformers, ...pictures];
+  const boxes = [
+    ...wires.map((w, i) => ({ id: `wire ${i}`, x0: w.x0, x1: w.x1, y0: w.y0, y1: w.y1 })),
+    ...things,
+  ];
+  const touch = (a: Rect, b: Rect) =>
+    a.x0 <= b.x1 + 1 && b.x0 <= a.x1 + 1 && a.y0 <= b.y1 + 1 && b.y0 <= a.y1 + 1;
+  const root = boxes.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i]!)));
+  boxes.forEach((a, i) => {
+    boxes.slice(i + 1).forEach((b, j) => {
+      // two symbols are joined by a wire, never by standing close
+      if (i < wires.length && touch(a, b)) root[find(i)] = find(i + 1 + j);
+    });
+  });
   const out: string[] = [];
+  const parts = new Set(boxes.map((_, i) => find(i))).size;
+  // one part per bus; buses that one supply feeds (a transformer each) hang together above
+  const feeds: Set<string>[] = [];
+  for (const g of model.groups) {
+    const ids = new Set(g.branches.map((br) => br.supply?.id ?? br.key));
+    for (const other of feeds.filter((f) => [...ids].some((id) => f.has(id)))) {
+      other.forEach((id) => ids.add(id));
+      feeds.splice(feeds.indexOf(other), 1);
+    }
+    feeds.push(ids);
+  }
+  if (parts !== feeds.length) out.push(`${parts} parts, expected ${feeds.length}`);
+  // where nothing is drawn above a main meter's breaker, its wire comes from outside the drawing
+  const incoming = model.branches
+    .filter((b) => b.head.breaker && !b.supply && !b.transformer)
+    .map((b) => b.cxI);
+  wires.forEach((w, i) => {
+    if (w.bus) return;
+    for (const [x, y] of [
+      [w.x0, w.y0],
+      [w.x1, w.y1],
+    ] as const) {
+      const end = rect('end', x, y, 0, 0);
+      if (boxes.some((b, j) => j !== i && touch(end, b))) continue;
+      if (y === w.y0 && w.x0 === w.x1 && incoming.some((cx) => Math.abs(cx - x) < 1)) continue;
+      out.push(`wire ends in nothing at ${x},${y}`);
+    }
+  });
+  return out;
+}
+
+/** Everything that may not be: crossings, loose wires, wires through things, things on things. */
+function faults(model: OneLineModel, svg: SVGSVGElement): string[] {
+  const { wires, plates, breakers, transformers, pictures, arrows, words } = drawn(svg);
+  const out: string[] = loose(model, svg);
   const across = wires.filter((w) => w.y0 === w.y1);
   const down = wires.filter((w) => w.x0 === w.x1);
   for (const a of across)
@@ -243,13 +316,23 @@ function faults(model: OneLineModel, svg: SVGSVGElement): string[] {
     for (const b of breakers)
       if (hits(line, b) && (b.lying ? w.y0 !== w.y1 : w.x0 !== w.x1))
         out.push(`wire ${w.x0},${w.y0} through ${b.id}`);
+    // a wire ends at a symbol's side: it does not run on inside it
+    for (const s of [...breakers, ...transformers, ...pictures, ...arrows])
+      if (
+        Math.min(line.x1, s.x1) - Math.max(line.x0, s.x0) > 1.5 &&
+        Math.min(line.y1, s.y1) - Math.max(line.y0, s.y0) > 1.5
+      )
+        out.push(`wire ${w.x0},${w.y0} inside ${s.id}`);
   }
-  const things = [...plates, ...breakers, ...symbols, ...words];
+  const things = [...plates, ...breakers, ...transformers, ...pictures, ...arrows, ...words];
   things.forEach((a, i) => {
     for (const b of things.slice(i + 1)) if (hits(a, b)) out.push(`${a.id} on ${b.id}`);
     if (a.x0 < -0.5 || a.y0 < -0.5 || a.x1 > model.width + 0.5 || a.y1 > model.height + 0.5)
       out.push(`${a.id} outside`);
   });
+  for (const w of wires)
+    if (w.x0 < -0.5 || w.y0 < -0.5 || w.x1 > model.width + 0.5 || w.y1 > model.height + 0.5)
+      out.push(`wire ${w.x0},${w.y0} outside`);
   return out;
 }
 
@@ -258,25 +341,44 @@ const CARDS: Card[] = [
   { w: 1070, h: 596 },
   { w: 1574, h: 903 },
   { w: 300, h: 540 },
+  { w: 2400, h: 1200 },
 ];
 
 describe('the drawing of any tree on any card', () => {
-  it('has no crossing wires and nothing on anything else, in 300 random trees', () => {
-    let wrapped = 0;
-    let beside = 0;
+  it('has no crossing or loose wires and nothing on anything else, in 300 random trees', () => {
+    const seen = {
+      wrapped: 0,
+      beside: 0,
+      sharedBus: 0,
+      severalBuses: 0,
+      noTransformer: 0,
+      noLoads: 0,
+    };
+    const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
+    const bad: string[] = [];
     for (let seed = 1; seed <= 300; seed += 1) {
       const h = anyTree(seed);
       const model = layoutOneLine(h, CARDS[seed % CARDS.length]!);
       if (model.empty) continue;
-      wrapped += model.wires.length ? 1 : 0;
-      beside += model.beside ? 1 : 0;
+      const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
+      sizes[model.size] += 1;
+      seen.wrapped += model.wires.length ? 1 : 0;
+      seen.beside += model.beside ? 1 : 0;
+      seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
+      seen.severalBuses += supplies > 1 && model.groups.length > 1 ? 1 : 0;
+      seen.noTransformer += model.branches.some((b) => b.supply && !b.transformer) ? 1 : 0;
+      seen.noLoads += supplies > 1 && model.items.length === 0 ? 1 : 0;
       const { container, unmount } = render(element(model));
-      expect(faults(model, svgOf(container)), `seed ${seed}`).toEqual([]);
+      const found = faults(model, svgOf(container));
+      if (found.length)
+        bad.push(`seed ${seed} ${model.size} ${model.width}x${model.height}: ${found.join('; ')}`);
       expect(container.querySelectorAll('.dg-meter')).toHaveLength(model.meterDeviceIds.length);
       unmount();
     }
-    expect(wrapped).toBeGreaterThan(50);
-    expect(beside).toBeGreaterThan(0);
+    expect(bad).toEqual([]);
+    expect(seen.wrapped).toBeGreaterThan(50);
+    for (const [shape, count] of Object.entries(seen)) expect(count, shape).toBeGreaterThan(0);
+    for (const [size, count] of Object.entries(sizes)) expect(count, size).toBeGreaterThan(0);
   }, 120_000);
 
   it('never draws under size S or a zoom of 100 %', () => {
@@ -523,6 +625,7 @@ describe('the drawing follows the card, and nothing live', () => {
   it('starts a plant without supply or main meter at its bus', () => {
     const model = layoutOneLine(flat(3));
     const { container } = render(element(model));
-    expect(container.querySelectorAll('.dg-breaker')).toHaveLength(3);
+    // the strip under the drawing has a breaker of its own: the key
+    expect(svgOf(container).querySelectorAll('.dg-breaker')).toHaveLength(3);
   });
 });

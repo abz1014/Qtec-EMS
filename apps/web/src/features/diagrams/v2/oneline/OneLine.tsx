@@ -103,7 +103,7 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
         fill="transparent"
         tabIndex={0}
         role="link"
-        aria-label={ariaLabel({ ...data, name }, 'Open device page')}
+        aria-label={ariaLabel({ ...data, name }, 'Open device page', 2)}
       />
       <rect
         className="dg-ring"
@@ -562,6 +562,8 @@ export function OneLine({
   );
   const model = laid && laid.of === given ? laid.model : given;
   const [fitScale, setFitScale] = useState(1);
+  // a lower or higher card moves the drawing, which stands in its middle
+  const [areaHeight, setAreaHeight] = useState(0);
   const at = MEASURES[model.size];
   const zooms = at.zooms;
   const minScale = zooms[0]!;
@@ -631,6 +633,7 @@ export function OneLine({
     const ro = new ResizeObserver(() => {
       measure();
       fit();
+      setAreaHeight(a.clientHeight);
     });
     ro.observe(a);
     return () => ro.disconnect();
@@ -670,7 +673,7 @@ export function OneLine({
           y = top + r.height / 2;
         }
       }
-      // measured from the drawing itself, which stands centred when it is narrower than the card
+      // measured from the drawing itself, which stands centred when it is smaller than the card
       const u = (view.left + x - drawing.left) / scale;
       const v = (view.top + y - drawing.top) / scale;
       anchor.current = { u, v, x, y, plate };
@@ -733,7 +736,7 @@ export function OneLine({
       });
     if (hit) setFlow(true);
   }, [fitFor, zoom, scale, given, laid]);
-  useLayoutEffect(clearNav, [clearNav, scale, model, list.length]);
+  useLayoutEffect(clearNav, [clearNav, scale, model, list.length, areaHeight]);
 
   const deviceOf = (t: EventTarget | null): string | null => {
     const g = (t as Element | null)?.closest?.('.dg-meter[data-device]');
@@ -829,9 +832,9 @@ export function OneLine({
     () =>
       tipLive?.online && !screenStale
         ? ([
-            ['Power', fmtKwText(tipLive.kw)],
+            ['Power', tipLive.kw === null ? '—' : `${fmtNumber(tipLive.kw, 2)} kW`],
             ['Voltage L-L', fmtVoltText(tipLive.vll)],
-            ['Current', tipLive.iAvg === null ? '—' : `${fmtNumber(tipLive.iAvg, 1)} A`],
+            ['Current', tipLive.iAvg === null ? '—' : `${fmtNumber(tipLive.iAvg, 2)} A`],
             ['Power factor', tipLive.pf === null ? '—' : fmtNumber(tipLive.pf, 2)],
           ] as const)
         : null,
@@ -970,7 +973,7 @@ export function OneLine({
                   <span>
                     {tipData.kwh === null
                       ? '—'
-                      : `${fmtNumber(tipData.kwh, 1)} kWh${tipData.energyLabel === 'Shift, partial' ? ', partial' : ''}`}
+                      : `${fmtNumber(tipData.kwh, 2)} kWh${tipData.energyLabel === 'Shift, partial' ? ', partial' : ''}`}
                   </span>
                 </div>
                 {energy.shift && <div className="dg-tip-h">{shiftText(energy)}</div>}
