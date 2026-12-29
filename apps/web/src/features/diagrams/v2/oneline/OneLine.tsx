@@ -187,10 +187,20 @@ type Trend = 'up' | 'down';
 
 function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<string, Trend> {
   const prev = useRef(new Map<string, number>());
-  const [trend, setTrend] = useState<Map<string, Trend>>(new Map());
+  // what was last asked for: the state can lag behind a fast stream, so it is not what the next message compares with
+  const asked = useRef(new Map<string, Trend>());
+  const [trend, setTrend] = useState<ReadonlyMap<string, Trend>>(asked.current);
   useEffect(() => {
     let changed = false;
-    const next = new Map(trend);
+    const next = new Map(asked.current);
+    // a meter that left the diagram (removed, or another site) starts afresh if it comes back
+    const shown = new Set(branches.map((b) => b.incomerDeviceId));
+    for (const id of next.keys())
+      if (!shown.has(id)) {
+        next.delete(id);
+        prev.current.delete(id);
+        changed = true;
+      }
     for (const b of branches) {
       const id = b.incomerDeviceId;
       const l = id ? live.get(id) : undefined;
@@ -203,8 +213,9 @@ function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<str
         changed = true;
       }
     }
-    if (changed) setTrend(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!changed) return;
+    asked.current = next;
+    setTrend(next);
   }, [branches, live]);
   return trend;
 }
