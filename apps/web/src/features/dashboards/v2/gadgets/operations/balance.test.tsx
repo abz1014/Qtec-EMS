@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
+import { fromFeedersNote, siteMidnight, type HierarchyResponse } from '@qtech-ems/contracts';
 import { gadgetDoc, stubApi } from '@/features/dashboards/gadgets/test-utils';
 import { resolveGadgetSources } from '@/features/dashboards/gadgets/registry';
 import { BalanceByAreaBody, EnergyBalanceBody } from './BalanceBodies';
@@ -532,4 +532,127 @@ describe('Balance by Area: estimated energy', () => {
     expect(screen.getByText('(70 kWh estimated)')).toBeInTheDocument();
     expect(screen.getByText(/single meter is not marked on its own row/)).toBeInTheDocument();
   });
+});
+
+describe('the reason on a balance card where an incomer is missing (F-11)', () => {
+  it('stays "no total meter", not the "from feeders" line', async () => {
+    const reason = 'node "area-lab" has no total meter; no residual can be computed';
+    stubApi({
+      '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+      '/hierarchy': () => hier,
+      '/nodes/area-lab/energy-balance': () => ({
+        siteId: 'showcase',
+        nodeId: 'area-lab',
+        tagKey: 'e_act_del',
+        grain: 'day',
+        from: '',
+        to: '',
+        incomer: null,
+        children: [],
+        series: [],
+        summary: {
+          incomerKwh: null,
+          childrenKwh: null,
+          residualKwh: null,
+          residualPct: null,
+          coveredBuckets: 0,
+          totalBuckets: 0,
+          quality: 'missing',
+        },
+        warnings: [
+          'Lab incomer was retired on 10 Nov 07:00; nothing is counted for it after that.',
+          fromFeedersNote('Lab'),
+          reason,
+        ],
+      }),
+    });
+    const doc = gadgetDoc({
+      type: 'energy_balance',
+      period: 'last_7d',
+      sources: [{ kind: 'node', id: 'area-lab' }],
+    });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <MemoryRouter>
+          <EnergyBalanceBody
+            doc={doc}
+            period={doc.period ?? null}
+            maximized={false}
+            sources={resolveGadgetSources(doc.sources, hier)}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(reason)).toBeInTheDocument();
+    expect(screen.queryByText(/incomer missing/)).toBeNull();
+  });
+
+  // a site with no total meter of its own, a period over the date an area's meter was retired
+  it.each([
+    ['energy_balance', EnergyBalanceBody],
+    ['balance_by_area', BalanceByAreaBody],
+  ] as const)(
+    '%s says there is no total meter, not that a meter was retired',
+    async (type, Body) => {
+      const stopped = 'N mp was retired on 8 Nov 12:20; nothing is counted for it after that.';
+      stubApi({
+        '/sites': () => [{ id: 'showcase', name: 'Showcase' }],
+        '/hierarchy': () => hier,
+        '/nodes/area-lab/energy-balance': () => ({
+          siteId: 'showcase',
+          nodeId: 'area-lab',
+          tagKey: 'e_act_del',
+          grain: 'day',
+          from: '',
+          to: '',
+          incomer: null,
+          children: [{ nodeId: 'sub', name: 'N', kind: 'area', deviceIds: ['m1'] }],
+          series: [],
+          summary: {
+            incomerKwh: null,
+            childrenKwh: null,
+            residualKwh: null,
+            residualPct: null,
+            coveredBuckets: 0,
+            totalBuckets: 0,
+            quality: 'missing',
+          },
+          warnings: [stopped],
+        }),
+        '/nodes/sub/energy-balance': () => ({
+          nodeId: 'sub',
+          incomer: null,
+          children: [],
+          series: [],
+          summary: {},
+          warnings: [],
+        }),
+      });
+      const doc = gadgetDoc({
+        type,
+        period: 'last_7d',
+        sources: [{ kind: 'node', id: 'area-lab' }],
+      });
+      render(
+        <QueryClientProvider
+          client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+        >
+          <MemoryRouter>
+            <Body
+              doc={doc}
+              period={doc.period ?? null}
+              maximized={false}
+              sources={resolveGadgetSources(doc.sources, hier)}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(
+        await screen.findByText('This node has no total meter to balance against.'),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/was retired on/)).toBeNull();
+    },
+  );
 });

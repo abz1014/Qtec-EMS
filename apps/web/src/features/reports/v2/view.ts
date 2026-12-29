@@ -122,7 +122,9 @@ export const kwhText = (v: number | null, dp = 0): string =>
 /** What the Energy cost tile shows. */
 export type CostTile =
   /** `partial`: the cost service's sentence when the cost is built on partial data (answer 200). */
-  | { state: 'value'; total: number; note: string; partial?: string }
+  | { state: 'value'; total: number; note: string; partial?: string; money?: string[] }
+  /** An incomer is missing for the whole period: no cost, and the API's sentence says why. */
+  | { state: 'noIncomer'; note: string }
   | { state: 'unset' }
   /** Cost is not defined for this selection (only unassigned meters, which carry no tariff). */
   | { state: 'na' }
@@ -211,20 +213,22 @@ export function energyView(
           l: 'Energy cost',
           v: kwhText(cost.total),
           u: 'PKR',
-          n: [cost.note, cost.partial ? 'partial' : ''].filter(Boolean).join(', '),
+          n: [cost.note, cost.partial || cost.money ? 'partial' : ''].filter(Boolean).join(', '),
         }
       : {
           l: 'Energy cost',
           v: cost.state === 'loading' ? '…' : '—',
           u: 'PKR',
           n:
-            cost.state === 'unset'
-              ? 'Set tariff in Setup'
-              : cost.state === 'na'
-                ? 'Not available for unassigned meters'
-                : cost.state === 'error'
-                  ? 'Cost could not be loaded'
-                  : '',
+            cost.state === 'noIncomer'
+              ? cost.note
+              : cost.state === 'unset'
+                ? 'Set tariff in Setup'
+                : cost.state === 'na'
+                  ? 'Not available for unassigned meters'
+                  : cost.state === 'error'
+                    ? 'Cost could not be loaded'
+                    : '',
         },
     {
       l: 'Carbon',
@@ -354,5 +358,8 @@ export function modelMeta(m: ReportModel, title: string, preview: boolean): Repo
 }
 
 /** A cost built on partial data says so in the report's notes too. */
-const withCostNote = (cost: CostTile, notes: string[]): string[] =>
-  cost.state === 'value' && cost.partial ? [...notes, cost.partial] : notes;
+const withCostNote = (cost: CostTile, notes: string[]): string[] => {
+  if (cost.state === 'noIncomer') return [...notes, cost.note];
+  if (cost.state !== 'value') return notes;
+  return [...notes, ...(cost.partial ? [cost.partial] : []), ...(cost.money ?? [])];
+};

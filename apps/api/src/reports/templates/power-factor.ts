@@ -5,6 +5,7 @@
  */
 import type { EnergyBucket, NodeEnergy, ReportModel, ReportParams } from '@qtech-ems/contracts';
 import {
+  isFromFeedersNote,
   LIMIT_DEFAULTS,
   resolveLimit,
   siteParts,
@@ -19,6 +20,7 @@ import {
 } from '../report.model';
 import {
   abortable,
+  feederNotes,
   bucketLabel,
   clip,
   numText,
@@ -205,6 +207,10 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
         ...(await heldNotesFor(ports, scope.deviceIds, [ENERGY_TAG, REACTIVE_TAG], win, signal)),
         ...win.longPeriodNotes,
         ...scopeNotes(scope),
+        ...feederNotes(
+          site,
+          params.sources.length > 0 ? scope.sources.map((s) => s.selectionId) : [],
+        ),
         ...replacedNotes(site, links, scope.deviceIds, win, now),
         ...spareNotes(placed, params.sources, win),
         ...blind.notes,
@@ -218,8 +224,10 @@ export function powerFactorTemplate(): ReportTemplate<ReportDataPorts> {
           ? ['No power factor can be worked out for this period.']
           : []),
         ...(unalloc > 0 ? [`${unallocatedExcludedNote(unalloc, 'kWh', 'the power factor')}.`] : []),
-        ...active.warnings,
-        ...reactive.warnings,
+        // a note about the meters, not about one energy, is said once; "from feeders" is said for the selection only
+        ...[...new Set([...active.warnings, ...reactive.warnings])].filter(
+          (w) => !isFromFeedersNote(w),
+        ),
       ];
 
       return {

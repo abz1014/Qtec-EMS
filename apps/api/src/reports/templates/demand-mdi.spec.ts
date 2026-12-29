@@ -8,6 +8,7 @@ import {
   fakePorts,
   hangingPorts,
   params,
+  siteHierarchy,
   siteWithUnplacedRetired,
   type DemandSample,
 } from './template.fixtures';
@@ -284,5 +285,46 @@ describe('Demand / MDI template', () => {
     );
     expect(m.notes.some((n) => n.startsWith('Meter "Main incomer"'))).toBe(true);
     expect(m.notes.some((n) => n.includes('D_TOT'))).toBe(false);
+  });
+});
+
+describe('Demand / MDI template with the incomer retired inside the period (F-11)', () => {
+  it('reads and lists no period after the date', async () => {
+    const h = siteHierarchy();
+    // half way through day 2
+    const since = at(1, 12, 30);
+    const hierarchy = {
+      ...h,
+      retired: [
+        ...h.retired,
+        {
+          id: 'D_TOT',
+          name: 'Main incomer',
+          enabled: false,
+          nodeId: 'm_tot',
+          retiredAt: new Date(since).toISOString(),
+        },
+      ],
+    };
+    const ports = fakePorts({ samples, hierarchy });
+    const windows: { from: Date; to: Date }[] = [];
+    const read = ports.bucketPeaks;
+    ports.bucketPeaks = (q, signal) => {
+      windows.push(...q.windows);
+      return read(q, signal);
+    };
+    const m = await demandMdiTemplate().build(
+      ports,
+      params({ template: 'demand_mdi' }),
+      new AbortController().signal,
+    );
+    expect(windows.length).toBeGreaterThan(0);
+    for (const w of windows) {
+      expect(w.from.getTime()).toBeLessThan(w.to.getTime());
+      expect(w.to.getTime()).toBeLessThanOrEqual(since);
+    }
+    expect(Math.max(...windows.map((w) => w.to.getTime()))).toBe(since);
+    // day 1 and day 2 up to the date; day 3 has no figure
+    expect(m.table.rows.map((r) => r[1]).filter((v) => v !== null)).toEqual([950, 1000]);
   });
 });

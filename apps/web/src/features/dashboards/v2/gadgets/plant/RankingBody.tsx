@@ -4,7 +4,7 @@ import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, type BarOpts, type PieOpts } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { rankAreas } from './model';
-import { PlantState, csvNum, num, palette, useResolvedPeriod } from './shared';
+import { PlantState, StoppedNotes, csvNum, num, palette, useResolvedPeriod } from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { CoverageNote, MissingDash } from '@/shared/ui';
 import { usePicks } from './usePicks';
@@ -102,6 +102,7 @@ export function RankingBody(props: V2GadgetProps) {
         )}
       </div>
       <CoverageNote coverage={model.coverage} className="pl-cov" />
+      <StoppedNotes node={node!} picked={picks} />
       <div className="pl-rank-row">
         <div className="pl-cell">
           <div className="pl-fill" data-fidelity="chart">
