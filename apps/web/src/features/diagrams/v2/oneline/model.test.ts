@@ -167,6 +167,7 @@ describe('meterBadgesAd3', () => {
       const b = meterBadgesAd3(order).get('d1')!;
       expect(b).toMatchObject({ priority: 'high', letter: 'H', count: 3 });
       expect(b.lead).toEqual({
+        ruleType: 'threshold',
         id: 'high-new',
         priority: 'high',
         message: 'Average current high',

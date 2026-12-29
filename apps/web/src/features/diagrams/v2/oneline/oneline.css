@@ -88,9 +88,10 @@
 }
 
 /* svg text and lines (thin black like the reference) */
+/* --dg-name is set by the diagram from its scale, so that the words outside the plates stay readable */
 .dg-t {
   font:
-    13px 'Segoe UI',
+    var(--dg-name, 13px) 'Segoe UI',
     Arial,
     sans-serif;
   fill: #111;
@@ -99,20 +100,20 @@
   white-space: pre;
 }
 .dg-sub {
-  font-size: 11.5px;
+  font-size: var(--dg-name, 11.5px);
   fill: #5f6b7d;
 }
 .dg-kw {
   fill: #1c46d6;
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--dg-name, 13px);
 }
 .dg-kw.off {
   fill: #6b7480;
 }
 .dg-gn {
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--dg-name, 13px);
 }
 .dg-w {
   stroke: #111;
@@ -137,14 +138,8 @@
 .dg-meter.dg-static {
   cursor: default;
 }
-.dg-meter.off svg,
 .dg-load.off svg {
   filter: grayscale(1) opacity(0.45);
-}
-/* offline: hatched as well as grey, so state is never colour alone */
-.dg-hatch {
-  opacity: 0.35;
-  pointer-events: none;
 }
 .dg-ring {
   stroke: transparent;
@@ -172,25 +167,6 @@
   .dg-meter.hl .dg-ring {
     animation: none;
   }
-}
-.dg-badge circle {
-  fill: var(--p-lo);
-  stroke: #fff;
-  stroke-width: 1;
-}
-.dg-badge.p-H circle {
-  fill: var(--p-hi);
-}
-.dg-badge.p-M circle {
-  fill: var(--p-med);
-}
-.dg-bt {
-  font:
-    700 9.5px 'Segoe UI',
-    Arial,
-    sans-serif;
-  fill: #111;
-  pointer-events: none;
 }
 .dg-trend .dg-arr {
   stroke: #f08a24;
@@ -294,6 +270,13 @@
 }
 .dg-tip span {
   font-weight: 600;
+}
+.dg-tip {
+  max-width: 290px;
+}
+.dg-tip .dg-tip-note {
+  display: block;
+  color: #cfd8dd;
 }
 .dg-tip .bad {
   color: #ffb4b4;

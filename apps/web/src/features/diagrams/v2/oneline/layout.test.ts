@@ -310,11 +310,11 @@ describe('room for the meter plates (FP-4)', () => {
     expect(plateClashes(m)).toEqual([]);
   });
 
-  it('keeps the incomer plate clear of the utility column, or of the left edge for its name', () => {
+  it('keeps the incomer plate clear of the utility column and inside its own branch', () => {
     const fed = layoutOneLine(twoBranch(2, 1));
     const [a, b] = fed.branches;
     expect(a!.cxI - a!.cxU!).toBeGreaterThanOrEqual(M.minGap);
-    expect(b!.cxI - b!.x0).toBeGreaterThanOrEqual(M.minGap);
+    expect(b!.cxI - b!.x0).toBeGreaterThanOrEqual(M.plateW / 2);
     // the voltage arrow to the right of the plate stays inside its own branch
     expect(a!.x1).toBeGreaterThanOrEqual(a!.cxI + M.plateW / 2 + 40);
     expect(b!.x0).toBeGreaterThanOrEqual(a!.x1);

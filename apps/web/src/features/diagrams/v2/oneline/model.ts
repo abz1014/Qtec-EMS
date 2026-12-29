@@ -4,6 +4,7 @@ import { alarmMessage } from '@/shared/alarms/message';
 import { fmtNumber } from '@/shared/lib/format';
 import type { Overview } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
+import { toKw } from '@/features/dashboards/gadgets/model';
 
 /** What the diagram shows of one meter. Readings are null when the meter is offline or the value is not displayable. */
 export interface MeterLive {
@@ -14,6 +15,13 @@ export interface MeterLive {
   vll: number | null;
   iAvg: number | null;
   pf: number | null;
+  /** Power or average current is older than expected (quality 1). */
+  late?: boolean;
+  /** Why the power or the current is missing on an online meter. */
+  kwNote?: 'not measured' | 'bad value';
+  iNote?: 'not measured' | 'bad value';
+  /** The displayable currents by tag (`i_a`, `i_avg`, ...), for the alarm that watches one of them. */
+  currents?: Readonly<Record<string, number>>;
 }
 
 export type LiveMap = ReadonlyMap<string, MeterLive>;
@@ -27,13 +35,34 @@ export function liveMapOf(overview: Overview | undefined): Map<string, MeterLive
       const v = d.values[key];
       return v && isDisplayable(v.quality, v.value) ? v.value : null;
     };
+    const noteOf = (key: string, shown: number | null) => {
+      if (!d.online || shown !== null) return undefined;
+      return d.values[key] ? ('bad value' as const) : ('not measured' as const);
+    };
+    // W and MW meters are shown in kW, as on the device page; an unknown unit gives no figure
+    const p = read('p_total');
+    const kw = p === null ? null : toKw(p, d.values['p_total']?.unit ?? null);
+    const iAvg = read('i_avg');
+    const currents: Record<string, number> = {};
+    for (const key of Object.keys(d.values)) {
+      const v = key.startsWith('i_') ? read(key) : null;
+      if (v !== null) currents[key] = v;
+    }
+    const kwNote = noteOf('p_total', kw);
+    const iNote = noteOf('i_avg', iAvg);
     out.set(d.id, {
       online: d.online,
       lastSeen: d.last_seen,
-      kw: read('p_total'),
+      kw,
       vll: read('v_ll_avg'),
-      iAvg: read('i_avg'),
+      iAvg,
       pf: read('pf_total'),
+      late:
+        (kw !== null && d.values['p_total']?.quality === 1) ||
+        (iAvg !== null && d.values['i_avg']?.quality === 1),
+      ...(kwNote ? { kwNote } : {}),
+      ...(iNote ? { iNote } : {}),
+      currents,
     });
   }
   return out;
@@ -95,6 +124,7 @@ export interface LeadingAlarm {
   id: string;
   priority: AlarmPriority;
   message: string;
+  ruleType: string;
   tagKey: string | null;
   direction: AlarmV2Dto['direction'];
   state: AlarmV2Dto['state'];
@@ -125,6 +155,7 @@ const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
   id: a.id,
   priority: a.priority as AlarmPriority,
   message: alarmMessage(a),
+  ruleType: a.ruleType,
   tagKey: a.tagKey,
   direction: a.direction,
   state: a.state,
@@ -164,6 +195,23 @@ export function meterBadgesAd3(
       count: counts.get(id)!,
       lead: l,
     });
+  return out;
+}
+
+/** Alarms that would count but are shelved, per meter: the hover box tells them, nothing else does. */
+export function shelvedByMeter(
+  items: readonly AlarmV2Dto[],
+  now = Date.now(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const a of items) {
+    if (a.deviceId === null || seen.has(a.id)) continue;
+    seen.add(a.id);
+    // counted when not shelved, and not counted now: shelved
+    if (!isCountedAd3(a, now) && isCountedAd3({ ...a, shelvedUntil: null }, now))
+      out.set(a.deviceId, (out.get(a.deviceId) ?? 0) + 1);
+  }
   return out;
 }
 

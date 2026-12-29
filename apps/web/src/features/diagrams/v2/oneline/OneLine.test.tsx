@@ -14,6 +14,27 @@ const on = (kw: number, vll = 400): MeterLive => ({
   iAvg: 12.3,
   pf: 0.91,
 });
+const badge = (over: Partial<MeterBadge> = {}): MeterBadge => ({
+  priority: 'high',
+  letter: 'H',
+  count: 1,
+  lead: {
+    id: 'a1',
+    priority: 'high',
+    message: 'Average current high',
+    ruleType: 'threshold',
+    tagKey: 'i_avg',
+    direction: 'high',
+    state: 'active',
+    acknowledged: false,
+    startedAt: '2026-12-03T10:00:00Z',
+    lastValue: 636,
+    peakValue: 640,
+    threshold: 600,
+    unit: 'A',
+  },
+  ...over,
+});
 const off: MeterLive = {
   online: false,
   lastSeen: '2026-12-02T08:30:00Z',
@@ -136,18 +157,21 @@ describe('OneLine', () => {
     expect(screen.queryByTestId(/^dg-transformer-/)).toBeNull();
   });
 
-  it('marks offline meters (grey and hatched) and renders the alarm badge', () => {
-    const { container } = setup({
-      badges: new Map([
-        ['d-m1-1', { priority: 'high', letter: 'H', count: 2, lead: {} as MeterBadge['lead'] }],
-      ]),
-    });
-    expect(container.querySelector('.dg-meter.off[data-device="d-m1-3"] .dg-hatch')).toBeTruthy();
-    expect(
-      container.querySelector('.dg-meter[data-device="d-m1-1"]:not(.off) .dg-hatch'),
-    ).toBeNull();
-    expect(screen.getByTestId('dg-badge-d-m1-1').textContent).toContain('H');
-    expect(screen.getByTestId('dg-badge-d-m1-1').getAttribute('class')).toContain('p-H');
+  it('marks a meter without data by grey dashes and its status, and puts the alarm letter on the plate', () => {
+    const { container } = setup({ badges: new Map([['d-m1-1', badge({ count: 2 })]]) });
+    const dead = container.querySelector('.dg-meter.off[data-device="d-m1-3"]')!;
+    expect(dead.querySelector('[data-part="status"], title')?.textContent).toContain(
+      'Comm lost since',
+    );
+    expect(dead.getAttribute('aria-label')).toContain('Comm lost since');
+    expect([...dead.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill'))).toEqual(
+      Array(dead.querySelectorAll('path[data-row]').length).fill('#7C8B8F'),
+    );
+    expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
+    const plate = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
+    expect(plate.classList.contains('off')).toBe(false);
+    expect(plate.querySelector('[data-part="badge"]')?.textContent).toBe('H');
+    expect(dead.querySelector('[data-part="badge"]')).toBeNull();
   });
 
   it('opens the device page on click and on Enter', () => {
@@ -343,10 +367,18 @@ describe('OneLine zoom (FP-4)', () => {
     expect(width()).toBe(Math.round(model.width));
   });
 
-  it('draws the meter symbol in the middle of the place of its plate', () => {
+  it('draws the plate in its place, with the click area and the ring around the whole of it', () => {
     const { container } = setup({ model });
-    const symbol = container.querySelector('.dg-meter[data-device="d-inc1"] svg')!;
-    expect(Number(symbol.getAttribute('x'))).toBe(model.branches[0]!.cxI - 18);
-    expect(Number(symbol.getAttribute('y'))).toBe(M.incomerTop + M.plateH / 2 - 18);
+    const meter = container.querySelector('.dg-meter[data-device="d-inc1"]')!;
+    const hit = meter.querySelector('.dg-hit')!;
+    const at = (e: Element, k: string) => Number(e.getAttribute(k));
+    expect([at(hit, 'x'), at(hit, 'y'), at(hit, 'width'), at(hit, 'height')]).toEqual([
+      model.branches[0]!.cxI - M.plateW / 2,
+      M.incomerTop,
+      M.plateW,
+      M.plateH,
+    ]);
+    const ring = meter.querySelector('.dg-ring')!;
+    expect(at(ring, 'width')).toBe(M.plateW + 6);
   });
 });

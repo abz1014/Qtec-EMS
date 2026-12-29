@@ -87,6 +87,7 @@ describe('one-line alarm badges (FP-3)', () => {
         siteId: 's1',
         view,
         priority: 'high,medium,low',
+        shelved: 'include',
         limit: '100',
       });
   });

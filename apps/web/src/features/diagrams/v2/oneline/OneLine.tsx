@@ -8,12 +8,25 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { KeyboardEvent, MouseEvent } from 'react';
+import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent } from 'react';
 import type { AlarmDto } from '@qtech-ems/contracts';
+import { FaceplateDefs, MeterFaceplate, ariaLabel } from '@/design/faceplate';
 import { SLD_SVG, type SldName } from '@/design/icons/sldMarkup';
+import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
-import { M, plateSizeFor, sideName, type OlBranch, type OlItem, type OneLineModel } from './layout';
+import {
+  M,
+  NAME_MAX,
+  plateSizeFor,
+  sideName,
+  textW,
+  type OlBranch,
+  type OlItem,
+  type OneLineModel,
+  type PlateSize,
+} from './layout';
+import { plateData, shiftText, type PlateContext, type PlateData } from './plate';
 import {
   busTitle,
   busVoltage,
@@ -107,12 +120,12 @@ function T({ x, y, cls, anchor, children, title, testId }: TProps) {
 function SideName({ x, y, max, name }: { x: number; y: number; max: number; name: string }) {
   const lines = sideName(name, max);
   const cut = lines.join(' ') !== name.trim().replace(/\s+/g, ' ');
-  const first = lines.length > 1 ? y - 8 : y;
+  const first = lines.length > 1 ? y - 10 : y;
   return (
     <g>
       {cut && <title>{name}</title>}
       {lines.map((line, i) => (
-        <T key={i} x={x} y={first + i * 16} anchor="end">
+        <T key={i} x={x} y={first + i * 20} anchor="end">
           {line}
         </T>
       ))}
@@ -120,72 +133,73 @@ function SideName({ x, y, max, name }: { x: number; y: number; max: number; name
   );
 }
 
-/** Characters of a 12 px label that fit between `left` and `right` (the same 0.58 em estimate the layout uses). */
-const fitChars = (left: number, right: number) => Math.max(8, Math.floor((right - left) / 6.96));
+/** Characters of a name that fit between `left` and `right`, at its largest size (the estimate the layout uses). */
+const fitChars = (left: number, right: number) =>
+  Math.max(8, Math.floor((right - left) / textW('a', NAME_MAX)));
 
 /** Zoom steps of the buttons; the lowest is also the smallest scale of "Fit". */
 const ZOOMS = [0.62, 0.8, 1, 1.25, 1.5, 2] as const;
 const MIN_SCALE = ZOOMS[0];
 const MAX_SCALE = ZOOMS[ZOOMS.length - 1]!;
-/** The meter symbol (36) sits in the middle of the plate's place. */
-const SYMBOL_DY = (M.plateH - 36) / 2;
+/** The full plate is the design's 400 x 270, drawn into the same place as the two smaller ones. */
+const FULL_SCALE = M.plateW / 400;
 
-interface MeterGProps {
+interface MeterPlateProps extends PlateData {
   deviceId: string;
   name: string;
   cx: number;
   /** Top of the meter's plate. */
-  plateY: number;
-  off: boolean;
-  badge?: MeterBadge;
-  hatch: string;
-  /** Device id of the meter highlighted by the voltage alarm navigator. */
-  hl: string | null;
+  y: number;
+  size: PlateSize;
+  ghostId: string;
+  /** Highlighted by the voltage alarm navigator. */
+  hl: boolean;
 }
 
-/** Clickable meter symbol with the alarm badge and the highlight ring. */
-const MeterG = memo(function MeterG(props: MeterGProps) {
-  const { deviceId, name, cx, plateY, off, badge, hatch, hl } = props;
-  const y = plateY + SYMBOL_DY;
+/**
+ * One meter: the faceplate, clickable as a whole, with the ring of hover, focus and the voltage navigator around it.
+ * Every prop is a plain value, so a live message draws only the plates whose values changed.
+ */
+const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
+  const { deviceId, name, cx, y, size, ghostId, hl, ...data } = props;
+  const dead = data.state === 'lost' || data.state === 'never';
+  const x = cx - M.plateW / 2;
   return (
     <g
-      className={`dg-meter${off ? ' off' : ''}${hl === deviceId ? ' hl' : ''}`}
+      className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`}
       data-device={deviceId}
       tabIndex={0}
       role="link"
-      aria-label={`${name} - open device page`}
+      aria-label={ariaLabel({ ...data, name }, 'Open device page')}
     >
-      <rect className="dg-hit" x={cx - 20} y={y - 2} width={40} height={40} fill="transparent" />
-      <Sld name="meter" x={cx - 18} y={y} size={36} />
-      {off && (
-        <rect
-          className="dg-hatch"
-          x={cx - 18}
-          y={y}
-          width={36}
-          height={36}
-          rx={5}
-          fill={`url(#${hatch})`}
-        />
-      )}
-      <rect className="dg-ring" x={cx - 23} y={y - 5} width={46} height={46} rx={6} fill="none" />
-      {badge && (
-        <g className={`dg-badge p-${badge.letter}`} data-testid={`dg-badge-${deviceId}`}>
-          <title>{`${badge.count} alarm${badge.count === 1 ? '' : 's'}, highest priority ${badge.priority}`}</title>
-          <circle cx={cx - 18} cy={y} r={7.5} />
-          <text className="dg-bt" x={cx - 18} y={y + 3.4} textAnchor="middle">
-            {badge.letter}
-          </text>
-        </g>
-      )}
+      <g transform={`translate(${x} ${y})${size === 'full' ? ` scale(${FULL_SCALE})` : ''}`}>
+        <MeterFaceplate {...data} name={name} size={size} ghostId={ghostId} deviceId={deviceId} />
+      </g>
+      <rect className="dg-hit" x={x} y={y} width={M.plateW} height={M.plateH} fill="transparent" />
+      <rect
+        className="dg-ring"
+        x={x - 3}
+        y={y - 3}
+        width={M.plateW + 6}
+        height={M.plateH + 6}
+        rx={12}
+        fill="none"
+      />
     </g>
   );
 });
+
+/** A name outside the plates is never under 11 px on screen; 13 units from 0.85 on. */
+const nameSize = (scale: number) => Math.max(13, Math.ceil((11 / scale) * 10) / 10);
 
 interface DiagramProps {
   model: OneLineModel;
   live: LiveMap;
   badges: ReadonlyMap<string, MeterBadge>;
+  shelved: ReadonlyMap<string, number>;
+  energy: ShiftEnergy;
+  screenStale: boolean;
+  now: number;
   /** Utility temperature; null hides it. */
   tempC: number | null;
   /** Highest voltage reading direction memory lives here, not in the page. */
@@ -223,14 +237,33 @@ const Diagram = memo(function Diagram({
   model,
   live,
   badges,
+  shelved,
+  energy,
+  screenStale,
+  now,
   tempC,
   highlightDeviceId,
   scale,
 }: DiagramProps) {
-  const patId = `dg-hatch-${useId().replace(/:/g, '')}`;
+  const ghostId = `dg-ghost-${useId().replace(/:/g, '')}`;
   const trend = useTrend(model.branches, live);
   const nodes: JSX.Element[] = [];
   const off = (id: string | null) => !(id && live.get(id)?.online);
+  const size = plateSizeFor(M.plateW * scale);
+  const ctx: PlateContext = { live, badges, shelved, energy, screenStale, now };
+  const plate = (deviceId: string, name: string, cx: number, y: number) => (
+    <MeterPlate
+      key="m"
+      {...plateData(deviceId, ctx)}
+      deviceId={deviceId}
+      name={name}
+      cx={cx}
+      y={y}
+      size={size}
+      ghostId={ghostId}
+      hl={highlightDeviceId === deviceId}
+    />
+  );
   const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, live));
 
   // supplies: one utility column per supply, wired to every branch it feeds
@@ -283,11 +316,11 @@ const Diagram = memo(function Diagram({
         <g key={`${k}-x`} data-testid={`dg-transformer-${t.id}`}>
           <circle cx={cxI} cy={65} r={12} fill="#fff" stroke="#111" strokeWidth={1.6} />
           <circle cx={cxI} cy={79} r={12} fill="#fff" stroke="#111" strokeWidth={1.6} />
-          <T x={cxI + 22} y={76} anchor="start">
+          <T x={cxI + 22} y={74} anchor="start">
             {t.name}
           </T>
           {t.ratingKva ? (
-            <T x={cxI + 22} y={92} cls="dg-sub" anchor="start">
+            <T x={cxI + 22} y={96} cls="dg-sub" anchor="start">
               {`${fmtNumber(t.ratingKva, 0)} kVA`}
             </T>
           ) : null}
@@ -300,29 +333,13 @@ const Diagram = memo(function Diagram({
     nodes.push(<Breaker key={`${k}-ib`} cx={cxI} y={104} />);
     if (b.incomerDeviceId) {
       const id = b.incomerDeviceId;
-      const l = live.get(id);
       const t = trend.get(id) ?? 'up';
       // the voltage arrow stands to the right of the incomer's plate
       const trendX = cxI + M.plateW / 2 + 8;
       const trendY = M.incomerTop + M.plateH / 2 - 13;
       nodes.push(
         <g key={`${k}-i`}>
-          <MeterG
-            hatch={patId}
-            hl={highlightDeviceId}
-            deviceId={id}
-            name={b.incomerName}
-            cx={cxI}
-            plateY={M.incomerTop}
-            off={off(id)}
-            badge={badges.get(id)}
-          />
-          <SideName
-            x={cxI - M.plateW / 2 - 8}
-            y={M.incomerTop + M.plateH / 2}
-            max={fitChars(b.cxU !== null ? b.cxU - 20 : b.x0 + 4, cxI - M.plateW / 2 - 8)}
-            name={b.incomerName}
-          />
+          {plate(id, b.incomerName, cxI, M.incomerTop)}
           <g className={`dg-trend ${t}`} data-testid={`dg-trend-${id}`}>
             <title>{t === 'up' ? 'Voltage rising' : 'Voltage falling'}</title>
             <rect
@@ -352,15 +369,6 @@ const Diagram = memo(function Diagram({
               strokeLinejoin="round"
             />
           </g>
-          <T
-            x={cxI + 24}
-            y={M.incomerTop + SYMBOL_DY + 22}
-            cls={`dg-kw${l?.online ? '' : ' off'}`}
-            anchor="start"
-            testId={`dg-kw-${id}`}
-          >
-            {l?.online ? fmtKwText(l.kw) : '—'}
-          </T>
         </g>,
       );
     }
@@ -394,34 +402,10 @@ const Diagram = memo(function Diagram({
     const { cx, y0 } = it;
     const els: JSX.Element[] = [];
     const id = n.deviceId;
-    const l = id ? live.get(id) : undefined;
     if (it.kind === 'leaf') {
       els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${y0 + M.leafLoad}`} />);
       els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
-      if (id)
-        els.push(
-          <g key="m">
-            <MeterG
-              hatch={patId}
-              hl={highlightDeviceId}
-              deviceId={id}
-              name={n.name}
-              cx={cx}
-              plateY={y0 + M.plateTop}
-              off={off(id)}
-              badge={badges.get(id)}
-            />
-            <T
-              x={cx + 24}
-              y={y0 + M.plateTop + SYMBOL_DY + 22}
-              cls={`dg-kw${l?.online ? '' : ' off'}`}
-              anchor="start"
-              testId={`dg-kw-${id}`}
-            >
-              {l?.online ? fmtKwText(l.kw) : '—'}
-            </T>
-          </g>,
-        );
+      if (id) els.push(plate(id, n.name, cx, y0 + M.plateTop));
       const ic = (LOAD_ICONS.has(n.icon) ? n.icon : 'generic') as SldName;
       els.push(
         <g key="l" className={`dg-load${off(id) ? ' off' : ''}`} data-load={n.id}>
@@ -430,7 +414,7 @@ const Diagram = memo(function Diagram({
       );
       it.nameLines.forEach((line, i) =>
         els.push(
-          <T key={`n${i}`} x={cx} y={y0 + M.leafName + i * 18} anchor="middle">
+          <T key={`n${i}`} x={cx} y={y0 + M.leafName + i * 22} anchor="middle">
             {line}
           </T>,
         ),
@@ -438,30 +422,7 @@ const Diagram = memo(function Diagram({
     } else {
       els.push(<path key="w" className="dg-w" d={`M${cx} ${y0}V${it.busY}`} />);
       els.push(<Breaker key="br" cx={cx} y={y0 + M.breaker} />);
-      if (id)
-        els.push(
-          <g key="m">
-            <MeterG
-              hatch={patId}
-              hl={highlightDeviceId}
-              deviceId={id}
-              name={n.name}
-              cx={cx}
-              plateY={y0 + M.plateTop}
-              off={off(id)}
-              badge={badges.get(id)}
-            />
-            <T
-              x={cx + 24}
-              y={y0 + M.plateTop + SYMBOL_DY + 22}
-              cls={`dg-kw${l?.online ? '' : ' off'}`}
-              anchor="start"
-              testId={`dg-kw-${id}`}
-            >
-              {l?.online ? fmtKwText(l.kw) : '—'}
-            </T>
-          </g>,
-        );
+      if (id) els.push(plate(id, n.name, cx, y0 + M.plateTop));
       else
         els.push(
           <T
@@ -507,19 +468,12 @@ const Diagram = memo(function Diagram({
       height={Math.round(model.height * scale)}
       role="group"
       aria-label="One-line diagram"
-      data-plate={plateSizeFor(M.plateW * scale)}
+      data-plate={size}
       data-highlight={highlightDeviceId ?? undefined}
+      style={{ '--dg-name': `${nameSize(scale)}px` } as CSSProperties}
     >
       <defs>
-        <pattern
-          id={patId}
-          width={5}
-          height={5}
-          patternUnits="userSpaceOnUse"
-          patternTransform="rotate(45)"
-        >
-          <line x1={0} y1={0} x2={0} y2={5} stroke="#6b7480" strokeWidth={1.4} />
-        </pattern>
+        <FaceplateDefs ghostId={ghostId} />
       </defs>
       {nodes}
       {model.items.map(drop)}
@@ -538,7 +492,15 @@ export interface OneLineProps {
   voltageAlarms: readonly AlarmDto[];
   now: number;
   onOpen: (deviceId: string) => void;
+  /** Energy of the running shift per meter. */
+  energy?: ShiftEnergy;
+  /** Shelved alarms per meter. */
+  shelved?: ReadonlyMap<string, number>;
+  screenStale?: boolean;
 }
+
+const NO_ENERGY: ShiftEnergy = { shift: null, byDevice: new Map(), state: 'loading' };
+const NO_SHELVED: ReadonlyMap<string, number> = new Map();
 
 interface Tip {
   id: string;
@@ -556,6 +518,9 @@ export function OneLine({
   voltageAlarms,
   now,
   onOpen,
+  energy = NO_ENERGY,
+  shelved = NO_SHELVED,
+  screenStale = false,
 }: OneLineProps) {
   const body = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -593,44 +558,74 @@ export function OneLine({
   const hlId = current?.deviceId ?? null;
   const onDiagram = hlId !== null && model.meterDeviceIds.includes(hlId);
 
-  // the navigator must never cover diagram labels: if it would, it takes its own row for good
-  useLayoutEffect(() => {
-    if (flow) return;
+  // the navigator must never cover a label or a plate: if it would, it takes its own row for good
+  const clearNav = useCallback(() => {
     const n = nav.current;
-    if (!n) return;
+    const a = area.current;
+    if (!n || !a || n.classList.contains('flow')) return;
     const nr = n.getBoundingClientRect();
+    const view = a.getBoundingClientRect();
     let hit = false;
-    body.current?.querySelectorAll('.dg-zoom button,.dg-svg text,.dg-svg svg svg').forEach((e) => {
-      const r = e.getBoundingClientRect();
-      if (
-        r.width &&
-        r.left < nr.right + 6 &&
-        r.right > nr.left - 6 &&
-        r.top < nr.bottom + 6 &&
-        r.bottom > nr.top - 6
-      )
-        hit = true;
-    });
+    body.current
+      ?.querySelectorAll('.dg-zoom button,.dg-svg .dg-t,.dg-svg svg svg,.dg-svg .dg-hit')
+      .forEach((e) => {
+        let r: { left: number; right: number; top: number; bottom: number } =
+          e.getBoundingClientRect();
+        // what is scrolled out of the diagram is not seen, so it is not covered
+        if (a.contains(e))
+          r = {
+            left: Math.max(r.left, view.left),
+            right: Math.min(r.right, view.right),
+            top: Math.max(r.top, view.top),
+            bottom: Math.min(r.bottom, view.bottom),
+          };
+        if (
+          r.right > r.left &&
+          r.left < nr.right + 6 &&
+          r.right > nr.left - 6 &&
+          r.top < nr.bottom + 6 &&
+          r.bottom > nr.top - 6
+        )
+          hit = true;
+      });
     if (hit) setFlow(true);
-  }, [scale, flow, model, list.length]);
+  }, []);
+  useLayoutEffect(clearNav, [clearNav, scale, model, list.length]);
 
   const deviceOf = (t: EventTarget | null): string | null => {
     const g = (t as Element | null)?.closest?.('.dg-meter[data-device]');
     return g ? g.getAttribute('data-device') : null;
   };
+  const clampTip = (id: string, atX: number, atY: number) => {
+    const r = body.current!.getBoundingClientRect();
+    const tw = tipEl.current?.offsetWidth || 190;
+    const th = tipEl.current?.offsetHeight || 110;
+    const x = Math.max(4, Math.min(atX - r.left, r.width - tw - 6));
+    const y = Math.max(4, Math.min(atY - r.top, r.height - th - 6));
+    setTip({ id, x, y });
+  };
+  /** Keyboard focus shows the same box beside the plate. */
+  const focus = (e: FocusEvent) => {
+    const id = deviceOf(e.target);
+    if (!id || !body.current) return;
+    const r = (e.target as Element).getBoundingClientRect();
+    clampTip(id, r.right + 8, r.top);
+  };
+  // the box has grown or shrunk: keep its lower edge inside the card
+  useLayoutEffect(() => {
+    const el = tipEl.current;
+    const b = body.current;
+    if (!tip || !el || !b) return;
+    const max = b.clientHeight - el.offsetHeight - 6;
+    if (el.offsetHeight && tip.y > Math.max(4, max)) el.style.top = `${Math.max(4, max)}px`;
+  });
   const move = (e: MouseEvent) => {
     const id = deviceOf(e.target);
-    const b = body.current;
-    if (!id || !b) {
+    if (!id || !body.current) {
       setTip(null);
       return;
     }
-    const r = b.getBoundingClientRect();
-    const tw = tipEl.current?.offsetWidth ?? 190;
-    const th = tipEl.current?.offsetHeight ?? 110;
-    const x = Math.max(4, Math.min(e.clientX - r.left + 14, r.width - tw - 6));
-    const y = Math.max(4, Math.min(e.clientY - r.top + 14, r.height - th - 6));
-    setTip({ id, x, y });
+    clampTip(id, e.clientX + 14, e.clientY + 14);
   };
   const canZoomIn = scale < MAX_SCALE - 0.001;
   const canZoomOut = scale > MIN_SCALE + 0.001;
@@ -664,9 +659,12 @@ export function OneLine({
 
   const tipLive = tip ? live.get(tip.id) : undefined;
   const tipName = tip ? (names.get(tip.id) ?? tip.id) : '';
+  const tipData = tip
+    ? plateData(tip.id, { live, badges, shelved, energy, screenStale, now })
+    : null;
   const rows = useMemo(
     () =>
-      tipLive?.online
+      tipLive?.online && !screenStale
         ? ([
             ['Power', fmtKwText(tipLive.kw)],
             ['Voltage L-L', fmtVoltText(tipLive.vll)],
@@ -674,7 +672,7 @@ export function OneLine({
             ['Power factor', tipLive.pf === null ? '—' : fmtNumber(tipLive.pf, 2)],
           ] as const)
         : null,
-    [tipLive],
+    [tipLive, screenStale],
   );
 
   const who = current
@@ -730,6 +728,7 @@ export function OneLine({
       <div
         className="dg-area"
         ref={area}
+        onScroll={clearNav}
         tabIndex={0}
         role="region"
         aria-label="Diagram area. Scroll to pan; plus and minus keys zoom."
@@ -746,41 +745,72 @@ export function OneLine({
             if (id) onOpen(id);
           }}
           onKeyDown={onKey}
+          onFocus={focus}
+          onBlur={() => setTip(null)}
           role="presentation"
         >
           <Diagram
             model={model}
             live={live}
             badges={badges}
+            shelved={shelved}
+            energy={energy}
+            screenStale={screenStale}
+            now={now}
             tempC={tempC}
             highlightDeviceId={hlId}
             scale={scale}
           />
         </div>
       </div>
-      <div className="dg-foot">Values are live (5 s).</div>
+      <div className="dg-foot">
+        Power and current are live. Energy this shift is updated about every 5 minutes.
+      </div>
       <div
         className="dg-tip"
         role="tooltip"
         ref={tipEl}
         style={tip ? { display: 'block', left: tip.x, top: tip.y } : undefined}
       >
-        {tip && (
+        {tip && tipData && (
           <>
             <b>{tipName}</b>
+            <div>
+              Status <span>{tipData.status}</span>
+            </div>
+            {tipData.alarmText && (
+              <div>
+                Alarm <span>{tipData.alarmText}</span>
+              </div>
+            )}
             {rows ? (
-              rows.map(([k, v]) => (
-                <div key={k}>
-                  {k} <span>{v}</span>
+              <>
+                {rows.map(([k, v]) => (
+                  <div key={k}>
+                    {k} <span>{v}</span>
+                  </div>
+                ))}
+                <div>
+                  {tipData.energyLabel === 'This shift'
+                    ? 'Energy this shift'
+                    : 'Energy, shift partial'}{' '}
+                  <span>{tipData.kwh === null ? '—' : `${fmtNumber(tipData.kwh, 1)} kWh`}</span>
                 </div>
-              ))
-            ) : (
+                {energy.shift && <div className="dg-tip-h">{shiftText(energy)}</div>}
+              </>
+            ) : screenStale ? null : (
               <div className="bad">
                 {tipLive?.lastSeen
                   ? `Offline - last seen ${fmtSiteDateTime(Date.parse(tipLive.lastSeen))}`
                   : 'Offline - never connected'}
               </div>
             )}
+            {tipData.notes &&
+              tipData.notes.split('\n').map((line) => (
+                <div key={line} className="dg-tip-note">
+                  {line}
+                </div>
+              ))}
             <div className="dg-tip-h">Click to open device page</div>
           </>
         )}

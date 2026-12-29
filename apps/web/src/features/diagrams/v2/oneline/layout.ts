@@ -19,8 +19,8 @@ export const M = {
   slot: 256 /* min width of one leaf slot: the plate and 16 between two plates */,
   pad: 28 /* outer padding */,
   busY: 330 /* y of the main bus */,
-  cxU: 132 /* x of the utility column (first branch, absolute) */,
-  minGap: 230 /* min distance utility column -> incomer column; also left edge -> incomer without a utility */,
+  cxU: 178 /* x of the utility column (first branch, absolute): room for its name at the largest size */,
+  minGap: 230 /* min distance utility column -> incomer column */,
   breaker: 12 /* drop-relative y: breaker top */,
   plateTop: 44 /* drop-relative y of a meter's plate */,
   plateW: 240 /* width of a meter's plate (the faceplate's diagram size) */,
@@ -45,6 +45,9 @@ export function plateSizeFor(widthPx: number): PlateSize {
   if (widthPx >= 320) return 'full';
   return widthPx >= 200 ? 'diagram' : 'compact';
 }
+
+/** Largest size of a name outside the plates, in units: 11 px on screen at the smallest scale (0.62). */
+export const NAME_MAX = 18;
 
 export type LoadIconName = HierarchyIcon;
 
@@ -195,11 +198,11 @@ function sumDevices(n: DrawNode): string[] {
 function width(n: DrawNode): number {
   if (n.children.length === 0) {
     const lines = wrap(n.name, 15);
-    const lw = Math.max(...lines.map((l) => textW(l, 12)));
+    const lw = Math.max(...lines.map((l) => textW(l, NAME_MAX)));
     return Math.max(M.slot, Math.ceil(lw + 18));
   }
   const s = n.children.reduce((a, c) => a + width(c), 0);
-  return Math.max(s, Math.ceil(textW(n.name, 12.5, true) + 18));
+  return Math.max(s, Math.ceil(textW(n.name, NAME_MAX, true) + 18));
 }
 
 function place(n: DrawNode, xLeft: number, y0: number, items: OlItem[]): OlItem {
@@ -321,9 +324,8 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
     if (!inc && drawn.length === 0 && !spec.supply && !spec.transformer) continue;
 
     const x0 = x;
-    // left of the incomer's plate there is room for the utility column, or at least for the incomer's name
-    const minCx =
-      x0 + (spec.drawsUtility ? M.cxU - M.pad + M.minGap : inc?.deviceId ? M.minGap : M.plateW / 2);
+    // left of the incomer's plate there is room for the utility column
+    const minCx = x0 + (spec.drawsUtility ? M.cxU - M.pad + M.minGap : M.plateW / 2);
     const placeAll = (start: number) => {
       const its: OlItem[] = [];
       const roots: OlItem[] = [];
@@ -371,7 +373,9 @@ export function layoutOneLine(h: HierarchyResponse): OneLineModel {
       x1: end,
     });
     items.push(...placed.its);
-    right = Math.max(right, end, cxI + 200 - M.pad);
+    // the transformer's name stands to the right of its symbol
+    const named = spec.transformer ? textW(spec.transformer.name, NAME_MAX) : 0;
+    right = Math.max(right, end, cxI + Math.max(200, 30 + named) - M.pad);
     x = end + M.branchGap;
   }
   if (branches.length === 0) return empty;

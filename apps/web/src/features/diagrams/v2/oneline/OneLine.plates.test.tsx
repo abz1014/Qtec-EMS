@@ -1,0 +1,215 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
+import { layoutOneLine, M } from './layout';
+import type { MeterLive } from './model';
+import { OneLine, type OneLineProps } from './OneLine';
+import { tree, twoBranch } from './testTree';
+
+const drawn = vi.hoisted(() => ({ names: [] as string[] }));
+vi.mock('@/design/faceplate', async (original) => {
+  const real = await original<typeof import('@/design/faceplate')>();
+  return {
+    ...real,
+    // counts the plates that are drawn again
+    MeterFaceplate: (props: Parameters<typeof real.MeterFaceplate>[0]) => {
+      drawn.names.push(props.name);
+      return <real.MeterFaceplate {...props} />;
+    },
+  };
+});
+
+const on = (kw: number): MeterLive => ({
+  online: true,
+  lastSeen: '2026-12-29T09:00:00Z',
+  kw,
+  vll: 400,
+  iAvg: 12.3,
+  pf: 0.91,
+});
+
+const base = (over: Partial<OneLineProps> = {}): OneLineProps => ({
+  model: layoutOneLine(twoBranch(1, 3)),
+  live: new Map([
+    ['d-inc1', on(60)],
+    ['d-m1-1', on(10)],
+    ['d-m1-2', on(20)],
+    ['d-m1-3', on(30)],
+  ]),
+  badges: new Map(),
+  tempC: null,
+  names: new Map([['d-m1-1', 'Load 1.1']]),
+  voltageAlarms: [],
+  now: Date.parse('2026-12-29T09:00:00Z'),
+  onOpen: () => undefined,
+  ...over,
+});
+
+const meter = (root: ParentNode, id: string) =>
+  root.querySelector<SVGGElement>(`.dg-meter[data-device="${id}"]`)!;
+const unit = (root: ParentNode, id: string) =>
+  meter(root, id).querySelector('[data-testid="faceplate"]')!;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  drawn.names.length = 0;
+});
+
+describe('faceplates in the one-line (FP-5)', () => {
+  it('takes the compact, diagram and full look from the width of the plate on screen', () => {
+    const { container } = render(<OneLine {...base()} />);
+    const look = () => unit(container, 'd-m1-1').getAttribute('data-size');
+    const scaled = () => unit(container, 'd-m1-1').parentElement!.getAttribute('transform');
+    expect(look()).toBe('diagram');
+    for (let i = 0; i < 4; i += 1)
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    expect(look()).toBe('compact');
+    expect(scaled()).not.toContain('scale');
+    for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(look()).toBe('full');
+    expect(scaled()).toContain(`scale(${M.plateW / 400})`);
+  });
+
+  it('keeps the names outside the plates at 11 px or more at every zoom', () => {
+    const { container } = render(<OneLine {...base()} />);
+    const svg = container.querySelector<SVGSVGElement>('.dg-svg > svg')!;
+    const units = Number(svg.getAttribute('viewBox')!.split(' ')[2]);
+    const px = () =>
+      parseFloat(svg.style.getPropertyValue('--dg-name')) *
+      (Number(svg.getAttribute('width')) / units);
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+      expect(px()).toBeGreaterThanOrEqual(10.99);
+    }
+  });
+
+  it('writes the name of the incomer on its plate only', () => {
+    const { container } = render(<OneLine {...base()} />);
+    const outside = [...container.querySelectorAll('.dg-t')].map((t) => t.textContent);
+    expect(outside).not.toContain('Incomer 1');
+    expect(unit(container, 'd-inc1').textContent).toContain('Incomer 1');
+    // a load keeps its name under its load symbol
+    expect(outside).toContain('Load 1.1');
+  });
+
+  it('shows the hover box on keyboard focus, with the energy and the shift', () => {
+    const energy: ShiftEnergy = {
+      shift: { name: 'A', start: Date.parse('2026-12-29T01:00:00Z'), end: 0 },
+      byDevice: new Map([['d-m1-1', { kwh: 2884.15, coverage: 1, partial: false }]]),
+      state: 'ready',
+    };
+    const { container } = render(<OneLine {...base({ energy })} />);
+    const tip = screen.getByRole('tooltip', { hidden: true });
+    fireEvent.focus(meter(container, 'd-m1-1'));
+    expect(tip.textContent).toContain('Status Live');
+    expect(tip.textContent).toContain('Energy this shift 2,884.2 kWh');
+    expect(tip.textContent).toContain('Shift A since 06:00');
+    fireEvent.blur(meter(container, 'd-m1-1'));
+    expect(tip.textContent).toBe('');
+  });
+
+  it('says what is live in the footer', () => {
+    const { container } = render(<OneLine {...base()} />);
+    expect(container.querySelector('.dg-foot')!.textContent).toBe(
+      'Power and current are live. Energy this shift is updated about every 5 minutes.',
+    );
+  });
+
+  it('draws again only the plate whose values changed', () => {
+    const props = base({ model: layoutOneLine(twoBranch(2, 100)) });
+    const live = new Map(props.model.meterDeviceIds.map((id) => [id, on(5)]));
+    const { rerender } = render(<OneLine {...props} live={live} />);
+    expect(drawn.names).toHaveLength(202);
+    drawn.names.length = 0;
+    // a new map with the same values: nothing is drawn again
+    rerender(<OneLine {...props} live={new Map(live)} now={props.now + 30_000} />);
+    expect(drawn.names).toEqual([]);
+    rerender(<OneLine {...props} live={new Map([...live, ['d-m2-7', on(6)]])} />);
+    expect(drawn.names).toEqual(['Load 2.7']);
+  });
+
+  it('two meters below each other: each plate has its own reading, the sum is not doubled', () => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'a', parent: 'site', kind: 'area', name: 'Spinning' },
+      { id: 'at', parent: 'a', kind: 'meter', total: true },
+      { id: 'f', parent: 'a', kind: 'area', name: 'Ring' },
+      { id: 'm1', parent: 'f', kind: 'meter' },
+      { id: 'm2', parent: 'f', kind: 'meter' },
+    ]);
+    const { container } = render(
+      <OneLine
+        {...base({
+          model: layoutOneLine(h),
+          live: new Map([
+            ['d-at', on(100)],
+            ['d-m1', on(30)],
+            ['d-m2', on(40)],
+          ]),
+        })}
+      />,
+    );
+    const kw = (id: string) => screen.getByTestId(`dg-kw-${id}`).textContent;
+    expect([kw('d-at'), kw('d-m1'), kw('d-m2')]).toEqual(['100.0 kW', '30.0 kW', '40.0 kW']);
+    expect(screen.getByTestId('dg-gkw-f').textContent).toBe('70.0 kW');
+    // the area with its own meter shows that meter, not a sum; the bus total takes it once
+    expect(container.querySelector('[data-testid="dg-gkw-a"]')).toBeNull();
+    expect(screen.getByTestId('dg-bus-site').textContent).toContain('100.0 kW');
+  });
+
+  it('with a retired or missing main meter there is no incomer plate, the sum stays as text', () => {
+    for (const retired of [true, false]) {
+      const h = tree([
+        { id: 'site', parent: null, kind: 'site' },
+        ...(retired
+          ? [
+              {
+                id: 'inc',
+                parent: 'site',
+                kind: 'meter' as const,
+                total: true,
+                retired: true,
+              },
+            ]
+          : []),
+        { id: 'm1', parent: 'site', kind: 'meter' },
+        { id: 'm2', parent: 'site', kind: 'meter' },
+      ]);
+      const { container, unmount } = render(
+        <OneLine
+          {...base({
+            model: layoutOneLine(h),
+            live: new Map([
+              ['d-m1', on(30)],
+              ['d-m2', on(40)],
+            ]),
+          })}
+        />,
+      );
+      expect(container.querySelectorAll('.dg-meter[data-device]')).toHaveLength(2);
+      expect(screen.getByTestId('dg-bus-site').textContent).toContain('70.0 kW');
+      unmount();
+    }
+  });
+
+  it('the voltage alarm box leaves the diagram when a plate is, or scrolls, under it', () => {
+    let plateLeft = 2000;
+    const rect = (x: number, y: number, w: number, h: number) =>
+      ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h }) as DOMRect;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.classList.contains('dg-nav')) return rect(700, 0, 270, 90);
+      if (this.classList.contains('dg-area')) return rect(0, 0, 1000, 600);
+      if (this.classList.contains('dg-hit')) return rect(plateLeft, 40, 150, 100);
+      return rect(0, 0, 0, 0);
+    });
+    const { container } = render(<OneLine {...base()} />);
+    const box = screen.getByTestId('dg-nav');
+    // out of the visible part of the diagram: nothing is covered
+    expect(box.classList.contains('flow')).toBe(false);
+    plateLeft = 650;
+    fireEvent.scroll(container.querySelector('.dg-area')!);
+    expect(box.classList.contains('flow')).toBe(true);
+  });
+});
