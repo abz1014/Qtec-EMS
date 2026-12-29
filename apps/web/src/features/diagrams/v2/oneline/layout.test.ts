@@ -21,7 +21,9 @@ import {
   type Spot,
 } from './layout';
 import { breakerNames, busTitleText, NO_SUPPLY, supplyLines, transformerLines } from './labels';
-import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER } from './symbols';
+import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER, type EquipmentKind } from './symbols';
+import { SMALL_PLATES } from '@/design/faceplate';
+import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 const M = MEASURES.m;
 import { flat, tree, twoBranch } from './testTree';
 
@@ -335,7 +337,8 @@ describe('room for the meter plates (FP-4)', () => {
     const plate = (id: string) => itemBoxes(m).plates.find((p) => p.id === `d-${id}`)!;
     const gap = (l: string, r: string) => plate(r).x0 - plate(l).x1;
     const inOne = gap('a1', 'a2');
-    expect(gap('c1', 'c2')).toBe(inOne);
+    // close to: the positions are fractions, since the pictures' scale is one
+    expect(gap('c1', 'c2')).toBeCloseTo(inOne);
     // two areas side by side, an area in an area beside its sister meter
     expect(gap('a2', 'c1')).toBeGreaterThanOrEqual(3 * inOne);
     expect(gap('c2', 'b1')).toBeGreaterThanOrEqual(2 * inOne);
@@ -406,7 +409,9 @@ describe('an area name beside its drop wire', () => {
         // the drop wire and the breaker of every item
         const end = it.kind === 'group' ? it.busY : it.y0 + M.plateTop;
         line(`wire ${it.id}`, it.cx - 1.1, it.cx + 1.1, it.y0, end);
-        line(`breaker ${it.id}`, it.cx - 7, it.cx + 7, it.y0 + M.breaker, it.y0 + M.breaker + 24);
+        const half = (BREAKER.w / 2) * M.breakerK;
+        const foot = it.y0 + M.breaker + BREAKER.h * M.breakerK;
+        line(`breaker ${it.id}`, it.cx - half, it.cx + half, it.y0 + M.breaker, foot);
         if (it.kind !== 'group') continue;
         line(`bus ${it.id}`, it.busX1, it.busX2, it.busY - 2, it.busY + 2);
         const n = areaName(it);
@@ -668,9 +673,17 @@ describe('sources that feed one bus', () => {
     expect(small.size).not.toBe('l');
     const just = { w: Math.ceil(needs(big).w) + 1, h: Math.ceil(needs(big).h) + 1 };
     expect(layoutOneLine(h, just).size).toBe('l');
-    expect(layoutOneLine(h, just, small.choice).choice).toEqual(small.choice);
+    // L fits without room to spare: the size M on screen is not left for it
+    const held = { size: 'm', head: 'stacked', rows: 1 } as const;
+    expect(layoutOneLine(h, just, held).choice).toEqual(held);
     const spare = { w: just.w + SPARE, h: just.h + SPARE };
-    expect(layoutOneLine(h, spare, small.choice).choice).toEqual(big.choice);
+    expect(layoutOneLine(h, spare, held).choice).toEqual(big.choice);
+    // S is left for M, which is better and does have the room
+    const next = layoutOneLine(h, just, small.choice);
+    expect(small.size).toBe('s');
+    expect(next.choice).toEqual(held);
+    expect(needs(next).w).toBeLessThanOrEqual(just.w - SPARE);
+    expect(needs(next).h).toBeLessThanOrEqual(just.h - SPARE);
     expect(layoutOneLine(h, just, big.choice).choice).toEqual(big.choice);
   });
 });
@@ -908,5 +921,109 @@ describe('which sources share a bus', () => {
             expect(g.busX1, at).toBeGreaterThan(o.groups[i]!.busX2);
           });
         }
+  });
+});
+
+/* ---------------- the owner's rule: the pictures of the sources are the big things, the plates are not ------- */
+
+/**
+ * What is really drawn inside each picture's box of `EQUIPMENT_SIZE`, at scale 1: measured on screen (getBBox), and
+ * to be measured again when a drawing in symbols.tsx changes.
+ */
+const INK: Record<EquipmentKind, { w: number; h: number }> = {
+  utility: { w: 88, h: 138 },
+  solar: { w: 138, h: 125 },
+  generator: { w: 144, h: 114 },
+};
+
+describe('no plate is larger than a source that feeds it', () => {
+  it.each(['l', 'm', 's'] as const)('size %s: in units, and on screen at "Fit"', (size) => {
+    const at = MEASURES[size];
+    expect([at.plateW, at.plateH]).toEqual([
+      SMALL_PLATES[at.plate].width,
+      SMALL_PLATES[at.plate].height,
+    ]);
+    for (const kind of ['utility', 'solar', 'generator'] as const) {
+      expect(INK[kind].w, kind).toBeLessThanOrEqual(EQUIPMENT_SIZE[kind].w);
+      expect(INK[kind].h, kind).toBeLessThanOrEqual(EQUIPMENT_SIZE[kind].h);
+      expect(at.plateH, kind).toBeLessThanOrEqual(0.7 * INK[kind].h * at.picK);
+    }
+    expect(at.plateW).toBeLessThanOrEqual(INK.utility.w * at.picK);
+    expect(at.plateW).toBeLessThanOrEqual(0.8 * INK.solar.w * at.picK);
+    expect(at.plateW).toBeLessThanOrEqual(0.8 * INK.generator.w * at.picK);
+    // one scale for plate and picture, so the ratios above hold at any zoom; "Fit" keeps the plate small too
+    expect(at.plateW * at.fitMax).toBeLessThanOrEqual(180);
+  });
+
+  it.each(['l', 'm', 's'] as const)('size %s: every picture is drawn at that scale', (size) => {
+    for (const head of ['stacked', 'beside'] as const) {
+      if (size === 'l' && head === 'beside') continue;
+      const o = arrangeOneLine(plant(4, true), { size, head, rows: 1 });
+      expect(o.beside).toBe(head === 'beside');
+      const drawn = o.branches.flatMap((b) => (b.head.picture ? [b.head.picture.k] : []));
+      expect(drawn, head).toEqual([MEASURES[size].picK, MEASURES[size].picK, MEASURES[size].picK]);
+    }
+  });
+});
+
+describe('size L is spread over the card', () => {
+  const h = plant(4);
+  const even = (xs: number[]) => {
+    for (let i = 2; i < xs.length; i += 1) expect(xs[i]! - xs[i - 1]!).toBeCloseTo(xs[1]! - xs[0]!);
+  };
+
+  it.each([1500, 1574, 1850, 2400])('a card %i wide: filled, up to 1600 units', (w) => {
+    const card = { w, h: 891 };
+    const o = layoutOneLine(h, card);
+    expect(o.size).toBe('l');
+    const scale = Math.min(card.w / o.width, card.h / o.height, MEASURES.l.fitMax);
+    if (card.w / scale < 1600) expect(o.width * scale).toBeGreaterThan(card.w - 2 * scale);
+    else expect(o.width).toBe(1600);
+    // nothing reaches past the width that was spread over: the margins at both ends are the same
+    const { busX1, busX2 } = o.groups[0]!;
+    expect(Math.abs(busX1 - (o.width - busX2))).toBeLessThan(1);
+    // the sources in even columns over the whole width, the loads evenly too
+    const sources = o.branches.map((b) => b.cxI);
+    even(sources);
+    // within the unit that the drawing's width is rounded up by
+    expect(Math.abs(sources[0]! - o.width / (2 * sources.length))).toBeLessThan(1);
+    even(o.items.map((i) => i.cx));
+  });
+
+  it('keeps the choice while the card gets wider and narrower, and the width follows it', () => {
+    let previous = layoutOneLine(h, { w: 1540, h: 891 });
+    const up = Array.from({ length: 87 }, (_, i) => 1540 + i * 10);
+    let last = previous.width;
+    for (const w of up) {
+      previous = layoutOneLine(h, { w, h: 891 }, previous.choice);
+      expect(previous.choice, `${w}`).toEqual({ size: 'l', head: 'stacked', rows: 1 });
+      expect(previous.width, `${w}`).toBeGreaterThanOrEqual(last);
+      last = previous.width;
+    }
+    for (const w of [...up].reverse()) {
+      previous = layoutOneLine(h, { w, h: 891 }, previous.choice);
+      expect(previous.choice, `${w}`).toEqual({ size: 'l', head: 'stacked', rows: 1 });
+      expect(previous.width, `${w}`).toBeLessThanOrEqual(last);
+      last = previous.width;
+    }
+  });
+});
+
+describe('the practice plants on a 1920 x 1080 screen', () => {
+  // the diagram area of the page in such a window, less 4 px each way (measured in the browser)
+  const CARD = { w: 1574, h: 891 };
+
+  it.each([
+    ['image', 7],
+    ['20', 20],
+    ['30', 30],
+  ] as const)('plant %s: all %i meters without scrolling', (id: PlantId, meters) => {
+    const nodes = plantOf(id).nodes.map((n, i) => ({ ...n, sortOrder: i, path: '/', depth: 0 }));
+    const o = layoutOneLine({ siteId: 's', revision: 1, nodes, unassigned: [], retired: [] }, CARD);
+    expect(o.meterDeviceIds).toHaveLength(meters);
+    // the small plant is the owner's picture: one row of branches, spread over the card
+    if (id === 'image') expect(o.size).toBe('l');
+    expect(needs(o).w).toBeLessThanOrEqual(CARD.w);
+    expect(needs(o).h).toBeLessThanOrEqual(CARD.h);
   });
 });

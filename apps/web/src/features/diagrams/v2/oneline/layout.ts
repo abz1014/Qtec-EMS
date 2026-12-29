@@ -153,10 +153,10 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     edge: 4,
     groupPad: 12,
     groupMin: 180,
-    groupPlateTop: 70,
+    groupPlateTop: 72,
     leafH: 148,
-    busRel: 70,
-    busRelMetered: 176,
+    busRel: 72,
+    busRelMetered: 178,
     nameLeft: 10,
     nameTop: 50,
     nameLine: 15,
@@ -1116,7 +1116,7 @@ function sharedBus(
           items: placed.flatMap((r) => r.items),
           roots: placed.flatMap((r) => childrenOf(r.items)),
           wires: own.wires,
-          end: width,
+          end: width - m.pad,
         };
       });
       const short = bare ? m.pad + labelW + 6 - underTitle(joined(loads), m) : 0;
@@ -1193,7 +1193,8 @@ function sharedBus(
   const right = Math.max(
     ctx.m === MEASURES.l ? width - m.pad : busX2,
     row.end,
-    ...placedPlans.map((p) => p.x1),
+    // in size L a source may stand nearer to the edge than the padding, so that both margins stay the same
+    ...placedPlans.map((p) => (ctx.m === MEASURES.l ? p.x1 + 8 - m.pad : p.x1)),
     ...shared,
   );
   return { plans: placedPlans, busX1, busX2, named, right };
@@ -1460,15 +1461,21 @@ const WIDEST = 1600;
 /**
  * The drawing of a hierarchy for a card; without a card, size M in one line. `previous` is the choice on screen.
  * Size L is then spread over the card's width, at the scale it will be shown at. The choice is made before that,
- * so the spreading never changes it.
+ * so the spreading never changes it. `keep` is the width spread over on screen, for a card that has hardly changed:
+ * it stays while the drawing fits, so that a scroll bar that comes and goes with the drawing cannot set up a loop.
  */
 export function layoutOneLine(
   h: HierarchyResponse,
   card: Card | null = null,
   previous: Choice | null = null,
+  keep: number | null = null,
 ): OneLineModel {
   const o = chosen(h, card, previous);
   if (!card || o.empty || o.size !== 'l') return o;
+  if (keep !== null) {
+    const held = arrangeOneLine(h, o.choice, card.h, keep);
+    if (scrolling(held, card) === 0) return held;
+  }
   const m = MEASURES.l;
   const scale = Math.max(m.zooms[0]!, Math.min(card.w / o.width, card.h / o.height, m.fitMax));
   const wide = Math.floor(Math.min(card.w / scale, WIDEST));

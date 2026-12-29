@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto } from '@qtech-ems/contracts';
-import { layoutOneLine, SRC_MAX, MEASURES } from './layout';
+import { layoutOneLine, SRC_MAX, MEASURES, type DiagramSize } from './layout';
 import { SMALL_PLATES } from '@/design/faceplate';
 import { litPath } from '@/design/faceplate/digits';
 const M = MEASURES.m;
@@ -46,6 +46,8 @@ const off: MeterLive = {
   iAvg: null,
   pf: null,
 };
+
+const loneMeter = { id: 'lone', parent: 'site', kind: 'meter' as const };
 
 /** The hover text of a part of the drawing. */
 const title = (testId: string) => screen.getByTestId(testId).querySelector('title')?.textContent;
@@ -324,18 +326,35 @@ describe('OneLine zoom (FP-4)', () => {
   });
 
   it('opens with the supply in view when the card is too narrow for the whole tree', () => {
-    card(300, 600);
+    card(200, 600);
     setup({ model });
     const main = model.branches[0]!;
+    // the main meter's plate would be cut off at the right without scrolling
+    expect(main.cxI + M.plateW / 2).toBeGreaterThan(200);
     const area = document.querySelector('.dg-area')!;
-    expect(area.scrollLeft).toBeCloseTo(main.cxI - 150, 0);
+    expect(area.scrollLeft).toBeCloseTo(main.cxI - 100, 0);
   });
 
-  it('"Fit" uses the card, up to a plate 240 px wide', () => {
+  it('"Fit" uses the card, up to 120 %: a plate at most 128 x 1.2 px wide', () => {
     card(10_000, 10_000);
     setup({ model });
-    expect(width()).toBe(at(240 / M.plateW));
-    expect(pct()).toContain('154%');
+    expect(width()).toBe(at(1.2));
+    expect(pct()).toContain('120%');
+  });
+
+  it.each([
+    ['one meter', tree([{ id: 'site', parent: null, kind: 'site' }, loneMeter])],
+    ['a small plant', twoBranch(1, 3)],
+  ])('keeps a plate of %s at 128 x 1.2 px on a very large card', (_what, h) => {
+    card(10_000, 10_000);
+    // the card is measured too, so that the drawing is made again for its size
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(10_000);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(10_000);
+    setup({ model: layoutOneLine(h) });
+    const units = Number(svg().getAttribute('viewBox')!.split(' ')[2]);
+    const plate = Number(svg().querySelector('.dg-hit')!.getAttribute('width'));
+    expect(plate).toBe(128);
+    expect((plate * width()) / units).toBeCloseTo(128 * 1.2, 0);
   });
 
   it('plus, minus, "100%" and "Fit" change the size of the drawing', () => {
@@ -403,7 +422,8 @@ describe('OneLine zoom (FP-4)', () => {
     const hit = meter.querySelector('.dg-hit')!;
     const at = (e: Element, k: string) => Number(e.getAttribute(k));
     expect([at(hit, 'x'), at(hit, 'y'), at(hit, 'width'), at(hit, 'height')]).toEqual([
-      model.branches[0]!.cxI - M.plateW / 2,
+      // on whole units across
+      Math.round(model.branches[0]!.cxI - M.plateW / 2),
       model.incomerTop,
       M.plateW,
       M.plateH,
@@ -741,10 +761,11 @@ describe("the owner's design", () => {
     draw({ live });
     const meter = svg().querySelector('.dg-meter[data-device="d-a"]')!;
     const rows = [...meter.querySelectorAll('path[data-row]')];
-    const dashes = SMALL_PLATES.m.digits;
+    const spec = SMALL_PLATES[MEASURES[svg().getAttribute('data-plate') as DiagramSize].plate];
+    const dashes = spec.digits;
     expect(rows).toHaveLength(3);
     for (const [i, row] of rows.entries()) {
-      const top = SMALL_PLATES.m.rows[i]! + (SMALL_PLATES.m.rowH[i]! - dashes.h) / 2;
+      const top = spec.rows[i]! + (spec.rowH[i]! - dashes.h) / 2;
       expect(row.getAttribute('d')).toBe(litPath('----', dashes, top));
     }
     expect(screen.getByTestId('dg-kw-d-a').textContent).toBe('—');

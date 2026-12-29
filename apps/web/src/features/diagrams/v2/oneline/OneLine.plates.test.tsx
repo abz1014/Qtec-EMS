@@ -59,9 +59,9 @@ describe('faceplates in the one-line (FP-5)', () => {
   it('draws the small plate of the drawing at every zoom, never the big component', () => {
     const { container } = render(<OneLine {...base()} />);
     const look = () => unit(container, 'd-m1-1').getAttribute('data-size');
-    expect(look()).toBe('m');
+    expect(look()).toBe('s');
     for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(look()).toBe('m');
+    expect(look()).toBe('s');
     expect(unit(container, 'd-m1-1').parentElement!.getAttribute('transform')).not.toContain(
       'scale',
     );

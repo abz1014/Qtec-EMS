@@ -426,6 +426,8 @@ describe('the drawing of any tree on any card', () => {
     noLoads: 0,
   };
   const sizes: Record<DiagramSize, number> = { l: 0, m: 0, s: 0 };
+  /** Sources' pictures checked against everything else, by where they stand. */
+  const pictured = { above: 0, inLine: 0 };
   const tags = { whole: 0, cut: 0, none: 0 };
   const visited = new Set<number>();
   /** Draws one plant and checks the drawing; nothing where the plant is empty. */
@@ -461,6 +463,8 @@ describe('the drawing of any tree on any card', () => {
     if (!model) return;
     const supplies = h.nodes.filter((n) => n.kind === 'supply').length;
     sizes[model.size] += 1;
+    const pictures = model.branches.filter((b) => b.head.picture).length;
+    pictured[model.beside ? 'inLine' : 'above'] += pictures;
     seen.wrapped += model.wires.length ? 1 : 0;
     seen.beside += model.beside ? 1 : 0;
     seen.sharedBus += supplies > 1 && model.groups.length === 1 ? 1 : 0;
@@ -492,6 +496,7 @@ describe('the drawing of any tree on any card', () => {
     expect(visited.size).toBe(TREES);
     for (const [how, count] of Object.entries(tags)) expect(count, how).toBeGreaterThan(0);
     expect(seen.wrapped).toBeGreaterThan(50);
+    for (const [where, count] of Object.entries(pictured)) expect(count, where).toBeGreaterThan(0);
     for (const [shape, count] of Object.entries(seen)) expect(count, shape).toBeGreaterThan(0);
     for (const [size, count] of Object.entries(sizes)) expect(count, size).toBeGreaterThan(0);
   });
@@ -569,8 +574,18 @@ describe('the choice of size, head and columns', () => {
   it('takes M where the whole tree fits, else S, and wraps nothing that fits in one line', () => {
     const m = need(small, of('m'));
     expect(layoutOneLine(small, m).choice).toEqual(of('m'));
-    const s = need(small, of('s'));
-    expect(layoutOneLine(small, s).choice).toEqual(of('s'));
+    // one meter in each area: no rows to wrap, so where S just fits no M does
+    const thin = plant(1, 1);
+    const s = need(thin, of('s'));
+    for (const head of ['stacked', 'beside'] as const) {
+      const bigger = need(thin, of('m', 1, head));
+      expect(bigger.w > s.w || bigger.h > s.h, head).toBe(true);
+    }
+    expect(layoutOneLine(thin, s).choice).toEqual(of('s'));
+    // M comes first, also with its head in a line and wrapped, where only that fits
+    const tight = layoutOneLine(small, need(small, of('s')));
+    expect(tight.size).toBe('m');
+    expect(tight.beside).toBe(true);
   });
 
   it('wraps into as few meters below each other as fit', () => {

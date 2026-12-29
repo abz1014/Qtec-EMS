@@ -19,6 +19,7 @@ import {
   METERED_STATUS,
   layoutOneLine,
   arrangeOneLine,
+  SPARE,
   SRC_MAX,
   areaName,
   clip,
@@ -553,36 +554,46 @@ export function OneLine({
   // null = "Fit": the scale follows the card. A chosen zoom is kept while the page is open.
   const [zoom, setZoom] = useState<number | null>(null);
   // the size and the columns follow the card (see layoutOneLine); a chosen zoom keeps them until "Fit"
-  const [laid, setLaid] = useState<{ of: OneLineModel; card: Card; model: OneLineModel } | null>(
-    null,
-  );
+  const [laid, setLaid] = useState<{
+    of: OneLineModel;
+    card: Card;
+    /** the card the drawing's width was last chosen for */
+    spreadFor: Card;
+    model: OneLineModel;
+  } | null>(null);
   const model = laid && laid.of === given ? laid.model : given;
-  const [fitScale, setFitScale] = useState(1);
+  // the room in the card, for "Fit"
+  const [room, setRoom] = useState<Card | null>(null);
   // a lower or higher card moves the drawing, which stands in its middle
   const [areaHeight, setAreaHeight] = useState(0);
   const at = MEASURES[model.size];
   const zooms = at.zooms;
   const minScale = zooms[0]!;
   const maxScale = zooms[zooms.length - 1]!;
+  // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it
+  const fitScale = room ? Math.min(room.w / model.width, room.h / model.height, at.fitMax) : 1;
   const scale = zoom ?? Math.max(fitScale, minScale);
   const [flow, setFlow] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
 
-  /** The "Fit" scale of the card as it is now; null while the card has no size. */
-  const fitFor = useCallback(() => {
+  /** The room in the card as it is now; null while the card has no size. */
+  const roomNow = useCallback((): Card | null => {
     const a = area.current;
     if (!a) return null;
-    const cw = a.clientWidth - 4;
-    const ch = a.clientHeight - 4;
-    if (cw <= 0 || ch <= 0) return null;
-    return Math.max(Math.min(cw / model.width, ch / model.height, at.fitMax), minScale);
-  }, [model.width, model.height, at, minScale]);
+    const w = a.clientWidth - 4;
+    const h = a.clientHeight - 4;
+    return w > 0 && h > 0 ? { w, h } : null;
+  }, []);
 
   const fit = useCallback(() => {
-    const s = fitFor();
-    if (s !== null) setFitScale(s);
-  }, [fitFor]);
+    const c = roomNow();
+    if (!c) return;
+    // room that only grew by a scroll bar's worth keeps the scale: a bar that the drawing itself brings and takes
+    // would else change the scale back and forth for ever
+    const little = (now: number, before: number) => now >= before && now - before <= SPARE;
+    setRoom((was) => (was && little(c.w, was.w) && little(c.h, was.h) ? was : c));
+  }, [roomNow]);
 
   const measure = useCallback(() => {
     const a = area.current;
@@ -592,8 +603,8 @@ export function OneLine({
       setLaid((was) =>
         was && was.of !== given
           ? {
+              ...was,
               of: given,
-              card: was.card,
               model: arrangeOneLine(given.source, was.model.choice, was.card.h, was.model.wide),
             }
           : was,
@@ -610,14 +621,29 @@ export function OneLine({
     setLaid((was) => {
       if (was && was.of === given && was.card.w === w && was.card.h === h) return was;
       const before = was && was.of === given ? was.model : null;
-      const next = layoutOneLine(given.source, { w, h }, before?.choice ?? null);
+      // a card that has hardly changed (a scroll bar more or less) keeps the width its drawing is spread over
+      const near =
+        before !== null &&
+        Math.abs(w - was!.spreadFor.w) <= SPARE &&
+        Math.abs(h - was!.spreadFor.h) <= SPARE;
+      const next = layoutOneLine(
+        given.source,
+        { w, h },
+        before?.choice ?? null,
+        near ? before.wide : null,
+      );
       // the same drawing again: the same object, so that nothing is drawn again
       const same =
         before !== null &&
         next.width === before.width &&
         next.height === before.height &&
         JSON.stringify(next.choice) === JSON.stringify(before.choice);
-      return { of: given, card: { w, h }, model: same ? before : next };
+      return {
+        of: given,
+        card: { w, h },
+        spreadFor: near && next.wide === before.wide ? was!.spreadFor : { w, h },
+        model: same ? before : next,
+      };
     });
   }, [given, zoom]);
 
@@ -633,7 +659,8 @@ export function OneLine({
     });
     ro.observe(a);
     return () => ro.disconnect();
-  }, [fit, measure]);
+    // `model`: a new drawing can bring or take the area's own scroll bars
+  }, [fit, measure, model]);
 
   const list = voltageAlarms;
   const safeIdx = list.length ? Math.max(0, Math.min(list.length - 1, idx)) : 0;
@@ -703,8 +730,7 @@ export function OneLine({
     // not before the drawing of this card's size is on screen
     if (a.offsetWidth > 4 && !given.empty && !laid) return;
     // the first drawing is at 100 %, before "Fit" is applied: what it covers then must not move the navigator
-    const want = fitFor();
-    if (zoom === null && want !== null && Math.abs(want - scale) > 0.0001) return;
+    if (zoom === null && !room && roomNow()) return;
     const nr = n.getBoundingClientRect();
     const view = a.getBoundingClientRect();
     let hit = false;
@@ -731,7 +757,7 @@ export function OneLine({
           hit = true;
       });
     if (hit) setFlow(true);
-  }, [fitFor, zoom, scale, given, laid]);
+  }, [roomNow, room, zoom, given, laid]);
   useLayoutEffect(clearNav, [clearNav, scale, model, list.length, areaHeight]);
 
   const deviceOf = (t: EventTarget | null): string | null => {
@@ -787,17 +813,15 @@ export function OneLine({
   useLayoutEffect(() => {
     const a = area.current;
     const main = model.branches[0];
-    const want = fitFor();
-    if (!a || !main || opened.current || zoom !== null || want === null) return;
+    if (!a || !main || opened.current || zoom !== null || !room) return;
     // not on the drawing that was there before the card was measured
     if (a.offsetWidth > 4 && !laid) return;
-    if (Math.abs(want - scale) > 0.0001) return;
     opened.current = true;
     const left = (main.cxI - at.plateW / 2) * scale;
     const right = (main.cxI + at.plateW / 2) * scale;
     if (main.supply || main.incomerDeviceId)
       if (right > a.clientWidth) a.scrollLeft = (left + right - a.clientWidth) / 2;
-  }, [fitFor, model, scale, zoom, at, laid]);
+  }, [room, model, scale, zoom, at, laid]);
 
   const fitAll = () => {
     setZoom(null);

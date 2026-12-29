@@ -52,6 +52,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* the drawing never sets the card's size (a held-energy note lets its card grow with what is in it): the size
+     is chosen for the card, so a card that followed the drawing would never come to rest */
+  contain: size;
   background: #fff;
 }
 /* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
@@ -115,7 +118,8 @@
 }
 
 /* svg text and lines */
-/* 13 units are 11 px or more on screen at the smallest scale, 0.85 */
+/* 13 units is the default only: the drawing sets each text's size for its spacing (MEASURES in layout.ts, 10 units
+   at the least); the zoom never goes under 100 %, so a unit is 1 px or more on screen */
 .dg-t {
   font:
     13px 'Segoe UI',
@@ -175,9 +179,6 @@ svg[data-plate='l'] .dg-bus {
 .dg-hit:focus {
   outline: none;
 }
-.dg-meter.dg-static {
-  cursor: default;
-}
 .dg-ring {
   stroke: transparent;
   stroke-width: 3;
@@ -186,9 +187,6 @@ svg[data-plate='l'] .dg-bus {
 .dg-hit:focus-visible + .dg-ring {
   stroke: var(--info);
   stroke-width: 1.6;
-}
-.dg-meter.dg-static:hover .dg-ring {
-  stroke: transparent;
 }
 .dg-meter.hl .dg-ring {
   stroke: var(--bad);
