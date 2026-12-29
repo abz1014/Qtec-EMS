@@ -46,9 +46,13 @@ export interface Measures {
   slot: number;
   pad: number /* outer padding */;
   breaker: number /* drop-relative y: breaker top */;
-  /** scale of a breaker, and of the pictures and the transformer above a main meter */
+  /** scale of a breaker, and of the transformer above a main meter and the room around it */
   breakerK: number;
   headK: number;
+  /** scale of the supplies' pictures: no plate is wider than the drawn tower (owner) */
+  picK: number;
+  /** which of the plate's sizes is drawn */
+  plate: SmallPlateSize;
   /** scale of the voltage arrow beside a main meter, drawn size 26 x 26 */
   arrowK: number;
   plateTop: number /* drop-relative y of a leaf's plate */;
@@ -91,85 +95,93 @@ export interface Measures {
   fitMax: number;
 }
 
+/**
+ * One plate and one scale of the pictures for every arrangement (owner): the drawn tower (88 of its box of 120) is
+ * a little wider than the plate, the generator and the solar panel are clearly larger.
+ */
+const PLATE = {
+  plate: 's',
+  plateW: SMALL_PLATES.s.width,
+  plateH: SMALL_PLATES.s.height,
+  picK: 1.48,
+} as const;
+
 export const MEASURES: Record<DiagramSize, Measures> = {
   l: {
-    slot: 232,
+    ...PLATE,
+    slot: 148,
     pad: 24,
-    breaker: 18,
-    breakerK: 1,
-    headK: 1,
-    arrowK: 1,
-    plateTop: 74,
-    plateW: SMALL_PLATES.l.width,
-    plateH: SMALL_PLATES.l.height,
-    busGap: 28,
-    edge: 8,
-    groupPad: 16,
-    groupMin: 240,
-    groupPlateTop: 104,
-    leafH: 232,
-    busRel: 104,
-    busRelMetered: 270,
+    breaker: 14,
+    breakerK: 0.8,
+    headK: 0.9,
+    arrowK: 0.85,
+    plateTop: 62,
+    busGap: 24,
+    edge: 6,
+    groupPad: 14,
+    groupMin: 184,
+    groupPlateTop: 88,
+    leafH: 164,
+    busRel: 88,
+    busRelMetered: 196,
     nameLeft: 12,
-    nameTop: 78,
-    nameLine: 17,
+    nameTop: 64,
+    nameLine: 16,
     branchGap: 24,
-    stub: 60,
-    font: 15,
-    statusFont: 14,
-    srcFont: 16,
-    detailFont: 15,
-    detailLine: 18,
-    tagFont: 15,
-    statusBelow: 15,
+    stub: 48,
+    font: 13,
+    statusFont: 12,
+    srcFont: 15,
+    detailFont: 13,
+    detailLine: 16,
+    tagFont: 13,
+    statusBelow: 14,
     ring: 3,
-    zooms: [0.9, 1, 1.25, 1.5, 2],
-    fitMax: 1.6,
+    zooms: [1, 1.25, 1.5, 2, 2.5],
+    fitMax: 1.2,
   },
   m: {
-    slot: SMALL_PLATES.m.width + 8,
+    ...PLATE,
+    slot: SMALL_PLATES.s.width + 8,
     pad: 8,
-    breaker: 5,
-    breakerK: 0.5,
-    headK: 0.5,
+    breaker: 8,
+    breakerK: 0.65,
+    headK: 0.8,
     arrowK: 0.75,
-    plateTop: 32,
-    plateW: SMALL_PLATES.m.width,
-    plateH: SMALL_PLATES.m.height,
+    plateTop: 48,
     busGap: 20,
     edge: 4,
     groupPad: 12,
-    groupMin: 192,
-    groupPlateTop: 62,
-    leafH: 146,
-    busRel: 61,
-    busRelMetered: 184,
+    groupMin: 180,
+    groupPlateTop: 70,
+    leafH: 148,
+    busRel: 70,
+    busRelMetered: 176,
     nameLeft: 10,
-    nameTop: 38,
-    nameLine: 14,
+    nameTop: 50,
+    nameLine: 15,
     branchGap: 20,
-    stub: 30,
-    font: 12,
+    stub: 40,
+    font: 13,
     statusFont: 11,
-    srcFont: 13,
-    detailFont: 11,
-    detailLine: 13,
+    srcFont: 14,
+    detailFont: 12,
+    detailLine: 14,
     tagFont: 11,
     statusBelow: 13,
     ring: 2,
     zooms: [1, 1.25, 1.5, 2, 2.5],
-    fitMax: 240 / SMALL_PLATES.m.width,
+    fitMax: 1.2,
   },
   s: {
+    ...PLATE,
     slot: SMALL_PLATES.s.width + 6,
     pad: 8,
     breaker: 5,
     breakerK: 0.42,
-    headK: 0.42,
+    headK: 0.55,
     arrowK: 0.7,
     plateTop: 28,
-    plateW: SMALL_PLATES.s.width,
-    plateH: SMALL_PLATES.s.height,
     busGap: 18,
     edge: 4,
     groupPad: 10,
@@ -192,7 +204,7 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     statusBelow: 12,
     ring: 2,
     zooms: [1, 1.25, 1.5, 2, 2.5, 3],
-    fitMax: 240 / SMALL_PLATES.s.width,
+    fitMax: 1.2,
   },
 };
 
@@ -314,6 +326,8 @@ export interface OneLineModel {
   empty: boolean;
   size: DiagramSize;
   choice: Choice;
+  /** size L: the width asked for, so that the card's drawing can be made again */
+  wide: number;
   width: number;
   height: number;
   /** What the drawing was made from, so that the card can be laid out again at its size. */
@@ -425,6 +439,8 @@ interface Ctx {
   /** how many columns a run of `n` meters stands in, for a run whose bus is at `y` */
   colsFor: (n: number, y: number) => number;
   wires: OlWire[];
+  /** size L: the width of drawing the card has room for */
+  wide: number;
 }
 
 /** One thing hanging from a bus: a meter, an area, or a run of meters wrapped into rows or columns. */
@@ -702,8 +718,7 @@ function busesOf(plans: Plan[]): Plan[][] {
 /** y of the bus where nothing stands above it. */
 export const BARE_BUS_Y = 12;
 
-/** Height of a source's picture beside its main meter, against the plate's; least width of a text column there. */
-const BESIDE_PICTURE = 0.62;
+/** Least width of a text column of a head in a line. */
 const BESIDE_COLUMN = 104;
 
 const kindOf = (p: Pick<Plan, 'spec'>) => (p.spec.supply ? supplyKind(p.spec.supply) : null);
@@ -730,7 +745,13 @@ const labelWidth = (name: string, details: string[], m: Measures) =>
     ...details.map((d) => nameWidth(d, m.detailFont)),
   );
 
-const labelGap = (m: Measures) => (m.headK === 1 ? 16 : 8);
+const labelGap = (m: Measures) => (m.headK > 0.8 ? 16 : 8);
+
+/** A supply's picture as drawn, in units. */
+const pictureSize = (s: HierarchyNode, m: Measures) => {
+  const { w, h } = EQUIPMENT_SIZE[supplyKind(s)];
+  return { w: w * m.picK, h: h * m.picK };
+};
 
 /** Width of each column of a head in a line: picture, transformer, breaker. */
 function besideColumns(spec: BranchSpec, m: Measures) {
@@ -739,7 +760,7 @@ function besideColumns(spec: BranchSpec, m: Measures) {
   const s = spec.supply;
   const t = spec.transformer;
   return {
-    picture: s ? col(s.name, supplyLines(s)) : 0,
+    picture: s ? Math.max(col(s.name, supplyLines(s)), pictureSize(s, m).w) : 0,
     transformer: t ? col(t.name, transformerLines(t)) : 0,
     breaker: BREAKER.h * m.breakerK + 16,
   };
@@ -771,7 +792,7 @@ function extents(p: Omit<Plan, 'left' | 'right'>, m: Measures, beside: boolean):
     }
   } else {
     if (supply) {
-      const half = (EQUIPMENT_SIZE[supplyKind(supply)].w * m.headK) / 2;
+      const half = pictureSize(supply, m).w / 2;
       supplyRight = half + labelGap(m) + labelWidth(supply.name, supplyLines(supply), m);
       // a picture that several branches share stands between them, not on one
       if (p.fed === 1) {
@@ -790,7 +811,7 @@ function extents(p: Omit<Plan, 'left' | 'right'>, m: Measures, beside: boolean):
 }
 
 /** From a standing transformer's side to its name. */
-const transformerDx = (m: Measures) => (m.headK === 1 ? 14 : 8);
+const transformerDx = (m: Measures) => (m.headK > 0.8 ? 14 : 8);
 
 /** Vertical measures shared by every head of a drawing. */
 interface Levels {
@@ -801,6 +822,9 @@ interface Levels {
   incomerTop: number;
   busY: number;
 }
+
+/** A head in a line runs at the middle of the pictures: the main meter's plate is centred on it. */
+const midOf = (at: Pick<Levels, 'm' | 'incomerTop'>) => at.incomerTop + at.m.plateH / 2;
 
 const tagAbove = (cx: number, cy: number, m: Measures): Spot => ({
   x: cx,
@@ -814,8 +838,7 @@ function headBeside(p: Plan, cx: number, at: Levels): OlHead {
   const { supply, transformer } = p.spec;
   const c = besideColumns(p.spec, m);
   const edge = cx - (p.inc ? m.plateW / 2 : 0);
-  const picH = BESIDE_PICTURE * m.plateH;
-  const midY = incomerTop + picH / 2;
+  const midY = midOf(at);
   const breakerCx = edge - c.breaker / 2;
   const half = (BREAKER.h * m.breakerK) / 2;
   const under = (h: number) => midY + h / 2 + 4 + m.srcFont * 0.8;
@@ -837,12 +860,11 @@ function headBeside(p: Plan, cx: number, at: Levels): OlHead {
   let from: number | null = null;
   let x = edge - c.breaker - c.transformer - c.picture;
   if (supply) {
-    const kind = supplyKind(supply);
-    const k = picH / EQUIPMENT_SIZE[kind].h;
+    const { h } = pictureSize(supply, m);
     const picCx = x + c.picture / 2;
-    head.picture = { cx: picCx, y: midY - picH / 2, k };
-    head.supplyLabel = { x: picCx, y: under(picH), anchor: 'middle' };
-    from = picCx + EQUIPMENT_EDGE[kind] * k;
+    head.picture = { cx: picCx, y: midY - h / 2, k: m.picK };
+    head.supplyLabel = { x: picCx, y: under(h), anchor: 'middle' };
+    from = picCx + EQUIPMENT_EDGE[supplyKind(supply)] * m.picK;
   }
   x += c.picture;
   if (transformer) {
@@ -890,15 +912,15 @@ function headStacked(p: Plan, cx: number, fed: number[], at: Levels): OlHead {
   // the title's baseline of a block of `n` lines centred on `y`
   const first = (y: number, n: number) => y + m.srcFont * 0.35 - ((n - 1) * m.detailLine) / 2;
   if (supply && drawsUtility) {
-    const size = EQUIPMENT_SIZE[supplyKind(supply)];
+    const size = pictureSize(supply, m);
     const picCx = (Math.min(...fed) + Math.max(...fed)) / 2;
     // all pictures end on one line; over several transformers there is a wire across between them
     const bottom = transformer ? txTop - (shared ? 26 : 16) * k : baseY;
-    const y = bottom - size.h * k;
-    head.picture = { cx: picCx, y, k };
+    const y = bottom - size.h;
+    head.picture = { cx: picCx, y, k: m.picK };
     head.supplyLabel = {
-      x: picCx + (size.w * k) / 2 + labelGap(m),
-      y: first(y + (size.h * k) / 2, 1 + supplyLines(supply).length),
+      x: picCx + size.w / 2 + labelGap(m),
+      y: first(y + size.h / 2, 1 + supplyLines(supply).length),
       anchor: 'start',
     };
     if (transformer && shared) {
@@ -1059,7 +1081,7 @@ function sharedBus(
     sources.forEach((p, i) => {
       if (i > 0) column = Math.max(column, sources[i - 1]!.right + p.left + 8);
     });
-    width = Math.max(1080, loadsW + 2 * m.pad, n * column);
+    width = Math.max(1000, ctx.wide, loadsW + 2 * m.pad, n * column);
     if (n) {
       // the outer ones stay inside, and the bus's title ends before the first wire
       width = Math.max(
@@ -1177,8 +1199,13 @@ function sharedBus(
   return { plans: placedPlans, busX1, busX2, named, right };
 }
 
-/** The drawing of one choice. `cardH` is used by rows 0 only. */
-export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0): OneLineModel {
+/** The drawing of one choice. `cardH` is used by rows 0 only, `wide` by size L with one bus. */
+export function arrangeOneLine(
+  h: HierarchyResponse,
+  choice: Choice,
+  cardH = 0,
+  wide = 0,
+): OneLineModel {
   const { size, head, rows } = choice;
   const m = MEASURES[size];
   const colsFor: Ctx['colsFor'] = (n, y) => {
@@ -1208,21 +1235,28 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
     0,
     ...plans.map((p) => {
       const { supply, transformer } = p.spec;
-      const picture = supply ? EQUIPMENT_SIZE[supplyKind(supply)].h : 0;
+      const picture = supply ? pictureSize(supply, m).h : 0;
       const tx = transformer ? 16 + TRANSFORMER.h + (p.fed > 1 ? 10 : 0) : 0;
-      return (picture + tx) * m.headK;
+      return picture + tx * m.headK;
     }),
   );
   const baseY = m.pad + stack;
-  const incomerTop = beside ? 6 : baseY + 26 * m.headK + BREAKER.h * m.breakerK;
+  // in a line the pictures stand side by side around one middle
+  const tallest = Math.max(
+    m.plateH,
+    ...plans.map((p) => (p.spec.supply ? pictureSize(p.spec.supply, m).h : 0)),
+  );
+  const incomerTop = beside
+    ? 6 + (tallest - m.plateH) / 2
+    : baseY + 26 * m.headK + BREAKER.h * m.breakerK;
   let busY = bare ? BARE_BUS_Y : incomerTop + (anyMeter ? m.plateH : 0) + m.busGap;
   if (beside)
     // every name under the line ends above the bus and its title
     for (const p of plans) {
       const { supply, transformer } = p.spec;
-      const midY = incomerTop + (BESIDE_PICTURE * m.plateH) / 2;
+      const midY = midOf({ m, incomerTop });
       const names = [
-        supply ? [(BESIDE_PICTURE * m.plateH) / 2, supplyLines(supply).length] : null,
+        supply ? [pictureSize(supply, m).h / 2, supplyLines(supply).length] : null,
         transformer ? [(TRANSFORMER.w * m.headK) / 2, transformerLines(transformer).length] : null,
       ];
       for (const n of names)
@@ -1238,6 +1272,7 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
     size,
     source: h,
     choice,
+    wide,
     beside,
     busY,
     incomerTop,
@@ -1252,7 +1287,7 @@ export function arrangeOneLine(h: HierarchyResponse, choice: Choice, cardH = 0):
   if (plans.length === 0) return empty;
 
   const buses = busesOf(plans);
-  const ctx: Ctx = { m, colsFor, wires: [] };
+  const ctx: Ctx = { m, colsFor, wires: [], wide };
   const laid: Bus[] = [];
   const titleW = (named: string | null) => nameWidth(busTitleText(396, named), m.srcFont);
   let x: number = m.pad;
@@ -1419,14 +1454,28 @@ const scrolling = (o: OneLineModel, c: Card) => {
 const sameChoice = (a: Choice, b: Choice) =>
   a.size === b.size && a.head === b.head && a.rows === b.rows;
 
+/** Widest drawing that size L is spread over, so that a very wide card does not pull its parts far apart. */
+const WIDEST = 1600;
+
 /**
  * The drawing of a hierarchy for a card; without a card, size M in one line. `previous` is the choice on screen.
+ * Size L is then spread over the card's width, at the scale it will be shown at. The choice is made before that,
+ * so the spreading never changes it.
  */
 export function layoutOneLine(
   h: HierarchyResponse,
   card: Card | null = null,
   previous: Choice | null = null,
 ): OneLineModel {
+  const o = chosen(h, card, previous);
+  if (!card || o.empty || o.size !== 'l') return o;
+  const m = MEASURES.l;
+  const scale = Math.max(m.zooms[0]!, Math.min(card.w / o.width, card.h / o.height, m.fitMax));
+  const wide = Math.floor(Math.min(card.w / scale, WIDEST));
+  return wide > o.width ? arrangeOneLine(h, o.choice, card.h, wide) : o;
+}
+
+function chosen(h: HierarchyResponse, card: Card | null, previous: Choice | null): OneLineModel {
   const plain: Choice = { size: 'm', head: 'stacked', rows: 1 };
   const one = arrangeOneLine(h, plain);
   if (!card || one.empty) return one;

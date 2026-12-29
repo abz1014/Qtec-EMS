@@ -31,7 +31,6 @@ import {
   type OlItem,
   type Spot,
   type Card,
-  type DiagramSize,
   type OneLineModel,
 } from './layout';
 import {
@@ -71,7 +70,6 @@ interface MeterPlateProps extends PlateData {
   cx: number;
   /** Top of the meter's plate. */
   y: number;
-  size: DiagramSize;
   /** Measures of the diagram's size; one object per size, so it does not break the memo. */
   at: Measures;
   ghostId: string;
@@ -88,14 +86,14 @@ interface MeterPlateProps extends PlateData {
  */
 const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
   const { cx, y, hl, at, onWire = false, statusColour, ...plate } = props;
-  const { deviceId, name, size, ...data } = plate;
+  const { deviceId, name, ...data } = plate;
   const dead = data.state === 'lost' || data.state === 'never';
   // on whole units, so that the thin lines stay sharp at 100 %
   const x = Math.round(cx - at.plateW / 2);
   return (
     <g className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`} data-device={deviceId}>
       <g transform={`translate(${x} ${y})`}>
-        <SmallFaceplate {...data} name={name} size={size} deviceId={deviceId} />
+        <SmallFaceplate {...data} name={name} size={at.plate} deviceId={deviceId} />
       </g>
       {/* the link is the empty rectangle over the plate: its name is a sentence, not the letters drawn under it */}
       <rect
@@ -278,7 +276,6 @@ const Diagram = memo(function Diagram({
       name={name}
       cx={cx}
       y={y}
-      size={size}
       at={at}
       ghostId={ghostId}
       hl={highlightDeviceId === deviceId}
@@ -487,7 +484,7 @@ const Diagram = memo(function Diagram({
       data-highlight={highlightDeviceId ?? undefined}
     >
       <defs>
-        <SmallFaceplateDefs ghostId={ghostId} size={size} />
+        <SmallFaceplateDefs ghostId={ghostId} size={at.plate} />
       </defs>
       {model.wires.map((w) => (
         <path key={w.key} className="dg-bus" d={w.d} />
@@ -597,7 +594,7 @@ export function OneLine({
           ? {
               of: given,
               card: was.card,
-              model: arrangeOneLine(given.source, was.model.choice, was.card.h),
+              model: arrangeOneLine(given.source, was.model.choice, was.card.h, was.model.wide),
             }
           : was,
       );

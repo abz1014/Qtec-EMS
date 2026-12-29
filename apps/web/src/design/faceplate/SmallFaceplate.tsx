@@ -129,6 +129,9 @@ export const SMALL_PLATES: Record<SmallPlateSize, SmallSpec> = {
   },
 };
 
+/** The smallest a plate's name is written. */
+const NAME_MIN = 9;
+
 const ALARM_FRAME: Record<PlatePriority, string> = { high: C.red, medium: C.med, low: C.lo };
 const ALARM_DIGITS: Record<PlatePriority, string> = { high: C.red, medium: C.amber, low: C.green };
 const LETTER: Record<PlatePriority, string> = { high: 'H', medium: 'M', low: 'L' };
@@ -196,8 +199,9 @@ function Plate(props: SmallFaceplateProps) {
   const wordEnd = s.lamp.cx - s.lamp.r - 3;
   // the name takes the room left of the word
   const nameRoom = Math.max(wordEnd - textWidth(word, s.word.size) - 4 - nameX, 0);
-  // drawn bold, a little wider than the measured weights
-  const nameSize = s.name.size * 1.04;
+  // a long name is written smaller, down to 9, before it is cut; bold is a little wider than the measured weights
+  let nameFont = s.name.size;
+  while (nameFont > NAME_MIN && textWidth(name, nameFont * 1.04) > nameRoom) nameFont -= 0.5;
 
   return (
     <g className="fp" data-testid="faceplate" data-state={state} data-size={size}>
@@ -228,12 +232,12 @@ function Plate(props: SmallFaceplateProps) {
           data-part="name"
           x={nameX}
           y={s.name.y}
-          fontSize={s.name.size}
+          fontSize={nameFont}
           fontWeight={700}
           fill={C.name}
           clipPath={`url(#${clipId})`}
         >
-          {fitName(name, nameSize, nameRoom)}
+          {fitName(name, nameFont * 1.04, nameRoom)}
         </text>
         {priority && (
           <g data-part="badge">
