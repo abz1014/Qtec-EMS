@@ -51,7 +51,9 @@ describe('Setup warning (owner answer 88)', () => {
       'No retirement date, so not counted in any total: Old Chiller, Old Pump.',
     );
     fireEvent.click(
-      await screen.findByRole('button', { name: 'Use last good reading for Old Chiller' }),
+      await screen.findByRole('button', {
+        name: 'Use this time: last good reading for Old Chiller',
+      }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'Save date for Old Chiller' }));
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
