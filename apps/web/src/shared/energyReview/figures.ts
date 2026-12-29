@@ -13,6 +13,7 @@ const FIGURES = new Set([
   'trends-v2-builder-energy',
   'trends-v2-saved-energy',
   'trends-explorer-energy',
+  'shift-energy',
 ]);
 
 export const isEnergyFigure = (key: QueryKey): boolean =>

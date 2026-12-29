@@ -103,6 +103,17 @@ describe('Energy Usage report totals equal GET /energy/nodes', () => {
     );
   });
 
+  it('a missing incomer: the sentence on a dashed tile, "partial" on a cost up to the date', async () => {
+    const { doc } = await build([], null);
+    const sentence = 'one: incomer missing, so no cost or maximum demand is given.';
+    const none = energyView(doc, { state: 'noIncomer', note: sentence }, null);
+    expect(none.kpis[3]).toMatchObject({ l: 'Energy cost', v: '—', n: sentence });
+    expect(none.notes).toContain(sentence);
+    const part = energyView(doc, { state: 'value', total: 100, note: '', money: [sentence] }, null);
+    expect(part.kpis[3]).toMatchObject({ n: 'partial' });
+    expect(part.notes.filter((n) => n === sentence)).toHaveLength(1);
+  });
+
   it('shows a dash, never zero, when a figure is missing', async () => {
     const { doc } = await build([], null);
     const v = energyView(doc, { state: 'unset' }, null);

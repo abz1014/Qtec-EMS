@@ -54,6 +54,11 @@ export interface CostCalcInput {
   hasEnergy: boolean;
   peaks: MonthPeaks;
   warnings?: string[];
+  /**
+   * From this instant the selection has no incomer (owner decision 2026-12-26): no energy, demand, fixed charge or
+   * total from then on (a dash), and the time before it keeps its figures.
+   */
+  until?: number;
   /** Number of selected meters; an hour counts as reported only when every one of them has it. */
   meterCount?: number;
   /** Clock, epoch ms. Hours that have not ended yet are never missing. Default: now. */
@@ -105,6 +110,9 @@ export function computeCost(i: CostCalcInput): CostResponse {
   );
   const configuredUsed = used.filter((v) => isTariffConfigured(v.tariff));
   const warnings = [...(i.warnings ?? [])];
+  const until = i.until ?? Infinity;
+  /** Nothing of the period is given: it has no incomer from its start on. */
+  const none = until <= i.from;
   const base = {
     currency: TARIFF_CURRENCY,
     from: toSiteIso(i.from),
@@ -136,11 +144,12 @@ export function computeCost(i: CostCalcInput): CostResponse {
     warnings.push('Fixed charge is not set; left out');
   if (used.length > configuredUsed.length)
     warnings.push('A tariff version in this period has no energy rates; its hours are left out');
-  if (!i.hasEnergy) warnings.push('No energy data for the selected meters in this period');
+  if (!i.hasEnergy && !none) warnings.push('No energy data for the selected meters in this period');
 
   const hourKwh = new Map(i.hours.map((h) => [h.t, h.kwh]));
   const hourMeters = new Map(i.hours.map((h) => [h.t, h.meters ?? i.meterCount ?? 1]));
-  const energyIn = (s: number, e: number) => {
+  const energyIn = (s: number, to: number) => {
+    const e = Math.min(to, until);
     let peak = 0;
     let off = 0;
     // kWh per version first, then times that version's rate (one version: the same product as before versions)
@@ -178,7 +187,7 @@ export function computeCost(i: CostCalcInput): CostResponse {
     let reported = 0;
     let any = false;
     // only hours that have fully passed can be missing; the hour in progress and the future are not
-    const end = Math.min(e, startOfSiteHour(i.now ?? Date.now()));
+    const end = Math.min(e, until, startOfSiteHour(i.now ?? Date.now()));
     for (let h = Math.ceil(s / HOUR_MS) * HOUR_MS; h < end; h += HOUR_MS) {
       expected++;
       const m = hourMeters.get(h);
@@ -202,7 +211,9 @@ export function computeCost(i: CostCalcInput): CostResponse {
     }));
   };
   let missingPeak = false;
-  const window = (s: number, e: number): CostComponents => {
+  const window = (s: number, to: number): CostComponents => {
+    if (s >= until) return { ...nullParts };
+    const e = Math.min(to, until);
     const { seen, offCost, peakCost: peakAmount } = energyIn(s, e);
     // A window in which no meter delivered any hour has no energy cost: null (a dash), never 0.
     const hasData = i.hasEnergy && seen;
@@ -269,8 +280,8 @@ export function computeCost(i: CostCalcInput): CostResponse {
   return {
     configured: true,
     ...base,
-    offpeakKwh: i.hasEnergy ? Math.round(all.off * 1000) / 1000 : null,
-    peakKwh: i.hasEnergy ? Math.round(all.peak * 1000) / 1000 : null,
+    offpeakKwh: i.hasEnergy && !none ? Math.round(all.off * 1000) / 1000 : null,
+    peakKwh: i.hasEnergy && !none ? Math.round(all.peak * 1000) / 1000 : null,
     mdiPeakKw: peaks.length ? Math.max(...peaks) : null,
     totals,
     buckets,

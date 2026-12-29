@@ -4,7 +4,15 @@ import { useGadgetCsv } from '@/design/gadget';
 import { PresetChart, readPresetColors, type SankeyOpts } from '@/design/charts/presets';
 import type { V2GadgetProps } from '../registry';
 import { buildFlow } from './model';
-import { PlantState, csvNum, mixHex, num, palette, useResolvedPeriod } from './shared';
+import {
+  PlantState,
+  StoppedNotes,
+  csvNum,
+  mixHex,
+  num,
+  palette,
+  useResolvedPeriod,
+} from './shared';
 import { useHierarchy } from '@/shared/hierarchy/useHierarchy';
 import { CoverageNote, MissingDash } from '@/shared/ui';
 import { usePicks } from './usePicks';
@@ -116,6 +124,7 @@ export function SankeyBody(props: V2GadgetProps) {
         )}
         {flow.skipped.length > 0 && <div>No readings: {flow.skipped.join(', ')}.</div>}
         <CoverageNote coverage={flow.coverage} className="pl-cov" />
+        <StoppedNotes node={node!} picked={picks} />
         {flow.coverage && flow.inc !== null && (
           <div>
             {flow.rootName} {num(flow.inc)} kWh; unmetered / losses <MissingDash />.

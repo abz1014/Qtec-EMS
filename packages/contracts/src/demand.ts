@@ -4,6 +4,7 @@
  * length; only complete intervals count (a minute with an estimated, reset or missing reading makes the interval
  * "not measured"); only incomers marked utility feed it.
  */
+import { lostIncomer } from "./incomerMissing";
 import { ENERGY_SETTLE_MIN } from "./coverage";
 import { DEFAULT_SUPPLY_TYPE, type HierarchyNode } from "./hierarchy";
 import { incomerDeviceIds } from "./nodeEnergy";
@@ -81,7 +82,8 @@ type SourceNode = Pick<
 /**
  * The meters that feed billing demand (A3, owner answers 20 and 133): only Total meters. From the site down, a node
  * with its own Total is that Total; otherwise each child is a branch of its own, and a branch that has live meters
- * but no Total is listed in `unmetered` instead of being made up from its feeders. A supply marked generator or solar
+ * but no Total is listed in `unmetered` instead of being made up from its feeders; so is a node that lost its Total
+ * (`lostIncomer`), with everything below it. A supply marked generator or solar
  * is left out; a supply with no type is utility, and so is a Total that is not under any supply.
  * `retired` are the devices out of service; `retiring` those that carry a retirement date: of two Totals in one place
  * the retiring one is the meter in service until its date.
@@ -131,14 +133,16 @@ export function utilityIncomerDeviceIds(
       if (other) out.mixed.push({ deviceId: total.deviceId!, supplyType: other });
       return;
     }
-    if (live.length > 0) out.unmetered.push({ nodeId: node.id, name: node.name });
+    // a missing incomer: what is below is never added up in its place (answers 20 and 133)
+    const lost = lostIncomer(nodes, node.id, retired) !== null;
+    if (lost || live.length > 0) out.unmetered.push({ nodeId: node.id, name: node.name });
     for (const k of kids) {
       if (k.kind === "meter") continue;
       const other = notUtility(k);
       if (other) {
         for (const d of incomerDeviceIds(nodes, k.id, retired))
           out.excluded.push({ deviceId: d, supplyType: other });
-      } else walk(k);
+      } else if (!lost) walk(k);
     }
   };
   const liveMeterBelow = (id: string): boolean =>

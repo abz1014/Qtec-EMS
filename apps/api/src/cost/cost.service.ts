@@ -18,6 +18,10 @@ import {
   type MissingReason,
   type TariffDoc,
   type TariffSlice,
+  incomersLostByArea,
+  successorsAsTotals,
+  noMoneyNote,
+  SITE_TIMEZONE,
 } from '@qtech-ems/contracts';
 import { BadRequestException, GoneException, NotFoundException, Optional } from '@nestjs/common';
 import { MeterReplacementRepository } from '../app-db/meter-replacement.repositories';
@@ -36,7 +40,7 @@ import { HierarchyService } from '../hierarchy/hierarchy.service';
 import { setupReasonOfError, setupReasonOfWarnings } from '../hierarchy/coverage-reasons';
 import { NodeEnergyService } from '../hierarchy/node-energy.service';
 import { ProductionCalendarService } from '../production-calendar/production-calendar.service';
-import { hourChunks } from './cost.chunks';
+import { highestPerKey, hourChunks, splitPartHour } from './cost.chunks';
 import { StatsService } from '../history/stats.service';
 import { mapLimit } from '../history/trends-batch.service';
 import { SystemSettingsService } from '../settings/system-settings.service';
@@ -280,37 +284,46 @@ export class CostService {
     let retiredNow: { id: string }[] = state.retired.filter((r) =>
       retiredForWindow(r, q.from, q.to),
     );
+    let nodes = state.nodes;
     if (links.length > 0) {
       for (const l of links)
         endOf.set(l.oldDeviceId, placeEnd(l.oldDeviceId, links, null, true)!.getTime());
       const devices = await this.history!.listDevices();
+      nodes = successorsAsTotals(
+        state.nodes,
+        links,
+        new Set(devices.filter((d) => !d.enabled).map((d) => d.id)),
+      );
       // a replaced meter used again elsewhere: said, as on the energy screens
       warnings.push(
-        ...placeSpareWarnings(
-          links,
-          devices,
-          state.nodes,
-          q.from,
-          q.to,
-          nodesUnder(state.nodes, q.nodeIds),
-        ),
+        ...placeSpareWarnings(links, devices, nodes, q.from, q.to, nodesUnder(nodes, q.nodeIds)),
       );
       const adjusted = placeRetired(
         new Set(retiredNow.map((r) => r.id)),
         links,
         devices,
-        state.nodes,
+        nodes,
         q.from,
         q.to,
       );
       retiredNow = [...adjusted].map((id) => ({ id }));
     }
-    const sel = resolveCostDevices(state.nodes, retiredNow, q.nodeIds);
+    const sel = resolveCostDevices(nodes, retiredNow, q.nodeIds);
     if (sel.droppedIds.length > 0) {
       warnings.push(
         `Nodes ${sel.droppedIds.join(', ')} are already measured by another selected node or total meter and were not added again`,
       );
     }
+    // Money and maximum demand are not given for a time without an incomer: a dash, never the feeders' sum (owner
+    // decision 2026-12-26; answers 20 and 133)
+    const roots = (
+      q.nodeIds.length > 0 ? q.nodeIds : nodes.filter((n) => n.kind === 'site').map((n) => n.id)
+    ).filter((id) => !sel.droppedIds.includes(id));
+    const losses = incomersLostByArea(nodes, state.retired, roots, from, to);
+    const lost = losses[0];
+    const until = lost?.atMs;
+    const none = until !== undefined && until <= from;
+    const readTo = until === undefined ? q.to : new Date(Math.max(from, until));
     // Every selected meter was retired before this period starts (a dated retirement): its own view is out of scope
     // for the whole period, so it is reported as not counted, with no "no data" or "incomplete" warnings.
     const afterDate =
@@ -324,17 +337,27 @@ export class CostService {
               '$1 is retired and was not counted',
             ),
           )
-        : sel.warnings),
+        : sel.warnings.filter((w) => !lost || !w.endsWith('is retired; using sum of children'))),
     );
     if (sel.deviceIds.length === 0) warnings.push('The selection has no active meter');
+    warnings.push(
+      ...(await this.energy.stoppedNotes(siteId, nodes, q.from, q.to, new Set(sel.deviceIds))),
+    );
+
+    for (const l of losses)
+      warnings.push(noMoneyNote(l.name, l.atMs <= from ? null : l.atMs, SITE_TIMEZONE));
+    // the meters read: none when the whole period has no incomer
+    const read = none ? [] : sel.deviceIds;
 
     const { hours, hasEnergy, incomplete, withData, shares, setup } = await this.hourlyEnergy(
-      sel.deviceIds,
+      read,
       q.from,
-      q.to,
+      readTo,
       warnings,
       endOf,
       links.length > 0,
+      // the meters still in service stop at the date too, to the minute
+      until === undefined ? undefined : readTo,
     );
     if (incomplete) warnings.push('Energy data is incomplete for part of the period');
     // B-2, F-10: name the meters that have no energy, or under 90% of the period, with the short reason, next to the
@@ -343,18 +366,18 @@ export class CostService {
     // the same start as data health (#286)
     const starts =
       links.length > 0
-        ? await placeStarts(this.history!, links, sel.deviceIds, q.to)
-        : await this.energy.startsFor(sel.deviceIds, q.to);
+        ? await placeStarts(this.history!, links, read, readTo)
+        : await this.energy.startsFor(read, readTo);
     const shareOf = new Map<string, number>();
-    for (const id of sel.deviceIds) {
+    for (const id of read) {
       // whole hours only, as the cost counts them (see `energyIn`)
       // a meter retired inside the window is judged up to its retirement date (owner answer D4)
       const end = endOf.get(id);
-      const until = end !== undefined && end < q.to.getTime() ? end : null;
+      const until = end !== undefined && end < readTo.getTime() ? end : null;
       const pct = withData.has(id)
         ? coverageShare(shares.get(id) ?? [], {
             from: Math.ceil(from / HOUR_MS) * HOUR_MS,
-            to: Math.floor(to / HOUR_MS) * HOUR_MS,
+            to: Math.floor(readTo.getTime() / HOUR_MS) * HOUR_MS,
             now: Date.now(),
             start: starts.get(id) ?? null,
             until,
@@ -362,15 +385,15 @@ export class CostService {
         : null;
       if (pct !== null) shareOf.set(id, pct);
     }
-    const lacking = sel.deviceIds.filter(
+    const lacking = read.filter(
       (id) => !withData.has(id) || (shareOf.get(id) ?? 1) < COVERAGE_MISSING_BELOW,
     );
     const reasons = await this.energy.reasonsFor(lacking, { tagKey: COST_ENERGY_TAG, setup });
     const cov = buildCoverage(
-      sel.deviceIds.map((id) => {
+      read.map((id) => {
         const r = reasons.get(id) ?? null;
         return {
-          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          name: nodes.find((n) => n.deviceId === id)?.name ?? id,
           hasData: withData.has(id),
           // a meter with some data is only "comm lost" when it is offline now; otherwise its share says it
           reason: withData.has(id) && r !== 'communication_lost' ? null : r,
@@ -380,7 +403,7 @@ export class CostService {
     );
     // answers 19, 200: below 100% is already partial data and the cost says so. Such a meter (95% or more) is neither
     // missing nor "low", so it does not hide a loss (answer 18): `incomplete` below stays false for it
-    const under = sel.deviceIds.filter((id) => (shareOf.get(id) ?? 1) < 1);
+    const under = read.filter((id) => (shareOf.get(id) ?? 1) < 1);
     const covNote =
       coverageNote(cov) ??
       coverageNote({
@@ -388,7 +411,7 @@ export class CostService {
         withData: cov.expected,
         missing: [],
         low: under.map((id) => ({
-          name: state.nodes.find((n) => n.deviceId === id)?.name ?? id,
+          name: nodes.find((n) => n.deviceId === id)?.name ?? id,
           reason: null,
           pct: shareOf.get(id)!,
         })),
@@ -397,7 +420,7 @@ export class CostService {
     // MDI needs no demand data when its rate is not set.
     const peaks: MonthPeaks = used.every((v) => v.tariff.mdiRatePerKw === null)
       ? new Map()
-      : await this.monthPeaks(sel.deviceIds, from, to, warnings);
+      : await this.monthPeaks(read, from, readTo.getTime(), warnings, until !== undefined);
     const dayCut = q.grain === 'day' ? await this.productionCut(siteId, from, to) : {};
     return sets.map((versions, i) => {
       const cost = computeCost({
@@ -412,15 +435,16 @@ export class CostService {
         warnings,
         meterCount: sel.deviceIds.length,
         ...dayCut,
+        ...(until !== undefined ? { until } : {}),
       });
-      return afterDate
+      return afterDate || none
         ? {
             ...cost,
             warnings: cost.warnings.filter(
               (w) => !AFTER_DATE_QUIET.has(w) && !w.startsWith(PARTIAL_PREFIX),
             ),
           }
-        : { ...cost, ...(isIncomplete(cov) ? { incomplete: true } : {}) };
+        : { ...cost, ...(isIncomplete(cov) || lost ? { incomplete: true } : {}) };
     });
   }
 
@@ -449,6 +473,8 @@ export class CostService {
     retiredAt: ReadonlyMap<string, number>,
     /** the site has replaced meters */
     replaced: boolean,
+    /** every meter is read only up to here, to the minute (an incomer was lost then) */
+    endAt?: Date,
   ) {
     const tasks: { deviceId: string; s: number; e: number }[] = [];
     for (const deviceId of deviceIds) {
@@ -466,6 +492,7 @@ export class CostService {
           grain: 'hour',
           deviceIds: [t.deviceId],
           places: true,
+          ...(endAt ? { endAt } : {}),
           lookups: false, // the buckets of every chunk are added first, then each meter is asked about once
         });
       } catch (err) {
@@ -501,7 +528,10 @@ export class CostService {
       unallocated += r.devices[0]?.unallocated ?? 0;
       const dv = r.devices[0];
       for (const b of dv?.series ?? []) {
-        const until = dv && retiredAt.get(dv.deviceId);
+        const ends = [dv && retiredAt.get(dv.deviceId), endAt?.getTime()].filter(
+          (x): x is number => x !== undefined,
+        );
+        const until = ends.length ? Math.min(...ends) : undefined;
         const state = costBucketState(b, from.getTime(), to.getTime(), Date.now(), until);
         if (!state.counted) continue;
         if (dv) {
@@ -541,6 +571,8 @@ export class CostService {
     from: number,
     to: number,
     warnings: string[],
+    /** `to` is where an incomer was lost: nothing after it counts, to the minute. */
+    cut = false,
   ): Promise<MonthPeaks> {
     const peaks: MonthPeaks = new Map();
     if (deviceIds.length > 1) {
@@ -549,13 +581,13 @@ export class CostService {
     const tasks = monthSegments(from, to).flatMap((seg) => deviceIds.map((d) => ({ seg, d })));
     const results = await mapLimit(tasks, COST_CONCURRENCY, async ({ seg, d }) => {
       try {
-        const st = await this.stats.stats(
-          d,
-          [...COST_DEMAND_KEYS],
-          new Date(seg.s),
-          new Date(seg.e),
-        );
-        return { seg, d, ...pickDemandKw(st.stats) };
+        const pieces = cut && seg.e === to ? splitPartHour(seg.s, seg.e) : [seg];
+        const read = [];
+        for (const p of pieces) {
+          const st = await this.stats.stats(d, [...COST_DEMAND_KEYS], new Date(p.s), new Date(p.e));
+          read.push(st.stats);
+        }
+        return { seg, d, ...pickDemandKw(highestPerKey(read)) };
       } catch (err) {
         if (!(err instanceof NotFoundException)) throw err;
         return { seg, d, kw: null, badUnits: [] as string[] };
