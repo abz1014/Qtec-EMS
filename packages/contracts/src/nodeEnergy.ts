@@ -459,3 +459,65 @@ export function planBalance(
     : { nodeId: node.id, name: node.name, kind: 'children_sum', deviceIds };
   return { incomer, children };
 }
+
+/**
+ * The tags a site without a Total meter reads from its one main meter (`singleMainMeter`): voltage, line to neutral
+ * and line to line, and power factor. Frequency and unbalance are an open owner question.
+ */
+export const SINGLE_MAIN_TAG_KEYS: readonly string[] = [
+  "v_an",
+  "v_bn",
+  "v_cn",
+  "v_ln_avg",
+  "v_ab",
+  "v_bc",
+  "v_ca",
+  "v_ll_avg",
+  "pf_total",
+];
+
+/**
+ * The one main (`isTotal`) meter of a site without a Total meter of its own, for figures that cannot be added up
+ * (the tags of `SINGLE_MAIN_TAG_KEYS`). Every other kind of node: null. A main meter stands directly below the site, or below
+ * supplies and transformers only: the Total of an area or feeder further down is that area's, never the whole's.
+ * `'several'`: two or more main meters, none is picked. `'part'`: one main meter, and other meters measure a part of
+ * the site beside it. `'off'`: a main meter is retired or switched off (`retired`) and no one other main meter
+ * stands for the site: a feeder or a sub-meter never stands in for it. null: no main meter.
+ */
+export function singleMainMeter(
+  nodes: readonly NodeLike[],
+  nodeId: string,
+  retired: ReadonlySet<string> = new Set(),
+): { deviceId: string } | "several" | "part" | "off" | null {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  // the site only: supplies and transformers are an open owner question
+  if (byId.get(nodeId)?.kind !== "site") return null;
+  const totals = nodes.filter((n) => n.kind === "meter" && n.isTotal && n.deviceId);
+  /** The nodes from `id` upwards, `id` first. */
+  const upwards = (id: string | null): NodeLike[] => {
+    const out: NodeLike[] = [];
+    for (let n = id ? byId.get(id) : undefined; n && out.length < nodes.length; ) {
+      out.push(n);
+      n = n.parentId ? byId.get(n.parentId) : undefined;
+    }
+    return out;
+  };
+  const isUnder = (id: string | null, top: string | null) => upwards(id).some((n) => n.id === top);
+  const standsForNode = (t: NodeLike) => {
+    const chain = upwards(t.parentId);
+    const top = chain.findIndex((n) => n.id === nodeId);
+    return top >= 0 && chain.slice(0, top).every(isDiagram);
+  };
+  const ids = incomerDeviceIds(nodes, nodeId, retired);
+  const mains = ids
+    .flatMap((id) => totals.find((t) => t.deviceId === id) ?? [])
+    .filter(standsForNode);
+  if (mains.length > 1) return "several";
+  const main = mains[0];
+  const off = totals.filter((t) => retired.has(t.deviceId!) && standsForNode(t));
+  if (!main) return off.length > 0 ? "off" : null;
+  if (ids.length !== 1) return "part";
+  // one that was replaced by the found meter stands below the same parent
+  const missing = off.some((t) => !isUnder(t.parentId, main.parentId));
+  return missing ? "off" : { deviceId: main.deviceId! };
+}
