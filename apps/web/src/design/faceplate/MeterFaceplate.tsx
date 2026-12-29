@@ -1,14 +1,26 @@
 import { memo, useId } from 'react';
 import './faceplate.css';
-import { COMPACT_DIGITS, FULL_DIGITS, ghostPath, litPath } from './digits';
+import { ghostPath, litPath, placesOf } from './digits';
+import {
+  CELLS,
+  COMPACT_DIGITS,
+  COMPACT_ROW,
+  FULL_DIGITS,
+  PLACES,
+  PLATE_BOX,
+  PLATE_COLOURS,
+  ROW,
+} from './look';
+import { SLD_SVG, type SldName } from '@/design/icons/sldMarkup';
 import {
   ariaLabel,
   displayName,
   fitHeader,
-  fitText,
+  fitName,
   formatRow,
   hoverText,
   isDead,
+  minNameWidth,
   type PlatePriority,
   type PlateRow,
   type PlateSize,
@@ -16,6 +28,8 @@ import {
   type RowUnit,
 } from './text';
 import { fmtNumber } from '@/shared/lib/format';
+
+export { PLATE_BOX, PLATE_COLOURS };
 
 export interface MeterFaceplateProps {
   name: string;
@@ -44,30 +58,11 @@ export interface MeterFaceplateProps {
   notes?: string;
   /** adds `<desc data-testid="dg-kw-<id>">` with the power as text */
   deviceId?: number | string;
+  /** load icon left of the name; left out when the name would lose its room to it */
+  icon?: SldName;
+  /** writes the status in the header (single meter page); without it the diagram writes it outside */
+  statusInHeader?: boolean;
 }
-
-/** Colours of the design; `med` and `lo` of the alarm frame are --p-med and --p-lo of tokens.css. */
-export const PLATE_COLOURS = {
-  case: '#29323A',
-  rim: '#4C5963',
-  frame: '#12181C',
-  name: '#FFFFFF',
-  status: '#DCE3E7',
-  teal: '#14B8B0',
-  labelPanel: '#E8ECEE',
-  digitPanel: '#0E1517',
-  unlit: '#1A2426',
-  label: '#18212A',
-  unit: '#43505A',
-  green: '#5BF07A',
-  amber: '#FFB23E',
-  red: '#FF6B5E',
-  med: '#E6A423',
-  lo: '#4F86D9',
-  lampOff: '#8C989F',
-  dashes: '#7C8B8F',
-  badgeInk: '#12181C',
-} as const;
 
 const C = PLATE_COLOURS;
 
@@ -76,19 +71,12 @@ const ALARM_FRAME: Record<PlatePriority, string> = { high: C.red, medium: C.med,
 const ALARM_DIGITS: Record<PlatePriority, string> = { high: C.red, medium: C.amber, low: C.green };
 const LETTER: Record<PlatePriority, string> = { high: 'H', medium: 'M', low: 'L' };
 
-/** Box of the plate in the units of the page that places it. */
-export const PLATE_BOX: Record<PlateSize, { width: number; height: number }> = {
-  full: { width: 400, height: 270 },
-  diagram: { width: 240, height: 162 },
-  compact: { width: 240, height: 162 },
-};
-
 /** The diagram size is the design scaled to 240 wide, with larger small text (given here in design units). */
 const DIAGRAM_SCALE = 0.6;
 const SIZES = {
   full: { name: 22, status: 14, label: 25, unit: 19, shift: 14 },
   diagram: {
-    name: 14 / DIAGRAM_SCALE,
+    name: 14.5 / DIAGRAM_SCALE,
     status: 11 / DIAGRAM_SCALE,
     label: 15 / DIAGRAM_SCALE,
     unit: 12 / DIAGRAM_SCALE,
@@ -96,18 +84,65 @@ const SIZES = {
   },
 };
 
-const ROWS = [
-  { key: 'p', letter: 'P', unit: 'kW', top: 70, labelY: 98, unitY: 97 },
-  { key: 'i', letter: 'I', unit: 'A', top: 134, labelY: 162, unitY: 161 },
-  { key: 'e', letter: 'E', unit: 'kWh', top: 198, labelY: 219, unitY: 218 },
-] as const;
+const rowY = (index: number) => ROW.first + index * (ROW.height + ROW.gap);
+/** the third row has "This shift" under its label, so its label sits higher */
+const ROWS = (
+  [
+    { key: 'p', letter: 'P', unit: 'kW', label: 40 },
+    { key: 'i', letter: 'I', unit: 'A', label: 40 },
+    { key: 'e', letter: 'E', unit: 'kWh', label: 33 },
+  ] as const
+).map((r, i) => ({
+  ...r,
+  y: rowY(i),
+  top: rowY(i) + ROW.digitInset,
+  labelY: rowY(i) + r.label,
+  unitY: rowY(i) + r.label - 1,
+}));
+
+/** A late reading is a ring, not a full lamp: seen without colour. */
+function Lamp({
+  cx,
+  cy,
+  colour,
+  hollow,
+}: {
+  cx: number;
+  cy: number;
+  colour: string;
+  hollow: boolean;
+}) {
+  return (
+    <circle
+      data-part="lamp"
+      cx={cx}
+      cy={cy}
+      r={hollow ? 4.5 : 5}
+      fill={hollow ? 'none' : colour}
+      stroke={hollow ? colour : undefined}
+      strokeWidth={hollow ? 2.5 : undefined}
+    />
+  );
+}
+
+/** Numbers of places a row can have: each has its unlit shape. */
+const PLACE_COUNTS = Array.from({ length: CELLS - PLACES + 1 }, (_, i) => PLACES + i);
 
 /** The unlit segments, once per page: put it in the `<defs>` of the svg that draws the plates. */
 export function FaceplateDefs({ ghostId }: { ghostId: string }) {
   return (
     <>
-      <path id={ghostId} d={ghostPath(FULL_DIGITS)} fill={C.unlit} />
-      <path id={`${ghostId}-compact`} d={ghostPath(COMPACT_DIGITS)} fill={C.unlit} />
+      {PLACE_COUNTS.map((n) => (
+        <path key={n} id={`${ghostId}-${n}`} d={ghostPath(FULL_DIGITS, n)} fill={C.unlit} />
+      ))}
+      {PLACE_COUNTS.map((n) => (
+        <path
+          key={`c${n}`}
+          id={`${ghostId}-compact-${n}`}
+          d={ghostPath(COMPACT_DIGITS, n)}
+          fill={C.unlit}
+        />
+      ))}
     </>
   );
 }
@@ -174,20 +209,46 @@ function Plate(props: MeterFaceplateProps) {
   };
   const compact = size === 'compact';
   const f = SIZES[size === 'full' ? 'full' : 'diagram'];
-  const nameSize = compact ? 22 : f.name;
+  const nameSize = compact ? 20 : f.name;
   const nameX = compact ? (priority ? 36 : 12) : priority ? 48 : 20;
-  // the compact plate has no status text: the name runs up to the lamp
-  const header = compact
-    ? { name: fitText(name, nameSize, 214 - nameX), status: '', nameRoom: 214 - nameX }
-    : fitHeader(name, forms, nameSize, f.status, 362 - nameX);
+  // the name ends before the lamp
+  const nameEnd = compact ? 214 : 362;
+  const place = (x: number) =>
+    props.statusInHeader && !compact
+      ? fitHeader(name, forms, nameSize, f.status, nameEnd - x)
+      : { name: fitName(name, nameSize, nameEnd - x), status: '', nameRoom: nameEnd - x };
+  const iconSize = compact ? 18 : 28;
+  const iconRoom = iconSize + (compact ? 6 : 12);
+  const plain = place(nameX);
+  const beside = props.icon ? place(nameX + iconRoom) : null;
+  // the name keeps its room first
+  const showIcon =
+    beside !== null &&
+    beside.status === plain.status &&
+    beside.nameRoom >= minNameWidth(name, nameSize);
+  const header = showIcon ? beside : plain;
+  const textX = showIcon ? nameX + iconRoom : nameX;
+  const icon = showIcon && (
+    <g
+      data-part="icon"
+      data-icon={props.icon}
+      transform={`translate(${nameX} ${compact ? 12 : 11})`}
+      // the symbols are trusted constants, drawn black: here in the colour of the header text
+      dangerouslySetInnerHTML={{
+        __html: SLD_SVG[props.icon!]
+          .replace('width="48" height="48"', `width="${iconSize}" height="${iconSize}"`)
+          .replaceAll('#111', C.status),
+      }}
+    />
+  );
   const nameText = (y: number) => (
     <>
       <clipPath id={clipId}>
-        <rect x={nameX} y={0} width={Math.max(header.nameRoom, 0)} height={y + 14} />
+        <rect x={textX} y={0} width={Math.max(header.nameRoom, 0)} height={y + 14} />
       </clipPath>
       <text
         data-part="name"
-        x={nameX}
+        x={textX}
         y={y}
         fontSize={nameSize}
         fontWeight={600}
@@ -225,16 +286,29 @@ function Plate(props: MeterFaceplateProps) {
           stroke={C.rim}
           strokeWidth={1}
         />
+        {icon}
         {nameText(28)}
         {priority && <Badge priority={priority} cx={21} cy={20} r={10} fontSize={15} />}
-        <circle data-part="lamp" cx={225} cy={20} r={5} fill={lamp} />
+        <Lamp cx={225} cy={20} colour={lamp} hollow={state === 'late'} />
         <rect x={10} y={40} width={220} height={3} fill={C.teal} />
-        <text data-part="label" x={14} y={74} fontSize={18} fontWeight={600} fill={C.status}>
+        <text data-part="label" x={14} y={72} fontSize={18} fontWeight={600} fill={C.status}>
           {`P ${p.unit}`}
         </text>
-        <rect x={10} y={84} width={220} height={64} rx={4} fill={C.digitPanel} />
-        <use href={`#${ghostId}-compact`} y={99} />
-        <path data-row="p" d={litPath(p.text, COMPACT_DIGITS, 99)} fill={p.fill} />
+        <rect
+          data-part="digit-panel"
+          x={10}
+          y={COMPACT_ROW.panelY}
+          width={220}
+          height={COMPACT_ROW.height}
+          rx={5}
+          fill={C.digitPanel}
+        />
+        <use href={`#${ghostId}-compact-${placesOf(p.text)}`} y={COMPACT_ROW.digitTop} />
+        <path
+          data-row="p"
+          d={litPath(p.text, COMPACT_DIGITS, COMPACT_ROW.digitTop)}
+          fill={p.fill}
+        />
       </>
     );
   } else {
@@ -261,6 +335,7 @@ function Plate(props: MeterFaceplateProps) {
           stroke={C.rim}
           strokeWidth={1}
         />
+        {icon}
         {nameText(34)}
         <text
           data-part="status"
@@ -274,21 +349,19 @@ function Plate(props: MeterFaceplateProps) {
           {header.status}
         </text>
         {priority && <Badge priority={priority} cx={31} cy={26} r={11} fontSize={17} />}
-        <circle data-part="lamp" cx={374} cy={28} r={5} fill={lamp} />
+        <Lamp cx={374} cy={28} colour={lamp} hollow={state === 'late'} />
         <rect x={14} y={48} width={372} height={3} fill={C.teal} />
-        <path
-          d="M14 58H138V120H14ZM14 122H138V184H14ZM14 186H138V248H20Q14 248 14 242Z"
-          fill={C.labelPanel}
-        />
-        <path
-          d="M140 58H386V120H140ZM140 122H386V184H140ZM140 186H386V242Q386 248 380 248H140Z"
-          fill={C.digitPanel}
-        />
+        {ROWS.map((r) => (
+          <g key={r.key}>
+            <rect x={14} y={r.y} width={116} height={ROW.height} rx={4} fill={C.labelPanel} />
+            <rect x={132} y={r.y} width={254} height={ROW.height} rx={4} fill={C.digitPanel} />
+          </g>
+        ))}
         {ROWS.map((r) => {
           const shown = row(r.key, r.unit);
           return (
             <g key={r.key}>
-              <use href={`#${ghostId}`} y={r.top} />
+              <use href={`#${ghostId}-${placesOf(shown.text)}`} y={r.top} />
               <path
                 data-row={r.key}
                 d={litPath(shown.text, FULL_DIGITS, r.top)}
@@ -299,7 +372,7 @@ function Plate(props: MeterFaceplateProps) {
               </text>
               <text
                 data-unit={r.key}
-                x={60}
+                x={56}
                 y={r.unitY}
                 fontSize={f.unit}
                 fontWeight={600}

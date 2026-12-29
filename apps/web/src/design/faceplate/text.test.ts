@@ -6,7 +6,7 @@ const NOW = new Date('2026-12-29T09:30:00Z'); // 14:30 at the site
 describe('statusText', () => {
   const alarm = (a: Parameters<typeof statusText>[0]['alarm']) =>
     statusText({ state: 'alarm', alarm: a });
-  const base = { message: 'Average current high' };
+  const base = { message: 'Average current high', priority: 'high' as const };
 
   it.each([
     [{ state: 'live' }, 'Live'],
@@ -36,7 +36,7 @@ describe('statusText', () => {
   });
 
   it('any other alarm has its normal text', () => {
-    expect(alarm({ message: 'Demand above limit' })).toBe('Demand above limit');
+    expect(alarm({ message: 'Demand above limit', priority: 'medium' })).toBe('Demand above limit');
   });
 
   it('several, acknowledged, ended', () => {

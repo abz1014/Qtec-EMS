@@ -3,12 +3,14 @@ export {
   FaceplateDefs,
   MeterFaceplate,
   MeterFaceplateSvg,
-  PLATE_BOX,
   type MeterFaceplateProps,
 } from './MeterFaceplate';
+export { CELLS, PLACES, PLATE_BOX, PLATE_COLOURS, PLATE_MEASURES, ROW, STATUS_INK } from './look';
 export {
   alarmRowOf,
   ariaLabel,
+  fitStatus,
+  statusColour,
   formatRow,
   sizeForWidth,
   statusProps,

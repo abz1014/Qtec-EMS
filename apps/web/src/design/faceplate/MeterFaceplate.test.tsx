@@ -20,6 +20,7 @@ const base: MeterFaceplateProps = {
   kwh: 2884.15,
   energyLabel: 'This shift',
   size: 'full',
+  statusInHeader: true,
   ghostId: 'g',
 };
 
@@ -56,7 +57,11 @@ const DASH = '#7C8B8F';
 
 const allGreen = [GREEN, GREEN, GREEN];
 const allDead = [DASH, DASH, DASH];
-const overcurrent = { message: 'Average current high', highCurrent: { value: 848, limit: 800 } };
+const overcurrent = {
+  message: 'Average current high',
+  highCurrent: { value: 848, limit: 800 },
+  priority: 'high' as const,
+};
 const inAlarm: Partial<MeterFaceplateProps> = { state: 'alarm', priority: 'high', alarmRow: 'i' };
 
 /** Every row of the state table of the plan: frame, lamp, digit colours, exact text, badge. */
@@ -65,7 +70,7 @@ const TABLE: [string, Partial<MeterFaceplateProps>, unknown[]][] = [
   [
     'Late',
     { state: 'late', status: statusText({ state: 'late' }) },
-    [FRAME, AMBER, allGreen, 'Late reading', null],
+    [FRAME, 'none', allGreen, 'Late reading', null],
   ],
   [
     'Poor quality or missing value',
@@ -171,7 +176,7 @@ describe('MeterFaceplate states', () => {
 describe.each(['full', 'diagram', 'compact'] as PlateSize[])('size %s', (size) => {
   it('draws with the unlit digits shared, not repeated', () => {
     const got = draw({ size });
-    const ref = size === 'compact' ? '#g-compact' : '#g';
+    const ref = size === 'compact' ? '#g-compact-6' : '#g-6';
     expect(got.q('use')!.getAttribute('href')).toBe(ref);
     expect(got.q('[data-testid="faceplate"]')!.innerHTML.length).toBeLessThan(12_000);
   });
@@ -183,7 +188,7 @@ describe.each(['full', 'diagram', 'compact'] as PlateSize[])('size %s', (size) =
     const got = draw({ size, name: long });
     expect(long).toHaveLength(60);
     expect(got.title).toContain(long);
-    expect(got.q('[data-part="name"]')!.textContent!.endsWith('…')).toBe(true);
+    expect(got.q('[data-part="name"]')!.textContent).toMatch(/.…./);
     expect(got.q('[data-testid="faceplate"] > g')!.getAttribute('aria-hidden')).toBe('true');
   });
 

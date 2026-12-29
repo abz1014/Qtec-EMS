@@ -20,6 +20,7 @@ const base: Omit<MeterFaceplateProps, 'ghostId'> = {
   kwh: 2884.15,
   energyLabel: 'This shift',
   size: 'full',
+  statusInHeader: true,
 };
 
 const draw = (over: Partial<MeterFaceplateProps> = {}) =>
@@ -36,15 +37,15 @@ function yRange(path: string): [number, number] {
 describe('plate drawing', () => {
   it('each row draws its own value', () => {
     const c = draw();
-    expect(d(c, 'p')).toBe(litPath('412.4', FULL_DIGITS, 70));
-    expect(d(c, 'i')).toBe(litPath('639.4', FULL_DIGITS, 134));
-    expect(d(c, 'e')).toBe(litPath('2884.2', FULL_DIGITS, 198));
+    expect(d(c, 'p')).toBe(litPath('412.4', FULL_DIGITS, 67));
+    expect(d(c, 'i')).toBe(litPath('639.4', FULL_DIGITS, 131));
+    expect(d(c, 'e')).toBe(litPath('2884.2', FULL_DIGITS, 195));
   });
 
   it('the digit cache keeps the rows apart', () => {
-    expect(yRange(litPath('7', FULL_DIGITS, 70))[0]).toBeLessThan(100);
-    expect(yRange(litPath('7', FULL_DIGITS, 134))[0]).toBeGreaterThan(130);
-    expect(yRange(litPath('7', COMPACT_DIGITS, 99))[1]).toBeLessThanOrEqual(133);
+    expect(yRange(litPath('7', FULL_DIGITS, 67))[0]).toBeLessThan(100);
+    expect(yRange(litPath('7', FULL_DIGITS, 131))[0]).toBeGreaterThan(130);
+    expect(yRange(litPath('7', COMPACT_DIGITS, 94))[1]).toBeLessThanOrEqual(138);
   });
 
   it('the three rows sit in their own panels, one under the other', () => {
@@ -87,7 +88,7 @@ describe('plate drawing', () => {
 
   it.each([
     ['full', null, [22, 14, 25, 19, 14]],
-    ['diagram', 'scale(0.6)', [14, 11, 15, 12, 11]],
+    ['diagram', 'scale(0.6)', [14.5, 11, 15, 12, 11]],
   ] as [PlateSize, string | null, number[]][])(
     '%s: scale and text sizes on screen',
     (size, transform, sizes) => {
@@ -143,13 +144,11 @@ describe('plate drawing', () => {
     const c = draw({
       size,
       name: 'Spinning',
-      priority: 'high',
       ...statusProps({
         state: 'lost',
         since: '2026-12-28T08:47:00Z',
         now: new Date('2026-12-29T09:30:00Z'),
       }),
-      state: 'lost',
     });
     const status = c.querySelector('[data-part="status"]')!.textContent;
     expect(status).toBe(

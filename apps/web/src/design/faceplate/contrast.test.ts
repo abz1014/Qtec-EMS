@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { STATUS_INK } from './look';
 import { PLATE_COLOURS as C } from './MeterFaceplate';
 
 /** WCAG 2.x contrast of two #rrggbb colours. */
@@ -39,6 +40,12 @@ describe('faceplate contrast (ratios of the plan)', () => {
 
   it('the red frame alone is too weak on the white page, so badge and text go with it', () => {
     expect(contrast(C.red, '#ffffff')).toBeLessThan(3);
+  });
+
+  // outside the plate: on the white page and on the grey field of an area
+  it.each(Object.entries(STATUS_INK))('status ink %s on a light page', (_name, ink) => {
+    expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(ink, '#e9eef2')).toBeGreaterThanOrEqual(4.5);
   });
 
   it('unlit segments are meant to be faint', () => {

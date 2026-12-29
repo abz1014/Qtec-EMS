@@ -13,7 +13,11 @@ import {
 const NOW = new Date('2026-12-29T09:30:00Z'); // 14:30 at the site
 const TODAY = '2026-12-29T08:47:00Z';
 const OLDER = '2026-12-28T08:47:00Z';
-const over = { message: 'Average current high', highCurrent: { value: 848, limit: 800 } };
+const over = {
+  message: 'Average current high',
+  highCurrent: { value: 848, limit: 800 },
+  priority: 'high' as const,
+};
 const alarm = (a: object = {}): StatusInput => ({ state: 'alarm', alarm: { ...over, ...a } });
 
 const STATUSES: [StatusInput, string[]][] = [
@@ -63,7 +67,7 @@ describe('status forms', () => {
   it('the percentage is rounded to the nearest whole number', () => {
     const at = (value: number) => statusText(alarm({ highCurrent: { value, limit: 800 } }));
     expect(at(847.9)).toBe('Overcurrent 106%'); // 105.99
-    expect(at(803)).toBe('Overcurrent 100%'); // 100.4
+    expect(at(803)).toBe('Average current high'); // 100.4 reads 100: the normal text
     expect(at(805)).toBe('Overcurrent 101%'); // 100.6
   });
 
@@ -89,10 +93,13 @@ describe('header line', () => {
             textWidth(got.name, size.name) + textWidth(got.status, size.status),
             at,
           ).toBeLessThanOrEqual(room - 8 + 0.001);
-          if (got.name !== name) expect(got.name.endsWith('…'), at).toBe(true);
+          if (got.name !== name) expect(got.name, at).toMatch(/.…./u);
           // the longer form is left only when it does not leave the name its 8 characters
           if (got.status !== forms[0]) {
-            const eight = name.length > 8 ? `${name.slice(0, 8)}…` : name;
+            const eight =
+              name.length > 8
+                ? `${name.slice(0, 5).trimEnd()}…${name.slice(-3).trimStart()}`
+                : name;
             expect(
               textWidth(forms[0]!, size.status) + textWidth(eight, size.name),
               at,
@@ -139,12 +146,15 @@ describe('header line', () => {
     'Line 🏭🏭🏭👨‍🔧🏭🏭🏭🏭🏭🏭🏭🏭',
     '🇵🇰'.repeat(20),
     'Éléctrique générale numéro très long de la salle',
-  ])('a cut name ends with "…" and keeps whole characters: %s', (name) => {
+  ])('a cut name keeps its start and its end in whole characters: %s', (name) => {
     const got = fitHeader(name, ['Live'], 14 / 0.6, 11 / 0.6, 342).name;
-    expect(got.endsWith('…')).toBe(true);
-    expect(name.startsWith(got.slice(0, -1).trimEnd())).toBe(true);
+    const [head, tail] = got.split('…') as [string, string];
+    expect(head.length > 0 && tail.length > 0).toBe(true);
+    expect(name.startsWith(head)).toBe(true);
+    expect(name.endsWith(tail)).toBe(true);
     const whole = Array.from(new Intl.Segmenter().segment(name), (s) => s.index);
-    expect(whole).toContain(got.length - 1);
+    expect(whole).toContain(head.length);
+    expect(whole).toContain(name.length - tail.length);
   });
 });
 

@@ -1,24 +1,16 @@
 /**
  * Seven-segment digits of the meter faceplate, ported from `digits()` of the owner's design (direction A). Every row
- * is right-aligned in nine cells; the dot shares a cell. Digits are shapes, not text, so they need no font.
+ * is right-aligned in six cells (up to nine); the dot shares a cell. Digits are shapes, not text, so they need no font.
  */
 
-export const CELLS = 9;
+import { PLACES, type DigitGeometry } from './look';
 
-export interface DigitGeometry {
-  /** right edge of the last cell */
-  right: number;
-  w: number;
-  h: number;
-  /** segment thickness */
-  t: number;
-  pitch: number;
+export { CELLS, COMPACT_DIGITS, FULL_DIGITS, PLACES, type DigitGeometry } from './look';
+
+/** Places of a row: six, or more when the text needs them (the dot shares a place). */
+export function placesOf(text: string): number {
+  return Math.max(PLACES, text.replace('.', '').length);
 }
-
-/** The design's 400 x 270 drawing. */
-export const FULL_DIGITS: DigitGeometry = { right: 380, w: 19, h: 38, t: 4.6, pitch: 25.6 };
-/** The one large row of the compact plate (240 x 162). */
-export const COMPACT_DIGITS: DigitGeometry = { right: 226, w: 17, h: 34, t: 4.1, pitch: 23 };
 
 const SEGMENTS: Record<string, string> = {
   0: 'abcdef',
@@ -42,6 +34,7 @@ export function digitPaths(
   geom: DigitGeometry,
   top: number,
   decimals = 1,
+  places = placesOf(text),
 ): { on: string; off: string } {
   const { right, w, h, t, pitch } = geom;
   const a = t / 2;
@@ -78,9 +71,9 @@ export function digitPaths(
   }
   let on = '';
   let off = '';
-  for (let i = 0; i < CELLS; i++) {
-    const x = right - (CELLS - i) * pitch + (pitch - w) / 2;
-    const cell = cells[i - CELLS + cells.length];
+  for (let i = 0; i < places; i++) {
+    const x = right - (places - i) * pitch + (pitch - w) / 2;
+    const cell = cells[i - places + cells.length];
     for (const [s, points] of shapes) {
       const d =
         'M' +
@@ -116,6 +109,6 @@ export function litPath(text: string, geom: DigitGeometry, top: number): string 
 }
 
 /** All segments of one row at y = 0: drawn once in `<defs>` and repeated with `<use>`. */
-export function ghostPath(geom: DigitGeometry): string {
-  return digitPaths('', geom, 0).off;
+export function ghostPath(geom: DigitGeometry, places: number = PLACES): string {
+  return digitPaths('', geom, 0, 1, places).off;
 }
