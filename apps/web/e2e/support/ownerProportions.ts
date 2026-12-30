@@ -6,17 +6,19 @@ import type { Locator } from '@playwright/test';
  * that nobody makes one part larger or smaller than the others. The 9 px rule holds for the letters outside.
  */
 /**
- * The four word sizes as [least, most] in the drawing's units, as OwnerMeter has them (version C: from the drawing's
- * own size up to the largest; each word takes the most its room allows). The only sizes a version has changed.
+ * The sizes in the drawing's units. The name and the status word take the most their room allows, as [least, most].
+ * The owner's swap: the letter has the large size and the unit the small one, in brackets. The only note is the
+ * warning "Shift, partial".
  */
-const WORDS = { name: [53, 91.3], live: [32, 55.1], unit: [48, 93.7], note: [33, 64.8] } as const;
-
 export const OWNER = {
   across: 1036,
   width: 128,
   height: 85,
-  ...WORDS,
-  letter: 60,
+  name: [53, 91.3],
+  live: [32, 55.1],
+  letter: 93.7,
+  unit: 60,
+  note: 49.1,
   badge: 72,
   digit: 92,
 } as const;
@@ -37,6 +39,8 @@ export const proportions = (svg: Locator) =>
       };
       hold('the plate, high', units(plate.height), (d.height / d.width) * d.across);
       let texts = 0;
+      let notes = 0;
+      let badges = 0;
       for (const t of m.querySelectorAll<SVGTextElement>('.fp text')) {
         const part = t.getAttribute('data-part');
         const want =
@@ -60,10 +64,19 @@ export const proportions = (svg: Locator) =>
             units(parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM()!.a),
             want,
           );
+        const words = t.textContent!;
+        if (t.hasAttribute('data-unit') && !/^\((kW|A|kWh|MW|kA|MWh)\)$/.test(words))
+          faults.push(`${id}: the unit "${words}" is not in brackets`);
+        if (part === 'energy-label') {
+          notes += 1;
+          if (words !== 'Shift, partial') faults.push(`${id}: the note "${words}"`);
+        }
+        if (t.closest('[data-part="badge"]')) badges += 1;
         texts += 1;
       }
-      // the name, the word, three letters, three units and the note
-      if (texts < 9) faults.push(`${id}: only ${texts} texts`);
+      // the name, the word, three letters and three units; with them the warning, and an alarm's letter
+      if (texts !== 8 + notes + badges || notes > 1 || badges > 1)
+        faults.push(`${id}: ${texts} texts, ${notes} notes, ${badges} badges`);
       const cells = [...m.querySelectorAll('.fp use')];
       if (cells.length !== 3) faults.push(`${id}: ${cells.length} rows of digits`);
       for (const c of cells) hold('a digit', units(c.getBoundingClientRect().height), d.digit);
