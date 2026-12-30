@@ -1599,6 +1599,39 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     await browser.close();
   });
 
+  test('the drawing chosen with the alarm box on its own row is no taller than the room left', async ({
+    playwright,
+    baseURL,
+  }) => {
+    test.setTimeout(90_000);
+    const browser = await playwright.chromium.launch(WITH_BARS);
+    const { page, errors } = await open(browser, baseURL!, 'image', 1366, 768);
+    await still(page, errors, 'opened');
+    await page.evaluate(() =>
+      (
+        window as unknown as { __qtecMock: { setFault: (id: string, f: string) => void } }
+      ).__qtecMock.setFault('mtr-21', 'undervoltage'),
+    );
+    await expect(page.getByTestId('dg-nav')).toContainText('(Most Recent)', { timeout: 30_000 });
+    // a narrow window gives the box a row of its own, which it keeps when the window is wide again
+    await page.setViewportSize({ width: 700, height: 768 });
+    await still(page, errors, 'narrow');
+    await page.setViewportSize({ width: 1366, height: 768 });
+    const check = async (when: string) => {
+      await still(page, errors, when);
+      await expect(page.locator('.dg-nav.flow'), when).toHaveCount(1);
+      // the rule: the drawing takes no more height than the card has free for it, so nothing to scroll down to
+      const down = await page.locator('.dg-area').evaluate((a) => a.scrollHeight - a.clientHeight);
+      expect(down, when).toBeLessThanOrEqual(0);
+    };
+    await check('wide again');
+    await page.getByRole('button', { name: 'Collapse library panel' }).click();
+    await check('library closed');
+    await page.getByRole('button', { name: 'Expand library panel' }).click();
+    await check('library opened');
+    await browser.close();
+  });
+
   test('the alarm box does not cover the vertical scroll bar of the drawing', async ({
     playwright,
     baseURL,

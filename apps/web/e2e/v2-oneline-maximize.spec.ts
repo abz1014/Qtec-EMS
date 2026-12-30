@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
 
 // "Maximize" of the one-line card: the drawing is there, all of it can be reached, and nothing lies over it.
@@ -193,4 +193,79 @@ test.describe('v2 one-line diagram, maximized', () => {
         await expect(page).toHaveURL(/\/diagrams\/device\//);
         expect(errors).toEqual([]);
       });
+});
+
+/** Turns the real wheel with the pointer where it is until nothing on the page moves any more. */
+async function wheelDown(page: Page) {
+  const places = () =>
+    page.evaluate(() =>
+      [document.scrollingElement!, ...document.querySelectorAll('.g-modal, .g-modal *')]
+        .map((e) => Math.round(e.scrollTop))
+        .join(),
+    );
+  let still = 0;
+  for (let i = 0; i < 40 && still < 2; i += 1) {
+    const before = await places();
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(250);
+    still = (await places()) === before ? still + 1 : 0;
+  }
+  expect(still, 'the wheel comes to an end').toBe(2);
+}
+
+/** What of the Maximize table is in view now; the test scrolls nothing to find out. */
+const tableEnd = (dialog: Locator) =>
+  dialog.evaluate((el) => {
+    const modal = el.closest('.g-modal') ?? el.querySelector('.g-modal') ?? el;
+    const table = modal.querySelector('.m-table')!;
+    const row = table.querySelector('tbody tr:last-child')!;
+    const bottom = Math.min(innerHeight, modal.getBoundingClientRect().bottom) + 0.5;
+    const top = Math.max(0, modal.getBoundingClientRect().top) - 0.5;
+    const hit = (part: Element, y: number) => {
+      const r = part.getBoundingClientRect();
+      return [0.02, 0.5, 0.9].every((at) =>
+        part.contains(document.elementFromPoint(r.left + r.width * at, y)),
+      );
+    };
+    const r = row.getBoundingClientRect();
+    const t = table.getBoundingClientRect();
+    return {
+      lastRowInside: r.top >= top && r.bottom <= bottom,
+      lastRowSeen: hit(row, r.top + 2) && hit(row, r.bottom - 2),
+      tableEndInside: t.bottom <= bottom,
+      tableEndSeen: hit(table, t.bottom - 2),
+      rowsBelow: Math.round(table.scrollHeight - table.clientHeight - table.scrollTop),
+    };
+  });
+
+test.describe('v2 one-line diagram, maximized in a low window', () => {
+  for (const plant of ['default', '30'] as const)
+    test(`${plant} at 844x390: the wheel alone reaches the end of the table`, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.goto(PLANTS[plant]);
+      await expect(page.locator('.dg-ref .dg-meter').first()).toBeAttached();
+      await page.getByRole('button', { name: 'Maximize' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.locator('.dg-meter').first()).toBeAttached();
+      await expect(dialog.locator('.m-tbl tbody tr').first()).toBeAttached();
+      await rest(dialog.locator('.dg-svg > svg'));
+      // as a person does: the pointer in the middle of the window, over the drawing, and the wheel turned
+      // until it stops (the drawing scrolls first, then the dialog)
+      await page.mouse.move(422, 195);
+      await wheelDown(page);
+      // then the pointer on what now shows of the table, and on with the wheel
+      const table = (await dialog.locator('.m-table').boundingBox())!;
+      const [from, to] = [Math.max(table.y, 0), Math.min(table.y + table.height, 370)];
+      if (from < to) {
+        await page.mouse.move(422, (from + to) / 2);
+        await wheelDown(page);
+      }
+      expect(await tableEnd(dialog)).toEqual({
+        lastRowInside: true,
+        lastRowSeen: true,
+        tableEndInside: true,
+        tableEndSeen: true,
+        rowsBelow: 0,
+      });
+    });
 });
