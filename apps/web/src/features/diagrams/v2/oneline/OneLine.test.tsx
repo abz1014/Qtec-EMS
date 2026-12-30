@@ -1,9 +1,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto, AlarmV2Dto } from '@qtech-ems/contracts';
-import { layoutOneLine, SRC_MAX, MEASURES, type DiagramSize } from './layout';
-import { SMALL_PLATES } from '@/design/faceplate';
-import { litPath } from '@/design/faceplate/digits';
+import { layoutOneLine, SRC_MAX, MEASURES } from './layout';
+import { ownerDigits } from '@/design/faceplate/OwnerMeter';
 const M = MEASURES.m;
 import { meterBadgesAd3, type LiveMap, type MeterBadge, type MeterLive } from './model';
 import { OneLine } from './OneLine';
@@ -188,9 +187,8 @@ describe('OneLine', () => {
     const link = dead.querySelector('.dg-hit[role="link"]')!;
     expect(link.getAttribute('aria-label')).toContain('Comm lost since');
     expect(link.getAttribute('tabindex')).toBe('0');
-    expect([...dead.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill'))).toEqual(
-      Array(dead.querySelectorAll('path[data-row]').length).fill('#7C8B8F'),
-    );
+    const rows = [...dead.querySelectorAll('path[data-row]')];
+    expect(rows.map((p) => p.getAttribute('stroke'))).toEqual(Array(3).fill('#7C8B8F'));
     expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
     const plate = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
     expect(plate.classList.contains('off')).toBe(false);
@@ -224,7 +222,7 @@ describe('OneLine', () => {
       const meter = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
       const made = {
         said: meter.querySelector('.dg-hit')!.getAttribute('aria-label')!,
-        digits: [...meter.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill')),
+        digits: [...meter.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('stroke')),
       };
       unmount();
       return made;
@@ -810,13 +808,8 @@ describe("the owner's design", () => {
     draw({ live });
     const meter = svg().querySelector('.dg-meter[data-device="d-a"]')!;
     const rows = [...meter.querySelectorAll('path[data-row]')];
-    const spec = SMALL_PLATES[MEASURES[svg().getAttribute('data-plate') as DiagramSize].plate];
-    const dashes = spec.digits;
     expect(rows).toHaveLength(3);
-    for (const [i, row] of rows.entries()) {
-      const top = spec.rows[i]! + (spec.rowH[i]! - dashes.h) / 2;
-      expect(row.getAttribute('d')).toBe(litPath('----', dashes, top));
-    }
+    for (const row of rows) expect(row.getAttribute('d')).toBe(ownerDigits('----').d);
     expect(screen.getByTestId('dg-kw-d-a').textContent).toBe('—');
     const label = meter.querySelector('.dg-hit')!.getAttribute('aria-label')!;
     expect(label).not.toMatch(/\d+(\.\d+)? (kW|A|kWh)\b/);
@@ -1221,7 +1214,7 @@ describe('a zoom keeps the main meter in view', () => {
    * px; `button` leads to another size, where it stands at `to` px, `wide` px wide; in both less what is scrolled.
    * Returns how far its right side is past the area's after that, and what was scrolled.
    */
-  const past = (from: number, to: number, wide = 130, button = '100%') => {
+  const past = (from: number, to: number, wide = 130, button = '100%', focus = false) => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
@@ -1230,17 +1223,23 @@ describe('a zoom keeps the main meter in view', () => {
       const rect = (x: number, y: number, w: number, h: number) =>
         ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h }) as DOMRect;
       if (this.classList.contains('dg-area')) return rect(0, 0, 300, 300);
+      const scrolled = document.querySelector('.dg-area')!.scrollLeft;
+      // a load's plate at the left, where neither zoom moves it
+      if (this.classList.contains('dg-hit') && this.closest('[data-device="d-m1-1"]'))
+        return rect(20 - scrolled, 150, 60, 80);
       if (!this.classList.contains('dg-hit') || !this.closest('[data-device="d-inc1"]'))
         return rect(0, 0, 0, 0);
       const svg = document.querySelector('.dg-svg > svg')!;
       const size =
         Number(svg.getAttribute('width')) / Number(svg.getAttribute('viewBox')!.split(' ')[2]);
       const before = Math.abs(size - 1.25) < 0.001;
-      const left = (before ? from : to) - document.querySelector('.dg-area')!.scrollLeft;
+      const left = (before ? from : to) - scrolled;
       return rect(left, 50, before ? 130 : wide, 80);
     });
     const { unmount } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const plate = document.querySelector<SVGElement>('[data-device="d-m1-1"] .dg-hit')!;
+    if (focus) act(() => plate.focus());
     fireEvent.click(screen.getByRole('button', { name: button }));
     const by = document.querySelector('[data-device="d-inc1"] .dg-hit')!;
     const right = by.getBoundingClientRect().right - 300;
@@ -1262,6 +1261,14 @@ describe('a zoom keeps the main meter in view', () => {
     const plus = past(100, 250, 130, 'Zoom in');
     expect(plus.right).toBeGreaterThan(0);
     expect(plus.scrolled).toBe(past(250, 250, 130, 'Zoom in').scrolled);
+  });
+
+  it('leaves it where it is while a plate has the focus: the focused plate is what a zoom keeps', () => {
+    // the main meter is cut after "100%" in both; without the focus it is brought back, with it nothing moves for it
+    const cutBefore = past(250, 260, 130, '100%', true).scrolled;
+    expect(past(100, 250, 130, '100%', true).scrolled).toBe(cutBefore);
+    expect(past(100, 250, 130, '100%', true).right).toBeGreaterThan(0);
+    expect(past(100, 250).right).toBe(0);
   });
 });
 
