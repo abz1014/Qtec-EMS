@@ -37,8 +37,10 @@ describe('alarmNotes', () => {
     expect(shown(lead())).toBe('Voltage low L2');
   });
 
-  it('takes the phase from the stored field, else the message, else the tag', () => {
-    expect(shown(lead({ phase: 'L3' }))).toBe('Voltage low L3');
+  it('takes the phase from the stored field, else the tag', () => {
+    expect(shown(lead({ phase: 'L3', message: 'A long free text about the voltage' }))).toBe(
+      'Voltage low L3',
+    );
     expect(shown(lead({ message: 'A long free text about the voltage', tagKey: 'v_cn' }))).toBe(
       'Voltage low L3',
     );
@@ -71,7 +73,7 @@ describe('alarmNotes', () => {
     ['threshold', 'low', 'v_ll_avg', 'A rule with a very long name low', 'Voltage low'],
     ['threshold', 'high', 'p_total', 'A rule with a very long name high', 'Power high'],
     ['threshold', 'high', 'thd_v_an', 'A rule with a very long name high', 'Voltage THD high'],
-    ['threshold', 'high', '~i_unbalance', 'A rule with a very long name high', 'High alarm'],
+    ['threshold', 'high', '~i_unbalance', 'A rule with a very long name high', 'Alarm'],
     ['threshold', 'low', 'x_unknown', 'A rule with a very long name low', 'Limit low'],
     ['derived_threshold', 'high', null, 'A rule with a very long name high', 'Limit high'],
     ['rate_of_change', 'high', 'i_avg', 'A rule with a very long name high', 'Current rate high'],
@@ -108,6 +110,90 @@ describe('alarmNotes', () => {
     expect(shown(l, 300)).toBe('Overcurrent 104%, seen +2');
     expect(shown(l)).toBe('104%, seen +2');
     expect(shown(lead({ count: 3 }), 128)).toBe('Voltage low L2 +2');
+  });
+
+  it('takes no direction word from the priority, for any rule, way and priority', () => {
+    const ways: AlarmDirection[] = ['low', 'high', 'lost'];
+    const tags = [null, 'v_an', 'i_avg', 'q_total', '~i_unbalance', 'freq', 'pf_total', 'x'];
+    const bad: string[] = [];
+    for (const ruleType of [...ALARM_KINDS_V2, 'something_new'])
+      for (const direction of ways)
+        for (const tagKey of tags)
+          for (const priority of ['high', 'medium', 'low'] as const)
+            for (const acknowledged of [false, true]) {
+              // a message without a direction word, too long for any plate: what is said of it is ours
+              const l = lead({
+                message: 'M'.repeat(200),
+                ruleType,
+                direction,
+                tagKey,
+                priority,
+                acknowledged,
+                count: 3,
+              });
+              for (const note of alarmNotes(l).slice(1)) {
+                const words = note.match(/\b(low|high|medium|below|above)\b/gi) ?? [];
+                const may =
+                  direction === 'low'
+                    ? ['low', 'below']
+                    : direction === 'high'
+                      ? ['high', 'above']
+                      : [];
+                if (words.some((w) => !may.includes(w.toLowerCase())))
+                  bad.push(`${ruleType} ${direction} ${tagKey} ${priority}: ${note}`);
+              }
+            }
+    expect(bad.slice(0, 8), `${bad.length} faults`).toEqual([]);
+  });
+
+  it('ends in a plain "Alarm", with what was seen and how many more', () => {
+    const l = lead({ ruleType: 'threshold', tagKey: 'x', message: 'M'.repeat(200), count: 3 });
+    expect(shown({ ...l, tagKey: '~i_unbalance', priority: 'low' })).toBe('Alarm +2');
+    expect(alarmNotes({ ...l, tagKey: '~i_unbalance', acknowledged: true }).slice(-3)).toEqual([
+      'Alarm, seen +2',
+      'Alarm +2',
+      'Alarm',
+    ]);
+  });
+
+  it('knows the held energy by the text the server sends, with the number waiting', () => {
+    // apps/api engine.heldReadings: `${ENERGY_HELD_TEXT}: ${n} waiting`
+    const l = lead({
+      ruleType: 'system',
+      tagKey: null,
+      message: `${ENERGY_HELD_TEXT}: 2 waiting`,
+    });
+    expect(shown(l)).toBe('Energy held');
+  });
+
+  it('writes the phase the alarm page writes: the message, else the stored one, else the tag', () => {
+    // the message alone, with neither a stored phase nor a phase tag
+    expect(shown(lead({ tagKey: null }))).toBe('Voltage low L2');
+    expect(shown(lead({ tagKey: 'v_an' }))).toBe('Voltage low L2');
+    // where the message and the stored field differ, the page shows the message
+    expect(shown(lead({ phase: 'L3' }))).toBe('Voltage low L2');
+    // a limit rule's text names no phase: the stored one goes before the tag
+    const limit = lead({
+      ruleType: 'threshold',
+      message: 'A rule with a very long name low',
+      tagKey: 'i_b',
+    });
+    expect(shown({ ...limit, phase: 'L1' })).toBe('Current low L1');
+    expect(shown({ ...limit, phase: null })).toBe('Current low L2');
+  });
+
+  it('writes "n" and "avg" only where the alarm page does, and never the tag against them', () => {
+    for (const phase of ['N', 'avg']) {
+      const voltage = lead({ message: `Voltage L-N low (phase ${phase})`, phase, tagKey: 'v_an' });
+      expect(alarmNotes(voltage)).toContain(`Voltage low ${phase}`);
+      const limit = lead({
+        ruleType: 'threshold',
+        message: 'A rule with a very long name low',
+        phase,
+        tagKey: 'i_b',
+      });
+      expect(shown(limit)).toBe('Current low');
+    }
   });
 
   it('tells an ended alarm as ended, in words that fit', () => {

@@ -322,6 +322,15 @@ describe('meterBadgesAd3', () => {
     expect(b.get('m3')!.count).toBe(1);
   });
 
+  it('carries the stored phase of the leading alarm, and none where none is stored', () => {
+    const of = (detail: Record<string, unknown>) =>
+      meterBadgesAd3([v2({ id: '1', deviceId: 'd1', detail })]).get('d1')!.lead.phase;
+    expect(of({ phase: 'L2' })).toBe('L2');
+    expect(of({ phase: 'avg' })).toBe('avg');
+    expect(of({})).toBeUndefined();
+    expect(of({ phase: null })).toBeUndefined();
+  });
+
   it('leads with the highest priority, then the newest, and carries the reading and the limit', () => {
     const current = {
       ruleType: 'threshold',

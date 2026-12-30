@@ -18,7 +18,7 @@ export type NoteLead = Pick<
   | 'state'
   | 'acknowledged'
 > & {
-  /** `detail.phase` as stored; without it the phase is taken from the message or the tag */
+  /** `detail.phase` as stored; without it, and none in the message, the phase is taken from the tag */
   phase?: string | null;
   /** how many counted alarms the meter has */
   count?: number;
@@ -57,9 +57,14 @@ function quantityOf(tag: string | null): string | null {
   return null;
 }
 
+/**
+ * The phase as the Alarms page has it: the one in the message it shows, else the stored one, else that of the tag.
+ * "N" and "avg" are written only by the phase-voltage text there; elsewhere they give no phase, and the tag does not
+ * speak against them.
+ */
 function phaseOf(lead: NoteLead): string {
-  const stored = lead.phase || /\(phase (L[123])\)/.exec(lead.message)?.[1];
-  if (stored) return ` ${stored}`;
+  const said = /\(phase (L[123]|N|avg)\)/.exec(lead.message)?.[1] ?? lead.phase;
+  if (said) return /^L[123]$/.test(said) || lead.ruleType === 'voltage_ln' ? ` ${said}` : '';
   const tag = /^[vi]_([abc]n?|ab|bc|ca)$/.exec(lead.tagKey ?? '')?.[1];
   return tag ? ` ${PHASES[tag]}` : '';
 }
@@ -80,7 +85,7 @@ function subjects(lead: NoteLead): string[] {
       return crossed('Frequency');
     case 'power_factor':
     case 'pf_min': {
-      if (way === 'high') return crossed('Power factor');
+      if (way !== 'low') return crossed('Power factor');
       const below = lead.threshold === null ? [] : [`PF below ${fmtNumber(lead.threshold, 2)}`];
       return ['Power factor low', ...below, 'PF low'];
     }
@@ -95,7 +100,8 @@ function subjects(lead: NoteLead): string[] {
     case 'counter_reset':
       return ['Counter reset'];
     case 'system':
-      return [lead.message === ENERGY_HELD_TEXT ? 'Energy held' : 'System alarm'];
+      // the server adds how many readings wait to the text
+      return [lead.message.startsWith(ENERGY_HELD_TEXT) ? 'Energy held' : 'System alarm'];
     default: {
       const what = quantityOf(lead.tagKey);
       if (lead.ruleType === 'rate_of_change')
@@ -104,8 +110,6 @@ function subjects(lead: NoteLead): string[] {
     }
   }
 }
-
-const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' } as const;
 
 /**
  * Everything that may be written for this alarm, the widest first. The last one fits the smallest room under any
@@ -129,8 +133,8 @@ export function alarmNotes(lead: NoteLead): string[] {
     const seen = lead.acknowledged ? ', seen' : '';
     const more = others > 0 ? ` +${others}` : '';
     for (const s of subjects(lead)) forms.push(`${s}${seen}${more}`, `${s}${more}`);
-    const last = `${PRIORITY[lead.priority]} alarm`;
-    forms.push(`${last}${seen}${more}`, `${last}${more}`, last);
+    // no priority word: "Low alarm" would read as a direction, and the badge already shows H, M or L
+    forms.push(`Alarm${seen}${more}`, `Alarm${more}`, 'Alarm');
   }
   // only what is narrower than the one before can ever be chosen
   let least = Infinity;

@@ -1,8 +1,10 @@
+import type { AlarmV2Dto } from '@qtech-ems/contracts';
 import { describe, expect, it } from 'vitest';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import type { Overview } from '@/shared/api/types';
 import {
   liveMapOf,
+  meterBadgesAd3,
   type LeadingAlarm,
   type MeterBadge,
   type MeterLive,
@@ -252,5 +254,27 @@ describe('the note under the plate of an alarmed meter', () => {
     const got = plate(voltage, lost);
     expect(got.status).toMatch(/^Comm lost since /);
     expect(got.statusShort).not.toContain('Voltage');
+  });
+});
+
+describe('the stored phase', () => {
+  it('reaches the short words under the plate', () => {
+    const stored = {
+      id: '1',
+      deviceId: 'm',
+      priority: 'high',
+      state: 'active',
+      acknowledgedAt: null,
+      startedAt: '2026-12-29T08:00:00Z',
+      ruleType: 'threshold',
+      ruleName: 'A rule with a very long name',
+      direction: 'high',
+      tagKey: 'i_b',
+      unit: 'A',
+      threshold: 600,
+      detail: { phase: 'L3' },
+    } as unknown as AlarmV2Dto;
+    const b = meterBadgesAd3([stored]).get('m')!;
+    expect(data(on({ currents: {} }), b).statusShort.split('\n')).toContain('Current high L3');
   });
 });

@@ -166,6 +166,8 @@ export interface LeadingAlarm {
   message: string;
   ruleType: string;
   tagKey: string | null;
+  /** `detail.phase`, the field the Alarms page writes the phase from (L1, L2, L3, N or avg); absent when none. */
+  phase?: string;
   direction: AlarmV2Dto['direction'];
   state: AlarmV2Dto['state'];
   acknowledged: boolean;
@@ -207,6 +209,7 @@ const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
   peakValue: a.peakValue,
   threshold: a.threshold,
   unit: a.unit,
+  ...(typeof a.detail?.['phase'] === 'string' ? { phase: a.detail['phase'] } : {}),
 });
 
 /**
