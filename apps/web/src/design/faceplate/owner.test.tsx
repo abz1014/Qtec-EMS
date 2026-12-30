@@ -95,10 +95,14 @@ describe('what the drawing does not show', () => {
   ] as const)('%s: "%s" and its lamp', (state, word, lamp) => {
     const c = draw(statusProps({ state }));
     expect(part(c, 'live')!.textContent).toBe(word);
-    expect(part(c, 'lamp')!.getAttribute('fill')).toBe(lamp);
+    const drawn = part(c, 'lamp')!;
+    // a late reading is a hollow ring, any other lamp is filled
+    expect(drawn.getAttribute(state === 'late' ? 'stroke' : 'fill')).toBe(lamp);
+    expect(drawn.getAttribute('fill') === 'none').toBe(state === 'late');
     expect(rows(c)[0]).toBe(word === 'Offline' ? '----' : '524.06');
-    // the dashes are lit segments, as in the drawing
-    expect(colours(c)).toEqual(['#5bf07a', '#5bf07a', '#5bf07a']);
+    // a missing value is grey, never written like a value
+    const ink = word === 'Offline' ? C.dashes : '#5bf07a';
+    expect(colours(c)).toEqual([ink, ink, ink]);
   });
 
   it.each([
@@ -116,6 +120,21 @@ describe('what the drawing does not show', () => {
       expect(colours(c)).toEqual(['#5bf07a', ink, '#5bf07a']);
     },
   );
+
+  it('a late reading with an alarm is a hollow ring in the alarm colour', () => {
+    const lamp = part(draw(statusProps({ state: 'late', alarm: alarm('medium') })), 'lamp')!;
+    expect([lamp.getAttribute('fill'), lamp.getAttribute('stroke')]).toEqual(['none', C.med]);
+  });
+
+  it('the badge stays inside the frame, above the teal line and left of the name', () => {
+    const c = draw(statusProps({ state: 'live', alarm: alarm('high') }));
+    const circle = part(c, 'badge')!.querySelector('circle')!;
+    const n = (a: string) => Number(circle.getAttribute(a));
+    expect(n('cx') - n('r')).toBeGreaterThanOrEqual(16);
+    expect(n('cy') - n('r')).toBeGreaterThanOrEqual(16);
+    expect(n('cy') + n('r')).toBeLessThan(D.teal.y);
+    expect(n('cx') + n('r')).toBeLessThan(Number(part(c, 'name')!.getAttribute('x')));
+  });
 
   it('keeps the outline of an alarm frame where the plain frame has it', () => {
     const c = draw(statusProps({ state: 'live', alarm: alarm('high') }));

@@ -86,7 +86,8 @@ const ALARM_DIGITS: Record<PlatePriority, string> = {
   low: D.cells.lit,
 };
 const LETTER: Record<PlatePriority, string> = { high: 'H', medium: 'M', low: 'L' };
-const ALARM = { frameWidth: 16, badge: { cx: 75, cy: 70, r: 30 }, letterSize: 44, nameX: 119 };
+/** The badge is as large as the header holds with the name where it is: inside the frame, above the teal line. */
+const ALARM = { frameWidth: 16, badge: { cx: 64, cy: 69.5, r: 46 }, letterSize: 72, nameX: 119 };
 
 const ROWS = [
   { key: 'p', letter: 'P', unit: 'kW' },
@@ -186,6 +187,8 @@ function Meter(props: OwnerMeterProps) {
   const nameX = priority ? ALARM.nameX : D.name.x;
   // the name ends before the status word
   const nameRoom = D.word.x - textWidth(word, D.word.size) - 24 - nameX;
+  // a late reading is a hollow ring, as on the other plates, in the colour of the drawing's 'stale' lamp
+  const hollow = state === 'late';
   const lamp = dead
     ? D.lamp.off
     : priority
@@ -252,7 +255,15 @@ function Meter(props: OwnerMeterProps) {
           </g>
         )}
         {text(D.word, D.word.y, word, { 'data-part': 'live', textAnchor: 'end' })}
-        <circle data-part="lamp" cx={D.lamp.cx} cy={D.lamp.cy} r={D.lamp.r} fill={lamp} />
+        <circle
+          data-part="lamp"
+          cx={D.lamp.cx}
+          cy={D.lamp.cy}
+          r={hollow ? D.lamp.r - 3 : D.lamp.r}
+          fill={hollow ? 'none' : lamp}
+          stroke={hollow ? lamp : undefined}
+          strokeWidth={hollow ? 7 : undefined}
+        />
         <rect
           data-part="teal"
           x={D.teal.x}
@@ -265,9 +276,9 @@ function Meter(props: OwnerMeterProps) {
         <path data-part="digit-panel" d={D.digitPanel.d} fill={D.digitPanel.fill} />
         {ROWS.map((r, i) => {
           const f = formatRow(dead ? null : value[r.key], r.unit, 2);
-          // as in the drawing, the dashes are lit segments like any digit
+          // a missing value is never written like a value: grey dashes, as on the other plates
           const colour = priority && alarmRow === r.key ? ALARM_DIGITS[priority] : D.cells.lit;
-          const fill = f.text === '----' ? D.cells.lit : colour;
+          const fill = f.text === '----' ? C.dashes : colour;
           const { d, points } = cachedDigits(f.text);
           const note = r.key === 'e' ? energyLabel : null;
           const base = note ? D.noteBase : D.base;
