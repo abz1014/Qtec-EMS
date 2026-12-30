@@ -4,7 +4,7 @@ import {
   type HierarchyNode,
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
-import { SMALL_PLATES, type SmallPlateSize } from '@/design/faceplate';
+import { OWNER_METER, type SmallPlateSize } from '@/design/faceplate';
 import { outsideWidth } from '@/design/faceplate/text';
 import { indexHierarchy, type HierarchyIndex } from '@/shared/hierarchy';
 import { busTitleText, NO_SUPPLY, supplyKind, supplyLines, transformerLines } from './labels';
@@ -107,10 +107,13 @@ export const FIT_MIN = 0.7;
  */
 const PLATE = {
   plate: 's',
-  plateW: SMALL_PLATES.s.width,
-  plateH: SMALL_PLATES.s.height,
+  plateW: OWNER_METER.width,
+  plateH: OWNER_METER.height,
   picK: 1.48,
 } as const;
+
+/** What the measures that hold a whole plate grew by when it went from 80 units high to the owner's meter. */
+const TALLER = OWNER_METER.height - 80;
 
 export const MEASURES: Record<DiagramSize, Measures> = {
   l: {
@@ -127,9 +130,9 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     groupPad: 14,
     groupMin: 184,
     groupPlateTop: 88,
-    leafH: 164,
+    leafH: 164 + TALLER,
     busRel: 88,
-    busRelMetered: 196,
+    busRelMetered: 196 + TALLER,
     nameLeft: 12,
     nameTop: 64,
     nameLine: 16,
@@ -148,7 +151,7 @@ export const MEASURES: Record<DiagramSize, Measures> = {
   },
   m: {
     ...PLATE,
-    slot: SMALL_PLATES.s.width + 8,
+    slot: OWNER_METER.width + 8,
     pad: 8,
     breaker: 8,
     breakerK: 0.65,
@@ -160,9 +163,9 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     groupPad: 12,
     groupMin: 180,
     groupPlateTop: 72,
-    leafH: 148,
+    leafH: 148 + TALLER,
     busRel: 72,
-    busRelMetered: 178,
+    busRelMetered: 178 + TALLER,
     nameLeft: 10,
     nameTop: 50,
     nameLine: 15,
@@ -181,7 +184,7 @@ export const MEASURES: Record<DiagramSize, Measures> = {
   },
   s: {
     ...PLATE,
-    slot: SMALL_PLATES.s.width + 6,
+    slot: OWNER_METER.width + 6,
     pad: 8,
     breaker: 5,
     breakerK: 0.42,
@@ -193,9 +196,9 @@ export const MEASURES: Record<DiagramSize, Measures> = {
     groupPad: 10,
     groupMin: 172,
     groupPlateTop: 55,
-    leafH: 125,
+    leafH: 125 + TALLER,
     busRel: 55,
-    busRelMetered: 160,
+    busRelMetered: 160 + TALLER,
     nameLeft: 9,
     nameTop: 33,
     nameLine: 13,
@@ -1438,10 +1441,11 @@ export function arrangeOneLine(
       items,
       busX1: bus.busX1,
       busX2: bus.busX2,
-      // above the bus's left end; where nothing is above the bus there is room only under it
+      // above the bus's left end, low enough to stay clear of a main meter's ring; where nothing is above the bus
+      // there is room only under it
       busLabel: {
         x: bus.busX1,
-        y: bare ? busY + m.srcFont * 0.8 + 4 : busY - 8,
+        y: bare ? busY + m.srcFont * 0.8 + 4 : busY - (size === 'l' ? 7 : 5),
         anchor: 'start',
       },
       named: bus.named,
