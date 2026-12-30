@@ -5,15 +5,15 @@ import type { Locator } from '@playwright/test';
  * drawing's own, so no least size in px holds for them: each keeps the drawing's share of the plate's width, so
  * that nobody makes one part larger or smaller than the others. The 9 px rule holds for the letters outside.
  */
+/** The four word sizes, the only ones a version of the meter has changed: set them here, as OwnerMeter has them. */
+const WORDS = { name: 53, live: 32, unit: 48, note: 33 } as const;
+
 export const OWNER = {
   across: 1036,
   width: 128,
   height: 85,
-  name: 53,
-  live: 32,
+  ...WORDS,
   letter: 60,
-  unit: 48,
-  note: 33,
   badge: 72,
   digit: 92,
 } as const;
