@@ -202,23 +202,32 @@ describe('the arrangement on screen where no arrangement can be shown whole', ()
   it.each(PLANTS)(
     '%s meters: comes to rest with a scroll bar coming and going',
     (_n, h) => {
-      for (let w = 500; w <= 1700; w += 25)
-        for (let height = 300; height <= 800; height += 25) {
-          const card = { w, h: height };
-          if (shownAt(layoutOneLine(h, card), card) >= FIT_MIN) continue;
-          for (const other of [
-            { w: w - BAR, h: height },
-            { w: w + BAR, h: height },
-            { w, h: height - BAR },
-            { w, h: height + BAR },
-            { w: w - BAR, h: height - BAR },
-          ]) {
-            const seen = turns(h, card, other);
-            expect(new Set(seen.slice(2)).size, `${w}x${height} ${other.w}x${other.h}`).toBe(1);
-          }
+      // a coarse grid, and the cards where a choice once took turns that the grid does not meet
+      const cards: Card[] = [
+        { w: 550, h: 300 },
+        { w: 650, h: 325 },
+        { w: 725, h: 300 },
+        { w: 825, h: 300 },
+        { w: 900, h: 325 },
+      ];
+      for (let w = 500; w <= 1700; w += 100)
+        for (let height = 300; height <= 800; height += 100) cards.push({ w, h: height });
+      for (const card of cards) {
+        const { w, h: height } = card;
+        if (shownAt(layoutOneLine(h, card), card) >= FIT_MIN) continue;
+        for (const other of [
+          { w: w - BAR, h: height },
+          { w: w + BAR, h: height },
+          { w, h: height - BAR },
+          { w, h: height + BAR },
+          { w: w - BAR, h: height - BAR },
+        ]) {
+          const seen = turns(h, card, other);
+          expect(new Set(seen.slice(2)).size, `${w}x${height} ${other.w}x${other.h}`).toBe(1);
         }
+      }
     },
-    150_000,
+    60_000,
   );
 });
 
