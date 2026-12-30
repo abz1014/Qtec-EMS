@@ -53,7 +53,11 @@ export function Dialog({ open, title, onClose, children, className }: DialogProp
   };
 
   return createPortal(
-    <div className="q-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="q-backdrop"
+      // detail > 1: the second press of a double-click whose first press opened this window
+      onMouseDown={(e) => e.target === e.currentTarget && e.detail <= 1 && onClose()}
+    >
       <div
         ref={ref}
         role="dialog"

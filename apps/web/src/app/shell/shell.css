@@ -418,6 +418,10 @@
 .ems-v2 .lib-backname {
   color: var(--muted-2);
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ems-v2 .lib-list {
   flex: 1;
@@ -469,6 +473,10 @@
 .ems-v2 .lib-folder {
   font-size: 11px;
   color: var(--muted-2);
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ems-v2 .lib-kebab {
   background: none;

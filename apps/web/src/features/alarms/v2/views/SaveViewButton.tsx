@@ -34,6 +34,14 @@ export function SaveViewButton({
   const reasonText = useRef<HTMLSpanElement>(null);
   /** Where focus goes on close when the window was not opened by this button. */
   const returnTo = useRef<HTMLElement | null>(null);
+  /** Counts openings, closes and the unmount: an answer counts only for the opening that sent it. */
+  const opening = useRef(0);
+  useEffect(
+    () => () => {
+      opening.current += 1;
+    },
+    [],
+  );
   const check = toolbarToDoc(page, toolbar, sourceIds);
   const doc = check.ok ? check.doc : null;
   const reason = !canPrivate ? NO_VIEW_REASON : check.ok ? null : check.reason;
@@ -42,9 +50,12 @@ export function SaveViewButton({
     returnTo.current = from instanceof HTMLElement ? from : null;
     setName('');
     setShared(false);
+    opening.current += 1;
+    create.reset(); // a write still running from an earlier opening must not keep Save off
     setOpen(true);
   };
   const close = () => {
+    opening.current += 1;
     setOpen(false);
     setError(null);
     (returnTo.current?.isConnected ? returnTo.current : opener.current)?.focus();
@@ -68,6 +79,7 @@ export function SaveViewButton({
     const trimmed = name.trim();
     if (!doc || !trimmed) return;
     setError(null);
+    const sentBy = opening.current;
     try {
       const created = await create.mutateAsync({
         kind: 'alarm_view',
@@ -76,9 +88,11 @@ export function SaveViewButton({
         folder: '',
         doc,
       });
+      if (opening.current !== sentBy) return;
       setOpen(false);
       nav(`/alarms/views/${encodeURIComponent(created.id)}`);
     } catch (err) {
+      if (opening.current !== sentBy) return;
       setError(writeError(err, 'save'));
     }
   };
@@ -112,7 +126,8 @@ export function SaveViewButton({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void once(submit);
+            // by opening: a slow earlier write must not swallow this one
+            void once(submit, String(opening.current));
           }}
         >
           <label style={{ display: 'block', marginBottom: 10 }}>

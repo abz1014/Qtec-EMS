@@ -536,6 +536,24 @@ describe('renaming a dashboard while its edit is unsaved', () => {
     await savedDraft('2', 'Renamed A');
   });
 
+  it('moved to a folder in the panel: the draft stays and Save goes through', async () => {
+    await editAWithoutSaving();
+    await rowMenu('Dashboard A', 'Move to folder');
+    const d = await screen.findByRole('dialog', { name: 'Move to folder' });
+    fireEvent.change(within(d).getByRole('textbox', { name: 'New folder name' }), {
+      target: { value: 'Pumps' },
+    });
+    await act(async () => {
+      fireEvent.click(within(d).getByRole('button', { name: 'Move' }));
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await within(library()).findByText('Pumps');
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    await save();
+    await savedDraft('2', 'Dashboard A');
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it('renamed twice: Save still goes through', async () => {
     await editAWithoutSaving();
     await rename('Dashboard A', 'Once');
