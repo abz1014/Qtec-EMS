@@ -4,6 +4,7 @@ import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 import {
   arrangeOneLine,
+  FIT_MIN,
   layoutOneLine,
   shownAt,
   type Card,
@@ -112,6 +113,73 @@ describe('a card that changes by a scroll bar with each redraw', () => {
         expect(new Set(seen.slice(2)).size, `${card.w}`).toBe(1);
       }
   });
+});
+
+/** A card for each window size the owner's screens have, the library open. */
+const WINDOWS: [string, Card][] = [
+  ['1280x720', { w: 984, h: 536 }],
+  ['1310x800', { w: 1014, h: 616 }],
+  ['1366x650', { w: 1070, h: 466 }],
+  ['1400x900', { w: 1104, h: 716 }],
+  ['1536x730', { w: 1190, h: 541 }],
+  ['1600x760', { w: 1254, h: 576 }],
+  ['1720x900', { w: 1374, h: 711 }],
+  ['1920x1080', { w: 1574, h: 891 }],
+];
+
+describe('the arrangement on screen that "Fit" cannot show whole', () => {
+  it.each(WINDOWS)('30 meters at 1366x768 from %s: no bar', (_n, from) => {
+    const h = practice('30');
+    const card = { w: 1070, h: 584 };
+    const previous = layoutOneLine(h, from).choice;
+    expect(shownAt(layoutOneLine(h, card, previous), card)).toBeGreaterThanOrEqual(FIT_MIN);
+  });
+
+  it('30 meters at 1366x768: no bar, whatever arrangement was on screen', () => {
+    const h = practice('30');
+    const card = { w: 1070, h: 584 };
+    for (const size of ['l', 'm', 's'] as const)
+      for (const head of ['stacked', 'beside'] as const)
+        for (let rows = 0; rows <= 9; rows += 1) {
+          const o = layoutOneLine(h, card, { size, head, rows });
+          expect(shownAt(o, card), `${size} ${head} ${rows}`).toBeGreaterThanOrEqual(FIT_MIN);
+        }
+  });
+
+  /** The cards, one side fixed, on either side of which the largest arrangement passes `FIT_MIN`. */
+  const borders = (h: HierarchyResponse, at: (n: number) => Card) => {
+    const whole = (n: number) => shownAt(layoutOneLine(h, at(n)), at(n)) >= FIT_MIN;
+    const found: number[] = [];
+    for (let n = 300; n < 1600; n += 1) if (whole(n) !== whole(n + 1)) found.push(n + 1);
+    return found;
+  };
+
+  it.each(PLANTS)(
+    '%s meters: at rest around that border, with a scroll bar coming and going',
+    (_n, h) => {
+      for (const [fixed, at] of [
+        ['w', (n: number) => ({ w: 1070, h: n })],
+        ['w', (n: number) => ({ w: 1574, h: n })],
+        ['h', (n: number) => ({ w: n, h: 584 })],
+        ['h', (n: number) => ({ w: n, h: 891 })],
+      ] as const)
+        for (const border of borders(h, at))
+          for (let d = -BAR; d <= BAR; d += 1) {
+            const card = at(border + d);
+            for (const other of [
+              { w: card.w - BAR, h: card.h },
+              { w: card.w + BAR, h: card.h },
+              { w: card.w, h: card.h - BAR },
+              { w: card.w, h: card.h + BAR },
+            ]) {
+              const seen = turns(h, card, other);
+              const what = `${fixed} ${card.w}x${card.h} ${other.w}x${other.h}`;
+              expect(new Set(seen.slice(2)).size, what).toBe(1);
+            }
+          }
+    },
+    120_000,
+  );
 });
 
 describe('the drawing on the page, in a card that changes by a scroll bar with each redraw', () => {
