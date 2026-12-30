@@ -1185,3 +1185,45 @@ describe('an area name takes the free room beside it', () => {
     expect(n.x + n.max).toBeGreaterThan(area.x0 + area.w);
   });
 });
+
+/* ---------------- the bus title and the ring around a main meter ---------------------------------------- */
+
+/** Half the widest stroke of the ring around a plate (oneline.css: highlight 3, hover and focus 1.6). */
+const RING_STROKE = 1.5;
+
+describe('the bus title', () => {
+  const plants = [
+    ['7', practice('image')],
+    ['20', practice('20')],
+    ['30', practice('30')],
+    ['two transformers', twoBranch(2, 25)],
+  ] as const;
+
+  it.each(plants)('plant %s: clear of the main meters, their rings and the bus', (_n, h) => {
+    for (const size of ['l', 'm', 's'] as const)
+      for (const head of ['stacked', 'beside'] as const)
+        for (let rows = 0; rows <= 8; rows += 1) {
+          const o = arrangeOneLine(h, { size, head, rows }, 891);
+          const at = MEASURES[size];
+          const around = at.ring + RING_STROKE;
+          const what = `${size} ${head} ${rows}`;
+          for (const g of o.groups) {
+            // as far as the letters of the font reach, and as wide as they are by estimate
+            const x0 = g.busLabel.x;
+            const x1 = x0 + nameWidth(busTitleText(396, g.named), at.tagFont);
+            const y0 = g.busLabel.y - 0.8 * at.tagFont;
+            const y1 = g.busLabel.y + 0.22 * at.tagFont;
+            const hit = itemBoxes(o).plates.filter(
+              (p) =>
+                p.x0 - around < x1 &&
+                p.x1 + around > x0 &&
+                p.y0 - around < y1 &&
+                p.y1 + around > y0,
+            );
+            expect(hit, what).toEqual([]);
+            // half the bus's stroke, which is thicker in size L
+            expect(y1, what).toBeLessThanOrEqual(o.busY - (size === 'l' ? 3 : 2));
+          }
+        }
+  });
+});

@@ -1439,9 +1439,10 @@ export function arrangeOneLine(
       busX1: bus.busX1,
       busX2: bus.busX2,
       // above the bus's left end; where nothing is above the bus there is room only under it
+      // in M and S a little lower than the middle of the gap, so that the ring around a main meter stays clear
       busLabel: {
         x: bus.busX1,
-        y: bare ? busY + m.srcFont * 0.8 + 4 : busY - 8,
+        y: bare ? busY + m.srcFont * 0.8 + 4 : busY - (size === 'l' ? 7 : 5),
         anchor: 'start',
       },
       named: bus.named,
