@@ -29,9 +29,17 @@ const SCROLLS: Record<string, number> = {
   '20 open 1280x720': 0.693,
   '30 open 1280x720': 0.624,
   '30 open 1310x800': 0.689,
-  '30 open 1366x650': 0.618,
-  '30 closed 1366x650': 0.672,
   '30 open 1366x768': 0.68,
+};
+
+/**
+ * 30 meters at 1366x650, where either of two arrangements may stand: the one shown largest (a page opened there), or
+ * the one the window before had, kept because it has only a vertical bar; then it needs less. `cut` is the most
+ * meters not wholly showing.
+ */
+const EITHER: Record<string, { largest: number; kept: number; cut: number }> = {
+  '30 open 1366x650': { largest: 0.618, kept: 0.542, cut: 5 },
+  '30 closed 1366x650': { largest: 0.672, kept: 0.618, cut: 3 },
 };
 
 interface Hooks {
@@ -136,6 +144,21 @@ const cutMeters = (root: Locator) =>
     }).length;
   });
 
+async function eitherArrangement(root: Locator, key: string, what: string) {
+  const want = EITHER[key]!;
+  const got = await measure(root);
+  const sideways = await root.locator('.dg-area').evaluate((a) => a.scrollWidth - a.clientWidth);
+  const is = (needed: number) => Math.abs(got.needed - needed) < 0.005;
+  expect
+    .soft(
+      is(want.largest) || (is(want.kept) && sideways === 0),
+      `${what}: needs ${got.needed.toFixed(3)}, sideways ${sideways} px: neither permitted arrangement`,
+    )
+    .toBe(true);
+  expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(true);
+  expect.soft(await cutMeters(root), `${what}: meters cut`).toBeLessThanOrEqual(want.cut);
+}
+
 async function check(root: Locator, what: string, table: string[]) {
   await rest(root);
   const m = await measure(root);
@@ -195,10 +218,14 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
             await page.setViewportSize({ width: w, height: h });
             const what = `${plant} ${w}x${h} library ${closed ? 'closed' : 'open'} ${alarm ? 'alarm' : 'no alarm'}`;
             const onPage = await check(page.locator('.dg-ref'), `${what} page`, table);
-            const listed = SCROLLS[`${plant} ${closed ? 'closed' : 'open'} ${w}x${h}`];
+            const key = `${plant} ${closed ? 'closed' : 'open'} ${w}x${h}`;
+            const listed = SCROLLS[key];
             const got = await measure(page.locator('.dg-ref'));
-            expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(listed !== undefined);
-            if (listed !== undefined) expect.soft(got.needed, what).toBeCloseTo(listed, 2);
+            if (key in EITHER) await eitherArrangement(page.locator('.dg-ref'), key, what);
+            else {
+              expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(listed !== undefined);
+              if (listed !== undefined) expect.soft(got.needed, what).toBeCloseTo(listed, 2);
+            }
             // from 1366x768 up no meter is cut, also where there is a bar
             if (w >= 1366 && h >= 768)
               expect.soft(await cutMeters(page.locator('.dg-ref')), what).toBe(0);
@@ -227,6 +254,37 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
           }
         }
         console.log(table.join('\n'));
+        await page.close();
+      });
+
+  for (const closed of [false, true])
+    for (const from of [null, [1310, 800]] as const)
+      test(`30 meters, 1366x650, library ${closed ? 'closed' : 'open'}, ${from ? 'resized there from 1310x800' : 'opened there'}: a permitted arrangement`, async ({
+        browser,
+        baseURL,
+      }) => {
+        const [width, height] = from ?? [1366, 650];
+        const page = await browser.newPage({
+          baseURL,
+          viewport: { width, height },
+          locale: 'en-GB',
+          timezoneId: 'Asia/Karachi',
+        });
+        await page.addInitScript(
+          (c) => localStorage.setItem('ems.lib.collapsed', c),
+          closed ? '1' : '0',
+        );
+        await page.goto('/diagrams/one-line?ui=v2&plant=30');
+        const card = page.locator('.dg-ref');
+        await expect(card.locator('.dg-meter[data-device]')).toHaveCount(30);
+        await rest(card);
+        if (from) {
+          await page.setViewportSize({ width: 1366, height: 650 });
+          await rest(card);
+        }
+        const key = `30 ${closed ? 'closed' : 'open'} 1366x650`;
+        await eitherArrangement(card, key, key);
+        console.log(key, from ? 'resized' : 'opened', (await measure(card)).needed.toFixed(3));
         await page.close();
       });
 
@@ -319,7 +377,7 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
     ['default', [1366, 790], [1366, 690], 1, true],
     ['30', [1366, 795], [1366, 740], FIT_MIN, false],
     ['30', [1366, 880], [1366, 740], FIT_MIN, true],
-    ['30', [1366, 768], [1300, 768], FIT_MIN, false],
+    ['30', [1450, 768], [1300, 768], FIT_MIN, false],
     ['30', [1870, 1080], [1800, 1080], 1, false],
   ] as const)
     test(`plant=${plant}, ${from.join('x')} to ${to.join('x')} in steps of 1 to 4 px${rowFirst ? ', after the box took a row' : ''}: it rests at every step`, async ({
@@ -399,6 +457,7 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
       console.log(
         `${plant} ${from.join('x')}..${to.join('x')}: ${steps.length} steps, needed ${Math.min(...needed).toFixed(3)} to ${Math.max(...needed).toFixed(3)}`,
       );
+      console.log(`needed ${Math.min(...needed)} to ${Math.max(...needed)}`);
       // the sweep did go through the limit
       expect(Math.min(...needed)).toBeLessThan(limit);
       expect(Math.max(...needed)).toBeGreaterThan(limit);

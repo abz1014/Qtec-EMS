@@ -128,7 +128,16 @@ const outside = (svg: Locator) =>
       const box = (e: Element) => e.getBoundingClientRect();
       // a name is cut to its room by the drawing; what is checked is what can be seen of it
       for (const e of m.querySelectorAll('.fp text, .fp use, .fp path[data-row], .fp circle')) {
-        const r = box(e);
+        let r = box(e);
+        // the box of a text is the font's whole line, and at the name's size the empty part above the capitals
+        // stands over the plate: the name's top is that of its capitals, 0.69 of the size above the baseline
+        if (e.getAttribute('data-part') === 'name') {
+          const t = e as SVGTextElement;
+          const size = parseFloat(getComputedStyle(t).fontSize);
+          const m = t.getScreenCTM()!;
+          const top = m.d * (t.y.baseVal[0]!.value - 0.69 * size) + m.f;
+          r = new DOMRect(r.left, top, r.width, r.bottom - top);
+        }
         if (
           r.width &&
           (r.left < plate.left - 0.5 ||
