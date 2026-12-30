@@ -378,6 +378,8 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
     ['30', [1366, 795], [1366, 740], FIT_MIN, false],
     ['30', [1366, 880], [1366, 740], FIT_MIN, true],
     ['30', [1450, 768], [1300, 768], FIT_MIN, false],
+    // wholly under 70 % with this meter (no limit to go through), and opened in another arrangement than the one above
+    ['30', [1366, 768], [1300, 768], null, false],
     ['30', [1870, 1080], [1800, 1080], 1, false],
   ] as const)
     test(`plant=${plant}, ${from.join('x')} to ${to.join('x')} in steps of 1 to 4 px${rowFirst ? ', after the box took a row' : ''}: it rests at every step`, async ({
@@ -419,6 +421,9 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
         down.push(Math.min(span, down.at(-1)! + [1, 2, 3, 4][i % 4]!));
       const steps = [...down, ...down.slice(0, -1).reverse()];
       const needed: number[] = [];
+      /** The two 30-meter sweeps in width: from 1366x768 up no meter is cut; below, how many at most. */
+      const byWidth = plant === '30' && from[1] === 768;
+      let cutBelow = 0;
       for (const [i, d] of steps.entries()) {
         const w = from[0] - (from[0] > to[0] ? d : 0);
         const h = from[1] - (from[1] > to[1] ? d : 0);
@@ -452,15 +457,29 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
         needed.push(m.needed);
         if (m.needed >= FIT_MIN + 0.002)
           expect.soft(m.bars, `${w}x${h}: needs ${m.needed.toFixed(3)}, no scroll bar`).toBe(false);
+        if (byWidth) {
+          const cut = await cutMeters(card);
+          if (w >= 1366) expect.soft(cut, `${w}x${h}: meters cut`).toBe(0);
+          else cutBelow = Math.max(cutBelow, cut);
+        }
+        if (limit === null) {
+          expect.soft(m.needed, `${w}x${h}: needed`).toBeLessThan(FIT_MIN);
+          expect.soft(m.shown, `${w}x${h}: shown`).toBeCloseTo(FIT_MIN, 2);
+        }
         expect(errors, `${w}x${h}`).toEqual([]);
       }
+      if (byWidth)
+        console.log(
+          `${from.join('x')}..${to.join('x')}: at most ${cutBelow} meters cut below 1366`,
+        );
       console.log(
         `${plant} ${from.join('x')}..${to.join('x')}: ${steps.length} steps, needed ${Math.min(...needed).toFixed(3)} to ${Math.max(...needed).toFixed(3)}`,
       );
-      console.log(`needed ${Math.min(...needed)} to ${Math.max(...needed)}`);
       // the sweep did go through the limit
-      expect(Math.min(...needed)).toBeLessThan(limit);
-      expect(Math.max(...needed)).toBeGreaterThan(limit);
+      if (limit !== null) {
+        expect(Math.min(...needed)).toBeLessThan(limit);
+        expect(Math.max(...needed)).toBeGreaterThan(limit);
+      }
       await page.close();
     });
 

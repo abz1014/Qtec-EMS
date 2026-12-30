@@ -453,6 +453,23 @@ test.describe("the owner's meter", () => {
       }
     });
 
+  // between the scales above the point can be over the limit unseen: here every hundredth near the smallest
+  test('145.65 and long figures from 0.70 to 0.80 in steps of 0.01: the point is as clear', async ({
+    page,
+  }) => {
+    test.setTimeout(400_000);
+    await draw(page);
+    for (const [name, values] of [['145.65', {}], OTHER[0]!] as const)
+      for (let hundredth = 70; hundredth <= 80; hundredth += 1) {
+        const scale = hundredth / 100;
+        const got = await worstPoint(page, shot(scale, values as Partial<MeterShot>));
+        console.log('owner near 0.7', name, scale, JSON.stringify(got));
+        expect.soft(got.points, `${name} ${scale}: points`).toBeGreaterThan(0);
+        expect.soft(got.peak, `${name} ${scale} brightness`).toBeGreaterThanOrEqual(PEAK);
+        expect.soft(got.dip, `${name} ${scale} light between`).toBeLessThanOrEqual(DIP);
+      }
+  });
+
   /** Each point in its row's own units: its size, and how far its foot is above the line or edge under the row. */
   const ownerPoints = (page: Page) =>
     page.locator('[data-part="point"]').evaluateAll((all) =>
