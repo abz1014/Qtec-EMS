@@ -37,14 +37,14 @@ describe('a card whose width depends on the drawing', () => {
    * As on the page when something around the card gets a scroll bar for a large drawing: the card is `BAR` narrower
    * while the drawing is wider than `over` px.
    */
-  const stub = (over: () => number) => {
+  const stub = (over: () => number, side: 'width' | 'height' = 'width') => {
+    const bar = (of: typeof side) =>
+      of === side && Number(drawing()?.getAttribute(side) ?? 0) > over() ? BAR : 0;
     const width = function (this: HTMLElement) {
-      if (!this.classList.contains('dg-area')) return 0;
-      const bar = Number(drawing()?.getAttribute('width') ?? 0) > over();
-      return card.w - (bar ? BAR : 0) + 4;
+      return this.classList.contains('dg-area') ? card.w - bar('width') + 4 : 0;
     };
     const height = function (this: HTMLElement) {
-      return this.classList.contains('dg-area') ? card.h + 4 : 0;
+      return this.classList.contains('dg-area') ? card.h - bar('height') + 4 : 0;
     };
     for (const [key, get] of [
       ['offsetWidth', width],
@@ -88,6 +88,22 @@ describe('a card whose width depends on the drawing', () => {
     expect(new Set(seen.slice(1)).size).toBe(1);
     const area = document.querySelector<HTMLElement>('.dg-area')!;
     expect(Number(drawing()!.getAttribute('width'))).toBeLessThanOrEqual(area.clientWidth);
+  });
+
+  // cards too small for the plant at 100 %: the drawing is shrunk by their width, or by their height
+  it.each([
+    ['width', { w: 800, h: 891 }],
+    ['height', { w: 1800, h: 360 }],
+  ] as const)('settles on one shrunk drawing, a bar coming by its %s', (side, small) => {
+    card = { ...small };
+    const full = side === 'width' ? small.w : small.h;
+    stub(() => full - 12, side);
+    render(element());
+    const seen = settle();
+    const [, , units] = drawing()!.getAttribute('viewBox')!.split(' ').map(Number);
+    expect(Number(drawing()!.getAttribute('width')) / units!).toBeLessThan(1);
+    expect(new Set(seen.slice(1)).size).toBe(1);
+    expect(Number(drawing()!.getAttribute(side))).toBeLessThanOrEqual(full);
   });
 
   it('keeps the spread while the width changes by a scroll bar, and follows a larger change', () => {

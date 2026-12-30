@@ -555,6 +555,15 @@ const Diagram = memo(function Diagram({
   );
 });
 
+/**
+ * A card that only grew by a scroll bar's worth keeps the room it had: a bar that the drawing itself brings and takes
+ * would else change the scale back and forth for ever.
+ */
+function keepRoom(was: Card | null, now: Card): Card {
+  const little = (a: number, b: number) => a >= b && a - b <= SPARE;
+  return was && little(now.w, was.w) && little(now.h, was.h) ? was : now;
+}
+
 /** Whether any part of `plate` shows in the diagram's area. */
 function inView(area: HTMLElement, plate: Element): boolean {
   const view = area.getBoundingClientRect();
@@ -702,6 +711,8 @@ export function OneLine({
   const zooms = at.zooms;
   const minScale = zooms[0]!;
   const maxScale = zooms[zooms.length - 1]!;
+  // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it
+  const fitScale = room ? Math.min(room.w / model.width, room.h / model.height, at.fitMax) : 1;
   const [flow, setFlow] = useState(false);
   // the card's outer room, as if the alarm box lay over the drawing, and what the box takes with a row of its own:
   // neither changes with a scroll bar or with where the box stands, so a shrunk "Fit" cannot chase itself
@@ -716,10 +727,6 @@ export function OneLine({
   const least = shrunk
     ? Math.max(FIT_MIN, Math.min(1, fitsIn(line ? outer.h : outer.h - row)))
     : minScale;
-  // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it. Also
-  // from the outer size: all is in view then, so no bar is there, and one that a zoom has just left behind does not
-  // count
-  const fitScale = outer ? Math.min(fitsIn(outer.h - row), at.fitMax) : 1;
   const scale = zoom ?? (shrunk ? least : Math.max(fitScale, minScale));
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
@@ -739,18 +746,18 @@ export function OneLine({
   }, []);
 
   const fit = useCallback(() => {
+    // not under a chosen zoom: its scroll bars would be taken for a smaller card, and "Fit" would keep that
+    if (zoom !== null) return;
     const c = roomNow();
     if (!c) return;
-    // room that only grew by a scroll bar's worth keeps the scale: a bar that the drawing itself brings and takes
-    // would else change the scale back and forth for ever
-    const little = (now: number, before: number) => now >= before && now - before <= SPARE;
-    setRoom((was) => (was && little(c.w, was.w) && little(c.h, was.h) ? was : c));
-  }, [roomNow]);
+    setRoom((was) => keepRoom(was, c));
+  }, [roomNow, zoom]);
 
   const measure = useCallback(() => {
     const a = area.current;
     if (!a || given.empty) return;
-    // the card's outer size, so that a scroll bar changes nothing; and as if the voltage alarm box lay over it,
+    // the card's outer size, so that a bar of the drawing's own changes nothing (one around the card can: keepRoom);
+    // and as if the voltage alarm box lay over it,
     // so that the box taking its own row changes nothing either
     const n = nav.current;
     // what the box's own row takes from the drawing: its height and the 2px under it, less what it is pulled up
@@ -761,7 +768,7 @@ export function OneLine({
     const w = a.offsetWidth - 4;
     const h = a.offsetHeight - 4 + own;
     if (own > 0) setNavRow(own);
-    if (w > 0 && h > 0) setOuter((was) => (was && was.w === w && was.h === h ? was : { w, h }));
+    if (w > 0 && h > 0) setOuter((was) => keepRoom(was, { w, h }));
     if (zoom !== null) {
       // a changed hierarchy under a chosen zoom: the same size and columns
       setLaid((was) =>
