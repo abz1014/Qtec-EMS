@@ -44,6 +44,60 @@ const rows = (c: Element) => ['p', 'i', 'e'].map((k) => row(c, k).getAttribute('
 const colours = (c: Element) => ['p', 'i', 'e'].map((k) => row(c, k).getAttribute('stroke'));
 
 describe('the drawing of the owner', () => {
+  // every figure of sld-handoff/src/Meter.tsx (2026-12-29): a change here is a change of the owner's drawing
+  it('holds his coordinates, sizes, weights and colours', () => {
+    expect(OWNER_DRAWING).toEqual({
+      width: 1036,
+      height: 688,
+      frame: { x: 3, y: 3, w: 1030, h: 682, rx: 34, fill: '#29323a', stroke: '#12191d', sw: 6 },
+      name: { x: 47, y: 88, size: 53, weight: 700, fill: '#ffffff' },
+      word: { x: 944, y: 83, size: 32, weight: 600, fill: '#e8ecee' },
+      lamp: { cx: 972, cy: 71, r: 14, live: '#5bf07a', late: '#f2b705', off: '#7d8994' },
+      teal: { x: 32, y: 123, w: 971, h: 10, fill: '#16afa8' },
+      labelPanel: { d: 'M32 148H358V643H45a13 13 0 0 1-13-13Z', fill: '#e8ecee' },
+      digitPanel: { d: 'M358 148H1003V630a13 13 0 0 1-13 13H358Z', fill: '#0e1517' },
+      row: { top: 148, pitch: 166, line: 'M32 -3H1003', lineStroke: '#29323a', lineWidth: 6 },
+      letter: { x: 70, size: 60, weight: 800, fill: '#151c21' },
+      unit: { x: 153, size: 48, weight: 600, fill: '#4a545c' },
+      note: { x: 70, y: 138, size: 33, weight: 500, fill: '#3a444c' },
+      base: 106,
+      noteBase: 88,
+      cells: {
+        count: 9,
+        x: 395,
+        pitch: 67,
+        y: 32,
+        stroke: 9,
+        lit: '#5bf07a',
+        unlit: '#182124',
+        point: { cx: 58, cy: 95, r: 6 },
+        segments: {
+          a: 'M10 4H40',
+          b: 'M46 10V44',
+          c: 'M46 56V90',
+          d: 'M10 96H40',
+          e: 'M4 56V90',
+          f: 'M4 10V44',
+          g: 'M10 50H40',
+        },
+        digits: {
+          '0': 'abcdef',
+          '1': 'bc',
+          '2': 'abged',
+          '3': 'abgcd',
+          '4': 'fgbc',
+          '5': 'afgcd',
+          '6': 'afgedc',
+          '7': 'abc',
+          '8': 'abcdefg',
+          '9': 'abcdfg',
+          '-': 'g',
+          ' ': '',
+        },
+      },
+    });
+  });
+
   it('is 128 wide and 85 high, drawn in its own units under one scale', () => {
     expect(OWNER_METER).toEqual({ width: 128, height: 85 });
     const c = draw();
