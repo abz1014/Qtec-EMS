@@ -143,6 +143,19 @@ describe('a card that changes by a scroll bar’s size again and again', () => {
     unmount();
   });
 
+  // at 100 % or more the scale follows the room that "Fit" measures, which has to be held with the drawing
+  it('keeps the scale too, of a drawing shown at 100 % or more', () => {
+    const lower = { w: 1200, h: 688 };
+    const narrower = { w: 1194, h: 700 };
+    card = { w: 1200, h: 700 };
+    stub();
+    show('image');
+    const seen = Array.from({ length: 20 }, (_, i) => at(i % 2 ? narrower : lower));
+    const units = Number(viewBox()!.split(' ')[2]);
+    expect(Number(seen.at(-1)) / units).toBeGreaterThanOrEqual(1);
+    expect(new Set(seen.slice(8)).size).toBe(1);
+  });
+
   it('follows a card that moves on in small steps to its end, as the library panel does', () => {
     card = { w: 1070, h: 584 };
     stub();
