@@ -32,6 +32,11 @@ export interface GadgetCardProps {
   trendId?: string;
   /** Tabular data for the current period: drives Export CSV and the maximize table. */
   toCsv?: (period: PeriodPreset | null) => GadgetCsv | null;
+  /**
+   * For a table that is costly to build on every redraw: says whether there is one, and `toCsv` is then called
+   * only on export and while the card is maximized. Absent: `toCsv` is called on every redraw.
+   */
+  csvReady?: boolean;
   /** A sentence about the figures, added as the last row of the CSV. */
   csvNote?: string | null;
   /** Registry detail content shown in the maximize overlay instead of chart + table. */
@@ -65,6 +70,7 @@ export function GadgetCard(props: GadgetCardProps) {
     onPeriodChange,
     trendId,
     toCsv,
+    csvReady,
     csvNote,
     detail,
     onEdit,
@@ -109,18 +115,25 @@ export function GadgetCard(props: GadgetCardProps) {
     });
   }, []);
   const fromBody = useMemo(() => Object.values(reported).at(-1) ?? null, [reported]);
-  const csv = toCsv?.(period) ?? fromBody;
+  const buildCsv = () => toCsv?.(period) ?? fromBody;
+  // with `csvReady` only the maximized overlay needs the table while drawing
+  const csv = csvReady === undefined || maxed ? buildCsv() : null;
+  const hasCsv = csvReady === undefined ? csv !== null : csvReady || fromBody !== null;
 
   const exportCsv = () => {
-    if (!csv) return;
+    const data = csv ?? buildCsv();
+    if (!data) return;
     downloadCsv(
-      `${csv.filename ?? slug(title)}.csv`,
-      csvText({ header: csv.headers, rows: withCsvNote(csv.rows, csv.headers.length, csvNote) }),
+      `${data.filename ?? slug(title)}.csv`,
+      csvText({
+        header: data.headers,
+        rows: withCsvNote(data.rows, data.headers.length, csvNote),
+      }),
     );
   };
 
   const items: PopItem[] = [
-    { label: 'Export CSV', onClick: exportCsv, disabled: !csv },
+    { label: 'Export CSV', onClick: exportCsv, disabled: !hasCsv },
     { label: 'Open in Trends', onClick: () => navigate(`/trends/${trendId ?? 'site-load'}`) },
     {
       label: editDisabledReason ? `Edit (${editDisabledReason})` : 'Edit',

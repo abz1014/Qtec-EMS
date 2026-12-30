@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   EM_DASH,
   fmtAmps,
@@ -59,5 +59,76 @@ describe('formatters', () => {
     expect(fmtSignedPct(-0)).toBe('0.0%');
     expect(fmtSignedPct(null)).toBe(EM_DASH);
     expect(fmtSignedPct(-1234.5)).toBe('−1,234.5%');
+  });
+});
+
+describe('fmtNumber with a reused formatter', () => {
+  // The expression fmtNumber had before, written out.
+  const before = (v: number | null | undefined, digits: number) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return EM_DASH;
+    if (Math.abs(v) < 0.5 * 10 ** -digits) v = 0;
+    return v.toLocaleString('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+  };
+  const fixed = [
+    0,
+    -0,
+    1,
+    -1,
+    0.5,
+    -0.5,
+    1.005,
+    2.5,
+    -2.5,
+    0.05,
+    -0.05,
+    0.0005,
+    -0.0005,
+    0.00049,
+    -0.00049,
+    1e-12,
+    -1e-12,
+    999.95,
+    -999.95,
+    1000,
+    1234567.891,
+    -1234567.891,
+    1e15,
+    1e21,
+    -1e21,
+    1e300,
+    Number.MAX_SAFE_INTEGER,
+    Number.MAX_VALUE,
+    -Number.MAX_VALUE,
+    Number.MIN_VALUE,
+    NaN,
+    Infinity,
+    -Infinity,
+    null,
+    undefined,
+  ];
+  const spread = Array.from({ length: 2000 }, (_, i) => (i - 1000) * 1.2345 * 10 ** ((i % 9) - 4));
+
+  it('gives exactly the text toLocaleString gave', () => {
+    for (const digits of [0, 1, 2, 3]) {
+      for (const v of [...fixed, ...spread]) {
+        expect(fmtNumber(v, digits), `${v} with ${digits}`).toBe(before(v, digits));
+      }
+    }
+  });
+
+  it('creates no new formatter on repeated calls', () => {
+    for (const digits of [0, 1, 2, 3]) fmtNumber(1, digits);
+    const made = vi.spyOn(Intl, 'NumberFormat');
+    const locale = vi.spyOn(Number.prototype, 'toLocaleString');
+    try {
+      for (let i = 0; i < 50; i++) for (const digits of [0, 1, 2, 3]) fmtNumber(i * 1.5, digits);
+      expect(made).toHaveBeenCalledTimes(0);
+      expect(locale).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

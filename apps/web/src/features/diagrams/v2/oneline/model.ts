@@ -4,6 +4,7 @@ import { alarmMessage } from '@/shared/alarms/message';
 import { fmtNumber } from '@/shared/lib/format';
 import type { Overview } from '@/shared/api/types';
 import { isDisplayable } from '@/shared/lib/quality';
+import { toKw } from '@/features/dashboards/gadgets/model';
 
 /** What the diagram shows of one meter. Readings are null when the meter is offline or the value is not displayable. */
 export interface MeterLive {
@@ -14,6 +15,13 @@ export interface MeterLive {
   vll: number | null;
   iAvg: number | null;
   pf: number | null;
+  /** Power or average current is older than expected (quality 1). */
+  late?: boolean;
+  /** Why the power or the current is missing on an online meter. */
+  kwNote?: 'not measured' | 'bad value';
+  iNote?: 'not measured' | 'bad value';
+  /** The displayable currents by tag (`i_a`, `i_avg`, ...), for the alarm that watches one of them. */
+  currents?: Readonly<Record<string, number>>;
 }
 
 export type LiveMap = ReadonlyMap<string, MeterLive>;
@@ -27,13 +35,34 @@ export function liveMapOf(overview: Overview | undefined): Map<string, MeterLive
       const v = d.values[key];
       return v && isDisplayable(v.quality, v.value) ? v.value : null;
     };
+    const noteOf = (key: string, shown: number | null) => {
+      if (!d.online || shown !== null) return undefined;
+      return d.values[key] ? ('bad value' as const) : ('not measured' as const);
+    };
+    // W and MW meters are shown in kW, as on the device page; an unknown unit gives no figure
+    const p = read('p_total');
+    const kw = p === null ? null : toKw(p, d.values['p_total']?.unit ?? null);
+    const iAvg = read('i_avg');
+    const currents: Record<string, number> = {};
+    for (const key of Object.keys(d.values)) {
+      const v = key.startsWith('i_') ? read(key) : null;
+      if (v !== null) currents[key] = v;
+    }
+    const kwNote = noteOf('p_total', kw);
+    const iNote = noteOf('i_avg', iAvg);
     out.set(d.id, {
       online: d.online,
       lastSeen: d.last_seen,
-      kw: read('p_total'),
+      kw,
       vll: read('v_ll_avg'),
-      iAvg: read('i_avg'),
+      iAvg,
       pf: read('pf_total'),
+      late:
+        (kw !== null && d.values['p_total']?.quality === 1) ||
+        (iAvg !== null && d.values['i_avg']?.quality === 1),
+      ...(kwNote ? { kwNote } : {}),
+      ...(iNote ? { iNote } : {}),
+      currents,
     });
   }
   return out;
@@ -44,18 +73,19 @@ const onlineOf = (live: LiveMap, id: string): MeterLive | null => {
   return l && l.online ? l : null;
 };
 
-/** Sum of kW over the online meters of `ids`; null when none is online (shown as a dash). Ids are never repeated. */
+/**
+ * The total of the meters' power (owner decision): null as soon as one of them is offline or gives no kW, so that a
+ * lost value never counts as 0; null for no meter too. A meter listed twice counts once.
+ */
 export function sumKw(ids: readonly string[], live: LiveMap): number | null {
   let total = 0;
-  let n = 0;
-  for (const id of new Set(ids)) {
-    const l = onlineOf(live, id);
-    if (l && l.kw !== null) {
-      total += l.kw;
-      n += 1;
-    }
+  const meters = new Set(ids);
+  for (const id of meters) {
+    const kw = onlineOf(live, id)?.kw ?? null;
+    if (kw === null) return null;
+    total += kw;
   }
-  return n ? total : null;
+  return meters.size ? total : null;
 }
 
 export interface BusVoltage {
@@ -78,24 +108,66 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
   return { value: n ? total / n : null, n };
 }
 
+/** Whether a voltage is written "0 V" where it is written in whole volts. */
+const writesZero = (v: number) => Math.round(v) === 0;
+
+/**
+ * The one voltage of a bus or an area (owner decisions): the average of `ids`, the meters that speak for it (the main
+ * meters of a bus, else what hangs from it). `onIt` is the other meters drawn on it: their readings are never averaged
+ * into it. A meter that reads less than half of the highest reading of all of them is left out; exactly half stays
+ * in. `unmetered` is given for a bus with main meters only: its sources without one.
+ *
+ * Missing is never dead. "0 V" stands only where no meter on it reads as much as 1 V, and, on a bus with main meters,
+ * every source has one and all of them read. Else, and where every meter of `ids` is left out, it is not known (null
+ * with n > 0); "no meter online" (n = 0) stands only while none of them is online, with or without a voltage reading.
+ */
+export function shownVoltage(
+  ids: readonly string[],
+  live: LiveMap,
+  onIt: readonly string[],
+  unmetered?: number,
+): BusVoltage {
+  const all = [...new Set([...ids, ...onIt])];
+  const read = (id: string) => onlineOf(live, id)?.vll ?? null;
+  const highest = Math.max(0, ...all.map((id) => read(id) ?? 0));
+  const used = busVoltage(
+    ids.filter((id) => (read(id) ?? -1) >= highest / 2),
+    live,
+  );
+  if (used.value !== null && !writesZero(used.value)) return used;
+  const averaged = busVoltage(ids, live);
+  const dead =
+    used.value !== null &&
+    writesZero(highest) &&
+    (unmetered === undefined || (unmetered === 0 && averaged.n === new Set(ids).size));
+  if (dead) return used;
+  return { value: null, n: averaged.n || all.filter((id) => onlineOf(live, id)).length };
+}
+
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);
 export const fmtVoltText = (v: number | null): string =>
   v === null ? '—' : `${fmtNumber(v, 1)} V`;
 
 /** "Bus voltage: avg of 3 meters". */
 export function busTitle(b: BusVoltage): string {
-  return b.n === 0
-    ? 'Bus voltage: no meter online'
-    : `Bus voltage: avg of ${b.n} ${b.n === 1 ? 'meter' : 'meters'}`;
+  if (b.n === 0) return 'Bus voltage: no meter online';
+  if (b.value === null) return 'Bus voltage: not known';
+  return `Bus voltage: avg of ${b.n} ${b.n === 1 ? 'meter' : 'meters'}`;
 }
 
 export type BadgeLetter = 'H' | 'M' | 'L';
-/** The alarm a meter shows first: the highest priority, and among equals the one that started last. */
+/**
+ * The alarm a meter shows first: one that is still active before one that has ended; then the highest priority,
+ * and among equals the one that started last.
+ */
 export interface LeadingAlarm {
   id: string;
   priority: AlarmPriority;
   message: string;
+  ruleType: string;
   tagKey: string | null;
+  /** `detail.phase`, the field the Alarms page writes the phase from (L1, L2, L3, N or avg); absent when none. */
+  phase?: string;
   direction: AlarmV2Dto['direction'];
   state: AlarmV2Dto['state'];
   acknowledged: boolean;
@@ -117,6 +189,8 @@ const RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 const LETTER: Record<string, BadgeLetter> = { high: 'H', medium: 'M', low: 'L' };
 
 const leads = (a: AlarmV2Dto, cur: LeadingAlarm): boolean => {
+  const running = Number(a.state === 'active') - Number(cur.state === 'active');
+  if (running !== 0) return running > 0;
   const d = (RANK[a.priority] ?? 0) - (RANK[cur.priority] ?? 0);
   return d > 0 || (d === 0 && Date.parse(a.startedAt) > Date.parse(cur.startedAt));
 };
@@ -125,6 +199,7 @@ const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
   id: a.id,
   priority: a.priority as AlarmPriority,
   message: alarmMessage(a),
+  ruleType: a.ruleType,
   tagKey: a.tagKey,
   direction: a.direction,
   state: a.state,
@@ -134,12 +209,14 @@ const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
   peakValue: a.peakValue,
   threshold: a.threshold,
   unit: a.unit,
+  ...(typeof a.detail?.['phase'] === 'string' ? { phase: a.detail['phase'] } : {}),
 });
 
 /**
  * Per meter badge, counted per AD-B3: an alarm counts while it is active (acknowledged or not) or returned to
  * normal and still unacknowledged; shelved ones and `info` do not. An alarm listed twice counts once. The badge
- * shows the priority of the leading alarm, which is the highest of the meter.
+ * shows the priority of the leading alarm: the highest among those still active, or, when none is, the highest of
+ * the meter. The count is of all of them.
  */
 export function meterBadgesAd3(
   items: readonly AlarmV2Dto[],
@@ -164,6 +241,23 @@ export function meterBadgesAd3(
       count: counts.get(id)!,
       lead: l,
     });
+  return out;
+}
+
+/** Alarms that would count but are shelved, per meter: the hover box tells them, nothing else does. */
+export function shelvedByMeter(
+  items: readonly AlarmV2Dto[],
+  now = Date.now(),
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const seen = new Set<string>();
+  for (const a of items) {
+    if (a.deviceId === null || seen.has(a.id)) continue;
+    seen.add(a.id);
+    // counted when not shelved, and not counted now: shelved
+    if (!isCountedAd3(a, now) && isCountedAd3({ ...a, shelvedUntil: null }, now))
+      out.set(a.deviceId, (out.get(a.deviceId) ?? 0) + 1);
+  }
   return out;
 }
 

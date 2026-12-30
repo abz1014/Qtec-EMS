@@ -47,23 +47,30 @@ export function fmtOfflineLabel(lastSeen: string | null | undefined, now = new D
   return lastSeen ? `Comm fail since ${fmtSince(lastSeen, now)}` : 'Never connected';
 }
 
+// Made once: fmtSince runs for every meter on every redraw.
+const sinceDayKey = new Intl.DateTimeFormat('en-CA', { timeZone: SITE_TZ });
+const sinceTime = new Intl.DateTimeFormat('en-GB', {
+  timeZone: SITE_TZ,
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+const sinceDay = new Intl.DateTimeFormat('en-GB', {
+  timeZone: SITE_TZ,
+  day: '2-digit',
+  month: 'short',
+});
+
 /** "14:32" in site time, for "since" labels. Today's date is omitted. */
 export function fmtSince(iso: string | null | undefined, now = new Date()): string {
   if (!iso) return 'unknown';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'unknown';
-  const sameDay =
-    d.toLocaleDateString('en-CA', { timeZone: SITE_TZ }) ===
-    now.toLocaleDateString('en-CA', { timeZone: SITE_TZ });
-  const t = d.toLocaleTimeString('en-GB', {
-    timeZone: SITE_TZ,
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+  // An invalid `now` is never the same day (format() would throw on it).
+  const sameDay = !Number.isNaN(now.getTime()) && sinceDayKey.format(d) === sinceDayKey.format(now);
+  const t = sinceTime.format(d);
   if (sameDay) return t;
-  const day = d.toLocaleDateString('en-GB', { timeZone: SITE_TZ, day: '2-digit', month: 'short' });
-  return `${day} ${t}`;
+  return `${sinceDay.format(d)} ${t}`;
 }
 
 export function fmtAgo(iso: string | null | undefined, now = Date.now()): string {

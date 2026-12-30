@@ -12,6 +12,7 @@
 //     "limits": {"maskedMaxPct": 2, "unmaskedMaxPct": 2},   optional, can only be TIGHTER than the defaults (3 / 8 %)
 //     "disabled": "reason",                skip this check (listed in the report); use for a page whose code is not merged yet
 //     "allow": [{ "row": "DEV-016", "box": "tabs#2", "maxMaskedPct": 5, "maxUnmaskedPct": 9, "note": "why" }],   pixel allowances are capped at 20 %; unknown keys fail
+//                                              ("size": "1920x1080" on an entry makes its pixel limits count at that size only; not with box or maskCap)
 //     "note": "free text" }
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
