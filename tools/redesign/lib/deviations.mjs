@@ -28,13 +28,14 @@ export function parseDeviations(markdown) {
 
 /**
  * Check every allow entry of one config. Returns the problems (empty = valid); callers fail the run on any.
- * @param {{row:string|number, box?:string, maxMaskedPct?:number, maxUnmaskedPct?:number, note?:string}[]} allow
+ * @param {{row:string|number, box?:string, maxMaskedPct?:number, maxUnmaskedPct?:number, size?:string, note?:string}[]} allow
+ * @param {string[]} [sizes] the config's own window sizes ("WIDTHxHEIGHT"), which an entry's "size" must be one of
  */
-export const ALLOW_KEYS = new Set(['row', 'box', 'maxMaskedPct', 'maxUnmaskedPct', 'maskCap', 'note']);
+export const ALLOW_KEYS = new Set(['row', 'box', 'maxMaskedPct', 'maxUnmaskedPct', 'maskCap', 'size', 'note']);
 /** Hard ceiling for a pixel-limit allowance, in percent: a row can justify a bit more, never a different page. */
 export const ALLOW_PIXEL_CEILING_PCT = 20;
 
-export function validateAllow(allow, deviations, where = 'config') {
+export function validateAllow(allow, deviations, where = 'config', sizes) {
   const problems = [];
   if (allow !== undefined && !Array.isArray(allow)) return [`${where}: "allow" must be an array`];
   for (const [i, entry] of (allow ?? []).entries()) {
@@ -58,6 +59,11 @@ export function validateAllow(allow, deviations, where = 'config') {
     }
     if (entry.box !== undefined && (typeof entry.box !== 'string' || !entry.box)) problems.push(`${at}: "box" must be a non-empty string such as "tabs#2"`);
     if (entry.maskCap !== undefined && entry.maskCap !== true) problems.push(`${at}: "maskCap" must be true (it marks the config's own maskCap as justified by this row)`);
+    if (entry.size !== undefined) {
+      if (typeof entry.size !== 'string' || !/^\d+x\d+$/.test(entry.size)) problems.push(`${at}: "size" must be "WIDTHxHEIGHT"`);
+      else if (sizes && !sizes.includes(entry.size)) problems.push(`${at}: "size" ${entry.size} is not a size of this config (${sizes.join(', ')})`);
+      if (entry.box !== undefined || entry.maskCap !== undefined) problems.push(`${at}: "size" goes with "maxMaskedPct" / "maxUnmaskedPct" only`);
+    }
     for (const k of ['maxMaskedPct', 'maxUnmaskedPct']) {
       if (entry[k] !== undefined && !(typeof entry[k] === 'number' && entry[k] > 0 && entry[k] <= ALLOW_PIXEL_CEILING_PCT)) {
         problems.push(`${at}: ${k} must be a number in (0, ${ALLOW_PIXEL_CEILING_PCT}] (hard ceiling)`);
@@ -90,10 +96,11 @@ export function applyAllow(boxes, allow = []) {
   return { boxes: out, unused };
 }
 
-/** Thresholds after applying the pixel allowances (a waiver can only raise a limit). */
-export function allowedThresholds(base, allow = []) {
+/** Thresholds after applying the pixel allowances (a waiver can only raise a limit). An entry with "size" counts at that size only. */
+export function allowedThresholds(base, allow = [], size) {
   const t = { ...base };
   for (const e of allow) {
+    if (e.size !== undefined && e.size !== size) continue;
     if (typeof e.maxMaskedPct === 'number') t.maskedMaxPct = Math.max(t.maskedMaxPct, e.maxMaskedPct);
     if (typeof e.maxUnmaskedPct === 'number') t.unmaskedMaxPct = Math.max(t.unmaskedMaxPct, e.maxUnmaskedPct);
   }
