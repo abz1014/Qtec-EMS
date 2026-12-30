@@ -216,7 +216,9 @@ function expectedBus(bus: Line[], state: Map<Line, State>, live: LiveMap) {
       read.map(() => 0),
       said(read.map(() => 0)),
     );
-  return figure([], read.length ? 'Bus voltage: not known' : 'Bus voltage: no meter online');
+  // "no meter online" only where really none on the bus is
+  const any = read.length + below.length > 0;
+  return figure([], any ? 'Bus voltage: not known' : 'Bus voltage: no meter online');
 }
 
 /** The hover total of a supply; null = it cannot be said. */
@@ -625,7 +627,10 @@ function saidOf(averaged: string[], onIt: string[], live: LiveMap) {
   const read = (ids: string[]) =>
     ids.map((id) => live.get(id)).flatMap((m) => (m?.online ? [m.vll!] : []));
   const values = read(averaged);
-  if (!values.length) return { volts: '—', hover: 'Bus voltage: no meter online' };
+  if (!values.length) {
+    const any = read(onIt).length > 0;
+    return { volts: '—', hover: any ? 'Bus voltage: not known' : 'Bus voltage: no meter online' };
+  }
   // 0 V, as written in whole volts, only where no meter on it reads as much as that
   if (Math.round(volts(values)) === 0 && read(onIt).some((v) => Math.round(v) > 0))
     return { volts: '—', hover: 'Bus voltage: not known' };

@@ -963,7 +963,8 @@ describe('a source that shows no voltage on the common bus', () => {
 
   it('gives a dash without a reading on a main meter, never the voltage of the loads', () => {
     const { bus } = draw(readings(off, off, off));
-    expect(bus()).toEqual({ name: 'Main bus, — V', hover: 'Bus voltage: no meter online' });
+    // the load is online: the dash, and not the sentence that no meter is
+    expect(bus()).toEqual({ name: 'Main bus, — V', hover: 'Bus voltage: not known' });
   });
 });
 
@@ -1278,5 +1279,45 @@ describe('a bus without a main meter, and an area, at 0 V', () => {
       bus: 'Bus voltage: avg of 3 meters: 0.0 V',
       area: 'Bus voltage: avg of 2 meters: 0.0 V',
     });
+  });
+});
+
+describe('"no meter online" with a meter online', () => {
+  const unknown = 'Bus voltage: not known';
+  const none = 'Bus voltage: no meter online';
+  const said = (main: MeterLive | null, am: MeterLive, f: MeterLive) => {
+    const model = layoutOneLine(
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'u', parent: 'site', kind: 'supply' },
+        ...(main ? [{ id: 'um', parent: 'u', kind: 'meter' as const, total: true }] : []),
+        { id: 'a', parent: 'u', kind: 'area' },
+        { id: 'am', parent: 'a', kind: 'meter', total: true },
+        { id: 'f1', parent: 'a', kind: 'meter' },
+      ]),
+    );
+    const { unmount } = live1(
+      model,
+      new Map([...(main ? ([['d-um', main]] as const) : []), ['d-am', am], ['d-f1', f]]),
+    );
+    const out = [title(`dg-bus-${model.groups[0]!.key}`)!.split(' · ')[0], title('dg-gv-a')];
+    unmount();
+    return out;
+  };
+
+  it.each([396, 0])(
+    'is not said while the area meter reads %i V and its feeder is offline',
+    (v) => {
+      expect(said(null, on(0, v), off)).toEqual([unknown, unknown]);
+    },
+  );
+
+  it('is not said of a bus whose main meter is offline while a load is online', () => {
+    expect(said(off, off, on(5, 396))[0]).toBe(unknown);
+  });
+
+  it('stays where really no meter is online', () => {
+    expect(said(null, off, off)).toEqual([none, none]);
+    expect(said(off, off, off)).toEqual([none, none]);
   });
 });

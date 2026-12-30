@@ -68,7 +68,19 @@ describe('zeroOnlyIfDead', () => {
   it('keeps 0 V where nothing on it reads a voltage, and every other average', () => {
     expect(of(['a', 'b'], ['a', 'b', 'tiny', 'gone'])).toEqual({ value: 0, n: 2 });
     expect(of(['a', 'v'], ['a', 'v'])).toEqual({ value: 198, n: 2 });
-    expect(of(['gone'], ['gone', 'v'])).toEqual({ value: null, n: 0 });
+  });
+
+  it('does not say "no meter online" while a meter on it has a voltage reading, 0 V too', () => {
+    for (const reading of ['v', 'a']) {
+      const bv = of(['gone'], ['gone', reading]);
+      expect(bv).toEqual({ value: null, n: 1 });
+      expect(busTitle(bv)).toBe('Bus voltage: not known');
+    }
+    expect(of(['gone'], ['gone', 'x'])).toEqual({ value: null, n: 0 });
+    // the same from main meters that are offline, or missing from one of the sources
+    expect(mainsVoltage(['gone'], live(all), 0, ['a'])).toEqual({ value: null, n: 1 });
+    expect(mainsVoltage(['gone'], live(all), 1, ['v'])).toEqual({ value: null, n: 1 });
+    expect(mainsVoltage(['gone'], live(all), 0, ['gone'])).toEqual({ value: null, n: 0 });
   });
 });
 

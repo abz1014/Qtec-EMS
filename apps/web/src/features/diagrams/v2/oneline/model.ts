@@ -111,12 +111,17 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
 const writesZero = (v: number) => Math.round(v) === 0;
 
 /**
- * The one rule for saying 0 V, on every bus and area. An average that is written "0 V" is given only while no meter
- * among `onIt` (every meter drawn on the bus or in the area) reads a voltage; else it is not known (null with n > 0).
- * Any other average is left as it is.
+ * The one rule for what a bus or an area may not say; `onIt` is every meter drawn on it. An average that is written
+ * "0 V" is given only while none of them reads a voltage; else it is not known (null with n > 0). And with no average
+ * at all, "no meter online" (n = 0) stands only while none of them is online with a reading, 0 V included; else it is
+ * not known too. Any other average is left as it is.
  */
 export function zeroOnlyIfDead(b: BusVoltage, onIt: readonly string[], live: LiveMap): BusVoltage {
-  if (b.value === null || !writesZero(b.value)) return b;
+  if (b.value === null) {
+    const online = b.n ? 0 : busVoltage(onIt, live).n;
+    return online ? { value: null, n: online } : b;
+  }
+  if (!writesZero(b.value)) return b;
   const reads = onIt.some((id) => {
     const v = onlineOf(live, id)?.vll;
     return v != null && !writesZero(v);
@@ -142,7 +147,8 @@ export function mainsVoltage(
   const rest = busVoltage(showing, live);
   if (rest.value !== null && !writesZero(rest.value)) return rest;
   const all = busVoltage(ids, live);
-  if (unmetered || all.n < new Set(ids).size) return { value: null, n: all.n };
+  if (unmetered || all.n < new Set(ids).size)
+    return zeroOnlyIfDead({ value: null, n: all.n }, [...ids, ...others], live);
   return zeroOnlyIfDead(rest.n ? rest : all, [...ids, ...others], live);
 }
 
