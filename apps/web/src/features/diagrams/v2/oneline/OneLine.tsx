@@ -564,6 +564,18 @@ function keepRoom(was: Card | null, now: Card): Card {
   return was && little(now.w, was.w) && little(now.h, was.h) ? was : now;
 }
 
+/** The drawing chosen for a card. */
+interface Laid {
+  of: OneLineModel;
+  card: Card;
+  /** the card the drawing's width was last chosen for */
+  spreadFor: Card;
+  model: OneLineModel;
+}
+
+/** How often a card goes back to a size it has just had before the drawing stays, see `measure`. */
+const OWN_MAX = 4;
+
 /** Whether any part of `plate` shows in the diagram's area. */
 function inView(area: HTMLElement, plate: Element): boolean {
   const view = area.getBoundingClientRect();
@@ -695,13 +707,16 @@ export function OneLine({
   // null = "Fit": the scale follows the card. A chosen zoom is kept while the page is open.
   const [zoom, setZoom] = useState<number | null>(null);
   // the size and the columns follow the card (see layoutOneLine); a chosen zoom keeps them until "Fit"
-  const [laid, setLaid] = useState<{
-    of: OneLineModel;
-    card: Card;
-    /** the card the drawing's width was last chosen for */
-    spreadFor: Card;
-    model: OneLineModel;
-  } | null>(null);
+  const [laid, setLaid] = useState<Laid | null>(null);
+  // what `measure` and `fit` found last. They work from here and give the state finished values, never a function
+  // that builds one: React can work such a function out again with each drawing, and a new object every time, which
+  // the next measuring answers with another, never ends (error 185)
+  const last = useRef<{
+    room: Card | null;
+    outer: Card | null;
+    laid: Laid | null;
+    taken: { of: OneLineModel; cause: string; card: Card; seen: Set<string>; back: number } | null;
+  }>({ room: null, outer: null, laid: null, taken: null });
   const model = laid && laid.of === given ? laid.model : given;
   // the room in the card, for "Fit"
   const [room, setRoom] = useState<Card | null>(null);
@@ -751,7 +766,8 @@ export function OneLine({
     if (zoom !== null) return;
     const c = roomNow();
     if (!c) return;
-    setRoom((was) => keepRoom(was, c));
+    last.current.room = keepRoom(last.current.room, c);
+    setRoom(last.current.room);
   }, [roomNow, zoom]);
 
   const measure = useCallback(() => {
@@ -768,48 +784,77 @@ export function OneLine({
       : 0;
     const w = a.offsetWidth - 4;
     const h = a.offsetHeight - 4 + own;
+    const sized = w > 0 && h > 0;
+    if (sized) {
+      // a drawing can bring a bar around the card, which changes the card, which changes the drawing. Such a change
+      // is a bar's worth and goes back to a size the card has had, with the same window, library, hierarchy and
+      // zoom; only a few are followed, then the drawing stays until the card is more than a bar from the one it was
+      // drawn for, or one of those changes. A card that moves on (the library panel on its way) is always followed
+      const library = document.querySelector('.lib-collapsed') ? 'closed' : 'open';
+      const cause = `${window.innerWidth} ${window.innerHeight} ${library} ${zoom}`;
+      const t = last.current.taken;
+      const own =
+        t !== null &&
+        t.of === given &&
+        t.cause === cause &&
+        Math.abs(w - t.card.w) <= SPARE &&
+        Math.abs(h - t.card.h) <= SPARE;
+      const size = `${w} ${h}`;
+      const back = own && (w !== t.card.w || h !== t.card.h) && t.seen.has(size);
+      if (back && t.back >= OWN_MAX) return;
+      last.current.taken = {
+        of: given,
+        cause,
+        card: { w, h },
+        seen: (own ? t.seen : new Set<string>()).add(size),
+        back: (own ? t.back : 0) + (back ? 1 : 0),
+      };
+    }
     if (own > 0) setNavRow(own);
-    if (w > 0 && h > 0) setOuter((was) => keepRoom(was, { w, h }));
+    if (sized) {
+      last.current.outer = keepRoom(last.current.outer, { w, h });
+      setOuter(last.current.outer);
+    }
+    const was = last.current.laid;
+    const take = (next: Laid) => {
+      last.current.laid = next;
+      setLaid(next);
+    };
     if (zoom !== null) {
       // a changed hierarchy under a chosen zoom: the same size and columns
-      setLaid((was) =>
-        was && was.of !== given
-          ? {
-              ...was,
-              of: given,
-              model: arrangeOneLine(given.source, was.model.choice, was.card.h, was.model.wide),
-            }
-          : was,
-      );
+      if (was && was.of !== given)
+        take({
+          ...was,
+          of: given,
+          model: arrangeOneLine(given.source, was.model.choice, was.card.h, was.model.wide),
+        });
       return;
     }
-    if (w <= 0 || h <= 0) return;
-    setLaid((was) => {
-      if (was && was.of === given && was.card.w === w && was.card.h === h) return was;
-      const before = was && was.of === given ? was.model : null;
-      // a card that has hardly changed (a scroll bar more or less) keeps the width its drawing is spread over
-      const near =
-        before !== null &&
-        Math.abs(w - was!.spreadFor.w) <= SPARE &&
-        Math.abs(h - was!.spreadFor.h) <= SPARE;
-      const next = layoutOneLine(
-        given.source,
-        { w, h },
-        before?.choice ?? null,
-        near ? before.wide : null,
-      );
-      // the same drawing again: the same object, so that nothing is drawn again
-      const same =
-        before !== null &&
-        next.width === before.width &&
-        next.height === before.height &&
-        JSON.stringify(next.choice) === JSON.stringify(before.choice);
-      return {
-        of: given,
-        card: { w, h },
-        spreadFor: near && next.wide === before.wide ? was!.spreadFor : { w, h },
-        model: same ? before : next,
-      };
+    if (!sized) return;
+    if (was && was.of === given && was.card.w === w && was.card.h === h) return;
+    const before = was && was.of === given ? was.model : null;
+    // a card that has hardly changed (a scroll bar more or less) keeps the width its drawing is spread over
+    const near =
+      before !== null &&
+      Math.abs(w - was!.spreadFor.w) <= SPARE &&
+      Math.abs(h - was!.spreadFor.h) <= SPARE;
+    const next = layoutOneLine(
+      given.source,
+      { w, h },
+      before?.choice ?? null,
+      near ? before.wide : null,
+    );
+    // the same drawing again: the same object, so that nothing is drawn again
+    const same =
+      before !== null &&
+      next.width === before.width &&
+      next.height === before.height &&
+      JSON.stringify(next.choice) === JSON.stringify(before.choice);
+    take({
+      of: given,
+      card: { w, h },
+      spreadFor: near && next.wide === before.wide ? was!.spreadFor : { w, h },
+      model: same ? before : next,
     });
   }, [given, zoom]);
 
@@ -825,8 +870,8 @@ export function OneLine({
     });
     ro.observe(a);
     return () => ro.disconnect();
-    // `model`: a new drawing can bring or take the area's own scroll bars
-  }, [fit, measure, model]);
+    // not the drawing itself: the scroll bars it brings or takes change what the observer watches
+  }, [fit, measure]);
 
   const list = voltageAlarms;
   // the chosen alarm wherever newer ones have moved it; once it has left the list, the one now in its place
