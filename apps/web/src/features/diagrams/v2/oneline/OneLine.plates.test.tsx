@@ -12,9 +12,9 @@ vi.mock('@/design/faceplate', async (original) => {
   return {
     ...real,
     // counts the plates that are drawn again
-    SmallFaceplate: (props: Parameters<typeof real.SmallFaceplate>[0]) => {
+    OwnerMeter: (props: Parameters<typeof real.OwnerMeter>[0]) => {
       drawn.names.push(props.name);
-      return <real.SmallFaceplate {...props} />;
+      return <real.OwnerMeter {...props} />;
     },
   };
 });
@@ -56,12 +56,12 @@ afterEach(() => {
 });
 
 describe('faceplates in the one-line (FP-5)', () => {
-  it('draws the small plate of the drawing at every zoom, never the big component', () => {
+  it("draws the owner's meter at every zoom, never the big component", () => {
     const { container } = render(<OneLine {...base()} />);
     const look = () => unit(container, 'd-m1-1').getAttribute('data-size');
-    expect(look()).toBe('s');
+    expect(look()).toBe('owner');
     for (let i = 0; i < 5; i += 1) fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    expect(look()).toBe('s');
+    expect(look()).toBe('owner');
     expect(unit(container, 'd-m1-1').parentElement!.getAttribute('transform')).not.toContain(
       'scale',
     );

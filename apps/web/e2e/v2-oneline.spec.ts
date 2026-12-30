@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
+import { proportions } from './support/ownerProportions';
 
 // G1: the redesign one-line diagram (fixture mode: the mockup's plant, deterministic live values).
 const PAGE = '/diagrams/one-line?fixture=mockup&ui=v2';
@@ -31,8 +32,9 @@ function hoverTexts(svg: Locator) {
 /**
  * What lies where on screen, from the real boxes: every plate's three rows, every pair of things that overlap,
  * every wire that runs through a plate, a symbol or words, every plate and symbol that no wire reaches, every
- * value written outside a plate (but the bus titles and a transformer's rating), and the smallest letter and
- * digit in px. The lettering on the generator's screen is part of its picture: it only has to stay inside it.
+ * value written outside a plate (but the bus titles and a transformer's rating), and the smallest letter outside
+ * the meters and the smallest digit in px. The lettering on the generator's screen is part of its picture: it
+ * only has to stay inside it. Inside a meter the owner's drawing gives the sizes (support/ownerProportions).
  */
 function read(svg: Locator) {
   return svg.evaluate((el: SVGSVGElement) => {
@@ -257,7 +259,7 @@ function read(svg: Locator) {
         open.push(`${t.name}: no wire reaches it`);
     }
     const letters = [...el.querySelectorAll<SVGTextElement>('text')]
-      .filter((t) => words(t) && !t.closest('.dg-equipment'))
+      .filter((t) => words(t) && !t.closest('.fp, .dg-equipment'))
       .map((t) => ({
         px: parseFloat(getComputedStyle(t).fontSize) * t.getScreenCTM()!.d,
         of: words(t),
@@ -467,7 +469,7 @@ async function checkDrawing(svg: Locator, meters: number, when: string, named = 
   expect(got.busTitles.length, when).toBe(got.buses);
   expect(got.tags, when).toBe(named ? got.kinds.breaker : 0);
   expect.soft(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99 * small);
-  expect(got.digit, when).toBeGreaterThanOrEqual(11.9 * small);
+  expect(await proportions(svg), when).toEqual([]);
   await expect(svg.locator('.dg-field')).toHaveCount(0);
   // L and M are taken only where the whole tree is then on the card
   if (size !== 's') expect(await inCard(svg), when).toEqual({ out: [], right: 0, down: 0 });
