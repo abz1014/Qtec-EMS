@@ -1316,6 +1316,41 @@ describe('"no meter online" with a meter online', () => {
     expect(said(off, off, on(5, 396))[0]).toBe(unknown);
   });
 
+  const mute: MeterLive = { ...on(5), vll: null };
+
+  it.each([
+    ['with a main meter', mute],
+    ['without a main meter', null],
+  ])('is not said where every meter is online and sends no voltage: a bus %s', (_what, main) => {
+    expect(said(main, mute, mute)).toEqual([unknown, unknown]);
+    // the same drawing once more, to read its title and plates
+    const model = layoutOneLine(
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'u', parent: 'site', kind: 'supply' },
+        ...(main ? [{ id: 'um', parent: 'u', kind: 'meter' as const, total: true }] : []),
+        { id: 'a', parent: 'u', kind: 'area' },
+        { id: 'am', parent: 'a', kind: 'meter', total: true },
+        { id: 'f1', parent: 'a', kind: 'meter' },
+      ]),
+    );
+    const { container } = live1(
+      model,
+      new Map(model.meterDeviceIds.map((id) => [id, mute] as const)),
+    );
+    expect(container.querySelector('.dg-busname')!.textContent).toBe('Main bus, — V');
+    const states = [...container.querySelectorAll('[data-testid="faceplate"]')].map((p) =>
+      p.getAttribute('data-state'),
+    );
+    expect(states).toEqual(model.meterDeviceIds.map(() => 'live'));
+  });
+
+  it('is not said where one meter is online without a voltage and the rest are offline', () => {
+    expect(said(off, off, mute)).toEqual([unknown, unknown]);
+    expect(said(mute, off, off)[0]).toBe(unknown);
+    expect(said(null, mute, off)).toEqual([unknown, unknown]);
+  });
+
   it('stays where really no meter is online', () => {
     expect(said(null, off, off)).toEqual([none, none]);
     expect(said(off, off, off)).toEqual([none, none]);

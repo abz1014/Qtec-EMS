@@ -141,7 +141,7 @@ function build(shape: Shape, lines: Line[], states: State[]): HierarchyResponse 
   };
 }
 
-const reading = (online: boolean, kw: number, vll: number): MeterLive => ({
+const reading = (online: boolean, kw: number, vll: number | null): MeterLive => ({
   online,
   lastSeen: null,
   kw,
@@ -591,9 +591,9 @@ describe('a main meter directly under the site', () => {
  * Buses without a main meter, and areas: a utility (with or without a transformer) over an area in which an area
  * stands, and one feeder under the utility or under a generator on the same bus. The area has its own meter or none.
  */
-const FEEDER = ['0 V', '396 V', '0.6 V', 'lost'] as const;
-const AREA = ['396 V', '0 V', 'lost', 'none'] as const;
-const VOLTS = { '0 V': 0, '396 V': 396, '0.6 V': 0.6 } as const;
+const FEEDER = ['0 V', '396 V', '0.6 V', 'lost', 'no voltage'] as const;
+const AREA = ['396 V', '0 V', 'lost', 'none', 'no voltage'] as const;
+const VOLTS = { '0 V': 0, '396 V': 396, '0.6 V': 0.6, 'no voltage': null } as const;
 const FEEDER_SHAPES = ['utility', 'utility with a transformer', 'utility and generator'] as const;
 
 function feederPlant(shape: (typeof FEEDER_SHAPES)[number], own: boolean): HierarchyResponse {
@@ -624,11 +624,12 @@ function feederPlant(shape: (typeof FEEDER_SHAPES)[number], own: boolean): Hiera
 
 /** What is said of the meters `averaged`, with `onIt` every meter on the bus or in the area. */
 function saidOf(averaged: string[], onIt: string[], live: LiveMap) {
-  const read = (ids: string[]) =>
-    ids.map((id) => live.get(id)).flatMap((m) => (m?.online ? [m.vll!] : []));
+  const online = (ids: string[]) => ids.map((id) => live.get(id)).filter((m) => m?.online);
+  // a meter can be online and send no voltage
+  const read = (ids: string[]) => online(ids).flatMap((m) => (m!.vll === null ? [] : [m!.vll]));
   const values = read(averaged);
   if (!values.length) {
-    const any = read(onIt).length > 0;
+    const any = online(onIt).length > 0;
     return { volts: '—', hover: any ? 'Bus voltage: not known' : 'Bus voltage: no meter online' };
   }
   // 0 V, as written in whole volts, only where no meter on it reads as much as that

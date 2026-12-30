@@ -113,12 +113,12 @@ const writesZero = (v: number) => Math.round(v) === 0;
 /**
  * The one rule for what a bus or an area may not say; `onIt` is every meter drawn on it. An average that is written
  * "0 V" is given only while none of them reads a voltage; else it is not known (null with n > 0). And with no average
- * at all, "no meter online" (n = 0) stands only while none of them is online with a reading, 0 V included; else it is
- * not known too. Any other average is left as it is.
+ * at all, "no meter online" (n = 0) stands only while none of them is online, with or without a voltage reading; else
+ * it is not known too. Any other average is left as it is.
  */
 export function zeroOnlyIfDead(b: BusVoltage, onIt: readonly string[], live: LiveMap): BusVoltage {
   if (b.value === null) {
-    const online = b.n ? 0 : busVoltage(onIt, live).n;
+    const online = b.n ? 0 : [...new Set(onIt)].filter((id) => onlineOf(live, id)).length;
     return online ? { value: null, n: online } : b;
   }
   if (!writesZero(b.value)) return b;

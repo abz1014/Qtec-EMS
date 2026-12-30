@@ -84,6 +84,36 @@ describe('zeroOnlyIfDead', () => {
   });
 });
 
+describe('meters online without a voltage reading', () => {
+  const mute: MeterLive = { ...on(5, 0), vll: null };
+  const meters = live({ m: mute, f: mute, gone: off });
+  const unknown = (n: number) => ({ value: null, n });
+
+  it('are "not known", not "no meter online", on a bus or area without a main meter', () => {
+    const bv = zeroOnlyIfDead(busVoltage(['f'], meters), ['f', 'gone'], meters);
+    expect(bv).toEqual(unknown(1));
+    expect(busTitle(bv)).toBe('Bus voltage: not known');
+  });
+
+  it('are "not known" from every way out of a bus with main meters', () => {
+    // the main meter is the mute one; a load is; a source has no main meter; counted once
+    expect(mainsVoltage(['m'], meters)).toEqual(unknown(1));
+    expect(mainsVoltage(['gone'], meters, 0, ['f'])).toEqual(unknown(1));
+    expect(mainsVoltage(['m'], meters, 1, ['f', 'f'])).toEqual(unknown(2));
+  });
+
+  it('leave "no meter online" where none on it is online, and on an empty bus', () => {
+    for (const bv of [
+      mainsVoltage(['gone'], meters, 1, ['x']),
+      zeroOnlyIfDead(busVoltage(['gone'], meters), ['gone'], meters),
+      zeroOnlyIfDead(busVoltage([], meters), [], meters),
+    ]) {
+      expect(bv).toEqual(unknown(0));
+      expect(busTitle(bv)).toBe('Bus voltage: no meter online');
+    }
+  });
+});
+
 describe('mainsVoltage', () => {
   const none: MeterLive = { ...on(0, 0), vll: null };
   const at = (...v: (number | null | 'off')[]) => {
@@ -118,7 +148,9 @@ describe('mainsVoltage', () => {
   });
 
   it('is a dash without a reading, and never counts an offline or null meter', () => {
-    expect(at(null, 'off')).toEqual({ value: null, n: 0 });
+    // the meter without a reading is online, so n is not 0: "not known", not "no meter online"
+    expect(at(null, 'off')).toEqual({ value: null, n: 1 });
+    expect(at('off', 'off')).toEqual({ value: null, n: 0 });
     expect(at(396, null, 'off')).toEqual({ value: 396, n: 1 });
   });
 
