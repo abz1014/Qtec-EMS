@@ -1178,6 +1178,35 @@ describe('a colleague writes between our Save and its answer', () => {
     await refused(all, theirs);
   });
 
+  it('after that Reload the edit is a normal one again', async () => {
+    renderAt(`${A_PAGE}?ui=v2&edit=1`);
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    const old = items[A]!.doc;
+    await press('Move Alpha 2 up');
+    await saveHeld();
+    await press('Move Alpha 2 down');
+    beforeReread = next({ doc: old });
+    await release();
+    await refused(all, all);
+    await press('Reload');
+    await waitFor(() => expect(alerts()).toEqual([]));
+    // the draft equals what is stored: nothing is unsaved
+    expect(screen.getByText('Editing. Change gadgets below, then Save.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    expect(unloadStopped()).toBe(false);
+    // and a colleague's rename read now is taken over
+    next({ name: 'Their name' })(A);
+    await act(async () => {
+      await client.invalidateQueries();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    removeGadget('Alpha 2');
+    await press('Save');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts[2]).toMatchObject({ ifMatch: '4' });
+    expect(stored3()).toEqual(['Alpha 1', 'Alpha 3']);
+  });
+
   it('an unreadable answer with their content in the store: nothing is written over it', async () => {
     await savingA();
     removeGadget('Alpha 2');
