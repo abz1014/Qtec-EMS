@@ -16,6 +16,8 @@ export interface MeterShot {
   kw?: number;
   amps?: number;
   kwh?: number;
+  /** an active alarm, with the row it colours */
+  alarm?: { priority: 'high' | 'medium' | 'low'; tagKey: string };
 }
 
 export async function bundleOwnerMeter() {
@@ -27,10 +29,10 @@ export async function bundleOwnerMeter() {
     import { SmallFaceplate, SmallFaceplateDefs } from '${at('../../src/design/faceplate/SmallFaceplate.tsx')}';
     import { statusProps } from '${at('../../src/design/faceplate/text.ts')}';
     let root;
-    window.draw = ({ which, width, dx = 0, dy = 0, kw = 524.06, amps = 812.86, kwh = 9120.4 }) => {
+    window.draw = ({ which, width, dx = 0, dy = 0, kw = 524.06, amps = 812.86, kwh = 9120.4, alarm }) => {
       root ??= createRoot(document.getElementById('root'));
       const k = width / 128;
-      const meter = { ...statusProps({ state: 'live' }), name: 'Grid Incomer', kw, amps, kwh,
+      const meter = { ...statusProps({ state: 'live', alarm: alarm && { message: 'Alarm', ...alarm } }), name: 'Grid Incomer', kw, amps, kwh,
         energyLabel: 'This shift', notes: '', ghostId: 'g' };
       flushSync(() => root.render(
         h('svg', { width: Math.ceil(width) + 2, height: Math.ceil(85 * k) + 2, style: { '--dg-scale': k, display: 'block' } },
@@ -90,4 +92,135 @@ export async function bundleOwnerMeter() {
 export async function shoot(page: Page, shot: MeterShot): Promise<string> {
   await page.evaluate((s) => (window as never as { draw: (s: MeterShot) => void }).draw(s), shot);
   return (await page.locator('#root svg').screenshot()).toString('base64');
+}
+
+export interface Point {
+  row: 'p' | 'i' | 'e';
+  /** the point's brightest pixel, and the darkest one cannot avoid on the way from it to a digit, as shares of
+   * the way from the dark panel to a lit segment of the row */
+  peak: number;
+  dip: number;
+}
+
+/**
+ * Every decimal point of one drawing, read back from the picture. The point is told from the digits where `peak`
+ * is 0.7 or more and `dip` 0.45 or less.
+ */
+export async function points(page: Page, shot: MeterShot): Promise<Point[]> {
+  const png = await shoot(page, shot);
+  return page.evaluate(async (png) => {
+    const img = new Image();
+    img.src = `data:image/png;base64,${png}`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(img, 0, 0);
+    const px = g.getImageData(0, 0, c.width, c.height).data;
+    const lin = (v: number) =>
+      v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4;
+    const star = (r: number, gr: number, b: number) => {
+      const v = 0.2126 * lin(r) + 0.7152 * lin(gr) + 0.0722 * lin(b);
+      return v > 0.008856 ? 116 * Math.cbrt(v) - 16 : 903.3 * v;
+    };
+    const ground = star(0x0e, 0x15, 0x17);
+    const svg = document.querySelector('#root svg')!.getBoundingClientRect();
+    return [...document.querySelectorAll<SVGRectElement>('[data-part="point"]')].map((point) => {
+      const holder = point.parentElement as unknown as SVGGElement;
+      const row = holder.parentElement!.querySelector('[data-row]')!;
+      const fill = point.getAttribute('fill')!;
+      const rgb = [1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16));
+      const lit = star(rgb[0]!, rgb[1]!, rgb[2]!);
+      const share = (l: number) => (l - ground) / (lit - ground);
+      // the row's units on screen, from the place of the cell the point belongs to
+      const m = (row as SVGPathElement).getScreenCTM()!;
+      const cell = holder.transform.baseVal.getItem(0).matrix.e - 58;
+      const sx = (u: number) => m.a * (cell + u) + m.e - svg.x;
+      const sy = (u: number) => m.d * u + m.f - svg.y;
+      const r = point.getBoundingClientRect();
+      const box = { x0: r.x - svg.x, x1: r.right - svg.x, y0: r.y - svg.y, y1: r.bottom - svg.y };
+      const x0 = Math.floor(sx(10));
+      const x1 = Math.ceil(sx(115));
+      const y0 = Math.floor(sy(32 + 50));
+      const y1 = Math.ceil(Math.max(sy(32 + 101), box.y1));
+      const W = x1 - x0 + 1;
+      const H = y1 - y0 + 1;
+      const v = Array.from({ length: W * H }, (_, i) => {
+        const j = ((y0 + Math.floor(i / W)) * c.width + x0 + (i % W)) * 4;
+        return star(px[j]!, px[j + 1]!, px[j + 2]!);
+      });
+      /** the pixels whose middle lies in the rectangle */
+      const inside = (a: number, b: number, t: number, u: number) =>
+        v.flatMap((_, i) => {
+          const x = x0 + (i % W) + 0.5;
+          const y = y0 + Math.floor(i / W) + 0.5;
+          return x >= a && x <= b && y >= t && y <= u ? [i] : [];
+        });
+      // a point under two pixels wide may have no pixel's middle in it: take every pixel it touches
+      const inBox = inside(box.x0 - 0.5, box.x1 + 0.5, box.y0 - 0.5, box.y1 + 0.5);
+      const own = new Set(inside(box.x0, box.x1, box.y0, box.y1));
+      const brightest = (list: number[]) => list.reduce((a, b) => (v[b]! > v[a]! ? b : a));
+      // the digit before ends at 50.5 of its cell, the one after begins at 66.5
+      const feet = [
+        [sx(10), sx(50.5)],
+        [sx(66.5), sx(115)],
+      ].map(([a, b]) =>
+        brightest(inside(a!, b!, sy(32 + 56), sy(32 + 101)).filter((i) => !own.has(i))),
+      );
+      const top = brightest(inBox);
+      // widest path: the highest level at which the point and a digit are one patch of light
+      const join = (from: number, to: number) => {
+        const best = new Array<number>(W * H).fill(-1);
+        best[from] = v[from]!;
+        const todo = [from];
+        while (todo.length) {
+          let n = 0;
+          for (let j = 1; j < todo.length; j++) if (best[todo[j]!]! > best[todo[n]!]!) n = j;
+          const i = todo.splice(n, 1)[0]!;
+          if (i === to) return best[i]!;
+          for (const [ex, ey] of [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ]) {
+            const x = (i % W) + ex!;
+            const y = Math.floor(i / W) + ey!;
+            if (x < 0 || y < 0 || x >= W || y >= H) continue;
+            const next = y * W + x;
+            const level = Math.min(best[i]!, v[next]!);
+            if (level > best[next]!) {
+              best[next] = level;
+              todo.push(next);
+            }
+          }
+        }
+        return 0;
+      };
+      const peak = share(v[top]!);
+      const valley = share(Math.max(...feet.map((to) => join(top, to))));
+      return {
+        row: row.getAttribute('data-row') as 'p' | 'i' | 'e',
+        peak,
+        dip: peak > 0 ? Math.max(0, valley) / peak : 1,
+      };
+    });
+  }, png);
+}
+
+/** The worst of sixteen places between two pixels, over every point of the drawing. */
+export async function worstPoint(page: Page, shot: MeterShot) {
+  const got = { peak: 9, dip: 0, clear: 0, points: 0 };
+  for (const dx of [0, 0.25, 0.5, 0.75])
+    for (const dy of [0, 0.25, 0.5, 0.75]) {
+      const found = await points(page, { ...shot, dx, dy });
+      got.points = found.length;
+      for (const p of found) {
+        got.peak = Math.min(got.peak, +p.peak.toFixed(2));
+        got.dip = Math.max(got.dip, +Math.min(p.dip, 1).toFixed(2));
+      }
+      if (found.every((p) => p.peak >= 0.7 && p.dip <= 0.45)) got.clear += 1;
+    }
+  return got;
 }

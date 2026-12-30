@@ -1,9 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
-import { bundleOwnerMeter, shoot, type MeterShot } from './support/ownerMeter';
+import { bundleOwnerMeter, shoot, worstPoint, type MeterShot } from './support/ownerMeter';
 
-// The owner's one-line meter: compared with his own picture, pixel by pixel, and its decimal point measured.
+// The owner's one-line meter: compared with his own picture, pixel by pixel, and its decimal point.
 
 let open: (page: Page) => Promise<void>;
 test.beforeAll(async () => {
@@ -177,146 +177,74 @@ test("today's small plate does not pass that comparison", async ({ page }) => {
 
 // ---- the decimal point ----
 
-/**
- * The method of the point's spec: per row, `peak` is the point's brightest pixel and `valley` the darkest pixel
- * one cannot avoid on the way from it to a neighbouring digit, both as shares of the way from the dark panel to
- * a lit segment. The point is told from the digits where peak is 0.7 or more and valley / peak 0.45 or less.
- */
-async function point(page: Page, width: number, dx: number, dy: number) {
-  const png = await shoot(page, {
-    which: 'owner',
-    width,
-    dx,
-    dy,
-    kw: 145.65,
-    amps: 145.65,
-    kwh: 145.65,
-  });
-  return page.evaluate(
-    async ({ png, k, dx, dy }) => {
-      const img = new Image();
-      img.src = `data:image/png;base64,${png}`;
-      await img.decode();
-      const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      const g = c.getContext('2d', { willReadFrequently: true })!;
-      g.drawImage(img, 0, 0);
-      const px = g.getImageData(0, 0, c.width, c.height).data;
-      const lin = (v: number) =>
-        v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4;
-      const star = (r: number, gr: number, b: number) => {
-        const v = 0.2126 * lin(r) + 0.7152 * lin(gr) + 0.0722 * lin(b);
-        return v > 0.008856 ? 116 * Math.cbrt(v) - 16 : 903.3 * v;
-      };
-      const ground = star(0x0e, 0x15, 0x17);
-      const lit = star(0x5b, 0xf0, 0x7a);
-      const share = (l: number) => (l - ground) / (lit - ground);
-      return [0, 1, 2].map((row) => {
-        // the point of 145.65 belongs to the cell of the 5, the seventh of the nine
-        const cellX = 395 + 67 * 6;
-        const rowY = 148 + 166 * row + 32;
-        const sx = (u: number) => dx + u * k;
-        const sy = (u: number) => dy + u * k;
-        const x0 = Math.floor(sx(cellX + 20));
-        const x1 = Math.ceil(sx(cellX + 67 + 40));
-        const y0 = Math.floor(sy(rowY + 56));
-        const y1 = Math.ceil(sy(rowY + 104));
-        const W = x1 - x0 + 1;
-        const H = y1 - y0 + 1;
-        const v = Array.from({ length: W * H }, (_, i) => {
-          const j = ((y0 + Math.floor(i / W)) * c.width + x0 + (i % W)) * 4;
-          return star(px[j]!, px[j + 1]!, px[j + 2]!);
-        });
-        const inside = (a: number, b: number, t: number, u: number) =>
-          v.flatMap((_, i) => {
-            const x = x0 + (i % W);
-            const y = y0 + Math.floor(i / W);
-            // a pixel belongs where its middle is, or where it covers the place
-            return x + 1 > a && x < b && y + 1 > t && y < u ? [i] : [];
-          });
-        const brightest = (list: number[]) => list.reduce((a, b) => (v[b]! > v[a]! ? b : a));
-        // the point: a circle of r 6 around (58, 95) of its cell
-        const inBox = inside(sx(cellX + 54), sx(cellX + 62), sy(rowY + 91), sy(rowY + 99));
-        const top = brightest(inBox);
-        // the digit before ends at 50.5 of the cell; the one after begins at 66.5
-        const feet = [
-          brightest(inside(sx(cellX + 42), sx(cellX + 50), sy(rowY + 60), sy(rowY + 86))),
-          brightest(inside(sx(cellX + 72), sx(cellX + 103), sy(rowY + 56), sy(rowY + 104))),
-        ];
-        const join = (from: number, to: number) => {
-          const best = new Array<number>(W * H).fill(-1);
-          best[from] = v[from]!;
-          const todo = [from];
-          while (todo.length) {
-            let n = 0;
-            for (let j = 1; j < todo.length; j++) if (best[todo[j]!]! > best[todo[n]!]!) n = j;
-            const i = todo.splice(n, 1)[0]!;
-            if (i === to) return best[i]!;
-            for (const [ex, ey] of [
-              [1, 0],
-              [-1, 0],
-              [0, 1],
-              [0, -1],
-            ]) {
-              const x = (i % W) + ex!;
-              const y = Math.floor(i / W) + ey!;
-              if (x < 0 || y < 0 || x >= W || y >= H) continue;
-              const next = y * W + x;
-              const level = Math.min(best[i]!, v[next]!);
-              if (level > best[next]!) {
-                best[next] = level;
-                todo.push(next);
-              }
-            }
-          }
-          return 0;
-        };
-        const peak = share(v[top]!);
-        const valley = share(Math.max(...feet.map((to) => join(top, to))));
-        return { peak, dip: peak > 0 ? valley / peak : 1 };
-      });
-    },
-    { png, k: width / 1036, dx, dy },
-  );
+/** 0.7 to 3 of the plate's own size: 90 to 384 px of width. From 3 up the point is his circle. */
+const SCALES = [
+  0.7, 0.71, 0.75, 0.8, 0.86, 0.9, 0.95, 1, 1.1, 1.2, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 2.9,
+  3,
+];
+
+async function clear(page: Page, shot: MeterShot, what: string, count = 3) {
+  const got = await worstPoint(page, shot);
+  console.log(`point ${what}: peak ${got.peak} dip ${got.dip} clear ${got.clear}/16`);
+  expect.soft(got.points, `${what}: every row has its point`).toBe(count);
+  expect.soft(got.peak, `${what}: brightness of the point`).toBeGreaterThanOrEqual(0.7);
+  expect.soft(got.dip, `${what}: light between point and digit`).toBeLessThanOrEqual(0.45);
 }
 
-/** The worst of sixteen places between two pixels, per row P, I, E. */
-async function worst(page: Page, width: number) {
-  const rows = [0, 1, 2].map(() => ({ peak: 9, dip: 0, clear: 0 }));
-  for (const dx of [0, 0.25, 0.5, 0.75])
-    for (const dy of [0, 0.25, 0.5, 0.75])
-      (await point(page, width, dx, dy)).forEach((r, i) => {
-        const row = rows[i]!;
-        row.peak = Math.min(row.peak, +r.peak.toFixed(2));
-        row.dip = Math.max(row.dip, +Math.min(r.dip, 1).toFixed(2));
-        if (r.peak >= 0.7 && r.dip <= 0.45) row.clear += 1;
-      });
-  return rows;
-}
+const shotOf = (scale: number, more: Partial<MeterShot> = {}): MeterShot => ({
+  which: 'owner',
+  width: 128 * scale,
+  kw: 145.65,
+  amps: 145.65,
+  kwh: 145.65,
+  ...more,
+});
 
-/** 128 px is the meter at plate scale 100 %; 109, 96 and 90 px are 85, 75 and 70 %. */
-const WIDTHS = [90, 96, 109, 128, 160, 192, 224, 256, 288, 320, 384, 448, 512, 640, 768];
-
-test("the decimal point of the owner's drawing, for the record: from which width 145.65 is told", async ({
+test('145.65: the point is told from the digits on P, I and E, from 70 % to 300 %', async ({
   page,
 }) => {
   test.setTimeout(400_000);
   await open(page);
-  for (const width of WIDTHS) {
-    const rows = await worst(page, width);
-    console.log(
-      `point ${width} px: ${rows.map((r, i) => `${'PIE'[i]} peak ${r.peak} dip ${r.dip} clear ${r.clear}/16`).join('; ')}`,
+  for (const scale of SCALES) await clear(page, shotOf(scale), `145.65 at ${scale}`);
+});
+
+const OTHER: [string, Partial<MeterShot>][] = [
+  ['1 before and after the point', { kw: 1.11, amps: 11.1, kwh: 111.11 }],
+  ['8.8 and 0.00', { kw: 8.8, amps: 0, kwh: 88.88 }],
+  ['seven figures before the point', { kw: 1234567.89, amps: 1234567.89, kwh: 7777777.77 }],
+  ['negative', { kw: -145.65, amps: -0.07, kwh: -71.77 }],
+  ['red alarm row', { alarm: { priority: 'high', tagKey: 'p_total' } }],
+  ['amber alarm row', { alarm: { priority: 'medium', tagKey: 'i_avg' } }],
+];
+for (const [name, more] of OTHER)
+  test(`${name}: the point is as clear`, async ({ page }) => {
+    test.setTimeout(400_000);
+    await open(page);
+    for (const scale of [0.7, 0.75, 0.86, 1, 1.5, 2]) {
+      await clear(page, shotOf(scale, more), `${name} at ${scale}`);
+    }
+  });
+
+// On paper a unit of the diagram comes out at 0.55 to 1.1 of a CSS pixel. The sheet is vector; it is drawn here
+// with the print styles at two dots per CSS pixel (192 dpi), still coarser than any printer.
+test('on paper: the point is as clear', async ({ page }) => {
+  test.setTimeout(400_000);
+  await open(page);
+  await page.emulateMedia({ media: 'print' });
+  for (const paper of [0.55, 0.67, 0.75, 0.85, 1, 1.1])
+    await clear(page, shotOf(2 * paper), `print ${paper}`);
+});
+
+test('from 300 % up it is his circle: r 6 where he has it', async ({ page }) => {
+  await open(page);
+  for (const width of [384, 414.4, 640]) {
+    await shoot(page, shotOf(width / 128));
+    const got = await page.locator('[data-part="point"]').evaluateAll((all) =>
+      all.map((e) => {
+        const s = getComputedStyle(e);
+        return [s.width, s.height, s.x, s.y, s.rx];
+      }),
     );
-  }
-  for (const width of [90, 128, 192]) {
-    const png = await shoot(page, {
-      which: 'owner',
-      width,
-      kw: 145.65,
-      amps: 145.65,
-      kwh: 145.65,
-    });
-    writeFileSync(test.info().outputPath(`point-${width}.png`), Buffer.from(png, 'base64'));
+    expect(got).toEqual(Array.from({ length: 3 }, () => ['12px', '12px', '-6px', '-6px', '6px']));
   }
 });

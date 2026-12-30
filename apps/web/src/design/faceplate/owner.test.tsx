@@ -114,7 +114,7 @@ describe('the drawing of the owner', () => {
     expect(c.querySelectorAll('use[href="#g"]')).toHaveLength(3);
   });
 
-  it('lights the segments of the figures, right-aligned in the nine cells, the point a circle r 6', () => {
+  it('lights the segments of the figures, right-aligned in the nine cells, the point his circle r 6', () => {
     // "1.0": b and c of the eighth cell, six segments of the ninth; the point belongs to the eighth
     const got = ownerDigits('1.0');
     expect(got.d.startsWith('M910 42V76M910 88V122M941 36H971')).toBe(true);
@@ -122,7 +122,18 @@ describe('the drawing of the owner', () => {
     expect(got.points).toEqual([395 + 67 * 7 + 58]);
     const c = draw();
     const point = row(c, 'p').parentElement!.querySelector('[data-part="point"]')!;
-    expect([point.getAttribute('r'), point.getAttribute('cy')]).toEqual(['6', '127']);
+    // his circle: 12 by 12 with round corners of 6 around (58, 95) of the cell; faceplate.css enlarges it on a
+    // small drawing
+    expect(['x', 'y', 'width', 'height', 'rx'].map((a) => point.getAttribute(a))).toEqual([
+      '-6',
+      '-6',
+      '12',
+      '12',
+      '6',
+    ]);
+    expect(point.parentElement!.getAttribute('transform')).toBe(
+      `translate(${395 + 67 * 6 + 58} 127)`,
+    );
   });
 
   it('writes the words where the drawing has them', () => {

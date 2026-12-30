@@ -301,14 +301,19 @@ function Meter(props: OwnerMeterProps) {
                 strokeLinecap="round"
               />
               {points.map((cx) => (
-                <circle
-                  key={cx}
-                  data-part="point"
-                  cx={cx}
-                  cy={D.cells.y + D.cells.point.cy}
-                  r={D.cells.point.r}
-                  fill={fill}
-                />
+                // the drawing's point, a circle r 6; below 300 % faceplate.css draws it larger and lower
+                <g key={cx} transform={`translate(${cx} ${D.cells.y + D.cells.point.cy})`}>
+                  <rect
+                    className="om-point"
+                    data-part="point"
+                    x={-D.cells.point.r}
+                    y={-D.cells.point.r}
+                    width={2 * D.cells.point.r}
+                    height={2 * D.cells.point.r}
+                    rx={D.cells.point.r}
+                    fill={fill}
+                  />
+                </g>
               ))}
             </g>
           );
