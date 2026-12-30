@@ -15,7 +15,8 @@ import { tree } from './testTree';
 type Type = 'utility' | 'solar' | 'generator';
 type Spec = Parameters<typeof tree>[0][number];
 const STATES = ['none', 'retired', '396 V', '0 V', '3 V', 'lost', 'never'] as const;
-type State = (typeof STATES)[number];
+/** A main meter's state; 198 V, exactly half of 396 V, is tried in the site's meter only (time). */
+type State = (typeof STATES)[number] | '198 V';
 
 interface Source {
   id: string;
@@ -160,10 +161,15 @@ const loadLive = (l: { kw: number; v: number }, state: LoadState): MeterLive => 
 };
 
 /**
- * The loads decide only where no main meter shows a voltage and one reads 0: there they are tried at 0 V and lost too.
+ * The loads decide only where no main meter shows a high voltage and one reads 0 or 3 V: there they are tried at 0 V
+ * and lost too.
  */
-const loadStates = (mains: State[]): readonly LoadState[] =>
-  mains.includes('0 V') && !mains.includes('396 V') && !mains.includes('3 V') ? LOADS : [LOADS[0]];
+const loadStates = (mains: State[]): readonly LoadState[] => {
+  if (mains.includes('396 V') || mains.includes('198 V')) return [LOADS[0]];
+  if (mains.includes('0 V')) return LOADS;
+  // whether 3 V counts depends on what the loads read
+  return mains.includes('3 V') ? ['380 V', '0 V'] : [LOADS[0]];
+};
 
 /** The reading of a main meter in a state; a lost one still carries old figures, which must never show. */
 function mainLive(state: State, i: number): MeterLive | null {
@@ -171,6 +177,7 @@ function mainLive(state: State, i: number): MeterLive | null {
   if (state === '396 V') return reading(true, kw, 396);
   if (state === '0 V') return reading(true, kw, 0);
   if (state === '3 V') return reading(true, kw, 3);
+  if (state === '198 V') return reading(true, kw, 198);
   if (state === 'lost') return reading(false, 7777, 396);
   return null;
 }
@@ -178,9 +185,22 @@ function mainLive(state: State, i: number): MeterLive | null {
 const drawnMain = (state: State) => state !== 'none' && state !== 'retired';
 const one = (v: number) =>
   v.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const kwText = (values: number[]) =>
-  values.length ? `${one(values.reduce((a, b) => a + b, 0))} kW` : '—';
+/**
+ * Owner: a total is a dash as soon as one meter in it is lost, and says which, or how many; `bare` is a transformer in
+ * it that has no meter. A meter's name in these plants is its device id without the "d-".
+ */
+function totalText(devices: string[], live: LiveMap, bare?: string) {
+  if (!devices.length) return '—';
+  if (bare) return `— kW (no meter on ${bare})`;
+  const lost = devices.filter((d) => !live.get(d)?.online);
+  if (lost.length === 1) return `— kW (no reading from ${lost[0]!.slice(2)})`;
+  if (lost.length) return `— kW (no reading from ${lost.length} of ${devices.length} meters)`;
+  return `${one(devices.reduce((sum, d) => sum + live.get(d)!.kw!, 0))} kW`;
+}
 const volts = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+/** Owner: a meter that reads less than half of the highest one on the bus does not count; exactly half does. */
+const notLow = (values: number[], onBus: number[]) =>
+  values.filter((v) => v >= Math.max(0, ...onBus) / 2);
 const said = (values: number[]) =>
   `Bus voltage: avg of ${values.length} ${values.length === 1 ? 'meter' : 'meters'}: ${one(volts(values))} V`;
 
@@ -199,12 +219,17 @@ function expectedBus(bus: Line[], state: Map<Line, State>, live: LiveMap) {
     .map((m) => m!);
   if (!mains.length) {
     // no main meter on it: the feeders, with their sum
-    const v = below.map((m) => m.vll!);
-    const sum = ` · Sum: ${kwText(below.map((m) => m.kw!))}`;
+    const all = below.map((m) => m.vll!);
+    const v = notLow(all, all);
+    const loads = bus.flatMap((l) => l.loads.map((m) => m.device));
+    const sum = ` · Sum: ${totalText(loads, live)}`;
     return figure(v, `${v.length ? said(v) : 'Bus voltage: no meter online'}${sum}`);
   }
   const read = mains.map((l) => live.get(l.main)).filter((m) => m?.online);
-  const showing = read.map((m) => m!.vll!).filter((v) => v !== 0);
+  const showing = notLow(
+    read.map((m) => m!.vll!),
+    [...read, ...below].map((m) => m!.vll!),
+  ).filter((v) => v !== 0);
   if (showing.length) return figure(showing, said(showing));
   // 0 V needs every source's meter at 0 and nothing below that shows voltage
   const dead =
@@ -223,26 +248,25 @@ function expectedBus(bus: Line[], state: Map<Line, State>, live: LiveMap) {
 
 /** The hover total of a supply; null = it cannot be said. */
 function expectedTotal(s: Source, buses: Line[][], state: Map<Line, State>, live: LiveMap) {
-  const kw: number[] = [];
+  const meters: string[] = [];
+  let bare: string | undefined;
   for (const bus of buses)
     for (const line of bus.filter((l) => l.source === s)) {
       if (drawnMain(state.get(line)!)) {
         // the site's own meter measures the whole site: it is not the total of solar or a generator
         if (line.siteMain && s.type !== 'utility') return '—';
-        const m = live.get(line.main);
-        if (m?.online) kw.push(m.kw!);
+        meters.push(line.main);
         continue;
       }
       // without its own meter a line says what hangs from it only where no other source stands on the bus
       if (bus.filter((l) => l.source).length > 1) return '—';
       // Setup does not say that solar or a generator feeds the loose meters
       if (s.type !== 'utility' && line.loads.some((l) => l.device === 'd-free')) return '—';
-      for (const l of line.loads) {
-        const m = live.get(l.device);
-        if (m?.online) kw.push(m.kw!);
-      }
+      meters.push(...line.loads.map((l) => l.device));
+      // a transformer's line is called "supply/transformer"
+      if (!line.loads.length) bare ??= line.key.split('/')[1];
     }
-  return kwText(kw);
+  return totalText(meters, live, bare);
 }
 
 function diagram(model: OneLineModel, live: LiveMap, screenStale: boolean) {
@@ -445,7 +469,7 @@ describe('supplies, main meters and loads in every combination', () => {
  * main meter of its own; beside one that has, it is one more feeder of that supply; where every supply has a
  * transformer, it is the main meter of the meters under no supply.
  */
-const SITE_STATES = ['none', '396 V', '0 V', 'lost'] as const;
+const SITE_STATES = ['none', '396 V', '0 V', 'lost', '198 V'] as const;
 const OWN_STATES = ['none', '396 V', '0 V'] as const;
 
 /** Every kind of supply in every place. */
@@ -468,7 +492,7 @@ const ORDERS: Type[][] = [
 ];
 
 /**
- * Own main meters of the lines, and the site's. One line: all. Two or three: twelve rows (time), for every state a of
+ * Own main meters of the lines, and the site's. One line: all. Two or three: fifteen rows (time), for every state a of
  * the first and number s of the site's, the others are a + s and a + 2s: every pair of states occurs.
  */
 function siteCases(n: number): { own: State[]; site: State }[] {
@@ -571,7 +595,7 @@ describe('a main meter directly under the site', () => {
       // the site's state stands last
       for (let x = 0; x <= n; x += 1)
         for (let y = x + 1; y <= n; y += 1)
-          expect(new Set(rows.map((r) => `${r[x]} ${r[y]}`)).size).toBe(y === n ? 12 : 9);
+          expect(new Set(rows.map((r) => `${r[x]} ${r[y]}`)).size).toBe(y === n ? 15 : 9);
     }
     console.log(`site meter cases: ${ran} combinations in ${SITE_SHAPES.length} shapes`);
     expect(ran).toBe(
@@ -593,7 +617,9 @@ describe('a main meter directly under the site', () => {
  */
 const FEEDER = ['0 V', '396 V', '0.6 V', 'lost', 'no voltage'] as const;
 const AREA = ['396 V', '0 V', 'lost', 'none', 'no voltage'] as const;
-const VOLTS = { '0 V': 0, '396 V': 396, '0.6 V': 0.6, 'no voltage': null } as const;
+/** The second feeder is tried at exactly half of 396 V too; the others not (time). */
+const SECOND = [...FEEDER, '198 V'] as const;
+const VOLTS = { '0 V': 0, '396 V': 396, '198 V': 198, '0.6 V': 0.6, 'no voltage': null } as const;
 const FEEDER_SHAPES = ['utility', 'utility with a transformer', 'utility and generator'] as const;
 
 function feederPlant(shape: (typeof FEEDER_SHAPES)[number], own: boolean): HierarchyResponse {
@@ -627,7 +653,7 @@ function saidOf(averaged: string[], onIt: string[], live: LiveMap) {
   const online = (ids: string[]) => ids.map((id) => live.get(id)).filter((m) => m?.online);
   // a meter can be online and send no voltage
   const read = (ids: string[]) => online(ids).flatMap((m) => (m!.vll === null ? [] : [m!.vll]));
-  const values = read(averaged);
+  const values = notLow(read(averaged), read(onIt));
   if (!values.length) {
     const any = online(onIt).length > 0;
     return { volts: '—', hover: any ? 'Bus voltage: not known' : 'Bus voltage: no meter online' };
@@ -646,7 +672,7 @@ describe('buses without a main meter, and areas', () => {
     for (const am of AREA)
       for (const f of FEEDER)
         for (const g1 of FEEDER)
-          for (const g2 of FEEDER) {
+          for (const g2 of SECOND) {
             const states = { f, g1, g2, am };
             const live = new Map<string, MeterLive>();
             Object.entries(states).forEach(([id, state], i) => {
@@ -676,16 +702,18 @@ describe('buses without a main meter, and areas', () => {
             fault('buses', model.groups.length, 1);
             const bus = saidOf(['d-f', 'd-g1', 'd-g2'], ['d-f', 'd-g1', 'd-g2', 'd-am'], live);
             // the area's own total wins over what is inside it
-            const sum = (own ? ['d-f', 'd-am'] : ['d-f', 'd-g1', 'd-g2'])
-              .map((id) => live.get(id)!)
-              .flatMap((m) => (m.online ? [m.kw!] : []));
+            const sum = own ? ['d-f', 'd-am'] : ['d-f', 'd-g1', 'd-g2'];
             const key = model.groups[0]!.key;
             fault(
               'title voltage',
               / ([^ ]+) V$/.exec(q('.dg-busname')!.textContent!)?.[1],
               bus.volts,
             );
-            fault('bus hover', hover(`dg-bus-${key}`), `${bus.hover} · Sum: ${kwText(sum)}`);
+            fault(
+              'bus hover',
+              hover(`dg-bus-${key}`),
+              `${bus.hover} · Sum: ${totalText(sum, live)}`,
+            );
             fault(
               'area a',
               hover('dg-gv-a'),
@@ -696,7 +724,7 @@ describe('buses without a main meter, and areas', () => {
             if (ran % PAUSE === 0) await breathe();
           }
     for (const d of made.values()) d.view.unmount();
-    expect(ran).toBe(AREA.length * FEEDER.length ** 3);
+    expect(ran).toBe(AREA.length * FEEDER.length ** 2 * SECOND.length);
     expect(bad.slice(0, 8), `${bad.length} faults`).toEqual([]);
   });
 });

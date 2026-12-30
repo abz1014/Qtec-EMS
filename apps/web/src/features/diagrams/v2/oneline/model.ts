@@ -73,18 +73,19 @@ const onlineOf = (live: LiveMap, id: string): MeterLive | null => {
   return l && l.online ? l : null;
 };
 
-/** Sum of kW over the online meters of `ids`; null when none is online (shown as a dash). Ids are never repeated. */
+/**
+ * The total of the meters' power (owner decision): null as soon as one of them is offline or gives no kW, so that a
+ * lost value never counts as 0; null for no meter too. A meter listed twice counts once.
+ */
 export function sumKw(ids: readonly string[], live: LiveMap): number | null {
   let total = 0;
-  let n = 0;
-  for (const id of new Set(ids)) {
-    const l = onlineOf(live, id);
-    if (l && l.kw !== null) {
-      total += l.kw;
-      n += 1;
-    }
+  const meters = new Set(ids);
+  for (const id of meters) {
+    const kw = onlineOf(live, id)?.kw ?? null;
+    if (kw === null) return null;
+    total += kw;
   }
-  return n ? total : null;
+  return meters.size ? total : null;
 }
 
 export interface BusVoltage {
@@ -111,45 +112,36 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
 const writesZero = (v: number) => Math.round(v) === 0;
 
 /**
- * The one rule for what a bus or an area may not say; `onIt` is every meter drawn on it. An average that is written
- * "0 V" is given only while none of them reads a voltage; else it is not known (null with n > 0). And with no average
- * at all, "no meter online" (n = 0) stands only while none of them is online, with or without a voltage reading; else
- * it is not known too. Any other average is left as it is.
+ * The one voltage of a bus or an area (owner decisions): the average of `ids`, the meters that speak for it (the main
+ * meters of a bus, else what hangs from it). `onIt` is the other meters drawn on it: their readings are never averaged
+ * into it. A meter that reads less than half of the highest reading of all of them is left out; exactly half stays
+ * in. `unmetered` is given for a bus with main meters only: its sources without one.
+ *
+ * Missing is never dead. "0 V" stands only where no meter on it reads as much as 1 V, and, on a bus with main meters,
+ * every source has one and all of them read. Else, and where every meter of `ids` is left out, it is not known (null
+ * with n > 0); "no meter online" (n = 0) stands only while none of them is online, with or without a voltage reading.
  */
-export function zeroOnlyIfDead(b: BusVoltage, onIt: readonly string[], live: LiveMap): BusVoltage {
-  if (b.value === null) {
-    const online = b.n ? 0 : [...new Set(onIt)].filter((id) => onlineOf(live, id)).length;
-    return online ? { value: null, n: online } : b;
-  }
-  if (!writesZero(b.value)) return b;
-  const reads = onIt.some((id) => {
-    const v = onlineOf(live, id)?.vll;
-    return v != null && !writesZero(v);
-  });
-  return reads ? { value: null, n: b.n } : b;
-}
-
-/**
- * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none: a meter at exactly
- * 0 V, while another one reads something else. A fraction of a volt is not an exact 0 and is not left out: beside
- * others it pulls the average down (396, 396 and 0.3 give 264 V). Where the result would be written "0 V", it needs
- * EVERY source on the bus to have a main meter (`unmetered` counts those without one) and every one of them online,
- * and `zeroOnlyIfDead` over the main meters and `others` (all drawn below on the bus); else it is not known: missing
- * is never dead. The voltage of those others is never used as the bus's.
- */
-export function mainsVoltage(
+export function shownVoltage(
   ids: readonly string[],
   live: LiveMap,
-  unmetered = 0,
-  others: readonly string[] = [],
+  onIt: readonly string[],
+  unmetered?: number,
 ): BusVoltage {
-  const showing = ids.filter((id) => onlineOf(live, id)?.vll !== 0);
-  const rest = busVoltage(showing, live);
-  if (rest.value !== null && !writesZero(rest.value)) return rest;
-  const all = busVoltage(ids, live);
-  if (unmetered || all.n < new Set(ids).size)
-    return zeroOnlyIfDead({ value: null, n: all.n }, [...ids, ...others], live);
-  return zeroOnlyIfDead(rest.n ? rest : all, [...ids, ...others], live);
+  const all = [...new Set([...ids, ...onIt])];
+  const read = (id: string) => onlineOf(live, id)?.vll ?? null;
+  const highest = Math.max(0, ...all.map((id) => read(id) ?? 0));
+  const used = busVoltage(
+    ids.filter((id) => (read(id) ?? -1) >= highest / 2),
+    live,
+  );
+  if (used.value !== null && !writesZero(used.value)) return used;
+  const averaged = busVoltage(ids, live);
+  const dead =
+    used.value !== null &&
+    writesZero(highest) &&
+    (unmetered === undefined || (unmetered === 0 && averaged.n === new Set(ids).size));
+  if (dead) return used;
+  return { value: null, n: averaged.n || all.filter((id) => onlineOf(live, id)).length };
 }
 
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);
@@ -164,7 +156,10 @@ export function busTitle(b: BusVoltage): string {
 }
 
 export type BadgeLetter = 'H' | 'M' | 'L';
-/** The alarm a meter shows first: the highest priority, and among equals the one that started last. */
+/**
+ * The alarm a meter shows first: one that is still active before one that has ended; then the highest priority,
+ * and among equals the one that started last.
+ */
 export interface LeadingAlarm {
   id: string;
   priority: AlarmPriority;
@@ -192,6 +187,8 @@ const RANK: Record<string, number> = { low: 1, medium: 2, high: 3 };
 const LETTER: Record<string, BadgeLetter> = { high: 'H', medium: 'M', low: 'L' };
 
 const leads = (a: AlarmV2Dto, cur: LeadingAlarm): boolean => {
+  const running = Number(a.state === 'active') - Number(cur.state === 'active');
+  if (running !== 0) return running > 0;
   const d = (RANK[a.priority] ?? 0) - (RANK[cur.priority] ?? 0);
   return d > 0 || (d === 0 && Date.parse(a.startedAt) > Date.parse(cur.startedAt));
 };
@@ -215,7 +212,8 @@ const leadingOf = (a: AlarmV2Dto): LeadingAlarm => ({
 /**
  * Per meter badge, counted per AD-B3: an alarm counts while it is active (acknowledged or not) or returned to
  * normal and still unacknowledged; shelved ones and `info` do not. An alarm listed twice counts once. The badge
- * shows the priority of the leading alarm, which is the highest of the meter.
+ * shows the priority of the leading alarm: the highest among those still active, or, when none is, the highest of
+ * the meter. The count is of all of them.
  */
 export function meterBadgesAd3(
   items: readonly AlarmV2Dto[],

@@ -46,9 +46,7 @@ import { BREAKER, Breaker, Equipment, Transformer } from './symbols';
 import { plateData, shiftText, type PlateContext, type PlateData } from './plate';
 import {
   busTitle,
-  busVoltage,
-  mainsVoltage,
-  zeroOnlyIfDead,
+  shownVoltage,
   fmtKwText,
   fmtVoltText,
   sinceText,
@@ -286,7 +284,21 @@ const Diagram = memo(function Diagram({
   );
   // a screen that is not updating has no current figure: the hover texts give the names only
   const figures = screenStale ? NO_LIVE : live;
-  const kwOf = (ids: readonly string[]) => fmtKwText(sumKw(ids, figures));
+  /** A meter's name as its plate has it. */
+  const meterName = (id: string) => model.source.nodes.find((n) => n.deviceId === id)?.name ?? id;
+  /**
+   * A total as the hover text has it. Where it is a dash because a meter gives nothing, or because a transformer in it
+   * (`bare`) has no meter, it says so; with no meter at all it is a plain dash.
+   */
+  const kwOf = (ids: readonly string[], bare?: string) => {
+    const meters = [...new Set(ids)];
+    if (meters.length && bare !== undefined) return `— kW (no meter on ${bare})`;
+    const lost = meters.filter((id) => sumKw([id], figures) === null);
+    if (!lost.length) return fmtKwText(sumKw(meters, figures));
+    const from =
+      lost.length === 1 ? meterName(lost[0]!) : `${lost.length} of ${meters.length} meters`;
+    return `— kW (no reading from ${from})`;
+  };
   /**
    * A bus, with the hover text of its figures. It is thin, so a wider invisible line lies over it. One drop has no
    * length of bus: `hover` then says where that line lies.
@@ -319,10 +331,12 @@ const Diagram = memo(function Diagram({
    * The total of a supply, over all its transformers: a line's main meter, else what hangs from it. The latter says
    * nothing where another source shares the bus. Nor do meters that stand under the site say anything of solar or a
    * generator (Setup does not say that it feeds them), the site's main meter drawn as its own included. Then the whole
-   * total is a dash.
+   * total is a dash. So it is, by `kwOf`, while one of its meters gives nothing, or where one of its transformers has
+   * no meter.
    */
   const supplyKw = (s: HierarchyNode) => {
     const ids: string[] = [];
+    let bare: string | undefined;
     for (const g of model.groups) {
       const shared = g.branches.filter((b) => b.supply).length > 1;
       for (const b of g.branches.filter((o) => o.supply?.id === s.id)) {
@@ -333,9 +347,10 @@ const Diagram = memo(function Diagram({
         if ((!b.incomerDeviceId && shared) || (supplyKind(s) !== 'utility' && loose()))
           return fmtKwText(null);
         ids.push(...b.totalDeviceIds);
+        if (!b.totalDeviceIds.length) bare ??= b.transformer?.name;
       }
     }
-    return kwOf(ids);
+    return kwOf(ids, bare);
   };
 
   // the utility's temperature stands on the first supply drawn
@@ -469,7 +484,7 @@ const Diagram = memo(function Diagram({
           `dg-gv-${it.id}`,
           single ? null : `M${it.busX1} ${it.busY}H${it.busX2}`,
           single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
-          volts(zeroOnlyIfDead(busVoltage(it.busDeviceIds, live), metersIn(it.node), live)),
+          volts(shownVoltage(it.busDeviceIds, live, metersIn(it.node))),
           wiresOf(it.id),
         )}
       </g>
@@ -483,11 +498,11 @@ const Diagram = memo(function Diagram({
       ? mains
       : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
     const unmetered = g.branches.filter((b) => b.supply && !b.incomerDeviceId).length;
-    // every meter drawn on this bus, inside areas too: one that shows voltage forbids "0 V"
+    // every meter drawn on this bus, inside areas too: the highest reading of them all counts
     const onIt = g.items.flatMap((it) => (it.node.deviceId ? [it.node.deviceId] : []));
     const busV = mains.length
-      ? mainsVoltage(mains, live, unmetered, onIt)
-      : zeroOnlyIfDead(busVoltage(onBus, live), onIt, live);
+      ? shownVoltage(mains, live, onIt, unmetered)
+      : shownVoltage(onBus, live, onIt);
     // without a main meter's plate the hover text has the sum too
     const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
     return (

@@ -1,11 +1,11 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AlarmDto } from '@qtech-ems/contracts';
+import type { AlarmDto, AlarmV2Dto } from '@qtech-ems/contracts';
 import { layoutOneLine, SRC_MAX, MEASURES, type DiagramSize } from './layout';
 import { SMALL_PLATES } from '@/design/faceplate';
 import { litPath } from '@/design/faceplate/digits';
 const M = MEASURES.m;
-import type { LiveMap, MeterBadge, MeterLive } from './model';
+import { meterBadgesAd3, type LiveMap, type MeterBadge, type MeterLive } from './model';
 import { OneLine } from './OneLine';
 import { tree, twoBranch } from './testTree';
 
@@ -91,8 +91,8 @@ describe('OneLine', () => {
     expect(screen.getByTestId('dg-kw-d-m1-1').textContent).toBe('10.00 kW');
     expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
     expect(screen.getByTestId('dg-kw-d-inc1').textContent).toBe('60.00 kW');
-    // area: 10 + 20 (the offline meter adds nothing); bus V = (399 + 401) / 2 over the 2 online meters
-    expect(title('dg-gn-a1')).toBe('Area 1: 30.0 kW');
+    // area: its third meter is lost, so there is no total; bus V = (399 + 401) / 2 over the 2 online meters
+    expect(title('dg-gn-a1')).toBe('Area 1: — kW (no reading from Load 1.3)');
     expect(title('dg-gv-a1')).toBe('Bus voltage: avg of 2 meters: 400.0 V');
     // the incomer's plate shows its power: it is not said a second time at the bus
     expect(title('dg-bus-sup/x1')).toBe('Bus voltage: avg of 1 meter: 400.0 V');
@@ -108,7 +108,7 @@ describe('OneLine', () => {
       ]),
       tempC: null,
     });
-    expect(title('dg-gn-a1')).toBe('Area 1: —');
+    expect(title('dg-gn-a1')).toBe('Area 1: — kW (no reading from 3 of 3 meters)');
     expect(title('dg-gv-a1')).toBe('Bus voltage: no meter online');
     expect(title('dg-supply-sup')).toBe('Utility 11 kV: 60.0 kW');
   });
@@ -196,6 +196,50 @@ describe('OneLine', () => {
     expect(plate.classList.contains('off')).toBe(false);
     expect(plate.querySelector('[data-part="badge"]')?.textContent).toBe('H');
     expect(dead.querySelector('[data-part="badge"]')).toBeNull();
+  });
+
+  it('draws the plate by the alarm still active, not by a newer one that has ended', () => {
+    const alarm = (over: object) =>
+      ({
+        deviceId: 'd-m1-1',
+        level: '',
+        kind: 'threshold',
+        ruleType: 'threshold',
+        ruleName: 'Average current',
+        priority: 'high',
+        direction: 'high',
+        tagKey: 'i_avg',
+        unit: 'A',
+        threshold: 600,
+        lastValue: 636,
+        peakValue: 640,
+        acknowledgedAt: null,
+        ...over,
+      }) as unknown as AlarmV2Dto;
+    const active = alarm({ id: 'on', state: 'active', startedAt: '2026-12-03T08:00:00Z' });
+    const ended = alarm({ id: 'off', state: 'cleared', startedAt: '2026-12-03T11:00:00Z' });
+    const live = new Map([['d-m1-1', { ...on(10), iAvg: 636, currents: { i_avg: 636 } }]]);
+    const plate = (items: AlarmV2Dto[]) => {
+      const { container, unmount } = setup({ live, badges: meterBadgesAd3(items) });
+      const meter = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
+      const made = {
+        said: meter.querySelector('.dg-hit')!.getAttribute('aria-label')!,
+        digits: [...meter.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill')),
+      };
+      unmount();
+      return made;
+    };
+    const alone = plate([active]);
+    expect(plate([ended]).digits).not.toEqual(alone.digits);
+    for (const items of [
+      [active, ended],
+      [ended, active],
+    ]) {
+      const both = plate(items);
+      expect(both.said).toContain('Overcurrent 106%');
+      expect(both.said).not.toContain('not acknowledged');
+      expect(both.digits).toEqual(alone.digits);
+    }
   });
 
   it('opens the device page on click and on Enter', () => {
@@ -925,12 +969,9 @@ describe('a source that shows no voltage on the common bus', () => {
     expect(bus()).toEqual(two);
   });
 
-  it('still counts at a few volts', () => {
+  it('is left out at a few volts too, under half of the highest one', () => {
     const { bus } = draw(readings(on(60, 396), on(10, 396), on(0, 3)));
-    expect(bus()).toEqual({
-      name: 'Main LV bus, 265 V',
-      hover: 'Bus voltage: avg of 3 meters: 265.0 V',
-    });
+    expect(bus()).toEqual(two);
   });
 
   it('gives 0 V, not a dash, when every main meter shows 0 and no load shows voltage', () => {
@@ -1269,8 +1310,9 @@ describe('a bus without a main meter, and an area, at 0 V', () => {
     expect(said(396, [0, 0, 0])).toEqual({ name: 'Main bus, — V', bus: unknown, area: unknown });
   });
 
-  it('does not say 0 V for feeders that average to nothing while one of them reads', () => {
-    expect(said(0, [0.6, 0, 0])).toEqual({ name: 'Main bus, — V', bus: unknown, area: unknown });
+  it('takes the one feeder that reads: those under half of it are left out', () => {
+    const one = 'Bus voltage: avg of 1 meter: 0.6 V';
+    expect(said(0, [0.6, 0, 0])).toEqual({ name: 'Main LV bus, 1 V', bus: one, area: one });
   });
 
   it('says 0 V when every meter reads 0', () => {
@@ -1354,5 +1396,90 @@ describe('"no meter online" with a meter online', () => {
   it('stays where really no meter is online', () => {
     expect(said(null, off, off)).toEqual([none, none]);
     expect(said(off, off, off)).toEqual([none, none]);
+  });
+});
+
+describe('a total with a meter that gives nothing', () => {
+  const two = tree([
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply', name: 'Grid' },
+    { id: 't1', parent: 'u', kind: 'transformer', name: 'Transformer 1' },
+    { id: 't2', parent: 'u', kind: 'transformer', name: 'Transformer 2' },
+    { id: 'a', parent: 't1', kind: 'area', name: 'Spinning' },
+    { id: 'w', parent: 'a', kind: 'meter', name: 'Winder' },
+    { id: 'r', parent: 'a', kind: 'meter', name: 'Ring frame' },
+    { id: 'b', parent: 't2', kind: 'area', name: 'Weaving' },
+    { id: 'l', parent: 'b', kind: 'meter', name: 'Loom' },
+  ]);
+  const without = tree([
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply', name: 'Grid' },
+    { id: 't1', parent: 'u', kind: 'transformer', name: 'Transformer 1' },
+    { id: 't2', parent: 'u', kind: 'transformer', name: 'Transformer 2' },
+    { id: 'w', parent: 't1', kind: 'meter', name: 'Winder' },
+  ]);
+  const said = (plant: typeof two, meters: [string, MeterLive][]) => {
+    const model = layoutOneLine(plant);
+    const { unmount } = live1(model, new Map(meters));
+    const made = {
+      supply: title('dg-supply-u'),
+      area: plant === two ? title('dg-gn-a') : undefined,
+      sums: model.groups.map((g) => title(`dg-bus-${g.key}`)!.split(' · ')[1]),
+    };
+    unmount();
+    return made;
+  };
+  const all = (winder: MeterLive, ring = on(20), loom = on(5)): [string, MeterLive][] => [
+    ['d-w', winder],
+    ['d-r', ring],
+    ['d-l', loom],
+  ];
+
+  it('is a dash that names the one meter, for a supply, an area and a bus', () => {
+    expect(said(two, all(on(10)))).toEqual({
+      supply: 'Grid: 35.0 kW',
+      area: 'Spinning: 30.0 kW',
+      sums: ['Sum: 30.0 kW', 'Sum: 5.0 kW'],
+    });
+    // offline, or online without a kW reading
+    for (const winder of [off, { ...on(0), kw: null }])
+      expect(said(two, all(winder))).toEqual({
+        supply: 'Grid: — kW (no reading from Winder)',
+        area: 'Spinning: — kW (no reading from Winder)',
+        sums: ['Sum: — kW (no reading from Winder)', 'Sum: 5.0 kW'],
+      });
+  });
+
+  it('counts the meters where several give nothing', () => {
+    expect(said(two, all(off, on(20), off))).toEqual({
+      supply: 'Grid: — kW (no reading from 2 of 3 meters)',
+      area: 'Spinning: — kW (no reading from Winder)',
+      sums: ['Sum: — kW (no reading from Winder)', 'Sum: — kW (no reading from Loom)'],
+    });
+  });
+
+  it('is a dash where a transformer of the supply has no meter at all', () => {
+    expect(said(without, [['d-w', on(10)]]).supply).toBe('Grid: — kW (no meter on Transformer 2)');
+    expect(said(without, [['d-w', on(10)]]).sums).toContain('Sum: 10.0 kW');
+  });
+
+  it("keeps the utility's total from its own main meter while feeders are lost", () => {
+    const fed = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'u', parent: 'site', kind: 'supply', name: 'Grid' },
+      { id: 'um', parent: 'u', kind: 'meter', total: true, name: 'Main' },
+      { id: 'w', parent: 'u', kind: 'meter', name: 'Winder' },
+    ]);
+    const model = layoutOneLine(fed);
+    const { read } = live1(
+      model,
+      new Map([
+        ['d-um', on(60)],
+        ['d-w', off],
+      ]),
+    );
+    expect(title('dg-supply-u')).toBe('Grid: 60.0 kW');
+    read(new Map([['d-um', off]]));
+    expect(title('dg-supply-u')).toBe('Grid: — kW (no reading from Main)');
   });
 });
