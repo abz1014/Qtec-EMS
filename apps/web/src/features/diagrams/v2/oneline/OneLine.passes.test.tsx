@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { startTransition } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { plantOf, type PlantId } from '@/shared/api/mock/plants';
+import { breakerNames } from './labels';
 import { layoutOneLine } from './layout';
 import { OneLine } from './OneLine';
 
@@ -13,23 +14,34 @@ const practice = (id: PlantId) => ({
   retired: [],
 });
 
+// counted: it is worked out once for each drawing object
+vi.mock('./labels', async (original) => {
+  const real = await original<typeof import('./labels')>();
+  return { ...real, breakerNames: vi.fn(real.breakerNames) };
+});
+
 /** The card as jsdom cannot give it, and the observer called by hand. */
 let card = { w: 0, h: 0 };
+/** What the area's own scroll bars take of its room, inside the card. */
+let bars: () => number = () => 0;
 let resize = () => undefined as void;
+/** How often an observer was set up. */
+let watches = 0;
 const stub = () => {
-  for (const [name, of] of [
-    ['offsetWidth', 'w'],
-    ['clientWidth', 'w'],
-    ['offsetHeight', 'h'],
-    ['clientHeight', 'h'],
+  for (const [name, of, inner] of [
+    ['offsetWidth', 'w', false],
+    ['clientWidth', 'w', true],
+    ['offsetHeight', 'h', false],
+    ['clientHeight', 'h', true],
   ] as const)
     vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) {
-      return this.classList.contains('dg-area') ? card[of] + 4 : 0;
+      return this.classList.contains('dg-area') ? card[of] + 4 - (inner ? bars() : 0) : 0;
     });
   vi.stubGlobal(
     'ResizeObserver',
     class {
       constructor(cb: () => void) {
+        watches += 1;
         resize = cb;
       }
       observe() {}
@@ -72,6 +84,7 @@ const widthOf = () => document.querySelector('.dg-svg > svg')!.getAttribute('wid
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  bars = () => 0;
 });
 
 const LARGE = { w: 1574, h: 891 };
@@ -168,5 +181,84 @@ describe('a card that changes by a scroll bar’s size again and again', () => {
     show('20');
     const seen = Array.from({ length: 6 }, (_, i) => at({ w: 1070, h: 584 - 8 * i }));
     expect(new Set(seen).size).toBe(6);
+  });
+});
+
+/* each of these fails when one line of the measuring is left out */
+describe('what "Fit" measures', () => {
+  const CARD = { w: 1200, h: 700 };
+  const units = () => Number(viewBox()!.split(' ')[2]);
+  const scale = () => Number(widthOf()) / units();
+
+  it('is the same after a zoom that brought the area its own scroll bars', () => {
+    card = { ...CARD };
+    stub();
+    // as on the page: a drawing larger than the card has bars, which take from the room inside it
+    bars = () =>
+      Number(document.querySelector('.dg-svg > svg')?.getAttribute('width')) > card.w ? 15 : 0;
+    show('image');
+    const first = widthOf();
+    expect(scale()).toBeGreaterThanOrEqual(1);
+    press('Zoom in');
+    expect(bars()).toBe(15);
+    report();
+    press('Fit');
+    expect(widthOf()).toBe(first);
+  });
+
+  it('keeps the smaller room when a bar of the area’s own leaves again', () => {
+    card = { ...CARD };
+    stub();
+    show('image');
+    expect(scale()).toBeGreaterThanOrEqual(1);
+    const first = widthOf();
+    bars = () => 15;
+    report();
+    const less = widthOf();
+    expect(less).not.toBe(first);
+    bars = () => 0;
+    report();
+    expect(widthOf()).toBe(less);
+  });
+
+  it('keeps the smaller card for a shrunk drawing when a bar around it leaves again', () => {
+    card = { ...SMALL };
+    stub();
+    show('20');
+    expect(scale()).toBeLessThan(1);
+    const first = widthOf();
+    card = { w: SMALL.w, h: SMALL.h - 15 };
+    report();
+    const less = widthOf();
+    expect(less).not.toBe(first);
+    card = { ...SMALL };
+    report();
+    expect(widthOf()).toBe(less);
+  });
+
+  it('keeps the drawing object where a new card gives an equal drawing', () => {
+    // a drawing spread over the card's width is arranged anew for each card, so equal is not the same by itself
+    card = { ...CARD };
+    stub();
+    show('image');
+    const drawings = vi.mocked(breakerNames).mock.calls.length;
+    const first = viewBox();
+    // a little higher: a new card, for which the same drawing is arranged once more
+    card = { w: CARD.w, h: CARD.h + 10 };
+    report();
+    expect(viewBox()).toBe(first);
+    expect(vi.mocked(breakerNames).mock.calls.length).toBe(drawings);
+  });
+
+  it('sets up no other observer for another drawing: the effect does not follow the drawing', () => {
+    card = { ...SMALL };
+    stub();
+    show('20');
+    const seen = watches;
+    const first = viewBox();
+    card = { ...LARGE };
+    report();
+    expect(viewBox()).not.toBe(first);
+    expect(watches).toBe(seen);
   });
 });
