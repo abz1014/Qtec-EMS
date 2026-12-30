@@ -7,6 +7,8 @@
  * all of them plus a few percent of losses, so no parent is ever below the sum of its children.
  */
 
+import { PLANT } from './plants';
+
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const SITE_OFFSET = 5 * HOUR; // Asia/Karachi, no DST
@@ -51,8 +53,12 @@ function feederKwh(unit: number, hourStart: number): number {
   return (BASE_KW[unit] ?? 50) * shape(h) * (0.9 + 0.2 * rnd(hourStart / HOUR + unit)) * 0.9;
 }
 
+const PLANT_METERS = new Map(PLANT?.meters.map((m) => [m.unit, m]));
+
 /** What the unit's meter would read in that hour (the incomer: all feeders plus 3-5 % losses). */
 export function hourKwh(unit: number, hourStart: number): number {
+  const plant = PLANT_METERS.get(unit);
+  if (plant) return plant.kw * (0.996 + 0.008 * rnd(hourStart / HOUR + unit));
   if (unit !== INCOMER_UNIT) return feederKwh(unit, hourStart);
   const sum = FEEDER_UNITS.reduce((a, u) => a + feederKwh(u, hourStart), 0);
   return sum * (1.03 + 0.02 * rnd(hourStart / HOUR + 99));
@@ -68,7 +74,8 @@ export function setNoDataUnit(unit: number, on: boolean): void {
 /** When the unit's meter last reported (offline meters stop early). */
 export function lastSeenMs(unit: number, now: number): number {
   if (noData.has(unit)) return 0;
-  return unit === WORKSHOP_UNIT ? lastOccurrence(WORKSHOP_LOST_HOUR, now) : now;
+  const offline = unit === WORKSHOP_UNIT || PLANT_METERS.get(unit)?.online === false;
+  return offline ? lastOccurrence(WORKSHOP_LOST_HOUR, now) : now;
 }
 
 /** `now` rounded down to the minute, so two pages loaded seconds apart read the same numbers. */

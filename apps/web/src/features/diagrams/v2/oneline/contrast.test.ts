@@ -1,6 +1,9 @@
 // @vitest-environment node
+import { statusColour } from '@/design/faceplate';
+import { PLATE_COLOURS } from '@/design/faceplate/look';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SLD_COLOURS } from './symbols';
 
 /** WCAG 2.x relative luminance of #rrggbb. */
 function luminance(hex: string): number {
@@ -21,10 +24,37 @@ describe('one-line contrast', () => {
     expect(contrast('#8a929c', '#ffffff')).toBeLessThan(4.5); // the old colour failed
   });
 
-  it('offline kW text meets WCAG AA (4.5:1) on white', () => {
+  it('the words beside the wires and under the plates meet WCAG AA (4.5:1) on the white card', () => {
     const css = readFileSync(new URL('./oneline.css', import.meta.url), 'utf8');
-    const fill = /\.dg-kw\.off\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{6})/.exec(css)?.[1];
-    expect(fill).toBeDefined();
-    expect(contrast(fill!, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    // no shaded field behind an area, and the halo of the letters is the card's white
+    expect(css).not.toContain('dg-field');
+    expect(/\.dg-status\s*\{[^}]*stroke:\s*(#[0-9a-fA-F]{3,6})/.exec(css)![1]).toBe('#fff');
+    const inks = [
+      /\.dg-t\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{3})/.exec(css)![1]!.replace(/[0-9a-f]/gi, '$&$&'),
+      statusColour('lost'),
+      statusColour('never'),
+      statusColour('late'),
+      statusColour('alarm', 'high'),
+      statusColour('alarm', 'medium'),
+      statusColour('alarm', 'low'),
+    ];
+    for (const ink of inks) expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the lines under a supply or transformer meet AA on the white card', () => {
+    const css = readFileSync(new URL('./oneline.css', import.meta.url), 'utf8');
+    const ink = /\.dg-sub\s*\{[^}]*fill:\s*(#[0-9a-fA-F]{6})/.exec(css)![1]!;
+    expect(ink.toLowerCase()).toBe('#53606a');
+    expect(contrast(ink, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it('the green of a breaker stands out from the white card (3:1, a graphic)', () => {
+    const { fill, ring } = SLD_COLOURS.breaker.notMonitored;
+    expect(contrast(fill, '#ffffff')).toBeGreaterThanOrEqual(3);
+    expect(contrast(ring, '#ffffff')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the word at the lamp ("Live") meets AA on the case of the plate', () => {
+    expect(contrast(PLATE_COLOURS.status, PLATE_COLOURS.case)).toBeGreaterThanOrEqual(4.5);
   });
 });

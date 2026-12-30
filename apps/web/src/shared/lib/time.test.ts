@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { fmtOfflineLabel, fmtSiteDateTime, fmtSiteDay, fmtSiteTime } from './time';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  SITE_TZ,
+  fmtOfflineLabel,
+  fmtSince,
+  fmtSiteDateTime,
+  fmtSiteDay,
+  fmtSiteTime,
+} from './time';
 import { siteAxisLabel, buildLineOption, buildPalette } from '@/design/charts';
 import { niceAxis, formatTick } from '@/design/charts';
 import { tooltipFormatter } from '@/design/charts';
@@ -99,5 +106,82 @@ describe('fmtOfflineLabel', () => {
   it('names the time of the last reading otherwise', () => {
     const now = new Date('2026-12-02T12:00:00Z');
     expect(fmtOfflineLabel('2026-12-02T10:30:00Z', now)).toBe('Comm fail since 15:30');
+  });
+});
+
+describe('fmtSince with reused formatters', () => {
+  // The expressions fmtSince had before, written out.
+  const before = (iso: string | null | undefined, now: Date) => {
+    if (!iso) return 'unknown';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return 'unknown';
+    const sameDay =
+      d.toLocaleDateString('en-CA', { timeZone: SITE_TZ }) ===
+      now.toLocaleDateString('en-CA', { timeZone: SITE_TZ });
+    const t = d.toLocaleTimeString('en-GB', {
+      timeZone: SITE_TZ,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+    if (sameDay) return t;
+    const day = d.toLocaleDateString('en-GB', {
+      timeZone: SITE_TZ,
+      day: '2-digit',
+      month: 'short',
+    });
+    return `${day} ${t}`;
+  };
+  const at = (s: string) => new Date(s).getTime();
+  const nows = [
+    new Date('2026-12-02T12:00:00Z'),
+    new Date('2026-12-02T18:59:59.999Z'), // last instant of 2 Dec in site time
+    new Date('2026-12-02T19:00:00Z'), // site midnight
+    new Date('2026-12-31T18:59:59Z'),
+    new Date('2026-12-31T19:00:00Z'), // new year in site time
+    new Date(Number.NaN),
+  ];
+  const offsets = [0, 1, -1, 59_999, -60_000, 3_600_000, -3_600_000, 86_400_000, -86_400_000];
+  const times = [
+    ...nows.slice(0, 5).flatMap((n) => offsets.map((o) => new Date(n.getTime() + o).toISOString())),
+    ...Array.from({ length: 400 }, (_, i) =>
+      new Date(at('2025-11-01T00:00:00Z') + i * 97_654_321).toISOString(),
+    ),
+    '1969-12-31T23:59:59Z',
+    '0001-01-01T00:00:00Z',
+    '2026-12-03',
+    'not a date',
+    '',
+    null,
+    undefined,
+  ];
+
+  it('gives exactly the text the toLocale calls gave', () => {
+    for (const now of nows) {
+      for (const iso of times) {
+        expect(fmtSince(iso, now), `${iso} at ${now.getTime()}`).toBe(before(iso, now));
+      }
+    }
+  });
+
+  it('creates no new formatter on repeated calls', () => {
+    const now = new Date('2026-12-02T12:00:00Z');
+    fmtSince('2026-12-02T10:30:00Z', now);
+    const made = vi.spyOn(Intl, 'DateTimeFormat');
+    const locale = [
+      vi.spyOn(Date.prototype, 'toLocaleString'),
+      vi.spyOn(Date.prototype, 'toLocaleDateString'),
+      vi.spyOn(Date.prototype, 'toLocaleTimeString'),
+    ];
+    try {
+      for (let i = 0; i < 50; i++) {
+        fmtSince('2026-12-02T10:30:00Z', now); // same day
+        fmtSince('2026-11-30T10:30:00Z', now); // another day
+      }
+      expect(made).toHaveBeenCalledTimes(0);
+      for (const spy of locale) expect(spy).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

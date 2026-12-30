@@ -36,6 +36,15 @@ else {
     errors.push(`cannot read ${entry}.map to check for page-only queries: ${e.message}`);
   }
 }
+// the font licence (SIL OFL 1.1) is shipped with the fonts
+for (const f of ['OFL-Saira.txt', 'OFL-Inter.txt']) {
+  try {
+    if (!readFileSync(join(assets, f), 'utf8').includes('SIL OPEN FONT LICENSE'))
+      errors.push(`assets/${f} is not the licence text`);
+  } catch {
+    errors.push(`assets/${f} is missing from the build`);
+  }
+}
 for (const f of js) console.log(`${f}  ${kb(f)} kB`);
 if (errors.length) {
   console.error(errors.join('\n'));
