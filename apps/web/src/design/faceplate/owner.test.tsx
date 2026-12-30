@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PLATE_COLOURS as C } from './look';
@@ -11,7 +12,8 @@ import {
   ownerDigits,
   type OwnerMeterProps,
 } from './OwnerMeter';
-import { formatRow, hoverText, statusProps } from './text';
+import { UNIT_600 } from './ownerWidths';
+import { ariaLabel, formatRow, hoverText, statusProps } from './text';
 
 const D = OWNER_DRAWING;
 const alarm = (priority: 'high' | 'medium' | 'low', tagKey = 'p_total') => ({
@@ -100,8 +102,8 @@ describe('the drawing of the owner', () => {
     });
   });
 
-  // what he chose to have larger than in his zip (choice C, 2026-12-30)
-  it('holds the sizes and places of choice C', () => {
+  // what he chose to have other than in his zip (choice C, and his wishes after it, all 2026-12-30)
+  it('holds the sizes and places of what differs from his zip', () => {
     expect(OWNER_LARGER).toEqual({
       factor: 1.723,
       gap: 25.5,
@@ -111,17 +113,22 @@ describe('the drawing of the owner', () => {
       note: 64.8,
       nameY: 97,
       wordY: 90,
-      noteY: 155,
-      noteUnitBase: 86,
       partialY: 147,
-      point: { r: 12, cy: 115 },
+      // the point is 15 units and its gap 21
+      point: { r: 7.5, shift: 21 },
     });
   });
 
-  // Lower than 155 the letters stand on the lower edge of the label panel. The picture he approved has a light
-  // row under them, so "This shift" is held at the picture's own place; the unit above it gives the room instead.
-  it('holds "This shift" in the place of choice C, so that a light row stays under it', () => {
-    expect(part(draw(), 'energy-label')!.getAttribute('y')).toBe('155');
+  // jsdom lays nothing out: the sizes that faceplate.css gives the point are held as they are written
+  it('widens the gap by up to 13 units on a small drawing, never draws the point under 1.7 px, not on paper', () => {
+    const css = readFileSync('src/design/faceplate/faceplate.css', 'utf8').replace(/\s+/g, ' ');
+    expect(css).toContain(
+      '--om-extra: calc(1px * min(13, max(0, (0.93 - var(--dg-scale, 1)) * 123.08 - 3)));',
+    );
+    expect(css).toContain('--om-size: max(15px, 1.7 * 8.09375px / var(--dg-scale, 1));');
+    expect(css).toContain(
+      "@media print { .fp[data-size='owner'] { --om-extra: 0px; } .om-point { --om-size: 15px; rx: 7.5px; } }",
+    );
   });
 
   it('is 128 wide and 85 high, drawn in its own units under one scale', () => {
@@ -132,49 +139,140 @@ describe('the drawing of the owner', () => {
     );
   });
 
-  it('has the nine faint digits once, and three rows of them placed by <use>', () => {
+  const SHIFT = OWNER_LARGER.point.shift;
+  /** The segments of a path, one string each. */
+  const segments = (d: string) => d.match(/M[^M]+/g) ?? [];
+  /** The lit segments of a row: left of the point and the rest. A figure that lost a part is short of segments. */
+  const lit = (c: Element, key: string) =>
+    row(c, key).parentElement!.querySelector('[data-part="left"]')!.getAttribute('d')! +
+    row(c, key).getAttribute('d')!;
+  /** The unlit digits a row shows: left of its point and the rest. */
+  const unlit = (c: Element, key: string) => {
+    const use = row(c, key).parentElement!.querySelector('use')!;
+    const all = c.querySelectorAll(`defs ${use.getAttribute('href')!.replace('#', '#')} path`);
+    return [...all].map((p) => p.getAttribute('d')!);
+  };
+
+  it('has the faint digits once for each place of the point, and three rows of them placed by <use>', () => {
     const c = draw();
-    const ghosts = c.querySelector('defs #g')!;
-    expect(ghosts.getAttribute('d')!.match(/M/g)).toHaveLength(9 * 7);
-    expect(ghosts.getAttribute('stroke')).toBe('#182124');
-    expect(c.querySelectorAll('use[href="#g"]')).toHaveLength(3);
+    const all = [...c.querySelectorAll('defs g')];
+    // without a point, and with one after cell 0 to 7
+    expect(all.map((g) => g.id)).toEqual(['g', ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => `g-p${i}`)]);
+    for (const g of all) {
+      expect(segments([...g.children].map((p) => p.getAttribute('d')).join(''))).toHaveLength(
+        9 * 7,
+      );
+      expect(g.getAttribute('stroke')).toBe('#182124');
+    }
+    expect([...c.querySelectorAll('use')].map((u) => u.getAttribute('href'))).toEqual([
+      '#g-p6',
+      '#g-p6',
+      '#g-p6',
+    ]);
   });
 
-  it('lights the segments of the figures, right-aligned in the nine cells, the point 24 units wide', () => {
-    // "1.0": b and c of the eighth cell, six segments of the ninth; the point belongs to the eighth
+  it('lights the segments right-aligned in the nine cells, those left of the point moved by the gap', () => {
+    // "1.0": b and c of the eighth cell, moved; six segments of the ninth, where they were
     const got = ownerDigits('1.0');
-    expect(got.d.startsWith('M910 42V76M910 88V122M941 36H971')).toBe(true);
-    expect(got.d.match(/M/g)).toHaveLength(8);
-    expect(got.points).toEqual([395 + 67 * 7 + 58]);
+    expect(got.left).toBe(`M${910 - SHIFT} 42V76M${910 - SHIFT} 88V122`);
+    expect(got.d.startsWith('M941 36H971')).toBe(true);
+    expect(segments(got.d)).toHaveLength(6);
+    expect([got.at, got.points]).toEqual([7, [395 + 67 * 7 + 58 - SHIFT / 2]]);
+  });
+
+  it('writes all of a figure, each lit segment on an unlit one', () => {
+    const c = draw();
+    // 524.06: the segments of 5, 2, 4, 0 and 6
+    expect(segments(lit(c, 'p'))).toHaveLength(5 + 5 + 4 + 6 + 6);
+    for (const key of ['p', 'i', 'e']) {
+      const faint = unlit(c, key).join('');
+      for (const s of segments(lit(c, key))) expect(faint).toContain(s);
+    }
+    // the first of those two paths holds the cells left of the point, so that the two move together
+    expect(segments(unlit(c, 'p')[0]!)).toHaveLength(7 * 7);
+  });
+
+  it('puts a point of 15 units on the digits line, in the middle of the gap', () => {
     const c = draw();
     const point = row(c, 'p').parentElement!.querySelector('[data-part="point"]')!;
-    // 24 by 24 with round corners of 12 around (58, 115) of the cell, under the digits' feet; faceplate.css
-    // squares it on a small drawing
-    expect(['x', 'y', 'width', 'height', 'rx'].map((a) => point.getAttribute(a))).toEqual([
-      '-12',
-      '8',
-      '24',
-      '24',
-      '12',
-    ]);
-    expect(point.parentElement!.getAttribute('transform')).toBe(
-      `translate(${395 + 67 * 6 + 58} 127)`,
+    const at = point.parentElement!.getAttribute('transform')!;
+    const [x, y] = /translate\((\S+) (\S+)\)/.exec(at)!.slice(1).map(Number);
+    const n = (a: string) => Number(point.getAttribute(a));
+    expect(['width', 'height', 'rx'].map(n)).toEqual([15, 15, 7.5]);
+    // its lower edge is the digits' lower edge, its middle halfway between the moved digit and the next
+    expect(y! + n('y') + n('height')).toBe(D.cells.y + 96 + D.cells.stroke / 2);
+    expect([x! + n('x') + n('width') / 2, x]).toEqual([x, 395 + 67 * 6 + 58 - SHIFT / 2]);
+  });
+
+  it('moves nothing and draws no point without decimals or without a value', () => {
+    const whole = ownerDigits('812');
+    expect([whole.left, whole.points, whole.at]).toEqual(['', [], -1]);
+    expect(whole.d.startsWith(`M${395 + 67 * 6 + 10} 36H`)).toBe(true);
+    const c = draw({ kw: null, amps: null, kwh: null });
+    expect(c.querySelectorAll('[data-part="point"]')).toHaveLength(0);
+    for (const u of c.querySelectorAll('use')) expect(u.getAttribute('href')).toBe('#g');
+  });
+
+  it.each(['-99999.99', '10810.00', '1234567.89'])('keeps %s inside the dark panel', (text) => {
+    const got = ownerDigits(text);
+    const xs = segments(got.left + got.d).map((s) => Number(/M(\d+)/.exec(s)![1]));
+    // faceplate.css moves the left part up to 13 units further on a small drawing; strokes are 9 wide
+    expect(Math.min(...xs) - 13 - 4.5).toBeGreaterThan(358);
+    expect(Math.max(...xs) + 4.5).toBeLessThan(1003);
+  });
+
+  it('writes large P, I and E and small units in brackets, the E row like the others', () => {
+    const c = draw();
+    const unit = (key: string) => c.querySelector(`[data-unit="${key}"]`)!;
+    const letter = (key: string) => unit(key).previousElementSibling!;
+    expect(at(part(c, 'name')!)).toEqual([47, 97, 91.319, 700, '#ffffff']);
+    expect(at(part(c, 'live')!)).toEqual([944, 90, 55.136, 600, '#e8ecee']);
+    for (const [key, l, u] of [
+      ['p', 'P', '(kW)'],
+      ['i', 'I', '(A)'],
+      ['e', 'E', '(kWh)'],
+    ] as const) {
+      expect([letter(key).textContent, unit(key).textContent]).toEqual([l, u]);
+      expect(at(letter(key))).toEqual([70, 106, 93.7, 800, '#151c21']);
+      expect(at(unit(key))).toEqual([153, 106, 60, 600, '#4a545c']);
+    }
+    // a whole shift: no words under E
+    expect(part(c, 'energy-label')).toBeNull();
+    expect([...c.querySelectorAll('text')]).toHaveLength(8);
+  });
+
+  it('brackets every unit, each ending inside the label panel', () => {
+    for (const [over, units] of [
+      [{}, ['(kW)', '(A)', '(kWh)']],
+      [{ kw: 999999999.9, amps: 999999999.9, kwh: 999999999.9 }, ['(MW)', '(kA)', '(MWh)']],
+    ] as const) {
+      const words = [...draw(over).querySelectorAll('[data-unit]')];
+      expect(words.map((w) => w.textContent)).toEqual(units);
+      for (const w of words) {
+        const size = Number(w.getAttribute('font-size'));
+        expect(size).toBe(60);
+        expect(153 + (UNIT_600[w.textContent!]! * size) / 1000).toBeLessThanOrEqual(348);
+      }
+    }
+  });
+
+  it('writes "Shift, partial" under E only when data is missing, and says so', () => {
+    const c = draw({ energyLabel: 'Shift, partial' });
+    const unit = c.querySelector('[data-unit="e"]')!;
+    // "Shift, partial" has letters that hang below, so it stands a little higher than the drawing's place
+    expect(at(part(c, 'energy-label')!)).toEqual([70, 147, 49.117, 500, '#3a444c']);
+    expect([at(unit.previousElementSibling!)[1], at(unit)[1]]).toEqual([88, 88]);
+    expect(c.querySelector('title')!.textContent).toContain(', partial');
+    expect(ariaLabel({ ...base, energyLabel: 'Shift, partial' }, undefined, 2)).toContain(
+      ', partial',
     );
   });
 
-  it('writes the words at the sizes and places of choice C', () => {
-    const c = draw();
-    const unit = (key: string) => c.querySelector(`[data-unit="${key}"]`)!;
-    expect(at(part(c, 'name')!)).toEqual([47, 97, 91.319, 700, '#ffffff']);
-    expect(at(part(c, 'live')!)).toEqual([944, 90, 55.136, 600, '#e8ecee']);
-    expect(at(part(c, 'energy-label')!)).toEqual([70, 155, 64.8, 500, '#3a444c']);
-    expect(at(unit('p'))).toEqual([153, 106, 93.7, 600, '#4a545c']);
-    expect(at(unit('i'))).toEqual([153, 272 - 166, 93.7, 600, '#4a545c']);
-    // with a note under them the letter and unit stand higher
-    expect(at(unit('e'))).toEqual([153, 86, 93.7, 600, '#4a545c']);
-    // "Shift, partial" is longer, so smaller, and higher for the letters that hang below
-    const partial = part(draw({ energyLabel: 'Shift, partial' }), 'energy-label')!;
-    expect(at(partial)).toEqual([70, 147, 49.117, 500, '#3a444c']);
+  it('is read out in the same words as before: units without brackets', () => {
+    expect(ariaLabel(base, 'Open device page', 2)).toBe(
+      'Grid Incomer: Live. Power 524.06 kW, current 812.86 A, energy this shift 9,120.40 kWh. Open device page',
+    );
+    expect(draw().querySelector('title')!.textContent).not.toContain('(');
   });
 });
 
