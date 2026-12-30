@@ -1549,6 +1549,15 @@ describe('OneLine voltage alarm arrows', () => {
     expect(count()).toContain('Alarm 1 of 1');
   });
 
+  it('takes a newer alarm again once an arrow is back at the newest', () => {
+    const { rerender } = render(view([newest, older]));
+    press('Older voltage alarm');
+    press('Newer voltage alarm');
+    rerender(view([alarm('c', 'd-m1-3', '2026-12-03T16:30:00Z'), newest, older]));
+    expect(marked()).toBe('d-m1-3');
+    expect(count()).toContain('Alarm 1 of 3');
+  });
+
   it('shows the newest while nobody has pressed an arrow', () => {
     const { rerender } = render(view([older]));
     rerender(view([newest, older]));

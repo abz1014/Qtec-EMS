@@ -729,7 +729,7 @@ export function OneLine({
     : minScale;
   const scale = zoom ?? (shrunk ? least : Math.max(fitScale, minScale));
   const [tip, setTip] = useState<Tip | null>(null);
-  // the alarm an arrow chose, and its place then; null before any press: the newest is shown
+  // the alarm an arrow chose, and its place then; null before any press and back at the newest: the newest is shown
   const [chosen, setChosen] = useState<{ id: string; at: number } | null>(null);
   // presses of the alarm box's arrows, and the meter the last one brought into view. Only a press moves the drawing
   // to a marked meter: not a new alarm, not a live value
@@ -938,7 +938,7 @@ export function OneLine({
     if (!alarm) return;
     pressed.current = alarm.deviceId;
     goTo.current = true;
-    setChosen({ id: alarm.id, at: next });
+    setChosen(next === 0 ? null : { id: alarm.id, at: next });
     setPresses((n) => n + 1);
   };
   // a card of another size, or the navigator's own row, must not cut off the focused plate, or the meter an arrow
