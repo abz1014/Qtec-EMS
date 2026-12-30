@@ -78,12 +78,55 @@ describe('a drawing that is spread over the card', () => {
 
 /** The choices while a card takes turns between two sizes, each redraw given the choice on screen. */
 function turns(h: HierarchyResponse, a: Card, b: Card): string[] {
-  let previous: Choice | null = null;
-  return Array.from({ length: 8 }, (_, i) => {
-    previous = layoutOneLine(h, i % 2 ? b : a, previous).choice;
-    return key(previous);
-  });
+  const run = (asPage: boolean) => {
+    let previous: OneLineModel | null = null;
+    return Array.from({ length: 8 }, (_, i) => {
+      // the page says how wide the drawing on screen is spread, for a card that has hardly changed
+      const keep = asPage ? (previous?.wide ?? null) : undefined;
+      previous = layoutOneLine(h, i % 2 ? b : a, previous?.choice ?? null, keep);
+      return key(previous.choice);
+    });
+  };
+  const bare = run(false);
+  expect(run(true), 'as the page calls it').toEqual(bare);
+  return bare;
 }
+
+describe('a card that has moved by more than a scroll bar', () => {
+  const h = practice('30');
+  // 30 meters in the library-open card of a 1000 x 700 window, then of a 1366 x 650 one
+  const narrow = layoutOneLine(h, { w: 708, h: 520 }).choice;
+  const card = { w: 1074, h: 470 };
+
+  it('takes what a fresh opening takes, where nothing fits at 100 %', () => {
+    const fresh = key(layoutOneLine(h, card).choice);
+    expect(fresh).not.toBe(key(narrow));
+    expect(key(layoutOneLine(h, card, narrow, null).choice)).toBe(fresh);
+    // hardly changed: the one on screen stays, being no wider
+    expect(key(layoutOneLine(h, card, narrow, 0).choice)).toBe(key(narrow));
+    expect(key(layoutOneLine(h, card, narrow).choice)).toBe(key(narrow));
+  });
+
+  it('keeps its memory where the plant fits at 100 %', () => {
+    const large = { w: 2300, h: 1300 };
+    for (const size of ['m', 's'] as const) {
+      const previous: Choice = { size, head: 'stacked', rows: 3 };
+      expect(key(layoutOneLine(h, large, previous, null).choice)).toBe(
+        key(layoutOneLine(h, large, previous, 0).choice),
+      );
+    }
+  });
+
+  // `null` says "moved": no drawing may give it as its own width
+  it.each(PLANTS)('%s meters: every arrangement has a width spread over, a number', (_n, plant) => {
+    for (const o of all(plant, card)) expect(typeof o.wide).toBe('number');
+    for (const c of [{ w: 708, h: 520 }, card, { w: 1574, h: 891 }, { w: 2300, h: 1300 }]) {
+      const o = layoutOneLine(plant, c);
+      expect(typeof o.wide).toBe('number');
+      expect(typeof layoutOneLine(plant, c, o.choice, o.wide).wide).toBe('number');
+    }
+  });
+});
 
 describe('a card that changes by a scroll bar with each redraw', () => {
   it.each(PLANTS)(
