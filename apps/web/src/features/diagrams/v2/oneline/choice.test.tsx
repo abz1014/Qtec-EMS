@@ -177,6 +177,51 @@ describe('the arrangement on screen that "Fit" cannot show whole', () => {
   );
 });
 
+describe('the arrangement on screen where no arrangement can be shown whole', () => {
+  /** The diagram area with the library open, in windows of these sizes. */
+  const windows: Card[] = [
+    { w: 988, h: 540 },
+    { w: 1018, h: 620 },
+    { w: 1074, h: 470 },
+    { w: 1108, h: 720 },
+    { w: 1244, h: 550 },
+    { w: 1308, h: 580 },
+    { w: 1428, h: 720 },
+    { w: 1628, h: 900 },
+  ];
+
+  it('does not stick out to the right after another window size, 30 meters at 1366 x 768', () => {
+    const card = { w: 1074, h: 588 };
+    const h = PLANTS[2]![1];
+    for (const from of windows) {
+      const o = layoutOneLine(h, card, layoutOneLine(h, from).choice);
+      expect(o.width * FIT_MIN, `from ${from.w}x${from.h}`).toBeLessThanOrEqual(card.w);
+    }
+  });
+
+  it.each(PLANTS)(
+    '%s meters: comes to rest with a scroll bar coming and going',
+    (_n, h) => {
+      for (let w = 500; w <= 1700; w += 25)
+        for (let height = 300; height <= 800; height += 25) {
+          const card = { w, h: height };
+          if (shownAt(layoutOneLine(h, card), card) >= FIT_MIN) continue;
+          for (const other of [
+            { w: w - BAR, h: height },
+            { w: w + BAR, h: height },
+            { w, h: height - BAR },
+            { w, h: height + BAR },
+            { w: w - BAR, h: height - BAR },
+          ]) {
+            const seen = turns(h, card, other);
+            expect(new Set(seen.slice(2)).size, `${w}x${height} ${other.w}x${other.h}`).toBe(1);
+          }
+        }
+    },
+    150_000,
+  );
+});
+
 describe('the drawing on the page, in a card that changes by a scroll bar with each redraw', () => {
   let card: Card = { w: 0, h: 0 };
   let other: Card = { w: 0, h: 0 };

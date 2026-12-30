@@ -1596,6 +1596,8 @@ function largest(h: HierarchyResponse, card: Card): OneLineModel {
  * Where nothing fits at 100 %. The choice on screen stays unless another is shown larger even in a card `SPARE` px
  * smaller: so a card that changes by a scroll bar cannot make two choices take turns. One that "Fit" cannot show
  * whole (below `FIT_MIN`) does not stay where the best one can be: the window would get a bar that it need not have.
+ * Where neither can, it does not stay if it sticks out further to the right than the best one: hidden digits there
+ * are worse than a bar downwards.
  */
 function shrunkChoice(
   h: HierarchyResponse,
@@ -1605,8 +1607,15 @@ function shrunkChoice(
 ): OneLineModel {
   if (!previous) return best;
   const prev = arranged(h, previous, card.h);
-  if (shownAt(prev, card) < FIT_MIN && shownAt(best, card) >= FIT_MIN) return best;
+  const right = (o: OneLineModel) => Math.max(0, o.width * FIT_MIN - card.w);
   const less = { w: Math.max(1, card.w - SPARE), h: Math.max(1, card.h - SPARE) };
+  // a wider one that is whole by less than the margin does not replace one with nothing hidden at the right
+  const kept = right(prev) === 0 && best.width > prev.width && shownAt(best, less) < FIT_MIN;
+  if (shownAt(prev, card) < FIT_MIN && shownAt(best, card) >= FIT_MIN && !kept) return best;
+  if (shownAt(best, card) < FIT_MIN && right(prev) > right(best)) return best;
+  // nor does the margin lead to a wider one, unless that one fits the narrower card too
+  const wider = best.width > prev.width && best.width * FIT_MIN > card.w - SPARE;
+  if (shownAt(best, card) < FIT_MIN && wider) return prev;
   return shownAt(prev, card) >= shownAt(best, less) ? prev : best;
 }
 
