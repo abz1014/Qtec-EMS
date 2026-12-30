@@ -137,15 +137,24 @@ export async function points(page: Page, shot: MeterShot): Promise<Point[]> {
       const rgb = [1, 3, 5].map((i) => parseInt(fill.slice(i, i + 2), 16));
       const lit = star(rgb[0]!, rgb[1]!, rgb[2]!);
       const share = (l: number) => (l - ground) / (lit - ground);
-      // the row's units on screen, from the place of the cell the point belongs to
+      // the row's units on screen, from the place of the cell the point belongs to. The point stands in the middle of
+      // a gap widened by `shift`: the digit before it is that much further left, so its cell is found from the
+      // point's place (cells begin at 395, 67 apart, the unmoved point 58 into its cell)
       const m = (row as SVGPathElement).getScreenCTM()!;
-      const cell = holder.transform.baseVal.getItem(0).matrix.e - 58;
+      const at = holder.transform.baseVal.getItem(0).matrix.e;
+      const j = Math.floor((at - 395) / 67);
+      const shift = 2 * (395 + 67 * j + 58 - at);
+      // on a small drawing faceplate.css moves the digits left of the point further still
+      const left = holder.parentElement!.querySelector('[data-part="left"]')!;
+      const extra = left ? -new DOMMatrix(getComputedStyle(left).transform).e : 0;
+      const gap = shift + extra;
+      const cell = 395 + 67 * j - gap;
       const sx = (u: number) => m.a * (cell + u) + m.e - svg.x;
       const sy = (u: number) => m.d * u + m.f - svg.y;
       const r = point.getBoundingClientRect();
       const box = { x0: r.x - svg.x, x1: r.right - svg.x, y0: r.y - svg.y, y1: r.bottom - svg.y };
       const x0 = Math.floor(sx(10));
-      const x1 = Math.ceil(sx(115));
+      const x1 = Math.ceil(sx(115 + gap));
       const y0 = Math.floor(sy(32 + 50));
       const y1 = Math.ceil(Math.max(sy(32 + 101), box.y1));
       const W = x1 - x0 + 1;
@@ -165,10 +174,10 @@ export async function points(page: Page, shot: MeterShot): Promise<Point[]> {
       const inBox = inside(box.x0 - 0.5, box.x1 + 0.5, box.y0 - 0.5, box.y1 + 0.5);
       const own = new Set(inside(box.x0, box.x1, box.y0, box.y1));
       const brightest = (list: number[]) => list.reduce((a, b) => (v[b]! > v[a]! ? b : a));
-      // the digit before ends at 50.5 of its cell, the one after begins at 66.5
+      // the digit before ends at 50.5 of its cell, the one after begins at 66.5 and the gap's widening further on
       const feet = [
         [sx(10), sx(50.5)],
-        [sx(66.5), sx(115)],
+        [sx(66.5 + gap), sx(115 + gap)],
       ].map(([a, b]) =>
         brightest(inside(a!, b!, sy(32 + 56), sy(32 + 101)).filter((i) => !own.has(i))),
       );

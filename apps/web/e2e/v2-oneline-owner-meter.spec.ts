@@ -3,9 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { bundleOwnerMeter, shoot, worstPoint, type MeterShot } from './support/ownerMeter';
 
-// The owner's one-line meter: compared with his own pictures, pixel by pixel, and its decimal point. The drawing is
-// his zip; its name, status word, units, "This shift" and points are those of the larger version he approved after it
-// ("choice C"). Those parts are compared with that picture, each in its own box; everything else with the zip.
+// The owner's one-line meter: compared with pictures, pixel by pixel, and its decimal point. Three pictures:
+// - his zip's, for what is still as he drew it: frame, header band, teal line, panels, lamp, the digits right of the
+//   point;
+// - the picture of the larger version he approved after it ("choice C"), for the same parts and for the name and the
+//   status word;
+// - the picture of 2026-12-30, for what changed then: P, I, E and their units, no words under E, the point and the
+//   digits left of it.
 
 let open: (page: Page) => Promise<void>;
 test.beforeAll(async () => {
@@ -22,30 +26,34 @@ const CHOICE_C = readFileSync(
   fileURLToPath(new URL('./fixtures/owner-meter-choice-c.png', import.meta.url)),
 ).toString('base64');
 
+/**
+ * The same meter as drawn on 2026-12-30, 414 px wide: large P, I and E with small units in brackets, no "This
+ * shift", the point on the digits' line. The owner approved the look of 3edef2d6 with "Yes, use it"; the gap was then
+ * widened (S), and to the owner both look the same.
+ */
+const APPROVED = readFileSync(
+  fileURLToPath(new URL('./fixtures/owner-meter-approved-2026-12-30.png', import.meta.url)),
+).toString('base64');
+
 // ---- his pictures ----
 
 type Box = [number, number, number, number];
-/** The letters, in the drawing's units (1036 wide): his font is not ours, so their edges are compared. */
-const LETTERS: Record<string, Box> = {
-  P: [56, 190, 140, 268],
-  I: [56, 356, 140, 434],
-  E: [56, 504, 140, 576],
-};
-/** The only words that may differ from the zip: each is compared with the picture of choice C. */
-const LARGER: Record<string, Box> = {
-  name: [36, 22, 650, 122],
-  live: [830, 36, 952, 112],
-  kW: [150, 172, 352, 262],
-  A: [150, 338, 352, 428],
-  kWh: [150, 490, 352, 574],
-  'This shift': [62, 578, 352, 642],
-};
-/** The three decimal points, the zip's place and ours. */
-const POINTS: Record<string, Box> = {
-  'point P': [842, 268, 869, 309],
-  'point I': [842, 434, 869, 475],
-  'point E': [842, 600, 869, 641],
-};
+/** The boxes of one row, P, I and E lying 166 units apart. */
+const rows = (name: string, [x0, y0, x1, y1]: Box): [string, Box][] =>
+  ['P', 'I', 'E'].map((row, i) => [`${name} ${row}`, [x0, y0 + 166 * i, x1, y1 + 166 * i]]);
+/** What changed on 2026-12-30, in the drawing's units (1036 wide): compared with the picture of that day. */
+const CHANGED: Record<string, Box> = Object.fromEntries([
+  ...rows('letter', [56, 172, 148, 272]),
+  ...rows('unit', [150, 172, 352, 278]),
+  // from the panel's edge to the digit right of the point: the moved digits and the point
+  ...rows('digits left of the point', [362, 172, 861, 286]),
+  // where the zip and choice C have the point, hanging under the digits' feet
+  ...rows('old point', [838, 287, 872, 309]).slice(0, 2),
+  ['old point E', [838, 601, 872, 641]],
+  ['under E', [62, 610, 352, 642]],
+]);
+/** Larger than the zip and unchanged since choice C: compared with that picture. */
+const CHOICE: Record<string, Box> = { name: [36, 22, 650, 122], live: [830, 36, 952, 112] };
 
 interface Compared {
   /** share of the pixels outside the words that differ clearly */
@@ -54,14 +62,12 @@ interface Compared {
   lit: number;
   /** share of the frame's band, along the four edges, that differs at all clearly: its two colours are near */
   frame: number;
-  /** per letter: how far its left edge, top and bottom are from his, px */
-  words: Record<string, { left: number; top: number; bottom: number }>;
 }
 
-/** Compares our picture with the zip's, both 414 px wide, outside the parts that are choice C's. */
-function compare(page: Page, ours: string) {
+/** Compares two pictures of the meter, both 414 px wide, outside the boxes given. */
+function compare(page: Page, ours: string, picture: string, outside: Record<string, Box>) {
   return page.evaluate(
-    async ({ ours, his, words, larger }): Promise<Compared> => {
+    async ({ ours, picture, outside }): Promise<Compared> => {
       const read = async (data: string) => {
         const img = new Image();
         img.src = `data:image/png;base64,${data}`;
@@ -73,23 +79,14 @@ function compare(page: Page, ours: string) {
         g.drawImage(img, 0, 0);
         return g.getImageData(0, 0, c.width, c.height).data;
       };
-      const [a, b] = [await read(his), await read(ours)];
+      const [a, b] = [await read(picture), await read(ours)];
       const k = 414 / 1036;
-      const px = (all: typeof words) =>
-        Object.entries(all).map(
-          ([n, [x0, y0, x1, y1]]) =>
-            [
-              n,
-              Math.floor(x0 * k),
-              Math.floor(y0 * k),
-              Math.ceil(x1 * k),
-              Math.ceil(y1 * k),
-            ] as const,
-        );
-      const boxes = px(words);
-      const other = px(larger);
-      const within = (all: typeof boxes, x: number, y: number) =>
-        all.some(([, x0, y0, x1, y1]) => x >= x0 && x <= x1 && y >= y0 && y <= y1);
+      const boxes = Object.values(outside).map(([x0, y0, x1, y1]) => [
+        Math.floor(x0 * k),
+        Math.floor(y0 * k),
+        Math.ceil(x1 * k),
+        Math.ceil(y1 * k),
+      ]);
       const green = (d: Uint8ClampedArray, i: number) => d[i + 1]! > 140 && d[i]! < 170;
       let all = 0;
       let differ = 0;
@@ -100,14 +97,14 @@ function compare(page: Page, ours: string) {
       // the outermost pixels are the page around the meter
       for (let y = 2; y < 273; y++)
         for (let x = 2; x < 412; x++) {
-          if (within(other, x, y)) continue;
+          if (boxes.some(([x0, y0, x1, y1]) => x >= x0! && x <= x1! && y >= y0! && y <= y1!))
+            continue;
           const i = (y * 414 + x) * 4;
           const [ga, gb] = [green(a, i), green(b, i)];
           if (ga || gb) {
             lit += 1;
             if (ga !== gb) one += 1;
           }
-          if (within(boxes, x, y)) continue;
           all += 1;
           const apart = Math.max(...[0, 1, 2].map((c) => Math.abs(a[i + c]! - b[i + c]!)));
           if (apart > 64) differ += 1;
@@ -116,59 +113,19 @@ function compare(page: Page, ours: string) {
             if (apart > 14) off += 1;
           }
         }
-      /** The ink of a word: the pixels unlike the commonest colour of its box. */
-      const ink = (d: Uint8ClampedArray, [, x0, y0, x1, y1]: (typeof boxes)[number]) => {
-        const seen = new Map<string, number>();
-        for (let y = y0; y <= y1; y++)
-          for (let x = x0; x <= x1; x++) {
-            const i = (y * 414 + x) * 4;
-            const key = `${d[i]! >> 4},${d[i + 1]! >> 4},${d[i + 2]! >> 4}`;
-            seen.set(key, (seen.get(key) ?? 0) + 1);
-          }
-        const [ground] = [...seen].sort((p, q) => q[1] - p[1])[0]!;
-        const bg = ground.split(',').map((v) => Number(v) * 16 + 8);
-        const got = { left: 999, top: 999, bottom: -1 };
-        for (let y = y0; y <= y1; y++)
-          for (let x = x0; x <= x1; x++) {
-            const i = (y * 414 + x) * 4;
-            if (Math.max(...[0, 1, 2].map((c) => Math.abs(d[i + c]! - bg[c]!))) > 90) {
-              got.left = Math.min(got.left, x);
-              got.top = Math.min(got.top, y);
-              got.bottom = Math.max(got.bottom, y);
-            }
-          }
-        return got;
-      };
-      return {
-        geometry: differ / all,
-        lit: one / lit,
-        frame: off / rim,
-        words: Object.fromEntries(
-          boxes.map((box) => {
-            const [p, q] = [ink(a, box), ink(b, box)];
-            return [
-              box[0],
-              {
-                left: Math.abs(p.left - q.left),
-                top: Math.abs(p.top - q.top),
-                bottom: Math.abs(p.bottom - q.bottom),
-              },
-            ];
-          }),
-        ),
-      };
+      return { geometry: differ / all, lit: one / lit, frame: off / rim };
     },
-    { ours, his: HIS, words: LETTERS, larger: { ...LARGER, ...POINTS } },
+    { ours, picture, outside },
   );
 }
 
 /**
- * Compares the larger parts with the picture of choice C, each in its own box: how far the four edges of its ink
- * are apart (px) and the share of the box's pixels that differ clearly in brightness.
+ * Compares parts with a picture, each in its own box: how far the four edges of its ink are apart (px) and the share
+ * of the box's pixels that differ clearly in brightness.
  */
-function compareLarger(page: Page, ours: string) {
+function compareParts(page: Page, ours: string, picture: string, parts: Record<string, Box>) {
   return page.evaluate(
-    async ({ ours, picture, larger, points }) => {
+    async ({ ours, picture, parts }) => {
       const read = async (data: string) => {
         const img = new Image();
         img.src = `data:image/png;base64,${data}`;
@@ -198,7 +155,7 @@ function compareLarger(page: Page, ours: string) {
             }
         return got;
       };
-      const words = Object.entries(larger).map(([name, box]) => {
+      return Object.entries(parts).map(([name, box]) => {
         /** the ink: unlike the commonest brightness of the box */
         const ink = (d: Uint8ClampedArray) => {
           const seen = new Map<number, number>();
@@ -224,27 +181,32 @@ function compareLarger(page: Page, ours: string) {
           differ: differ / all,
         };
       });
-      // a point is below the digits' feet from row 102 of its row on; ours stands 9 units lower than the picture's
-      const dots = Object.entries(points).map(([name, box]) => {
-        const row = box[1]! - 268;
-        const foot = [box[0]!, 148 + row + 32 + 102, box[2]!, box[3]!];
-        const green = (d: Uint8ClampedArray) => edges(foot, (i) => d[i + 1]! > 140 && d[i]! < 170);
-        const [p, q] = [green(a), green(b)];
-        return {
-          name,
-          width: q[2]! - q[0]! + 1,
-          off: Math.max(
-            Math.abs(p[0]! - q[0]!),
-            Math.abs(p[2]! - q[2]!),
-            Math.abs(p[3]! + 9 * k - q[3]!),
-          ),
-        };
-      });
-      return { words, dots };
     },
-    { ours, picture: CHOICE_C, larger: LARGER, points: POINTS },
+    { ours, picture, parts },
   );
 }
+
+/** Everything that the three pictures say about one drawing of the meter. */
+async function judged(page: Page, png: string, zip: string) {
+  return {
+    zip: await compare(page, zip, HIS, { ...CHANGED, ...CHOICE }),
+    choice: await compare(page, png, CHOICE_C, CHANGED),
+    words: await compareParts(page, png, CHOICE_C, CHOICE),
+    changed: await compareParts(page, png, APPROVED, CHANGED),
+  };
+}
+
+const faultsOf = (got: Awaited<ReturnType<typeof judged>>) => [
+  ...(['zip', 'choice'] as const).flatMap((of) => [
+    ...(got[of].geometry > GEOMETRY ? [`${of}: geometry ${got[of].geometry.toFixed(4)}`] : []),
+    ...(got[of].lit > LIT ? [`${of}: lit ${got[of].lit.toFixed(3)}`] : []),
+    ...(got[of].frame > FRAME ? [`${of}: frame ${got[of].frame.toFixed(3)}`] : []),
+  ]),
+  ...[...got.words, ...got.changed].flatMap((w) => [
+    ...(w.off > PART_OFF ? [`${w.name}: edges ${w.off} px`] : []),
+    ...(w.differ > PART_DIFFER ? [`${w.name}: pixels ${w.differ.toFixed(3)}`] : []),
+  ]),
+];
 
 /** His picture places the meter between two pixels: the place of ours that agrees best. */
 async function best(page: Page, which: MeterShot['which']) {
@@ -252,7 +214,7 @@ async function best(page: Page, which: MeterShot['which']) {
   for (let dx = -1; dx <= 1; dx += 0.25)
     for (let dy = -1; dy <= 1; dy += 0.25) {
       const png = await shoot(page, { which, width: 414.4, dx, dy });
-      const got = await compare(page, png);
+      const got = await compare(page, png, HIS, { ...CHANGED, ...CHOICE });
       if (!found || got.geometry + got.lit < found.geometry + found.lit)
         found = { ...got, dx, dy, png };
     }
@@ -263,106 +225,72 @@ async function best(page: Page, which: MeterShot['which']) {
 const GEOMETRY = 0.002;
 const LIT = 0.1;
 const FRAME = 0.02;
-/** How far a letter's left edge, top and bottom may be from his, px of 414. */
-const WORD_OFF = 2;
-/** The larger parts against the picture of choice C: edges, px of 414, and pixels of the box that differ. */
-const LARGER_OFF = 1;
-const LARGER_DIFFER = 0.03;
-/**
- * Since the picture was made, the unit above "This shift" went 2 units up: their line boxes shared more than the QA
- * layout check allows. For the pixels it is moved back by that step from wherever it is drawn, so only a drawing
- * exactly that far from the picture matches it. "This shift" is where the picture has it, and is compared as drawn.
- */
-const MOVED = { unit: 2 };
-/** The word that is compared after the step back. */
-const STEPPED = ['kWh'];
+/** A part against its picture: edges, px of 414, and pixels of its box that differ. */
+const PART_OFF = 1;
+const PART_DIFFER = 0.03;
 
-test('his picture: panels, frame, teal line, P I E, cells, lit segments and lamp are where he has them', async ({
+/** The place of the zip's comparison, then the drawing as the other two pictures have it (at a whole pixel). */
+async function drawn(page: Page, change?: () => Promise<unknown>) {
+  const { dx, dy } = await best(page, 'owner');
+  await shoot(page, { which: 'owner', width: 414.4, dx, dy });
+  await change?.();
+  const zip = (await page.locator('#root svg').screenshot()).toString('base64');
+  await shoot(page, { which: 'owner', width: 414 });
+  await change?.();
+  return { zip, png: (await page.locator('#root svg').screenshot()).toString('base64') };
+}
+
+test('the meter is as in the three pictures: his zip, choice C, and that of 2026-12-30', async ({
   page,
 }) => {
   test.setTimeout(240_000);
   await open(page);
-  const got = await best(page, 'owner');
-  writeFileSync(test.info().outputPath('owner-meter-414.png'), Buffer.from(got.png, 'base64'));
-  console.log(
-    `owner meter: geometry ${(got.geometry * 100).toFixed(2)} % (limit ${GEOMETRY * 100}), lit ${(got.lit * 100).toFixed(1)} % (limit ${LIT * 100}), frame ${(got.frame * 100).toFixed(2)} % (limit ${FRAME * 100}), at ${got.dx},${got.dy}; words ${JSON.stringify(got.words)}`,
-  );
-  expect(got.geometry).toBeLessThanOrEqual(GEOMETRY);
-  expect(got.lit).toBeLessThanOrEqual(LIT);
-  expect(got.frame).toBeLessThanOrEqual(FRAME);
-  for (const [word, off] of Object.entries(got.words))
-    for (const [side, px] of Object.entries(off))
-      expect.soft(px, `${word}: ${side}`).toBeLessThanOrEqual(WORD_OFF);
-});
-
-test('the name, status word, units, "This shift" and points are as in the picture of choice C', async ({
-  page,
-}) => {
-  await open(page);
-  const png = await shoot(page, { which: 'owner', width: 414 });
-  const got = await compareLarger(page, png);
-  console.log(`choice C: ${JSON.stringify(got)}`);
-  await page.evaluate((moved) => {
-    const unit = document.querySelector('#root [data-unit="e"]')!;
-    unit.setAttribute('y', String(Number(unit.getAttribute('y')) + moved.unit));
-  }, MOVED);
-  const back = await compareLarger(
-    page,
-    (await page.locator('#root svg').screenshot()).toString('base64'),
-  );
-  const stepped = back.words.filter((w) => STEPPED.includes(w.name));
-  expect(stepped).toHaveLength(STEPPED.length);
-  console.log(`stepped back: ${JSON.stringify(stepped)}`);
-  for (const w of got.words) {
-    expect.soft(w.off, `${w.name}: edges`).toBeLessThanOrEqual(LARGER_OFF);
-    const { differ } = stepped.find((b) => b.name === w.name) ?? w;
-    expect.soft(differ, `${w.name}: pixels`).toBeLessThanOrEqual(LARGER_DIFFER);
-  }
-  for (const d of got.dots) {
-    expect.soft(d.off, `${d.name}: size and place`).toBeLessThanOrEqual(LARGER_OFF);
-    expect.soft(d.width, `${d.name}: width`).toBeGreaterThanOrEqual(9);
-  }
+  const { zip, png } = await drawn(page);
+  writeFileSync(test.info().outputPath('owner-meter-414.png'), Buffer.from(png, 'base64'));
+  const got = await judged(page, png, zip);
+  console.log(`owner meter: ${JSON.stringify(got)}`);
+  expect(faultsOf(got)).toEqual([]);
 });
 
 const ENLARGED: [string, string, Record<string, string>][] = [
   ...['P', 'I', 'E'].map((letter): [string, string, Record<string, string>] => [
     letter,
     letter,
-    { 'font-size': '72' },
+    { 'font-size': '108' },
   ]),
-  ['the digits', '[data-row]', { transform: 'translate(998 82) scale(1.08) translate(-998 -82)' }],
+  ['the units', '[data-unit]', { 'font-size': '72' }],
+  [
+    'the digits',
+    '[data-row], [data-part="left"]',
+    { transform: 'translate(998 82) scale(1.08) translate(-998 -82)' },
+  ],
   ['the frame', '[data-part="frame"]', { 'stroke-width': '14' }],
 ];
 
-test('P, I, E, the digits or the frame drawn larger do not pass the comparison', async ({
+test('P, I, E, units, digits or frame drawn larger do not pass the comparison', async ({
   page,
 }) => {
   test.setTimeout(400_000);
   await open(page);
-  const { dx, dy } = await best(page, 'owner');
   for (const [name, what, change] of ENLARGED) {
-    await shoot(page, { which: 'owner', width: 414.4, dx, dy });
-    const found = await page.evaluate(
-      ({ what, change }) => {
-        const all =
-          what.length === 1
-            ? [...document.querySelectorAll('#root text')].filter((t) => t.textContent === what)
-            : [...document.querySelectorAll(`#root ${what}`)];
-        for (const e of all) for (const [a, v] of Object.entries(change)) e.setAttribute(a, v);
-        return all.length;
-      },
-      { what, change },
-    );
+    let found = 0;
+    const { zip, png } = await drawn(page, async () => {
+      found = await page.evaluate(
+        ({ what, change }) => {
+          const all =
+            what.length === 1
+              ? [...document.querySelectorAll('#root text')].filter((t) => t.textContent === what)
+              : [...document.querySelectorAll(`#root ${what}`)];
+          for (const e of all) for (const [a, v] of Object.entries(change)) e.setAttribute(a, v);
+          return all.length;
+        },
+        { what, change },
+      );
+    });
     expect(found, name).toBeGreaterThan(0);
-    const png = (await page.locator('#root svg').screenshot()).toString('base64');
-    const got = await compare(page, png);
-    const passes =
-      got.geometry <= GEOMETRY &&
-      got.lit <= LIT &&
-      got.frame <= FRAME &&
-      Object.values(got.words).every((off) => Object.values(off).every((px) => px <= WORD_OFF));
-    console.log(`${name} larger: ${JSON.stringify(got)}`);
-    expect.soft(passes, name).toBe(false);
+    const got = faultsOf(await judged(page, png, zip));
+    console.log(`${name} larger: ${got.join('; ')}`);
+    expect.soft(got, name).not.toEqual([]);
     await open(page);
   }
 });
@@ -380,12 +308,30 @@ test("today's small plate does not pass that comparison", async ({ page }) => {
 
 // ---- the decimal point ----
 
-/** 0.7 to 3 of the plate's own size: 90 to 384 px of width. */
+/** 0.70 to 1.00 of the plate's own size at every hundredth, where the point is smallest, and on to 3. */
 const SCALES = [
-  0.7, 0.71, 0.75, 0.8, 0.86, 0.9, 0.95, 1, 1.1, 1.2, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 2.9,
+  ...Array.from({ length: 31 }, (_, i) => (70 + i) / 100),
+  1.05,
+  1.1,
+  1.15,
+  1.2,
+  1.25,
+  1.4,
+  1.5,
+  1.75,
+  2,
+  2.25,
+  2.5,
+  2.75,
+  2.9,
   3,
 ];
 
+/*
+ * The owner wished the point between the digits, on their lower line, "natural" (2026-12-30), where it had hung
+ * under their feet. There it is clear only with a gap widened for it, and wider still on a small drawing
+ * (faceplate.css). The demands are the old ones, at every scale: brightness 0.7, light between at most 0.45.
+ */
 async function clear(page: Page, shot: MeterShot, what: string, count = 3) {
   const got = await worstPoint(page, shot);
   console.log(`point ${what}: peak ${got.peak} dip ${got.dip} clear ${got.clear}/16`);
@@ -403,13 +349,20 @@ const shotOf = (scale: number, more: Partial<MeterShot> = {}): MeterShot => ({
   ...more,
 });
 
-test('145.65: the point is told from the digits on P, I and E, from 70 % to 300 %', async ({
-  page,
-}) => {
-  test.setTimeout(400_000);
-  await open(page);
-  for (const scale of SCALES) await clear(page, shotOf(scale), `145.65 at ${scale}`);
-});
+const FIGURES: [string, Partial<MeterShot>][] = [
+  ['145.65', {}],
+  ['145.65, 124.96, 10810.00', { amps: 124.96, kwh: 10810 }],
+  ['78.86, 1174.90, -99999.99', { kw: 78.86, amps: 1174.9, kwh: -99999.99 }],
+  ['1234567.89', { kw: 1234567.89, amps: 1234567.89, kwh: 1234567.89 }],
+];
+for (const [name, more] of FIGURES)
+  test(`${name}: the point is told from the digits on P, I and E, from 70 % to 300 %`, async ({
+    page,
+  }) => {
+    test.setTimeout(400_000);
+    await open(page);
+    for (const scale of SCALES) await clear(page, shotOf(scale, more), `${name} at ${scale}`);
+  });
 
 const OTHER: [string, Partial<MeterShot>][] = [
   ['1 before and after the point', { kw: 1.11, amps: 11.1, kwh: 111.11 }],
@@ -423,7 +376,7 @@ for (const [name, more] of OTHER)
   test(`${name}: the point is as clear`, async ({ page }) => {
     test.setTimeout(400_000);
     await open(page);
-    for (const scale of [0.7, 0.75, 0.86, 1, 1.5, 2]) {
+    for (const scale of [0.7, 0.75, 0.78, 0.82, 0.86, 0.92, 0.95, 0.99, 1, 1.5, 2]) {
       await clear(page, shotOf(scale, more), `${name} at ${scale}`);
     }
   });
@@ -438,18 +391,106 @@ test('on paper: the point is as clear', async ({ page }) => {
     await clear(page, shotOf(2 * paper), `print ${paper}`);
 });
 
-test("from 300 % up it is the picture's circle, under the digits' feet", async ({ page }) => {
+/** How far each row's digits left of the point are moved on top of the gap, in drawing units. */
+const extras = (page: Page) =>
+  page
+    .locator('[data-part="left"]')
+    .evaluateAll((all) => all.map((e) => -new DOMMatrix(getComputedStyle(e).transform).e));
+
+/** The points' middles, widths and lower edges, in drawing units. */
+const dots = (page: Page) =>
+  page.evaluate(() => {
+    const scaled = document.querySelector<SVGGElement>('[data-testid="faceplate"] > g')!;
+    const back = scaled.getScreenCTM()!.inverse();
+    return [...scaled.querySelectorAll('[data-part="point"]')].map((e) => {
+      const r = e.getBoundingClientRect();
+      const a = new DOMPoint(r.x, r.y).matrixTransform(back);
+      const b = new DOMPoint(r.right, r.bottom).matrixTransform(back);
+      return { x: (a.x + b.x) / 2, width: b.x - a.x, bottom: b.y };
+    });
+  });
+
+// 145.65: the point follows cell 6 (cells begin at 395, 67 apart). The gap is 21 units, and on a small drawing up to
+// 13 more; the point, 15 units and never under 1.7 screen px, stands in its middle on the digits' lower line.
+async function placed(page: Page, extra: number, size: number) {
+  const got = await dots(page);
+  expect(got).toHaveLength(3);
+  got.forEach((point, i) => {
+    expect(point.x).toBeCloseTo(395 + 67 * 6 + 58 - 21 / 2 - extra / 2, 0);
+    expect(point.width).toBeCloseTo(size, 0);
+    expect(point.bottom).toBeCloseTo(148 + 166 * i + 32 + 96 + 4.5, 0);
+  });
+  for (const moved of await extras(page)) expect(moved).toBeCloseTo(extra, 1);
+}
+
+test('the point is 15 units, on the digits line, in the middle of the gap', async ({ page }) => {
   await open(page);
-  for (const width of [384, 414.4, 640]) {
-    await shoot(page, shotOf(width / 128));
-    const got = await page.locator('[data-part="point"]').evaluateAll((all) =>
-      all.map((e) => {
-        const s = getComputedStyle(e);
-        return [s.width, s.height, s.x, s.y, s.rx];
-      }),
-    );
-    expect(got).toEqual(Array.from({ length: 3 }, () => ['24px', '24px', '-12px', '8px', '12px']));
+  await shoot(page, shotOf(8.09375));
+  await placed(page, 0, 15);
+  await shoot(page, shotOf(0.7));
+  await placed(page, 13, (1.7 * 8.09375) / 0.7);
+});
+
+test('on paper the gap is 21 and the point 15, whatever the screen showed', async ({ page }) => {
+  await open(page);
+  for (const scale of [0.7, 0.82, 1.2]) {
+    await page.emulateMedia({ media: 'screen' });
+    await shoot(page, shotOf(scale));
+    await page.emulateMedia({ media: 'print' });
+    await placed(page, 0, 15);
   }
+});
+
+// The unlit digits begin at 395 + 4 - 4.5 when nothing is moved; on 145.65 they are all of the row's `use`.
+test('at 70 % the unlit digits move with the lit ones', async ({ page }) => {
+  await open(page);
+  for (const [scale, extra] of [
+    [1, 0],
+    [0.7, 13],
+  ] as const) {
+    await shoot(page, shotOf(scale));
+    const left = await page.evaluate(() => {
+      const scaled = document.querySelector<SVGGElement>('[data-testid="faceplate"] > g')!;
+      const back = scaled.getScreenCTM()!.inverse();
+      return [...scaled.querySelectorAll('use')].map(
+        // the box is of the middle lines of the strokes, 9 units wide
+        (u) => new DOMPoint(u.getBoundingClientRect().left, 0).matrixTransform(back).x - 4.5,
+      );
+    });
+    expect(left).toHaveLength(3);
+    for (const x of left) expect(x).toBeCloseTo(395 + 4 - 4.5 - 21 - extra, 0);
+  }
+});
+
+// The widest figures, now up to 34 units further left. The dark panel begins at 358; letters and units end before it.
+test('-99999.99 and 1234567.89 stay in the dark panel, clear of letter and unit', async ({
+  page,
+}) => {
+  await open(page);
+  for (const value of [-99999.99, 1234567.89])
+    for (const scale of [0.7, 0.8, 1]) {
+      await shoot(page, shotOf(scale, { kw: value, amps: value, kwh: value }));
+      const got = await page.evaluate(() => {
+        const scaled = document.querySelector<SVGGElement>('[data-testid="faceplate"] > g')!;
+        const back = scaled.getScreenCTM()!.inverse();
+        const x = (px: number) => new DOMPoint(px, 0).matrixTransform(back).x;
+        // the boxes are of the middle lines of the strokes, 9 units wide
+        const first = (q: string) =>
+          Math.min(
+            ...[...scaled.querySelectorAll(q)].map((e) => x(e.getBoundingClientRect().left) - 4.5),
+          );
+        const words = [...scaled.querySelectorAll<SVGTextElement>('[data-unit]')].map(
+          (t) => t.getBBox().x + t.getBBox().width,
+        );
+        return { lit: first('[data-part="left"]'), unlit: first('use'), unit: Math.max(...words) };
+      });
+      console.log(
+        `${value} at ${scale}: lit ${(got.lit - 358).toFixed(1)}, unlit ${(got.unlit - 358).toFixed(1)} units inside the panel; ${(got.lit - got.unit).toFixed(1)} from the unit`,
+      );
+      expect(got.lit).toBeGreaterThan(358);
+      expect(got.unlit).toBeGreaterThan(358);
+      expect(got.unit).toBeLessThan(352);
+    }
 });
 
 // ---- nothing on the meter overlaps ----
@@ -469,6 +510,7 @@ const STATES: [string, Partial<MeterShot>][] = [
   ['medium alarm, a long name', { alarm: { ...high, priority: 'medium' }, name: LONG }],
   ['low alarm, a cut name', { alarm: { ...high, priority: 'low' }, name: CUT }],
   ['offline with an alarm', { state: 'lost', alarm: high, name: LONG }],
+  ['MW, kA and MWh', { kw: 999999999.9, amps: 999999999.9, kwh: 999999999.9 }],
   ['partial', { energyLabel: 'Shift, partial' }],
   ['offline, partial', { state: 'lost', energyLabel: 'Shift, partial', name: LONG }],
 ];
