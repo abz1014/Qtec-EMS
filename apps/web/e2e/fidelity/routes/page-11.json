@@ -6,16 +6,16 @@
     {
       "row": "DEV-045",
       "size": "1920x1080",
-      "maxMaskedPct": 6.6,
-      "maxUnmaskedPct": 6.6,
-      "note": "The one-line page follows the owner's own design, not the mockup (owner approved 2026-12-30); at most 0.5 points above what CI measured: 6.11 % masked, 6.12 % unmasked"
+      "maxMaskedPct": 7.3,
+      "maxUnmaskedPct": 7.3,
+      "note": "The one-line page follows the owner's own design, not the mockup, with the owner's meter, version C (owner approved this limit 2026-12-30); at most 0.5 points above what CI measured: 6.91 % masked, 6.92 % unmasked"
     },
     {
       "row": "DEV-045",
       "size": "1366x768",
-      "maxMaskedPct": 10.3,
-      "maxUnmaskedPct": 10.3,
-      "note": "The one-line page follows the owner's own design, not the mockup (owner approved 2026-12-30); at most 0.5 points above what CI measured: 9.81 % masked, 9.80 % unmasked"
+      "maxMaskedPct": 11.5,
+      "maxUnmaskedPct": 11.5,
+      "note": "The one-line page follows the owner's own design, not the mockup, with the owner's meter, version C (owner approved this limit 2026-12-30); at most 0.5 points above what CI measured: 11.03 % masked, 11.02 % unmasked"
     }
   ],
   "note": "G1 one-line diagram. The voltage alarm clock text differs by clock, so it is masked on both sides."

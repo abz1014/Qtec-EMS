@@ -11,7 +11,7 @@ import {
 } from 'react';
 import type { FocusEvent, KeyboardEvent, MouseEvent, ReactNode } from 'react';
 import type { AlarmDto, HierarchyNode } from '@qtech-ems/contracts';
-import { SmallFaceplate, SmallFaceplateDefs, ariaLabel, fitStatus } from '@/design/faceplate';
+import { OwnerMeter, OwnerMeterDefs, ariaLabel, fitStatus } from '@/design/faceplate';
 import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteDateTime } from '@/shared/lib/time';
@@ -95,7 +95,7 @@ const MeterPlate = memo(function MeterPlate(props: MeterPlateProps) {
   return (
     <g className={`dg-meter${dead ? ' off' : ''}${hl ? ' hl' : ''}`} data-device={deviceId}>
       <g transform={`translate(${x} ${y})`}>
-        <SmallFaceplate {...data} name={name} size={at.plate} deviceId={deviceId} />
+        <OwnerMeter {...data} name={name} deviceId={deviceId} />
       </g>
       {/* the link is the empty rectangle over the plate: its name is a sentence, not the letters drawn under it */}
       <rect
@@ -544,7 +544,7 @@ const Diagram = memo(function Diagram({
       data-highlight={highlightDeviceId ?? undefined}
     >
       <defs>
-        <SmallFaceplateDefs ghostId={ghostId} size={at.plate} />
+        <OwnerMeterDefs ghostId={ghostId} />
       </defs>
       {model.wires.map((w) => (
         <path key={w.key} className="dg-bus" d={w.d} />
