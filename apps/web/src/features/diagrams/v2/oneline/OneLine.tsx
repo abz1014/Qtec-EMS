@@ -770,9 +770,10 @@ export function OneLine({
     setRoom(last.current.room);
   }, [roomNow, zoom]);
 
+  /** False: this report of the card is not followed (see below), and "Fit" must not follow it either. */
   const measure = useCallback(() => {
     const a = area.current;
-    if (!a || given.empty) return;
+    if (!a || given.empty) return true;
     // the card's outer size, so that a bar of the drawing's own changes nothing (one around the card can: keepRoom);
     // and as if the voltage alarm box lay over it,
     // so that the box taking its own row changes nothing either
@@ -793,21 +794,21 @@ export function OneLine({
       const library = document.querySelector('.lib-collapsed') ? 'closed' : 'open';
       const cause = `${window.innerWidth} ${window.innerHeight} ${library} ${zoom}`;
       const t = last.current.taken;
-      const own =
+      const bar =
         t !== null &&
         t.of === given &&
         t.cause === cause &&
         Math.abs(w - t.card.w) <= SPARE &&
         Math.abs(h - t.card.h) <= SPARE;
       const size = `${w} ${h}`;
-      const back = own && (w !== t.card.w || h !== t.card.h) && t.seen.has(size);
-      if (back && t.back >= OWN_MAX) return;
+      const back = bar && (w !== t.card.w || h !== t.card.h) && t.seen.has(size);
+      if (back && t.back >= OWN_MAX) return false;
       last.current.taken = {
         of: given,
         cause,
         card: { w, h },
-        seen: (own ? t.seen : new Set<string>()).add(size),
-        back: (own ? t.back : 0) + (back ? 1 : 0),
+        seen: (bar ? t.seen : new Set<string>()).add(size),
+        back: (bar ? t.back : 0) + (back ? 1 : 0),
       };
     }
     if (own > 0) setNavRow(own);
@@ -828,10 +829,10 @@ export function OneLine({
           of: given,
           model: arrangeOneLine(given.source, was.model.choice, was.card.h, was.model.wide),
         });
-      return;
+      return true;
     }
-    if (!sized) return;
-    if (was && was.of === given && was.card.w === w && was.card.h === h) return;
+    if (!sized) return true;
+    if (was && was.of === given && was.card.w === w && was.card.h === h) return true;
     const before = was && was.of === given ? was.model : null;
     // a card that has hardly changed (a scroll bar more or less) keeps the width its drawing is spread over
     const near =
@@ -856,16 +857,19 @@ export function OneLine({
       spreadFor: near && next.wide === before.wide ? was!.spreadFor : { w, h },
       model: same ? before : next,
     });
+    return true;
   }, [given, zoom]);
 
   useLayoutEffect(() => {
-    measure();
-    fit();
+    // one decision for one report: what the drawing does not follow, the scale does not follow
+    const look = () => {
+      if (measure()) fit();
+    };
+    look();
     const a = area.current;
     if (!a || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
-      measure();
-      fit();
+      look();
       setAreaHeight(a.clientHeight);
     });
     ro.observe(a);
