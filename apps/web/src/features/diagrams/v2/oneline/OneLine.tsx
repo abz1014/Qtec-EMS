@@ -678,6 +678,8 @@ interface ZoomAnchor {
   y: number;
   /** The focused plate, which also has to stay wholly in view. */
   plate: Element | null;
+  /** Without one, on "100%": a main meter that was wholly in view, which has to stay so. */
+  main: Element | null;
 }
 
 interface Tip {
@@ -907,7 +909,18 @@ export function OneLine({
       // measured from the drawing itself, which stands centred when it is smaller than the card
       const u = (view.left + x - drawing.left) / scale;
       const v = (view.top + y - drawing.top) / scale;
-      anchor.current = { u, v, x, y, plate };
+      const main = model.branches
+        .map((b) => a.querySelector(`[data-device="${b.incomerDeviceId}"] .dg-hit`))
+        .find((e) => {
+          // only "100%": a + or - keeps the middle of the card, also where that cuts the main meter
+          if (next !== 1) return false;
+          const r = !plate && e?.getBoundingClientRect();
+          const [right, bottom] = [view.left + a.clientWidth, view.top + a.clientHeight];
+          return (
+            r && r.left >= view.left && r.right <= right && r.top >= view.top && r.bottom <= bottom
+          );
+        });
+      anchor.current = { u, v, x, y, plate, main: main ?? null };
     }
     setZoom(next);
   };
@@ -923,6 +936,9 @@ export function OneLine({
     a.scrollTop += drawing.top + at.v * scale - view.top - at.y;
     // a plate near an edge grows over it: in by what is missing
     if (at.plate) showPlate(a, at.plate);
+    // the main meter too, where the card can hold it: it may stand beside the middle that is kept
+    const r = at.main?.getBoundingClientRect();
+    if (r && r.width <= a.clientWidth && r.height <= a.clientHeight) showPlate(a, at.main!);
   }, [scale]);
 
   // the navigator must never cover a label or a plate: if it would, it takes its own row for good

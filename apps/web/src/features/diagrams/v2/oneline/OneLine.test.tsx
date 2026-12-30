@@ -1213,6 +1213,58 @@ describe('a plate with the focus stays in view', () => {
   });
 });
 
+describe('a zoom keeps the main meter in view', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /**
+   * The area is 300 x 300 px. After "+" the drawing is at 125 % and the first main meter (130 x 80) stands at `from`
+   * px; `button` leads to another size, where it stands at `to` px, `wide` px wide; in both less what is scrolled.
+   * Returns how far its right side is past the area's after that, and what was scrolled.
+   */
+  const past = (from: number, to: number, wide = 130, button = '100%') => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const rect = (x: number, y: number, w: number, h: number) =>
+        ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h }) as DOMRect;
+      if (this.classList.contains('dg-area')) return rect(0, 0, 300, 300);
+      if (!this.classList.contains('dg-hit') || !this.closest('[data-device="d-inc1"]'))
+        return rect(0, 0, 0, 0);
+      const svg = document.querySelector('.dg-svg > svg')!;
+      const size =
+        Number(svg.getAttribute('width')) / Number(svg.getAttribute('viewBox')!.split(' ')[2]);
+      const before = Math.abs(size - 1.25) < 0.001;
+      const left = (before ? from : to) - document.querySelector('.dg-area')!.scrollLeft;
+      return rect(left, 50, before ? 130 : wide, 80);
+    });
+    const { unmount } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    const by = document.querySelector('[data-device="d-inc1"] .dg-hit')!;
+    const right = by.getBoundingClientRect().right - 300;
+    const scrolled = document.querySelector('.dg-area')!.scrollLeft;
+    unmount();
+    vi.restoreAllMocks();
+    return { right, scrolled };
+  };
+
+  it('brings it back on "100%" by what was cut, and only one that was wholly in view and fits', () => {
+    expect(past(100, 250).right).toBe(0);
+    // cut before the zoom: the zoom keeps its own point and nothing more
+    const own = past(250, 260).scrolled;
+    // still whole after the zoom: not moved either
+    expect(past(100, 120).scrolled).toBe(own);
+    // wider than the area after the zoom: not moved for it
+    expect(past(100, 250, 320).scrolled).toBe(own);
+    // "Zoom in" to another size cuts it and does not move it: the middle of the card is what stays
+    const plus = past(100, 250, 130, 'Zoom in');
+    expect(plus.right).toBeGreaterThan(0);
+    expect(plus.scrolled).toBe(past(250, 250, 130, 'Zoom in').scrolled);
+  });
+});
+
 describe('meters below the main meter of a bus at 0 V', () => {
   it.each([
     ['inside an area in an area', 'b'],
