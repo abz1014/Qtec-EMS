@@ -10,6 +10,7 @@ import { ThemeProvider } from '@/app/theme';
 import '@/app/shell/LibraryV2';
 import '@/features/dashboards/v2/DashboardEntry';
 import '@/features/dashboards/edit/GadgetEditForm';
+import { saveNoticeStore } from '@/shared/lib/saveNotice';
 
 // An edit draft belongs to one stored dashboard. Moving to another one through the real routes must never
 // show that draft there, or send it to the other dashboard's id.
@@ -62,6 +63,13 @@ interface Put {
 }
 let puts: Put[];
 let putStatus: number | null;
+/** When set, the answer to a PUT (or, with holdGet, a GET of an item) waits until the test releases it. */
+let holdPut: boolean;
+let holdGet: boolean;
+/** How a held request ends: as usual, an HTTP status, "gone" (409, deleted), no answer, or a changed document. */
+type Outcome = number | 'gone' | 'network' | 'renamed-by-server' | undefined;
+let held: ((o: Outcome) => void)[];
+const wait = () => new Promise<Outcome>((resolve) => held.push(resolve));
 const asked = vi.fn((_text?: string) => true);
 const QUESTION = 'Discard your unsaved changes?';
 let client: QueryClient;
@@ -80,6 +88,10 @@ beforeEach(() => {
   items = { [A]: stored(A, 'Dashboard A', 'Alpha'), [B]: stored(B, 'Dashboard B', 'Beta') };
   puts = [];
   putStatus = null;
+  holdPut = false;
+  holdGet = false;
+  held = [];
+  saveNoticeStore.setState({ notice: null });
   asked.mockReset().mockReturnValue(true);
   vi.stubGlobal('confirm', asked);
   vi.stubGlobal('EventSource', NoopEventSource);
@@ -119,16 +131,26 @@ beforeEach(() => {
           items[m[1]!] = { ...item, ...change, revision: item.revision + 1 };
           return json(items[m[1]!]);
         }
-        if ((init?.method ?? 'GET') !== 'PUT') return json(item);
+        if ((init?.method ?? 'GET') !== 'PUT') {
+          if (holdGet) await wait();
+          return json(items[m[1]!] ?? item);
+        }
         if (putStatus) return json({ statusCode: putStatus }, putStatus);
         const ifMatch = new Headers(init?.headers).get('If-Match');
         const { doc } = JSON.parse(String(init?.body)) as { doc: (typeof item)['doc'] };
         const gadgets = doc.gadgets.map((g) => g.title);
         puts.push({ id: m[1]!, ifMatch, docId: doc.id, gadgets });
-        // as the API: only the revision is checked
-        if (Number(ifMatch) !== item.revision)
-          return json({ statusCode: 409, details: { currentRevision: item.revision } }, 409);
-        items[m[1]!] = { ...item, doc, revision: item.revision + 1 };
+        const outcome = holdPut ? await wait() : undefined;
+        if (outcome === 'network') throw new TypeError('Failed to fetch');
+        if (outcome === 'gone')
+          return json({ statusCode: 409, details: { currentRevision: null } }, 409);
+        if (typeof outcome === 'number') return json({ statusCode: outcome }, outcome);
+        // as the API: only the revision is checked, when the request is carried out
+        const now = items[m[1]!]!;
+        if (Number(ifMatch) !== now.revision)
+          return json({ statusCode: 409, details: { currentRevision: now.revision } }, 409);
+        const kept = outcome === 'renamed-by-server' ? { ...doc, name: 'Server name' } : doc;
+        items[m[1]!] = { ...now, doc: kept, revision: now.revision + 1 };
         return json(items[m[1]!]);
       }
       if (p.endsWith('/library'))
@@ -594,5 +616,452 @@ describe('renaming a dashboard while its edit is unsaved', () => {
     puts = [];
     await save();
     await savedDraft('2', 'Their name');
+  });
+});
+
+// Save is a request that takes time. These run with the answer held back until the test releases it.
+const SAVING = 'Saving is still running. Leave anyway? The change may still be saved.';
+const A_PAGE = `/dashboards/my/${A}`;
+const release = async (outcome?: Outcome) => {
+  await waitFor(() => expect(held.length).toBeGreaterThan(0));
+  await act(async () => {
+    held.shift()!(outcome);
+    await new Promise((r) => setTimeout(r, 30));
+  });
+};
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }));
+  });
+};
+const saveHeld = async () => {
+  holdPut = true;
+  await press('Save');
+  await waitFor(() => expect(held).toHaveLength(1));
+};
+/** A: one gadget removed, Save pressed and not answered yet. */
+async function savingA() {
+  const router = await editAWithoutSaving();
+  await saveHeld();
+  return router;
+}
+const stored3 = () => items[A]!.doc.gadgets.map((g) => g.title);
+const alerts = () => screen.queryAllByRole('alert').map((a) => a.textContent);
+const closeButton = () => screen.queryByRole('button', { name: 'Close message' });
+const globalMessage = () => closeButton()?.closest('[role="alert"]')?.textContent ?? null;
+const editA = async () => {
+  await rowMenu('Dashboard A', 'Edit');
+  await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+};
+const editGadgetTitle = async (from: string, to: string) => {
+  await press(`Edit ${from}`);
+  const box = await screen.findByRole('textbox', { name: 'Title' });
+  fireEvent.change(box, { target: { value: to } });
+};
+
+describe('a change made while Save runs', () => {
+  it('stays in the editor, and the next Save sends the revision the first one returned', async () => {
+    await savingA();
+    removeGadget('Alpha 2');
+    await release();
+    expect(toolbar()).not.toBeNull();
+    expect(editList()).toEqual(['Alpha 1']);
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument();
+    expect(saveButton()).toBeEnabled();
+    expect(alerts()).toEqual([]);
+    expect(stored3()).toEqual(['Alpha 1', 'Alpha 2']);
+
+    await saveHeld();
+    expect(puts[1]).toMatchObject({ ifMatch: '2', gadgets: ['Alpha 1'] });
+    await release();
+    expect(toolbar()).toBeNull();
+    expect(stored3()).toEqual(['Alpha 1']);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('two quick Saves in a row with changes between each store their own state', async () => {
+    await savingA();
+    removeGadget('Alpha 2');
+    await release();
+    await saveHeld();
+    removeGadget('Alpha 1');
+    await release();
+    expect(toolbar()).not.toBeNull();
+    await saveHeld();
+    await release();
+    expect(puts.map((p) => [p.ifMatch, p.gadgets.length])).toEqual([
+      ['1', 2],
+      ['2', 1],
+      ['3', 0],
+    ]);
+    expect(stored3()).toEqual([]);
+    expect(toolbar()).toBeNull();
+  });
+
+  it('an open gadget window stays, with what was typed, and Apply then saves on top', async () => {
+    await savingA();
+    await editGadgetTitle('Alpha 1', 'Typed');
+    await release();
+    expect(screen.getByRole('dialog', { name: 'Edit gadget' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Typed');
+    await press('Apply');
+    expect(editList()).toEqual(['Typed', 'Alpha 2']);
+    holdPut = false;
+    await press('Save');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts[1]).toMatchObject({ ifMatch: '2', gadgets: ['Typed', 'Alpha 2'] });
+  });
+
+  it('compares with what the server stored, not with what was sent', async () => {
+    await savingA();
+    await press('Edit Alpha 1');
+    await screen.findByRole('dialog', { name: 'Edit gadget' });
+    await release('renamed-by-server');
+    await press('Cancel');
+    expect(screen.getByText('Editing. Change gadgets below, then Save.')).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    // a rename afterwards keeps the stored document, so its revision is taken
+    items[A] = { ...items[A]!, name: 'Their name', revision: 3 };
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    removeGadget('Alpha 2');
+    holdPut = false;
+    await press('Save');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts[1]).toMatchObject({ ifMatch: '3' });
+  });
+});
+
+const LEAVE: [string, (r: ReturnType<typeof renderAt>) => unknown][] = [
+  ['another library row', () => openRow('Dashboard B')],
+  ['the same library row', () => openRow('Dashboard A')],
+  ['a top tab', () => fireEvent.click(screen.getByRole('link', { name: 'TRENDS' }))],
+  ['Home', () => fireEvent.click(screen.getByRole('button', { name: 'Home' }))],
+  ['kiosk', (r) => r.navigate(`${A_PAGE}?kiosk=1`)],
+  ['Cancel editing', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel editing' }))],
+];
+const askedSaving = () => {
+  expect(asked).toHaveBeenCalledTimes(1);
+  expect(asked).toHaveBeenCalledWith(SAVING);
+};
+
+describe('leaving while Save runs', () => {
+  it.each(LEAVE)('Cancel on %s: all as before, and Save ends as usual', async (_w, move) => {
+    const router = await savingA();
+    const before = here(router);
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await move(router);
+    });
+    askedSaving();
+    expect(here(router)).toBe(before);
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    await release();
+    expect(toolbar()).toBeNull();
+    expect(stored3()).toEqual(['Alpha 1', 'Alpha 2']);
+    expect(closeButton()).toBeNull();
+    askedSaving();
+  });
+
+  it.each(LEAVE)('OK on %s: left, and a late success shows nothing', async (_w, move) => {
+    const router = await savingA();
+    await act(async () => {
+      await move(router);
+    });
+    askedSaving();
+    await waitFor(() => expect(toolbar()).toBeNull());
+    const after = here(router);
+    await release();
+    expect(here(router)).toBe(after);
+    expect(toolbar()).toBeNull();
+    // (Home opens a built-in dashboard this file does not serve, which has its own load error)
+    expect(alerts().join()).not.toMatch(/saved/);
+    expect(closeButton()).toBeNull();
+    askedSaving();
+  });
+
+  it.each(LEAVE)('OK on %s: a late failure is told', async (_w, move) => {
+    const router = await savingA();
+    await act(async () => {
+      await move(router);
+    });
+    await waitFor(() => expect(toolbar()).toBeNull());
+    const after = here(router);
+    await release(500);
+    expect(here(router)).toBe(after);
+    expect(globalMessage()).toContain('"Dashboard A"');
+  });
+
+  it('browser Back asks: Cancel stays, OK leaves', async () => {
+    const router = renderAt(`${A_PAGE}?ui=v2`);
+    await screen.findByText('Alpha 3');
+    await editA();
+    removeGadget('Alpha 3');
+    await saveHeld();
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    askedSaving();
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    asked.mockReset().mockReturnValue(true);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    askedSaving();
+    expect(toolbar()).toBeNull();
+    await release();
+    expect(here(router)).toBe(`${A_PAGE}?ui=v2`);
+    expect(alerts()).toEqual([]);
+  });
+
+  it('a row menu action that moves away asks the same question', async () => {
+    const router = await savingA();
+    asked.mockReturnValue(false);
+    await rowMenu('Dashboard B', 'Copy to Shared Dashboards');
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    askedSaving();
+    expect(here(router)).toBe(`${A_PAGE}?ui=v2&edit=1`);
+  });
+
+  it('with a newer change too, there is still one question', async () => {
+    await savingA();
+    removeGadget('Alpha 2');
+    await openRow('Dashboard B');
+    await screen.findByText('Beta 1');
+    askedSaving();
+  });
+
+  it('asks and warns on reload also when the draft is back at its start', async () => {
+    renderAt(`${A_PAGE}?ui=v2&edit=1`);
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    await press('Move Alpha 2 up');
+    await saveHeld();
+    await press('Move Alpha 2 down');
+    expect(saveButton()).toBeDisabled();
+    expect(unloadStopped()).toBe(true);
+    asked.mockReturnValue(false);
+    await press('Cancel editing');
+    askedSaving();
+    expect(toolbar()).not.toBeNull();
+    await release();
+    // what was there when Save was pressed is stored; the later change stays
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2', 'Alpha 3']);
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument();
+  });
+
+  it('beforeunload warns while Save runs and no longer after it', async () => {
+    await savingA();
+    expect(unloadStopped()).toBe(true);
+    await release();
+    expect(unloadStopped()).toBe(false);
+  });
+
+  it('a navigation to /login is not held back', async () => {
+    const router = await savingA();
+    await act(async () => {
+      await router.navigate('/login');
+    });
+    expect(asked).not.toHaveBeenCalled();
+    expect(toolbar()).toBeNull();
+  });
+
+  it('deleting the open dashboard asks nothing about the Save', async () => {
+    const router = await savingA();
+    await rowMenu('Dashboard A', 'Delete');
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+      );
+    });
+    await screen.findByText('Beta 1');
+    expect(here(router)).toBe(`/dashboards/my/${B}`);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+describe('a Save that fails after its edit was left', () => {
+  const lost =
+    'The server did not answer, so we do not know if this was done. Reload the page and check before you try again.';
+  const leaveToB = async () => {
+    await openRow('Dashboard B');
+    await screen.findByText('Beta 1');
+  };
+
+  it.each<[string, Outcome, string]>([
+    ['409 changed', 409, '"Dashboard A" could not be saved. It was changed elsewhere.'],
+    ['409 deleted', 'gone', '"Dashboard A" could not be saved. It was deleted elsewhere.'],
+    ['403', 403, '"Dashboard A" could not be saved.'],
+    ['500', 500, `"Dashboard A": ${lost}`],
+    ['no answer', 'network', `"Dashboard A": ${lost}`],
+  ])('%s', async (_w, outcome, text) => {
+    await savingA();
+    await leaveToB();
+    // a real 409 "changed": someone else saved first
+    if (outcome === 409) items[A] = { ...items[A]!, revision: 2 };
+    await release(outcome === 409 ? undefined : outcome);
+    expect(alerts()).toEqual([`${text}Close message`]);
+    expect(closeButton()!.closest('.q-noprint')).not.toBeNull();
+  });
+
+  it('stays on every page until it is closed', async () => {
+    const router = await savingA();
+    await leaveToB();
+    await release(403);
+    await act(async () => {
+      await router.navigate('/trends');
+    });
+    expect(globalMessage()).toContain('"Dashboard A" could not be saved.');
+    await press('Close message');
+    expect(closeButton()).toBeNull();
+    expect(alerts()).toEqual([]);
+  });
+
+  it('is replaced by a newer one', async () => {
+    await savingA();
+    await leaveToB();
+    await release(403);
+    await rowMenu('Dashboard B', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    removeGadget('Beta 3');
+    await saveHeld();
+    await openRow('Dashboard A');
+    await screen.findByText('Alpha 3');
+    await release(403);
+    expect(alerts()).toEqual(['"Dashboard B" could not be saved.Close message']);
+  });
+
+  it('after leaving edit mode on the same page, it is not shown at the next edit', async () => {
+    await savingA();
+    await openRow('Dashboard A');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await release(403);
+    await editA();
+    expect(alerts()).toEqual(['"Dashboard A" could not be saved.Close message']);
+  });
+
+  it('while its editor is still open, the message is only inside the editor', async () => {
+    await savingA();
+    await release(403);
+    expect(alerts()).toEqual(['Could not save this dashboard. ']);
+    expect(closeButton()).toBeNull();
+  });
+
+  it('is shown only to the user who pressed Save', async () => {
+    await savingA();
+    await leaveToB();
+    await release(403);
+    const signIn = (id: string) =>
+      act(async () => {
+        client.setQueryData(ME_KEY, { ...ME, user: { ...ME.user, id } });
+        await new Promise((r) => setTimeout(r, 30)); // react-query tells its readers later
+      });
+    await signIn('u2');
+    expect(closeButton()).toBeNull();
+    await signIn('u1');
+    expect(closeButton()).not.toBeNull();
+  });
+
+  it('a session that ended: no question, and the message once the same user is back', async () => {
+    const router = await savingA();
+    await release(401);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+    expect(asked).not.toHaveBeenCalled();
+    expect(closeButton()).toBeNull();
+    await act(async () => {
+      client.setQueryData(ME_KEY, ME);
+      await router.navigate(`/dashboards/my/${B}?ui=v2`);
+    });
+    await screen.findByText('Beta 1');
+    expect(globalMessage()).toContain('"Dashboard A" could not be saved.');
+  });
+});
+
+describe('a late answer and a newer edit', () => {
+  it.each([
+    ['on the same page', () => openRow('Dashboard A')],
+    [
+      'on a new page',
+      async () => {
+        await openRow('Dashboard B');
+        await screen.findByText('Beta 1');
+        await openRow('Dashboard A');
+      },
+    ],
+  ])('an unchanged one %s takes over what was saved', async (_w, away) => {
+    await savingA();
+    await away();
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await editA();
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2', 'Alpha 3']);
+    await release();
+    expect(toolbar()).not.toBeNull();
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    expect(saveButton()).toBeDisabled();
+    expect(alerts()).toEqual([]);
+    removeGadget('Alpha 2');
+    holdPut = false;
+    await press('Save');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts[1]).toMatchObject({ ifMatch: '2', gadgets: ['Alpha 1'] });
+  });
+
+  const newEdit = async () => {
+    await savingA();
+    await press('Cancel editing');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await editA();
+  };
+
+  it('one with changes is left alone, and its Save is refused', async () => {
+    await newEdit();
+    removeGadget('Alpha 1');
+    await release();
+    expect(editList()).toEqual(['Alpha 2', 'Alpha 3']);
+    expect(alerts()).toEqual([]);
+    holdPut = false;
+    await press('Save');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/changed elsewhere/);
+    expect(stored3()).toEqual(['Alpha 1', 'Alpha 2']);
+  });
+
+  it('one with an open gadget window is left alone', async () => {
+    await newEdit();
+    await editGadgetTitle('Alpha 1', 'Typed');
+    await release();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Typed');
+    await press('Cancel');
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2', 'Alpha 3']);
+  });
+
+  it('a late failure puts nothing into it', async () => {
+    await newEdit();
+    removeGadget('Alpha 1');
+    items[A] = { ...items[A]!, revision: 2 }; // someone else saved first
+    await release();
+    expect(editList()).toEqual(['Alpha 2', 'Alpha 3']);
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+    expect(alerts()).toEqual([
+      '"Dashboard A" could not be saved. It was changed elsewhere.Close message',
+    ]);
+  });
+
+  it('a late Reload does not touch it', async () => {
+    await editAWithoutSaving();
+    items[A] = { ...items[A]!, doc: stored(A, 'Dashboard A', 'Other').doc, revision: 2 };
+    await press('Save');
+    await screen.findByRole('button', { name: 'Reload' });
+    holdGet = true;
+    await press('Reload');
+    await waitFor(() => expect(held).toHaveLength(1));
+    holdGet = false;
+    await openRow('Dashboard A');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await editA();
+    removeGadget('Alpha 1');
+    await release();
+    expect(editList()).toEqual(['Alpha 2', 'Alpha 3']);
+    expect(alerts()).toEqual([]);
   });
 });

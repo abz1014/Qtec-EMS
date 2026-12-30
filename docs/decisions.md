@@ -580,3 +580,6 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-30 | "Pumps" and "pumps" are one folder (spelling of its oldest dashboard); the built-in folder names are refused; a stored dashboard with such a name or a blank one is shown under "My Dashboards" | no two folders that look the same | owner |
 | 2026-12-30 | Duplicate of one's own dashboard stays in its folder; of someone else's it goes to "My Dashboards"; the two "Copy to" entries go to no folder | - | owner |
 | 2026-12-30 | A whole folder cannot be renamed | not needed now | owner |
+| 2026-12-30 | Save of a dashboard stores what was there when it was pressed; a change made while it runs stays in the open editor, and an open gadget window keeps the editor open | the change was dropped when the Save succeeded | owner |
+| 2026-12-30 | Leaving a dashboard edit while Save runs asks "Saving is still running. Leave anyway? The change may still be saved." (also Cancel editing and reload) | "Discard your unsaved changes?" was wrong: the change may still be stored | owner |
+| 2026-12-30 | A Save that fails after its edit was left is told on whichever page is open, with the dashboard's name, to the user who saved, until closed or replaced by a newer one | nobody was told | owner |

@@ -34,12 +34,21 @@ const lib = vi.hoisted(() => ({
 }));
 vi.mock('@/shared/library/useLibrary', () => ({
   useLibraryItem: () => ({ data: current, isError: false, refetch: lib.refetch }),
-  useUpdateLibraryItem: () => ({ mutate: lib.mutate, isPending: false }),
+  // the page awaits mutateAsync; the tests script its answer through onSuccess / onError
+  useUpdateLibraryItem: () => ({
+    mutateAsync: (v: unknown) =>
+      new Promise((onSuccess, onError) => lib.mutate(v, { onSuccess, onError })),
+    isPending: false,
+  }),
   conflictOf: () => lib.conflict,
 }));
 const session = vi.hoisted(() => ({ canEdit: true }));
 vi.mock('@/app/auth', () => ({
-  useAuth: () => ({ can: () => session.canEdit, status: 'authenticated' }),
+  useAuth: () => ({
+    can: () => session.canEdit,
+    status: 'authenticated',
+    me: { user: { id: 'u1' } },
+  }),
 }));
 vi.mock('@/shared/hierarchy/useHierarchy', () => ({ useHierarchy: () => ({ data: undefined }) }));
 
@@ -166,7 +175,7 @@ describe('save conflicts and revision', () => {
 });
 
 describe('a save whose answer was lost', () => {
-  it('says it may have been saved and keeps the draft', () => {
+  it('says it may have been saved and keeps the draft', async () => {
     current = item('private');
     lib.conflict = null;
     lib.mutate.mockReset().mockImplementation((_v, o: { onError: (e: unknown) => void }) => {
@@ -175,8 +184,59 @@ describe('a save whose answer was lost', () => {
     mount('u-1', '/?edit=1');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(screen.getByRole('alert')).toHaveTextContent('we do not know if this was done');
+    expect(await screen.findByRole('alert')).toHaveTextContent('we do not know if this was done');
     expect(screen.queryByText('Ranked')).toBeNull();
+  });
+});
+
+describe('the base after a Save that left a newer change', () => {
+  const twoSaves = async (answer: (sent: { doc: unknown }) => unknown) => {
+    current = item('private');
+    current.doc.gadgets.push({ ...current.doc.gadgets[0]!, id: 'g2', title: 'Second' });
+    let done: () => void = () => {};
+    lib.mutate.mockReset().mockImplementation((v, o: { onSuccess: (r: unknown) => void }) => {
+      done = () => o.onSuccess(answer(v as { doc: unknown }));
+    });
+    const view = mount('u-1', '/?edit=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // a newer change while it runs
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Second' }));
+    await act(async () => done());
+    expect(screen.getByRole('toolbar', { name: 'Dashboard actions' })).toBeTruthy();
+    return view;
+  };
+  const saveAfterRename = async (view: ReturnType<typeof mount>, doc: unknown) => {
+    current = { ...item('private'), name: 'Renamed', revision: 3, doc: doc as never };
+    await act(async () => void view.router.navigate('/?edit=1&again=1'));
+    lib.mutate.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return lib.mutate.mock.calls[0]![0] as { revision: number };
+  };
+
+  it('sends the revision the first Save returned, before any refetch', async () => {
+    await twoSaves((sent) => ({ revision: 2, doc: sent.doc }));
+    lib.mutate.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ revision: 2 });
+  });
+
+  it('is the document the server returned', async () => {
+    let kept: unknown;
+    const view = await twoSaves((sent) => {
+      kept = { ...(sent.doc as object), name: 'Server name' };
+      return { revision: 2, doc: kept };
+    });
+    expect(await saveAfterRename(view, kept)).toMatchObject({ revision: 3 });
+  });
+
+  it('is the sent document when the returned one cannot be read', async () => {
+    let sentDoc: unknown;
+    const view = await twoSaves((sent) => {
+      sentDoc = sent.doc;
+      return { revision: 2, doc: { nonsense: true } };
+    });
+    expect(await saveAfterRename(view, sentDoc)).toMatchObject({ revision: 3 });
   });
 });
 
