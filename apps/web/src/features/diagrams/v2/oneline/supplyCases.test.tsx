@@ -150,6 +150,21 @@ const reading = (online: boolean, kw: number, vll: number): MeterLive => ({
   pf: null,
 });
 
+const LOADS = ['380 V', '0 V', 'lost'] as const;
+type LoadState = (typeof LOADS)[number];
+
+/** The reading of a load: at 380 V, at 0 V, or lost with old figures that must never show. */
+const loadLive = (l: { kw: number; v: number }, state: LoadState): MeterLive => {
+  if (state === 'lost') return reading(false, 7777, l.v);
+  return reading(true, l.kw, state === '0 V' ? 0 : l.v);
+};
+
+/**
+ * The loads decide only where no main meter shows a voltage and one reads 0: there they are tried at 0 V and lost too.
+ */
+const loadStates = (mains: State[]): readonly LoadState[] =>
+  mains.includes('0 V') && !mains.includes('396 V') && !mains.includes('3 V') ? LOADS : [LOADS[0]];
+
 /** The reading of a main meter in a state; a lost one still carries old figures, which must never show. */
 function mainLive(state: State, i: number): MeterLive | null {
   const kw = 100 * 2 ** i;
@@ -176,19 +191,26 @@ function expectedBus(bus: Line[], state: Map<Line, State>, live: LiveMap) {
     hover,
   });
   const mains = bus.filter((l) => state.has(l) && drawnMain(state.get(l)!));
+  /** the online meters that hang from the bus, the loose ones with them */
+  const below = bus
+    .flatMap((l) => l.loads)
+    .map((l) => live.get(l.device))
+    .filter((m) => m?.online)
+    .map((m) => m!);
   if (!mains.length) {
     // no main meter on it: the feeders, with their sum
-    const loads = bus.flatMap((l) => l.loads);
-    const v = loads.map((l) => l.v);
-    const sum = ` · Sum: ${kwText(loads.map((l) => l.kw))}`;
+    const v = below.map((m) => m.vll!);
+    const sum = ` · Sum: ${kwText(below.map((m) => m.kw!))}`;
     return figure(v, `${v.length ? said(v) : 'Bus voltage: no meter online'}${sum}`);
   }
   const read = mains.map((l) => live.get(l.main)).filter((m) => m?.online);
   const showing = read.map((m) => m!.vll!).filter((v) => v !== 0);
   if (showing.length) return figure(showing, said(showing));
+  // 0 V needs every source's meter at 0 and nothing below that shows voltage
   const dead =
     bus.filter((l) => l.source).length === mains.filter((l) => l.source).length &&
-    read.length === mains.length;
+    read.length === mains.length &&
+    below.every((m) => m.vll === 0);
   if (dead)
     return figure(
       read.map(() => 0),
@@ -213,7 +235,10 @@ function expectedTotal(s: Source, buses: Line[][], state: Map<Line, State>, live
       if (bus.filter((l) => l.source).length > 1) return '—';
       // Setup does not say that solar or a generator feeds the loose meters
       if (s.type !== 'utility' && line.loads.some((l) => l.device === 'd-free')) return '—';
-      kw.push(...line.loads.map((l) => l.kw));
+      for (const l of line.loads) {
+        const m = live.get(l.device);
+        if (m?.online) kw.push(m.kw!);
+      }
     }
   return kwText(kw);
 }
@@ -255,7 +280,14 @@ const casesFor = (n: number) => {
 };
 
 const sourceLines = (shape: Shape) => linesOf(shape).filter((l) => l.source);
-const TOTAL = SHAPES.reduce((n, s) => n + casesFor(sourceLines(s).length).length, 0);
+const TOTAL = SHAPES.reduce(
+  (n, shape) =>
+    casesFor(sourceLines(shape).length).reduce(
+      (sum, states) => sum + (shape.loads || shape.loose ? loadStates(states).length : 1),
+      n,
+    ),
+  0,
+);
 const breathe = () => new Promise((done) => setTimeout(done, 0));
 /** Cases between two pauses: a pause costs more than a case. */
 const PAUSE = 10;
@@ -277,6 +309,8 @@ interface Case {
   /** the state of the main meter of every line that has a place for one */
   state: Map<Line, State>;
   live: Map<string, MeterLive>;
+  /** the screen that is not updating is tried too */
+  stale: boolean;
 }
 
 function check(c: Case, made: Made, bad: string[]) {
@@ -320,9 +354,14 @@ function check(c: Case, made: Made, bad: string[]) {
     fault('title voltage', / ([^ ]+) V$/.exec(name)?.[1], want.volts);
     fault('hover', title, want.hover);
     // said on its own account: 0 V only where every source on the bus has an online main meter at 0
-    const dead = bus.every(
-      (l) => !l.source || (live.get(l.main)?.online && live.get(l.main)!.vll === 0),
-    );
+    const online = [...bus.map((l) => l.main), ...bus.flatMap((l) => l.loads.map((m) => m.device))]
+      .map((id) => live.get(id))
+      .filter((m) => m?.online);
+    const fed = bus.some((l) => state.has(l) && drawnMain(state.get(l)!));
+    const dead =
+      online.length > 0 &&
+      online.every((m) => m!.vll === 0) &&
+      (!fed || bus.every((l) => !l.source || live.get(l.main)?.online));
     if (!dead && /(?<![\d.,])0(\.0)? V/.test(`${name} ${title}`))
       bad.push(`${c.said}: 0 V on a bus that is not dead: ${name} / ${title}`);
   });
@@ -335,6 +374,7 @@ function check(c: Case, made: Made, bad: string[]) {
   if (at.querySelector('.dg-svg')!.textContent!.includes('7,777'))
     bad.push(`${c.said}: a figure of an offline meter`);
 
+  if (!c.stale) return;
   // a screen that is not updating: names and dashes, no figure
   view.rerender(diagram(model, live, true));
   for (const g of model.groups) {
@@ -355,28 +395,31 @@ describe('supplies, main meters and loads in every combination', () => {
     const made: Made = new Map();
     for (const states of casesFor(sources.length)) {
       const state = new Map(sources.map((l, i) => [l, states[i]!]));
-      const live = new Map<string, MeterLive>(
-        lines.flatMap((l) => l.loads).map((l) => [l.device, reading(true, l.kw, l.v)]),
-      );
-      sources.forEach((l, i) => {
-        const m = mainLive(states[i]!, i);
-        if (m) live.set(l.main, m);
-      });
-      check(
-        {
-          drawing: states.map((s) => (drawnMain(s) ? 'main' : s)).join(),
-          said: states.join(' | '),
-          plant: () => build(shape, lines, states),
-          sources: shape.sources,
-          buses,
-          state,
-          live,
-        },
-        made,
-        bad,
-      );
-      ran += 1;
-      if (ran % PAUSE === 0) await breathe();
+      for (const load of shape.loads || shape.loose ? loadStates(states) : [LOADS[0]]) {
+        const live = new Map<string, MeterLive>(
+          lines.flatMap((l) => l.loads).map((l) => [l.device, loadLive(l, load)]),
+        );
+        sources.forEach((l, i) => {
+          const m = mainLive(states[i]!, i);
+          if (m) live.set(l.main, m);
+        });
+        check(
+          {
+            drawing: states.map((s) => (drawnMain(s) ? 'main' : s)).join(),
+            said: `${states.join(' | ')}, loads ${load}`,
+            plant: () => build(shape, lines, states),
+            sources: shape.sources,
+            buses,
+            state,
+            live,
+            stale: load === LOADS[0],
+          },
+          made,
+          bad,
+        );
+        ran += 1;
+        if (ran % PAUSE === 0) await breathe();
+      }
     }
     await breathe();
     for (const d of made.values()) d.view.unmount();
@@ -455,12 +498,12 @@ const SITE_SHAPES: SiteShape[] = ORDERS.flatMap((types) =>
   }).flat(),
 );
 
-function siteCase({ sources, loads }: SiteShape, own: State[], site: State): Case {
+function siteCase({ sources, loads }: SiteShape, own: State[], site: State, load: LoadState): Case {
   const shape: Shape = { name: '', sources, loads, loose: false };
   const lines = linesOf(shape);
   const state = new Map(lines.map((l, i) => [l, own[i]!]));
   const live = new Map<string, MeterLive>(
-    lines.flatMap((l) => l.loads).map((l) => [l.device, reading(true, l.kw, l.v)]),
+    lines.flatMap((l) => l.loads).map((l) => [l.device, loadLive(l, load)]),
   );
   lines.forEach((l, i) => {
     const m = mainLive(own[i]!, i);
@@ -473,6 +516,9 @@ function siteCase({ sources, loads }: SiteShape, own: State[], site: State): Cas
     host.main = 'd-sitem';
     host.siteMain = true;
     state.set(host, site);
+  } else if (site !== 'none' && host) {
+    // beside the host's own main meter it is one more feeder there
+    host.loads.push({ device: 'd-sitem', kw: 3200, v: 396 });
   }
   const buses = busesOf(lines);
   if (site !== 'none' && !host) {
@@ -484,7 +530,8 @@ function siteCase({ sources, loads }: SiteShape, own: State[], site: State): Cas
   }
   return {
     drawing: [...own.map((s) => (drawnMain(s) ? 'main' : s)), site === 'none'].join(),
-    said: `${own.join(' | ')}, site ${site}`,
+    said: `${own.join(' | ')}, site ${site}, loads ${load}`,
+    stale: load === LOADS[0],
     plant: () => {
       const h = build(shape, linesOf(shape), own);
       if (site === 'none') return h;
@@ -505,9 +552,11 @@ describe('a main meter directly under the site', () => {
     const bad: string[] = [];
     const made: Made = new Map();
     for (const { own, site } of siteCases(shape.sources.length)) {
-      check(siteCase(shape, own, site), made, bad);
-      ran += 1;
-      if (ran % PAUSE === 0) await breathe();
+      for (const load of shape.loads ? loadStates([...own, site]) : [LOADS[0]]) {
+        check(siteCase(shape, own, site, load), made, bad);
+        ran += 1;
+        if (ran % PAUSE === 0) await breathe();
+      }
     }
     await breathe();
     for (const d of made.values()) d.view.unmount();
@@ -523,6 +572,15 @@ describe('a main meter directly under the site', () => {
           expect(new Set(rows.map((r) => `${r[x]} ${r[y]}`)).size).toBe(y === n ? 12 : 9);
     }
     console.log(`site meter cases: ${ran} combinations in ${SITE_SHAPES.length} shapes`);
-    expect(ran).toBe(SITE_SHAPES.reduce((n, s) => n + siteCases(s.sources.length).length, 0));
+    expect(ran).toBe(
+      SITE_SHAPES.reduce(
+        (n, shape) =>
+          siteCases(shape.sources.length).reduce(
+            (sum, c) => sum + (shape.loads ? loadStates([...c.own, c.site]).length : 1),
+            n,
+          ),
+        0,
+      ),
+    );
   });
 });

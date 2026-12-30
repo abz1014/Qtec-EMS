@@ -476,7 +476,11 @@ const Diagram = memo(function Diagram({
       ? mains
       : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
     const unmetered = g.branches.filter((b) => b.supply && !b.incomerDeviceId).length;
-    const busV = mains.length ? mainsVoltage(mains, live, unmetered) : busVoltage(onBus, live);
+    // every meter drawn below on this bus, inside areas too: one that shows voltage forbids "0 V"
+    const below = g.items.flatMap((it) => (it.node.deviceId ? [it.node.deviceId] : []));
+    const busV = mains.length
+      ? mainsVoltage(mains, live, unmetered, below)
+      : busVoltage(onBus, live);
     // without a main meter's plate the hover text has the sum too
     const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
     return (

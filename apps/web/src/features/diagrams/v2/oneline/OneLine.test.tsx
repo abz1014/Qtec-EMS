@@ -933,12 +933,19 @@ describe('a source that shows no voltage on the common bus', () => {
     });
   });
 
-  it('gives 0 V, not a dash, when every main meter shows 0', () => {
+  it('gives 0 V, not a dash, when every main meter shows 0 and no load shows voltage', () => {
+    const dead = { name: 'Main LV bus, 0 V', hover: 'Bus voltage: avg of 3 meters: 0.0 V' };
+    const at = (load: MeterLive) =>
+      new Map([...readings(on(0, 0), on(0, 0), on(0, 0)), ['d-load', load]]);
+    const { bus, read } = draw(at(on(0, 0)));
+    expect(bus()).toEqual(dead);
+    read(at(off));
+    expect(bus()).toEqual(dead);
+  });
+
+  it('gives a dash, not 0 V, while a load on the bus shows voltage', () => {
     const { bus } = draw(readings(on(0, 0), on(0, 0), on(0, 0)));
-    expect(bus()).toEqual({
-      name: 'Main LV bus, 0 V',
-      hover: 'Bus voltage: avg of 3 meters: 0.0 V',
-    });
+    expect(bus()).toEqual({ name: 'Main bus, — V', hover: 'Bus voltage: not known' });
   });
 
   it('does not say 0 V while the utility has no reading', () => {
@@ -1156,5 +1163,75 @@ describe('a plate with the focus stays in view', () => {
     page.h = 220;
     act(() => page.resize());
     expect(area.scrollTop).toBe(250);
+  });
+});
+
+describe('meters below the main meter of a bus at 0 V', () => {
+  it.each([
+    ['inside an area in an area', 'b'],
+    ['directly under the utility', 'u'],
+  ])('keeps the bus from saying 0 V: a load %s', (_what, parent) => {
+    const model = layoutOneLine(
+      tree([
+        { id: 'site', parent: null, kind: 'site' },
+        { id: 'u', parent: 'site', kind: 'supply' },
+        { id: 'um', parent: 'u', kind: 'meter', total: true },
+        { id: 'a', parent: 'u', kind: 'area' },
+        { id: 'am', parent: 'a', kind: 'meter', total: true },
+        { id: 'b', parent: 'a', kind: 'area' },
+        { id: 'deep', parent, kind: 'meter' },
+      ]),
+    );
+    const live: LiveMap = new Map([
+      ['d-um', on(0, 0)],
+      ['d-am', on(0, 0)],
+      ['d-deep', on(5, 396)],
+    ]);
+    live1(model, live);
+    expect(document.querySelector('.dg-busname')!.textContent).toBe('Main bus, — V');
+    expect(title(`dg-bus-${model.groups[0]!.key}`)).toBe('Bus voltage: not known');
+  });
+});
+
+describe('loose meters in an area under the site', () => {
+  it.each([
+    ['an area', 'yard'],
+    ['an area in an area', 'shed'],
+  ])('are not said to be fed by a solar supply without a main meter: %s', (_what, parent) => {
+    const h = tree([
+      { id: 'site', parent: null, kind: 'site' },
+      { id: 'pv', parent: 'site', kind: 'supply' },
+      { id: 'yard', parent: 'site', kind: 'area' },
+      { id: 'shed', parent: 'yard', kind: 'area' },
+      { id: 'lm', parent, kind: 'meter' },
+    ]);
+    const nodes = h.nodes.map((n) => (n.id === 'pv' ? { ...n, supplyType: 'solar' as const } : n));
+    live1(layoutOneLine({ ...h, nodes }), new Map([['d-lm', on(30)]]));
+    expect(title('dg-supply-pv')).toBe('pv: —');
+  });
+});
+
+describe('a main meter at a fraction of a volt', () => {
+  const plant = tree([
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply' },
+    { id: 'um', parent: 'u', kind: 'meter', total: true },
+    { id: 'load', parent: 'u', kind: 'meter' },
+  ]);
+
+  it('is not written "0 V" while a load below shows voltage', () => {
+    const at = (load: number): LiveMap =>
+      new Map([
+        ['d-um', on(0, 0.3)],
+        ['d-load', on(5, load)],
+      ]);
+    const model = layoutOneLine(plant);
+    const { read } = live1(model, at(396));
+    const name = () => document.querySelector('.dg-busname')!.textContent;
+    expect(name()).toBe('Main bus, — V');
+    expect(title(`dg-bus-${model.groups[0]!.key}`)).toBe('Bus voltage: not known');
+    read(at(0.2));
+    expect(name()).toBe('Main LV bus, 0 V');
+    expect(title(`dg-bus-${model.groups[0]!.key}`)).toBe('Bus voltage: avg of 1 meter: 0.3 V');
   });
 });

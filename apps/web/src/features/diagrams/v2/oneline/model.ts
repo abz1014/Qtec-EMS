@@ -110,16 +110,28 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
 /**
  * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none. A meter at exactly
  * 0 V is left out while another one reads something else. The bus is at 0 V only when EVERY source on it has a main
- * meter (`unmetered` counts those without one) that is online and reads 0; else it is not known (null): missing is
- * never dead.
+ * meter (`unmetered` counts those without one) that is online and reads 0, and no online meter among `others` (all
+ * drawn below on this bus) shows a voltage; else it is not known (null): missing is never dead. The voltage of those
+ * others is never used as the bus's. A voltage that would be written "0 V" (no decimals) counts as 0 in all this.
  */
-export function mainsVoltage(ids: readonly string[], live: LiveMap, unmetered = 0): BusVoltage {
+export function mainsVoltage(
+  ids: readonly string[],
+  live: LiveMap,
+  unmetered = 0,
+  others: readonly string[] = [],
+): BusVoltage {
+  const writesZero = (v: number) => Math.round(v) === 0;
   const showing = ids.filter((id) => onlineOf(live, id)?.vll !== 0);
   const rest = busVoltage(showing, live);
-  if (rest.n) return rest;
-  const zeros = busVoltage(ids, live);
-  const allRead = !unmetered && zeros.n === new Set(ids).size;
-  return allRead ? zeros : { value: null, n: zeros.n };
+  if (rest.value !== null && !writesZero(rest.value)) return rest;
+  const all = busVoltage(ids, live);
+  const shows = (id: string) => {
+    const v = onlineOf(live, id)?.vll;
+    return v != null && !writesZero(v);
+  };
+  const dead = !unmetered && all.n === new Set(ids).size && !ids.some(shows) && !others.some(shows);
+  if (!dead) return { value: null, n: all.n };
+  return rest.n ? rest : all;
 }
 
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);

@@ -98,6 +98,43 @@ describe('mainsVoltage', () => {
     expect(mainsVoltage(['g'], live({ g: on(0, 396) }), 1)).toEqual({ value: 396, n: 1 });
   });
 
+  it('does not call the bus dead while another online meter on it shows a voltage', () => {
+    const meters = { m: on(0, 0), f: on(0, 396), z: on(0, 0), gone: off };
+    const bv = mainsVoltage(['m'], live(meters), 0, ['z', 'f']);
+    expect(bv).toEqual({ value: null, n: 1 });
+    expect(busTitle(bv)).toBe('Bus voltage: not known');
+    // at 0 V, offline or not there: nothing speaks against the dead bus
+    expect(mainsVoltage(['m'], live(meters), 0, ['z', 'gone', 'x'])).toEqual({ value: 0, n: 1 });
+    // a main meter that shows voltage is the voltage of the bus
+    expect(mainsVoltage(['f'], live(meters), 0, ['z'])).toEqual({ value: 396, n: 1 });
+  });
+
+  it('holds a voltage that would be written "0 V" to the rules of an exact 0', () => {
+    const meters = { tiny: on(0, 0.3), zero: on(0, 0), up: on(0, 0.6), low: on(0, 0.2), gone: off };
+    const unknown = (n: number) => ({ value: null, n });
+    // every source read, nothing rounds above 0: it is "0 V"
+    expect(mainsVoltage(['tiny', 'zero'], live(meters), 0, ['low', 'gone'])).toEqual({
+      value: 0.3,
+      n: 1,
+    });
+    // a meter below shows voltage, a main meter is missing, or a source has none
+    expect(mainsVoltage(['tiny'], live({ ...meters, f: on(0, 396) }), 0, ['f'])).toEqual(
+      unknown(1),
+    );
+    expect(mainsVoltage(['tiny'], live(meters), 0, ['up'])).toEqual(unknown(1));
+    expect(mainsVoltage(['tiny', 'gone'], live(meters))).toEqual(unknown(1));
+    expect(mainsVoltage(['tiny'], live(meters), 1)).toEqual(unknown(1));
+    // the average would read 0 although one of the main meters does not
+    expect(mainsVoltage(['up', 'low'], live(meters))).toEqual(unknown(2));
+  });
+
+  it('leaves a voltage that is written above 0 as it is', () => {
+    const meters = { up: on(0, 0.6), tiny: on(0, 0.3), live: on(0, 396), three: on(0, 3) };
+    expect(mainsVoltage(['up'], live(meters), 1, ['live'])).toEqual({ value: 0.6, n: 1 });
+    expect(mainsVoltage(['live', 'tiny'], live(meters))).toEqual({ value: 198.15, n: 2 });
+    expect(mainsVoltage(['three'], live(meters), 1, ['live'])).toEqual({ value: 3, n: 1 });
+  });
+
   it('counts a meter listed twice once', () => {
     expect(mainsVoltage(['a', 'a'], live({ a: on(1, 396) }))).toEqual({ value: 396, n: 1 });
   });
