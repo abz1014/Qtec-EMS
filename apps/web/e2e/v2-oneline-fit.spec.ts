@@ -124,6 +124,7 @@ async function check(root: Locator, what: string, table: string[]) {
     expect.soft(m.faults, what).toEqual([]);
     expect.soft(m.shown, what).toBeGreaterThanOrEqual(Math.min(1, m.needed) - 0.012);
   } else expect.soft(m.shown, `${what}: not under 70 %`).toBeCloseTo(FIT_MIN, 2);
+  return m.shown;
 }
 
 async function open(
@@ -166,9 +167,12 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
           for (const [w, h] of SIZES) {
             await page.setViewportSize({ width: w, height: h });
             const what = `${plant} ${w}x${h} library ${closed ? 'closed' : 'open'} ${alarm ? 'alarm' : 'no alarm'}`;
-            await check(page.locator('.dg-ref'), `${what} page`, table);
+            const onPage = await check(page.locator('.dg-ref'), `${what} page`, table);
             await page.getByRole('button', { name: 'Maximize' }).click();
-            await check(page.getByRole('dialog'), `${what} maximized`, table);
+            const maximized = await check(page.getByRole('dialog'), `${what} maximized`, table);
+            expect
+              .soft(maximized, `${what}: "Maximize" shows no less than the page`)
+              .toBeGreaterThanOrEqual(Math.min(onPage, 1) - 0.002);
             await page.keyboard.press('Escape');
             await expect(page.getByRole('dialog')).toHaveCount(0);
           }
@@ -220,4 +224,99 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
     ).toBe('');
     await page.close();
   });
+
+  // the drawing must come to rest after every small step through 100 % and through 70 %, with real scroll bars:
+  // the clock runs, the "Energy held" note is there (default plant), and an alarm comes and goes on the way
+  // `rowFirst`: the window is narrow for a moment first, so that the alarm box has taken a row of its own, which it
+  // keeps: from then on the choice between that row and the one line beside the zoom buttons is in play
+  for (const [plant, from, to, limit, rowFirst] of [
+    ['default', [1366, 750], [1366, 690], 1, false],
+    ['default', [1366, 790], [1366, 690], 1, true],
+    ['30', [1366, 795], [1366, 740], FIT_MIN, false],
+    ['30', [1366, 880], [1366, 740], FIT_MIN, true],
+    ['30', [1366, 768], [1300, 768], FIT_MIN, false],
+    ['30', [1950, 1080], [1870, 1080], 1, false],
+  ] as const)
+    test(`plant=${plant}, ${from.join('x')} to ${to.join('x')} in steps of 1 to 4 px${rowFirst ? ', after the box took a row' : ''}: it rests at every step`, async ({
+      browser,
+      baseURL,
+    }) => {
+      test.setTimeout(240_000);
+      const page = await browser.newPage({
+        baseURL,
+        viewport: { width: from[0], height: from[1] },
+        locale: 'en-GB',
+        timezoneId: 'Asia/Karachi',
+      });
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => {
+        if (m.type() === 'error') errors.push(m.text());
+      });
+      if (plant === 'default')
+        await page.clock.install({ time: new Date('2026-12-15T07:45:00+05:00') });
+      await page.goto(`/diagrams/one-line?ui=v2${plant === 'default' ? '' : `&plant=${plant}`}`);
+      const card = page.locator('.dg-ref');
+      await expect(card.locator('.dg-meter[data-device]').first()).toBeVisible();
+      if (plant === 'default') await expect(page.getByTestId('held-note')).toBeVisible();
+      const id = (await card
+        .locator('.dg-meter[data-device]')
+        .first()
+        .getAttribute('data-device'))!;
+
+      if (rowFirst) {
+        await page.setViewportSize({ width: 700, height: 768 });
+        await expect(card.locator('.dg-nav.flow')).toBeVisible();
+        await page.setViewportSize({ width: from[0], height: from[1] });
+        await rest(card);
+      }
+      const span = Math.max(from[0] - to[0], from[1] - to[1]);
+      const down: number[] = [0];
+      for (let i = 0; down.at(-1)! < span; i += 1)
+        down.push(Math.min(span, down.at(-1)! + [1, 2, 3, 4][i % 4]!));
+      const steps = [...down, ...down.slice(0, -1).reverse()];
+      const needed: number[] = [];
+      for (const [i, d] of steps.entries()) {
+        const w = from[0] - (from[0] > to[0] ? d : 0);
+        const h = from[1] - (from[1] > to[1] ? d : 0);
+        await page.setViewportSize({ width: w, height: h });
+        // an alarm comes a third of the way, goes in the middle of the way back; it takes some seconds, and it may
+        // change the drawing once
+        const alarm = card.locator('.dg-nav-time');
+        if (i === Math.floor(steps.length / 3)) {
+          await fault(page, id, true);
+          await expect(alarm).toContainText('Time Since', { timeout: 40_000 });
+        }
+        // (the box keeps the alarm that has ended)
+        if (i === Math.floor((steps.length * 3) / 4)) await fault(page, id, false);
+        await rest(card);
+        const changes = await card.locator('.dg-area').evaluate(
+          (a) =>
+            new Promise<number>((done) => {
+              let n = 0;
+              const seen = new MutationObserver((list) => {
+                n += list.filter((m) => m.attributeName === 'width').length;
+              });
+              seen.observe(a.querySelector('.dg-svg > svg')!, { attributes: true });
+              setTimeout(() => {
+                seen.disconnect();
+                done(n);
+              }, 300);
+            }),
+        );
+        expect(changes, `${w}x${h}: the drawing rests`).toBe(0);
+        const m = await measure(card);
+        needed.push(m.needed);
+        if (m.needed >= FIT_MIN + 0.002)
+          expect.soft(m.bars, `${w}x${h}: needs ${m.needed.toFixed(3)}, no scroll bar`).toBe(false);
+        expect(errors, `${w}x${h}`).toEqual([]);
+      }
+      console.log(
+        `${plant} ${from.join('x')}..${to.join('x')}: ${steps.length} steps, needed ${Math.min(...needed).toFixed(3)} to ${Math.max(...needed).toFixed(3)}`,
+      );
+      // the sweep did go through the limit
+      expect(Math.min(...needed)).toBeLessThan(limit);
+      expect(Math.max(...needed)).toBeGreaterThan(limit);
+      await page.close();
+    });
 });

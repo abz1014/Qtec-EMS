@@ -70,9 +70,15 @@
    dialog, never from the drawing */
 @media screen {
   .g-modal:has(.dg-sld-body) {
+    /* the window less a small edge: "Maximize" shows no less of the plant than the page */
+    height: calc(100vh - 24px);
     overflow: auto;
     /* a control reached with Tab does not stop under the head */
     scroll-padding-top: 52px;
+  }
+  /* with the library closed the card behind is wider than the dialog's usual width */
+  body:has(.lib-collapsed) .g-modal:has(.dg-sld-body) {
+    width: calc(100vw - 24px);
   }
   .g-modal:has(.dg-sld-body) > * {
     flex-shrink: 0;
@@ -448,7 +454,7 @@ svg[data-plate='l'] .dg-bus {
     /* right of the zoom buttons */
     left: 280px;
     width: auto;
-    height: 34px;
+    height: 32px;
     white-space: nowrap;
     background: none;
   }

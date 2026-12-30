@@ -284,7 +284,8 @@ function read(svg: Locator) {
 
 /** Screen pixels per unit of the drawing: 1 is 100 %. */
 const scaleOf = (svg: Locator) =>
-  svg.evaluate((el: SVGSVGElement) => el.getBoundingClientRect().width / el.viewBox.baseVal.width);
+  // what the letters are drawn at: the lower of the two sides' scales, each rounded to a whole px
+  svg.evaluate((el: SVGSVGElement) => el.getScreenCTM()!.a);
 
 /** The size and the arrangement of the drawing, in its own units: what a value or an alarm must not change. */
 const layoutOf = (svg: Locator) =>
@@ -427,6 +428,8 @@ async function checkTabOrder(page: Page, svg: Locator, meters: number) {
 
 /** The smallest zoom of every size. */
 const SMALLEST = 1;
+/** "Fit" alone shrinks below it, down to this, and only where not all is in view at 100 %. */
+const FIT_MIN = 0.7;
 const RANK = ['s', 'm', 'l'];
 
 /** The rules every drawing keeps, at any window: sizes, rows, letters, and nothing over anything. */
@@ -435,10 +438,21 @@ async function checkDrawing(svg: Locator, meters: number, when: string, named = 
   await svg.page().evaluate(() => document.fonts.ready);
   await settled(svg);
   await expect(svg, when).toHaveAttribute('data-plate', /^(l|m|s)$/);
-  // never drawn smaller than 100 %: a larger plant scrolls
+  // smaller than 100 % only where 100 % does not fit, and never under 70 %; a larger plant scrolls
   const scale = await scaleOf(svg);
   const size = (await svg.getAttribute('data-plate'))!;
-  expect(scale, when).toBeGreaterThanOrEqual(SMALLEST - 0.001);
+  expect(scale, when).toBeGreaterThanOrEqual(FIT_MIN - 0.001);
+  if (scale < SMALLEST - 0.001)
+    expect(
+      await svg.evaluate((el: SVGSVGElement) => {
+        const a = el.closest<HTMLElement>('.dg-area')!;
+        const box = el.viewBox.baseVal;
+        return box.width > a.offsetWidth - 4 || box.height > a.offsetHeight - 4;
+      }),
+      `${when}: shrunk although 100 % fits`,
+    ).toBe(true);
+  // letters and digits shrink with the drawing
+  const small = Math.min(1, scale);
   const got = await read(svg);
   expect(got.plates, when).toBe(meters);
   expect(got.rows, when).toEqual([]);
@@ -452,8 +466,8 @@ async function checkDrawing(svg: Locator, meters: number, when: string, named = 
   // every bus has its title. Every breaker has its name where the plant stores one; the default mock stores none
   expect(got.busTitles.length, when).toBe(got.buses);
   expect(got.tags, when).toBe(named ? got.kinds.breaker : 0);
-  expect.soft(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99);
-  expect(got.digit, when).toBeGreaterThanOrEqual(11.9);
+  expect.soft(got.letter.px, `${when}: "${got.letter.of}"`).toBeGreaterThanOrEqual(8.99 * small);
+  expect(got.digit, when).toBeGreaterThanOrEqual(11.9 * small);
   await expect(svg.locator('.dg-field')).toHaveCount(0);
   // L and M are taken only where the whole tree is then on the card
   if (size !== 's') expect(await inCard(svg), when).toEqual({ out: [], right: 0, down: 0 });
@@ -724,7 +738,8 @@ test.describe('v2 one-line diagram', () => {
           const got = await read();
           // the font the status is measured in before it is written (fitStatus)
           expect(got.fonts).toEqual([`"Segoe UI", Arial, sans-serif | 600 | ${font}px`]);
-          if (media === 'screen') expect(got.px, zoom).toBeGreaterThanOrEqual(9.99);
+          if (media === 'screen')
+            expect(got.px, zoom).toBeGreaterThanOrEqual(9.99 * Math.min(1, await scaleOf(svg)));
           expect(got.below, `${zoom} ${media}`).toBeGreaterThan(0);
           expect(got.beside, `${zoom} ${media}`).toBeGreaterThan(0);
           expect(got.faults, `${zoom} ${media}`).toEqual([]);
@@ -1440,7 +1455,8 @@ test.describe('v2 one-line diagram, plates smaller than the pictures', () => {
             }
           }
           const { letter } = await read(svg);
-          expect(letter.px, `${when}: "${letter.of}"`).toBeGreaterThanOrEqual(8.99);
+          const small = Math.min(1, await scaleOf(svg));
+          expect(letter.px, `${when}: "${letter.of}"`).toBeGreaterThanOrEqual(8.99 * small);
           // the practice plants' names are written whole
           if (meters) expect(got.cut, when).toEqual([]);
           // a practice plant is one screen at 1920
@@ -1588,16 +1604,17 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
           scroll: area.scrollHeight - area.clientHeight,
           under: under.map((e) => e.textContent || e.getAttribute('class')),
           flow: document.querySelector('.dg-nav')!.classList.contains('flow'),
+          line: document.querySelector('.dg-nav')!.classList.contains('line'),
           below: nav.top - document.querySelector('.dg-zoom')!.getBoundingClientRect().top,
         };
       });
     const wide = await read();
     expect(wide).toMatchObject({ plates: 30, outside: 0, scroll: 0, under: [] });
-    // where the box needs a row of its own, it starts in the row of the zoom buttons
+    // where the drawing is shrunk, the box is one line in the row of the zoom buttons
     await page.setViewportSize({ width: 1366, height: 768 });
     await still(page, errors, 'at 1366');
     const narrow = await read();
-    expect(narrow).toMatchObject({ flow: true, under: [] });
+    expect(narrow).toMatchObject({ flow: false, line: true, under: [] });
     expect(narrow.below).toBeLessThanOrEqual(4);
     // and a low window: the card grows with the page, so that its own lines are not cut off
     await page.setViewportSize({ width: 844, height: 390 });
@@ -1649,8 +1666,11 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     baseURL,
   }) => {
     const browser = await playwright.chromium.launch(WITH_BARS);
-    const { page, errors } = await open(browser, baseURL!, '30', 1366, 768);
+    // a window that holds the plant at 100 %, so that the box lies over the card; one step larger brings the bar
+    const { page, errors } = await open(browser, baseURL!, '30', 1920, 1080);
     await still(page, errors, 'opened');
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await still(page, errors, 'zoomed in');
     const got = await page.evaluate(() => {
       const area = document.querySelector<HTMLElement>('.dg-area')!;
       const nav = document.querySelector('.dg-nav')!.getBoundingClientRect();

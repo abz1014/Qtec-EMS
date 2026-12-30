@@ -171,7 +171,9 @@ const sizes = (svg: Locator) =>
         continue;
       const m = t.getScreenCTM()!;
       const px = parseFloat(getComputedStyle(t).fontSize) * Math.hypot(m.a, m.b);
-      if (px < 8.99) faults.push(`"${t.textContent}" at ${px.toFixed(1)} px`);
+      // letters shrink with a drawing that "Fit" shows under 100 %
+      const small = Math.min(1, el.getScreenCTM()!.a);
+      if (px < 8.99 * small) faults.push(`"${t.textContent}" at ${px.toFixed(1)} px`);
     }
     return faults;
   });

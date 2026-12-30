@@ -19,6 +19,9 @@ const idOf = async (page: Page, name: string) => {
   return (await meter.getAttribute('data-device'))!;
 };
 
+/** The arrows are for a drawing that does not all show: 100 %, not the shrunk "Fit". */
+const atHundred = (root: Locator) => root.getByRole('button', { name: '100%' }).click();
+
 /** Raises a voltage alarm and waits until the box counts it. */
 async function raise(page: Page, id: string, count: number) {
   await page.evaluate(
@@ -91,6 +94,7 @@ test.describe('v2 one-line diagram, the arrows of the voltage alarm box', () => 
     await page.goto('/diagrams/one-line?ui=v2&plant=30');
     await expect(meters(page)).toHaveCount(30);
     const card = page.locator('.dg-ref');
+    await atHundred(card);
     const near = await idOf(page, 'Grid Incomer');
     const far = await idOf(page, 'Forklift Chargers');
     const third = await idOf(page, 'Stenter');
@@ -136,6 +140,7 @@ test.describe('v2 one-line diagram, the arrows of the voltage alarm box', () => 
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('.dg-meter[data-device]')).toHaveCount(30);
     await expect(dialog.locator('.dg-nav-cnt')).toContainText('of 3');
+    await atHundred(dialog);
     await page.waitForTimeout(1500);
     await toCorner(dialog);
     expect(await view(dialog, far)).toMatchObject({ whole: false });
@@ -161,10 +166,12 @@ test.describe('v2 one-line diagram, the arrows of the voltage alarm box', () => 
       await raise(page, near, 1);
       await raise(page, far, 2);
       let root = page.locator('.dg-ref');
+      await atHundred(root);
       if (where === 'maximized') {
         await page.getByRole('button', { name: 'Maximize' }).click();
         root = page.getByRole('dialog');
         await expect(root.locator('.dg-nav-cnt')).toContainText('of 2');
+        await atHundred(root);
         await page.waitForTimeout(1500);
       }
       // the arrow box in the window, as a person has it who presses an arrow
@@ -192,6 +199,7 @@ async function maximized(page: Page, height: number) {
   await page.getByRole('button', { name: 'Maximize' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.dg-nav-cnt')).toContainText('of 2');
+  await atHundred(dialog);
   await page.waitForTimeout(1500);
   return { dialog, near, far };
 }
