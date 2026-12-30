@@ -6,7 +6,7 @@ import {
   type GadgetDoc,
   type GadgetType,
 } from '@qtech-ems/contracts';
-import { Button, Panel } from '@/design';
+import { Button, EmptyState, Panel } from '@/design';
 import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { useAuth } from '@/app/auth';
 import { conflictOf, useLibraryItem, useUpdateLibraryItem } from '@/shared/library/useLibrary';
@@ -202,12 +202,29 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
           </Panel>
         </div>
       )}
-      <DashboardGrid
-        doc={shown}
-        {...(now != null ? { now } : {})}
-        {...(cardEdit ? { onEdit: cardEdit } : {})}
-        {...(denied ? { editDisabledReason: denied } : {})}
-      />
+      {!system && !editing && shown.gadgets.length === 0 ? (
+        <>
+          <h1 className="sr-only">{shown.name}</h1>
+          <EmptyState
+            as="h2"
+            title="No gadgets yet"
+            action={
+              !denied && params.get('kiosk') !== '1' ? (
+                <Button variant="primary" onClick={startEdit}>
+                  Add gadgets
+                </Button>
+              ) : undefined
+            }
+          />
+        </>
+      ) : (
+        <DashboardGrid
+          doc={shown}
+          {...(now != null ? { now } : {})}
+          {...(cardEdit ? { onEdit: cardEdit } : {})}
+          {...(denied ? { editDisabledReason: denied } : {})}
+        />
+      )}
       {form && (
         <GadgetEditForm
           ui="v2"
