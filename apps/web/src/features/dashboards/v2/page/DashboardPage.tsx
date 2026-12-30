@@ -48,6 +48,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     doc: DashboardDoc;
     base: DashboardDoc;
     revision: number;
+    /** The server no longer holds what our Save stored: no newer revision is taken until Reload. */
+    stale?: boolean;
   } | null>(null);
   const draft = session?.doc ?? null;
   const setDraft = (d: DashboardDoc) => setSession((s) => (s ? { ...s, doc: d } : s));
@@ -73,7 +75,14 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const editing = wantsEdit && draft !== null;
   if (wantsEdit && session === null && doc && item)
     setSession({ id: Symbol(), doc, base: doc, revision: item.revision });
-  if (session && doc && item && item.revision > session.revision && sameDoc(doc, session.base))
+  if (
+    session &&
+    !session.stale &&
+    doc &&
+    item &&
+    item.revision > session.revision &&
+    sameDoc(doc, session.base)
+  )
     setSession({ ...session, revision: item.revision });
   // Out of edit mode by the URL (Back, the same library row): nothing of the last edit stays behind.
   // An unsaved draft gets here only after the leave guard asked.
@@ -83,7 +92,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     setError(null);
     setConflictRev(undefined);
   }
-  const unsaved = session !== null && !sameDoc(session.doc, session.base);
+  const unsaved = session !== null && (session.stale || !sameDoc(session.doc, session.base));
   const saving = session !== null && savingId === session.id;
   const question = saving ? SAVING_TEXT : unsaved ? DISCARD_TEXT : null;
   // the edit the user said OK to leave; the page may still be on screen for a moment
@@ -125,7 +134,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   useLateSave(docId, (stored) => {
     if (live.current?.formOpen) return;
     setSession((s) =>
-      s && s.revision < stored.revision && sameDoc(s.doc, s.base)
+      s && !s.stale && s.revision < stored.revision && sameDoc(s.doc, s.base)
         ? { ...s, doc: stored.doc, base: stored.doc, revision: stored.revision }
         : s,
     );
@@ -146,23 +155,25 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
       setSavingId(id);
       try {
         const result = await update.mutateAsync({ id: itemId, doc: sent, revision });
+        // The answer is a second read, so somebody else's write can be in it. It is what we stored only
+        // at the sent revision + 1; the API may tidy a document, so the sent one is never the new start.
         const parsed = safeParseDashboardDoc(result.doc);
-        const stored = parsed.success ? parsed.data : sent;
+        const ours = parsed.success && result.revision === revision + 1 ? parsed.data : null;
         const now = openEdit(id);
-        if (!now) announceLateSave({ id: itemId, doc: stored, revision: result.revision });
-        else if (sameDoc(now.doc!, sent) && !now.formOpen) now.leave();
-        // a newer change or an open gadget window stays, on top of what is stored now
+        if (!now) {
+          // a newer edit takes a document and a revision only as the server sent them together
+          if (parsed.success)
+            announceLateSave({ id: itemId, doc: parsed.data, revision: result.revision });
+        } else if (sameDoc(now.doc!, sent) && !now.formOpen) now.leave();
+        // a newer change or an open gadget window stays
         else
-          setSession((s) =>
-            s?.id === id
-              ? {
-                  ...s,
-                  doc: sameDoc(s.doc, sent) ? stored : s.doc,
-                  base: stored,
-                  revision: Math.max(s.revision, result.revision),
-                }
-              : s,
-          );
+          setSession((s) => {
+            if (s?.id !== id) return s;
+            // not known what is stored now: the old start stays, so the next Save is refused
+            if (!ours) return { ...s, revision, stale: true };
+            const draft = sameDoc(s.doc, sent) ? ours : s.doc;
+            return { ...s, doc: draft, base: ours, revision: result.revision, stale: false };
+          });
       } catch (e) {
         const signedOut = e instanceof ApiError && e.status === 401;
         if (openEdit(id)?.editorShown && !signedOut) {
@@ -195,7 +206,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     const { revision } = r.data;
     setSession((s) =>
       s && sameDoc(parsed.data, s.base)
-        ? { ...s, revision: Math.max(s.revision, revision) }
+        ? { ...s, revision: Math.max(s.revision, revision), stale: false }
         : { id, doc: parsed.data, base: parsed.data, revision },
     );
     setError(null);

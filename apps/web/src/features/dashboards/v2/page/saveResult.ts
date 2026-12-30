@@ -28,9 +28,13 @@ export function useLateSave(id: string, take: (s: StoredSave) => void) {
   }, [id]);
 }
 
+/** `conflictOf` for a Save: 404 means the dashboard was deleted before the Save got there. */
+const saveConflictOf = (e: unknown) =>
+  e instanceof ApiError && e.status === 404 ? { currentRevision: null } : conflictOf(e);
+
 /** The message inside the editor whose Save failed. */
 export function editorFailureText(e: unknown): string {
-  const c = conflictOf(e);
+  const c = saveConflictOf(e);
   if (!c) return lostAnswerText(e) ?? 'Could not save this dashboard.';
   return c.currentRevision === null
     ? 'This dashboard was deleted elsewhere.'
@@ -39,7 +43,7 @@ export function editorFailureText(e: unknown): string {
 
 /** The message once that editor is gone; it names the dashboard. */
 export function leftFailureText(name: string, e: unknown): string {
-  const c = conflictOf(e);
+  const c = saveConflictOf(e);
   if (c)
     return `"${name}" could not be saved. It was ${c.currentRevision === null ? 'deleted' : 'changed'} elsewhere.`;
   // the session ended: the Save was refused, so no "we do not know"

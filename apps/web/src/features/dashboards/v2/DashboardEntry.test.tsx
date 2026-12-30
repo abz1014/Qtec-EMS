@@ -70,6 +70,12 @@ let holdGet: boolean;
 type Outcome = number | 'gone' | 'network' | 'renamed-by-server' | undefined;
 let held: ((o: Outcome) => void)[];
 const wait = () => new Promise<Outcome>((resolve) => held.push(resolve));
+/** The API reads the item again after a PUT: what somebody else did in between is in the answer. */
+let beforeReread: ((id: string) => void) | null;
+/** The document in the answer to the next PUT cannot be read (the stored one is fine). */
+let unreadableAnswer: boolean;
+/** Runs after the API has read its answer and before the browser gets it. */
+let beforeAnswer: ((id: string) => Promise<void>) | null;
 const asked = vi.fn((_text?: string) => true);
 const QUESTION = 'Discard your unsaved changes?';
 let client: QueryClient;
@@ -91,6 +97,9 @@ beforeEach(() => {
   holdPut = false;
   holdGet = false;
   held = [];
+  beforeReread = null;
+  unreadableAnswer = false;
+  beforeAnswer = null;
   saveNoticeStore.setState({ notice: null });
   asked.mockReset().mockReturnValue(true);
   vi.stubGlobal('confirm', asked);
@@ -151,7 +160,14 @@ beforeEach(() => {
           return json({ statusCode: 409, details: { currentRevision: now.revision } }, 409);
         const kept = outcome === 'renamed-by-server' ? { ...doc, name: 'Server name' } : doc;
         items[m[1]!] = { ...now, doc: kept, revision: now.revision + 1 };
-        return json(items[m[1]!]);
+        beforeReread?.(m[1]!);
+        beforeReread = null;
+        const answer = json(items[m[1]!]);
+        await beforeAnswer?.(m[1]!);
+        beforeAnswer = null;
+        if (!unreadableAnswer) return answer;
+        unreadableAnswer = false;
+        return json({ ...items[m[1]!], doc: { nonsense: true } });
       }
       if (p.endsWith('/library'))
         return json({
@@ -891,7 +907,11 @@ describe('a Save that fails after its edit was left', () => {
 
   it.each<[string, Outcome, string]>([
     ['409 changed', 409, '"Dashboard A" could not be saved. It was changed elsewhere.'],
-    ['409 deleted', 'gone', '"Dashboard A" could not be saved. It was deleted elsewhere.'],
+    [
+      '404: deleted before the Save',
+      404,
+      '"Dashboard A" could not be saved. It was deleted elsewhere.',
+    ],
     ['403', 403, '"Dashboard A" could not be saved.'],
     ['500', 500, `"Dashboard A": ${lost}`],
     ['no answer', 'network', `"Dashboard A": ${lost}`],
@@ -939,6 +959,17 @@ describe('a Save that fails after its edit was left', () => {
     await release(403);
     await editA();
     expect(alerts()).toEqual(['"Dashboard A" could not be saved.Close message']);
+  });
+
+  it.each<[string, Outcome]>([
+    ['404: deleted before the Save', 404],
+    ['409 with no revision: deleted while the Save ran', 'gone'],
+  ])('%s, in the open editor: says so and offers no Reload', async (_w, outcome) => {
+    await savingA();
+    await release(outcome);
+    expect(alerts()).toEqual(['This dashboard was deleted elsewhere. ']);
+    expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
   });
 
   it('while its editor is still open, the message is only inside the editor', async () => {
@@ -1063,5 +1094,129 @@ describe('a late answer and a newer edit', () => {
     await release();
     expect(editList()).toEqual(['Alpha 2', 'Alpha 3']);
     expect(alerts()).toEqual([]);
+  });
+});
+
+// The answer to a PUT is a second read: a colleague's write can already be in it.
+describe('a colleague writes between our Save and its answer', () => {
+  const next = (change: Partial<ReturnType<typeof stored>>) => (id: string) => {
+    items[id] = { ...items[id]!, ...change, revision: items[id]!.revision + 1 };
+  };
+  const theirSave = () => next({ doc: stored(A, 'Dashboard A', 'Other').doc });
+  const all = ['Alpha 1', 'Alpha 2', 'Alpha 3'];
+  const theirs = ['Other 1', 'Other 2', 'Other 3'];
+  /** Save is refused with the revision the edit started from; nothing changes on the server. */
+  const refused = async (draft: string[], server: string[]) => {
+    holdPut = false;
+    expect(saveButton()).toBeEnabled();
+    await press('Save');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/changed elsewhere/);
+    expect(puts[1]).toMatchObject({ ifMatch: '1' });
+    expect(stored3()).toEqual(server);
+    expect(editList()).toEqual(draft);
+  };
+  const newerChange = async (between: (id: string) => void) => {
+    await savingA();
+    removeGadget('Alpha 2');
+    beforeReread = between;
+    await release();
+    expect(alerts()).toEqual([]);
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument();
+  };
+
+  it('their content: the next Save is refused and does not write over it', async () => {
+    await newerChange(theirSave());
+    await refused(['Alpha 1'], theirs);
+  });
+
+  it('their rename: the next Save is refused too', async () => {
+    await newerChange(next({ name: 'Their name' }));
+    await refused(['Alpha 1'], ['Alpha 1', 'Alpha 2']);
+  });
+
+  it('the old document put back: the next Save is refused; Reload then allows it', async () => {
+    await newerChange(next({ doc: items[A]!.doc }));
+    await refused(['Alpha 1'], all);
+    await press('Reload');
+    await waitFor(() => expect(alerts()).toEqual([]));
+    expect(editList()).toEqual(['Alpha 1']);
+    await press('Save');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts[2]).toMatchObject({ ifMatch: '3' });
+    expect(stored3()).toEqual(['Alpha 1']);
+  });
+
+  it('the old document put back and read while Save ran: that revision is not kept', async () => {
+    const old = items[A]!.doc;
+    await savingA();
+    removeGadget('Alpha 2');
+    // our own write is in the answer; the page reads their write before the answer arrives
+    beforeAnswer = async (id) => {
+      next({ doc: old })(id);
+      await client.invalidateQueries();
+      await new Promise((r) => setTimeout(r, 30));
+    };
+    await release();
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    holdPut = false;
+    await press('Save');
+    expect((await screen.findByRole('alert')).textContent).toMatch(/changed elsewhere/);
+    expect(puts[1]).toMatchObject({ ifMatch: '2' });
+    expect(stored3()).toEqual(all);
+  });
+
+  it('a draft back at its old start still counts as unsaved', async () => {
+    renderAt(`${A_PAGE}?ui=v2&edit=1`);
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    await press('Move Alpha 2 up');
+    await saveHeld();
+    await press('Move Alpha 2 down');
+    beforeReread = theirSave();
+    await release();
+    expect(screen.getByText('You have unsaved changes.')).toBeInTheDocument();
+    expect(unloadStopped()).toBe(true);
+    await refused(all, theirs);
+  });
+
+  it('an unreadable answer with their content in the store: nothing is written over it', async () => {
+    await savingA();
+    removeGadget('Alpha 2');
+    beforeReread = theirSave();
+    unreadableAnswer = true;
+    await release();
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    await refused(['Alpha 1'], theirs);
+  });
+
+  const newerEdit = async () => {
+    await savingA();
+    await press('Cancel editing');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await editA();
+  };
+
+  it('a newer unchanged edit takes a readable answer with its own revision', async () => {
+    await newerEdit();
+    beforeReread = theirSave();
+    await release();
+    expect(editList()).toEqual(theirs);
+    expect(saveButton()).toBeDisabled();
+  });
+
+  it('a newer unchanged edit takes nothing from an unreadable answer', async () => {
+    await newerEdit();
+    beforeReread = theirSave();
+    unreadableAnswer = true;
+    await release();
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    expect(editList()).toEqual(all);
+    removeGadget('Alpha 2');
+    await refused(['Alpha 1', 'Alpha 3'], theirs);
   });
 });

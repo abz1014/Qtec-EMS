@@ -230,13 +230,14 @@ describe('the base after a Save that left a newer change', () => {
     expect(await saveAfterRename(view, kept)).toMatchObject({ revision: 3 });
   });
 
-  it('is the sent document when the returned one cannot be read', async () => {
+  it('is not the sent document when the returned one cannot be read', async () => {
     let sentDoc: unknown;
     const view = await twoSaves((sent) => {
       sentDoc = sent.doc;
       return { revision: 2, doc: { nonsense: true } };
     });
-    expect(await saveAfterRename(view, sentDoc)).toMatchObject({ revision: 3 });
+    // the old start is kept: no later revision is taken, so the server refuses this Save
+    expect(await saveAfterRename(view, sentDoc)).toMatchObject({ revision: 1 });
   });
 });
 
