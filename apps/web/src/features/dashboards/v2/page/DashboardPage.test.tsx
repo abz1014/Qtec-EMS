@@ -22,6 +22,11 @@ const item = (scope: 'private' | 'system') => ({
   },
 });
 let current: ReturnType<typeof item> = item('private');
+/** The item after someone else changed its content, not only its name or folder. */
+const changed = (revision: number) => {
+  const i = item('private');
+  return { ...i, revision, doc: { ...i.doc, name: 'Changed elsewhere' } };
+};
 const lib = vi.hoisted(() => ({
   mutate: vi.fn(),
   conflict: null as { currentRevision: number | null } | null,
@@ -91,7 +96,7 @@ describe('save conflicts and revision', () => {
 
   it('sends the revision the draft started from, not a later one', () => {
     const view = makeDirty();
-    current = { ...item('private'), revision: 5 };
+    current = changed(5);
     // a navigation that stays on the edit page renders it again, with the newer item
     act(() => void view.router.navigate('/?edit=1&again=1'));
     lib.mutate.mockReset();
@@ -99,12 +104,32 @@ describe('save conflicts and revision', () => {
     expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ id: 'u-1', revision: 1 });
   });
 
+  it('takes the newer revision when the document is the same (renamed or moved)', () => {
+    const view = makeDirty();
+    current = { ...item('private'), name: 'Renamed', revision: 5 };
+    act(() => void view.router.navigate('/?edit=1&again=1'));
+    lib.mutate.mockReset();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ id: 'u-1', revision: 5 });
+  });
+
+  it('never takes a lower revision, also with the same document', () => {
+    current = { ...item('private'), revision: 3 };
+    const view = mount('u-1', '/?edit=1');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ranked' }));
+    current = { ...item('private'), revision: 2 };
+    act(() => void view.router.navigate('/?edit=1&again=1'));
+    lib.mutate.mockReset();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(lib.mutate.mock.calls[0]![0]).toMatchObject({ id: 'u-1', revision: 3 });
+  });
+
   it('409 with a current revision offers Reload, which refetches and stays in edit mode', async () => {
     makeDirty();
     failWith({ currentRevision: 7 });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/changed elsewhere/);
-    lib.refetch.mockResolvedValue({ data: { ...item('private'), revision: 7 } });
+    lib.refetch.mockResolvedValue({ data: changed(7) });
     fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
     expect(await screen.findByRole('toolbar', { name: 'Dashboard actions' })).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();

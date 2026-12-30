@@ -64,6 +64,7 @@ let puts: Put[];
 let putStatus: number | null;
 const asked = vi.fn((_text?: string) => true);
 const QUESTION = 'Discard your unsaved changes?';
+let client: QueryClient;
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
@@ -110,6 +111,14 @@ beforeEach(() => {
           delete items[m[1]!];
           return new Response(null, { status: 204 });
         }
+        if (init?.method === 'PATCH') {
+          // as the API: name and folder only, the document stays
+          if (Number(new Headers(init.headers).get('If-Match')) !== item.revision)
+            return json({ statusCode: 409, details: { currentRevision: item.revision } }, 409);
+          const change = JSON.parse(String(init.body)) as { name?: string; folder?: string };
+          items[m[1]!] = { ...item, ...change, revision: item.revision + 1 };
+          return json(items[m[1]!]);
+        }
         if ((init?.method ?? 'GET') !== 'PUT') return json(item);
         if (putStatus) return json({ statusCode: putStatus }, putStatus);
         const ifMatch = new Headers(init?.headers).get('If-Match');
@@ -142,6 +151,7 @@ function renderAt(path: string) {
   const router = createMemoryRouter(appRoutes, { initialEntries: [path] });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   qc.setQueryData(ME_KEY, ME);
+  client = qc;
   render(
     <ThemeProvider>
       <QueryClientProvider client={qc}>
@@ -489,5 +499,82 @@ describe('leaving an unsaved edit asks first', () => {
     askedOnce();
     expect(here(router)).toBe(`/dashboards/my/${B}?edit=1`);
     expect(editList()).toEqual(['Beta 1', 'Beta 2']);
+  });
+});
+
+// Rename and "move to folder" raise the stored revision without touching the document.
+describe('renaming a dashboard while its edit is unsaved', () => {
+  const rename = async (from: string, to: string) => {
+    await rowMenu(from, 'Rename');
+    const box = screen.getByRole('textbox', { name: `Rename ${from}` });
+    fireEvent.change(box, { target: { value: to } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    await within(library()).findByRole('link', { name: new RegExp(to) });
+  };
+  const save = async () => {
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+  };
+  const titles = () => items[A]!.doc.gadgets.map((g) => g.title);
+  const savedDraft = async (ifMatch: string, name: string) => {
+    await waitFor(() => expect(toolbar()).toBeNull());
+    expect(puts).toEqual([{ id: A, ifMatch, docId: A, gadgets: ['Alpha 1', 'Alpha 2'] }]);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(titles()).toEqual(['Alpha 1', 'Alpha 2']);
+    expect(items[A]!.name).toBe(name);
+    expect(asked).not.toHaveBeenCalled();
+  };
+
+  it('renamed in the panel: Save goes through with the new revision', async () => {
+    await editAWithoutSaving();
+    await rename('Dashboard A', 'Renamed A');
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    await save();
+    await savedDraft('2', 'Renamed A');
+  });
+
+  it('renamed twice: Save still goes through', async () => {
+    await editAWithoutSaving();
+    await rename('Dashboard A', 'Once');
+    await rename('Once', 'Twice');
+    await save();
+    await savedDraft('3', 'Twice');
+  });
+
+  it.each([
+    [
+      'only the list was refreshed',
+      () => client.invalidateQueries({ queryKey: ['library', 'dashboard'] }),
+    ],
+    ['everything was refetched', () => client.invalidateQueries()],
+  ])('content changed by someone else, then renamed (%s): not overwritten', async (_w, refresh) => {
+    await editAWithoutSaving();
+    items[A] = { ...items[A]!, doc: stored(A, 'Dashboard A', 'Other').doc, revision: 2 };
+    await act(async () => {
+      await refresh();
+    });
+    await rename('Dashboard A', 'Renamed A');
+    await save();
+    await screen.findByRole('alert');
+    expect(puts.map((p) => p.ifMatch)).toEqual(['1']);
+    expect(titles()).toEqual(['Other 1', 'Other 2', 'Other 3']);
+  });
+
+  it('renamed by someone else: Save is refused once, Reload keeps the draft', async () => {
+    await editAWithoutSaving();
+    items[A] = { ...items[A]!, name: 'Their name', revision: 2 };
+    await save();
+    expect((await screen.findByRole('alert')).textContent).toMatch(/changed elsewhere/);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Reload' }));
+    });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(editList()).toEqual(['Alpha 1', 'Alpha 2']);
+    puts = [];
+    await save();
+    await savedDraft('2', 'Their name');
   });
 });

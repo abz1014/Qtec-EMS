@@ -37,7 +37,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const { can, status } = useAuth();
   const update = useUpdateLibraryItem();
   // The draft keeps the document and revision it started from: Save sends that revision (If-Match), so a
-  // refetch while editing can never make a stale draft overwrite someone else's change.
+  // refetch while editing can never make a stale draft overwrite someone else's change. A newer revision
+  // is taken only when its document is still the one the draft started from (renamed or moved).
   const once = useOneAtATime();
   const [session, setSession] = useState<{
     doc: DashboardDoc;
@@ -67,6 +68,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const editing = wantsEdit && draft !== null;
   if (wantsEdit && session === null && doc && item)
     setSession({ doc, base: doc, revision: item.revision });
+  if (session && doc && item && item.revision > session.revision && sameDoc(doc, session.base))
+    setSession({ ...session, revision: item.revision });
   // Out of edit mode by the URL (Back, the same library row): nothing of the last edit stays behind.
   // An unsaved draft gets here only after the leave guard asked.
   if (params.get('edit') !== '1' && (session !== null || form !== null)) {
@@ -121,7 +124,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
         ),
     );
   };
-  // Conflict: load the current version and keep editing from it (the stale draft is dropped).
+  // Conflict: load the current version. With the same document the draft stays and only the revision
+  // moves up; otherwise keep editing from the current version (the stale draft is dropped).
   const reload = async () => {
     const r = await q.refetch();
     const parsed = r.data ? safeParseDashboardDoc(r.data.doc) : null;
@@ -134,7 +138,12 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
       );
       return;
     }
-    setSession({ doc: parsed.data, base: parsed.data, revision: r.data.revision });
+    const { revision } = r.data;
+    setSession((s) =>
+      s && sameDoc(parsed.data, s.base)
+        ? { ...s, revision: Math.max(s.revision, revision) }
+        : { doc: parsed.data, base: parsed.data, revision },
+    );
     setError(null);
     setConflictRev(undefined);
   };
