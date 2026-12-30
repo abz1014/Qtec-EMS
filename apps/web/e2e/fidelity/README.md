@@ -26,7 +26,7 @@ Pass = element boxes within 4 px per edge, pixel diff at most 3 % with charts ma
 
 ## Stricter rules (P2)
 
-- `allow` entries accept only `row`, `box`, `maxMaskedPct`, `maxUnmaskedPct`, `maskCap`, `note`; unknown keys fail. Pixel allowances are capped at 20 %.
+- `allow` entries accept only `row`, `box`, `maxMaskedPct`, `maxUnmaskedPct`, `maskCap`, `size`, `note`; unknown keys fail. Pixel allowances are capped at 20 %. `size` ("1920x1080") makes an entry's pixel limits count at that window size only; it does not go with `box` or `maskCap`.
 - A config `maskCap` must be justified by an allow entry `{"row": "DEV-nnn", "maskCap": true, "note": "..."}` whose row is Approved, Match or Record only. A Pending or Proposed row waives nothing (box, pixel limit or maskCap).
 - Shapes are validated: `sizes` (array of "WxH"), `mask`, `boxes` (string arrays), `clip` (string), `steps` (array of `{"click": selector}`), `allow` (array).
 

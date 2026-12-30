@@ -6,7 +6,7 @@ import {
   type GadgetDoc,
   type GadgetType,
 } from '@qtech-ems/contracts';
-import { Button, Panel } from '@/design';
+import { Button, EmptyState, Panel } from '@/design';
 import { lostAnswerText } from '@/shared/api/lostAnswer';
 import { useAuth } from '@/app/auth';
 import { conflictOf, useLibraryItem, useUpdateLibraryItem } from '@/shared/library/useLibrary';
@@ -19,6 +19,7 @@ import { editDeniedReason, isSystemDocId, privateLine } from './model';
 import '../../edit/edit.css';
 import './page.css';
 import { useOneAtATime } from '@/shared/lib/useOneAtATime';
+import { DISCARD_TEXT, useLeaveGuard } from './useLeaveGuard';
 
 const sameDoc = (a: DashboardDoc, b: DashboardDoc) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -36,7 +37,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const { can, status } = useAuth();
   const update = useUpdateLibraryItem();
   // The draft keeps the document and revision it started from: Save sends that revision (If-Match), so a
-  // refetch while editing can never make a stale draft overwrite someone else's change.
+  // refetch while editing can never make a stale draft overwrite someone else's change. A newer revision
+  // is taken only when its document is still the one the draft started from (renamed or moved).
   const once = useOneAtATime();
   const [session, setSession] = useState<{
     doc: DashboardDoc;
@@ -66,11 +68,24 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
   const editing = wantsEdit && draft !== null;
   if (wantsEdit && session === null && doc && item)
     setSession({ doc, base: doc, revision: item.revision });
+  if (session && doc && item && item.revision > session.revision && sameDoc(doc, session.base))
+    setSession({ ...session, revision: item.revision });
+  // Out of edit mode by the URL (Back, the same library row): nothing of the last edit stays behind.
+  // An unsaved draft gets here only after the leave guard asked.
+  if (params.get('edit') !== '1' && (session !== null || form !== null)) {
+    setSession(null);
+    setForm(null);
+    setError(null);
+    setConflictRev(undefined);
+  }
+  const unsaved = session !== null && !sameDoc(session.doc, session.base);
+  const release = useLeaveGuard(unsaved, docId);
 
   if (q.isError || (item && !doc)) return <DashboardLoadError error={q.error} />;
   if (!doc || !item) return null;
 
   const leave = () => {
+    release();
     setSession(null);
     setForm(null);
     setError(null);
@@ -79,7 +94,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
     next.delete('edit');
     setParams(next, { replace: true });
   };
-  const dirty = editing && !sameDoc(session!.doc, session!.base);
+  const dirty = editing && unsaved;
   const save = () => {
     if (!session) return;
     setError(null);
@@ -109,7 +124,8 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
         ),
     );
   };
-  // Conflict: load the current version and keep editing from it (the stale draft is dropped).
+  // Conflict: load the current version. With the same document the draft stays and only the revision
+  // moves up; otherwise keep editing from the current version (the stale draft is dropped).
   const reload = async () => {
     const r = await q.refetch();
     const parsed = r.data ? safeParseDashboardDoc(r.data.doc) : null;
@@ -122,7 +138,12 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
       );
       return;
     }
-    setSession({ doc: parsed.data, base: parsed.data, revision: r.data.revision });
+    const { revision } = r.data;
+    setSession((s) =>
+      s && sameDoc(parsed.data, s.base)
+        ? { ...s, revision: Math.max(s.revision, revision) }
+        : { doc: parsed.data, base: parsed.data, revision },
+    );
     setError(null);
     setConflictRev(undefined);
   };
@@ -158,7 +179,7 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
             </Button>
             <Button
               onClick={() => {
-                if (!dirty || window.confirm('Discard your unsaved changes?')) leave();
+                if (!dirty || window.confirm(DISCARD_TEXT)) leave();
               }}
             >
               Cancel editing
@@ -190,12 +211,29 @@ export function DashboardPage({ docId, now }: { docId: string; now?: number }) {
           </Panel>
         </div>
       )}
-      <DashboardGrid
-        doc={shown}
-        {...(now != null ? { now } : {})}
-        {...(cardEdit ? { onEdit: cardEdit } : {})}
-        {...(denied ? { editDisabledReason: denied } : {})}
-      />
+      {!system && !editing && shown.gadgets.length === 0 ? (
+        <>
+          <h1 className="sr-only">{shown.name}</h1>
+          <EmptyState
+            as="h2"
+            title="No gadgets yet"
+            action={
+              !denied && params.get('kiosk') !== '1' ? (
+                <Button variant="primary" onClick={startEdit}>
+                  Add gadgets
+                </Button>
+              ) : undefined
+            }
+          />
+        </>
+      ) : (
+        <DashboardGrid
+          doc={shown}
+          {...(now != null ? { now } : {})}
+          {...(cardEdit ? { onEdit: cardEdit } : {})}
+          {...(denied ? { editDisabledReason: denied } : {})}
+        />
+      )}
       {form && (
         <GadgetEditForm
           ui="v2"

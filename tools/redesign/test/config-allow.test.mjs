@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { PNG } from 'pngjs';
 import { loadRouteConfigs, resolveConfig } from '../lib/config.mjs';
 import { allowedThresholds, applyAllow, normalizeRowId, parseDeviations, validateAllow } from '../lib/deviations.mjs';
-import { judge } from '../lib/run.mjs';
+import { judge, sizeName } from '../lib/run.mjs';
 import { BOX_SPECS, ROUTES } from '../lib/routes.mjs';
 import { DEFAULT_THRESHOLDS } from '../lib/compare.mjs';
 
@@ -160,5 +160,64 @@ test('every committed route config file is valid and its allow rows are approved
   assert.ok(files.length >= 1);
   const jobs = await loadRouteConfigs(dir);
   const real = parseDeviations(await readFile(path.join(repo, 'docs', 'redesign', 'deviations.md'), 'utf8'));
-  for (const j of jobs) assert.deepEqual(validateAllow(j.allow, real, j.id), []);
+  for (const j of jobs) assert.deepEqual(validateAllow(j.allow, real, j.id, j.sizes.map(sizeName)), []);
+});
+
+const sized = (size, pct) => ({ row: 'DEV-001', size, maxMaskedPct: pct, maxUnmaskedPct: pct, note: 'x' });
+const pair = [sized('1920x1080', 6.6), sized('1366x768', 10.3)];
+const limits = (allow, size) => {
+  const t = allowedThresholds(DEFAULT_THRESHOLDS, allow, size);
+  return [t.maskedMaxPct, t.unmaskedMaxPct];
+};
+
+test('a sized entry raises only its own size; without "size" as before', () => {
+  const base = [DEFAULT_THRESHOLDS.maskedMaxPct, DEFAULT_THRESHOLDS.unmaskedMaxPct];
+  assert.deepEqual(base, [3, 8]);
+  assert.deepEqual(limits(pair, '1920x1080'), [6.6, 8]); // the unmasked default is already higher
+  assert.deepEqual(limits(pair, '1366x768'), [10.3, 10.3]);
+  assert.deepEqual(limits([sized('1920x1080', 12)], '1366x768'), base);
+  assert.deepEqual(limits([sized('1920x1080', 12)], undefined), base);
+  const { size, ...plain } = sized('1920x1080', 12);
+  for (const at of ['1920x1080', '1366x768', undefined]) assert.deepEqual(limits([plain], at), [12, 12], `${size} dropped, at ${at}`);
+});
+
+test('judge applies and names the allowance of the size it judges, and no other', () => {
+  const j = job({ allow: [sized('1920x1080', 12), sized('1366x768', 16)] });
+  const at = (size, rows) => judge({ ...shots(rows), job: j, size, deviations });
+  assert.equal(at('1920x1080', 10).verdict.ok, true);
+  assert.equal(at('1920x1080', 15).verdict.ok, false);
+  assert.equal(at('1366x768', 15).verdict.ok, true);
+  assert.deepEqual(at('1366x768', 15).waived, [{ row: 'DEV-001', what: 'pixel limits 16 / 16 % at 1366x768' }]);
+  assert.equal(at(undefined, 10).verdict.ok, false);
+});
+
+test('a wrong size, a size the config does not have, and size with box or maskCap are refused', () => {
+  const sizes = ['1920x1080', '1366x768'];
+  assert.deepEqual(validateAllow(pair, deviations, 'c', sizes), []);
+  for (const bad of ['1920*1080', 'large', 1920]) assert.match(validateAllow([sized(bad, 5)], deviations, 'c', sizes)[0], /"size" must be "WIDTHxHEIGHT"/);
+  assert.match(validateAllow([sized('1280x720', 5)], deviations, 'c', sizes)[0], /1280x720 is not a size of this config/);
+  for (const more of [{ box: 'tabs' }, { maskCap: true }]) assert.match(validateAllow([{ ...pair[0], ...more }], deviations, 'c', sizes)[0], /"size" goes with/);
+  const one = job({ sizes: [{ width: 1366, height: 768 }], allow: [sized('1920x1080', 12)] });
+  assert.throws(() => judge({ ...shots(0), job: one, size: '1366x768', deviations }), /not a size of this config/);
+});
+
+test('only page-11 uses "size"; every other committed config has exactly the limits it had before', async () => {
+  // the function as it was before "size"
+  const before = (base, allow) => {
+    const t = { ...base };
+    for (const e of allow) {
+      if (typeof e.maxMaskedPct === 'number') t.maskedMaxPct = Math.max(t.maskedMaxPct, e.maxMaskedPct);
+      if (typeof e.maxUnmaskedPct === 'number') t.unmaskedMaxPct = Math.max(t.unmaskedMaxPct, e.maxUnmaskedPct);
+    }
+    return t;
+  };
+  const jobs = await loadRouteConfigs(path.join(repo, 'apps', 'web', 'e2e', 'fidelity', 'routes'));
+  assert.deepEqual(jobs.filter((j) => j.allow.some((e) => e.size !== undefined)).map((j) => j.id), ['page-11']);
+  for (const j of jobs.filter((x) => x.id !== 'page-11')) {
+    for (const s of j.sizes) assert.deepEqual(allowedThresholds(DEFAULT_THRESHOLDS, j.allow, sizeName(s)), before(DEFAULT_THRESHOLDS, j.allow), j.id);
+  }
+  const page11 = jobs.find((j) => j.id === 'page-11');
+  assert.deepEqual(page11.sizes.map(sizeName), ['1920x1080', '1366x768']);
+  assert.deepEqual(limits(page11.allow, '1920x1080'), [7.3, 8]);
+  assert.deepEqual(limits(page11.allow, '1366x768'), [11.5, 11.5]);
 });

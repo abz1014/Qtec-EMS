@@ -274,6 +274,32 @@ describe('Dialog', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(opener).toHaveFocus();
   });
+  const openOne = () => {
+    const onClose = vi.fn();
+    render(<H onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const box = screen.getByRole('dialog', { name: 'Confirm' });
+    return { onClose, box, backdrop: box.parentElement! };
+  };
+  it('a single press on the background closes', () => {
+    const { onClose, backdrop } = openOne();
+    fireEvent.mouseDown(backdrop, { detail: 1 });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+  it('the second press of a double-click on the background does not close', () => {
+    const { onClose, backdrop } = openOne();
+    fireEvent.mouseDown(backdrop, { detail: 2 });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+  it('a press inside the box never closes', () => {
+    const { onClose, box } = openOne();
+    for (const detail of [1, 2]) {
+      fireEvent.mouseDown(box, { detail });
+      fireEvent.mouseDown(screen.getByRole('button', { name: 'First' }), { detail });
+    }
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });
 
 describe('Tooltip, Field, Select', () => {

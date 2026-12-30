@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useMaybeAuth } from '@/app/auth/AuthProvider';
 import { Ico } from './icons';
 import { MY_FOLDER, type LibFolder, type LibItem, type V2Route } from './librarySpec';
@@ -8,9 +8,12 @@ import { ConfirmDialog } from './library/ConfirmDialog';
 import { lostAnswerText } from '@/shared/api/lostAnswer';
 import {
   NO_ID_REASON,
-  SHARED_CHANGE_REASON,
+  NO_VIEW_REASON,
+  NO_WRITE_REASON,
+  OPEN_SAVE_VIEW,
   SHARED_REASON,
-  SYSTEM_REASON,
+  sharedChangeReason,
+  systemReason,
   useLibraryWrites,
   writeError,
   type LibraryCallbacks,
@@ -20,6 +23,13 @@ import { useLibrarySource, type LibrarySource } from './library/sources';
 
 export { readCollapsed, writeCollapsed };
 
+// Loaded when first opened: it brings the dashboard editor's document code with it.
+const NewDashboardDialog = lazy(() => import('./library/NewDashboardDialog'));
+const MoveToFolderDialog = lazy(() => import('./library/MoveToFolderDialog'));
+
+/** Alarm pages with a filter of their own that can be saved as a view. */
+const SAVE_VIEW_PAGES = ['active', 'unacked', 'history'];
+
 /**
  * A flat library lists its first folder's rows directly (`/<tab>/<id>`); any further folder of a flat library
  * (My trends, My views) holds stored items and opens `/<tab>/<folder.id>/<id>`.
@@ -27,11 +37,12 @@ export { readCollapsed, writeCollapsed };
 const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem, first = true) =>
   flat && first
     ? `/${tab}/${item.id}`
-    : `/${tab}/${folder.id}/${flat ? encodeURIComponent(item.id) : item.id}`;
+    : `/${tab}/${folder.path ?? folder.id}/${flat ? encodeURIComponent(item.id) : item.id}`;
 
 const DELETE_TITLE: Partial<Record<string, string>> = {
   trends: 'Delete trend',
   alarms: 'Delete view',
+  'saved-reports': 'Delete report',
 };
 
 /**
@@ -80,6 +91,9 @@ export function LibraryV2({
   const writes = useLibraryWrites();
   const nav = useNavigate();
   const auth = useMaybeAuth();
+  const { pathname, search } = useLocation();
+  const [creating, setCreating] = useState<'dashboard' | 'folder' | null>(null);
+  const [moving, setMoving] = useState<LibItem | null>(null);
   const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
   const [confirmDel, setConfirmDel] = useState<LibItem | null>(null);
   const [msg, setMsg] = useState<{ kind: 'error' | 'ok'; text: string } | null>(null);
@@ -87,16 +101,44 @@ export function LibraryV2({
   const [level, setLevel] = useState<'items' | 'folders'>('items');
   const [folderId, setFolderId] = useState<string | null>(route.folder);
 
+  // The folder that holds the open item. A stored dashboard's URL says "my" whatever its folder, so its
+  // folder is looked up; null while the list is not loaded or does not have it.
+  const holder = folders.find(
+    (f) => (f.path ?? f.id) === route.folder && f.items.some((i) => i.id === route.item),
+  );
+  const openFolder = spec?.tab === 'dashboards' ? (holder?.id ?? null) : null;
+
   // A new route shows its own folder's items again (mockup `onRoute`).
   useEffect(() => {
-    setFolderId(route.folder);
+    setFolderId(openFolder ?? route.folder);
     setLevel('items');
-  }, [route.tab, route.folder]);
+  }, [route.tab, route.folder, route.item]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The open dashboard's folder changed (the list arrived, or it was moved): show it. A refetch that leaves
+  // it where it was changes nothing, so the user can browse other folders.
+  useEffect(() => {
+    if (openFolder === null) return;
+    setFolderId(openFolder);
+    setLevel('items');
+  }, [openFolder]);
   useEffect(() => {
     setQ('');
     setRenaming(null);
     setMsg(null);
+    setCreating(null);
+    setMoving(null);
   }, [route.tab]);
+
+  // The folder on screen. When it is gone (its last dashboard was moved or deleted), the open dashboard's
+  // folder is shown, else the folder list.
+  const picked = folderId === null ? folders[0] : folders.find((f) => f.id === folderId);
+  const current = picked ?? holder;
+  const shownLevel = current ? level : 'folders';
+  const lost = spec?.flat === false && folders.length > 0 && !picked;
+  useEffect(() => {
+    if (!lost) return;
+    if (holder) setFolderId(holder.id);
+    else setLevel('folders');
+  }, [lost, holder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!spec || folders.length === 0) return null;
   const nameLower = q.trim().toLowerCase();
@@ -137,6 +179,15 @@ export function LibraryV2({
       const created = await writes.copyItem(item, `Copy of ${item.name}`, 'shared');
       nav(`/dashboards/${MY_FOLDER}/${encodeURIComponent(created.id)}`);
     });
+  /** A duplicate of one's own dashboard stays in its folder; of someone else's it goes to "My Dashboards". */
+  const duplicate = (item: LibItem) => {
+    const me = auth?.me?.user.id;
+    const own = item.scope === 'private' || (me !== undefined && item.ownerId === me);
+    const folder = own ? (item.folder ?? '') : '';
+    return run('duplicate', 'Duplicated.', () =>
+      writes.copyItem(item, `Copy of ${item.name}`, 'private', folder),
+    );
+  };
   const sharedEntry = (item: LibItem): PopItem => {
     const roleDenied = auth !== null && !auth.can('library.write.shared');
     const noCopy = !item.apiId;
@@ -151,7 +202,7 @@ export function LibraryV2({
     };
   };
 
-  const menuFor = (key: string, item: LibItem): PopItem[] => {
+  const menuFor = (key: string, href: string, item: LibItem): PopItem[] => {
     if (item.system) {
       // A copy is a private write: the role needs `library.write.private` (the server still decides).
       const roleDenied = auth !== null && !auth.can('library.write.private');
@@ -176,8 +227,8 @@ export function LibraryV2({
         ...(spec?.tab === 'dashboards'
           ? [{ label: 'Edit', disabled: true, title: 'Built-in dashboard: copy it to edit' }]
           : []),
-        { label: 'Rename', disabled: true, title: SYSTEM_REASON },
-        { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
+        { label: 'Rename', disabled: true, title: systemReason(route.tab) },
+        { label: 'Delete', danger: true, disabled: true, title: systemReason(route.tab) },
       ];
     }
     // Role gate (the server still decides): a private write needs `library.write.private`, a shared item `.shared`.
@@ -186,7 +237,7 @@ export function LibraryV2({
     const denied = !auth
       ? undefined
       : sharedDenied
-        ? SHARED_CHANGE_REASON
+        ? sharedChangeReason(route.tab)
         : !auth.can('library.write.private')
           ? 'Your role cannot change library items.'
           : undefined;
@@ -202,7 +253,7 @@ export function LibraryV2({
               label: 'Edit',
               disabled: noId,
               title: noIdTitle,
-              onClick: () => nav(`/dashboards/${key}?edit=1`),
+              onClick: () => nav(`${href}?edit=1`),
             },
           ]
         : []),
@@ -212,6 +263,19 @@ export function LibraryV2({
         title: noIdTitle,
         onClick: () => setRenaming({ key, value: item.name }),
       },
+      ...(spec?.tab === 'dashboards'
+        ? [
+            {
+              label: gated('Move to folder'),
+              disabled: noId,
+              title: noIdTitle,
+              onClick: () => {
+                setMsg(null);
+                setMoving(item);
+              },
+            },
+          ]
+        : []),
       ...(spec?.tab === 'dashboards' ? [sharedEntry(item)] : []),
       {
         label: 'Duplicate',
@@ -222,8 +286,7 @@ export function LibraryV2({
             : item.apiId
               ? undefined
               : NO_ID_REASON,
-        onClick: () =>
-          void run('duplicate', 'Duplicated.', () => writes.copyItem(item, `Copy of ${item.name}`)),
+        onClick: () => void duplicate(item),
       },
       {
         label: gated('Delete'),
@@ -235,15 +298,49 @@ export function LibraryV2({
     ];
   };
 
+  // "New view" saves the filter on screen: on a page without one it opens Active first.
+  const newView = () => {
+    const state = { [OPEN_SAVE_VIEW]: true };
+    const here =
+      route.folder === 'views' || (route.folder === null && SAVE_VIEW_PAGES.includes(route.id));
+    if (here) nav({ pathname, search }, { replace: true, state });
+    else nav('/alarms/active', { state });
+  };
+  const roleCannotWrite = auth !== null && !auth.can('library.write.private');
+  /** The one thing this panel can create (footer "+" and the options menu); none on the other panels. */
+  const create: { label: string; reason?: string; run: () => void } | null =
+    spec.tab === 'dashboards'
+      ? {
+          label: 'New dashboard',
+          reason: roleCannotWrite ? NO_WRITE_REASON : undefined,
+          run: () => setCreating('dashboard'),
+        }
+      : spec.tab === 'trends'
+        ? { label: 'New trend', run: () => nav('/trends/new') }
+        : spec.tab === 'alarms'
+          ? {
+              label: 'New view',
+              reason: roleCannotWrite ? NO_VIEW_REASON : undefined,
+              run: newView,
+            }
+          : null;
+
+  /** The names of the user's own folders, as shown. */
+  const folderNames = folders.filter((f) => f.path !== undefined).map((f) => f.name);
+  const openFolderRow = (id: string) => {
+    setFolderId(id);
+    setLevel('items');
+  };
+
   const row = (folder: LibFolder, item: LibItem, idx: number, showFolder = false) => {
     const first = folder === folders[0];
     const href = hrefFor(spec.tab, spec.flat, folder, item, first);
     const active =
       spec.flat && first
         ? route.item === item.id
-        : route.folder === folder.id && route.item === item.id;
+        : route.folder === (folder.path ?? folder.id) && route.item === item.id;
     const label = `${item.noNumber ? '' : `${idx + 1} - `}${item.name}`;
-    const key = `${folder.id}/${item.id}`;
+    const key = `${folder.path ?? folder.id}/${item.id}`;
     const editing = renaming?.key === key;
     return (
       <div key={key} className={`lib-row${active ? ' active' : ''}`}>
@@ -292,7 +389,7 @@ export function LibraryV2({
           label={`More actions for ${item.name}`}
           triggerClass="lib-kebab"
           trigger={<Ico name="kebab" />}
-          items={menuFor(key, item)}
+          items={menuFor(key, href, item)}
         />
       </div>
     );
@@ -320,22 +417,18 @@ export function LibraryV2({
           : []),
         ...f.items.map((item, i) => row(f, item, i)),
       ]);
-    if (level === 'folders') {
+    if (shownLevel === 'folders') {
       return folders.map((f) => (
         <div
           key={f.id}
           className="lib-row folder"
           role="button"
           tabIndex={0}
-          onClick={() => {
-            setFolderId(f.id);
-            setLevel('items');
-          }}
+          onClick={() => openFolderRow(f.id)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              setFolderId(f.id);
-              setLevel('items');
-            }
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault(); // Space would scroll the list
+            openFolderRow(f.id);
           }}
         >
           <span className="lib-ico">
@@ -348,14 +441,10 @@ export function LibraryV2({
         </div>
       ));
     }
-    const folder = folders.find((f) => f.id === folderId) ?? folders[0]!;
-    return folder.items.map((item, i) => row(folder, item, i));
+    return current!.items.map((item, i) => row(current!, item, i));
   };
 
-  const backFolder =
-    !spec.flat && level === 'items' && !nameLower
-      ? (folders.find((f) => f.id === folderId) ?? folders[0]!)
-      : null;
+  const backFolder = !spec.flat && shownLevel === 'items' && !nameLower ? current : null;
 
   return (
     <>
@@ -375,20 +464,32 @@ export function LibraryV2({
         <div className="lib-head">
           <span className="lib-title">{spec.title}</span>
           <span className="lib-head-btns">
-            <PopMenu
-              label="Library options"
-              triggerClass="lib-iconbtn"
-              trigger={<Ico name="menu" />}
-              align="left"
-              items={[
-                {
-                  label: 'New dashboard',
-                  disabled: !actions.onNewItem,
-                  onClick: actions.onNewItem,
-                },
-                { label: 'Import', disabled: !actions.onImport, onClick: actions.onImport },
-              ]}
-            />
+            {create && (
+              <PopMenu
+                label="Library options"
+                triggerClass="lib-iconbtn"
+                trigger={<Ico name="menu" />}
+                align="left"
+                items={[
+                  {
+                    label: create.label,
+                    disabled: create.reason !== undefined,
+                    title: create.reason,
+                    onClick: create.run,
+                  },
+                  ...(spec.tab === 'dashboards'
+                    ? [
+                        {
+                          label: 'New folder',
+                          disabled: roleCannotWrite,
+                          title: create.reason,
+                          onClick: () => setCreating('folder'),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
             <button
               type="button"
               className="lib-iconbtn"
@@ -434,24 +535,28 @@ export function LibraryV2({
           )}
           <div className="lib-note">Names are examples; meters are assigned by the user.</div>
           <div className="lib-foot-btns">
-            <button
-              type="button"
-              title="New"
-              aria-label="New item"
-              disabled={!actions.onNewItem}
-              onClick={actions.onNewItem}
-            >
-              <Ico name="plus" />
-            </button>
-            <button
-              type="button"
-              title="New folder"
-              aria-label="New folder"
-              disabled={!actions.onNewFolder}
-              onClick={actions.onNewFolder}
-            >
-              <Ico name="folderPlus" />
-            </button>
+            {create && (
+              <button
+                type="button"
+                title={create.reason ?? create.label}
+                aria-label={create.label}
+                disabled={create.reason !== undefined}
+                onClick={create.run}
+              >
+                <Ico name="plus" />
+              </button>
+            )}
+            {spec.tab === 'dashboards' && (
+              <button
+                type="button"
+                title={create?.reason ?? 'New folder'}
+                aria-label="New folder"
+                disabled={roleCannotWrite}
+                onClick={() => setCreating('folder')}
+              >
+                <Ico name="folderPlus" />
+              </button>
+            )}
             <button
               type="button"
               title="Home"
@@ -465,6 +570,20 @@ export function LibraryV2({
           </div>
         </div>
       </div>
+      {creating && (
+        <Suspense fallback={null}>
+          <NewDashboardDialog
+            canShared={auth === null || auth.can('library.write.shared')}
+            folders={creating === 'folder' ? folderNames : undefined}
+            onClose={() => setCreating(null)}
+          />
+        </Suspense>
+      )}
+      {moving && (
+        <Suspense fallback={null}>
+          <MoveToFolderDialog item={moving} folders={folderNames} onClose={() => setMoving(null)} />
+        </Suspense>
+      )}
       {confirmDel && (
         <ConfirmDialog
           title={DELETE_TITLE[spec.tab] ?? 'Delete dashboard'}
@@ -475,9 +594,13 @@ export function LibraryV2({
             const item = confirmDel;
             setConfirmDel(null);
             void run('delete', 'Deleted.', async () => {
+              const own = folders.find((f) => f.items.some((i) => i.id === item.id));
               await writes.deleteItem(item);
               if (route.item === item.id)
-                nav(afterDeletePath(folders, route.folder, item.id, spec));
+                // the open item is gone: an unsaved edit of it has nothing to stay for, so no question
+                nav(afterDeletePath(folders, own?.id ?? route.folder, item.id, spec), {
+                  state: { deletedItem: item.id },
+                });
             });
           }}
         />

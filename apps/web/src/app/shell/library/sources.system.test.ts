@@ -53,3 +53,42 @@ describe('buildSource with API system dashboards (SD1)', () => {
     expect(none.some((i) => i.apiId)).toBe(false);
   });
 });
+
+describe('folders of stored dashboards', () => {
+  const own = (id: string, folder: string, createdAt: string | null): LibraryItemSummary => ({
+    ...sys(id, id, folder),
+    scope: 'private',
+    ownerId: 'u1',
+    revision: 2,
+    createdAt,
+  });
+  const folders = (mine: LibraryItemSummary[], shared: LibraryItemSummary[] = []) =>
+    buildSource('dashboards', { mine, shared })!.folders();
+
+  it('follow "My Dashboards" by name and keep its URL segment', () => {
+    const list = folders(
+      [own('a', 'Water', null), own('b', '', null)],
+      [{ ...own('c', 'air', null), scope: 'shared' }],
+    );
+    expect(list.map((f) => [f.id, f.path, f.name])).toEqual([
+      ['plant-energy', undefined, '1 - Plant Energy'],
+      ['operations', undefined, '2 - Operations'],
+      ['my', undefined, '3 - My Dashboards'],
+      ['folder:air', 'my', 'air'],
+      ['folder:water', 'my', 'Water'],
+    ]);
+    expect(list[2]!.items.map((i) => i.id)).toEqual(['b']);
+    expect(list[3]!.items[0]).toMatchObject({ id: 'c', folder: 'air', badge: 'Shared' });
+  });
+
+  it('take the spelling of the oldest dashboard, by createdAt then id', () => {
+    const t = '2026-01-01T00:00:00.000Z';
+    const list = folders([
+      own('b', 'PUMPS', t),
+      own('a', 'Pumps ', t),
+      own('0', 'pumps', '2026-02-01T00:00:00.000Z'),
+    ]);
+    expect(list.slice(3).map((f) => f.name)).toEqual(['Pumps']);
+    expect(list[3]!.items.map((i) => i.folder)).toEqual(['Pumps', 'Pumps', 'Pumps']);
+  });
+});

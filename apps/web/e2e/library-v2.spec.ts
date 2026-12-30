@@ -23,7 +23,10 @@ test.describe('library panel v2', () => {
   test('header options menu and Back row work', async ({ page }) => {
     await page.goto('/dashboards/plant-energy/summary?ui=v2');
     await page.getByRole('button', { name: 'Library options' }).click();
-    await expect(page.getByRole('menuitem', { name: 'New dashboard' })).toBeVisible();
+    const entries = page.getByRole('menu', { name: 'Library options' }).getByRole('menuitem');
+    await expect(entries).toHaveText(['New dashboard', 'New folder']);
+    await expect(entries.first()).toBeEnabled();
+    await expect(entries.last()).toBeEnabled();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: /^Back/ }).click();
     await expect(page.getByText('2 - Operations')).toBeVisible();
