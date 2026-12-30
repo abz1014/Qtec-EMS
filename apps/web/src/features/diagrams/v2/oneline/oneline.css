@@ -14,6 +14,7 @@
   padding: 0 8px 4px;
   flex: 1;
   min-height: 0;
+  container: dg-body / inline-size;
 }
 .dg-zoom {
   display: flex;
@@ -60,9 +61,6 @@
 /* a low window (a phone on its side): the card keeps this much for the drawing and the page scrolls; fixed
    figures, never the drawing's own size */
 @media screen and (max-height: 649px) {
-  .dg-ref > .gadget {
-    flex: 1 0 auto;
-  }
   .dg-area {
     min-height: 260px;
   }
@@ -113,6 +111,8 @@
 /* print: the card does not clip its drawing, which keeps its full size */
 @media print {
   .dg-area {
+    /* fills the card as before (the drawing stays in its middle), and is never lower than the drawing */
+    flex: 1 0 auto;
     contain: none;
     overflow: visible;
   }
@@ -277,7 +277,8 @@ svg[data-plate='l'] .dg-bus {
   top: 4px;
   /* left of the drawing's scroll bar */
   right: 26px;
-  width: 270px;
+  /* narrow enough to lie over the card beside the generator of a 1920 screen */
+  width: 252px;
   text-align: center;
   background: rgb(255 255 255 / 0.96);
   z-index: 3;
@@ -286,6 +287,15 @@ svg[data-plate='l'] .dg-bus {
   position: static;
   order: -1;
   margin: 0 14px 2px auto;
+}
+/* where the card is wide enough for both, a box with a row of its own starts beside the zoom buttons (their row
+   is 32px high), and the drawing gets that much back */
+@media screen {
+  @container dg-body (min-width: 540px) {
+    .dg-nav.flow {
+      margin-top: -32px;
+    }
+  }
 }
 .dg-nav-title {
   font-size: 13px;
@@ -387,6 +397,18 @@ svg[data-plate='l'] .dg-bus {
 /* the card sits inside a display:contents wrapper, so it needs the grid cell's flex rule itself */
 .dg-ref > .gadget {
   flex: 1;
+}
+/* a low window, and paper: the card grows with what is in it. These stand after the rule above, which would
+   else win */
+@media screen and (max-height: 649px) {
+  .dg-ref > .gadget {
+    flex: 1 0 auto;
+  }
+}
+@media print {
+  .dg-ref > .gadget {
+    flex: 1 0 auto;
+  }
 }
 
 /* visually hidden page heading (the card title is an h2) */

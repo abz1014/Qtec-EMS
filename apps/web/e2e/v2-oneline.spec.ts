@@ -1446,6 +1446,16 @@ test.describe('v2 one-line diagram, plates smaller than the pictures', () => {
 });
 
 /**
+ * A time at which the default plant shows "Energy held for review": the practice data holds a jump of the main
+ * meter 90 minutes before the page was loaded, and the note counts it once the running shift (from 06:00, 14:00
+ * or 22:00 site time) is older than that. The note makes the card taller, which is what let the drawing set it.
+ */
+const NOTE_AT = new Date('2026-12-15T07:45:00+05:00');
+
+/** The browser's clock starts at `NOTE_AT` and runs on; call before `page.goto`. */
+const atNoteTime = (page: Page) => page.clock.install({ time: NOTE_AT });
+
+/**
  * With real scroll bars a drawing that sets its card's size can start an endless redraw: the card grows, a bar
  * comes, the drawing is laid out again, the bar goes. The page then fails with React's "maximum update depth".
  */
@@ -1475,16 +1485,22 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text());
     });
+    if (plant === 'default') await atNoteTime(page);
     await page.goto(addressOf(plant));
     // a page that has already failed shows no meter: its error is what is reported
     await expect(
       page.locator('.dg-meter[data-device]').first().or(page.getByText('could not be loaded')),
     ).toBeVisible();
+    // the default plant is measured only with its note on the card (a failed page is reported by its error)
+    if (plant === 'default')
+      await expect(
+        page.getByTestId('held-note').or(page.getByText('could not be loaded')),
+      ).toBeVisible();
     return { page, errors };
   }
 
   /** The page stands, nothing around the diagram's card scrolls, and the drawing has come to rest. */
-  async function still(page: Page, errors: string[], when: string) {
+  async function still(page: Page, errors: string[], when: string, pageScrolls = false) {
     const drawing = () =>
       page.evaluate(() => {
         const el = document.querySelector('.dg-svg > svg');
@@ -1512,8 +1528,76 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
       }
       return out;
     });
-    expect(bars, when).toEqual([]);
+    if (!pageScrolls) expect(bars, when).toEqual([]);
   }
+
+  test('a voltage alarm leaves all 30 meters on a 1920 screen, the box clear of everything', async ({
+    playwright,
+    baseURL,
+  }) => {
+    test.setTimeout(90_000);
+    const browser = await playwright.chromium.launch(WITH_BARS);
+    const { page, errors } = await open(browser, baseURL!, '30', 1920, 1080);
+    await still(page, errors, 'opened');
+    await page.evaluate(() =>
+      (
+        window as unknown as { __qtecMock: { setFault: (id: string, f: string) => void } }
+      ).__qtecMock.setFault('mtr-21', 'undervoltage'),
+    );
+    await expect(page.getByTestId('dg-nav')).toContainText('(Most Recent)', { timeout: 30_000 });
+    await still(page, errors, 'with the alarm');
+    const read = () =>
+      page.evaluate(() => {
+        const area = document.querySelector<HTMLElement>('.dg-area')!;
+        const view = area.getBoundingClientRect();
+        const nav = document.querySelector('.dg-nav')!.getBoundingClientRect();
+        const plates = [...area.querySelectorAll('.dg-meter[data-device] .dg-hit')];
+        const under = [
+          ...document.querySelectorAll(
+            '.dg-ref .g-title, .dg-zoom button, .dg-svg .dg-t, .dg-svg .dg-eq, .dg-svg .dg-hit',
+          ),
+        ].filter((e) => {
+          const r = e.getBoundingClientRect();
+          return (
+            r.left < nav.right &&
+            r.right > nav.left &&
+            r.top < nav.bottom &&
+            r.bottom > nav.top &&
+            // what is scrolled out of the drawing is not covered
+            (!area.contains(e) || (r.top < view.bottom && r.bottom > view.top))
+          );
+        });
+        return {
+          plates: plates.length,
+          outside: plates.filter((e) => {
+            const r = e.getBoundingClientRect();
+            return r.top < view.top || r.bottom > view.top + area.clientHeight;
+          }).length,
+          scroll: area.scrollHeight - area.clientHeight,
+          under: under.map((e) => e.textContent || e.getAttribute('class')),
+          flow: document.querySelector('.dg-nav')!.classList.contains('flow'),
+          below: nav.top - document.querySelector('.dg-zoom')!.getBoundingClientRect().top,
+        };
+      });
+    const wide = await read();
+    expect(wide).toMatchObject({ plates: 30, outside: 0, scroll: 0, under: [] });
+    // where the box needs a row of its own, it starts in the row of the zoom buttons
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await still(page, errors, 'at 1366');
+    const narrow = await read();
+    expect(narrow).toMatchObject({ flow: true, under: [] });
+    expect(narrow.below).toBeLessThanOrEqual(4);
+    // and a low window: the card grows with the page, so that its own lines are not cut off
+    await page.setViewportSize({ width: 844, height: 390 });
+    await still(page, errors, 'at 844x390', true);
+    expect(
+      await page.evaluate(() => {
+        const card = document.querySelector('.dg-ref > .gadget')!;
+        return card.scrollHeight - card.clientHeight;
+      }),
+    ).toBeLessThanOrEqual(0);
+    await browser.close();
+  });
 
   test('the alarm box does not cover the vertical scroll bar of the drawing', async ({
     playwright,
@@ -1735,4 +1819,78 @@ test.describe('v2 one-line diagram, printed on A4', () => {
           await expect(page.locator('.dg-area')).toHaveCSS('overflow', 'visible');
         });
       }
+});
+
+test.describe('v2 one-line diagram, low window and print', () => {
+  /** Where the parts of the card stand. */
+  const parts = (page: Page) =>
+    page.evaluate(() => {
+      const card = document.querySelector('.dg-ref > .gadget')!;
+      const box = (e: Element) => {
+        const r = e.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, height: r.height };
+      };
+      return {
+        card: box(card),
+        clipped: card.scrollHeight - card.clientHeight,
+        // from the top, as they stand
+        stack: ['.g-head', '.dg-zoom', '.dg-area', '.dg-foot', '.held-note'].map((name) => ({
+          name,
+          ...box(card.querySelector(name)!),
+        })),
+      };
+    });
+
+  // lower than 650 px: a phone on its side, and a small window
+  for (const [w, h] of [
+    [844, 390],
+    [1366, 600],
+  ] as const) {
+    test(`at ${w}x${h} the card grows with the page, whole and with nothing over anything`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await atNoteTime(page);
+      await page.goto(addressOf('default'));
+      await expect(page.getByTestId('held-note')).toBeVisible();
+      await settled(oneLine(page));
+      const got = await parts(page);
+      // and it takes the height the window has: the drawing is not held at its least room while there is more
+      expect(got.card.bottom).toBeGreaterThanOrEqual(h - 12);
+      expect(got.clipped).toBeLessThanOrEqual(0);
+      let above = got.card.top;
+      for (const p of got.stack) {
+        expect(p.top, p.name).toBeGreaterThanOrEqual(above - 0.5);
+        expect(p.bottom, p.name).toBeLessThanOrEqual(got.card.bottom + 0.5);
+        above = p.bottom;
+      }
+      // the drawing keeps its room
+      expect(got.stack.find((p) => p.name === '.dg-area')!.height).toBeGreaterThanOrEqual(260);
+      // the lines at the card's foot are reached by scrolling the page
+      for (const line of [page.locator('.dg-foot'), page.getByTestId('held-note')]) {
+        await line.scrollIntoViewIfNeeded();
+        await expect(line).toBeInViewport({ ratio: 0.99 });
+      }
+    });
+  }
+
+  test('print shows the whole drawing, with the lines under it below it', async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.goto(addressOf('30'));
+    const svg = oneLine(page);
+    await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(30);
+    await settled(svg);
+    // a larger zoom: on screen the card scrolls, so that there is something for print to cut
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    expect((await inCard(svg)).down).toBeGreaterThan(0);
+    await page.emulateMedia({ media: 'print' });
+    await settled(svg);
+    const drawing = (await svg.boundingBox())!;
+    const card = (await page.locator('.dg-area').boundingBox())!;
+    expect(card.height).toBeGreaterThanOrEqual(drawing.height - 0.5);
+    expect(drawing.y + drawing.height).toBeLessThanOrEqual(card.y + card.height + 0.5);
+    const foot = (await page.locator('.dg-foot').boundingBox())!;
+    expect(foot.y).toBeGreaterThanOrEqual(drawing.y + drawing.height - 0.5);
+  });
 });

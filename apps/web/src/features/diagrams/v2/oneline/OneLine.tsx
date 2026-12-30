@@ -676,7 +676,11 @@ export function OneLine({
     // the card's outer size, so that a scroll bar changes nothing; and as if the voltage alarm box lay over it,
     // so that the box taking its own row changes nothing either
     const n = nav.current;
-    const own = n?.classList.contains('flow') ? n.offsetHeight + 2 : 0;
+    // what the box's own row takes from the drawing: its height and the 2px under it, less what it is pulled up
+    // into the row of the zoom buttons (a negative top margin)
+    const own = n?.classList.contains('flow')
+      ? n.offsetHeight + 2 + (parseFloat(getComputedStyle(n).marginTop) || 0)
+      : 0;
     const w = a.offsetWidth - 4;
     const h = a.offsetHeight - 4 + own;
     if (w <= 0 || h <= 0) return;
