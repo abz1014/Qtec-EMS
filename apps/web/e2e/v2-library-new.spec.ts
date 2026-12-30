@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from './support/test';
 
 // The create buttons of the library panel (DEV-046): "+" and the options menu on Dashboards, Trends and Alarms;
-// no button where there is nothing to create; no Import and no "New folder" anywhere.
+// no button where there is nothing to create; no Import. "New folder" (Dashboards) is in v2-library-folders.
 test.use({ ui: 'v2' });
 
 const STORE = 'qtech.mock.library';

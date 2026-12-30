@@ -574,3 +574,9 @@ One line per decision, oldest first. Add a line whenever a decision is made. Sou
 | 2026-12-29 | an unsaved dashboard edit stays on its own dashboard; leaving asks "Discard your unsaved changes?" | it could overwrite another dashboard | owner |
 | 2026-12-29 | library buttons: "+" on Dashboards, Trends and Alarms and folders on Dashboards; buttons with nothing to create and Import are hidden; a folder exists only while a dashboard is in it (no database change); not in the installation version | the buttons did nothing | owner |
 | 2026-12-30 | renaming a dashboard (or moving it to a folder) does not spoil an unsaved edit of it; if its content was changed by someone else, Save is still refused | a rename raised the version number, Save was refused and Reload dropped the edit | owner |
+| 2026-12-30 | Dashboard folders are rows right after "My Dashboards", by name; "My Dashboards" shows the dashboards without a folder; a folder exists only while a dashboard the user can see is in it | no database change | owner |
+| 2026-12-30 | "New folder" (footer button and Library options, Dashboards only) asks for the folder name, the name of its first dashboard and who can see it, creates both in one step and opens the dashboard in edit mode | a folder cannot be empty | owner |
+| 2026-12-30 | "Move to folder" on a stored dashboard: no folder, an existing folder or a new name; same permission as Rename (a shared dashboard moves for everyone) | - | owner |
+| 2026-12-30 | "Pumps" and "pumps" are one folder (spelling of its oldest dashboard); the built-in folder names are refused; a stored dashboard with such a name or a blank one is shown under "My Dashboards" | no two folders that look the same | owner |
+| 2026-12-30 | Duplicate of one's own dashboard stays in its folder; of someone else's it goes to "My Dashboards"; the two "Copy to" entries go to no folder | - | owner |
+| 2026-12-30 | A whole folder cannot be renamed | not needed now | owner |

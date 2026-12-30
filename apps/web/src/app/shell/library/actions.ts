@@ -43,7 +43,7 @@ export function writeError(err: unknown, verb: string): string {
   return lostAnswerText(err) ?? refused;
 }
 
-/** Writes on stored items (rename with If-Match, duplicate, delete, copy). */
+/** Writes on stored items (rename and move with If-Match, duplicate, delete, copy). */
 export function useLibraryWrites() {
   const create = useCreateLibraryItem();
   const rename = useRenameLibraryItem();
@@ -53,8 +53,13 @@ export function useLibraryWrites() {
       rename.mutateAsync({ id: item.apiId!, change: { name }, revision: item.revision ?? 0 }),
     [rename],
   );
+  const moveItem = useCallback(
+    (item: LibItem, folder: string) =>
+      rename.mutateAsync({ id: item.apiId!, change: { folder }, revision: item.revision ?? 0 }),
+    [rename],
+  );
   const copyItem = useCallback(
-    async (item: LibItem, name: string, scope: 'private' | 'shared' = 'private') => {
+    async (item: LibItem, name: string, scope: 'private' | 'shared' = 'private', folder = '') => {
       const full = await api.libraryItem(item.apiId!).catch(() => {
         throw new NothingSent();
       });
@@ -65,7 +70,7 @@ export function useLibraryWrites() {
             : 'dashboard',
         scope,
         name,
-        folder: '',
+        folder,
         doc: full.doc,
       });
     },
@@ -75,5 +80,5 @@ export function useLibraryWrites() {
     (item: LibItem) => del.mutateAsync({ id: item.apiId!, revision: item.revision }),
     [del],
   );
-  return { renameItem, copyItem, deleteItem };
+  return { renameItem, moveItem, copyItem, deleteItem };
 }

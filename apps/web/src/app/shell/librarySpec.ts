@@ -18,9 +18,14 @@ export interface LibItem {
   scope?: 'private' | 'shared';
   /** Stored revision, sent as If-Match on rename and delete. */
   revision?: number;
+  /** Stored dashboards: who made it, and the folder it is shown in ('' for "My Dashboards"). */
+  ownerId?: string | null;
+  folder?: string;
 }
 export interface LibFolder {
   id: string;
+  /** URL segment of the folder's items where it is not `id` (the user's own folders open under "my"). */
+  path?: string;
   name: string;
   items: LibItem[];
 }

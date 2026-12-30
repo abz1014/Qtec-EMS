@@ -81,7 +81,11 @@ const ready = () => waitFor(() => expect(plus()).toBeEnabled());
 
 describe('which buttons each panel has', () => {
   const PANELS: [string, string[], string[]][] = [
-    ['/dashboards/plant-energy/summary', ['New dashboard', 'Home'], ['New dashboard']],
+    [
+      '/dashboards/plant-energy/summary',
+      ['New dashboard', 'New folder', 'Home'],
+      ['New dashboard', 'New folder'],
+    ],
     ['/diagrams/one-line', ['Home'], []],
     ['/trends/site-load', ['New trend', 'Home'], ['New trend']],
     ['/alarms/active', ['New view', 'Home'], ['New view']],
@@ -101,7 +105,9 @@ describe('which buttons each panel has', () => {
           .map((m) => m.textContent),
       ).toEqual(entries);
     expect(screen.queryByText('Import')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'New folder' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New folder' }) !== null).toBe(
+      path.startsWith('/dashboards'),
+    );
     for (const b of buttons.slice(0, -1))
       expect(screen.getByRole('button', { name: b })).toHaveAttribute('title', b);
   });
