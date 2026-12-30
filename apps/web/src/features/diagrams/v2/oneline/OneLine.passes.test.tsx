@@ -111,9 +111,15 @@ describe('"Fit" after reports of the observer that changed nothing', () => {
       // a bar leaves the card as "Fit" draws: its own measuring finds a card the observer has not reported yet
       card = { w: SMALL.w - 15, h: SMALL.h };
       expect(() => press('Fit'), name).not.toThrow();
-      const drawn = viewBox();
+      // without a chosen zoom "Fit" measures nothing, so this can be the first report of the narrower card, which
+      // the drawing follows: it has to fit. From then on the card with and without the bar gives one drawing
       act(() => resize());
-      expect(viewBox(), name).toBe(drawn);
+      const drawn = viewBox();
+      for (const w of [SMALL.w, SMALL.w - 15, SMALL.w, SMALL.w - 15]) {
+        card = { w, h: SMALL.h };
+        act(() => resize());
+        expect(viewBox(), `${name}: ${w}`).toBe(drawn);
+      }
       unmount();
     }
   });
