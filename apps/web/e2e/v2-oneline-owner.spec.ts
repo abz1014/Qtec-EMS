@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { ADVANCE_700, KERN_700, NOTE_500, WORD_600 } from '../src/design/faceplate/ownerWidths';
 import { proportions } from './support/ownerProportions';
 
 // The owner's meter on the diagram in every state, with long names and large and negative figures, and the printed
@@ -118,10 +119,35 @@ const STATES: Over[] = [
 STATES.push({ off: true });
 const METERS = STATES.length;
 
+/**
+ * The widths the meter is laid out with, for the messages: the name's is its advance, the status word's runs from
+ * the left of its ink, the note's to the right of its ink (both a little off the drawn box even where all is well).
+ */
+const TABLE = { advance: ADVANCE_700, kern: KERN_700, word: WORD_600, note: NOTE_500 };
+
 /** Every part of every plate lies on its plate, the name clear of the word, the badge clear of the name. */
 const outside = (svg: Locator) =>
-  svg.evaluate((el) => {
+  svg.evaluate((el, table) => {
     const faults: string[] = [];
+    /** A text's drawn width beside the one the meter is laid out with, both in px: said with a fault. */
+    const widths = (e: Element) => {
+      const t = e as SVGTextElement;
+      const words = t.textContent!;
+      const part = t.getAttribute('data-part');
+      let em = part === 'live' ? table.word[words] : table.note[words];
+      if (part === 'name') {
+        let last = '';
+        em = 0;
+        for (const c of words.normalize('NFD').replace(/\p{M}/gu, '')) {
+          em += table.advance.find(([, chars]) => chars.includes(c))?.[0] ?? 1000;
+          em += table.kern.find(([, pairs]) => pairs.match(/../g)!.includes(last + c))?.[0] ?? 0;
+          last = c;
+        }
+      }
+      const ours = ((em ?? NaN) / 1000) * parseFloat(t.getAttribute('font-size')!);
+      const drawn = t.getBoundingClientRect().width;
+      return `"${words}" drawn ${drawn.toFixed(2)} px, calculated ${(ours * t.getScreenCTM()!.a).toFixed(2)} px`;
+    };
     for (const m of el.querySelectorAll('.dg-meter[data-device]')) {
       const id = m.getAttribute('data-device')!;
       const plate = m.querySelector('.dg-hit')!.getBoundingClientRect();
@@ -147,18 +173,26 @@ const outside = (svg: Locator) =>
         )
           faults.push(`${id}: "${e.textContent || e.tagName}" leaves the plate`);
       }
-      const name = box(m.querySelector('.fp [data-part="name"]')!);
-      const word = box(m.querySelector('.fp [data-part="live"]')!);
+      const nameText = m.querySelector('.fp [data-part="name"]')!;
+      const wordText = m.querySelector('.fp [data-part="live"]')!;
+      const name = box(nameText);
+      const word = box(wordText);
       const badge = m.querySelector('.fp [data-part="badge"]');
-      if (name.right > word.left + 0.5) faults.push(`${id}: the name runs into the word`);
+      if (name.right > word.left + 0.5)
+        faults.push(
+          `${id}: the name runs into the word by ${(name.right - word.left).toFixed(2)} px; ${widths(nameText)}; ${widths(wordText)}`,
+        );
       if (badge && box(badge).right > name.left + 0.5)
         faults.push(`${id}: the badge over the name`);
       const note = m.querySelector('.fp [data-part="energy-label"]');
       const panel = box(m.querySelector('.fp [data-part="label-panel"]')!);
-      if (note && box(note).right > panel.right + 0.5) faults.push(`${id}: the note leaves`);
+      if (note && box(note).right > panel.right + 0.5)
+        faults.push(
+          `${id}: the note leaves by ${(box(note).right - panel.right).toFixed(2)} px; ${widths(note)}`,
+        );
     }
     return faults;
-  });
+  }, TABLE);
 
 const words = (svg: Locator, id: string) =>
   svg.evaluate((el, id) => {

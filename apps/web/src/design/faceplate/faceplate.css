@@ -60,6 +60,12 @@
   }
 }
 
+/* The owner's meter places its words to the unit, so every letter must have its exact width: without this,
+   Chromium on Linux rounds the letters to whole pixels at small sizes and the words grow wider than their room. */
+.fp[data-size='owner'] text {
+  text-rendering: geometricPrecision;
+}
+
 /* The decimal point of the owner's meter: 145.65 must never read like 14565. As large as in the picture he approved
    (24 units of 1036 wide; below 80 %, where 24 would run into the digits, down to 22.75 at 70 %) and never under
    `--om-side` screen pixels; round from 128 px of width, square below. It stands low, under the digits' feet, where no
