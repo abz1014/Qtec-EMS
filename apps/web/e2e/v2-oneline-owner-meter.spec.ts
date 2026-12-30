@@ -269,13 +269,13 @@ const WORD_OFF = 2;
 const LARGER_OFF = 1;
 const LARGER_DIFFER = 0.03;
 /**
- * Since the picture was made, "This shift" went 2 units down and the unit above it 2 up: their line boxes shared
- * more than the QA layout check allows. For the pixels, these two are moved back by that step from wherever they
- * are drawn, so only a drawing exactly that far from the picture matches it.
+ * Since the picture was made, the unit above "This shift" went 2 units up: their line boxes shared more than the QA
+ * layout check allows. For the pixels it is moved back by that step from wherever it is drawn, so only a drawing
+ * exactly that far from the picture matches it. "This shift" is where the picture has it, and is compared as drawn.
  */
-const MOVED = { 'energy-label': -2, unit: 2 };
-/** The two words that are compared after the step back. */
-const STEPPED = ['kWh', 'This shift'];
+const MOVED = { unit: 2 };
+/** The word that is compared after the step back. */
+const STEPPED = ['kWh'];
 
 test('his picture: panels, frame, teal line, P I E, cells, lit segments and lamp are where he has them', async ({
   page,
@@ -303,13 +303,8 @@ test('the name, status word, units, "This shift" and points are as in the pictur
   const got = await compareLarger(page, png);
   console.log(`choice C: ${JSON.stringify(got)}`);
   await page.evaluate((moved) => {
-    for (const [what, step] of [
-      ['[data-part="energy-label"]', moved['energy-label']],
-      ['[data-unit="e"]', moved.unit],
-    ] as const) {
-      const word = document.querySelector(`#root ${what}`)!;
-      word.setAttribute('y', String(Number(word.getAttribute('y')) + step));
-    }
+    const unit = document.querySelector('#root [data-unit="e"]')!;
+    unit.setAttribute('y', String(Number(unit.getAttribute('y')) + moved.unit));
   }, MOVED);
   const back = await compareLarger(
     page,

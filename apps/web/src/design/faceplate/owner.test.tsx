@@ -111,11 +111,17 @@ describe('the drawing of the owner', () => {
       note: 64.8,
       nameY: 97,
       wordY: 90,
-      noteY: 157,
+      noteY: 155,
       noteUnitBase: 86,
       partialY: 147,
       point: { r: 12, cy: 115 },
     });
+  });
+
+  // Lower than 155 the letters stand on the lower edge of the label panel. The picture he approved has a light
+  // row under them, so "This shift" is held at the picture's own place; the unit above it gives the room instead.
+  it('holds "This shift" in the place of choice C, so that a light row stays under it', () => {
+    expect(part(draw(), 'energy-label')!.getAttribute('y')).toBe('155');
   });
 
   it('is 128 wide and 85 high, drawn in its own units under one scale', () => {
@@ -161,7 +167,7 @@ describe('the drawing of the owner', () => {
     const unit = (key: string) => c.querySelector(`[data-unit="${key}"]`)!;
     expect(at(part(c, 'name')!)).toEqual([47, 97, 91.319, 700, '#ffffff']);
     expect(at(part(c, 'live')!)).toEqual([944, 90, 55.136, 600, '#e8ecee']);
-    expect(at(part(c, 'energy-label')!)).toEqual([70, 157, 64.8, 500, '#3a444c']);
+    expect(at(part(c, 'energy-label')!)).toEqual([70, 155, 64.8, 500, '#3a444c']);
     expect(at(unit('p'))).toEqual([153, 106, 93.7, 600, '#4a545c']);
     expect(at(unit('i'))).toEqual([153, 272 - 166, 93.7, 600, '#4a545c']);
     // with a note under them the letter and unit stand higher

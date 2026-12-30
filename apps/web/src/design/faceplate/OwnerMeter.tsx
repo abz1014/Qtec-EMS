@@ -105,8 +105,11 @@ export const OWNER_LARGER = {
   /** baselines of the full-size name and status word; a smaller one keeps the middle of its capitals */
   nameY: 97,
   wordY: 90,
-  /** the note goes down into the free space under it, less far when it has letters that hang below */
-  noteY: 157,
+  /**
+   * the note goes down into the free space under it, less far when it has letters that hang below. "This shift"
+   * stands where the picture he approved has it: a light row of the label panel must stay under its letters
+   */
+  noteY: 155,
   /** the unit above "This shift" stands 2 higher than `noteBase`, so that their line boxes stay apart */
   noteUnitBase: 86,
   partialY: 147,
