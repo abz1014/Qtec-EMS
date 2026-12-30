@@ -67,19 +67,32 @@
 }
 
 /* The decimal point of the owner's meter: 145.65 must never read like 14565. As on a seven-segment display it stands
-   on the digits' lower line, in a gap widened for it: 15 units of 1036 wide, and never under 1.6 screen pixels;
-   round from 128 px of width, square below. 8.09375 of the drawing's units are one unit of the diagram. */
+   on the digits' lower line, in a gap widened for it: 15 units of 1036 wide, and never under 1.7 screen pixels; round
+   from 128 px of width, square below. On a small drawing the gap is wider still (`--om-extra`: from nothing at
+   about 90 % to 13 units at 80 % and below), or the point runs into the digit beside it.
+   8.09375 of the drawing's units are one unit of the diagram. */
+.fp[data-size='owner'] {
+  --om-extra: calc(1px * min(13, max(0, (0.93 - var(--dg-scale, 1)) * 123.08 - 3)));
+}
+/* the lit and unlit digits left of the point */
+.om-left {
+  transform: translateX(calc(0px - var(--om-extra, 0px)));
+}
 .om-point {
-  --om-size: max(15px, 1.6 * 8.09375px / var(--dg-scale, 1));
+  --om-size: max(15px, 1.7 * 8.09375px / var(--dg-scale, 1));
   width: var(--om-size);
   height: var(--om-size);
-  x: calc(var(--om-size) / -2);
+  /* in the middle of the gap */
+  x: calc(var(--om-size) / -2 - var(--om-extra, 0px) / 2);
   /* 5.5 units below the zip's centre is the digits' lower edge */
   y: calc(5.5px - var(--om-size));
   rx: calc(var(--om-size) / 2 * max(0, min(1, (var(--dg-scale, 1) - 0.99) * 100)));
 }
-/* On paper the screen's scale says nothing: the drawing's size and shape. */
+/* On paper the screen's scale says nothing: the drawing's size, shape and gap. */
 @media print {
+  .fp[data-size='owner'] {
+    --om-extra: 0px;
+  }
   .om-point {
     --om-size: 15px;
     rx: 7.5px;
