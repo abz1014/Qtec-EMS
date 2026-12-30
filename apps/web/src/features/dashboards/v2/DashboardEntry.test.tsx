@@ -377,7 +377,24 @@ describe('leaving an unsaved edit asks first', () => {
       await router.navigate(-1);
     });
     expect(screen.queryByRole('dialog')).toBeNull();
+    // the dashboard itself is still there, not an error screen
+    expect(screen.getByText('Alpha 3')).toBeInTheDocument();
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('a failed save message is gone after leaving the edit by the library row', async () => {
+    await editAWithoutSaving();
+    items[A]!.revision = 2; // changed elsewhere
+    await act(async () => {
+      fireEvent.click(saveButton());
+    });
+    await screen.findByRole('alert');
+    await openRow('Dashboard A');
+    await waitFor(() => expect(toolbar()).toBeNull());
+    await rowMenu('Dashboard A', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    askedOnce();
   });
 
   it('after Save, leaving asks nothing', async () => {
@@ -449,5 +466,28 @@ describe('leaving an unsaved edit asks first', () => {
     expect(here(router)).toBe(`/dashboards/my/${B}`);
     expect(asked).not.toHaveBeenCalled();
     expect(unloadStopped()).toBe(false);
+  });
+
+  // the history entry the delete led to still carries the deleted id
+  it('after a delete, Back out of an unsaved edit of the next dashboard still asks', async () => {
+    const router = renderAt(`/dashboards/my/${A}?ui=v2`);
+    await screen.findByText('Alpha 3');
+    await rowMenu('Dashboard A', 'Delete');
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete' }),
+      );
+    });
+    await screen.findByText('Beta 1');
+    await rowMenu('Dashboard B', 'Edit');
+    await screen.findByRole('toolbar', { name: 'Dashboard actions' });
+    removeGadget('Beta 3');
+    asked.mockReturnValue(false);
+    await act(async () => {
+      await router.navigate(-1);
+    });
+    askedOnce();
+    expect(here(router)).toBe(`/dashboards/my/${B}?edit=1`);
+    expect(editList()).toEqual(['Beta 1', 'Beta 2']);
   });
 });
