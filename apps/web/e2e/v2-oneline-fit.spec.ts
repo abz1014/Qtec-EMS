@@ -334,4 +334,50 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
       expect(Math.max(...needed)).toBeGreaterThan(limit);
       await page.close();
     });
+
+  // a bar AROUND the card: in a low window the page scrolls, and its bar takes width from the card as it comes
+  test('the page’s own scroll bar coming and going in low windows: the drawing rests', async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const page = await open(browser, baseURL!, 'image', false);
+    const card = page.locator('.dg-ref');
+    const seen = new Set<boolean>();
+    for (const width of [1366, 932]) {
+      const down: number[] = [];
+      for (let h = 700, i = 0; h >= 420; h -= [1, 2, 3, 4][i++ % 4]! * 2) down.push(h);
+      for (const h of [...down, ...down.slice(0, -1).reverse()]) {
+        await page.setViewportSize({ width, height: h });
+        await rest(card);
+        const at = await card.locator('.dg-area').evaluate(
+          (a) =>
+            new Promise<{ redraws: number; pageBar: boolean }>((done) => {
+              let redraws = 0;
+              const watch = new MutationObserver((list) => {
+                redraws += list.filter((m) => m.attributeName === 'width').length;
+              });
+              watch.observe(a.querySelector('.dg-svg > svg')!, { attributes: true });
+              setTimeout(() => {
+                watch.disconnect();
+                let e = a.parentElement;
+                while (
+                  e &&
+                  !(
+                    e.scrollHeight > e.clientHeight &&
+                    /auto|scroll/.test(getComputedStyle(e).overflowY)
+                  )
+                )
+                  e = e.parentElement;
+                done({ redraws, pageBar: e !== null });
+              }, 250);
+            }),
+        );
+        expect(at.redraws, `${width}x${h}: the drawing rests`).toBe(0);
+        seen.add(at.pageBar);
+      }
+    }
+    expect([...seen].sort(), 'windows with and without the page’s bar').toEqual([false, true]);
+    await page.close();
+  });
 });
