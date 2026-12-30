@@ -703,14 +703,24 @@ test.describe('v2 one-line diagram', () => {
             faults,
           };
         });
+      /** The size of plate and drawing, and the drawing on screen. */
+      const drawn = () =>
+        svg.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const size = el.getAttribute('data-plate');
+          return `${size} ${el.getAttribute('viewBox')} ${Math.round(r.width)}x${Math.round(r.height)}`;
+        });
       for (const zoom of ['Fit', '100%']) {
         await page.getByRole('button', { name: zoom }).click();
         await settled(svg);
-        await expect(svg).toHaveAttribute('data-plate', /^(l|m|s)$/);
-        const size = (await svg.getAttribute('data-plate')) as 'l' | 'm' | 's';
-        const font = { l: 12, m: 11, s: 10 }[size];
+        const onScreen = await drawn();
         for (const media of ['screen', 'print'] as const) {
           await page.emulateMedia({ media });
+          await settled(svg);
+          // read for each: on paper the card is wider (no top bar, no library), and the drawing is laid out for it
+          await expect(svg).toHaveAttribute('data-plate', /^(l|m|s)$/);
+          const size = (await svg.getAttribute('data-plate')) as 'l' | 'm' | 's';
+          const font = { l: 12, m: 11, s: 10 }[size];
           const got = await read();
           // the font the status is measured in before it is written (fitStatus)
           expect(got.fonts).toEqual([`"Segoe UI", Arial, sans-serif | 600 | ${font}px`]);
@@ -720,6 +730,8 @@ test.describe('v2 one-line diagram', () => {
           expect(got.faults, `${zoom} ${media}`).toEqual([]);
         }
         await page.emulateMedia({ media: 'screen' });
+        // back on screen the drawing is the one from before the print
+        await expect.poll(drawn, { message: `${zoom} after print` }).toBe(onScreen);
       }
     });
   }
