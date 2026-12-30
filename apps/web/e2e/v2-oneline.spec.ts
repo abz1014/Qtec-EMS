@@ -1515,6 +1515,31 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     expect(bars, when).toEqual([]);
   }
 
+  test('the alarm box does not cover the vertical scroll bar of the drawing', async ({
+    playwright,
+    baseURL,
+  }) => {
+    const browser = await playwright.chromium.launch(WITH_BARS);
+    const { page, errors } = await open(browser, baseURL!, '30', 1366, 768);
+    await still(page, errors, 'opened');
+    const got = await page.evaluate(() => {
+      const area = document.querySelector<HTMLElement>('.dg-area')!;
+      const nav = document.querySelector('.dg-nav')!.getBoundingClientRect();
+      const box = area.getBoundingClientRect();
+      return {
+        bar: area.offsetWidth - area.clientWidth,
+        barLeft: box.left + area.clientWidth,
+        navRight: nav.right,
+        flow: document.querySelector('.dg-nav')!.classList.contains('flow'),
+      };
+    });
+    // there is a vertical bar, and the box lies over the card
+    expect(got.bar).toBeGreaterThan(0);
+    expect(got.flow).toBe(false);
+    expect(got.navRight).toBeLessThanOrEqual(got.barLeft);
+    await browser.close();
+  });
+
   for (const plant of ['default', 'image', '20', '30']) {
     test(`plant=${plant}: every window size opens and rests`, async ({ playwright, baseURL }) => {
       const browser = await playwright.chromium.launch(WITH_BARS);
@@ -1523,6 +1548,31 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
         await still(page, errors, `${w}x${h}`);
         await page.close();
       }
+      await browser.close();
+    });
+  }
+
+  // a print preview resizes the card too
+  for (const plant of ['default', '30']) {
+    test(`plant=${plant}: printing and coming back leaves the same drawing`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const browser = await playwright.chromium.launch(WITH_BARS);
+      const { page, errors } = await open(browser, baseURL!, plant, 1366, 768);
+      await still(page, errors, 'before');
+      const drawing = () =>
+        page.locator('.dg-svg > svg').evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return `${el.getAttribute('viewBox')} ${Math.round(r.width)}x${Math.round(r.height)}`;
+        });
+      const before = await drawing();
+      await page.emulateMedia({ media: 'print' });
+      await page.waitForTimeout(800);
+      expect(errors, 'in print').toEqual([]);
+      await page.emulateMedia({ media: 'screen' });
+      await still(page, errors, 'back on screen');
+      await expect.poll(drawing).toBe(before);
       await browser.close();
     });
   }
@@ -1556,4 +1606,104 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     await still(page, errors, 'back at 1920x1080');
     await browser.close();
   });
+});
+
+/**
+ * Printed from a normal window. page.pdf keeps the drawing that was chosen on screen and lays the page out at A4
+ * (96 px to the inch), so the test holds the card's resize observer, takes the print styles and the A4 size, and
+ * reads the positions. The counts are the meters wholly on the page now. "main" is the count before the larger
+ * pictures and plates, where that was higher.
+ */
+test.describe('v2 one-line diagram, printed on A4', () => {
+  const PAGES = { portrait: [794, 1123], landscape: [1123, 794] } as const;
+  const PLANTS = ['default', 'image', '20', '30'] as const;
+  const reached = [
+    {
+      window: [1920, 1080],
+      portrait: [
+        1, // main: 2; with the owner
+        2, // main: 4; with the owner
+        6, // main: 7; with the owner
+        9,
+      ],
+      landscape: [
+        0, // main: 2; with the owner
+        3, // main: 5; with the owner
+        6, // main: 13; with the owner
+        13,
+      ],
+    },
+    {
+      window: [1366, 768],
+      portrait: [
+        3,
+        3, // main: 5; with the owner
+        9,
+        13,
+      ],
+      landscape: [
+        3,
+        5, // main: 6; with the owner
+        10, // main: 13; with the owner
+        13,
+      ],
+    },
+  ] as const;
+
+  for (const from of reached)
+    for (const way of ['portrait', 'landscape'] as const)
+      for (const [i, plant] of PLANTS.entries()) {
+        const [w, h] = from.window;
+        test(`plant=${plant}, ${way}, from ${w}px: the meters on the page`, async ({ page }) => {
+          await page.addInitScript(() => {
+            const Real = window.ResizeObserver;
+            window.ResizeObserver = class extends Real {
+              constructor(seen: ResizeObserverCallback) {
+                super((...args) => {
+                  if (!document.body.dataset.printing) seen(...args);
+                });
+              }
+            };
+          });
+          await page.setViewportSize({ width: w, height: h });
+          await page.goto(
+            `/diagrams/one-line?ui=v2${plant === 'default' ? '' : `&plant=${plant}`}`,
+          );
+          await settled(oneLine(page));
+          await page.evaluate(() => (document.body.dataset.printing = 'yes'));
+          await page.emulateMedia({ media: 'print' });
+          const [width, height] = PAGES[way];
+          await page.setViewportSize({ width, height });
+          const onPage = () =>
+            page.evaluate(() => {
+              /** The part of the page an element can be seen in: the window, cut by every box that clips. */
+              const seenIn = (el: Element) => {
+                const v = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+                for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) {
+                  if (e instanceof SVGElement || getComputedStyle(e).overflow === 'visible')
+                    continue;
+                  const r = e.getBoundingClientRect();
+                  v.left = Math.max(v.left, r.left);
+                  v.top = Math.max(v.top, r.top);
+                  v.right = Math.min(v.right, r.right);
+                  v.bottom = Math.min(v.bottom, r.bottom);
+                }
+                return v;
+              };
+              return [...document.querySelectorAll('.dg-meter .dg-hit')].filter((el) => {
+                const r = el.getBoundingClientRect();
+                const v = seenIn(el);
+                return (
+                  r.left >= v.left - 0.5 &&
+                  r.top >= v.top - 0.5 &&
+                  r.right <= v.right + 0.5 &&
+                  r.bottom <= v.bottom + 0.5
+                );
+              }).length;
+            });
+          await expect.poll(onPage).toBeGreaterThanOrEqual(from[way][i]!);
+          // the card does not cut its drawing: only the page's own boxes do
+          await expect(page.locator('.dg-area')).toHaveCSS('overflow', 'visible');
+        });
+      }
 });

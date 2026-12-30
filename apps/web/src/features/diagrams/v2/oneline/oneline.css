@@ -70,6 +70,13 @@
 .dg-svg svg {
   display: block;
 }
+/* print: the card does not clip its drawing, which keeps its full size */
+@media print {
+  .dg-area {
+    contain: none;
+    overflow: visible;
+  }
+}
 .dg-foot {
   display: flex;
   flex: none;
@@ -228,7 +235,8 @@ svg[data-plate='l'] .dg-bus {
 .dg-nav {
   position: absolute;
   top: 4px;
-  right: 14px;
+  /* left of the drawing's scroll bar */
+  right: 26px;
   width: 270px;
   text-align: center;
   background: rgb(255 255 255 / 0.96);
