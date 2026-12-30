@@ -12,11 +12,20 @@ import {
   type PlatePriority,
   type PlateState,
 } from './text';
+import {
+  ADVANCE_700,
+  KERN_700,
+  NOTE_500,
+  RIGHT_BEARING_700,
+  UNIT_600,
+  WORD_600,
+} from './ownerWidths';
 import { fmtNumber } from '@/shared/lib/format';
 
 /**
  * The owner's one-line meter, exactly as his drawing has it (sld-handoff `Meter.tsx`, 2026-12-29). Every figure
  * below is in the drawing's own units, 1036 x 688 for three rows; one `scale` puts it on the diagram, 128 wide.
+ * The name, status word, units and note are larger than the drawing's (OWNER_LARGER), and so is the point below 300 %.
  * What the drawing does not show (alarm, late, long names, very large values) is as on the other plates.
  */
 
@@ -77,6 +86,90 @@ const D = OWNER_DRAWING;
 const SCALE = 128 / D.width;
 
 export const OWNER_METER = { width: 128, height: Math.round(D.height * SCALE) } as const;
+
+/**
+ * The owner's choice C (2026-12-30): the same drawing with only its name, status word, units and "This shift"
+ * larger. Each takes the largest size its place allows, up to these. In the drawing's units.
+ */
+export const OWNER_LARGER = {
+  /** the name and the status word grow by one factor */
+  factor: 1.723,
+  /** between the name and the status word */
+  gap: 25.5,
+  /** "Offline" gives way to a long name, down to the drawing's own size */
+  wordMin: 32,
+  /** units and the note end here, before the digit panel */
+  right: 348,
+  unit: 93.7,
+  note: 64.8,
+  /** baselines of the full-size name and status word; a smaller one keeps the middle of its capitals */
+  nameY: 97,
+  wordY: 90,
+  /** the note goes down into the free space under it, less far when it has letters that hang below */
+  noteY: 155,
+  partialY: 147,
+} as const;
+
+const byChar = (table: [number, string][]) =>
+  new Map(table.flatMap(([w, chars]) => [...chars].map((c) => [c, w] as const)));
+const ADVANCE = byChar(ADVANCE_700);
+const BEARING = byChar(RIGHT_BEARING_700);
+const KERN = new Map(
+  KERN_700.flatMap(([by, pairs]) => pairs.match(/../g)!.map((pair) => [pair, by] as const)),
+);
+/** A letter the table does not have counts as wider than any in it, a picture wider still. */
+const OTHER = 1000;
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}/u;
+
+/** From the start of a name to the right edge of its ink, per unit of font size. */
+export function nameInk(name: string): number {
+  let em = 0;
+  let last = '';
+  for (const c of name.normalize('NFD').replace(/\p{M}/gu, '')) {
+    em += (ADVANCE.get(c) ?? (PICTURE.test(c) ? 1400 : OTHER)) + (KERN.get(last + c) ?? 0);
+    last = c;
+  }
+  return (em - (BEARING.get(last) ?? 0)) / 1000;
+}
+
+/** The baseline that keeps the middle of the capitals where they are at the full size. */
+const centred = (y: number, full: number, size: number) => y - (0.69 / 2) * (full - size);
+
+/**
+ * Name and status word. The name is whole at the largest size that fits, down to the drawing's own size; then it is
+ * cut in the middle. "Offline" shrinks before the name does.
+ */
+function head(name: string, word: string, nameX: number) {
+  const L = OWNER_LARGER;
+  const ink = nameInk(name);
+  const wordInk = WORD_600[word]! / 1000;
+  const full = D.name.size * L.factor;
+  const room = (wordSize: number) => D.word.x - wordInk * wordSize - L.gap - nameX;
+  const wordFull = D.word.size * L.factor;
+  let wordSize = wordFull;
+  if (word === 'Offline' && ink * full > room(wordSize))
+    wordSize = Math.max(
+      L.wordMin,
+      Math.min(wordSize, (D.word.x - L.gap - nameX - ink * full) / wordInk),
+    );
+  const nameRoom = room(wordSize);
+  const size = Math.min(full, nameRoom / ink);
+  const cut = size < D.name.size;
+  const nameSize = cut ? D.name.size : size;
+  return {
+    wordSize,
+    wordY: centred(L.wordY, wordFull, wordSize),
+    nameRoom,
+    nameSize,
+    nameY: centred(L.nameY, full, nameSize),
+    shown: cut ? cutName(name, nameRoom) : name,
+  };
+}
+
+/** The size of a unit or of the note: the largest that ends before the digit panel. */
+function labelSize(ink: number, x: number, most: number): number {
+  return Math.min(most, (OWNER_LARGER.right - x) / (ink / 1000));
+}
 
 /** Alarm: the drawing has none. The plates' colours; a wider frame inside the same outline; a badge by the name. */
 const ALARM_FRAME: Record<PlatePriority, string> = { high: C.red, medium: C.med, low: C.lo };
@@ -185,8 +278,7 @@ function Meter(props: OwnerMeterProps) {
   const value = { p: props.kw, i: props.amps, e: props.kwh };
   const word = stateWord(state, !!priority);
   const nameX = priority ? ALARM.nameX : D.name.x;
-  // the name ends before the status word
-  const nameRoom = D.word.x - textWidth(word, D.word.size) - 24 - nameX;
+  const top = head(displayName(props.name), word, nameX);
   // a late reading is a hollow ring, as on the other plates, in the colour of the drawing's 'stale' lamp
   const hollow = state === 'late';
   const lamp = dead
@@ -233,9 +325,9 @@ function Meter(props: OwnerMeterProps) {
           strokeWidth={sw}
         />
         <clipPath id={clipId}>
-          <rect x={nameX} y={0} width={Math.max(nameRoom, 0)} height={D.teal.y} />
+          <rect x={nameX} y={0} width={Math.max(top.nameRoom, 0) + 8} height={D.teal.y} />
         </clipPath>
-        {text({ ...D.name, x: nameX }, D.name.y, cutName(displayName(props.name), nameRoom), {
+        {text({ ...D.name, x: nameX, size: top.nameSize }, top.nameY, top.shown, {
           'data-part': 'name',
           clipPath: `url(#${clipId})`,
         })}
@@ -254,7 +346,10 @@ function Meter(props: OwnerMeterProps) {
             </text>
           </g>
         )}
-        {text(D.word, D.word.y, word, { 'data-part': 'live', textAnchor: 'end' })}
+        {text({ ...D.word, size: top.wordSize }, top.wordY, word, {
+          'data-part': 'live',
+          textAnchor: 'end',
+        })}
         <circle
           data-part="lamp"
           cx={D.lamp.cx}
@@ -288,8 +383,27 @@ function Meter(props: OwnerMeterProps) {
                 <path d={D.row.line} stroke={D.row.lineStroke} strokeWidth={D.row.lineWidth} />
               )}
               {text(D.letter, base, r.letter)}
-              {text(D.unit, base, f.unit, { 'data-unit': r.key })}
-              {note && text(D.note, D.note.y, note, { 'data-part': 'energy-label' })}
+              {text(
+                { ...D.unit, size: labelSize(UNIT_600[f.unit]!, D.unit.x, OWNER_LARGER.unit) },
+                base,
+                f.unit,
+                { 'data-unit': r.key },
+              )}
+              {note &&
+                text(
+                  {
+                    ...D.note,
+                    size: labelSize(
+                      // any other note would be measured by the plates' estimate
+                      NOTE_500[note] ?? textWidth(note, 1100),
+                      D.note.x,
+                      OWNER_LARGER.note,
+                    ),
+                  },
+                  note === 'This shift' ? OWNER_LARGER.noteY : OWNER_LARGER.partialY,
+                  note,
+                  { 'data-part': 'energy-label' },
+                )}
               <use href={`#${ghostId}`} />
               <path
                 data-row={r.key}
