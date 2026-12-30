@@ -11,9 +11,9 @@ import {
   NO_VIEW_REASON,
   NO_WRITE_REASON,
   OPEN_SAVE_VIEW,
-  SHARED_CHANGE_REASON,
   SHARED_REASON,
-  SYSTEM_REASON,
+  sharedChangeReason,
+  systemReason,
   useLibraryWrites,
   writeError,
   type LibraryCallbacks,
@@ -42,6 +42,7 @@ const hrefFor = (tab: string, flat: boolean, folder: LibFolder, item: LibItem, f
 const DELETE_TITLE: Partial<Record<string, string>> = {
   trends: 'Delete trend',
   alarms: 'Delete view',
+  'saved-reports': 'Delete report',
 };
 
 /**
@@ -226,8 +227,8 @@ export function LibraryV2({
         ...(spec?.tab === 'dashboards'
           ? [{ label: 'Edit', disabled: true, title: 'Built-in dashboard: copy it to edit' }]
           : []),
-        { label: 'Rename', disabled: true, title: SYSTEM_REASON },
-        { label: 'Delete', danger: true, disabled: true, title: SYSTEM_REASON },
+        { label: 'Rename', disabled: true, title: systemReason(route.tab) },
+        { label: 'Delete', danger: true, disabled: true, title: systemReason(route.tab) },
       ];
     }
     // Role gate (the server still decides): a private write needs `library.write.private`, a shared item `.shared`.
@@ -236,7 +237,7 @@ export function LibraryV2({
     const denied = !auth
       ? undefined
       : sharedDenied
-        ? SHARED_CHANGE_REASON
+        ? sharedChangeReason(route.tab)
         : !auth.can('library.write.private')
           ? 'Your role cannot change library items.'
           : undefined;
@@ -425,7 +426,9 @@ export function LibraryV2({
           tabIndex={0}
           onClick={() => openFolderRow(f.id)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') openFolderRow(f.id);
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault(); // Space would scroll the list
+            openFolderRow(f.id);
           }}
         >
           <span className="lib-ico">

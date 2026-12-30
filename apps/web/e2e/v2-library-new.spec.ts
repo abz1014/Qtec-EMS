@@ -82,6 +82,32 @@ test.describe('new dashboard', () => {
     expect((await stored(page)).filter((i) => i.name === 'Once')).toHaveLength(1);
   });
 
+  test('a double click on "+" leaves the window open', async ({ page }) => {
+    await page.goto(SUMMARY);
+    // the window's code is loaded on first use: load it, so the second press meets the background
+    await openNew(page);
+    await page.keyboard.press('Escape');
+    await plus(page, 'New dashboard').dblclick();
+    await expect(window_(page, 'New dashboard')).toBeVisible();
+  });
+
+  test('a 200-letter name without spaces gives no sideways scroll at 1440 px', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SUMMARY);
+    const dialog = await openNew(page);
+    await dialog.getByRole('textbox', { name: 'Name' }).fill('a'.repeat(200));
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await page.getByRole('button', { name: 'Cancel editing' }).click();
+    await expect(page.locator('.pl-private')).toBeVisible();
+    expect(
+      await page.evaluate(() =>
+        [document.documentElement, document.querySelector('.pl-private')!].map(
+          (e) => e.scrollWidth - e.clientWidth,
+        ),
+      ),
+    ).toEqual([0, 0]);
+  });
+
   test('Escape closes the window; focus returns to the opener, also the menu', async ({ page }) => {
     await page.goto(SUMMARY);
     await openNew(page);

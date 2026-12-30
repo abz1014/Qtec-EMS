@@ -21,6 +21,17 @@ export const SYSTEM_REASON = 'System items are read-only. Use Copy to My Dashboa
 export const SHARED_REASON = 'Only engineers and admins can save shared dashboards.';
 /** Rename and Delete (and Edit) on a shared item need `library.write.shared` (DEV-044). */
 export const SHARED_CHANGE_REASON = 'Only engineers and admins can change shared dashboards.';
+/** Rename and Delete on a built-in row; the Dashboards text also says how to get an editable copy. */
+export const systemReason = (tab: string): string =>
+  tab === 'dashboards' ? SYSTEM_REASON : 'Built-in items are read-only.';
+const SHARED_NOUNS: Partial<Record<string, string>> = {
+  trends: 'trends',
+  alarms: 'views',
+  'saved-reports': 'reports',
+};
+/** `SHARED_CHANGE_REASON`, naming what the tab's shared items are. */
+export const sharedChangeReason = (tab: string): string =>
+  SHARED_CHANGE_REASON.replace('dashboards', SHARED_NOUNS[tab] ?? 'dashboards');
 export const NO_ID_REASON = 'This item has no stored copy to change.';
 export const NO_WRITE_REASON = 'Your role cannot change library items.';
 export const NO_VIEW_REASON = 'Your role cannot save views';

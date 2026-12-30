@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider } from '@/app/auth/AuthProvider';
@@ -332,5 +332,77 @@ describe('a rename whose answer was lost', () => {
     expect(await screen.findByRole('alert')).not.toHaveTextContent('did not answer');
     expect(screen.queryByRole('textbox', { name: 'Rename Night shift' })).toBeNull();
     expect(screen.getByText('1 - Night shift')).toBeInTheDocument();
+  });
+});
+
+describe('small faults of the panel on every tab', () => {
+  const menuOf = async (name: string | RegExp) => {
+    const user = setupUser();
+    await user.click(await screen.findByRole('button', { name }));
+    return { user, menu: screen.getByRole('menu') };
+  };
+
+  it('deleting a saved report asks "Delete report"', async () => {
+    mine = [{ ...summary('r-1', 'Energy run'), kind: 'report' }];
+    mount('/saved-reports');
+    const { user, menu } = await menuOf('More actions for Energy run');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Delete' }));
+    expect(screen.getByRole('alertdialog', { name: 'Delete report' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['/trends/site-load', 'Site Load'],
+    ['/alarms/active', 'Active'],
+    ['/reports/energy-usage', 'Energy Usage'],
+    ['/diagrams/one-line', 'One-line Diagram'],
+  ])('%s: a built-in row says "Built-in items are read-only."', async (path, name) => {
+    mount(path);
+    const { menu } = await menuOf(`More actions for ${name}`);
+    for (const n of ['Rename', 'Delete'])
+      expect(within(menu).getByRole('menuitem', { name: n })).toHaveAttribute(
+        'title',
+        'Built-in items are read-only.',
+      );
+  });
+
+  it('a built-in dashboard row keeps its text', async () => {
+    mount('/dashboards/plant-energy/summary');
+    const { menu } = await menuOf('More actions for Plant Summary');
+    for (const n of ['Rename', 'Delete'])
+      expect(within(menu).getByRole('menuitem', { name: n })).toHaveAttribute(
+        'title',
+        'System items are read-only. Use Copy to My Dashboards.',
+      );
+  });
+
+  it.each([
+    ['/trends/site-load', 'trend', 'trends'],
+    ['/alarms/active', 'alarm_view', 'views'],
+    ['/saved-reports', 'report', 'reports'],
+  ])('%s: a shared item names what only engineers can change', async (path, kind, what) => {
+    meRole = 'operator';
+    mine = [];
+    shared = [{ ...summary('s-1', 'Team item'), kind, scope: 'shared' }];
+    mount(path, {}, true);
+    const { menu } = await menuOf('More actions for Team item');
+    for (const n of ['Rename', 'Delete']) {
+      const entry = within(menu).getByRole('menuitem', { name: new RegExp(`^${n}`) });
+      await waitFor(() =>
+        expect(entry).toHaveAttribute(
+          'title',
+          `Only engineers and admins can change shared ${what}.`,
+        ),
+      );
+    }
+  });
+
+  it.each([' ', 'Enter'])('a folder row opens on %j; Space does not scroll', async (key) => {
+    const user = setupUser();
+    mount('/dashboards/plant-energy/summary');
+    await user.click(screen.getByRole('button', { name: /Back/ }));
+    const folder = screen.getByRole('button', { name: /2 - Operations/ });
+    const notPrevented = fireEvent.keyDown(folder, { key });
+    if (key === ' ') expect(notPrevented).toBe(false);
+    expect(screen.getByText('1 - Live Load & Demand')).toBeInTheDocument();
   });
 });

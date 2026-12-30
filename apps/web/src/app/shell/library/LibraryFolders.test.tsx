@@ -403,7 +403,7 @@ describe('New folder (D2)', () => {
     expect(writes[0]!.body).toMatchObject({ folder: 'Pumps' });
   });
 
-  it('engineer: "Everyone on this site"; operator: it is off', async () => {
+  it('engineer: "Everyone on this site" creates the folder shared', async () => {
     mount();
     const d = await open();
     fill(d, 'Chillers', 'First');

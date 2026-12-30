@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Role } from '@qtech-ems/contracts';
@@ -156,5 +156,103 @@ describe('New view', () => {
     await saveViewButton();
     expect(plus()).toBeDisabled();
     expect(plus()).toHaveAttribute('title', 'Your role cannot save views');
+  });
+});
+
+describe('Save view: a late answer', () => {
+  const made = (id: string, status = 201) =>
+    new Response(JSON.stringify(status === 201 ? { id } : { message: 'no' }), { status });
+  /** Every POST waits until the test answers it. */
+  function held() {
+    const answers: ((r: Response) => void)[] = [];
+    const b = boot('operator', '/alarms/active', ((method: string, path: string) =>
+      method === 'POST' && path === '/library/items'
+        ? new Promise<Response>((res) => answers.push(res))
+        : undefined) as unknown as Override);
+    const answer = (i: number, r: Response) => act(async () => answers[i]!(r));
+    return { b, answer };
+  }
+  const openIt = async () => {
+    fireEvent.click(await saveViewButton());
+    return dialog();
+  };
+  const sent = async (name: string, count: number, calls: Parameters<typeof posted>[0]) => {
+    const d = await openIt();
+    save(d, name);
+    await waitFor(() => expect(posted(calls)).toHaveLength(count));
+    return d;
+  };
+  const cancel = (d: HTMLElement) =>
+    fireEvent.click(within(d).getByRole('button', { name: 'Cancel' }));
+
+  it.each([
+    ['Cancel', (d: HTMLElement) => cancel(d)],
+    [
+      'Escape',
+      (d: HTMLElement) => fireEvent.keyDown(within(d).getByRole('textbox'), { key: 'Escape' }),
+    ],
+  ])('after %s the page does not move', async (_how, close) => {
+    const { b, answer } = held();
+    close(await sent('Late', 1, b.calls));
+    await answer(0, made('late-1'));
+    expect(here.pathname).toBe('/alarms/active');
+  });
+
+  it('a late error does not show at the next opening', async () => {
+    const { b, answer } = held();
+    cancel(await sent('Late', 1, b.calls));
+    await answer(0, made('late-1', 403));
+    const d = await openIt();
+    expect(within(d).queryByRole('alert')).toBeNull();
+  });
+
+  it('after the button is gone the page does not move', async () => {
+    const { b, answer } = held();
+    await sent('Late', 1, b.calls);
+    // By Priority has no toolbar: the button unmounts
+    fireEvent.click(screen.getByRole('link', { name: /By Priority/ }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save view' })).toBeNull());
+    await answer(0, made('late-1'));
+    expect(here.pathname).toBe('/alarms/priority');
+  });
+
+  it.each([201, 403])(
+    'opened again meanwhile, the old answer (%s) leaves the new window alone',
+    async (status) => {
+      const { b, answer } = held();
+      cancel(await sent('First', 1, b.calls));
+      const d = await openIt();
+      fireEvent.change(within(d).getByRole('textbox'), { target: { value: 'Second' } });
+      await answer(0, made('late-1', status));
+      expect(screen.getByRole('dialog', { name: 'Save view' })).toBeInTheDocument();
+      expect(within(d).getByRole('textbox')).toHaveValue('Second');
+      expect(within(d).queryByRole('alert')).toBeNull();
+      expect(here.pathname).toBe('/alarms/active');
+    },
+  );
+
+  it('opened again while the first still runs, Save sends and opens the new view', async () => {
+    const { b, answer } = held();
+    cancel(await sent('First', 1, b.calls));
+    const d = await openIt();
+    fireEvent.change(within(d).getByRole('textbox'), { target: { value: 'Second' } });
+    expect(within(d).getByRole('button', { name: 'Save' })).toBeEnabled();
+    fireEvent.click(within(d).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(posted(b.calls)).toHaveLength(2));
+    await answer(1, made('second-1'));
+    await waitFor(() => expect(here.pathname).toBe('/alarms/views/second-1'));
+    await answer(0, made('first-1'));
+    expect(here.pathname).toBe('/alarms/views/second-1');
+  });
+
+  it('a double submit of one opening still sends one request', async () => {
+    const { b } = held();
+    const d = await openIt();
+    fireEvent.change(within(d).getByRole('textbox'), { target: { value: 'Once' } });
+    act(() => {
+      fireEvent.submit(d.querySelector('form')!);
+      fireEvent.submit(d.querySelector('form')!);
+    });
+    await waitFor(() => expect(posted(b.calls)).toHaveLength(1));
   });
 });
