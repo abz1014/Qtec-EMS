@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { startTransition } from 'react';
+import { Profiler, startTransition } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 import { breakerNames } from './labels';
@@ -181,6 +181,46 @@ describe('a card that changes by a scroll bar’s size again and again', () => {
     show('20');
     const seen = Array.from({ length: 6 }, (_, i) => at({ w: 1070, h: 584 - 8 * i }));
     expect(new Set(seen).size).toBe(6);
+  });
+});
+
+/*
+ * The state is given finished values. A function that builds one gives a new object each time React works it out:
+ * that shows as a drawing for a report that changed nothing, and as a second drawing object where React works the
+ * update out again, after a click's drawing has passed it over.
+ */
+describe('the measuring gives the state finished values', () => {
+  it('draws nothing for a report of the card that changes nothing', () => {
+    card = { ...LARGE };
+    stub();
+    const drawn = vi.fn();
+    render(
+      <Profiler id="one-line" onRender={drawn}>
+        <Diagram id="image" />
+      </Profiler>,
+    );
+    // React may draw once more before it sees that nothing changed
+    report();
+    report();
+    drawn.mockClear();
+    for (let i = 0; i < 4; i += 1) report();
+    expect(drawn).not.toHaveBeenCalled();
+  });
+
+  it('works out one drawing for each new card, also when a later report passes an earlier one over', () => {
+    card = { ...LARGE };
+    stub();
+    show('20');
+    const drawings = vi.mocked(breakerNames).mock.calls.length;
+    act(() => {
+      // one report of a low priority, and a second of a high one before React has drawn for the first
+      card = { ...SMALL };
+      startTransition(() => resize());
+      card = { w: 700, h: 700 };
+      resize();
+    });
+    // the second card's drawing, worked out once: not again when React gets to the first report
+    expect(vi.mocked(breakerNames).mock.calls.length).toBe(drawings + 1);
   });
 });
 

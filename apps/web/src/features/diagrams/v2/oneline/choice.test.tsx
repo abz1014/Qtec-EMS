@@ -12,7 +12,7 @@ import {
   type OneLineModel,
 } from './layout';
 import { OneLine } from './OneLine';
-import { twoBranch } from './testTree';
+import { flat, twoBranch } from './testTree';
 
 const practice = (id: PlantId): HierarchyResponse => ({
   siteId: 's',
@@ -60,6 +60,19 @@ describe('the arrangement where the plant does not fit at 100 %', () => {
       const best = Math.max(...all(h, card).map((a) => shownAt(a, card)));
       expect(shownAt(o, card), `${card.w}x${card.h}`).toBeGreaterThanOrEqual(Math.min(1, best));
     }
+  });
+});
+
+describe('a drawing that is spread over the card', () => {
+  // cards where spreading this plant would make "Fit" show it smaller than it is shown unspread
+  it.each([
+    ['the owner’s picture', practice('image'), { w: 1000, h: 600 }],
+    ['one meter', flat(1), { w: 300, h: 500 }],
+  ])('is not taken when it would be shown smaller: %s', (_what, h, card) => {
+    const o = layoutOneLine(h, card);
+    const unspread = arrangeOneLine(h, o.choice, card.h);
+    expect(shownAt(unspread, card)).toBeGreaterThan(1);
+    expect(shownAt(o, card)).toBeGreaterThanOrEqual(1);
   });
 });
 
