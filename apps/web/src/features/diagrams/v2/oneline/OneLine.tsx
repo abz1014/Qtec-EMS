@@ -563,14 +563,48 @@ function inView(area: HTMLElement, plate: Element): boolean {
   );
 }
 
-/** Scrolls by what a plate is past an edge of the area; a plate larger than the area shows its start. */
-function showPlate(area: HTMLElement, plate: Element) {
+/**
+ * Scrolls by what a plate is past an edge of the area; a plate larger than the area shows its start. `top` and
+ * `bottom` are the window's edges, where only a part of the area is in it.
+ */
+function showPlate(area: HTMLElement, plate: Element, top = -Infinity, bottom = Infinity) {
   const view = area.getBoundingClientRect();
   const r = plate.getBoundingClientRect();
   const past = (lo: number, hi: number, size: number) =>
     lo < 0 ? lo : hi > size ? Math.min(hi - size, lo) : 0;
   area.scrollLeft += past(r.left - view.left, r.right - view.left, area.clientWidth);
-  area.scrollTop += past(r.top - view.top, r.bottom - view.top, area.clientHeight);
+  const from = Math.max(view.top, top);
+  const height = Math.min(view.top + area.clientHeight, bottom) - from;
+  area.scrollTop +=
+    height > 0
+      ? past(r.top - from, r.bottom - from, height)
+      : past(r.top - view.top, r.bottom - view.top, area.clientHeight);
+}
+
+/**
+ * The meter an arrow asked for, in a low window where the page or the dialog scrolls as well as the drawing: the
+ * drawing scrolls it into its part that is in the window, so that the arrow box does not move. What is then still
+ * outside (the drawing is at its end) the page or the dialog scrolls, unless the box would not stay wholly in it.
+ */
+function showInWindow(area: HTMLElement, plate: Element, box: Element) {
+  let outer = area.parentElement;
+  while (
+    outer &&
+    !(
+      outer.scrollHeight > outer.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(outer).overflowY)
+    )
+  )
+    outer = outer.parentElement;
+  const top = outer ? outer.getBoundingClientRect().top + outer.clientTop : 0;
+  const scroller = outer ?? document.documentElement;
+  const bottom = top + scroller.clientHeight;
+  showPlate(area, plate, top, bottom);
+  const r = plate.getBoundingClientRect();
+  const b = box.getBoundingClientRect();
+  const by =
+    r.top < top ? r.top - top : r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : 0;
+  if (by && b.top - by >= top && b.bottom - by <= bottom) scroller.scrollTop += by;
 }
 
 export interface OneLineProps {
@@ -653,6 +687,11 @@ export function OneLine({
   const [flow, setFlow] = useState(false);
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
+  // presses of the alarm box's arrows, and the meter the last one brought into view. Only a press moves the drawing
+  // to a marked meter: not a new alarm, not a live value
+  const [presses, setPresses] = useState(0);
+  const pressed = useRef<string | null>(null);
+  const goTo = useRef(false);
 
   /** The room in the card as it is now; null while the card has no size. */
   const roomNow = useCallback((): Card | null => {
@@ -836,12 +875,35 @@ export function OneLine({
   const noteSeen = () => {
     const plate = focusedPlate();
     seen.current = !!plate && inView(area.current!, plate);
+    // scrolled away by the person: the arrow's meter is no longer held in view
+    const marked = pressedPlate();
+    if (marked && !inView(area.current!, marked)) pressed.current = null;
   };
-  // a card of another size, or the navigator's own row, must not cut off the focused plate
+  const pressedPlate = () =>
+    pressed.current
+      ? (area.current?.querySelector(`.dg-meter[data-device="${CSS.escape(pressed.current)}"]`) ??
+        null)
+      : null;
+  /** A press of an arrow: the next alarm that way, if there is one. */
+  const show = (next: number) => {
+    const alarm = list[next];
+    if (!alarm) return;
+    pressed.current = alarm.deviceId;
+    goTo.current = true;
+    setIdx(next);
+    setPresses((n) => n + 1);
+  };
+  // a card of another size, or the navigator's own row, must not cut off the focused plate, or the meter an arrow
+  // has just brought into view (the box's text changes with the press, and its height with it)
   useLayoutEffect(() => {
     const plate = focusedPlate();
     if (plate && seen.current) showPlate(area.current!, plate);
-  }, [flow, areaHeight, room, model]);
+    const marked = pressedPlate();
+    if (!marked) return;
+    if (goTo.current) showInWindow(area.current!, marked, nav.current!);
+    else showPlate(area.current!, marked);
+    goTo.current = false;
+  }, [presses, flow, areaHeight, room, model]);
 
   const deviceOf = (t: EventTarget | null): string | null => {
     const g = (t as Element | null)?.closest?.('.dg-meter[data-device]');
@@ -1112,8 +1174,8 @@ export function OneLine({
             type="button"
             className="dg-nav-btn"
             aria-label="Older voltage alarm"
-            disabled={!list.length || safeIdx >= list.length - 1}
-            onClick={() => setIdx(safeIdx + 1)}
+            aria-disabled={!list.length || safeIdx >= list.length - 1}
+            onClick={() => show(safeIdx + 1)}
           >
             <NavArrow />
           </button>
@@ -1126,8 +1188,8 @@ export function OneLine({
             type="button"
             className="dg-nav-btn"
             aria-label="Newer voltage alarm"
-            disabled={!list.length || safeIdx <= 0}
-            onClick={() => setIdx(safeIdx - 1)}
+            aria-disabled={!list.length || safeIdx <= 0}
+            onClick={() => show(safeIdx - 1)}
           >
             <span style={{ display: 'block', transform: 'scaleX(-1)' }}>
               <NavArrow />

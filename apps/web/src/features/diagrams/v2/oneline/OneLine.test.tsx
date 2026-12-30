@@ -324,12 +324,17 @@ describe('OneLine', () => {
     expect(container.querySelector('.dg-meter.hl[data-device="d-m1-1"]')).toBeTruthy();
     const newer = screen.getByRole('button', { name: 'Newer voltage alarm' }) as HTMLButtonElement;
     const older = screen.getByRole('button', { name: 'Older voltage alarm' }) as HTMLButtonElement;
-    expect(newer.disabled).toBe(true);
+    expect(newer.getAttribute('aria-disabled')).toBe('true');
+    // a press at the end does nothing
+    fireEvent.click(newer);
+    expect(nav.textContent).toContain('Alarm 1 of 2 (Most Recent)');
     fireEvent.click(older);
     expect(nav.textContent).toContain('Alarm 2 of 2');
     expect(nav.textContent).toContain('(not on diagram)');
     expect(container.querySelector('.dg-meter.hl')).toBeNull();
-    expect(older.disabled).toBe(true);
+    expect(older.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(older);
+    expect(nav.textContent).toContain('Alarm 2 of 2');
     fireEvent.click(newer);
     expect(nav.textContent).toContain('Most Recent');
   });
@@ -338,8 +343,8 @@ describe('OneLine', () => {
     setup();
     expect(screen.getByTestId('dg-nav').textContent).toContain('No voltage alarms');
     expect(
-      (screen.getByRole('button', { name: 'Older voltage alarm' }) as HTMLButtonElement).disabled,
-    ).toBe(true);
+      screen.getByRole('button', { name: 'Older voltage alarm' }).getAttribute('aria-disabled'),
+    ).toBe('true');
   });
 });
 

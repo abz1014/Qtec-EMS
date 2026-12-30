@@ -384,12 +384,12 @@ svg[data-plate='l'] .dg-bus {
   color: #222;
   padding: 0;
 }
-.dg-nav-btn:hover:not(:disabled) {
+.dg-nav-btn:hover:not([aria-disabled='true']) {
   border-color: var(--brand);
   color: var(--brand-dark);
   background: var(--brand-bg);
 }
-.dg-nav-btn:disabled {
+.dg-nav-btn[aria-disabled='true'] {
   opacity: 0.35;
   cursor: default;
 }
