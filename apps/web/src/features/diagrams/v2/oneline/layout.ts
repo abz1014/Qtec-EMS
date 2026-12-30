@@ -1480,7 +1480,8 @@ export function arrangeOneLine(
  * The size and the columns for a card (each at its smallest zoom, never smaller).
  * - L if the whole plant fits in one row of branches, else M, else S. In M and S the head stays stacked if the
  *   plant fits so, else it moves beside the main meters. Meters wrap into columns only as far as fitting needs.
- * - Nothing fits: size S, and whichever needs the least scrolling.
+ * - Nothing fits at 100 %: of all sizes, heads and row counts, the one that is shown largest ("Fit" shrinks it);
+ *   that is one of size S.
  * - Against jumping while a window is resized: a better choice than the one on screen must fit with `SPARE` px
  *   left over; the one on screen is left only when it no longer fits.
  * - The only inputs are the tree, the card's outer size and the choice on screen: nothing live.
@@ -1542,6 +1543,67 @@ const sameChoice = (a: Choice, b: Choice) =>
 /** Widest drawing that is spread over a card, so that a very wide card does not pull its parts far apart. */
 const WIDEST = 1600;
 
+/** Drawings already made of a hierarchy: every step of a resize asks for the same ones. */
+const made = new WeakMap<HierarchyResponse, Map<string, OneLineModel>>();
+
+/** `arrangeOneLine`, kept while its hierarchy lives. Rows 0 follow the card's height and are made each time. */
+function arranged(h: HierarchyResponse, choice: Choice, cardH = 0): OneLineModel {
+  if (choice.rows === 0) return arrangeOneLine(h, choice, cardH);
+  let of = made.get(h);
+  if (!of) made.set(h, (of = new Map()));
+  const key = `${choice.size} ${choice.head} ${choice.rows}`;
+  let o = of.get(key);
+  if (!o) of.set(key, (o = arrangeOneLine(h, choice)));
+  return o;
+}
+
+/** The scale at which the whole of a drawing is inside a card. */
+export const shownAt = (o: OneLineModel, c: Card) => Math.min(c.w / o.width, c.h / o.height);
+
+/**
+ * Of every head and row count the one shown largest in the card; on equal scale the first found. Size S only: each of
+ * its measures is at most that of M and L, so neither is ever shown larger.
+ */
+function largest(h: HierarchyResponse, card: Card): OneLineModel {
+  const counts = rowCounts(h);
+  const size = 's';
+  let best: OneLineModel | null = null;
+  let top = 0;
+  const take = (o: OneLineModel) => {
+    const at = shownAt(o, card);
+    if (at > top) [best, top] = [o, at];
+  };
+  for (const head of ['stacked', 'beside'] as const) {
+    if (head === 'beside' && !arranged(h, { size, head, rows: 1 }).beside) continue;
+    for (const rows of counts) {
+      if (rows === 0) continue;
+      const o = arranged(h, { size, head, rows });
+      take(o);
+      // more rows are only taller: once the height alone rules them out, stop
+      if (card.h / o.height <= top) break;
+    }
+    // by the card's height
+    if (counts.includes(0)) take(arranged(h, { size, head, rows: 0 }, card.h));
+  }
+  return best ?? arranged(h, { size, head: 'stacked', rows: 1 });
+}
+
+/**
+ * Where nothing fits at 100 %. The choice on screen stays unless another is shown larger even in a card `SPARE` px
+ * smaller: so a card that changes by a scroll bar cannot make two choices take turns.
+ */
+function shrunkChoice(
+  h: HierarchyResponse,
+  card: Card,
+  previous: Choice | null,
+  best: OneLineModel,
+): OneLineModel {
+  if (!previous) return best;
+  const prev = arranged(h, previous, card.h);
+  const less = { w: Math.max(1, card.w - SPARE), h: Math.max(1, card.h - SPARE) };
+  return shownAt(prev, card) >= shownAt(best, less) ? prev : best;
+}
+
 /**
  * The drawing of a hierarchy for a card; without a card, size M in one line. `previous` is the choice on screen.
  * A drawing with one bus and one row is then spread over the card's width, at the scale it will be shown at (size
@@ -1568,38 +1630,38 @@ export function layoutOneLine(
   const wide = Math.floor(Math.min(card.w / scale, WIDEST));
   if (wide <= o.width) return o;
   const spread = arrangeOneLine(h, o.choice, card.h, wide);
-  return scrolling(spread, card) <= scrolling(o, card) ? spread : o;
+  const worse =
+    scrolling(spread, card) > scrolling(o, card) ||
+    shownAt(spread, card) < Math.min(1, shownAt(o, card));
+  return worse ? o : spread;
 }
 
+/** The choice for a card, before any spreading. Without a card or a meter: size M in one line. */
 function chosen(h: HierarchyResponse, card: Card | null, previous: Choice | null): OneLineModel {
   const plain: Choice = { size: 'm', head: 'stacked', rows: 1 };
-  const one = arrangeOneLine(h, plain);
+  const one = arranged(h, plain);
   if (!card || one.empty) return one;
+  const best = largest(h, card);
+  if (shownAt(best, card) < 1) return shrunkChoice(h, card, previous, best);
   const counts = rowCounts(h);
-  const prev = previous ? arrangeOneLine(h, previous, card.h) : null;
+  const prev = previous ? arranged(h, previous, card.h) : null;
   const room = { w: card.w - SPARE, h: card.h - SPARE };
   // first pass: better than the one on screen, with room to spare; second: whatever fits
-  let best: OneLineModel | null = null;
   for (const size of ['l', 'm', 's'] as const) {
     // size L is one row of branches, the head above
     for (const head of size === 'l' ? (['stacked'] as const) : (['stacked', 'beside'] as const)) {
-      if (head === 'beside' && !arrangeOneLine(h, { size, head, rows: 1 }).beside) continue;
+      if (head === 'beside' && !arranged(h, { size, head, rows: 1 }).beside) continue;
       for (const rows of size === 'l' ? [1] : counts) {
         const choice = { size, head, rows };
         if (prev && sameChoice(choice, previous!) && scrolling(prev, card) === 0) return prev;
         // while the one on screen still fits, only a choice with room to spare replaces it
         const held = prev !== null && scrolling(prev, card) === 0;
-        const o = arrangeOneLine(h, choice, held ? room.h : card.h);
+        const o = arranged(h, choice, held ? room.h : card.h);
         if (scrolling(o, held ? room : card) === 0) return o;
-        if (size === 's' && (!best || scrolling(o, card) < scrolling(best, card))) best = o;
-        // more rows are only taller
-        if (rows > 1 && best && o.height - card.h >= scrolling(best, card)) break;
       }
     }
   }
-  if (prev && previous!.size === 's' && scrolling(prev, card) <= scrolling(best!, card) + SPARE)
-    return prev;
-  return best!;
+  return best;
 }
 
 export interface Box {

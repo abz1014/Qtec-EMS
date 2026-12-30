@@ -4,8 +4,8 @@ import { FIT_MIN, layoutOneLine, MEASURES, needs } from './layout';
 import { twoBranch } from './testTree';
 
 /**
- * "Fit" may show a drawing below 100 %, but the drawing itself (size, columns, width, height, spreading) is chosen
- * as if 100 % were the least. The figures were read from the layout before "Fit" could shrink.
+ * The drawing (size, columns, width, height, spreading) chosen for a card: where nothing fits at 100 %, the one shown
+ * largest. How far "Fit" shrinks does not enter the choice.
  */
 const practice = (id: PlantId) => ({
   siteId: 's',
@@ -41,28 +41,27 @@ const drawn = (plant: keyof typeof PLANTS) =>
     return `${w}x${h}: ${c.size} ${c.head} ${c.rows} ${o.width}x${o.height} ${o.wide}`;
   });
 
-/** Read from the layout before "Fit" could shrink (10f81fe5). */
-const BEFORE: Record<keyof typeof PLANTS, string[]> = {
+const CHOSEN: Record<keyof typeof PLANTS, string[]> = {
   '20': [
-    '358x260: s stacked 5 939x954 0',
-    '800x400: s stacked 5 939x954 0',
-    '1074x488: s stacked 3 1238x754 0',
+    '358x260: s stacked 3 1238x754 0',
+    '800x400: s beside 3 1471x634 0',
+    '1074x488: s beside 3 1471x634 0',
     '1074x588: s stacked 3 1238x754 0',
     '1110x650: s stacked 3 1238x754 0',
-    '1244x550: s stacked 3 1238x754 0',
+    '1244x550: s beside 3 1471x634 0',
     '1390x720: s stacked 3 1238x754 0',
     '1628x720: m beside 3 1510x660 0',
     '1628x900: m stacked 3 1352x809 0',
     '2300x1200: m stacked 2 1872x780 0',
   ],
   '30': [
-    '358x260: s beside 5 1471x834 0',
-    '800x400: s beside 5 1471x834 0',
-    '1074x488: s beside 5 1471x834 0',
+    '358x260: s stacked 5 1420x954 0',
+    '800x400: s beside 4 1576x734 0',
+    '1074x488: s beside 4 1576x734 0',
     '1074x588: s beside 5 1471x834 0',
     '1110x650: s beside 5 1471x834 0',
-    '1244x550: s beside 5 1471x834 0',
-    '1390x720: s beside 5 1471x834 0',
+    '1244x550: s beside 4 1576x734 0',
+    '1390x720: s beside 4 1576x734 0',
     '1628x720: s beside 4 1576x734 0',
     '1628x900: m beside 5 1552x862 0',
     '2300x1200: m stacked 3 2072x809 0',
@@ -80,7 +79,7 @@ const BEFORE: Record<keyof typeof PLANTS, string[]> = {
     '2300x1200: l stacked 1 1600x642 1600',
   ],
   two: [
-    '358x260: s stacked 2 708x659 0',
+    '358x260: s stacked 1 876x576 0',
     '800x400: s stacked 1 876x576 0',
     '1074x488: s stacked 1 876x576 0',
     '1074x588: s stacked 1 876x576 0',
@@ -93,9 +92,9 @@ const BEFORE: Record<keyof typeof PLANTS, string[]> = {
   ],
 };
 
-describe('the drawing chosen for a card is the one from before "Fit" could shrink', () => {
+describe('the drawing chosen for a card', () => {
   it.each(Object.keys(PLANTS) as (keyof typeof PLANTS)[])('%s', (plant) => {
-    expect(drawn(plant)).toEqual(BEFORE[plant]);
+    expect(drawn(plant)).toEqual(CHOSEN[plant]);
   });
 
   it('keeps 100 % as the least of the zoom steps and of the room a drawing needs', () => {
