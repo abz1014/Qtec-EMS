@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { freezeMockupClock } from './support/clock';
+import { proportions } from './support/ownerProportions';
 
 // "Maximize" of the one-line card: the drawing is there, all of it can be reached, and nothing lies over it.
 const PLANTS = {
@@ -160,7 +161,8 @@ const sizes = (svg: Locator) =>
         if (plate.width > picture.width * w) faults.push(`plate too wide for ${kind}`);
         if (plate.height >= picture.height * h) faults.push(`plate too high for ${kind}`);
       }
-    for (const t of el.querySelectorAll('text')) {
+    // inside a meter the owner's drawing gives the sizes (support/ownerProportions)
+    for (const t of el.querySelectorAll<SVGTextElement>('text:not(.fp text)')) {
       const words = [...t.childNodes].filter((c) => c.nodeName !== 'title');
       if (
         !words
@@ -248,6 +250,7 @@ test.describe('v2 one-line diagram, maximized', () => {
         expect(seen.faults, 'plates not wholly seen').toEqual([]);
         expect(await foot(dialog)).toEqual({ own: true, outOfItsPart: 0, tableOver: 0 });
         expect(await sizes(svg)).toEqual([]);
+        expect(await proportions(svg)).toEqual([]);
 
         const fit = dialog.getByRole('button', { name: 'Fit' });
         const width = () => svg.evaluate((el) => el.getBoundingClientRect().width);

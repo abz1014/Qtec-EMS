@@ -12,7 +12,7 @@ import {
   type OneLineModel,
 } from './layout';
 import { OneLine } from './OneLine';
-import { twoBranch } from './testTree';
+import { flat, twoBranch } from './testTree';
 
 const practice = (id: PlantId): HierarchyResponse => ({
   siteId: 's',
@@ -63,14 +63,70 @@ describe('the arrangement where the plant does not fit at 100 %', () => {
   });
 });
 
+describe('a drawing that is spread over the card', () => {
+  // cards where spreading this plant would make "Fit" show it smaller than it is shown unspread
+  it.each([
+    ['the owner’s picture', practice('image'), { w: 1000, h: 600 }],
+    ['one meter', flat(1), { w: 300, h: 500 }],
+  ])('is not taken when it would be shown smaller: %s', (_what, h, card) => {
+    const o = layoutOneLine(h, card);
+    const unspread = arrangeOneLine(h, o.choice, card.h);
+    expect(shownAt(unspread, card)).toBeGreaterThan(1);
+    expect(shownAt(o, card)).toBeGreaterThanOrEqual(1);
+  });
+});
+
 /** The choices while a card takes turns between two sizes, each redraw given the choice on screen. */
 function turns(h: HierarchyResponse, a: Card, b: Card): string[] {
-  let previous: Choice | null = null;
-  return Array.from({ length: 8 }, (_, i) => {
-    previous = layoutOneLine(h, i % 2 ? b : a, previous).choice;
-    return key(previous);
-  });
+  const run = (asPage: boolean) => {
+    let previous: OneLineModel | null = null;
+    return Array.from({ length: 8 }, (_, i) => {
+      // the page says how wide the drawing on screen is spread, for a card that has hardly changed
+      const keep = asPage ? (previous?.wide ?? null) : undefined;
+      previous = layoutOneLine(h, i % 2 ? b : a, previous?.choice ?? null, keep);
+      return key(previous.choice);
+    });
+  };
+  const bare = run(false);
+  expect(run(true), 'as the page calls it').toEqual(bare);
+  return bare;
 }
+
+describe('a card that has moved by more than a scroll bar', () => {
+  const h = practice('30');
+  // 30 meters in the library-open card of a 1000 x 700 window, then of a 1366 x 650 one
+  const narrow = layoutOneLine(h, { w: 708, h: 520 }).choice;
+  const card = { w: 1074, h: 470 };
+
+  it('takes what a fresh opening takes, where nothing fits at 100 %', () => {
+    const fresh = key(layoutOneLine(h, card).choice);
+    expect(fresh).not.toBe(key(narrow));
+    expect(key(layoutOneLine(h, card, narrow, null).choice)).toBe(fresh);
+    // hardly changed: the one on screen stays, being no wider
+    expect(key(layoutOneLine(h, card, narrow, 0).choice)).toBe(key(narrow));
+    expect(key(layoutOneLine(h, card, narrow).choice)).toBe(key(narrow));
+  });
+
+  it('keeps its memory where the plant fits at 100 %', () => {
+    const large = { w: 2300, h: 1300 };
+    for (const size of ['m', 's'] as const) {
+      const previous: Choice = { size, head: 'stacked', rows: 3 };
+      expect(key(layoutOneLine(h, large, previous, null).choice)).toBe(
+        key(layoutOneLine(h, large, previous, 0).choice),
+      );
+    }
+  });
+
+  // `null` says "moved": no drawing may give it as its own width
+  it.each(PLANTS)('%s meters: every arrangement has a width spread over, a number', (_n, plant) => {
+    for (const o of all(plant, card)) expect(typeof o.wide).toBe('number');
+    for (const c of [{ w: 708, h: 520 }, card, { w: 1574, h: 891 }, { w: 2300, h: 1300 }]) {
+      const o = layoutOneLine(plant, c);
+      expect(typeof o.wide).toBe('number');
+      expect(typeof layoutOneLine(plant, c, o.choice, o.wide).wide).toBe('number');
+    }
+  });
+});
 
 describe('a card that changes by a scroll bar with each redraw', () => {
   it.each(PLANTS)(
@@ -119,35 +175,30 @@ describe('a card that changes by a scroll bar with each redraw', () => {
   });
 });
 
-/** A card for each window size the owner's screens have, the library open. */
-const WINDOWS: [string, Card][] = [
-  ['1280x720', { w: 984, h: 536 }],
-  ['1310x800', { w: 1014, h: 616 }],
-  ['1366x650', { w: 1070, h: 466 }],
-  ['1400x900', { w: 1104, h: 716 }],
-  ['1536x730', { w: 1190, h: 541 }],
-  ['1600x760', { w: 1254, h: 576 }],
-  ['1720x900', { w: 1374, h: 711 }],
-  ['1920x1080', { w: 1574, h: 891 }],
+/** Cards around the sizes of the owner's screens. */
+const CARDS: Card[] = [
+  { w: 984, h: 536 },
+  { w: 1014, h: 616 },
+  { w: 1070, h: 584 },
+  { w: 1070, h: 620 },
+  { w: 1104, h: 716 },
+  { w: 1190, h: 541 },
+  { w: 1254, h: 576 },
+  { w: 1374, h: 711 },
 ];
 
 describe('the arrangement on screen that "Fit" cannot show whole', () => {
-  it.each(WINDOWS)('30 meters at 1366x768 from %s: no bar', (_n, from) => {
-    const h = practice('30');
-    const card = { w: 1070, h: 584 };
-    const previous = layoutOneLine(h, from).choice;
-    expect(shownAt(layoutOneLine(h, card, previous), card)).toBeGreaterThanOrEqual(FIT_MIN);
-  });
-
-  it('30 meters at 1366x768: no bar, whatever arrangement was on screen', () => {
-    const h = practice('30');
-    const card = { w: 1070, h: 584 };
-    for (const size of ['l', 'm', 's'] as const)
-      for (const head of ['stacked', 'beside'] as const)
-        for (let rows = 0; rows <= 9; rows += 1) {
-          const o = layoutOneLine(h, card, { size, head, rows });
-          expect(shownAt(o, card), `${size} ${head} ${rows}`).toBeGreaterThanOrEqual(FIT_MIN);
-        }
+  it.each(PLANTS)('%s meters: does not stay where the largest one can be shown whole', (_n, h) => {
+    for (const card of CARDS) {
+      if (shownAt(layoutOneLine(h, card), card) < FIT_MIN) continue;
+      for (const size of ['l', 'm', 's'] as const)
+        for (const head of ['stacked', 'beside'] as const)
+          for (let rows = 0; rows <= 9; rows += 1) {
+            const o = layoutOneLine(h, card, { size, head, rows });
+            const what = `${card.w}x${card.h} from ${size} ${head} ${rows}`;
+            expect(shownAt(o, card), what).toBeGreaterThanOrEqual(FIT_MIN);
+          }
+    }
   });
 
   /** The cards, one side fixed, on either side of which the largest arrangement passes `FIT_MIN`. */
@@ -193,6 +244,61 @@ describe('the arrangement on screen that "Fit" cannot show whole', () => {
             }
           }
         }
+    },
+    60_000,
+  );
+});
+
+describe('the arrangement on screen where no arrangement can be shown whole', () => {
+  /** The diagram area with the library open, in windows of these sizes. */
+  const windows: Card[] = [
+    { w: 988, h: 540 },
+    { w: 1018, h: 620 },
+    { w: 1074, h: 470 },
+    { w: 1108, h: 720 },
+    { w: 1244, h: 550 },
+    { w: 1308, h: 580 },
+    { w: 1428, h: 720 },
+    { w: 1628, h: 900 },
+  ];
+
+  it('does not stick out to the right after another window size, 30 meters at 1366 x 768', () => {
+    const card = { w: 1074, h: 588 };
+    const h = PLANTS[2]![1];
+    for (const from of windows) {
+      const o = layoutOneLine(h, card, layoutOneLine(h, from).choice);
+      expect(o.width * FIT_MIN, `from ${from.w}x${from.h}`).toBeLessThanOrEqual(card.w);
+    }
+  });
+
+  it.each(PLANTS)(
+    '%s meters: comes to rest with a scroll bar coming and going',
+    async (_n, h) => {
+      // a coarse grid, and the cards where a choice once took turns that the grid does not meet
+      const cards: Card[] = [
+        { w: 550, h: 300 },
+        { w: 650, h: 325 },
+        { w: 725, h: 300 },
+        { w: 825, h: 300 },
+        { w: 900, h: 325 },
+      ];
+      for (let w = 500; w <= 1700; w += 100)
+        for (let height = 300; height <= 800; height += 100) cards.push({ w, h: height });
+      for (const card of cards) {
+        await breathe();
+        const { w, h: height } = card;
+        if (shownAt(layoutOneLine(h, card), card) >= FIT_MIN) continue;
+        for (const other of [
+          { w: w - BAR, h: height },
+          { w: w + BAR, h: height },
+          { w, h: height - BAR },
+          { w, h: height + BAR },
+          { w: w - BAR, h: height - BAR },
+        ]) {
+          const seen = turns(h, card, other);
+          expect(new Set(seen.slice(2)).size, `${w}x${height} ${other.w}x${other.h}`).toBe(1);
+        }
+      }
     },
     60_000,
   );

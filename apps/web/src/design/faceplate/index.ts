@@ -29,3 +29,4 @@ export {
   type SmallFaceplateProps,
   type SmallPlateSize,
 } from './SmallFaceplate';
+export { OWNER_METER, OwnerMeter, OwnerMeterDefs, type OwnerMeterProps } from './OwnerMeter';
