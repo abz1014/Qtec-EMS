@@ -1,9 +1,8 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmDto, AlarmV2Dto } from '@qtech-ems/contracts';
-import { layoutOneLine, SRC_MAX, MEASURES, type DiagramSize } from './layout';
-import { SMALL_PLATES } from '@/design/faceplate';
-import { litPath } from '@/design/faceplate/digits';
+import { layoutOneLine, SRC_MAX, MEASURES } from './layout';
+import { ownerDigits } from '@/design/faceplate/OwnerMeter';
 const M = MEASURES.m;
 import { meterBadgesAd3, type LiveMap, type MeterBadge, type MeterLive } from './model';
 import { OneLine } from './OneLine';
@@ -188,9 +187,8 @@ describe('OneLine', () => {
     const link = dead.querySelector('.dg-hit[role="link"]')!;
     expect(link.getAttribute('aria-label')).toContain('Comm lost since');
     expect(link.getAttribute('tabindex')).toBe('0');
-    expect([...dead.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill'))).toEqual(
-      Array(dead.querySelectorAll('path[data-row]').length).fill('#7C8B8F'),
-    );
+    const rows = [...dead.querySelectorAll('path[data-row]')];
+    expect(rows.map((p) => p.getAttribute('stroke'))).toEqual(Array(3).fill('#7C8B8F'));
     expect(screen.getByTestId('dg-kw-d-m1-3').textContent).toBe('—');
     const plate = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
     expect(plate.classList.contains('off')).toBe(false);
@@ -224,7 +222,7 @@ describe('OneLine', () => {
       const meter = container.querySelector('.dg-meter[data-device="d-m1-1"]')!;
       const made = {
         said: meter.querySelector('.dg-hit')!.getAttribute('aria-label')!,
-        digits: [...meter.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill')),
+        digits: [...meter.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('stroke')),
       };
       unmount();
       return made;
@@ -810,13 +808,8 @@ describe("the owner's design", () => {
     draw({ live });
     const meter = svg().querySelector('.dg-meter[data-device="d-a"]')!;
     const rows = [...meter.querySelectorAll('path[data-row]')];
-    const spec = SMALL_PLATES[MEASURES[svg().getAttribute('data-plate') as DiagramSize].plate];
-    const dashes = spec.digits;
     expect(rows).toHaveLength(3);
-    for (const [i, row] of rows.entries()) {
-      const top = spec.rows[i]! + (spec.rowH[i]! - dashes.h) / 2;
-      expect(row.getAttribute('d')).toBe(litPath('----', dashes, top));
-    }
+    for (const row of rows) expect(row.getAttribute('d')).toBe(ownerDigits('----').d);
     expect(screen.getByTestId('dg-kw-d-a').textContent).toBe('—');
     const label = meter.querySelector('.dg-hit')!.getAttribute('aria-label')!;
     expect(label).not.toMatch(/\d+(\.\d+)? (kW|A|kWh)\b/);
