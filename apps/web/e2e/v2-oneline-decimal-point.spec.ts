@@ -423,9 +423,9 @@ test('dashes have no point', async ({ page }) => {
   await expect(page.locator('.fp-point')).toHaveCount(1);
 });
 
-// The owner's one-line meter, held to what the small plate is held to above. The point's brightness and its distance
-// from the digits at every scale from 0.7 up and on paper are measured in v2-oneline-owner-meter.spec.ts, with the
-// same two limits; here are the rest of the small plate's rules.
+// The owner's one-line meter, held to what the small plate is held to above: the point's brightness, its place and,
+// near the smallest scale, every hundredth. How clearly it is told from the digits (the dip) is also measured in
+// v2-oneline-owner-meter.spec.ts, at its own scales; where the figures and scales here are not among them they stay.
 test.describe("the owner's meter", () => {
   let draw: (page: Page) => Promise<void>;
   test.beforeAll(async () => {
@@ -470,24 +470,55 @@ test.describe("the owner's meter", () => {
       }
   });
 
-  /** Each point in its row's own units: its size, and how far its foot is above the line or edge under the row. */
+  /**
+   * Each point against the digits drawn beside it, lit and unlit, all in its row's own units (1036 across): how far
+   * its lower edge is below theirs, and the dark left between it and the digit box on each side.
+   */
   const ownerPoints = (page: Page) =>
     page.locator('[data-part="point"]').evaluateAll((all) =>
       all.map((e) => {
         const row = e.parentElement!.parentElement as unknown as SVGGElement;
-        const index = [...row.parentElement!.children]
-          .filter((c) => c.querySelector(':scope > [data-row]'))
-          .indexOf(row);
+        const lit = row.querySelector(':scope > [data-row]')!;
+        const litLeft = row.querySelector(':scope > [data-part="left"]')!;
+        const unlit = document.querySelector(row.querySelector('use')!.getAttribute('href')!)!;
+        // the digits left of the point are moved by the style sheet, as far as the scale asks
+        const transform = getComputedStyle(litLeft).transform;
+        const shift = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
+        // a segment is a line "M x y H x2" or "M x y V y2" drawn `half` thick to every side, its ends round
+        const half = parseFloat(unlit.getAttribute('stroke-width')!) / 2;
+        const boxes = [
+          [lit, 0],
+          [litLeft, shift],
+          [unlit.querySelector('path:not(.om-left)')!, 0],
+          [unlit.querySelector('path.om-left')!, shift],
+        ].flatMap(([path, dx]) =>
+          [
+            ...((path as Element).getAttribute('d') ?? '').matchAll(
+              /M([\d.-]+) ([\d.-]+)([HV])([\d.-]+)/g,
+            ),
+          ].map(([, x, y, way, to]) => ({
+            left: Number(x) + (dx as number) - half,
+            right: (way === 'H' ? Number(to) : Number(x)) + (dx as number) + half,
+            foot: (way === 'V' ? Number(to) : Number(y)) + half,
+          })),
+        );
         const m = row.getScreenCTM()!;
         const r = e.getBoundingClientRect();
-        // a row is 166 units high; the line under P and I takes 6 of them, the panel ends 163 into E
-        const foot = [160, 160, 163][index]!;
-        return { width: r.width / m.a, spare: foot - (r.bottom - m.f) / m.d, index };
+        const [left, right] = [(r.left - m.e) / m.a, (r.right - m.e) / m.a];
+        const middle = (left + right) / 2;
+        const before = boxes.filter((s) => (s.left + s.right) / 2 < middle);
+        const after = boxes.filter((s) => (s.left + s.right) / 2 >= middle);
+        return {
+          width: r.width / m.a,
+          low: (r.bottom - m.f) / m.d - Math.max(...boxes.map((s) => s.foot)),
+          before: left - Math.max(...before.map((s) => s.right)),
+          after: Math.min(...after.map((s) => s.left)) - right,
+        };
       }),
     );
 
   for (const media of ['screen', 'print'] as const)
-    test(`${media}: the point never leaves the row's panel, and is never smaller than his`, async ({
+    test(`${media}: the point stands on the digits' lower line, in the gap, touching neither`, async ({
       page,
     }) => {
       await draw(page);
@@ -495,42 +526,17 @@ test.describe("the owner's meter", () => {
       for (const scale of [0.55, ...ALL_SCALES]) {
         await shoot(page, shot(scale));
         const got = await ownerPoints(page);
-        expect(got.map((p) => p.index)).toEqual([0, 1, 2]);
+        expect(got).toHaveLength(3);
         for (const p of got) {
-          expect.soft(p.spare, `${scale}: room under the point`).toBeGreaterThanOrEqual(-0.01);
-          expect.soft(p.width, `${scale}: size`).toBeGreaterThanOrEqual(12 - 0.01);
+          expect
+            .soft(Math.abs(p.low), `${scale}: lower edge against the digits'`)
+            .toBeLessThanOrEqual(0.5);
+          expect.soft(p.before, `${scale}: dark before the point`).toBeGreaterThan(0);
+          expect.soft(p.after, `${scale}: dark after the point`).toBeGreaterThan(0);
+          expect.soft(p.width, `${scale}: size`).toBeGreaterThanOrEqual(15 - 0.01);
         }
       }
     });
-
-  test('at 70 % the point of the P and I rows does not touch the line under the row', async ({
-    page,
-  }) => {
-    await draw(page);
-    for (const d of PLACES) {
-      await shoot(page, shot(0.7, { dx: d, dy: d }));
-      // the first whole pixel row at or under each of the two lines' upper edges
-      const below = await page.locator('[data-part="point"]').evaluateAll((all) =>
-        all.slice(0, 2).map((e) => {
-          const m = (e.parentElement!.parentElement as unknown as SVGGElement).getScreenCTM()!;
-          return Math.ceil(m.f + 160 * m.d);
-        }),
-      );
-      const { width } = (await page.locator('#root svg').boundingBox())!;
-      const under = async () => {
-        const lines: string[] = [];
-        for (const y of below) {
-          const png = await page.screenshot({ clip: { x: 0, y, width, height: 1 } });
-          lines.push(png.toString('base64'));
-        }
-        return lines;
-      };
-      const withPoint = await under();
-      const tag = await page.addStyleTag({ content: '[data-part="point"] { display: none; }' });
-      expect(await under(), `at ${d}px`).toEqual(withPoint);
-      await tag.evaluate((e: Element) => e.remove());
-    }
-  });
 
   test('dashes have no point', async ({ page }) => {
     await draw(page);

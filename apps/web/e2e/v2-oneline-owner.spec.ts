@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADVANCE_700, KERN_700, NOTE_500, WORD_600 } from '../src/design/faceplate/ownerWidths';
 import { proportions } from './support/ownerProportions';
+import { E2E_NOW } from './support/test';
 
 // The owner's meter on the diagram in every state, with long names and large and negative figures, and the printed
 // sheet. The states are set on the simulated site's own answers, so the page draws them as it would draw real ones.
@@ -110,8 +111,9 @@ function rewrite() {
 const LONG = 'Ring frame department, north hall, feeder number 12';
 const STATES: Over[] = [
   { priority: 'high', p: 1234567.89, i: -145.65, kwh: 9876543.21 },
-  { priority: 'medium', name: LONG },
-  { priority: 'low', coverage: 0.1, name: 'Forklift Chargers' },
+  // long figures, with two decimals and with none
+  { priority: 'medium', name: LONG, p: -99999.99, i: 10810, kwh: 1234567.89 },
+  { priority: 'low', coverage: 0.1, name: 'Forklift Chargers', p: 123456789, i: 987654321 },
   { late: true, p: -999999.99, name: 'Compressor Room' },
   { p: 1234567890, i: 99999999.9, kwh: 123456789, name: 'W'.repeat(40) },
 ];
@@ -153,7 +155,9 @@ const outside = (svg: Locator) =>
       const plate = m.querySelector('.dg-hit')!.getBoundingClientRect();
       const box = (e: Element) => e.getBoundingClientRect();
       // a name is cut to its room by the drawing; what is checked is what can be seen of it
-      for (const e of m.querySelectorAll('.fp text, .fp use, .fp path[data-row], .fp circle')) {
+      for (const e of m.querySelectorAll(
+        '.fp text, .fp use, .fp path[data-row], .fp path[data-part="left"], .fp circle',
+      )) {
         let r = box(e);
         // the box of a text is the font's whole line, and at the name's size the empty part above the capitals
         // stands over the plate: the name's top is that of its capitals, 0.69 of the size above the baseline
@@ -207,6 +211,8 @@ const words = (svg: Locator, id: string) =>
   }, id);
 
 async function staged(page: Page, plant: string) {
+  // the clock runs from the middle of a shift: early in a shift too little time has passed for "partial"
+  await page.clock.install({ time: E2E_NOW });
   await page.addInitScript(rewrite);
   await page.setViewportSize({ width: 1720, height: 900 });
   await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
@@ -263,6 +269,21 @@ test.describe('v2 one-line diagram, the owner’s meter in every state', () => {
       const shown = await Promise.all(ids.map((id) => words(svg, id)));
       console.log(`${plant}: ${JSON.stringify(shown)}`);
       expect(shown[METERS - 1]!.rows).toEqual(['----', '----', '----']);
+      expect(shown[1]!.rows).toEqual(['-99999.99', '10810.00', '1234567.89']);
+      expect(shown[2]!.rows.slice(0, 2)).toEqual(['123456789', '987654321']);
+
+      // only the meter with missing data says so: under E, and in the hover box's and the spoken words
+      const meter = (id: string) => page.locator(`.dg-ref .dg-meter[data-device="${id}"]`);
+      expect(await svg.locator('.fp [data-part="energy-label"]').allTextContents()).toEqual([
+        'Shift, partial',
+      ]);
+      const partial = ids[2]!;
+      await expect(meter(partial).locator('.dg-hit')).toHaveAttribute('aria-label', /, partial/);
+      await expect(meter(partial).locator('.fp title')).toContainText(', partial');
+      await expect(meter(ids[1]!).locator('.dg-hit')).not.toHaveAttribute('aria-label', /partial/);
+      await meter(partial).locator('.dg-hit').hover();
+      await expect(page.locator('.dg-ref .dg-tip')).toContainText(', partial');
+      await page.mouse.move(0, 0);
 
       const check = async (root: Locator, when: string) => {
         await page.evaluate(() => document.fonts.ready);
@@ -296,6 +317,7 @@ test.describe('v2 one-line diagram, the owner’s meter on paper', () => {
   ] as const)
     test(`plant=${plant}: one A4 sheet with all ${meters} meters`, async ({ page }) => {
       await page.setViewportSize({ width: 1366, height: 768 });
+      await page.clock.setFixedTime(E2E_NOW);
       await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
       const svg = page.locator('.dg-ref .dg-svg > svg');
       await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(meters);
@@ -337,7 +359,8 @@ test.describe('v2 one-line diagram, the owner’s meter on paper', () => {
             outside: letters('text:not(.fp text):not(.dg-equipment text)'),
           };
         });
-        expect.soft([got.meters, got.notes, got.foot]).toEqual([meters, meters, true]);
+        // a whole shift needs no words: a plant without missing data has no note
+        expect.soft([got.meters, got.notes, got.foot]).toEqual([meters, 0, true]);
         console.log(
           `print ${plant}, ${margin} mm margins: smallest letter in a meter ${(got.inside * 0.75).toFixed(1)} pt, outside ${(got.outside * 0.75).toFixed(1)} pt`,
         );

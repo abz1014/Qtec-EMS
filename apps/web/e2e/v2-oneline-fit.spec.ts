@@ -32,16 +32,6 @@ const SCROLLS: Record<string, number> = {
   '30 open 1366x768': 0.68,
 };
 
-/**
- * 30 meters at 1366x650, where either of two arrangements may stand: the one shown largest (a page opened there), or
- * the one the window before had, kept because it has only a vertical bar; then it needs less. `cut` is the most
- * meters not wholly showing.
- */
-const EITHER: Record<string, { largest: number; kept: number; cut: number }> = {
-  '30 open 1366x650': { largest: 0.618, kept: 0.542, cut: 5 },
-  '30 closed 1366x650': { largest: 0.672, kept: 0.618, cut: 3 },
-};
-
 interface Hooks {
   __qtecMock: { setFault: (id: string, f: string | null) => void };
 }
@@ -144,27 +134,44 @@ const cutMeters = (root: Locator) =>
     }).length;
   });
 
-async function eitherArrangement(root: Locator, key: string, what: string) {
-  const want = EITHER[key]!;
-  const got = await measure(root);
-  const sideways = await root.locator('.dg-area').evaluate((a) => a.scrollWidth - a.clientWidth);
-  const is = (needed: number) => Math.abs(got.needed - needed) < 0.005;
-  expect
-    .soft(
-      is(want.largest) || (is(want.kept) && sideways === 0),
-      `${what}: needs ${got.needed.toFixed(3)}, sideways ${sideways} px: neither permitted arrangement`,
-    )
-    .toBe(true);
-  expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(true);
-  expect.soft(await cutMeters(root), `${what}: meters cut`).toBeLessThanOrEqual(want.cut);
-}
-
 /**
  * A known fault of the owner's meter, to be repaired after 2 January 2027: 30 meters, library open, 768 px high, from
  * 1367 to 1379 px wide, two meters stick out at the right by about 21 to 26 px, with a sideways bar. When it is
  * repaired, the band goes back to 0.
  */
 const cutAllowed = (width: number) => (width >= 1367 && width <= 1379 ? 2 : 0);
+
+/** The windows a page may have had before the one it is in. */
+const BEFORE = [
+  [1000, 700],
+  [1024, 768],
+  [1100, 800],
+  [1310, 800],
+  [1366, 768],
+  [1720, 900],
+  [1920, 1080],
+] as const;
+/**
+ * After another window no more meters are wholly out of view than on a fresh page, and at most this many more are not
+ * wholly in view (30 meters, library open, 1920x1080 to 1280x720: one more cut, none out, where fresh has two out).
+ */
+const CUT_MARGIN = 1;
+
+/** Meters not wholly in the part of the card that shows, and among them those with no part in it. */
+const hidden = (root: Locator) =>
+  root.locator('.dg-area').evaluate((a) => {
+    const { left, top } = a.getBoundingClientRect();
+    const [right, bottom] = [left + a.clientWidth, top + a.clientHeight];
+    const got = { cut: 0, out: 0 };
+    for (const m of a.querySelectorAll('.dg-meter[data-device] .dg-hit')) {
+      const r = m.getBoundingClientRect();
+      if (r.left < left - 1 || r.top < top - 1 || r.right > right + 1 || r.bottom > bottom + 1)
+        got.cut += 1;
+      if (r.right <= left + 1 || r.left >= right - 1 || r.bottom <= top + 1 || r.top >= bottom - 1)
+        got.out += 1;
+    }
+    return got;
+  });
 
 async function check(root: Locator, what: string, table: string[]) {
   await rest(root);
@@ -228,11 +235,12 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
             const key = `${plant} ${closed ? 'closed' : 'open'} ${w}x${h}`;
             const listed = SCROLLS[key];
             const got = await measure(page.locator('.dg-ref'));
-            if (key in EITHER) await eitherArrangement(page.locator('.dg-ref'), key, what);
-            else {
-              expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(listed !== undefined);
-              if (listed !== undefined) expect.soft(got.needed, what).toBeCloseTo(listed, 2);
-            }
+            // 30 meters at 1366x650 has a bar, and what it shows after other windows is held below
+            const short = plant === '30' && w === 1366 && h === 650;
+            expect
+              .soft(got.bars, `${what}: scroll bar on the page`)
+              .toBe(short || listed !== undefined);
+            if (listed !== undefined) expect.soft(got.needed, what).toBeCloseTo(listed, 2);
             // from 1366x768 up no meter is cut, also where there is a bar
             if (w >= 1366 && h >= 768)
               expect.soft(await cutMeters(page.locator('.dg-ref')), what).toBe(0);
@@ -264,37 +272,6 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
         await page.close();
       });
 
-  for (const closed of [false, true])
-    for (const from of [null, [1310, 800]] as const)
-      test(`30 meters, 1366x650, library ${closed ? 'closed' : 'open'}, ${from ? 'resized there from 1310x800' : 'opened there'}: a permitted arrangement`, async ({
-        browser,
-        baseURL,
-      }) => {
-        const [width, height] = from ?? [1366, 650];
-        const page = await browser.newPage({
-          baseURL,
-          viewport: { width, height },
-          locale: 'en-GB',
-          timezoneId: 'Asia/Karachi',
-        });
-        await page.addInitScript(
-          (c) => localStorage.setItem('ems.lib.collapsed', c),
-          closed ? '1' : '0',
-        );
-        await page.goto('/diagrams/one-line?ui=v2&plant=30');
-        const card = page.locator('.dg-ref');
-        await expect(card.locator('.dg-meter[data-device]')).toHaveCount(30);
-        await rest(card);
-        if (from) {
-          await page.setViewportSize({ width: 1366, height: 650 });
-          await rest(card);
-        }
-        const key = `30 ${closed ? 'closed' : 'open'} 1366x650`;
-        await eitherArrangement(card, key, key);
-        console.log(key, from ? 'resized' : 'opened', (await measure(card)).needed.toFixed(3));
-        await page.close();
-      });
-
   // the sweeps step by 1 to 4 px and may pass over an edge of the band
   for (const width of [1366, 1374, 1380])
     test(`30 meters, ${width}x768 opened fresh, library open: at most ${cutAllowed(width)} meters cut`, async ({
@@ -315,6 +292,75 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
       const cut = await cutMeters(card);
       console.log(`${width}x768 opened: ${cut} meters cut`);
       expect(cut).toBeLessThanOrEqual(cutAllowed(width));
+      await page.close();
+    });
+
+  // where a plant scrolls, what shows must not depend on the windows the page had before: as many meters or fewer
+  // are wholly out of view and hardly more are cut than on a page opened in that window. Every step here moves the
+  // card by more than 24 px; a smaller step may keep the drawing on screen
+  for (const [plant, closed, width, height] of [
+    ['30', false, 1366, 650],
+    ['30', true, 1366, 650],
+    ['30', false, 1280, 720],
+    ['30', true, 1280, 720],
+    ['20', false, 1280, 720],
+  ] as const)
+    test(`plant=${plant}, library ${closed ? 'closed' : 'open'}, ${width}x${height}: after other windows and after a zoom no more meters are hidden than on a fresh page`, async ({
+      browser,
+      baseURL,
+    }) => {
+      test.setTimeout(120_000);
+      const page = await browser.newPage({
+        baseURL,
+        viewport: { width, height },
+        locale: 'en-GB',
+        timezoneId: 'Asia/Karachi',
+      });
+      await page.addInitScript(
+        (c) => localStorage.setItem('ems.lib.collapsed', c),
+        closed ? '1' : '0',
+      );
+      await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
+      const card = page.locator('.dg-ref');
+      await expect(card.locator('.dg-meter[data-device]')).toHaveCount(Number(plant));
+      await rest(card);
+      const fresh = await hidden(card);
+      const table: string[] = [];
+      const hold = async (history: string) => {
+        await rest(card);
+        const got = await hidden(card);
+        table.push(
+          `${plant} ${closed ? 'closed' : 'open'} ${width}x${height} ${history}: cut ${got.cut} (fresh ${fresh.cut}), out ${got.out} (fresh ${fresh.out})`,
+        );
+        expect.soft(got.cut, `${history}: meters cut`).toBeLessThanOrEqual(fresh.cut + CUT_MARGIN);
+        expect
+          .soft(got.out, `${history}: meters wholly out of view`)
+          .toBeLessThanOrEqual(fresh.out);
+      };
+      const zoomAndFit = async () => {
+        const button = (name: string) => card.getByRole('button', { name, exact: true });
+        for (const name of ['Zoom in', 'Zoom in', 'Fit']) {
+          await button(name).click();
+          await rest(card);
+        }
+      };
+      await hold('opened');
+      await zoomAndFit();
+      await hold('opened, "+" twice and "Fit"');
+      for (const [w, h] of BEFORE) {
+        const come = async () => {
+          await page.setViewportSize({ width: w, height: h });
+          await rest(card);
+          await page.setViewportSize({ width, height });
+          await rest(card);
+        };
+        await come();
+        await hold(`from ${w}x${h}`);
+        await come();
+        await zoomAndFit();
+        await hold(`from ${w}x${h}, "+" twice and "Fit"`);
+      }
+      console.log(table.join('\n'));
       await page.close();
     });
 
