@@ -173,6 +173,21 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
             expect
               .soft(maximized, `${what}: "Maximize" shows no less than the page`)
               .toBeGreaterThanOrEqual(Math.min(onPage, 1) - 0.002);
+            // 30 meters in the smallest common laptop window: the dialog has just room, without a bar
+            if (plant === '30' && w === 1536) {
+              const over = await page
+                .getByRole('dialog')
+                .locator('.dg-area')
+                .evaluate((a) => {
+                  const m = a.closest('.g-modal')!;
+                  return [
+                    a.scrollWidth - a.clientWidth,
+                    a.scrollHeight - a.clientHeight,
+                    m.scrollWidth - m.clientWidth,
+                  ];
+                });
+              expect.soft(over, `${what}: "Maximize" opens without a bar`).toEqual([0, 0, 0]);
+            }
             await page.keyboard.press('Escape');
             await expect(page.getByRole('dialog')).toHaveCount(0);
           }

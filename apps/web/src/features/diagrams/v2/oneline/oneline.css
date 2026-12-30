@@ -71,7 +71,7 @@
 @media screen {
   .g-modal:has(.dg-sld-body) {
     /* the window less a small edge: "Maximize" shows no less of the plant than the page */
-    height: calc(100vh - 24px);
+    height: calc(100vh - 16px);
     overflow: auto;
     /* a control reached with Tab does not stop under the head */
     scroll-padding-top: 52px;

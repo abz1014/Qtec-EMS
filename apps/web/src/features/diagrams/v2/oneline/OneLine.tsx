@@ -589,9 +589,10 @@ function showPlate(area: HTMLElement, plate: Element, top = -Infinity, bottom = 
  * Where the page or the dialog scrolls as well as the drawing (a low window, "Maximize"): the drawing scrolls the
  * plate into its part that is in the window and under neither the dialog's head nor the zoom buttons stuck there, so
  * that the arrow box does not move. What is then still hidden (the drawing is at its end) the page or the dialog
- * scrolls, unless that would take the arrow box out of it.
+ * scrolls, as far as the plate needs and no further, also where that takes the arrow box out of the window: the
+ * meter wins.
  */
-function showInWindow(area: HTMLElement, plate: Element, box?: Element) {
+function showInWindow(area: HTMLElement, plate: Element) {
   let outer = area.parentElement;
   while (
     outer &&
@@ -621,9 +622,7 @@ function showInWindow(area: HTMLElement, plate: Element, box?: Element) {
   r = plate.getBoundingClientRect();
   const by =
     r.top < free ? r.top - free : r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - free) : 0;
-  const b = box?.getBoundingClientRect();
-  if (by && (!b || (by < 0 ? b.bottom - by <= bottom : b.top - by >= top)))
-    scroller.scrollTop += by;
+  scroller.scrollTop += by;
 }
 
 export interface OneLineProps {
@@ -703,8 +702,6 @@ export function OneLine({
   const zooms = at.zooms;
   const minScale = zooms[0]!;
   const maxScale = zooms[zooms.length - 1]!;
-  // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it
-  const fitScale = room ? Math.min(room.w / model.width, room.h / model.height, at.fitMax) : 1;
   const [flow, setFlow] = useState(false);
   // the card's outer room, as if the alarm box lay over the drawing, and what the box takes with a row of its own:
   // neither changes with a scroll bar or with where the box stands, so a shrunk "Fit" cannot chase itself
@@ -719,6 +716,10 @@ export function OneLine({
   const least = shrunk
     ? Math.max(FIT_MIN, Math.min(1, fitsIn(line ? outer.h : outer.h - row)))
     : minScale;
+  // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it. Also
+  // from the outer size: all is in view then, so no bar is there, and one that a zoom has just left behind does not
+  // count
+  const fitScale = outer ? Math.min(fitsIn(outer.h - row), at.fitMax) : 1;
   const scale = zoom ?? (shrunk ? least : Math.max(fitScale, minScale));
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
@@ -937,7 +938,7 @@ export function OneLine({
     if (plate && seen.current) showPlate(area.current!, plate);
     const marked = pressedPlate();
     if (!marked) return;
-    if (goTo.current) showInWindow(area.current!, marked, nav.current!);
+    if (goTo.current) showInWindow(area.current!, marked);
     else showPlate(area.current!, marked);
     goTo.current = false;
   }, [presses, flow, areaHeight, room, model]);

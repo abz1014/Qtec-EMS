@@ -272,6 +272,14 @@ test.describe('v2 one-line diagram, maximized and scrolled down', () => {
       ).toBeGreaterThanOrEqual(-1);
     });
 
+  test('what the browser scrolls to stops under the head, not behind it', async ({ page }) => {
+    const { dialog } = await maximized(page, 360);
+    const foot = dialog.locator('.dg-foot');
+    await foot.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    expect(await dialogAt(dialog)).toBeGreaterThan(0);
+    expect(await belowHead(foot)).toBeGreaterThanOrEqual(-1);
+  });
+
   for (const height of [768, 360])
     test(`at ${height}px: a plate reached with Shift+Tab does not stop under the head`, async ({
       page,
@@ -339,5 +347,60 @@ test.describe('v2 one-line diagram, alarm notes under the plates', () => {
           .toBeGreaterThan(ids.length / 2);
         expect((await notes()).filter((t) => t.includes('…'))).toEqual([]);
         await expect(powerFactor).toHaveCount(skip.length);
+      });
+});
+
+test.describe('v2 one-line diagram, the arrows in a window too low for the meter and the box', () => {
+  for (const [width, height, where] of [
+    [844, 390, 'card'],
+    [932, 430, 'card'],
+    [844, 390, 'maximized'],
+  ] as const)
+    for (const zoom of ['Fit', '100%'] as const)
+      test(`the meter wins at ${width}x${height} (${where}, ${zoom}), first press and later ones`, async ({
+        page,
+      }) => {
+        test.setTimeout(150_000);
+        await page.setViewportSize({ width, height });
+        await page.goto('/diagrams/one-line?ui=v2&plant=30');
+        await expect(meters(page)).toHaveCount(30);
+        const near = await idOf(page, 'Grid Incomer');
+        // the lowest meter of the drawing: its own scroll ends before the meter is in the window
+        const far = await page
+          .locator('.dg-ref')
+          .evaluate((el) =>
+            [...el.querySelectorAll('.dg-meter[data-device]')]
+              .reduce((low, m) =>
+                m.getBoundingClientRect().bottom > low.getBoundingClientRect().bottom ? m : low,
+              )
+              .getAttribute('data-device')!,
+          );
+        const third = await idOf(page, 'Stenter');
+        await raise(page, near, 1);
+        await raise(page, far, 2);
+        await raise(page, third, 3);
+        let root = page.locator('.dg-ref');
+        if (where === 'maximized') {
+          await page.getByRole('button', { name: 'Maximize' }).click();
+          root = page.getByRole('dialog');
+          await expect(root.locator('.dg-nav-cnt')).toContainText('of 3');
+        }
+        await root.getByRole('button', { name: zoom }).click();
+        await page.waitForTimeout(1500);
+        // newest first: third, far, near. The arrow box at the window's lower edge, the worst place for a meter
+        // under it; then keys only, so that nothing but a press moves the page
+        await older(root).evaluate((b: HTMLElement) => {
+          b.scrollIntoView({ block: 'end' });
+          b.focus({ preventScroll: true });
+        });
+        await page.keyboard.press('Enter');
+        await arrived(root, far, older(root), false);
+        await page.keyboard.press('Enter');
+        await arrived(root, near, older(root), true);
+        await newer(root).evaluate((b: HTMLElement) => b.focus({ preventScroll: true }));
+        await page.keyboard.press('Enter');
+        await arrived(root, far, newer(root), false);
+        await page.keyboard.press('Space');
+        await arrived(root, third, newer(root), true);
       });
 });

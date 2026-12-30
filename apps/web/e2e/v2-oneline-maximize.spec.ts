@@ -258,9 +258,8 @@ test.describe('v2 one-line diagram, maximized', () => {
         await expect.poll(width).toBeGreaterThan(whole);
         await fit.click();
         await expect(fit).toHaveAttribute('aria-pressed', 'true');
-        // as in the card, "Fit" after a zoom may differ from the first fit by a scroll bar's worth
-        await expect.poll(width).toBeLessThanOrEqual(fitted * 1.05);
-        expect(await width()).toBeGreaterThan(fitted * 0.95);
+        // "Fit" after a zoom is the first fit again
+        await expect.poll(async () => Math.abs((await width()) - fitted)).toBeLessThanOrEqual(0.5);
 
         const row = dialog.locator('.m-tbl tbody tr').first();
         await row.scrollIntoViewIfNeeded();
@@ -281,6 +280,18 @@ test.describe('v2 one-line diagram, maximized', () => {
         await expect(page).toHaveURL(/\/diagrams\/device\//);
         expect(errors).toEqual([]);
       });
+});
+
+test.describe('v2 one-line diagram, maximized, on paper', () => {
+  test('the dialog is not printed: the card behind it is', async ({ page }) => {
+    await maximize(page, PLANTS.default);
+    const dialog = page.getByRole('dialog');
+    await page.emulateMedia({ media: 'print' });
+    await expect(dialog).toBeHidden();
+    await expect(page.locator('.dg-ref .dg-svg > svg')).toBeVisible();
+    await page.emulateMedia({ media: 'screen' });
+    await expect(dialog).toBeVisible();
+  });
 });
 
 /** Turns the real wheel with the pointer where it is until nothing on the page moves any more. */
