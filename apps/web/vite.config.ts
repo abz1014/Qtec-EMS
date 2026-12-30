@@ -1,10 +1,29 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+/** The SIL Open Font License asks that its text goes with the fonts, so the build writes it beside them. */
+function fontLicences(): Plugin {
+  const licences = {
+    'OFL-Saira.txt': './src/design/faceplate/OFL.txt',
+    'OFL-Inter.txt': './node_modules/@fontsource-variable/inter/LICENSE',
+  };
+  return {
+    name: 'font-licences',
+    apply: 'build',
+    generateBundle() {
+      for (const [name, from] of Object.entries(licences)) {
+        const source = readFileSync(new URL(from, import.meta.url));
+        this.emitFile({ type: 'asset', fileName: `assets/${name}`, source });
+      }
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), fontLicences()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

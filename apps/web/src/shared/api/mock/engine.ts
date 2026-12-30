@@ -10,6 +10,7 @@ import type {
   Trend,
   TrendPoint,
 } from '../types';
+import { PLANT, PLANT_VOLTS_LL, type PlantMeter } from './plants';
 import { BASE_KW, WORKSHOP_LOST_HOUR, lastOccurrence, todayKwh } from './series';
 
 /** Simulated PM5500 meters. Development tool only (VITE_MOCK=1); nothing outside this folder imports it. */
@@ -68,12 +69,19 @@ function mk(n: number, name: string, baseKw: number, pf: number, online = true):
   };
 }
 
-const sims: Sim[] = [
-  mk(10, 'Main Incomer', BASE_KW[10]!, 0.96),
-  mk(11, 'Compressor Room', BASE_KW[11]!, 0.89),
-  mk(12, 'HVAC Plant', BASE_KW[12]!, 0.93),
-  mk(13, 'Workshop', BASE_KW[13]!, 0.91, false),
-];
+const plantSim = (m: PlantMeter): Sim => ({
+  ...mk(m.unit, m.name, m.kw, m.pf, m.online),
+  lead: m.lead,
+});
+
+const sims: Sim[] = PLANT
+  ? PLANT.meters.map(plantSim)
+  : [
+      mk(10, 'Main Incomer', BASE_KW[10]!, 0.96),
+      mk(11, 'Compressor Room', BASE_KW[11]!, 0.89),
+      mk(12, 'HVAC Plant', BASE_KW[12]!, 0.93),
+      mk(13, 'Workshop', BASE_KW[13]!, 0.91, false),
+    ];
 
 /**
  * Daily load shape (0.5..1.0): one series for live readings and history, so a live value is never
@@ -115,22 +123,27 @@ function noise(at: number, salt: number): number {
 
 export function sample(s: Sim, at = now()): Record<string, number> {
   const t = at / 1000;
-  const kw =
-    s.baseKw *
-    dayShape(at) *
-    (1 +
-      0.05 * Math.sin(t / 1100 + s.phase) +
-      0.012 * Math.sin(t / 310 + s.phase * 2) +
-      (noise(at, 1) - 0.5) * 0.004);
+  // a practice plant holds its figures (within 0.5 %, and 0 stays 0): no daily shape
+  const kw = PLANT
+    ? s.baseKw * (1 + 0.003 * Math.sin(t / 310 + s.phase) + (noise(at, 1) - 0.5) * 0.002)
+    : s.baseKw *
+      dayShape(at) *
+      (1 +
+        0.05 * Math.sin(t / 1100 + s.phase) +
+        0.012 * Math.sin(t / 310 + s.phase * 2) +
+        (noise(at, 1) - 0.5) * 0.004);
   const fault = faults.get(s.device.id);
   // a fault only shapes the live readings and the last minute of history, never older stored data
   const faultV = fault && at > now() - 60_000 ? FAULT_VOLTS[fault] : 0;
-  const v = 230 + faultV + 1.6 * Math.sin(t / 900 + s.phase) + (noise(at, 2) - 0.5) * 0.15;
+  const v =
+    (PLANT ? PLANT_VOLTS_LL / Math.sqrt(3) : 230) +
+    faultV +
+    (PLANT ? 0.3 : 1.6) * Math.sin(t / 900 + s.phase) +
+    (noise(at, 2) - 0.5) * 0.15;
   // power factor sags a little at light load (capacitors/reactive share), like a real plant
-  const pf = Math.min(
-    0.995,
-    s.pf + 0.012 * Math.sin(t / 1700 + s.phase) + (dayShape(at) - 0.75) * 0.1,
-  );
+  const pf = PLANT
+    ? s.pf
+    : Math.min(0.995, s.pf + 0.012 * Math.sin(t / 1700 + s.phase) + (dayShape(at) - 0.75) * 0.1);
   const iAvg = (kw * 1000) / (3 * v * pf);
   // slightly unbalanced phases that drift through the day (a few percent on current, under 1 % on voltage)
   const k = [

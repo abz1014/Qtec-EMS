@@ -9,15 +9,27 @@ function num(v: number | null | undefined): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+// One formatter per number of digits: making one costs far more than using it.
+const numberFormats = new Map<number, Intl.NumberFormat>();
+
+function numberFormat(digits: number): Intl.NumberFormat {
+  let f = numberFormats.get(digits);
+  if (!f) {
+    f = new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+    numberFormats.set(digits, f);
+  }
+  return f;
+}
+
 /** Fixed decimals with thin grouping; null/NaN renders as an em dash, never 0. */
 export function fmtNumber(v: number | null | undefined, digits = 1): string {
   if (!num(v)) return EM_DASH;
   // Never render negative zero: -0 and tiny negatives that round to zero print as plain 0.
   if (Math.abs(v) < 0.5 * 10 ** -digits) v = 0;
-  return v.toLocaleString('en-US', {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  });
+  return numberFormat(digits).format(v);
 }
 
 const unitFmt =

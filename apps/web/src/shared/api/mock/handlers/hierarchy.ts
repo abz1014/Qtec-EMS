@@ -6,6 +6,7 @@ import {
   type HierarchyResponse,
 } from '@qtech-ems/contracts';
 import * as engine from '../engine';
+import { PLANT } from '../plants';
 import { MOCK_RETIRED, mockRetiredAt, resetMockRetirement } from './devices-ext';
 import { json, notFound, type MockHandler } from './types';
 
@@ -13,7 +14,7 @@ import { json, notFound, type MockHandler } from './types';
 const DEMO_SITE = 'site1';
 const RETIRED = MOCK_RETIRED.placed;
 
-const DEMO_NODES: HierarchyDoc['nodes'] = [
+const DEMO_NODES: HierarchyDoc['nodes'] = PLANT?.nodes ?? [
   { id: 'site1', parentId: null, kind: 'site', name: 'Demo Plant', deviceId: null, isTotal: false },
   {
     id: 'grid',
@@ -157,8 +158,14 @@ export function mockHierarchy(): HierarchyResponse {
   return respond();
 }
 
+/** A practice plant's breaker names: `layoutHierarchy` drops what the contract does not know yet. */
+const BREAKERS = new Map(PLANT?.nodes.map((n) => [n.id, n.breakerName]));
+
 function respond(): HierarchyResponse {
-  const nodes = layoutHierarchy(doc.nodes);
+  const nodes = layoutHierarchy(doc.nodes).map((n) => {
+    const breakerName = BREAKERS.get(n.id);
+    return breakerName ? { ...n, breakerName } : n;
+  });
   const placed = new Set(nodes.map((n) => n.deviceId).filter((d): d is string => d !== null));
   const devices = engine.listDevices().map((d) => ({ id: d.id, name: d.name, enabled: true }));
   const known = new Set(devices.map((d) => d.id));
@@ -176,15 +183,17 @@ function respond(): HierarchyResponse {
         nodeId: n.id,
         retiredAt: mockRetiredAt(n.deviceId as string),
       })),
-    retiredUnplaced: placed.has(MOCK_RETIRED.unplaced.id)
-      ? []
-      : [
-          {
-            ...MOCK_RETIRED.unplaced,
-            enabled: false,
-            retiredAt: mockRetiredAt(MOCK_RETIRED.unplaced.id),
-          },
-        ],
+    // a practice plant has no retired meters
+    retiredUnplaced:
+      PLANT || placed.has(MOCK_RETIRED.unplaced.id)
+        ? []
+        : [
+            {
+              ...MOCK_RETIRED.unplaced,
+              enabled: false,
+              retiredAt: mockRetiredAt(MOCK_RETIRED.unplaced.id),
+            },
+          ],
   };
 }
 

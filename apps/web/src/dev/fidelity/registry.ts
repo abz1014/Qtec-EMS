@@ -11,4 +11,5 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 export const fidelityRegistry: Record<string, LazyExoticComponent<ComponentType>> = {
   'kit-01': lazy(() => import('./kit-01')), // owner: C1
   'kit-09': lazy(() => import('./kit-09')), // owner: C1
+  faceplate: lazy(() => import('./faceplate')), // owner: FP-1, practice page
 };
