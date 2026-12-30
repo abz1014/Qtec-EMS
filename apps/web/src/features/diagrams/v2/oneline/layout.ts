@@ -96,6 +96,12 @@ export interface Measures {
 }
 
 /**
+ * "Fit" never shrinks below this (owner: the whole plant in view, without scroll bars). It counts for the scale on
+ * screen only: the size, the columns and the spreading are chosen as if 100 %, the first of `zooms`, were the least.
+ */
+export const FIT_MIN = 0.7;
+
+/**
  * One plate and one scale of the pictures for every arrangement (owner): the drawn tower (88 of its box of 120) is
  * a little wider than the plate, the generator and the solar panel are clearly larger.
  */

@@ -1,6 +1,7 @@
 import {
   memo,
   useCallback,
+  type CSSProperties,
   useId,
   useEffect,
   useLayoutEffect,
@@ -20,6 +21,7 @@ import {
   layoutOneLine,
   arrangeOneLine,
   SPARE,
+  FIT_MIN,
   SRC_MAX,
   areaName,
   clip,
@@ -536,6 +538,8 @@ const Diagram = memo(function Diagram({
       height={Math.round(model.height * scale)}
       role="group"
       aria-label="One-line diagram"
+      // what is drawn finer than a unit can ask for the size on screen (not on paper: oneline.css)
+      style={{ '--dg-scale': scale } as CSSProperties}
       data-plate={size}
       data-highlight={highlightDeviceId ?? undefined}
     >
@@ -640,6 +644,9 @@ export interface OneLineProps {
   screenStale?: boolean;
 }
 
+/** The least width of the drawing's room at which the alarm box of a shrunk drawing stands as one line. */
+const LINE_MIN = 700;
+
 const NO_ENERGY: ShiftEnergy = { shift: null, byDevice: new Map(), state: 'loading' };
 const NO_SHELVED: ReadonlyMap<string, number> = new Map();
 
@@ -698,8 +705,21 @@ export function OneLine({
   const maxScale = zooms[zooms.length - 1]!;
   // "Fit", worked out while drawing, so that a new drawing is never shown at the scale of the one before it
   const fitScale = room ? Math.min(room.w / model.width, room.h / model.height, at.fitMax) : 1;
-  const scale = zoom ?? Math.max(fitScale, minScale);
   const [flow, setFlow] = useState(false);
+  // the card's outer room, as if the alarm box lay over the drawing, and what the box takes with a row of its own:
+  // neither changes with a scroll bar or with where the box stands, so a shrunk "Fit" cannot chase itself
+  const [outer, setOuter] = useState<Card | null>(null);
+  const [navRow, setNavRow] = useState(0);
+  const row = flow ? navRow : 0;
+  const fitsIn = (h: number) => Math.min(outer!.w / model.width, h / model.height);
+  // not all of it in view at 100 % with the box as it is: "Fit" shrinks, and the box stands beside the zoom
+  // buttons, where it takes no height (on a card too narrow for that it stays as it is)
+  const shrunk = outer !== null && !model.empty && fitsIn(outer.h - row) < 1;
+  const line = shrunk && outer.w >= LINE_MIN;
+  const least = shrunk
+    ? Math.max(FIT_MIN, Math.min(1, fitsIn(line ? outer.h : outer.h - row)))
+    : minScale;
+  const scale = zoom ?? (shrunk ? least : Math.max(fitScale, minScale));
   const [tip, setTip] = useState<Tip | null>(null);
   const [idx, setIdx] = useState(0);
   // presses of the alarm box's arrows, and the meter the last one brought into view. Only a press moves the drawing
@@ -729,6 +749,18 @@ export function OneLine({
   const measure = useCallback(() => {
     const a = area.current;
     if (!a || given.empty) return;
+    // the card's outer size, so that a scroll bar changes nothing; and as if the voltage alarm box lay over it,
+    // so that the box taking its own row changes nothing either
+    const n = nav.current;
+    // what the box's own row takes from the drawing: its height and the 2px under it, less what it is pulled up
+    // into the row of the zoom buttons (a negative top margin)
+    const own = n?.classList.contains('flow')
+      ? n.offsetHeight + 2 + (parseFloat(getComputedStyle(n).marginTop) || 0)
+      : 0;
+    const w = a.offsetWidth - 4;
+    const h = a.offsetHeight - 4 + own;
+    if (own > 0) setNavRow(own);
+    if (w > 0 && h > 0) setOuter((was) => (was && was.w === w && was.h === h ? was : { w, h }));
     if (zoom !== null) {
       // a changed hierarchy under a chosen zoom: the same size and columns
       setLaid((was) =>
@@ -742,16 +774,6 @@ export function OneLine({
       );
       return;
     }
-    // the card's outer size, so that a scroll bar changes nothing; and as if the voltage alarm box lay over it,
-    // so that the box taking its own row changes nothing either
-    const n = nav.current;
-    // what the box's own row takes from the drawing: its height and the 2px under it, less what it is pulled up
-    // into the row of the zoom buttons (a negative top margin)
-    const own = n?.classList.contains('flow')
-      ? n.offsetHeight + 2 + (parseFloat(getComputedStyle(n).marginTop) || 0)
-      : 0;
-    const w = a.offsetWidth - 4;
-    const h = a.offsetHeight - 4 + own;
     if (w <= 0 || h <= 0) return;
     setLaid((was) => {
       if (was && was.of === given && was.card.w === w && was.card.h === h) return was;
@@ -847,7 +869,7 @@ export function OneLine({
   const clearNav = useCallback(() => {
     const n = nav.current;
     const a = area.current;
-    if (!n || !a || n.classList.contains('flow')) return;
+    if (!n || !a || n.classList.contains('flow') || n.classList.contains('line')) return;
     // not before the drawing of this card's size is on screen
     if (a.offsetWidth > 4 && !given.empty && !laid) return;
     // the first drawing is at 100 %, before "Fit" is applied: what it covers then must not move the navigator
@@ -879,7 +901,7 @@ export function OneLine({
       });
     if (hit) setFlow(true);
   }, [roomNow, room, zoom, given, laid]);
-  useLayoutEffect(clearNav, [clearNav, scale, model, list.length, areaHeight]);
+  useLayoutEffect(clearNav, [clearNav, scale, model, list.length, areaHeight, line]);
 
   // whether the focused plate was in view when last looked at: on focus and on every scroll
   const seen = useRef(false);
@@ -960,13 +982,14 @@ export function OneLine({
     clampTip(id, e.clientX + 14, e.clientY + 14);
   };
   const canZoomIn = scale < maxScale - 0.001;
-  const canZoomOut = scale > minScale + 0.001;
+  // "-" goes as far as "Fit" does for this card, not further
+  const canZoomOut = scale > least + 0.001;
   /** The next step above or below the scale on screen (which may be a "Fit" scale between two steps). */
   const step = (dir: 1 | -1) => {
     const next =
       dir > 0
         ? zooms.find((z) => z > scale + 0.001)
-        : [...zooms].reverse().find((z) => z < scale - 0.001);
+        : (least < minScale ? [least, ...zooms] : zooms).filter((z) => z < scale - 0.001).at(-1);
     if (next !== undefined) zoomTo(next);
   };
   /**
@@ -1182,7 +1205,11 @@ export function OneLine({
           </>
         )}
       </div>
-      <div className={`dg-nav${flow ? ' flow' : ''}`} ref={nav} data-testid="dg-nav">
+      <div
+        className={`dg-nav${line ? ' line' : flow ? ' flow' : ''}`}
+        ref={nav}
+        data-testid="dg-nav"
+      >
         <div className="dg-nav-title">Recent Voltage Alarms</div>
         <div className="dg-nav-row">
           <button
@@ -1216,7 +1243,9 @@ export function OneLine({
             ? `Alarm ${safeIdx + 1} of ${list.length}${safeIdx === 0 ? ' (Most Recent)' : ''}`
             : ''}
         </div>
-        <div className="dg-nav-who">{who}</div>
+        <div className="dg-nav-who" title={who || undefined}>
+          {who}
+        </div>
       </div>
     </div>
   );

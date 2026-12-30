@@ -153,6 +153,8 @@
   .dg-svg > svg {
     width: 100%;
     height: 100%;
+    /* the scale on screen says nothing about the paper */
+    --dg-scale: initial !important;
   }
   /* "Maximize" may be open: the card behind it, which holds the same diagram, is what prints */
   .g-overlay:has(.dg-sld-body) {
@@ -247,7 +249,7 @@
 
 /* svg text and lines */
 /* 13 units is the default only: the drawing sets each text's size for its spacing (MEASURES in layout.ts, 10 units
-   at the least); the zoom never goes under 100 %, so a unit is 1 px or more on screen */
+   at the least). A unit is 1 px or more on screen, except where "Fit" shrinks the drawing (FIT_MIN at the least) */
 .dg-t {
   font:
     13px 'Segoe UI',
@@ -431,6 +433,48 @@ svg[data-plate='l'] .dg-bus {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* a shrunk drawing needs its whole height: the box is one line in the row of the zoom buttons, at its right, and
+   the meter and message end in "…" where there is no room (in full on hover) */
+@media screen {
+  .dg-nav.line {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    top: 0;
+    right: 8px;
+    /* right of the zoom buttons */
+    left: 280px;
+    width: auto;
+    height: 34px;
+    white-space: nowrap;
+    background: none;
+  }
+  .dg-nav.line > * {
+    flex: none;
+    margin: 0;
+  }
+  .dg-nav.line .dg-nav-time {
+    align-self: center;
+    height: 28px;
+    padding: 0 8px;
+  }
+  .dg-nav.line > .dg-nav-who {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 12px;
+  }
+  @container dg-body (max-width: 1000px) {
+    .dg-nav.line > .dg-nav-title {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+  }
 }
 
 /* on paper the box is one line of its own above the drawing, so that it covers nothing; its buttons are left out */
