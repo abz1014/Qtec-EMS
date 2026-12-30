@@ -365,11 +365,12 @@ test.describe('v2 one-line diagram, the arrows in a window too low for the meter
         await page.goto('/diagrams/one-line?ui=v2&plant=30');
         await expect(meters(page)).toHaveCount(30);
         const near = await idOf(page, 'Grid Incomer');
-        // the lowest meter of the drawing: its own scroll ends before the meter is in the window
+        // the lowest meter that answers (a fault raises no alarm on one that does not): the drawing's own scroll ends
+        // before it is in the window
         const far = await page
           .locator('.dg-ref')
           .evaluate((el) =>
-            [...el.querySelectorAll('.dg-meter[data-device]')]
+            [...el.querySelectorAll('.dg-meter[data-device]:not(.off)')]
               .reduce((low, m) =>
                 m.getBoundingClientRect().bottom > low.getBoundingClientRect().bottom ? m : low,
               )
