@@ -729,7 +729,8 @@ export function OneLine({
     : minScale;
   const scale = zoom ?? (shrunk ? least : Math.max(fitScale, minScale));
   const [tip, setTip] = useState<Tip | null>(null);
-  const [idx, setIdx] = useState(0);
+  // the alarm an arrow chose, and its place then; null before any press: the newest is shown
+  const [chosen, setChosen] = useState<{ id: string; at: number } | null>(null);
   // presses of the alarm box's arrows, and the meter the last one brought into view. Only a press moves the drawing
   // to a marked meter: not a new alarm, not a live value
   const [presses, setPresses] = useState(0);
@@ -828,7 +829,9 @@ export function OneLine({
   }, [fit, measure, model]);
 
   const list = voltageAlarms;
-  const safeIdx = list.length ? Math.max(0, Math.min(list.length - 1, idx)) : 0;
+  // the chosen alarm wherever newer ones have moved it; once it has left the list, the one now in its place
+  const found = list.findIndex((a) => a.id === chosen?.id);
+  const safeIdx = found >= 0 ? found : Math.max(0, Math.min(list.length - 1, chosen?.at ?? 0));
   const current = list[safeIdx];
   const hlId = current?.deviceId ?? null;
   const onDiagram = hlId !== null && model.meterDeviceIds.includes(hlId);
@@ -935,7 +938,7 @@ export function OneLine({
     if (!alarm) return;
     pressed.current = alarm.deviceId;
     goTo.current = true;
-    setIdx(next);
+    setChosen({ id: alarm.id, at: next });
     setPresses((n) => n + 1);
   };
   // a card of another size, or the navigator's own row, must not cut off the focused plate, or the meter an arrow

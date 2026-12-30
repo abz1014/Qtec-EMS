@@ -1488,3 +1488,103 @@ describe('a total with a meter that gives nothing', () => {
     expect(title('dg-supply-u')).toBe('Grid: — kW (no reading from Main)');
   });
 });
+
+describe('OneLine voltage alarm arrows', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.documentElement.scrollTop = 0;
+  });
+
+  const alarm = (id: string, device: string, startedAt: string): AlarmDto => ({
+    id,
+    siteId: 's',
+    ruleId: null,
+    kind: 'voltage_ln',
+    deviceId: device,
+    priority: 'high',
+    state: 'active',
+    startedAt,
+    clearedAt: null,
+    peakValue: 200,
+    lastValue: 200,
+    threshold: 207,
+    unit: 'V',
+    tagKey: 'v_ln_avg',
+    direction: 'low',
+    detail: { message: 'Voltage L-N low' },
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    ackNote: null,
+  });
+  const newest = alarm('a', 'd-m1-1', '2026-12-03T16:00:00Z');
+  const older = alarm('b', 'd-m1-2', '2026-12-03T15:00:00Z');
+  const model = layoutOneLine(twoBranch(1, 3));
+  const view = (voltageAlarms: AlarmDto[]) => (
+    <OneLine
+      model={model}
+      live={new Map()}
+      badges={new Map()}
+      tempC={null}
+      names={new Map()}
+      voltageAlarms={voltageAlarms}
+      now={Date.parse('2026-12-03T17:00:00Z')}
+      onOpen={() => undefined}
+    />
+  );
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const count = () => screen.getByTestId('dg-nav').querySelector('.dg-nav-cnt')!.textContent;
+  const marked = () => document.querySelector('.dg-meter.hl')!.getAttribute('data-device');
+
+  it('keeps the alarm chosen with an arrow when a newer one arrives', () => {
+    const { rerender } = render(view([newest, older]));
+    press('Older voltage alarm');
+    expect(marked()).toBe('d-m1-2');
+    rerender(view([alarm('c', 'd-m1-3', '2026-12-03T16:30:00Z'), newest, older]));
+    expect(marked()).toBe('d-m1-2');
+    expect(count()).toContain('Alarm 3 of 3');
+    // the chosen alarm has left the list: the one now in the place of the last press, or the last one
+    rerender(view([newest]));
+    expect(marked()).toBe('d-m1-1');
+    expect(count()).toContain('Alarm 1 of 1');
+  });
+
+  it('shows the newest while nobody has pressed an arrow', () => {
+    const { rerender } = render(view([older]));
+    rerender(view([newest, older]));
+    expect(marked()).toBe('d-m1-1');
+  });
+
+  it('scrolls the page to the marked meter for a press only, not for a later redraw', () => {
+    let height = 600;
+    let resize = () => undefined as void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          resize = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => height);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    // every plate stands far below the window
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const top = this.classList.contains('dg-meter') ? 5000 : 0;
+      return { top, bottom: top && top + 100, left: 0, right: 100 } as DOMRect;
+    });
+    const { rerender } = render(view([newest, older]));
+    press('Older voltage alarm');
+    expect(document.documentElement.scrollTop).toBeGreaterThan(0);
+    // the person scrolls away; then the card changes its height, and a new alarm comes
+    document.documentElement.scrollTop = 0;
+    height = 500;
+    act(() => resize());
+    rerender(view([alarm('c', 'd-m1-3', '2026-12-03T16:30:00Z'), newest, older]));
+    expect(document.documentElement.scrollTop).toBe(0);
+  });
+});
