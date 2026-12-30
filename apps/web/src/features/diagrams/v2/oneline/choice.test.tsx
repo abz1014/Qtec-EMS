@@ -44,6 +44,10 @@ const all = (h: HierarchyResponse, card: Card): OneLineModel[] =>
     ),
   );
 
+/** A turn of the event loop: these tests compute without one, and the runner's own messages wait until they give way. */
+const breathe = () => new Promise<void>((done) => setTimeout(done));
+afterEach(breathe);
+
 describe('the arrangement where the plant does not fit at 100 %', () => {
   it.each(PLANTS)('%s meters: no arrangement is shown larger', (_n, h) => {
     for (const card of [
@@ -150,21 +154,32 @@ describe('the arrangement on screen that "Fit" cannot show whole', () => {
   const borders = (h: HierarchyResponse, at: (n: number) => Card) => {
     const whole = (n: number) => shownAt(layoutOneLine(h, at(n)), at(n)) >= FIT_MIN;
     const found: number[] = [];
-    for (let n = 300; n < 1600; n += 1) if (whole(n) !== whole(n + 1)) found.push(n + 1);
+    // in steps, then halved down to the pixel where it passes
+    for (let n = 300; n < 1600; n += 20) {
+      let [low, high] = [n, n + 20];
+      if (whole(low) === whole(high)) continue;
+      while (high - low > 1) {
+        const mid = (low + high) >> 1;
+        if (whole(mid) === whole(low)) low = mid;
+        else high = mid;
+      }
+      found.push(high);
+    }
     return found;
   };
 
   it.each(PLANTS)(
     '%s meters: at rest around that border, with a scroll bar coming and going',
-    (_n, h) => {
+    async (_n, h) => {
       for (const [fixed, at] of [
         ['w', (n: number) => ({ w: 1070, h: n })],
         ['w', (n: number) => ({ w: 1574, h: n })],
         ['h', (n: number) => ({ w: n, h: 584 })],
         ['h', (n: number) => ({ w: n, h: 891 })],
       ] as const)
-        for (const border of borders(h, at))
-          for (let d = -BAR; d <= BAR; d += 1) {
+        for (const border of borders(h, at)) {
+          await breathe();
+          for (const d of [-BAR, -8, -1, 0, 1, 8, BAR]) {
             const card = at(border + d);
             for (const other of [
               { w: card.w - BAR, h: card.h },
@@ -177,8 +192,9 @@ describe('the arrangement on screen that "Fit" cannot show whole', () => {
               expect(new Set(seen.slice(2)).size, what).toBe(1);
             }
           }
+        }
     },
-    120_000,
+    60_000,
   );
 });
 

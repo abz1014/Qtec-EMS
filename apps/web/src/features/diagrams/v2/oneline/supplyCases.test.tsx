@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { HierarchyResponse } from '@qtech-ems/contracts';
 import { layoutOneLine, type OneLineModel } from './layout';
 import type { LiveMap, MeterBadge, MeterLive } from './model';
@@ -315,6 +315,8 @@ const TOTAL = SHAPES.reduce(
   0,
 );
 const breathe = () => new Promise((done) => setTimeout(done, 0));
+// also between the tests, which compute without a pause while the runner's own messages wait
+afterEach(breathe);
 /** Cases between two pauses: a pause costs more than a case. */
 const PAUSE = 10;
 
