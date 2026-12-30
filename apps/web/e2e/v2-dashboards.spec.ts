@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // Dashboards page in the redesign shell (?ui=v2): built-in read-only, copy, edit, maximize, open in Trends.
 const SUMMARY = '/dashboards/plant-energy/summary?ui=v2';
@@ -137,5 +137,162 @@ test.describe('dashboards v2', () => {
     await expect(page.locator('.gadget').first()).toBeVisible();
     const res = await new AxeBuilder({ page }).include('.ems-grid').analyze();
     expect(res.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+  });
+});
+
+// An edit draft belongs to one stored dashboard. Everything below is done by clicking: a page.goto would
+// reload the app and throw the draft away.
+test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () => {
+  const A = 'Copy of Plant Summary';
+  // not Energy - Annual: the simulator needs seconds for it, so B stays blank after a reload
+  const B = 'Copy of Plant - Heat Maps';
+  const DISCARD = 'Discard your unsaved changes?';
+  const B_TITLES = [
+    'Site Energy by Hour and Day',
+    'Peak Demand by Hour and Day',
+    'Energy by Area (hour x day)',
+  ];
+
+  const titles = (page: Page) => page.locator('.gadget .g-title');
+  const panel = (page: Page) => page.getByRole('complementary', { name: 'Library' });
+  const editNames = async (page: Page) =>
+    (
+      await page
+        .getByRole('list', { name: 'Gadgets' })
+        .getByRole('button', { name: /^Remove / })
+        .evaluateAll((bs) => bs.map((b) => b.getAttribute('aria-label')!))
+    ).map((n) => n.replace('Remove ', ''));
+  const rowMenu = async (page: Page, name: string, entry: string) => {
+    await panel(page)
+      .getByRole('button', { name: `More actions for ${name}` })
+      .click();
+    await page.getByRole('menuitem', { name: entry, exact: true }).click();
+  };
+  const open = async (page: Page, name: string) => {
+    await panel(page).getByRole('link', { name }).click();
+    await expect(page.locator('.pl-private')).toContainText(name);
+  };
+  const stored = (page: Page, name: string) =>
+    page.evaluate((n) => {
+      const all = JSON.parse(localStorage.getItem('qtech.mock.library')!) as {
+        id: string;
+        name: string;
+        revision: number;
+        doc: { id: string; name: string; gadgets: { title: string }[] };
+      }[];
+      const i = all.find((x) => x.name === n)!;
+      return {
+        id: i.id,
+        revision: i.revision,
+        docName: i.doc.name,
+        gadgets: i.doc.gadgets.map((g) => g.title),
+      };
+    }, name);
+
+  /**
+   * Copy the two built-ins, then edit A (remove Weather) without saving. Returns the questions the browser
+   * asks from then on; each one is accepted.
+   */
+  const setUp = async (page: Page, bName: string) => {
+    const asked: string[] = [];
+    page.on('dialog', (d) => {
+      asked.push(d.message());
+      void d.accept();
+    });
+    await page.goto(SUMMARY);
+    await rowMenu(page, 'Plant Summary', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(A);
+    await panel(page).getByRole('button', { name: 'Back' }).click();
+    await panel(page).getByRole('button', { name: '1 - Plant Energy' }).click();
+    await rowMenu(page, 'Plant - Heat Maps', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(B);
+    // the panel is still on the Plant Energy folder: go back to My Dashboards
+    await panel(page).getByRole('button', { name: 'Back' }).click();
+    await panel(page).getByRole('button', { name: 'My Dashboards' }).click();
+    if (bName !== B) {
+      // a rename is one more saved revision of B
+      await rowMenu(page, B, 'Rename');
+      const box = panel(page).getByRole('textbox', { name: `Rename ${B}` });
+      await box.fill(bName);
+      await box.press('Enter');
+      await expect(page.locator('.pl-private')).toContainText(bName);
+    }
+    await open(page, A);
+    await rowMenu(page, A, 'Edit');
+    await page.getByRole('button', { name: 'Remove Weather' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'unsaved changes' })).toBeVisible();
+    expect(asked).toEqual([]);
+    return asked;
+  };
+  /** Open B's editor, remove its second gadget and Save. */
+  const changeAndSave = async (page: Page, name: string) => {
+    await rowMenu(page, name, 'Edit');
+    await expect(page.getByRole('toolbar', { name: 'Dashboard actions' })).toBeVisible();
+    expect.soft(await editNames(page), 'gadgets offered for editing on B').toEqual(B_TITLES);
+    await page
+      .getByRole('list', { name: 'Gadgets' })
+      .getByRole('button', { name: /^Remove / })
+      .nth(1)
+      .click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page).not.toHaveURL(/edit=1/);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  };
+
+  test('same revision: B edits, saves and reloads with its own content', async ({ page }) => {
+    const asked = await setUp(page, B);
+    const aBefore = await stored(page, A);
+    await open(page, B);
+    await expect(titles(page)).toHaveText(B_TITLES);
+    await changeAndSave(page, B);
+    await page.reload();
+    await expect
+      .soft(titles(page), 'what B shows after reload')
+      .toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
+    expect(await stored(page, A)).toEqual(aBefore);
+    expect(asked).toEqual([DISCARD]);
+  });
+
+  test('different revisions: B still edits and saves its own content', async ({ page }) => {
+    const renamed = 'Heat maps, renamed';
+    const asked = await setUp(page, renamed);
+    await open(page, renamed);
+    await changeAndSave(page, renamed);
+    await expect(titles(page)).toHaveText([B_TITLES[0]!, B_TITLES[2]!]);
+    expect((await stored(page, renamed)).gadgets).toEqual([B_TITLES[0], B_TITLES[2]]);
+    expect(asked).toEqual([DISCARD]);
+  });
+
+  test('browser Back and reload ask while the change is unsaved', async ({ page }) => {
+    await page.goto(SUMMARY);
+    await rowMenu(page, 'Plant Summary', 'Copy to My Dashboards');
+    await expect(page.locator('.pl-private')).toContainText(A);
+    // the row menu adds a history entry, so Back stays on this dashboard without ?edit=1
+    await rowMenu(page, A, 'Edit');
+    await page.getByRole('button', { name: 'Remove Weather' }).click();
+    const editUrl = page.url();
+
+    const asked: string[] = [];
+    let accept = false;
+    page.on('dialog', (d) => {
+      asked.push(d.type() === 'beforeunload' ? 'beforeunload' : d.message());
+      void (accept ? d.accept() : d.dismiss());
+    });
+    await page.evaluate(() => history.back());
+    await expect.poll(() => asked).toEqual([DISCARD]);
+    await expect(page).toHaveURL(editUrl);
+    await expect(page.getByRole('button', { name: 'Remove Weather' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+    // a reload that is cancelled keeps the draft
+    await page.evaluate(() => location.reload());
+    await expect.poll(() => asked).toEqual([DISCARD, 'beforeunload']);
+    await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+
+    accept = true;
+    await page.evaluate(() => history.back());
+    await expect(page).not.toHaveURL(/edit=1/);
+    await expect(titles(page)).toHaveCount(5);
+    expect(asked).toEqual([DISCARD, 'beforeunload', DISCARD]);
   });
 });

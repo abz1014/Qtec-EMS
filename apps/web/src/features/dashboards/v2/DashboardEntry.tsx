@@ -12,5 +12,7 @@ export function DashboardEntry() {
   const { pathname } = useLocation();
   const route = parseV2Route(pathname);
   if (!route?.folder || !route.item) return <V2Placeholder />;
-  return <DashboardPage docId={dashboardDocId(route.folder, route.item)} />;
+  const docId = dashboardDocId(route.folder, route.item);
+  // one page per dashboard: a draft, an open form or an error never crosses to another one
+  return <DashboardPage key={docId} docId={docId} />;
 }

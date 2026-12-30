@@ -477,7 +477,10 @@ export function LibraryV2({
             void run('delete', 'Deleted.', async () => {
               await writes.deleteItem(item);
               if (route.item === item.id)
-                nav(afterDeletePath(folders, route.folder, item.id, spec));
+                // the open item is gone: an unsaved edit of it has nothing to stay for, so no question
+                nav(afterDeletePath(folders, route.folder, item.id, spec), {
+                  state: { deletedItem: item.id },
+                });
             });
           }}
         />
