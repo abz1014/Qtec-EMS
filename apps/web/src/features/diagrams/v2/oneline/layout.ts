@@ -1625,18 +1625,20 @@ function shrunkChoice(
  * L, and size M with the head above and no wrapped columns). The choice is made before that, so the spreading
  * never changes it. `keep` is the width spread over on screen, for a card that has hardly changed:
  * it stays while the drawing fits, so that a scroll bar that comes and goes with the drawing cannot set up a loop.
+ * `null` says that the card has moved by more than that: then, where nothing fits at 100 %, the choice is the one of
+ * a fresh opening. Not given, the card counts as hardly changed.
  */
 export function layoutOneLine(
   h: HierarchyResponse,
   card: Card | null = null,
   previous: Choice | null = null,
-  keep: number | null = null,
+  keep?: number | null,
 ): OneLineModel {
-  const o = chosen(h, card, previous);
+  const o = chosen(h, card, previous, keep === null);
   if (!card || o.empty) return o;
   const oneRow = o.size === 'm' && o.choice.rows === 1 && !o.beside && o.groups.length === 1;
   if (o.size !== 'l' && !oneRow) return o;
-  if (keep !== null) {
+  if (typeof keep === 'number') {
     const held = arrangeOneLine(h, o.choice, card.h, keep);
     if (scrolling(held, card) === 0) return held;
   }
@@ -1652,12 +1654,18 @@ export function layoutOneLine(
 }
 
 /** The choice for a card, before any spreading. Without a card or a meter: size M in one line. */
-function chosen(h: HierarchyResponse, card: Card | null, previous: Choice | null): OneLineModel {
+function chosen(
+  h: HierarchyResponse,
+  card: Card | null,
+  previous: Choice | null,
+  moved: boolean,
+): OneLineModel {
   const plain: Choice = { size: 'm', head: 'stacked', rows: 1 };
   const one = arranged(h, plain);
   if (!card || one.empty) return one;
   const best = largest(h, card);
-  if (shownAt(best, card) < 1) return shrunkChoice(h, card, previous, best);
+  // a card that moved gets no memory: a narrow drawing would else stay, too tall for a card it was not made for
+  if (shownAt(best, card) < 1) return shrunkChoice(h, card, moved ? null : previous, best);
   const counts = rowCounts(h);
   const prev = previous ? arranged(h, previous, card.h) : null;
   const room = { w: card.w - SPARE, h: card.h - SPARE };

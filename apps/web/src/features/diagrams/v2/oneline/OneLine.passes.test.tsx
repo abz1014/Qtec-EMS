@@ -179,7 +179,8 @@ describe('a card that changes by a scroll bar’s size again and again', () => {
     card = { w: 1070, h: 584 };
     stub();
     show('20');
-    const seen = Array.from({ length: 6 }, (_, i) => at({ w: 1070, h: 584 - 8 * i }));
+    // narrower too: a drawing that fills the card's width alone would not change with its height
+    const seen = Array.from({ length: 6 }, (_, i) => at({ w: 1070 - 8 * i, h: 584 - 8 * i }));
     expect(new Set(seen).size).toBe(6);
   });
 });
@@ -221,6 +222,106 @@ describe('the measuring gives the state finished values', () => {
     });
     // the second card's drawing, worked out once: not again when React gets to the first report
     expect(vi.mocked(breakerNames).mock.calls.length).toBe(drawings + 1);
+  });
+});
+
+describe('a card that has moved, on the page', () => {
+  /** The library-open cards of windows of 1000x700, 1366x768, 1920x1080, 1280x720 and 1366x650. */
+  const [TINY, COMMON, WIDE, SHORT, LOW] = [
+    { w: 708, h: 520 },
+    { w: 1074, h: 588 },
+    { w: 1628, h: 900 },
+    { w: 988, h: 540 },
+    { w: 1074, h: 470 },
+  ];
+  const at = (c: { w: number; h: number }) => {
+    card = { ...c };
+    report();
+    return viewBox();
+  };
+  const opened = (id: PlantId, c: { w: number; h: number }) => {
+    card = { ...c };
+    const { unmount } = show(id);
+    const seen = viewBox();
+    unmount();
+    return seen;
+  };
+
+  it.each(['20', '30'] as const)(
+    '%s: gives what a fresh opening gives, after any history',
+    (id) => {
+      stub();
+      for (const to of [LOW, SHORT]) {
+        const fresh = opened(id, to);
+        for (const history of [[TINY], [COMMON], [WIDE], [SHORT, TINY], [WIDE, COMMON]]) {
+          card = { ...history[0]! };
+          const { unmount } = show(id);
+          history.slice(1).forEach(at);
+          expect(at(to), `${JSON.stringify(history)} to ${to.w}x${to.h}`).toBe(fresh);
+          unmount();
+        }
+      }
+    },
+  );
+
+  it.each(['20', '30'] as const)('%s: comes to rest with a bar around the card', (id) => {
+    stub();
+    for (const c of [LOW, SHORT, COMMON, { w: 1100, h: 600 }])
+      for (const bar of [15, 17])
+        for (const [dw, dh] of [
+          [bar, 0],
+          [0, bar],
+          [bar, bar],
+        ] as const) {
+          card = { ...c };
+          const { unmount } = show(id);
+          const less = { w: c.w - dw, h: c.h - dh };
+          at(less);
+          const seen = [c, less, c, less, c, less].map(at);
+          expect(new Set(seen).size, `${c.w}x${c.h} less ${dw}x${dh}`).toBe(1);
+          unmount();
+        }
+  });
+
+  it('stays while the voltage alarm box takes its own row and leaves it', () => {
+    card = { ...LOW };
+    stub();
+    const row = () => (document.querySelector('.dg-nav.flow') ? 34 : 0);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains('dg-nav')) return 32;
+      return this.classList.contains('dg-area') ? card.h + 4 - row() : 0;
+    });
+    show('30');
+    const first = viewBox();
+    for (let i = 0; i < 6; i += 1) {
+      document.querySelector('.dg-nav')!.classList.toggle('flow');
+      report();
+      expect(viewBox()).toBe(first);
+    }
+  });
+
+  it.each(['20', '30'] as const)('%s: comes to rest after the library slides', (id) => {
+    stub();
+    for (const c of [LOW, SHORT, COMMON]) {
+      card = { ...c };
+      const { unmount } = show(id);
+      for (const [closed, from, to] of [
+        [true, c.w, c.w + 184],
+        [false, c.w + 184, c.w],
+      ] as const) {
+        document.body.classList.toggle('lib-collapsed', closed);
+        const step = Math.sign(to - from) * 12;
+        for (let w = from; Math.abs(to - w) > 12; w += step) at({ w: w + step, h: c.h });
+        const end = at({ w: to, h: c.h });
+        const seen = [15, 0, 15, 0, 15, 0].map((bar) => at({ w: to - bar, h: c.h }));
+        // the first bar may draw anew, once; from then on one drawing
+        expect(new Set(seen.slice(1)).size, `${c.w}x${c.h} closed ${closed} ${end}`).toBe(1);
+      }
+      unmount();
+    }
+    document.body.classList.remove('lib-collapsed');
   });
 });
 
