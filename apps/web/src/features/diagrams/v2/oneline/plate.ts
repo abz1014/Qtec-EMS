@@ -9,6 +9,7 @@ import type { ShiftEnergy } from '@/shared/api/shiftEnergy';
 import { meterStateOf } from '@/shared/live/meterState';
 import { fmtNumber } from '@/shared/lib/format';
 import { fmtSiteTime } from '@/shared/lib/time';
+import { alarmNotes } from './alarmNotes';
 import type { LeadingAlarm, LiveMap, MeterBadge, MeterLive } from './model';
 
 /** Everything one meter's plate, hover box and CSV line say. Flat values only, so that a plate can be memoised. */
@@ -84,22 +85,16 @@ export function plateData(deviceId: string, ctx: PlateContext): PlateData {
     meter.kind === 'never' ? 'never' : !meter.online ? 'lost' : l?.late ? 'late' : 'live';
   const dead = link === 'never' || link === 'lost' || ctx.screenStale;
   const e = ctx.energy.state === 'ready' ? ctx.energy.byDevice.get(deviceId) : undefined;
+  // a meter without current data has no live current: no percentage from the last one read
+  const alarm = badge
+    ? plateAlarm(badge.lead, badge.count, dead ? undefined : l, badge.priority as PlatePriority)
+    : undefined;
   const status = statusProps({
     state: link,
     since: meter.since,
     now: new Date(ctx.now),
     screenStale: ctx.screenStale,
-    ...(badge
-      ? {
-          // a meter without current data has no live current: no percentage from the last one read
-          alarm: plateAlarm(
-            badge.lead,
-            badge.count,
-            dead ? undefined : l,
-            badge.priority as PlatePriority,
-          ),
-        }
-      : {}),
+    ...(alarm ? { alarm } : {}),
   });
 
   const notes: string[] = [];
@@ -121,6 +116,19 @@ export function plateData(deviceId: string, ctx: PlateContext): PlateData {
 
   return {
     ...status,
+    // under the plate an alarm is told in shorter words rather than cut; a lost meter keeps its own forms
+    ...(badge && !dead
+      ? {
+          statusShort: alarmNotes({
+            ...badge.lead,
+            priority: badge.priority,
+            count: badge.count,
+            highCurrent: alarm?.highCurrent,
+          })
+            .slice(1)
+            .join('\n'),
+        }
+      : {}),
     kw: dead ? null : (l?.kw ?? null),
     amps: dead ? null : (l?.iAvg ?? null),
     kwh: dead ? null : (e?.kwh ?? null),

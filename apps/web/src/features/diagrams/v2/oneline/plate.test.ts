@@ -8,6 +8,7 @@ import {
   type MeterLive,
   shelvedByMeter,
 } from './model';
+import { fitStatus } from '@/design/faceplate';
 import { plateData, type PlateContext } from './plate';
 
 const NOW = Date.parse('2026-12-29T09:00:00Z');
@@ -219,5 +220,37 @@ describe('plateData', () => {
     expect(live.get('mw')!.kw).toBe(1500);
     expect(live.get('odd')!.kw).toBeNull();
     expect(live.get('bad')).toMatchObject({ kw: null, kwNote: 'bad value', late: true });
+  });
+});
+
+describe('the note under the plate of an alarmed meter', () => {
+  const plate = (over: Partial<LeadingAlarm>, live: MeterLive) =>
+    plateData('m', {
+      live: new Map([['m', live]]),
+      badges: new Map([['m', badge(over)]]),
+      shelved: new Map(),
+      energy: energy(),
+      screenStale: false,
+      now: NOW,
+    });
+  const voltage = {
+    message: 'Voltage L-N low (phase L2)',
+    ruleType: 'voltage_ln',
+    tagKey: 'v_bn',
+    direction: 'low' as const,
+    threshold: 207,
+    unit: 'V',
+  };
+
+  it('is shortened, not cut; the status keeps the full words', () => {
+    const got = plate(voltage, on());
+    expect(got.status).toBe('Voltage L-N low (phase L2)');
+    expect(fitStatus(got.status, got.statusShort, 12, 128)).toBe('Voltage low L2');
+  });
+
+  it('stays "Comm lost since" for a meter without data', () => {
+    const got = plate(voltage, lost);
+    expect(got.status).toMatch(/^Comm lost since /);
+    expect(got.statusShort).not.toContain('Voltage');
   });
 });

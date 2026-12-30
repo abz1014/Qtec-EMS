@@ -1,0 +1,143 @@
+/**
+ * The words for an alarm under a plate, where there is little room: the status in full first, then shorter ones made
+ * only from stored fields. The full text stays in the alarm box, on hover and for the screen reader.
+ */
+import { ENERGY_HELD_TEXT } from '@qtech-ems/contracts';
+import { outsideWidth, statusForms, type PlateAlarm } from '@/design/faceplate/text';
+import { fmtNumber } from '@/shared/lib/format';
+import type { LeadingAlarm } from './model';
+
+export type NoteLead = Pick<
+  LeadingAlarm,
+  | 'message'
+  | 'priority'
+  | 'ruleType'
+  | 'tagKey'
+  | 'direction'
+  | 'threshold'
+  | 'state'
+  | 'acknowledged'
+> & {
+  /** `detail.phase` as stored; without it the phase is taken from the message or the tag */
+  phase?: string | null;
+  /** how many counted alarms the meter has */
+  count?: number;
+  /** a live current above the limit of a current alarm (`plateAlarm`) */
+  highCurrent?: PlateAlarm['highCurrent'];
+};
+
+const PHASES: Record<string, string> = {
+  a: 'L1',
+  b: 'L2',
+  c: 'L3',
+  an: 'L1',
+  bn: 'L2',
+  cn: 'L3',
+  ab: 'L1-L2',
+  bc: 'L2-L3',
+  ca: 'L3-L1',
+};
+
+/** What a tag measures; null for a tag not listed here (nothing is guessed). */
+function quantityOf(tag: string | null): string | null {
+  if (!tag) return null;
+  if (tag === '~v_unbalance') return 'Voltage unbalance';
+  if (tag === '~i_unbalance') return 'Current unbalance';
+  if (tag.startsWith('thd_v')) return 'Voltage THD';
+  if (tag.startsWith('thd_i')) return 'Current THD';
+  if (/^v_(an|bn|cn|ab|bc|ca|ln_avg|ll_avg)$/.test(tag)) return 'Voltage';
+  if (tag === 'i_n') return 'Neutral current';
+  if (/^i_(a|b|c|avg)$/.test(tag)) return 'Current';
+  if (/^p_dmd/.test(tag)) return 'Demand';
+  if (/^p_(total|a|b|c)$/.test(tag)) return 'Power';
+  if (tag === 'q_total') return 'Reactive power';
+  if (tag === 's_total') return 'Apparent power';
+  if (tag === 'pf_total') return 'Power factor';
+  if (tag === 'freq') return 'Frequency';
+  return null;
+}
+
+function phaseOf(lead: NoteLead): string {
+  const stored = lead.phase || /\(phase (L[123])\)/.exec(lead.message)?.[1];
+  if (stored) return ` ${stored}`;
+  const tag = /^[vi]_([abc]n?|ab|bc|ca)$/.exec(lead.tagKey ?? '')?.[1];
+  return tag ? ` ${PHASES[tag]}` : '';
+}
+
+/** Short words for what the alarm is about, the fullest first. */
+function subjects(lead: NoteLead): string[] {
+  const way = lead.direction === 'low' || lead.direction === 'high' ? lead.direction : null;
+  // the level of a two-level limit, as the message ends with it
+  const level = / \((?:warning|alarm)\)$/.exec(lead.message)?.[0] ?? '';
+  const crossed = (what: string, phase = '') => {
+    const w = way ? `${what} ${way}` : `${what} alarm`;
+    return [`${w}${phase}${level}`, `${w}${phase}`, w];
+  };
+  switch (lead.ruleType) {
+    case 'voltage_ln':
+      return crossed('Voltage', phaseOf(lead));
+    case 'frequency':
+      return crossed('Frequency');
+    case 'power_factor':
+    case 'pf_min': {
+      if (way === 'high') return crossed('Power factor');
+      const below = lead.threshold === null ? [] : [`PF below ${fmtNumber(lead.threshold, 2)}`];
+      return ['Power factor low', ...below, 'PF low'];
+    }
+    case 'demand_mdi':
+      return crossed('Demand');
+    case 'comm_loss':
+      return ['No response'];
+    case 'stale':
+      return ['Stale data'];
+    case 'data_health':
+      return ['Data health'];
+    case 'counter_reset':
+      return ['Counter reset'];
+    case 'system':
+      return [lead.message === ENERGY_HELD_TEXT ? 'Energy held' : 'System alarm'];
+    default: {
+      const what = quantityOf(lead.tagKey);
+      if (lead.ruleType === 'rate_of_change')
+        return what ? crossed(`${what} rate`, phaseOf(lead)) : ['Rate alarm'];
+      return what ? crossed(what, phaseOf(lead)) : crossed('Limit');
+    }
+  }
+}
+
+const PRIORITY = { high: 'High', medium: 'Medium', low: 'Low' } as const;
+
+/**
+ * Everything that may be written for this alarm, the widest first. The last one fits the smallest room under any
+ * plate; ", seen" and "+2" are dropped only where nothing else fits.
+ */
+export function alarmNotes(lead: NoteLead): string[] {
+  const ended = lead.state !== 'active';
+  const others = (lead.count ?? 1) - 1;
+  const forms: string[] = statusForms({
+    state: 'live',
+    alarm: {
+      message: lead.message,
+      priority: lead.priority,
+      acknowledged: lead.acknowledged,
+      ended,
+      others,
+      ...(lead.highCurrent ? { highCurrent: lead.highCurrent } : {}),
+    },
+  });
+  if (!ended) {
+    const seen = lead.acknowledged ? ', seen' : '';
+    const more = others > 0 ? ` +${others}` : '';
+    for (const s of subjects(lead)) forms.push(`${s}${seen}${more}`, `${s}${more}`);
+    const last = `${PRIORITY[lead.priority]} alarm`;
+    forms.push(`${last}${seen}${more}`, `${last}${more}`, last);
+  }
+  // only what is narrower than the one before can ever be chosen
+  let least = Infinity;
+  return forms.filter((f, i) => {
+    const w = outsideWidth(f, 12);
+    if (i > 0 && w >= least) return false;
+    least = w;
+    return true;
+  });
+}
