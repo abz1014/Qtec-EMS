@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import design from './designPaths.fixture.json';
-import { digitPaths, ghostPath, NARROW_COMPACT_DIGITS } from './digits';
+import { digitPaths, ghostPath, litPath, NARROW_COMPACT_DIGITS, pointAt } from './digits';
 
 /** The expected paths are the output of `digits()` of the owner's design (380, w 19, h 38, t 4.6, pitch 25.6). */
 const rows = Object.entries(design);
@@ -47,5 +47,30 @@ describe('faceplate digits', () => {
     const xs = numbers(ghostPath(NARROW_COMPACT_DIGITS, 9)).filter((_, i) => i % 2 === 0);
     expect(Math.min(...xs)).toBeGreaterThanOrEqual(10);
     expect(Math.max(...xs)).toBeLessThanOrEqual(230);
+  });
+});
+
+describe('the point of a plate that draws its own', () => {
+  const geom = { right: 124, w: 5.2, h: 12, t: 1.3, pitch: 7 };
+
+  it('is left out of the row on request, and the digits stay as they were', () => {
+    const drawn = litPath('145.65', geom, 3);
+    const bare = litPath('145.65', geom, 3, false);
+    expect(drawn.replace(/M[^MZ]*a[^Z]*Z/, '')).toBe(bare);
+    expect(bare).not.toContain('a');
+  });
+
+  it('is at the centre where the row would draw it', () => {
+    const at = pointAt('145.65', geom, 3)!;
+    const [, x, y, r] = /M([\d.]+) ([\d.]+)a([\d.]+)/.exec(litPath('145.65', geom, 3))!.map(Number);
+    // the row writes its coordinates with one decimal
+    expect(Math.abs(at.x - (x! + r!))).toBeLessThan(0.11);
+    expect(Math.abs(at.y - y!)).toBeLessThan(0.06);
+    // one past six places: the row has more cells, the point keeps its place among the last digits
+    expect(pointAt('145.65', geom, 3, 9)).toEqual(at);
+  });
+
+  it('is absent from a row without a point', () => {
+    for (const text of ['----', '14565', '-7']) expect(pointAt(text, geom, 3)).toBeNull();
   });
 });

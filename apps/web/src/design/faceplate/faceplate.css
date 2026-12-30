@@ -15,3 +15,47 @@
 .fp text {
   font-family: Saira, 'Inter Variable', sans-serif;
 }
+
+/* The decimal point of the diagram plates: 145.65 must never read like 14565 (owner, 2026-12-30).
+   `--dg-scale` is set by a drawing that is shown shrunk or enlarged (screen pixels per unit; 1 when not set).
+   The point is a square of `--fp-size` screen pixels, never smaller than the digits' own point (`--fp-own`,
+   units), and lowered to the foot of the digits, where no digit is beside it. `--fp-room` holds its foot inside
+   the row's dark panel: how far below the own point's centre its foot may reach, in units. */
+.fp-point {
+  fill: none;
+  stroke-linecap: square;
+  stroke-width: max(var(--fp-size) / var(--dg-scale, 1), var(--fp-own));
+  transform: translateY(
+    min(1.6px / var(--dg-scale, 1), var(--fp-room) - var(--fp-size) / (2 * var(--dg-scale, 1)))
+  );
+}
+.fp-point-s {
+  --fp-size: 1.76px;
+  --fp-own: 1.3px;
+  --fp-room: 3.15px;
+}
+.fp-point-m {
+  --fp-size: 1.8px;
+  --fp-own: 1.4px;
+  --fp-room: 3.7px;
+}
+/* The large plate's own point is clear from 100 % up (the model of "clear"): nothing is added there. */
+.fp-point-l {
+  stroke-width: max(0px, min((1 - var(--dg-scale, 1)) * 1000px, 1.9px / var(--dg-scale, 1)));
+  transform: translateY(calc(1.2px / var(--dg-scale, 1)));
+}
+/* On paper the drawing's scale is the paper's, not the screen's: sizes in the drawing's own units. The smallest
+   sheet (30 meters, printed from a 1920px window with 10 mm margins) has a unit at about two thirds of a pixel. */
+@media print {
+  .fp-point-s,
+  .fp-point-m,
+  .fp-point-l {
+    stroke-width: 2.6px;
+    transform: translateY(2.1px);
+  }
+  /* the small plate's rows leave the least room below the digits */
+  .fp-point-s {
+    stroke-width: 2.4px;
+    transform: translateY(1.95px);
+  }
+}

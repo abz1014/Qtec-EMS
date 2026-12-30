@@ -39,7 +39,8 @@ function draw(size: SmallPlateSize, over: Partial<SmallFaceplateProps> = {}) {
 /** The lit segments a row has to have for this text. */
 function path(size: SmallPlateSize, row: number, text: string) {
   const s = SMALL_PLATES[size];
-  return litPath(text, s.digits, s.rows[row]! + (s.rowH[row]! - s.digits.h) / 2);
+  // the two smaller plates draw the point as a shape of its own
+  return litPath(text, s.digits, s.rows[row]! + (s.rowH[row]! - s.digits.h) / 2, size === 'l');
 }
 const rows = (c: Element) =>
   [...c.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('d'));
@@ -76,6 +77,18 @@ describe.each(SIZES)('the %s plate', (size) => {
       path(size, 1, '639.40'),
       path(size, 2, '2884.15'),
     ]);
+  });
+
+  it('draws the point of each row as its own shape, in the colour of the row', () => {
+    const c = draw(size, { priority: 'high', alarmRow: 'p' });
+    const points = [...c.querySelectorAll(`path.fp-point.fp-point-${size}`)];
+    expect(points.map((p) => p.getAttribute('stroke'))).toEqual(
+      [...c.querySelectorAll('path[data-row]')].map((p) => p.getAttribute('fill')),
+    );
+    expect(points).toHaveLength(3);
+    // a stroke of no length is not painted in a printed PDF
+    for (const p of points) expect(p.getAttribute('d')).toMatch(/h0\.01$/);
+    expect(draw(size, { kw: null }).querySelectorAll('.fp-point')).toHaveLength(2);
   });
 
   it('draws dashes, not 0, for a missing value', () => {

@@ -1,6 +1,6 @@
 import { memo, useId } from 'react';
 import './faceplate.css';
-import { ghostPath, litPath } from './digits';
+import { ghostPath, litPath, pointAt } from './digits';
 import { CELLS, PLATE_COLOURS as C, type DigitGeometry } from './look';
 import type { MeterFaceplateProps } from './MeterFaceplate';
 import {
@@ -283,6 +283,7 @@ function Plate(props: SmallFaceplateProps) {
           // only the bottom corners of the plate's panels are round
           const rx = i === 2 ? 2.6 : 0.5;
           const base = y + (energy ? s.eBase : s.base);
+          const point = pointAt(r.text, geom, top);
           return (
             <g key={r.key}>
               <rect
@@ -304,7 +305,17 @@ function Plate(props: SmallFaceplateProps) {
                 fill={C.digitPanel}
               />
               <use href={`#${ghostName(ghostId, size)}`} y={top} />
-              <path data-row={r.key} d={litPath(r.text, geom, top)} fill={r.fill} />
+              <path data-row={r.key} d={litPath(r.text, geom, top, size === 'l')} fill={r.fill} />
+              {/* the decimal point, sized in screen pixels (faceplate.css). The two smaller plates draw only this
+                  one; the large plate's own point is clear at 100 %, and this one is added to it below that */}
+              {point && (
+                <path
+                  className={`fp-point fp-point-${size}`}
+                  // not `h0`: a PDF paints nothing for a stroke of no length with a square cap
+                  d={`M${point.x} ${point.y}h0.01`}
+                  stroke={r.fill}
+                />
+              )}
               <text x={s.letterX} y={base} fontSize={s.letter} fontWeight={800} fill={C.label}>
                 {r.letter}
               </text>

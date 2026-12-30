@@ -48,6 +48,7 @@ export function digitPaths(
   top: number,
   decimals = 1,
   places = placesOf(text),
+  withPoint = true,
 ): { on: string; off: string } {
   const { right, w, h, t, pitch } = geom;
   const a = t / 2;
@@ -97,7 +98,7 @@ export function digitPaths(
       if (cell && SEGMENTS[cell.c]?.includes(s)) on += d;
       else off += d;
     }
-    if (cell?.dot) {
+    if (cell?.dot && withPoint) {
       const r = t * 0.5;
       const n = (v: number) => Number(v.toFixed(decimals + 1));
       on += `M${(x + w + (pitch - w) / 2 - r).toFixed(decimals)} ${(top + h - r).toFixed(decimals)}a${n(r)} ${n(r)} 0 1 0 ${n(2 * r)} 0a${n(r)} ${n(r)} 0 1 0 ${n(-2 * r)} 0Z`;
@@ -109,13 +110,32 @@ export function digitPaths(
 const CACHE_LIMIT = 4000;
 const cache = new Map<string, string>();
 
-/** Lit segments of one row, cached by text and place (a plant has many meters and few different rows per update). */
-export function litPath(text: string, geom: DigitGeometry, top: number): string {
-  const key = `${geom.right}|${geom.w}|${geom.pitch}|${geom.h}|${geom.t}|${top}|${text}`;
+/** The centre of a row's decimal point, where `digitPaths` draws it; null for a row without one. */
+export function pointAt(
+  text: string,
+  geom: DigitGeometry,
+  top: number,
+  places = placesOf(text),
+): { x: number; y: number } | null {
+  const at = text.indexOf('.');
+  if (at <= 0) return null;
+  const { right, w, h, t, pitch } = geom;
+  // the point shares the cell of the digit before it
+  const cell = places - (text.length - 1) + at - 1;
+  const x = right - (places - cell) * pitch + (pitch - w) / 2 + w + (pitch - w) / 2;
+  return { x: Number(x.toFixed(2)), y: Number((top + h - t * 0.5).toFixed(2)) };
+}
+
+/**
+ * Lit segments of one row, cached by text and place (a plant has many meters and few different rows per update).
+ * `withPoint` false leaves the decimal point out, for a plate that draws its own at `pointAt`.
+ */
+export function litPath(text: string, geom: DigitGeometry, top: number, withPoint = true): string {
+  const key = `${geom.right}|${geom.w}|${geom.pitch}|${geom.h}|${geom.t}|${top}|${text}|${withPoint}`;
   let path = cache.get(key);
   if (path === undefined) {
     if (cache.size >= CACHE_LIMIT) cache.clear();
-    path = digitPaths(text, geom, top).on;
+    path = digitPaths(text, geom, top, 1, placesOf(text), withPoint).on;
     cache.set(key, path);
   }
   return path;
