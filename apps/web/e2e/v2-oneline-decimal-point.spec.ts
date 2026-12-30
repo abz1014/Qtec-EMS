@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { build, type Rollup } from 'vite';
+import { bundleOwnerMeter, shoot, worstPoint, type MeterShot } from './support/ownerMeter';
 
 // The decimal point of the small meter plates at every size the one-line page can show: 145.65 must never read
 // like 14565. Measured on the drawn pixels. The real plate component is bundled into an empty page, so that the
@@ -420,4 +421,110 @@ test('dashes have no point', async ({ page }) => {
   await open(page);
   await measure(page, { size: 's', scale: 1, dx: 0, dy: 0, kw: null, amps: 5.5, kwh: null });
   await expect(page.locator('.fp-point')).toHaveCount(1);
+});
+
+// The owner's one-line meter, held to what the small plate is held to above. The point's brightness and its distance
+// from the digits at every scale from 0.7 up and on paper are measured in v2-oneline-owner-meter.spec.ts, with the
+// same two limits; here are the rest of the small plate's rules.
+test.describe("the owner's meter", () => {
+  let draw: (page: Page) => Promise<void>;
+  test.beforeAll(async () => {
+    draw = await bundleOwnerMeter();
+  });
+
+  const shot = (scale: number, more: Partial<MeterShot> = {}): MeterShot => ({
+    which: 'owner',
+    width: 128 * scale,
+    kw: 145.65,
+    amps: 145.65,
+    kwh: 145.65,
+    ...more,
+  });
+
+  for (const [name, values] of OTHER.slice(0, 4))
+    test(`${name}: the point is as clear`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await draw(page);
+      for (const scale of [0.7, 0.86, 1]) {
+        const got = await worstPoint(page, shot(scale, values as Partial<MeterShot>));
+        console.log('owner', name, scale, JSON.stringify(got));
+        expect.soft(got.peak, `${scale} brightness`).toBeGreaterThanOrEqual(PEAK);
+        expect.soft(got.dip, `${scale} light between`).toBeLessThanOrEqual(DIP);
+      }
+    });
+
+  /** Each point in its row's own units: its size, and how far its foot is above the line or edge under the row. */
+  const ownerPoints = (page: Page) =>
+    page.locator('[data-part="point"]').evaluateAll((all) =>
+      all.map((e) => {
+        const row = e.parentElement!.parentElement as unknown as SVGGElement;
+        const index = [...row.parentElement!.children]
+          .filter((c) => c.querySelector(':scope > [data-row]'))
+          .indexOf(row);
+        const m = row.getScreenCTM()!;
+        const r = e.getBoundingClientRect();
+        // a row is 166 units high; the line under P and I takes 6 of them, the panel ends 163 into E
+        const foot = [160, 160, 163][index]!;
+        return { width: r.width / m.a, spare: foot - (r.bottom - m.f) / m.d, index };
+      }),
+    );
+
+  for (const media of ['screen', 'print'] as const)
+    test(`${media}: the point never leaves the row's panel, and is never smaller than his`, async ({
+      page,
+    }) => {
+      await draw(page);
+      await page.emulateMedia({ media });
+      for (const scale of [0.55, ...ALL_SCALES]) {
+        await shoot(page, shot(scale));
+        const got = await ownerPoints(page);
+        expect(got.map((p) => p.index)).toEqual([0, 1, 2]);
+        for (const p of got) {
+          expect.soft(p.spare, `${scale}: room under the point`).toBeGreaterThanOrEqual(-0.01);
+          expect.soft(p.width, `${scale}: size`).toBeGreaterThanOrEqual(12 - 0.01);
+        }
+      }
+    });
+
+  test('at 70 % the point of the P and I rows does not touch the line under the row', async ({
+    page,
+  }) => {
+    await draw(page);
+    for (const d of PLACES) {
+      await shoot(page, shot(0.7, { dx: d, dy: d }));
+      // the first whole pixel row at or under each of the two lines' upper edges
+      const below = await page.locator('[data-part="point"]').evaluateAll((all) =>
+        all.slice(0, 2).map((e) => {
+          const m = (e.parentElement!.parentElement as unknown as SVGGElement).getScreenCTM()!;
+          return Math.ceil(m.f + 160 * m.d);
+        }),
+      );
+      const { width } = (await page.locator('#root svg').boundingBox())!;
+      const under = async () => {
+        const lines: string[] = [];
+        for (const y of below) {
+          const png = await page.screenshot({ clip: { x: 0, y, width, height: 1 } });
+          lines.push(png.toString('base64'));
+        }
+        return lines;
+      };
+      const withPoint = await under();
+      const tag = await page.addStyleTag({ content: '[data-part="point"] { display: none; }' });
+      expect(await under(), `at ${d}px`).toEqual(withPoint);
+      await tag.evaluate((e: Element) => e.remove());
+    }
+  });
+
+  test('dashes have no point', async ({ page }) => {
+    await draw(page);
+    await shoot(page, { which: 'owner', width: 128, kw: null, amps: 5.5, kwh: null } as never);
+    await expect(page.locator('[data-part="point"]')).toHaveCount(1);
+  });
+
+  test('one step below 0.7, for the record', async ({ page }) => {
+    test.setTimeout(120_000);
+    await draw(page);
+    for (const scale of [0.65, 0.6, 0.55])
+      console.log('owner below', scale, JSON.stringify(await worstPoint(page, shot(scale))));
+  });
 });
