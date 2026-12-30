@@ -912,6 +912,11 @@ describe('a Save that fails after its edit was left', () => {
       404,
       '"Dashboard A" could not be saved. It was deleted elsewhere.',
     ],
+    [
+      '409 with no revision: deleted while the Save ran',
+      'gone',
+      '"Dashboard A" could not be saved. It was deleted elsewhere.',
+    ],
     ['403', 403, '"Dashboard A" could not be saved.'],
     ['500', 500, `"Dashboard A": ${lost}`],
     ['no answer', 'network', `"Dashboard A": ${lost}`],
