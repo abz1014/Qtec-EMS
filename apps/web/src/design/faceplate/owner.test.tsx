@@ -1,0 +1,190 @@
+import { render } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { PLATE_COLOURS as C } from './look';
+import {
+  OWNER_DRAWING,
+  OWNER_METER,
+  OwnerMeter,
+  OwnerMeterDefs,
+  ownerDigits,
+  type OwnerMeterProps,
+} from './OwnerMeter';
+import { formatRow, hoverText, statusProps } from './text';
+
+const D = OWNER_DRAWING;
+const alarm = (priority: 'high' | 'medium' | 'low', tagKey = 'p_total') => ({
+  message: 'Power factor low',
+  priority,
+  tagKey,
+});
+const base: OwnerMeterProps = {
+  ...statusProps({ state: 'live' }),
+  name: 'Grid Incomer',
+  kw: 524.06,
+  amps: 812.86,
+  kwh: 9120.4,
+  energyLabel: 'This shift',
+  notes: '',
+  ghostId: 'g',
+};
+function draw(over: Partial<OwnerMeterProps> = {}) {
+  const { container } = render(
+    <svg>
+      <defs>
+        <OwnerMeterDefs ghostId="g" />
+      </defs>
+      <OwnerMeter {...base} {...over} />
+    </svg>,
+  );
+  return container;
+}
+const part = (c: Element, name: string) => c.querySelector(`[data-part="${name}"]`);
+const row = (c: Element, key: string) => c.querySelector(`[data-row="${key}"]`)!;
+const rows = (c: Element) => ['p', 'i', 'e'].map((k) => row(c, k).getAttribute('data-text'));
+const colours = (c: Element) => ['p', 'i', 'e'].map((k) => row(c, k).getAttribute('stroke'));
+
+describe('the drawing of the owner', () => {
+  it('is 128 wide and 85 high, drawn in its own units under one scale', () => {
+    expect(OWNER_METER).toEqual({ width: 128, height: 85 });
+    const c = draw();
+    expect(c.querySelector('[data-testid="faceplate"] > g')!.getAttribute('transform')).toBe(
+      `scale(${128 / 1036})`,
+    );
+  });
+
+  it('has the nine faint digits once, and three rows of them placed by <use>', () => {
+    const c = draw();
+    const ghosts = c.querySelector('defs #g')!;
+    expect(ghosts.getAttribute('d')!.match(/M/g)).toHaveLength(9 * 7);
+    expect(ghosts.getAttribute('stroke')).toBe('#182124');
+    expect(c.querySelectorAll('use[href="#g"]')).toHaveLength(3);
+  });
+
+  it('lights the segments of the figures, right-aligned in the nine cells, the point a circle r 6', () => {
+    // "1.0": b and c of the eighth cell, six segments of the ninth; the point belongs to the eighth
+    const got = ownerDigits('1.0');
+    expect(got.d.startsWith('M910 42V76M910 88V122M941 36H971')).toBe(true);
+    expect(got.d.match(/M/g)).toHaveLength(8);
+    expect(got.points).toEqual([395 + 67 * 7 + 58]);
+    const c = draw();
+    const point = row(c, 'p').parentElement!.querySelector('[data-part="point"]')!;
+    expect([point.getAttribute('r'), point.getAttribute('cy')]).toEqual(['6', '127']);
+  });
+
+  it('writes the words where the drawing has them', () => {
+    const c = draw();
+    const at = (e: Element) =>
+      ['x', 'y', 'font-size', 'font-weight', 'fill'].map((a) => e.getAttribute(a)).join();
+    expect(at(part(c, 'name')!)).toBe('47,88,53,700,#ffffff');
+    expect(at(part(c, 'live')!)).toBe('944,83,32,600,#e8ecee');
+    expect(at(part(c, 'energy-label')!)).toBe('70,138,33,500,#3a444c');
+    expect(at(c.querySelector('[data-unit="p"]')!)).toBe('153,106,48,600,#4a545c');
+    // with a note under them the letter and unit stand higher
+    expect(at(c.querySelector('[data-unit="e"]')!)).toBe('153,88,48,600,#4a545c');
+  });
+});
+
+describe('what the drawing does not show', () => {
+  it.each([
+    ['live', 'Live', D.lamp.live],
+    ['late', 'Late', D.lamp.late],
+    ['lost', 'Offline', D.lamp.off],
+    ['never', 'Offline', D.lamp.off],
+    ['off', 'Offline', D.lamp.off],
+    ['retired', 'Offline', D.lamp.off],
+  ] as const)('%s: "%s" and its lamp', (state, word, lamp) => {
+    const c = draw(statusProps({ state }));
+    expect(part(c, 'live')!.textContent).toBe(word);
+    expect(part(c, 'lamp')!.getAttribute('fill')).toBe(lamp);
+    expect(rows(c)[0]).toBe(word === 'Offline' ? '----' : '524.06');
+    // the dashes are lit segments, as in the drawing
+    expect(colours(c)).toEqual(['#5bf07a', '#5bf07a', '#5bf07a']);
+  });
+
+  it.each([
+    ['high', 'H', C.red, C.red],
+    ['medium', 'M', C.med, C.amber],
+    ['low', 'L', C.lo, '#5bf07a'],
+  ] as const)(
+    'a %s alarm: frame, letter %s, "Alarm", lamp and row',
+    (priority, letter, frame, ink) => {
+      const c = draw(statusProps({ state: 'live', alarm: alarm(priority, 'i_avg') }));
+      expect(part(c, 'frame')!.getAttribute('stroke')).toBe(frame);
+      expect(part(c, 'badge')!.textContent).toBe(letter);
+      expect(part(c, 'live')!.textContent).toBe('Alarm');
+      expect(part(c, 'lamp')!.getAttribute('fill')).toBe(frame);
+      expect(colours(c)).toEqual(['#5bf07a', ink, '#5bf07a']);
+    },
+  );
+
+  it('keeps the outline of an alarm frame where the plain frame has it', () => {
+    const c = draw(statusProps({ state: 'live', alarm: alarm('high') }));
+    const f = part(c, 'frame')!;
+    const n = (a: string) => Number(f.getAttribute(a));
+    expect([n('x') - n('stroke-width') / 2, n('width') + n('stroke-width')]).toEqual([0, 1036]);
+  });
+
+  it('an ended alarm colours no row and keeps frame and letter', () => {
+    const c = draw({ ...statusProps({ state: 'live', alarm: alarm('high') }), alarmEnded: true });
+    expect(colours(c)[0]).toBe('#5bf07a');
+    expect(part(c, 'badge')).not.toBeNull();
+  });
+
+  it('says "Shift, partial" in the place of "This shift"; no energy is dashes', () => {
+    const c = draw({ energyLabel: 'Shift, partial', kwh: null });
+    expect(part(c, 'energy-label')!.textContent).toBe('Shift, partial');
+    expect(rows(c)[2]).toBe('----');
+  });
+
+  it('cuts a long name in the middle at the size of the drawing; hover keeps it whole', () => {
+    const name = 'Ring frame department, north hall, feeder number 12';
+    const c = draw({ name });
+    const shown = part(c, 'name')!;
+    expect(shown.getAttribute('font-size')).toBe('53');
+    expect(shown.textContent).toContain('…');
+    expect(shown.textContent!.endsWith('12')).toBe(true);
+    expect(c.querySelector('[data-testid="faceplate"] > title')!.textContent).toBe(
+      hoverText({ ...base, name }, 2),
+    );
+    expect(part(draw({ name: ' ' }), 'name')!.textContent).toBe('Unnamed meter');
+  });
+
+  it('keeps desc, state and hidden drawing as the other plates have them', () => {
+    const c = draw({ deviceId: 'd1' });
+    expect(c.querySelector('[data-testid="dg-kw-d1"]')!.textContent).toBe('524.06 kW');
+    expect(part(c, 'name')!.closest('[aria-hidden="true"]')).not.toBeNull();
+    const dead = draw({ deviceId: 'd2', ...statusProps({ state: 'lost' }) });
+    expect(dead.querySelector('[data-testid="dg-kw-d2"]')!.textContent).toBe('—');
+  });
+});
+
+/** `formatReading` of the owner's drawing, good quality, two decimals: copied to say where ours differs. */
+function theirs(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '----';
+  for (let d = 2; d >= 0; d--) {
+    const text = value.toFixed(d).replace(/^-(0(\.0*)?)$/, '$1');
+    if (text.replace('.', '').length <= 9) return text;
+  }
+  return '----';
+}
+
+describe('values: our rule against the drawing', () => {
+  it.each([0, 524.06, 812.86, 9120.4, -145.65, 1234567.89, -1234567.89, 999999999, -0.001, null])(
+    '%d is written the same',
+    (value) => {
+      expect(formatRow(value, 'kW', 2).text).toBe(theirs(value));
+    },
+  );
+
+  it.each([
+    // ten or more figures: the drawing gives up, ours goes to the next unit
+    [1234567890, '----', '1234567.89 MW'],
+    [12345678901, '----', '12345678.9 MW'],
+    // halves: toFixed rounds by the binary value, ours half away from zero
+    [1.005, '1.00', '1.01 kW'],
+    [2.675, '2.67', '2.68 kW'],
+  ])('%d: the drawing writes %s, we write %s', (value, zip, ours) => {
+    const got = formatRow(value, 'kW', 2);
+    expect([theirs(value), `${got.text} ${got.unit}`]).toEqual([zip, ours]);
+  });
+});
