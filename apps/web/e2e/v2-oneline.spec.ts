@@ -1827,7 +1827,9 @@ test.describe('v2 one-line diagram, printed on A4', () => {
               };
               const all = (q: string) => [...document.querySelectorAll(q)];
               const drawn = all('.dg-svg .dg-t, .dg-svg .dg-eq, .dg-svg .dg-hit');
-              const lines = all('.dg-ref .dg-foot, .dg-ref .held-note, .dg-ref .dg-nav');
+              const lines = all(
+                '.dg-printline, .dg-ref .dg-foot, .dg-ref .held-note, .dg-ref .dg-nav',
+              );
               const nav = document.querySelector('.dg-ref .dg-nav')!.getBoundingClientRect();
               const foot = document.querySelector('.dg-ref .dg-foot')!.getBoundingClientRect();
               const last = document.querySelector('.dg-foot > span:last-child')!;
@@ -1851,6 +1853,10 @@ test.describe('v2 one-line diagram, printed on A4', () => {
           await expect
             .poll(read)
             .toEqual({ meters, cut: 0, underBox: 0, underFoot: 0, footCut: 0 });
+          // the frame stays off the paper, and one line says where and when
+          await expect(page.locator('#topbar')).toBeHidden();
+          await expect(page.locator('#library')).toBeHidden();
+          await expect(page.locator('.dg-printline')).toBeVisible();
           // the card does not cut its drawing
           await expect(page.locator('.dg-area')).toHaveCSS('overflow', 'visible');
           const paper = { format: 'A4', landscape: way === 'landscape', printBackground: true };
@@ -1892,6 +1898,121 @@ test('printed after "What\'s New" was open: all of the diagram on one page', asy
       }),
     )
     .toEqual({ drawn: true, inCard: true, onPage: true });
+});
+
+test.describe('v2 one-line diagram, the frame and the line on paper', () => {
+  const PAPER = { width: 1123, height: 794 };
+  /** The frame's parts, the line, and where the drawing stands. */
+  const sheet = (page: Page) =>
+    page.evaluate(() => {
+      const shown = (q: string) => {
+        const e = document.querySelector(q);
+        return !!e && e.getClientRects().length > 0;
+      };
+      const box = (q: string) => {
+        const r = document.querySelector(q)!.getBoundingClientRect();
+        return [r.left, r.top, r.width, r.height].map(Math.round).join(' ');
+      };
+      return {
+        frame: ['#topbar', '#library', '.dg-printline'].filter(shown),
+        sky: getComputedStyle(document.querySelector('#body')!).backgroundImage,
+        boxes: ['.dg-printline', '.dg-area', '.dg-svg > svg', '.dg-foot']
+          .filter(shown)
+          .map((q) => `${q} ${box(q)}`),
+      };
+    });
+
+  async function onPaper(page: Page) {
+    await page.emulateMedia({ media: 'print' });
+    await page.setViewportSize(PAPER);
+  }
+  async function onScreen(page: Page) {
+    await page.emulateMedia({ media: 'screen' });
+    await page.setViewportSize({ width: 1366, height: 768 });
+  }
+  async function start(page: Page) {
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.clock.install({ time: new Date('2026-12-15T07:45:00+05:00') });
+    await page.goto(addressOf('30'));
+    await settled(oneLine(page));
+  }
+
+  test('top bar, library and sky stay off the paper; on screen they are there', async ({
+    page,
+  }) => {
+    await start(page);
+    const screen = await sheet(page);
+    expect(screen.frame).toEqual(['#topbar', '#library']);
+    expect(screen.sky).toContain('url(');
+    await onPaper(page);
+    const paper = await sheet(page);
+    expect(paper.frame).toEqual(['.dg-printline']);
+    expect(paper.sky).toBe('none');
+    await onScreen(page);
+    expect((await sheet(page)).frame).toEqual(['#topbar', '#library']);
+  });
+
+  test('the line: the plant and the time of printing, once, and not on screen', async ({
+    page,
+  }) => {
+    await start(page);
+    const plant = (await page.locator('.tb-site').textContent())!.trim();
+    expect(plant).not.toBe('');
+    const line = page.locator('.dg-printline');
+    await expect(line).toHaveCount(1);
+    await expect(line).toBeHidden();
+    // hours pass and no timer runs, as in a sleeping tab; then the person prints
+    await page.clock.setSystemTime(new Date('2026-12-15T13:05:00+05:00'));
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeprint')));
+    await onPaper(page);
+    await expect(line).toBeVisible();
+    await expect(line).toHaveText(new RegExp(`^${plant}\\s*Tue 15 Dec 2026\\s+13:05:\\d\\d PKT$`));
+  });
+
+  test('a long plant name is cut before the time, on one line of one page', async ({ page }) => {
+    await start(page);
+    await onPaper(page);
+    const line = page.locator('.dg-printline');
+    const height = (await line.boundingBox())!.height;
+    for (const name of ['Plant '.repeat(40), 'P'.repeat(200)]) {
+      await line.locator('.dg-printline-site').evaluate((e, n) => (e.textContent = n), name);
+      const got = await line.evaluate((el) => {
+        const site = el.querySelector('.dg-printline-site')!;
+        const time = el.querySelector('.dg-printline-time')!;
+        const t = time.getBoundingClientRect();
+        return {
+          cut: site.scrollWidth > site.clientWidth,
+          dots: getComputedStyle(site).textOverflow,
+          timeWhole: time.scrollWidth <= time.clientWidth && t.right <= innerWidth && t.left >= 0,
+          before: site.getBoundingClientRect().right <= t.left,
+          height: el.getBoundingClientRect().height,
+        };
+      });
+      expect(got).toEqual({ cut: true, dots: 'ellipsis', timeWhole: true, before: true, height });
+    }
+    const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true });
+    expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+  });
+
+  test('the sheet is the same whether the Reports screens were opened before or not', async ({
+    page,
+  }) => {
+    await start(page);
+    const printed = async () => {
+      await onPaper(page);
+      const got = await sheet(page);
+      await onScreen(page);
+      return got;
+    };
+    const direct = await printed();
+    for (const tab of [/^\s*reports\s*$/i, /what's new/i]) {
+      await page.locator('#topbar a', { hasText: tab }).click();
+      await expect(page.locator('.dg-ref')).toHaveCount(0);
+      await page.locator('#topbar a', { hasText: /diagrams/i }).click();
+      await settled(oneLine(page));
+      expect(await printed(), String(tab)).toEqual(direct);
+    }
+  });
 });
 
 test.describe('v2 one-line diagram, low window and print', () => {

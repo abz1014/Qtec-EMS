@@ -1,0 +1,27 @@
+/* The line that stands for the top bar on paper. Not shown on screen, and so not read out there. */
+.dg-printline {
+  display: none;
+}
+@media print {
+  .dg-printline {
+    display: flex;
+    flex: none;
+    justify-content: flex-end;
+    gap: 16px;
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 2px;
+    font-size: 11px;
+    line-height: 14px;
+    white-space: nowrap;
+  }
+  .dg-printline-site {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+  }
+  .dg-printline-time {
+    flex: none;
+  }
+}

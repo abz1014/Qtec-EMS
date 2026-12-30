@@ -164,15 +164,29 @@
   html body:has(.dg-ref) #app {
     height: 100vh !important;
   }
+  html body:has(.dg-ref) .ems-v2 {
+    background: #fff !important;
+  }
   html body:has(.dg-ref) #app {
     display: flex !important;
   }
   html body:has(.dg-ref) #body {
     display: flex !important;
+    background: #fff !important;
   }
   html body:has(.dg-ref) .view {
     display: flex !important;
     height: 100% !important;
+  }
+  /* the frame stays off the paper, which leaves the diagram more room; `PrintLine` says where and when. The same
+     whatever rules an earlier screen has left behind */
+  html body:has(.dg-ref) #topbar,
+  html body:has(.dg-ref) #library {
+    display: none !important;
+  }
+  html body:has(.dg-ref) #content {
+    padding: 0 !important;
+    margin: 0 !important;
   }
 }
 .dg-foot {

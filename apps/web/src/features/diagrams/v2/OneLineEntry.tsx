@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { EmptyState, Skeleton } from '@/design';
 import { GadgetCard, GadgetGrid } from '@/design/gadget';
 import { OneLine } from './oneline/OneLine';
+import { PrintLine } from './oneline/PrintLine';
 import { useShiftEnergy } from '@/shared/api/shiftEnergy';
 import { HeldEnergyNote } from '@/shared/energyReview';
 import { fmtNumber } from '@/shared/lib/format';
@@ -75,6 +76,7 @@ export function OneLineEntry() {
     <>
       {/* the card title is an h2: the page's h1 (as on the dashboards frame) */}
       <h1 className="dg-sr">One-line Diagram</h1>
+      <PrintLine />
       <GadgetGrid cols={1} rows={1} minRow={300} cells={[{}]}>
         {[
           <div className="dg-ref" key="oneline">

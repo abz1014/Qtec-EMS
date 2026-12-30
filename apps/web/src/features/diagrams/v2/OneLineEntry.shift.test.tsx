@@ -11,6 +11,8 @@ const shift = vi.hoisted(() => ({
   endAt: (_now: number): number => 0,
   asked: [] as number[],
 }));
+// the printed line asks for the site by itself; it is tested in oneline/PrintLine.test.tsx
+vi.mock('./oneline/PrintLine', () => ({ PrintLine: () => null }));
 vi.mock('@/shared/api/shiftEnergy', () => ({
   useShiftEnergy: (now: number) => {
     if (shift.asked.at(-1) !== now) shift.asked.push(now);

@@ -13,6 +13,8 @@ const page = vi.hoisted(() => ({
   files: [] as { name: string; text: string }[],
 }));
 
+// the printed line asks for the site by itself; it is tested in oneline/PrintLine.test.tsx
+vi.mock('./oneline/PrintLine', () => ({ PrintLine: () => null }));
 vi.mock('./oneline/useOneLineData', async () => {
   const { useReducer } = await import('react');
   return {
