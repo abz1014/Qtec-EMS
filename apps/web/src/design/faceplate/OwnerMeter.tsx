@@ -25,7 +25,7 @@ import { fmtNumber } from '@/shared/lib/format';
 /**
  * The owner's one-line meter, exactly as his drawing has it (sld-handoff `Meter.tsx`, 2026-12-29). Every figure
  * below is in the drawing's own units, 1036 x 688 for three rows; one `scale` puts it on the diagram, 128 wide.
- * The name, status word, units and note are larger than the drawing's (OWNER_LARGER), and so is the point below 300 %.
+ * The name, status word, units, note and point are larger than the drawing's (OWNER_LARGER).
  * What the drawing does not show (alarm, late, long names, very large values) is as on the other plates.
  */
 
@@ -108,6 +108,8 @@ export const OWNER_LARGER = {
   /** the note goes down into the free space under it, less far when it has letters that hang below */
   noteY: 155,
   partialY: 147,
+  /** the decimal point; `cy` within a row's digits, as `cells.point.cy` */
+  point: { r: 12, cy: 115 },
 } as const;
 
 const byChar = (table: [number, string][]) =>
@@ -415,16 +417,16 @@ function Meter(props: OwnerMeterProps) {
                 strokeLinecap="round"
               />
               {points.map((cx) => (
-                // the drawing's point, a circle r 6; below 300 % faceplate.css draws it larger and lower
+                // the picture's point; faceplate.css places it lower, and squares it below 128 px
                 <g key={cx} transform={`translate(${cx} ${D.cells.y + D.cells.point.cy})`}>
                   <rect
                     className="om-point"
                     data-part="point"
-                    x={-D.cells.point.r}
-                    y={-D.cells.point.r}
-                    width={2 * D.cells.point.r}
-                    height={2 * D.cells.point.r}
-                    rx={D.cells.point.r}
+                    x={-OWNER_LARGER.point.r}
+                    y={OWNER_LARGER.point.cy - D.cells.point.cy - OWNER_LARGER.point.r}
+                    width={2 * OWNER_LARGER.point.r}
+                    height={2 * OWNER_LARGER.point.r}
+                    rx={OWNER_LARGER.point.r}
                     fill={fill}
                   />
                 </g>

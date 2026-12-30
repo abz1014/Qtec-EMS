@@ -177,7 +177,7 @@ test("today's small plate does not pass that comparison", async ({ page }) => {
 
 // ---- the decimal point ----
 
-/** 0.7 to 3 of the plate's own size: 90 to 384 px of width. From 3 up the point is his circle. */
+/** 0.7 to 3 of the plate's own size: 90 to 384 px of width. */
 const SCALES = [
   0.7, 0.71, 0.75, 0.8, 0.86, 0.9, 0.95, 1, 1.1, 1.2, 1.25, 1.4, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 2.9,
   3,
@@ -235,7 +235,7 @@ test('on paper: the point is as clear', async ({ page }) => {
     await clear(page, shotOf(2 * paper), `print ${paper}`);
 });
 
-test('from 300 % up it is his circle: r 6 where he has it', async ({ page }) => {
+test("from 300 % up it is the picture's circle, under the digits' feet", async ({ page }) => {
   await open(page);
   for (const width of [384, 414.4, 640]) {
     await shoot(page, shotOf(width / 128));
@@ -245,6 +245,6 @@ test('from 300 % up it is his circle: r 6 where he has it', async ({ page }) => 
         return [s.width, s.height, s.x, s.y, s.rx];
       }),
     );
-    expect(got).toEqual(Array.from({ length: 3 }, () => ['12px', '12px', '-6px', '-6px', '6px']));
+    expect(got).toEqual(Array.from({ length: 3 }, () => ['24px', '24px', '-12px', '8px', '12px']));
   }
 });
