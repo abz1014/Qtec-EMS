@@ -105,16 +105,13 @@ export const OWNER_LARGER = {
   /** baselines of the full-size name and status word; a smaller one keeps the middle of its capitals */
   nameY: 97,
   wordY: 90,
-  /**
-   * the note goes down into the free space under it, less far when it has letters that hang below. "This shift"
-   * stands where the picture he approved has it: a light row of the label panel must stay under its letters
-   */
-  noteY: 155,
-  /** the letter above "This shift", with its unit, stands 2 higher than `noteBase`: their line boxes stay apart */
-  noteUnitBase: 86,
+  /** "Shift, partial" goes down into the free space under the letter and unit; "This shift" is not written */
   partialY: 147,
-  /** the decimal point; `cy` within a row's digits, as `cells.point.cy` */
-  point: { r: 12, cy: 115 },
+  /**
+   * The decimal point, as on a seven-segment display: `r` half its size, its lower edge level with the digits'.
+   * The digits left of it, lit and unlit, move `shift` further left, so that there is dark on both its sides.
+   */
+  point: { r: 7.5, shift: 14 },
 } as const;
 
 const byChar = (table: [number, string][]) =>
@@ -209,15 +206,22 @@ function moved(segment: string, dx: number, dy: number): string {
 
 const cellX = (i: number) => D.cells.x + D.cells.pitch * i;
 
-/** The nine unlit digits of one row, at y 0 of the row; drawn once and repeated with `<use>`. */
-const GHOSTS = Array.from({ length: D.cells.count }, (_, i) =>
-  Object.values(D.cells.segments)
-    .map((s) => moved(s, cellX(i), D.cells.y))
-    .join(''),
-).join('');
+/** The lower edge of a lit or unlit digit, from the top of its cells. */
+const FOOT = 96 + D.cells.stroke / 2;
+
+/** The nine unlit digits of one row, at y 0 of the row; `at` is the cell the point follows, if there is one. */
+const ghosts = (at: number) =>
+  Array.from({ length: D.cells.count }, (_, i) =>
+    Object.values(D.cells.segments)
+      .map((s) => moved(s, cellX(i) - (i <= at ? OWNER_LARGER.point.shift : 0), D.cells.y))
+      .join(''),
+  ).join('');
+/** Drawn once each and repeated with `<use>`: without a point (-1), and with it after cell 0 to 7. */
+const GHOSTS = Array.from({ length: D.cells.count }, (_, i) => ghosts(i - 1));
+const ghostRef = (id: string, at: number) => (at < 0 ? id : `${id}-p${at}`);
 
 /** The lit segments of one row and the places of its points, right-aligned in the nine cells. */
-export function ownerDigits(text: string): { d: string; points: number[] } {
+export function ownerDigits(text: string): { d: string; points: number[]; at: number } {
   const cells: { c: string; dot: boolean }[] = [];
   for (const c of text) {
     if (c === '.' && cells.length) cells[cells.length - 1]!.dot = true;
@@ -226,13 +230,16 @@ export function ownerDigits(text: string): { d: string; points: number[] } {
   const first = D.cells.count - cells.length;
   let d = '';
   const points: number[] = [];
+  const last = cells.findIndex((cell) => cell.dot);
+  const at = last < 0 ? -1 : first + last;
   cells.forEach(({ c, dot }, i) => {
-    const x = cellX(first + i);
+    const x = cellX(first + i) - (first + i <= at ? OWNER_LARGER.point.shift : 0);
     for (const s of (D.cells.digits as Record<string, string>)[c] ?? '')
       d += moved(D.cells.segments[s as keyof typeof D.cells.segments], x, D.cells.y);
-    if (dot) points.push(x + D.cells.point.cx);
+    // the middle of the widened gap
+    if (dot) points.push(x + D.cells.point.cx + OWNER_LARGER.point.shift / 2);
   });
-  return { d, points };
+  return { d, points, at };
 }
 
 const CACHE_LIMIT = 4000;
@@ -263,14 +270,19 @@ function cutName(name: string, room: number): string {
 /** The unlit segments, once per drawing, in the `<defs>`. */
 export function OwnerMeterDefs({ ghostId }: { ghostId: string }) {
   return (
-    <path
-      id={ghostId}
-      d={GHOSTS}
-      fill="none"
-      stroke={D.cells.unlit}
-      strokeWidth={D.cells.stroke}
-      strokeLinecap="round"
-    />
+    <>
+      {GHOSTS.map((d, i) => (
+        <path
+          key={i}
+          id={ghostRef(ghostId, i - 1)}
+          d={d}
+          fill="none"
+          stroke={D.cells.unlit}
+          strokeWidth={D.cells.stroke}
+          strokeLinecap="round"
+        />
+      ))}
+    </>
   );
 }
 
@@ -381,8 +393,9 @@ function Meter(props: OwnerMeterProps) {
           // a missing value is never written like a value: grey dashes, as on the other plates
           const colour = priority && alarmRow === r.key ? ALARM_DIGITS[priority] : D.cells.lit;
           const fill = f.text === '----' ? C.dashes : colour;
-          const { d, points } = cachedDigits(f.text);
-          const note = r.key === 'e' ? energyLabel : null;
+          const { d, points, at } = cachedDigits(f.text);
+          // only the warning is written under the unit: a whole shift needs no words
+          const note = r.key === 'e' && energyLabel !== 'This shift' ? energyLabel : null;
           const base = note ? D.noteBase : D.base;
           return (
             <g key={r.key} transform={`translate(0 ${D.row.top + i * D.row.pitch})`}>
@@ -390,14 +403,10 @@ function Meter(props: OwnerMeterProps) {
                 <path d={D.row.line} stroke={D.row.lineStroke} strokeWidth={D.row.lineWidth} />
               )}
               {/* the owner's swap: the letter has the large size, the unit the letter's small one, in brackets */}
-              {text(
-                { ...D.letter, size: OWNER_LARGER.unit },
-                note === 'This shift' ? OWNER_LARGER.noteUnitBase : base,
-                r.letter,
-              )}
+              {text({ ...D.letter, size: OWNER_LARGER.unit }, base, r.letter)}
               {text(
                 { ...D.unit, size: labelSize(UNIT_600[`(${f.unit})`]!, D.unit.x, D.letter.size) },
-                note === 'This shift' ? OWNER_LARGER.noteUnitBase : base,
+                base,
                 `(${f.unit})`,
                 { 'data-unit': r.key },
               )}
@@ -412,11 +421,11 @@ function Meter(props: OwnerMeterProps) {
                       OWNER_LARGER.note,
                     ),
                   },
-                  note === 'This shift' ? OWNER_LARGER.noteY : OWNER_LARGER.partialY,
+                  OWNER_LARGER.partialY,
                   note,
                   { 'data-part': 'energy-label' },
                 )}
-              <use href={`#${ghostId}`} />
+              <use href={`#${ghostRef(ghostId, at)}`} />
               <path
                 data-row={r.key}
                 data-text={f.text}
@@ -427,13 +436,13 @@ function Meter(props: OwnerMeterProps) {
                 strokeLinecap="round"
               />
               {points.map((cx) => (
-                // the picture's point; faceplate.css places it lower, and squares it below 128 px
+                // on the digits' lower line; faceplate.css holds its least size and squares it below 128 px
                 <g key={cx} transform={`translate(${cx} ${D.cells.y + D.cells.point.cy})`}>
                   <rect
                     className="om-point"
                     data-part="point"
                     x={-OWNER_LARGER.point.r}
-                    y={OWNER_LARGER.point.cy - D.cells.point.cy - OWNER_LARGER.point.r}
+                    y={FOOT - D.cells.point.cy - 2 * OWNER_LARGER.point.r}
                     width={2 * OWNER_LARGER.point.r}
                     height={2 * OWNER_LARGER.point.r}
                     rx={OWNER_LARGER.point.r}
