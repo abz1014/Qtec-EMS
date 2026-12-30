@@ -479,18 +479,29 @@ test.describe("the owner's meter", () => {
       all.map((e) => {
         const row = e.parentElement!.parentElement as unknown as SVGGElement;
         const lit = row.querySelector(':scope > [data-row]')!;
+        const litLeft = row.querySelector(':scope > [data-part="left"]')!;
         const unlit = document.querySelector(row.querySelector('use')!.getAttribute('href')!)!;
+        // the digits left of the point are moved by the style sheet, as far as the scale asks
+        const transform = getComputedStyle(litLeft).transform;
+        const shift = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
         // a segment is a line "M x y H x2" or "M x y V y2" drawn `half` thick to every side, its ends round
         const half = parseFloat(unlit.getAttribute('stroke-width')!) / 2;
         const boxes = [
-          ...`${lit.getAttribute('d')}${unlit.getAttribute('d')}`.matchAll(
-            /M([\d.-]+) ([\d.-]+)([HV])([\d.-]+)/g,
-          ),
-        ].map(([, x, y, way, to]) => ({
-          left: Number(x) - half,
-          right: (way === 'H' ? Number(to) : Number(x)) + half,
-          foot: (way === 'V' ? Number(to) : Number(y)) + half,
-        }));
+          [lit, 0],
+          [litLeft, shift],
+          [unlit.querySelector('path:not(.om-left)')!, 0],
+          [unlit.querySelector('path.om-left')!, shift],
+        ].flatMap(([path, dx]) =>
+          [
+            ...((path as Element).getAttribute('d') ?? '').matchAll(
+              /M([\d.-]+) ([\d.-]+)([HV])([\d.-]+)/g,
+            ),
+          ].map(([, x, y, way, to]) => ({
+            left: Number(x) + (dx as number) - half,
+            right: (way === 'H' ? Number(to) : Number(x)) + (dx as number) + half,
+            foot: (way === 'V' ? Number(to) : Number(y)) + half,
+          })),
+        );
         const m = row.getScreenCTM()!;
         const r = e.getBoundingClientRect();
         const [left, right] = [(r.left - m.e) / m.a, (r.right - m.e) / m.a];

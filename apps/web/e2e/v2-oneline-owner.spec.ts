@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ADVANCE_700, KERN_700, NOTE_500, WORD_600 } from '../src/design/faceplate/ownerWidths';
 import { proportions } from './support/ownerProportions';
+import { E2E_NOW } from './support/test';
 
 // The owner's meter on the diagram in every state, with long names and large and negative figures, and the printed
 // sheet. The states are set on the simulated site's own answers, so the page draws them as it would draw real ones.
@@ -154,7 +155,9 @@ const outside = (svg: Locator) =>
       const plate = m.querySelector('.dg-hit')!.getBoundingClientRect();
       const box = (e: Element) => e.getBoundingClientRect();
       // a name is cut to its room by the drawing; what is checked is what can be seen of it
-      for (const e of m.querySelectorAll('.fp text, .fp use, .fp path[data-row], .fp circle')) {
+      for (const e of m.querySelectorAll(
+        '.fp text, .fp use, .fp path[data-row], .fp path[data-part="left"], .fp circle',
+      )) {
         let r = box(e);
         // the box of a text is the font's whole line, and at the name's size the empty part above the capitals
         // stands over the plate: the name's top is that of its capitals, 0.69 of the size above the baseline
@@ -208,6 +211,8 @@ const words = (svg: Locator, id: string) =>
   }, id);
 
 async function staged(page: Page, plant: string) {
+  // the clock runs from the middle of a shift: early in a shift too little time has passed for "partial"
+  await page.clock.install({ time: E2E_NOW });
   await page.addInitScript(rewrite);
   await page.setViewportSize({ width: 1720, height: 900 });
   await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
@@ -312,6 +317,7 @@ test.describe('v2 one-line diagram, the owner’s meter on paper', () => {
   ] as const)
     test(`plant=${plant}: one A4 sheet with all ${meters} meters`, async ({ page }) => {
       await page.setViewportSize({ width: 1366, height: 768 });
+      await page.clock.setFixedTime(E2E_NOW);
       await page.goto(`/diagrams/one-line?ui=v2&plant=${plant}`);
       const svg = page.locator('.dg-ref .dg-svg > svg');
       await expect(svg.locator('.dg-meter[data-device]')).toHaveCount(meters);
