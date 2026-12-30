@@ -187,5 +187,11 @@ export const UNIT_600: Record<string, number> = {
   MW: 1868,
   kA: 1230,
   MWh: 2419,
+  '(kW)': 2167,
+  '(A)': 1306,
+  '(kWh)': 2760,
+  '(MW)': 2508,
+  '(kA)': 1864,
+  '(MWh)': 3101,
 };
 export const NOTE_500: Record<string, number> = { 'This shift': 4284, 'Shift, partial': 5660 };

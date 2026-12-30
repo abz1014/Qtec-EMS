@@ -110,7 +110,7 @@ export const OWNER_LARGER = {
    * stands where the picture he approved has it: a light row of the label panel must stay under its letters
    */
   noteY: 155,
-  /** the unit above "This shift" stands 2 higher than `noteBase`, so that their line boxes stay apart */
+  /** the letter above "This shift", with its unit, stands 2 higher than `noteBase`: their line boxes stay apart */
   noteUnitBase: 86,
   partialY: 147,
   /** the decimal point; `cy` within a row's digits, as `cells.point.cy` */
@@ -389,11 +389,16 @@ function Meter(props: OwnerMeterProps) {
               {i > 0 && (
                 <path d={D.row.line} stroke={D.row.lineStroke} strokeWidth={D.row.lineWidth} />
               )}
-              {text(D.letter, base, r.letter)}
+              {/* the owner's swap: the letter has the large size, the unit the letter's small one, in brackets */}
               {text(
-                { ...D.unit, size: labelSize(UNIT_600[f.unit]!, D.unit.x, OWNER_LARGER.unit) },
+                { ...D.letter, size: OWNER_LARGER.unit },
                 note === 'This shift' ? OWNER_LARGER.noteUnitBase : base,
-                f.unit,
+                r.letter,
+              )}
+              {text(
+                { ...D.unit, size: labelSize(UNIT_600[`(${f.unit})`]!, D.unit.x, D.letter.size) },
+                note === 'This shift' ? OWNER_LARGER.noteUnitBase : base,
+                `(${f.unit})`,
                 { 'data-unit': r.key },
               )}
               {note &&
