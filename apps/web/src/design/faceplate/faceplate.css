@@ -61,14 +61,14 @@
 }
 
 /* The decimal point of the owner's meter: 145.65 must never read like 14565. As large as in the picture he approved
-   (24 units of 1036 wide; a little less below 80 %, where 24 would run into the digits) and never under `--om-side`
-   screen pixels; round from 128 px of width, square below. It stands low, under the digits' feet, where no digit is
-   beside it. Lengths are in the drawing's units (8.09375 of them in one unit of the diagram). */
+   (24 units of 1036 wide; below 80 %, where 24 would run into the digits, down to 22.75 at 70 %) and never under
+   `--om-side` screen pixels; round from 128 px of width, square below. It stands low, under the digits' feet, where no
+   digit is beside it. Lengths are in the drawing's units (8.09375 of them in one unit of the diagram). */
 .om-point {
   --om-side: 1.8;
   --om-drop: 22;
   --om-size: max(
-    min(24px, 16px + var(--dg-scale, 1) * 10px),
+    min(24px, max(22.75px, 10px + var(--dg-scale, 1) * 17.5px)),
     var(--om-side) * 8.09375px / var(--dg-scale, 1)
   );
   /* inside the row's dark panel: never lower than 32 units below the zip's centre, foot included */
