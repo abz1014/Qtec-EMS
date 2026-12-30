@@ -316,8 +316,9 @@ const Diagram = memo(function Diagram({
   };
   /**
    * The total of a supply, over all its transformers: a line's main meter, else what hangs from it. The latter says
-   * nothing where another source shares the bus, nor for loose meters under solar or a generator (Setup does not say
-   * that it feeds them): then the whole total is a dash.
+   * nothing where another source shares the bus. Nor do meters that stand under the site say anything of solar or a
+   * generator (Setup does not say that it feeds them), the site's main meter drawn as its own included. Then the whole
+   * total is a dash.
    */
   const supplyKw = (s: HierarchyNode) => {
     const ids: string[] = [];
@@ -328,7 +329,7 @@ const Diagram = memo(function Diagram({
           const free = looseIds();
           return b.totalDeviceIds.some((id) => free.has(id));
         };
-        if (!b.incomerDeviceId && (shared || (supplyKind(s) !== 'utility' && loose())))
+        if ((!b.incomerDeviceId && shared) || (supplyKind(s) !== 'utility' && loose()))
           return fmtKwText(null);
         ids.push(...b.totalDeviceIds);
       }

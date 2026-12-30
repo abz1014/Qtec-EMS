@@ -1017,6 +1017,24 @@ describe('a source on a bus without a main meter', () => {
   });
 
   it.each(['solar', 'generator'] as const)(
+    "does not give a %s supply the reading of the site's own main meter as its total",
+    (type) => {
+      draw(
+        [site, supply('a'), supply('u'), meter('um', 'u', true), meter('sm', 'site', true)],
+        { a: type },
+        { 'd-um': on(20), 'd-sm': on(30) },
+      );
+      expect(title('dg-supply-a')).toBe('a: —');
+      expect(title('dg-supply-u')).toBe('u: 20.0 kW');
+    },
+  );
+
+  it("keeps the site's main meter as the total of a utility", () => {
+    draw([site, supply('u'), meter('sm', 'site', true)], {}, { 'd-sm': on(30) });
+    expect(title('dg-supply-u')).toBe('u: 30.0 kW');
+  });
+
+  it.each(['solar', 'generator'] as const)(
     'does not say that a %s supply without a main meter feeds the loose meters',
     (type) => {
       // solar and generator alone: each has its own bus, and the loose meter stands under the first
