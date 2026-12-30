@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { build, type Rollup } from 'vite';
+import { bundleOwnerMeter, shoot, worstPoint, type MeterShot } from './support/ownerMeter';
 
 // The decimal point of the small meter plates at every size the one-line page can show: 145.65 must never read
 // like 14565. Measured on the drawn pixels. The real plate component is bundled into an empty page, so that the
@@ -420,4 +421,133 @@ test('dashes have no point', async ({ page }) => {
   await open(page);
   await measure(page, { size: 's', scale: 1, dx: 0, dy: 0, kw: null, amps: 5.5, kwh: null });
   await expect(page.locator('.fp-point')).toHaveCount(1);
+});
+
+// The owner's one-line meter, held to what the small plate is held to above: the point's brightness, its place and,
+// near the smallest scale, every hundredth. How clearly it is told from the digits (the dip) is also measured in
+// v2-oneline-owner-meter.spec.ts, at its own scales; where the figures and scales here are not among them they stay.
+test.describe("the owner's meter", () => {
+  let draw: (page: Page) => Promise<void>;
+  test.beforeAll(async () => {
+    draw = await bundleOwnerMeter();
+  });
+
+  const shot = (scale: number, more: Partial<MeterShot> = {}): MeterShot => ({
+    which: 'owner',
+    width: 128 * scale,
+    kw: 145.65,
+    amps: 145.65,
+    kwh: 145.65,
+    ...more,
+  });
+
+  for (const [name, values] of OTHER.slice(0, 4))
+    test(`${name}: the point is as clear`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await draw(page);
+      for (const scale of [0.7, 0.86, 1]) {
+        const got = await worstPoint(page, shot(scale, values as Partial<MeterShot>));
+        console.log('owner', name, scale, JSON.stringify(got));
+        expect.soft(got.peak, `${scale} brightness`).toBeGreaterThanOrEqual(PEAK);
+        expect.soft(got.dip, `${scale} light between`).toBeLessThanOrEqual(DIP);
+      }
+    });
+
+  // between the scales above the point can be over the limit unseen: here every hundredth near the smallest
+  test('145.65 and long figures from 0.70 to 0.80 in steps of 0.01: the point is as clear', async ({
+    page,
+  }) => {
+    test.setTimeout(400_000);
+    await draw(page);
+    for (const [name, values] of [['145.65', {}], OTHER[0]!] as const)
+      for (let hundredth = 70; hundredth <= 80; hundredth += 1) {
+        const scale = hundredth / 100;
+        const got = await worstPoint(page, shot(scale, values as Partial<MeterShot>));
+        console.log('owner near 0.7', name, scale, JSON.stringify(got));
+        expect.soft(got.points, `${name} ${scale}: points`).toBeGreaterThan(0);
+        expect.soft(got.peak, `${name} ${scale} brightness`).toBeGreaterThanOrEqual(PEAK);
+        expect.soft(got.dip, `${name} ${scale} light between`).toBeLessThanOrEqual(DIP);
+      }
+  });
+
+  /**
+   * Each point against the digits drawn beside it, lit and unlit, all in its row's own units (1036 across): how far
+   * its lower edge is below theirs, and the dark left between it and the digit box on each side.
+   */
+  const ownerPoints = (page: Page) =>
+    page.locator('[data-part="point"]').evaluateAll((all) =>
+      all.map((e) => {
+        const row = e.parentElement!.parentElement as unknown as SVGGElement;
+        const lit = row.querySelector(':scope > [data-row]')!;
+        const litLeft = row.querySelector(':scope > [data-part="left"]')!;
+        const unlit = document.querySelector(row.querySelector('use')!.getAttribute('href')!)!;
+        // the digits left of the point are moved by the style sheet, as far as the scale asks
+        const transform = getComputedStyle(litLeft).transform;
+        const shift = transform === 'none' ? 0 : new DOMMatrix(transform).m41;
+        // a segment is a line "M x y H x2" or "M x y V y2" drawn `half` thick to every side, its ends round
+        const half = parseFloat(unlit.getAttribute('stroke-width')!) / 2;
+        const boxes = [
+          [lit, 0],
+          [litLeft, shift],
+          [unlit.querySelector('path:not(.om-left)')!, 0],
+          [unlit.querySelector('path.om-left')!, shift],
+        ].flatMap(([path, dx]) =>
+          [
+            ...((path as Element).getAttribute('d') ?? '').matchAll(
+              /M([\d.-]+) ([\d.-]+)([HV])([\d.-]+)/g,
+            ),
+          ].map(([, x, y, way, to]) => ({
+            left: Number(x) + (dx as number) - half,
+            right: (way === 'H' ? Number(to) : Number(x)) + (dx as number) + half,
+            foot: (way === 'V' ? Number(to) : Number(y)) + half,
+          })),
+        );
+        const m = row.getScreenCTM()!;
+        const r = e.getBoundingClientRect();
+        const [left, right] = [(r.left - m.e) / m.a, (r.right - m.e) / m.a];
+        const middle = (left + right) / 2;
+        const before = boxes.filter((s) => (s.left + s.right) / 2 < middle);
+        const after = boxes.filter((s) => (s.left + s.right) / 2 >= middle);
+        return {
+          width: r.width / m.a,
+          low: (r.bottom - m.f) / m.d - Math.max(...boxes.map((s) => s.foot)),
+          before: left - Math.max(...before.map((s) => s.right)),
+          after: Math.min(...after.map((s) => s.left)) - right,
+        };
+      }),
+    );
+
+  for (const media of ['screen', 'print'] as const)
+    test(`${media}: the point stands on the digits' lower line, in the gap, touching neither`, async ({
+      page,
+    }) => {
+      await draw(page);
+      await page.emulateMedia({ media });
+      for (const scale of [0.55, ...ALL_SCALES]) {
+        await shoot(page, shot(scale));
+        const got = await ownerPoints(page);
+        expect(got).toHaveLength(3);
+        for (const p of got) {
+          expect
+            .soft(Math.abs(p.low), `${scale}: lower edge against the digits'`)
+            .toBeLessThanOrEqual(0.5);
+          expect.soft(p.before, `${scale}: dark before the point`).toBeGreaterThan(0);
+          expect.soft(p.after, `${scale}: dark after the point`).toBeGreaterThan(0);
+          expect.soft(p.width, `${scale}: size`).toBeGreaterThanOrEqual(15 - 0.01);
+        }
+      }
+    });
+
+  test('dashes have no point', async ({ page }) => {
+    await draw(page);
+    await shoot(page, { which: 'owner', width: 128, kw: null, amps: 5.5, kwh: null } as never);
+    await expect(page.locator('[data-part="point"]')).toHaveCount(1);
+  });
+
+  test('one step below 0.7, for the record', async ({ page }) => {
+    test.setTimeout(120_000);
+    await draw(page);
+    for (const scale of [0.65, 0.6, 0.55])
+      console.log('owner below', scale, JSON.stringify(await worstPoint(page, shot(scale))));
+  });
 });
