@@ -71,6 +71,8 @@
 @media screen {
   .g-modal:has(.dg-sld-body) {
     overflow: auto;
+    /* a control reached with Tab does not stop under the head */
+    scroll-padding-top: 52px;
   }
   .g-modal:has(.dg-sld-body) > * {
     flex-shrink: 0;

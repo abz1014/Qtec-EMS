@@ -180,6 +180,118 @@ test.describe('v2 one-line diagram, the arrows of the voltage alarm box', () => 
     });
 });
 
+/** A maximized drawing of the 30-meter plant with alarms on two meters far apart. */
+async function maximized(page: Page, height: number) {
+  await page.setViewportSize({ width: 1366, height });
+  await page.goto('/diagrams/one-line?ui=v2&plant=30');
+  await expect(meters(page)).toHaveCount(30);
+  const near = await idOf(page, 'Grid Incomer');
+  const far = await idOf(page, 'Forklift Chargers');
+  await raise(page, near, 1);
+  await raise(page, far, 2);
+  await page.getByRole('button', { name: 'Maximize' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.dg-nav-cnt')).toContainText('of 2');
+  await page.waitForTimeout(1500);
+  return { dialog, near, far };
+}
+
+/** The dialog (not the drawing) scrolled to `top`; answers where it then stands. */
+const scrollDialog = (dialog: Locator, top: number) =>
+  dialog.evaluate(async (el, top) => {
+    const modal = el.closest('.g-modal') ?? el.querySelector('.g-modal') ?? el;
+    modal.scrollTop = top;
+    await new Promise((done) => setTimeout(done, 200));
+    return modal.scrollTop;
+  }, top);
+
+const dialogAt = (dialog: Locator) =>
+  dialog.evaluate((el) => (el.closest('.g-modal') ?? el.querySelector('.g-modal') ?? el).scrollTop);
+
+/** How far the element is below the head's lower edge (negative: under the head). */
+const belowHead = (target: Locator) =>
+  target.evaluate((el) => {
+    const head = el.closest('.g-modal')!.querySelector('.m-head')!.getBoundingClientRect();
+    return el.getBoundingClientRect().top - head.bottom;
+  });
+
+test.describe('v2 one-line diagram, maximized and scrolled down', () => {
+  for (const [height, down] of [
+    [768, 40],
+    [768, 100],
+    [768, 150],
+    [360, 40],
+    [360, 100],
+    [360, 150],
+  ] as const)
+    test(`at ${height}px, scrolled ${down}px: the arrows show the meter clear of the head`, async ({
+      page,
+    }) => {
+      const { dialog, near, far } = await maximized(page, height);
+      // the drawing stands at its other end each time, so that it has to scroll the meter in from that side
+      for (const [arrow, id, drawingAt] of [
+        [older(dialog), near, 1e5],
+        [newer(dialog), far, 0],
+      ] as const) {
+        await arrow.focus();
+        await dialog.locator('.dg-area').evaluate((a, y) => a.scrollTo(0, y), drawingAt);
+        expect(await scrollDialog(dialog, down)).toBe(down);
+        // by the keyboard: the arrow keeps the focus, also where the head hides it, and nothing scrolls for Enter
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(800);
+        await expect.poll(() => view(dialog, id)).toEqual(SEEN);
+        expect(
+          await belowHead(dialog.locator(`.dg-meter[data-device="${id}"]`)),
+        ).toBeGreaterThanOrEqual(-1);
+      }
+    });
+
+  for (const height of [768, 360])
+    test(`at ${height}px: where the drawing is at its end, the dialog scrolls for the arrow's meter`, async ({
+      page,
+    }) => {
+      // the arrow has the focus, the person has scrolled the dialog far down with the wheel and presses Enter:
+      // the drawing stands at its start and cannot bring its first row down
+      const { dialog, near } = await maximized(page, height);
+      await older(dialog).focus();
+      await dialog.locator('.dg-area').evaluate((a) => a.scrollTo(0, 0));
+      expect(await scrollDialog(dialog, 260)).toBe(260);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => view(dialog, near)).toEqual(SEEN);
+      expect(await dialogAt(dialog)).toBeLessThan(260);
+      expect(
+        await belowHead(dialog.locator(`.dg-meter[data-device="${near}"]`)),
+      ).toBeGreaterThanOrEqual(-1);
+    });
+
+  for (const height of [768, 360])
+    test(`at ${height}px: a plate reached with Shift+Tab does not stop under the head`, async ({
+      page,
+    }) => {
+      const { dialog } = await maximized(page, height);
+      // the last plate of the tab order, with its top just under the head
+      const last = dialog.locator('.dg-hit').last();
+      await last.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      const under = (await dialogAt(dialog)) + (await belowHead(last)) + 30;
+      await older(dialog).focus();
+      await scrollDialog(dialog, under);
+      expect(await belowHead(last)).toBeLessThan(0);
+      await page.keyboard.press('Shift+Tab');
+      await expect(last).toBeFocused();
+      await page.waitForTimeout(500);
+      expect(await belowHead(last)).toBeGreaterThanOrEqual(-1);
+      // and back from the table, step by step
+      await dialog.locator('.m-table th, .m-table td').first().click();
+      for (let i = 0; i < 12; i++) {
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(200);
+        const focused = page.locator(':focus');
+        const inDrawing = await focused.evaluate((el) => !!el.closest('.m-chart'));
+        if (inDrawing) expect(await belowHead(focused), `step ${i}`).toBeGreaterThanOrEqual(-1);
+      }
+    });
+});
+
 test.describe('v2 one-line diagram, alarm notes under the plates', () => {
   for (const plant of ['default', 'image', '20', '30'])
     for (const [w, h] of [

@@ -582,11 +582,12 @@ function showPlate(area: HTMLElement, plate: Element, top = -Infinity, bottom = 
 }
 
 /**
- * The meter an arrow asked for, in a low window where the page or the dialog scrolls as well as the drawing: the
- * drawing scrolls it into its part that is in the window, so that the arrow box does not move. What is then still
- * outside (the drawing is at its end) the page or the dialog scrolls, unless the box would not stay wholly in it.
+ * Where the page or the dialog scrolls as well as the drawing (a low window, "Maximize"): the drawing scrolls the
+ * plate into its part that is in the window and under neither the dialog's head nor the zoom buttons stuck there, so
+ * that the arrow box does not move. What is then still hidden (the drawing is at its end) the page or the dialog
+ * scrolls, unless that would take the arrow box out of it.
  */
-function showInWindow(area: HTMLElement, plate: Element, box: Element) {
+function showInWindow(area: HTMLElement, plate: Element, box?: Element) {
   let outer = area.parentElement;
   while (
     outer &&
@@ -596,15 +597,29 @@ function showInWindow(area: HTMLElement, plate: Element, box: Element) {
     )
   )
     outer = outer.parentElement;
-  const top = outer ? outer.getBoundingClientRect().top + outer.clientTop : 0;
   const scroller = outer ?? document.documentElement;
-  const bottom = top + scroller.clientHeight;
+  const edge = outer ? outer.getBoundingClientRect().top + outer.clientTop : 0;
+  const bottom = edge + scroller.clientHeight;
+  const head = outer?.querySelector(':scope > .m-head');
+  const top =
+    head && getComputedStyle(head).position === 'sticky'
+      ? Math.max(edge, head.getBoundingClientRect().bottom)
+      : edge;
   showPlate(area, plate, top, bottom);
-  const r = plate.getBoundingClientRect();
-  const b = box.getBoundingClientRect();
+  // the zoom buttons count only where they stand over this plate and there is room under them for it
+  const zoom = area.parentElement?.querySelector('.dg-zoom')?.getBoundingClientRect();
+  let r = plate.getBoundingClientRect();
+  const free =
+    zoom && zoom.left < r.right && zoom.right > r.left && zoom.bottom + r.height <= bottom
+      ? Math.max(top, zoom.bottom)
+      : top;
+  showPlate(area, plate, free, bottom);
+  r = plate.getBoundingClientRect();
   const by =
-    r.top < top ? r.top - top : r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : 0;
-  if (by && b.top - by >= top && b.bottom - by <= bottom) scroller.scrollTop += by;
+    r.top < free ? r.top - free : r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - free) : 0;
+  const b = box?.getBoundingClientRect();
+  if (by && (!b || (by < 0 ? b.bottom - by <= bottom : b.top - by >= top)))
+    scroller.scrollTop += by;
 }
 
 export interface OneLineProps {
@@ -923,7 +938,7 @@ export function OneLine({
     if (!id || !body.current) return;
     // the browser does not scroll to a plate that is partly in view; a mouse click must not move the drawing
     if (area.current && (e.target as Element).matches(':focus-visible'))
-      showPlate(area.current, e.target as Element);
+      showInWindow(area.current, e.target as Element);
     noteSeen();
     const r = (e.target as Element).getBoundingClientRect();
     clampTip(id, r.right + 8, r.top);
