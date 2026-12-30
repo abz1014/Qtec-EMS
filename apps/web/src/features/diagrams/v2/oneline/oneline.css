@@ -67,6 +67,36 @@
     min-height: 260px;
   }
 }
+/* "Maximize": the dialog stands outside `.dg-ref`, so its body hands the drawing a height here. The height is a
+   share of what the dialog has left, never the drawing's own size; the drawing gets most of it, the table scrolls */
+.g-modal:has(.dg-sld-body) > .m-chart {
+  display: flex;
+  flex: 4 1 0;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.g-modal:has(.dg-sld-body) > .m-table {
+  flex: 1 1 0;
+  min-height: 120px;
+}
+/* a low window: the dialog scrolls, the drawing keeps the card's least height and the table comes after it */
+@media screen and (max-height: 649px) {
+  .g-modal:has(.dg-sld-body) {
+    overflow: auto;
+  }
+  .g-modal:has(.dg-sld-body) > * {
+    flex-shrink: 0;
+  }
+  .g-modal:has(.dg-sld-body) > .m-chart {
+    flex: none;
+  }
+  .g-modal:has(.dg-sld-body) > .m-table {
+    flex: none;
+    min-height: 0;
+    max-height: 60vh;
+  }
+}
 /* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
 .dg-svg {
   display: block;
