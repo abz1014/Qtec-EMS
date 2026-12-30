@@ -5,8 +5,11 @@ import type { Locator } from '@playwright/test';
  * drawing's own, so no least size in px holds for them: each keeps the drawing's share of the plate's width, so
  * that nobody makes one part larger or smaller than the others. The 9 px rule holds for the letters outside.
  */
-/** The four word sizes, the only ones a version of the meter has changed: set them here, as OwnerMeter has them. */
-const WORDS = { name: 53, live: 32, unit: 48, note: 33 } as const;
+/**
+ * The four word sizes as [least, most] in the drawing's units, as OwnerMeter has them (version C: from the drawing's
+ * own size up to the largest; each word takes the most its room allows). The only sizes a version has changed.
+ */
+const WORDS = { name: [53, 91.3], live: [32, 55.1], unit: [48, 93.7], note: [33, 64.8] } as const;
 
 export const OWNER = {
   across: 1036,
@@ -27,9 +30,10 @@ export const proportions = (svg: Locator) =>
       const plate = m.querySelector('.dg-hit')!.getBoundingClientRect();
       /** A length on screen in the drawing's units. */
       const units = (px: number) => (px / plate.width) * d.across;
-      const hold = (what: string, got: number, want: number) => {
-        if (Math.abs(got - want) > want * 0.01)
-          faults.push(`${id}: ${what} is ${got.toFixed(1)} units, not ${want}`);
+      const hold = (what: string, got: number, want: number | readonly number[]) => {
+        const [least, most] = typeof want === 'number' ? [want, want] : [want[0]!, want[1]!];
+        if (got < least * 0.99 || got > most * 1.01)
+          faults.push(`${id}: ${what} is ${got.toFixed(1)} units, not ${least} to ${most}`);
       };
       hold('the plate, high', units(plate.height), (d.height / d.width) * d.across);
       let texts = 0;
