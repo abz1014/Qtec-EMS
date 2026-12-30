@@ -584,3 +584,113 @@ describe('a main meter directly under the site', () => {
     );
   });
 });
+
+/**
+ * Buses without a main meter, and areas: a utility (with or without a transformer) over an area in which an area
+ * stands, and one feeder under the utility or under a generator on the same bus. The area has its own meter or none.
+ */
+const FEEDER = ['0 V', '396 V', '0.6 V', 'lost'] as const;
+const AREA = ['396 V', '0 V', 'lost', 'none'] as const;
+const VOLTS = { '0 V': 0, '396 V': 396, '0.6 V': 0.6 } as const;
+const FEEDER_SHAPES = ['utility', 'utility with a transformer', 'utility and generator'] as const;
+
+function feederPlant(shape: (typeof FEEDER_SHAPES)[number], own: boolean): HierarchyResponse {
+  const tx = shape === 'utility with a transformer';
+  const top = tx ? 't' : 'u';
+  const specs: Spec[] = [
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply' },
+    ...(tx ? [{ id: 't', parent: 'u', kind: 'transformer' as const }] : []),
+    { id: 'a', parent: top, kind: 'area' },
+    ...(own ? [{ id: 'am', parent: 'a', kind: 'meter' as const, total: true }] : []),
+    { id: 'g1', parent: 'a', kind: 'meter' },
+    { id: 'b', parent: 'a', kind: 'area' },
+    { id: 'g2', parent: 'b', kind: 'meter' },
+  ];
+  if (shape === 'utility and generator') specs.push({ id: 'gen', parent: 'site', kind: 'supply' });
+  specs.push({
+    id: 'f',
+    parent: shape === 'utility and generator' ? 'gen' : top,
+    kind: 'meter',
+  });
+  const h = tree(specs);
+  return {
+    ...h,
+    nodes: h.nodes.map((n) => (n.id === 'gen' ? { ...n, supplyType: 'generator' as const } : n)),
+  };
+}
+
+/** What is said of the meters `averaged`, with `onIt` every meter on the bus or in the area. */
+function saidOf(averaged: string[], onIt: string[], live: LiveMap) {
+  const read = (ids: string[]) =>
+    ids.map((id) => live.get(id)).flatMap((m) => (m?.online ? [m.vll!] : []));
+  const values = read(averaged);
+  if (!values.length) return { volts: '—', hover: 'Bus voltage: no meter online' };
+  // 0 V, as written in whole volts, only where no meter on it reads as much as that
+  if (Math.round(volts(values)) === 0 && read(onIt).some((v) => Math.round(v) > 0))
+    return { volts: '—', hover: 'Bus voltage: not known' };
+  return { volts: String(Math.round(volts(values))), hover: said(values) };
+}
+
+describe('buses without a main meter, and areas', () => {
+  it.each(FEEDER_SHAPES)('%s', async (shape) => {
+    const bad: string[] = [];
+    const made = new Map<boolean, { model: OneLineModel; view: ReturnType<typeof render> }>();
+    let ran = 0;
+    for (const am of AREA)
+      for (const f of FEEDER)
+        for (const g1 of FEEDER)
+          for (const g2 of FEEDER) {
+            const states = { f, g1, g2, am };
+            const live = new Map<string, MeterLive>();
+            Object.entries(states).forEach(([id, state], i) => {
+              if (state === 'none') return;
+              const kw = 10 * 2 ** i;
+              live.set(
+                `d-${id}`,
+                state === 'lost' ? reading(false, 7777, 396) : reading(true, kw, VOLTS[state]),
+              );
+            });
+            const own = am !== 'none';
+            let drawing = made.get(own);
+            if (!drawing) {
+              const model = layoutOneLine(feederPlant(shape, own));
+              drawing = { model, view: render(diagram(model, live, false)) };
+              made.set(own, drawing);
+            } else drawing.view.rerender(diagram(drawing.model, live, false));
+            const { model, view } = drawing;
+            const q = (sel: string) => view.container.querySelector(sel);
+            const hover = (id: string) => q(`[data-testid="${id}"] > title`)?.textContent ?? null;
+            const fault = (what: string, got: unknown, want: unknown) => {
+              if (got !== want)
+                bad.push(
+                  `${Object.values(states).join(' | ')}: ${what}: ${String(got)}, expected ${String(want)}`,
+                );
+            };
+            fault('buses', model.groups.length, 1);
+            const bus = saidOf(['d-f', 'd-g1', 'd-g2'], ['d-f', 'd-g1', 'd-g2', 'd-am'], live);
+            // the area's own total wins over what is inside it
+            const sum = (own ? ['d-f', 'd-am'] : ['d-f', 'd-g1', 'd-g2'])
+              .map((id) => live.get(id)!)
+              .flatMap((m) => (m.online ? [m.kw!] : []));
+            const key = model.groups[0]!.key;
+            fault(
+              'title voltage',
+              / ([^ ]+) V$/.exec(q('.dg-busname')!.textContent!)?.[1],
+              bus.volts,
+            );
+            fault('bus hover', hover(`dg-bus-${key}`), `${bus.hover} · Sum: ${kwText(sum)}`);
+            fault(
+              'area a',
+              hover('dg-gv-a'),
+              saidOf(['d-g1', 'd-g2'], ['d-am', 'd-g1', 'd-g2'], live).hover,
+            );
+            fault('area b', hover('dg-gv-b'), saidOf(['d-g2'], ['d-g2'], live).hover);
+            ran += 1;
+            if (ran % PAUSE === 0) await breathe();
+          }
+    for (const d of made.values()) d.view.unmount();
+    expect(ran).toBe(AREA.length * FEEDER.length ** 3);
+    expect(bad.slice(0, 8), `${bad.length} faults`).toEqual([]);
+  });
+});

@@ -1235,3 +1235,48 @@ describe('a main meter at a fraction of a volt', () => {
     expect(title(`dg-bus-${model.groups[0]!.key}`)).toBe('Bus voltage: avg of 1 meter: 0.3 V');
   });
 });
+
+describe('a bus without a main meter, and an area, at 0 V', () => {
+  const plant = tree([
+    { id: 'site', parent: null, kind: 'site' },
+    { id: 'u', parent: 'site', kind: 'supply' },
+    { id: 't', parent: 'u', kind: 'transformer' },
+    { id: 'a', parent: 't', kind: 'area' },
+    { id: 'am', parent: 'a', kind: 'meter', total: true },
+    { id: 'f1', parent: 'a', kind: 'meter' },
+    { id: 'f2', parent: 'a', kind: 'meter' },
+    { id: 'f3', parent: 't', kind: 'meter' },
+  ]);
+  const said = (am: number, f: [number, number, number]) => {
+    const model = layoutOneLine(plant);
+    const live: LiveMap = new Map([
+      ['d-am', on(0, am)],
+      ['d-f1', on(0, f[0])],
+      ['d-f2', on(0, f[1])],
+      ['d-f3', on(0, f[2])],
+    ]);
+    live1(model, live);
+    return {
+      name: document.querySelector('.dg-busname')!.textContent,
+      bus: title(`dg-bus-${model.groups[0]!.key}`)!.split(' · ')[0],
+      area: title('dg-gv-a'),
+    };
+  };
+  const unknown = 'Bus voltage: not known';
+
+  it("does not say 0 V while the area's own meter reads 396 V", () => {
+    expect(said(396, [0, 0, 0])).toEqual({ name: 'Main bus, — V', bus: unknown, area: unknown });
+  });
+
+  it('does not say 0 V for feeders that average to nothing while one of them reads', () => {
+    expect(said(0, [0.6, 0, 0])).toEqual({ name: 'Main bus, — V', bus: unknown, area: unknown });
+  });
+
+  it('says 0 V when every meter reads 0', () => {
+    expect(said(0, [0, 0, 0])).toEqual({
+      name: 'Main LV bus, 0 V',
+      bus: 'Bus voltage: avg of 3 meters: 0.0 V',
+      area: 'Bus voltage: avg of 2 meters: 0.0 V',
+    });
+  });
+});

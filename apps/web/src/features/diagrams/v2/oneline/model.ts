@@ -107,12 +107,30 @@ export function busVoltage(ids: readonly string[], live: LiveMap): BusVoltage {
   return { value: n ? total / n : null, n };
 }
 
+/** Whether a voltage is written "0 V" where it is written in whole volts. */
+const writesZero = (v: number) => Math.round(v) === 0;
+
 /**
- * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none. A meter at exactly
- * 0 V is left out while another one reads something else. The bus is at 0 V only when EVERY source on it has a main
- * meter (`unmetered` counts those without one) that is online and reads 0, and no online meter among `others` (all
- * drawn below on this bus) shows a voltage; else it is not known (null): missing is never dead. The voltage of those
- * others is never used as the bus's. A voltage that would be written "0 V" (no decimals) counts as 0 in all this.
+ * The one rule for saying 0 V, on every bus and area. An average that is written "0 V" is given only while no meter
+ * among `onIt` (every meter drawn on the bus or in the area) reads a voltage; else it is not known (null with n > 0).
+ * Any other average is left as it is.
+ */
+export function zeroOnlyIfDead(b: BusVoltage, onIt: readonly string[], live: LiveMap): BusVoltage {
+  if (b.value === null || !writesZero(b.value)) return b;
+  const reads = onIt.some((id) => {
+    const v = onlineOf(live, id)?.vll;
+    return v != null && !writesZero(v);
+  });
+  return reads ? { value: null, n: b.n } : b;
+}
+
+/**
+ * Owner decision: the voltage of a bus from its MAIN meters leaves out a supply that shows none: a meter at exactly
+ * 0 V, while another one reads something else. A fraction of a volt is not an exact 0 and is not left out: beside
+ * others it pulls the average down (396, 396 and 0.3 give 264 V). Where the result would be written "0 V", it needs
+ * EVERY source on the bus to have a main meter (`unmetered` counts those without one) and every one of them online,
+ * and `zeroOnlyIfDead` over the main meters and `others` (all drawn below on the bus); else it is not known: missing
+ * is never dead. The voltage of those others is never used as the bus's.
  */
 export function mainsVoltage(
   ids: readonly string[],
@@ -120,18 +138,12 @@ export function mainsVoltage(
   unmetered = 0,
   others: readonly string[] = [],
 ): BusVoltage {
-  const writesZero = (v: number) => Math.round(v) === 0;
   const showing = ids.filter((id) => onlineOf(live, id)?.vll !== 0);
   const rest = busVoltage(showing, live);
   if (rest.value !== null && !writesZero(rest.value)) return rest;
   const all = busVoltage(ids, live);
-  const shows = (id: string) => {
-    const v = onlineOf(live, id)?.vll;
-    return v != null && !writesZero(v);
-  };
-  const dead = !unmetered && all.n === new Set(ids).size && !ids.some(shows) && !others.some(shows);
-  if (!dead) return { value: null, n: all.n };
-  return rest.n ? rest : all;
+  if (unmetered || all.n < new Set(ids).size) return { value: null, n: all.n };
+  return zeroOnlyIfDead(rest.n ? rest : all, [...ids, ...others], live);
 }
 
 export const fmtKwText = (v: number | null): string => (v === null ? '—' : `${fmtNumber(v, 1)} kW`);

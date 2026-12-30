@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   busTitle,
   busVoltage,
+  zeroOnlyIfDead,
   mainsVoltage,
   liveMapOf,
   meterBadgesAd3,
@@ -49,6 +50,25 @@ describe('sumKw / busVoltage', () => {
     expect(busTitle(busVoltage(['a'], l))).toBe('Bus voltage: avg of 1 meter');
     expect(busVoltage(['c'], l)).toEqual({ value: null, n: 0 });
     expect(busTitle(busVoltage(['c'], l))).toBe('Bus voltage: no meter online');
+  });
+});
+
+describe('zeroOnlyIfDead', () => {
+  const meters = { a: on(0, 0), b: on(0, 0), up: on(0, 0.6), tiny: on(0, 0.3), v: on(0, 396) };
+  const all = { ...meters, gone: off };
+  const of = (avg: string[], onIt: string[]) =>
+    zeroOnlyIfDead(busVoltage(avg, live(all)), onIt, live(all));
+
+  it('gives no value where the average is written 0 and a meter on it reads a voltage', () => {
+    expect(of(['a', 'b'], ['a', 'b', 'v'])).toEqual({ value: null, n: 2 });
+    // 0.15 on average: written "0 V" in a title
+    expect(of(['up', 'a', 'b', 'a2'], ['up', 'a', 'b'])).toEqual({ value: null, n: 3 });
+  });
+
+  it('keeps 0 V where nothing on it reads a voltage, and every other average', () => {
+    expect(of(['a', 'b'], ['a', 'b', 'tiny', 'gone'])).toEqual({ value: 0, n: 2 });
+    expect(of(['a', 'v'], ['a', 'v'])).toEqual({ value: 198, n: 2 });
+    expect(of(['gone'], ['gone', 'v'])).toEqual({ value: null, n: 0 });
   });
 });
 

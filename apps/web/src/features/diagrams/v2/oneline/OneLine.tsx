@@ -48,6 +48,7 @@ import {
   busTitle,
   busVoltage,
   mainsVoltage,
+  zeroOnlyIfDead,
   fmtKwText,
   fmtVoltText,
   sinceText,
@@ -419,6 +420,12 @@ const Diagram = memo(function Diagram({
     );
   };
 
+  /** An area's own meter and every meter inside it. */
+  const metersIn = (n: OlItem['node']): string[] => [
+    ...(n.deviceId ? [n.deviceId] : []),
+    ...n.children.flatMap(metersIn),
+  ];
+
   // drops
   const drop = (it: OlItem) => {
     const n = it.node;
@@ -462,7 +469,7 @@ const Diagram = memo(function Diagram({
           `dg-gv-${it.id}`,
           single ? null : `M${it.busX1} ${it.busY}H${it.busX2}`,
           single ? `M${cx} ${from}V${it.busY}` : `M${it.busX1 - 8} ${it.busY}H${it.busX2 + 8}`,
-          volts(busVoltage(it.busDeviceIds, live)),
+          volts(zeroOnlyIfDead(busVoltage(it.busDeviceIds, live), metersIn(it.node), live)),
           wiresOf(it.id),
         )}
       </g>
@@ -476,11 +483,11 @@ const Diagram = memo(function Diagram({
       ? mains
       : g.branches.flatMap((b) => b.roots.flatMap((r) => r.busDeviceIds));
     const unmetered = g.branches.filter((b) => b.supply && !b.incomerDeviceId).length;
-    // every meter drawn below on this bus, inside areas too: one that shows voltage forbids "0 V"
-    const below = g.items.flatMap((it) => (it.node.deviceId ? [it.node.deviceId] : []));
+    // every meter drawn on this bus, inside areas too: one that shows voltage forbids "0 V"
+    const onIt = g.items.flatMap((it) => (it.node.deviceId ? [it.node.deviceId] : []));
     const busV = mains.length
-      ? mainsVoltage(mains, live, unmetered, below)
-      : busVoltage(onBus, live);
+      ? mainsVoltage(mains, live, unmetered, onIt)
+      : zeroOnlyIfDead(busVoltage(onBus, live), onIt, live);
     // without a main meter's plate the hover text has the sum too
     const sum = mains.length ? '' : ` · Sum: ${kwOf(g.branches.flatMap((b) => b.totalDeviceIds))}`;
     return (
