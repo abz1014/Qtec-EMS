@@ -1755,52 +1755,31 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
 });
 
 /**
- * Printed from a normal window. page.pdf keeps the drawing that was chosen on screen and lays the page out at A4
- * (96 px to the inch), so the test holds the card's resize observer, takes the print styles and the A4 size, and
- * reads the positions. The counts are the meters wholly on the page now. "main" is the count before the larger
- * pictures and plates, where that was higher.
+ * Printed from a normal window: the whole diagram on one page. page.pdf keeps the drawing that was chosen on
+ * screen (no resize observer runs) and lays it out at the paper's size at 96 px to the inch, so the test holds
+ * the card's resize observer, takes the print styles and the A4 size, and reads the positions. Then two real
+ * PDFs: the page's own size (landscape) and the size chosen in the dialog.
  */
 test.describe('v2 one-line diagram, printed on A4', () => {
   const PAGES = { portrait: [794, 1123], landscape: [1123, 794] } as const;
-  const PLANTS = ['default', 'image', '20', '30'] as const;
-  const reached = [
-    {
-      window: [1920, 1080],
-      portrait: [
-        1, // main: 2; with the owner
-        2, // main: 4; with the owner
-        6, // main: 7; with the owner
-        9,
-      ],
-      landscape: [
-        0, // main: 2; with the owner
-        3, // main: 5; with the owner
-        6, // main: 13; with the owner
-        13,
-      ],
-    },
-    {
-      window: [1366, 768],
-      portrait: [
-        3,
-        3, // main: 5; with the owner
-        9,
-        13,
-      ],
-      landscape: [
-        3,
-        5, // main: 6; with the owner
-        10, // main: 13; with the owner
-        13,
-      ],
-    },
-  ] as const;
+  const METERS = { default: 3, image: 7, '20': 20, '30': 30 } as const;
+  /** The sheets of a PDF: how many, and whether the first is wider than high. */
+  const sheets = (pdf: Buffer) => {
+    const text = pdf.toString('latin1');
+    const box = /\/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)/.exec(text)!;
+    return {
+      pages: text.match(/\/Type\s*\/Page\b/g)!.length,
+      wide: Number(box[1]) > Number(box[2]),
+    };
+  };
 
-  for (const from of reached)
+  for (const [w, h] of [
+    [1920, 1080],
+    [1366, 768],
+  ] as const)
     for (const way of ['portrait', 'landscape'] as const)
-      for (const [i, plant] of PLANTS.entries()) {
-        const [w, h] = from.window;
-        test(`plant=${plant}, ${way}, from ${w}px: the meters on the page`, async ({ page }) => {
+      for (const [plant, meters] of Object.entries(METERS)) {
+        test(`plant=${plant}, ${way}, from ${w}px: all of it on one page`, async ({ page }) => {
           await page.addInitScript(() => {
             const Real = window.ResizeObserver;
             window.ResizeObserver = class extends Real {
@@ -1812,15 +1791,15 @@ test.describe('v2 one-line diagram, printed on A4', () => {
             };
           });
           await page.setViewportSize({ width: w, height: h });
-          await page.goto(
-            `/diagrams/one-line?ui=v2${plant === 'default' ? '' : `&plant=${plant}`}`,
-          );
+          if (plant === 'default') await atNoteTime(page);
+          await page.goto(addressOf(plant));
+          if (plant === 'default') await expect(page.getByTestId('held-note')).toBeVisible();
           await settled(oneLine(page));
           await page.evaluate(() => (document.body.dataset.printing = 'yes'));
           await page.emulateMedia({ media: 'print' });
           const [width, height] = PAGES[way];
           await page.setViewportSize({ width, height });
-          const onPage = () =>
+          const read = () =>
             page.evaluate(() => {
               /** The part of the page an element can be seen in: the window, cut by every box that clips. */
               const seenIn = (el: Element) => {
@@ -1836,7 +1815,7 @@ test.describe('v2 one-line diagram, printed on A4', () => {
                 }
                 return v;
               };
-              return [...document.querySelectorAll('.dg-meter .dg-hit')].filter((el) => {
+              const whole = (el: Element) => {
                 const r = el.getBoundingClientRect();
                 const v = seenIn(el);
                 return (
@@ -1845,13 +1824,74 @@ test.describe('v2 one-line diagram, printed on A4', () => {
                   r.right <= v.right + 0.5 &&
                   r.bottom <= v.bottom + 0.5
                 );
-              }).length;
+              };
+              const all = (q: string) => [...document.querySelectorAll(q)];
+              const drawn = all('.dg-svg .dg-t, .dg-svg .dg-eq, .dg-svg .dg-hit');
+              const lines = all('.dg-ref .dg-foot, .dg-ref .held-note, .dg-ref .dg-nav');
+              const nav = document.querySelector('.dg-ref .dg-nav')!.getBoundingClientRect();
+              const foot = document.querySelector('.dg-ref .dg-foot')!.getBoundingClientRect();
+              const last = document.querySelector('.dg-foot > span:last-child')!;
+              return {
+                meters: all('.dg-meter .dg-hit').filter(whole).length,
+                cut: [...drawn, ...lines].filter((e) => !whole(e)).length,
+                underBox: drawn.filter((e) => {
+                  const r = e.getBoundingClientRect();
+                  return (
+                    r.left < nav.right - 0.5 &&
+                    r.right > nav.left + 0.5 &&
+                    r.top < nav.bottom - 0.5 &&
+                    r.bottom > nav.top + 0.5
+                  );
+                }).length,
+                underFoot: drawn.filter((e) => e.getBoundingClientRect().bottom > foot.top + 0.5)
+                  .length,
+                footCut: last.scrollWidth - last.clientWidth,
+              };
             });
-          await expect.poll(onPage).toBeGreaterThanOrEqual(from[way][i]!);
-          // the card does not cut its drawing: only the page's own boxes do
+          await expect
+            .poll(read)
+            .toEqual({ meters, cut: 0, underBox: 0, underFoot: 0, footCut: 0 });
+          // the card does not cut its drawing
           await expect(page.locator('.dg-area')).toHaveCSS('overflow', 'visible');
+          const paper = { format: 'A4', landscape: way === 'landscape', printBackground: true };
+          expect(sheets(await page.pdf({ ...paper, preferCSSPageSize: true }))).toEqual({
+            pages: 1,
+            wide: true,
+          });
+          // a portrait paper chosen in the dialog: Chrome still turns it, as the page asks
+          expect(sheets(await page.pdf(paper))).toEqual({ pages: 1, wide: true });
         });
       }
+});
+
+// the Reports screens leave print rules behind, loaded for the rest of the visit
+test('printed after "What\'s New" was open: all of the diagram on one page', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(addressOf('30'));
+  await settled(oneLine(page));
+  await page.locator('#topbar a', { hasText: /what's new/i }).click();
+  await expect(page.locator('.dg-ref')).toHaveCount(0);
+  await page.locator('#topbar a', { hasText: /diagrams/i }).click();
+  await settled(oneLine(page));
+  const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true });
+  expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)).toHaveLength(1);
+  // the reports' own rules give the sheet a 12 mm margin
+  await page.emulateMedia({ media: 'print' });
+  await page.setViewportSize({ width: 1032, height: 703 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const area = document.querySelector('.dg-area')!.getBoundingClientRect();
+        const svg = document.querySelector('.dg-svg > svg')!.getBoundingClientRect();
+        const foot = document.querySelector('.dg-foot')!.getBoundingClientRect();
+        return {
+          drawn: svg.height > 200,
+          inCard: svg.bottom <= area.bottom + 0.5 && svg.right <= area.right + 0.5,
+          onPage: foot.bottom <= innerHeight + 0.5,
+        };
+      }),
+    )
+    .toEqual({ drawn: true, inCard: true, onPage: true });
 });
 
 test.describe('v2 one-line diagram, low window and print', () => {

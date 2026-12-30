@@ -65,34 +65,56 @@
     min-height: 260px;
   }
 }
-/* "Maximize": the dialog stands outside `.dg-ref`, so its body hands the drawing a height here. The height is a
-   share of what the dialog has left, never the drawing's own size; the drawing gets most of it, the table scrolls */
-.g-modal:has(.dg-sld-body) > .m-chart {
-  display: flex;
-  flex: 4 1 0;
-  flex-direction: column;
-  min-height: 0;
-  padding: 0;
-}
-.g-modal:has(.dg-sld-body) > .m-table {
-  flex: 1 1 0;
-  min-height: 120px;
-}
-/* a low window: the dialog scrolls, the drawing keeps the card's least height and the table comes after it */
-@media screen and (max-height: 649px) {
+/* "Maximize": the dialog stands outside `.dg-ref`, so its body hands the drawing a height here. The drawing's part
+   is the whole window under the head and the table comes after it; the dialog scrolls. The height comes from the
+   dialog, never from the drawing */
+@media screen {
   .g-modal:has(.dg-sld-body) {
     overflow: auto;
   }
   .g-modal:has(.dg-sld-body) > * {
     flex-shrink: 0;
   }
+  /* "Download CSV" and "Close" stay while the dialog scrolls; a fixed height, which the drawing's part counts on */
+  .g-modal:has(.dg-sld-body) > .m-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    box-sizing: border-box;
+    height: 52px;
+    padding-top: 10px;
+    background: #fff;
+  }
   .g-modal:has(.dg-sld-body) > .m-chart {
-    flex: none;
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    min-height: calc(100% - 52px);
+    padding: 0;
+  }
+  .g-modal:has(.dg-sld-body) .dg-area {
+    min-height: 260px;
+  }
+  /* the zoom buttons stay under the head for as long as the drawing is there; no wider than the buttons, so that
+     the alarm box beside them is free */
+  .g-modal:has(.dg-sld-body) .dg-zoom {
+    position: sticky;
+    top: 52px;
+    z-index: 4;
+    align-self: flex-start;
+    border-radius: var(--r-sm);
+    background: #fff;
+    box-shadow: 0 1px 5px rgb(0 0 0 / 0.18);
+  }
+  /* the line under the drawing passes over the zoom buttons as the drawing leaves, not under them */
+  .g-modal:has(.dg-sld-body) .dg-foot {
+    position: relative;
+    z-index: 5;
+    background: #fff;
   }
   .g-modal:has(.dg-sld-body) > .m-table {
-    flex: none;
+    flex: 0 0 auto;
     min-height: 0;
-    max-height: 60vh;
   }
 }
 /* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
@@ -108,13 +130,47 @@
 .dg-svg svg {
   display: block;
 }
-/* print: the card does not clip its drawing, which keeps its full size */
+/* print: the whole diagram on one landscape page. The page is one window high, so the drawing is shrunk (or grown)
+   into what its card has free, and none of it is cut off. The named page counts only while this page is shown */
+@page oneline {
+  size: landscape;
+}
 @media print {
+  body:has(.dg-ref) {
+    page: oneline;
+  }
   .dg-area {
-    /* fills the card as before (the drawing stays in its middle), and is never lower than the drawing */
-    flex: 1 0 auto;
-    contain: none;
+    flex: 1 1 0;
     overflow: visible;
+  }
+  .dg-svg {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+  }
+  .dg-svg > svg {
+    width: 100%;
+    height: 100%;
+  }
+  /* "Maximize" may be open: the card behind it, which holds the same diagram, is what prints */
+  .g-overlay:has(.dg-sld-body) {
+    display: none;
+  }
+  /* the Reports screens, once opened, leave print rules behind that let every box take the height of what is in
+     it: here the boxes keep the page's height, from which the drawing takes its own */
+  html body:has(.dg-ref) .ems-v2,
+  html body:has(.dg-ref) #app {
+    height: 100vh !important;
+  }
+  html body:has(.dg-ref) #app {
+    display: flex !important;
+  }
+  html body:has(.dg-ref) #body {
+    display: flex !important;
+  }
+  html body:has(.dg-ref) .view {
+    display: flex !important;
+    height: 100% !important;
   }
 }
 .dg-foot {
@@ -133,6 +189,15 @@
 .dg-foot > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* on paper the line wraps and is not cut short */
+@media print {
+  .dg-foot {
+    white-space: normal;
+  }
+  .dg-foot > span:last-child {
+    overflow: visible;
+  }
 }
 .dg-key {
   display: flex;
@@ -352,6 +417,34 @@ svg[data-plate='l'] .dg-bus {
   text-overflow: ellipsis;
 }
 
+/* on paper the box is one line of its own above the drawing, so that it covers nothing; its buttons are left out */
+@media print {
+  .dg-nav,
+  .dg-nav.flow {
+    position: static;
+    order: -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: 0 12px;
+    width: auto;
+    margin: 0 0 2px;
+  }
+  .dg-nav-row,
+  .dg-nav-cnt,
+  .dg-nav-who {
+    margin: 0;
+  }
+  .dg-nav-btn {
+    display: none;
+  }
+  .dg-nav-time {
+    border: 0;
+    background: none;
+  }
+}
+
 /* tooltip */
 .dg-tip {
   display: none;
@@ -398,14 +491,8 @@ svg[data-plate='l'] .dg-bus {
 .dg-ref > .gadget {
   flex: 1;
 }
-/* a low window, and paper: the card grows with what is in it. These stand after the rule above, which would
-   else win */
+/* a low window: the card grows with what is in it. This stands after the rule above, which would else win */
 @media screen and (max-height: 649px) {
-  .dg-ref > .gadget {
-    flex: 1 0 auto;
-  }
-}
-@media print {
   .dg-ref > .gadget {
     flex: 1 0 auto;
   }

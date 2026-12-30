@@ -15,8 +15,8 @@ const WINDOWS = [
   [1280, 600],
   [844, 390],
 ] as const;
-/** Below this height the dialog scrolls and the drawing keeps the card's least height. */
-const LOW = 650;
+/** The least height of the drawing, in every window. */
+const LEAST = 260;
 
 // a browser of its own: the headless one hides every scroll bar unless told not to
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
@@ -66,6 +66,62 @@ const hidden = (dialog: Locator) =>
     }
     return { meters: meters.length, faults };
   });
+
+/**
+ * As the dialog opens: the drawing's part is the whole window under the head, the table comes after it. The
+ * figures are in px: what the part lacks to fill the window, and how much of the table already shows.
+ */
+const filled = (dialog: Locator) =>
+  dialog.evaluate((el) => {
+    const modal = el.querySelector('.g-modal') ?? el.closest('.g-modal') ?? el;
+    const head = modal.querySelector('.m-head')!.getBoundingClientRect();
+    const chart = modal.querySelector('.m-chart')!.getBoundingClientRect();
+    const table = modal.querySelector('.m-table')!.getBoundingClientRect();
+    const bottom = modal.getBoundingClientRect().bottom;
+    return {
+      short: Math.max(0, Math.round(bottom - chart.bottom)),
+      under: Math.max(0, Math.round(head.bottom - chart.top)),
+      table: Math.max(0, Math.round(bottom - table.top)),
+    };
+  });
+
+/** Scrolled to the end: the head and its two buttons are still there, and nothing of the table is cut. */
+const atEnd = (dialog: Locator) =>
+  dialog.evaluate((el) => {
+    const modal = el.querySelector('.g-modal') ?? el.closest('.g-modal') ?? el;
+    modal.scrollTop = modal.scrollHeight;
+    const top = modal.getBoundingClientRect().top;
+    const head = modal.querySelector('.m-head')!.getBoundingClientRect();
+    const table = modal.querySelector('.m-table')!;
+    const reach = [...modal.querySelectorAll('.m-head button')].every((b) => {
+      const r = b.getBoundingClientRect();
+      return b.contains(
+        document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) as Node,
+      );
+    });
+    const result = {
+      headAtTop: Math.abs(head.top - top - modal.clientTop) <= 1,
+      buttons: reach,
+      tableCut: table.scrollHeight - table.clientHeight,
+      tableBelow: Math.max(
+        0,
+        Math.round(table.getBoundingClientRect().bottom - modal.getBoundingClientRect().bottom),
+      ),
+    };
+    modal.scrollTop = 0;
+    return result;
+  });
+
+/** The zoom buttons as they stand now: all of them on top, where a click would reach them. */
+const zoomSeen = (dialog: Locator) =>
+  dialog.evaluate((el) =>
+    [...el.querySelectorAll('.dg-zoom button')].every((b) => {
+      const r = b.getBoundingClientRect();
+      return b.contains(
+        document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) as Node,
+      );
+    }),
+  );
 
 /** The line under the drawing: in the drawing's own part of the dialog, and nothing over it. */
 const foot = (dialog: Locator) =>
@@ -151,9 +207,39 @@ test.describe('v2 one-line diagram, maximized', () => {
         const svg = dialog.locator('.dg-svg > svg');
         await expect(svg.locator('.dg-meter').first()).toBeAttached();
         const height = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().height);
-        const least = h < LOW ? 260 : 0.4 * (await height(dialog.locator('.g-modal')));
-        await expect.poll(() => height(area)).toBeGreaterThanOrEqual(least - 0.5);
+        await expect.poll(() => height(area)).toBeGreaterThanOrEqual(LEAST - 0.5);
         await rest(svg);
+        // the drawing has the window, less the head, the zoom buttons and the lines under it
+        expect(await filled(dialog)).toEqual({ short: 0, under: 0, table: 0 });
+        // the head, the zoom buttons, the two lines under the drawing (the held note is one of them)
+        const others = 160;
+        expect(await height(area)).toBeGreaterThanOrEqual(
+          Math.max(LEAST, (await height(dialog.locator('.g-modal'))) - others) - 0.5,
+        );
+        expect(await atEnd(dialog)).toEqual({
+          headAtTop: true,
+          buttons: true,
+          tableCut: 0,
+          tableBelow: 0,
+        });
+        // the drawing moved up to its last line: its zoom buttons stay with it, under the head
+        await dialog.locator('.dg-foot').evaluate((e) => e.scrollIntoView({ block: 'end' }));
+        expect(await zoomSeen(dialog), 'zoom buttons').toBe(true);
+        // and on, until the line under the drawing comes up to the head: the zoom buttons do not lie over it
+        const covered = await dialog.locator('.dg-foot').evaluate((line) => {
+          const modal = line.closest('.g-modal')!;
+          const head = modal.querySelector('.m-head')!.getBoundingClientRect();
+          modal.scrollTop += line.getBoundingClientRect().top - head.bottom;
+          const r = line.getBoundingClientRect();
+          return [0.02, 0.1, 0.5].filter(
+            (at) =>
+              !line.contains(
+                document.elementFromPoint(r.left + r.width * at, r.top + r.height / 2),
+              ),
+          );
+        });
+        expect(covered, 'the line under the drawing').toEqual([]);
+        await dialog.locator('.g-modal').evaluate((e) => (e.scrollTop = 0));
 
         const seen = await hidden(dialog);
         expect(seen.meters).toBeGreaterThan(0);
@@ -170,8 +256,8 @@ test.describe('v2 one-line diagram, maximized', () => {
         await expect.poll(width).toBeGreaterThan(whole);
         await fit.click();
         await expect(fit).toHaveAttribute('aria-pressed', 'true');
-        // as in the card, "Fit" after a zoom may come out a little under the first fit, never over it
-        await expect.poll(width).toBeLessThanOrEqual(fitted + 0.5);
+        // as in the card, "Fit" after a zoom may differ from the first fit by a scroll bar's worth
+        await expect.poll(width).toBeLessThanOrEqual(fitted * 1.05);
         expect(await width()).toBeGreaterThan(fitted * 0.95);
 
         const row = dialog.locator('.m-tbl tbody tr').first();
@@ -238,34 +324,42 @@ const tableEnd = (dialog: Locator) =>
     };
   });
 
-test.describe('v2 one-line diagram, maximized in a low window', () => {
-  for (const plant of ['default', '30'] as const)
-    test(`${plant} at 844x390: the wheel alone reaches the end of the table`, async ({ page }) => {
-      await page.setViewportSize({ width: 844, height: 390 });
-      await page.goto(PLANTS[plant]);
-      await expect(page.locator('.dg-ref .dg-meter').first()).toBeAttached();
-      await page.getByRole('button', { name: 'Maximize' }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog.locator('.dg-meter').first()).toBeAttached();
-      await expect(dialog.locator('.m-tbl tbody tr').first()).toBeAttached();
-      await rest(dialog.locator('.dg-svg > svg'));
-      // as a person does: the pointer in the middle of the window, over the drawing, and the wheel turned
-      // until it stops (the drawing scrolls first, then the dialog)
-      await page.mouse.move(422, 195);
-      await wheelDown(page);
-      // then the pointer on what now shows of the table, and on with the wheel
-      const table = (await dialog.locator('.m-table').boundingBox())!;
-      const [from, to] = [Math.max(table.y, 0), Math.min(table.y + table.height, 370)];
-      if (from < to) {
-        await page.mouse.move(422, (from + to) / 2);
+/** Opens "Maximize" and waits for the drawing to rest. */
+async function maximize(page: Page, url: string) {
+  await page.goto(url);
+  await expect(page.locator('.dg-ref .dg-meter').first()).toBeAttached();
+  await page.getByRole('button', { name: 'Maximize' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('.dg-meter').first()).toBeAttached();
+  await expect(dialog.locator('.m-tbl tbody tr').first()).toBeAttached();
+  await rest(dialog.locator('.dg-svg > svg'));
+  return dialog;
+}
+
+const END = {
+  lastRowInside: true,
+  lastRowSeen: true,
+  tableEndInside: true,
+  tableEndSeen: true,
+  rowsBelow: 0,
+};
+
+test.describe('v2 one-line diagram, maximized, the wheel', () => {
+  for (const [w, h] of [
+    [1920, 1080],
+    [1366, 768],
+    [844, 390],
+  ] as const)
+    for (const plant of ['default', '30'] as const)
+      test(`${plant} at ${w}x${h}: the wheel over the drawing reaches the end of the table`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: w, height: h });
+        const dialog = await maximize(page, PLANTS[plant]);
+        // as a person does: the pointer over the drawing and the wheel turned until it stops; the pointer stays
+        const area = (await dialog.locator('.dg-area').boundingBox())!;
+        await page.mouse.move(w / 2, Math.min(area.y + area.height / 2, h - 30));
         await wheelDown(page);
-      }
-      expect(await tableEnd(dialog)).toEqual({
-        lastRowInside: true,
-        lastRowSeen: true,
-        tableEndInside: true,
-        tableEndSeen: true,
-        rowsBelow: 0,
+        expect(await tableEnd(dialog)).toEqual(END);
       });
-    });
 });
