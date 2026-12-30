@@ -66,29 +66,22 @@
   text-rendering: geometricPrecision;
 }
 
-/* The decimal point of the owner's meter: 145.65 must never read like 14565. As large as in the picture he approved
-   (24 units of 1036 wide; below 80 %, where 24 would run into the digits, down to 22.75 at 70 %) and never under
-   `--om-side` screen pixels; round from 128 px of width, square below. It stands low, under the digits' feet, where no
-   digit is beside it. Lengths are in the drawing's units (8.09375 of them in one unit of the diagram). */
+/* The decimal point of the owner's meter: 145.65 must never read like 14565. As on a seven-segment display it stands
+   on the digits' lower line, in a gap widened for it: 15 units of 1036 wide, and never under 1.6 screen pixels;
+   round from 128 px of width, square below. 8.09375 of the drawing's units are one unit of the diagram. */
 .om-point {
-  --om-side: 1.8;
-  --om-drop: 22;
-  --om-size: max(
-    min(24px, max(22.75px, 10px + var(--dg-scale, 1) * 17.5px)),
-    var(--om-side) * 8.09375px / var(--dg-scale, 1)
-  );
-  /* inside the row's dark panel: never lower than 32 units below the zip's centre, foot included */
-  --om-y: min(var(--om-drop) * 1px, 32px - var(--om-size) / 2);
+  --om-size: max(15px, 1.6 * 8.09375px / var(--dg-scale, 1));
   width: var(--om-size);
   height: var(--om-size);
   x: calc(var(--om-size) / -2);
-  y: calc(var(--om-y) - var(--om-size) / 2);
+  /* 5.5 units below the zip's centre is the digits' lower edge */
+  y: calc(5.5px - var(--om-size));
   rx: calc(var(--om-size) / 2 * max(0, min(1, (var(--dg-scale, 1) - 0.99) * 100)));
 }
-/* On paper the screen's scale says nothing: the picture's size and shape. */
+/* On paper the screen's scale says nothing: the drawing's size and shape. */
 @media print {
   .om-point {
-    --om-size: 24px;
-    rx: 12px;
+    --om-size: 15px;
+    rx: 7.5px;
   }
 }
