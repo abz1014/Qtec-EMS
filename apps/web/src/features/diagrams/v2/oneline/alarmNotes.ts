@@ -136,12 +136,34 @@ export function alarmNotes(lead: NoteLead): string[] {
     // no priority word: "Low alarm" would read as a direction, and the badge already shows H, M or L
     forms.push(`Alarm${seen}${more}`, `Alarm${more}`, 'Alarm');
   }
-  // only what is narrower than the one before can ever be chosen
-  let least = Infinity;
-  return forms.filter((f, i) => {
-    const w = outsideWidth(f, 12);
-    if (i > 0 && w >= least) return false;
-    least = w;
-    return true;
-  });
+  return narrowing(forms);
+}
+
+/**
+ * How many lists of words are remembered before the memory is emptied. One list per distinct wording on screen, so far
+ * more than the meters of a plant; at about 1 kB each it holds about 1 MB at most.
+ */
+export const NOTES_KEPT = 1000;
+const kept = new Map<string, string[]>();
+
+/**
+ * Only what is narrower than the one before can ever be chosen. Measuring costs, and every live update asks again
+ * for every meter with an alarm: the answer is remembered by the words measured themselves, which are all it
+ * depends on, so it cannot be out of date.
+ */
+function narrowing(forms: string[]): string[] {
+  const key = JSON.stringify(forms);
+  let notes = kept.get(key);
+  if (!notes) {
+    let least = Infinity;
+    notes = forms.filter((f, i) => {
+      const w = outsideWidth(f, 12);
+      if (i > 0 && w >= least) return false;
+      least = w;
+      return true;
+    });
+    if (kept.size >= NOTES_KEPT) kept.clear();
+    kept.set(key, notes);
+  }
+  return [...notes];
 }

@@ -278,3 +278,13 @@ describe('the stored phase', () => {
     expect(data(on({ currents: {} }), b).statusShort.split('\n')).toContain('Current high L3');
   });
 });
+
+describe('the words under a plate after a change of the rule unit', () => {
+  it('drops the percentage at once where the limit is no current', () => {
+    const b = (unit: string) => badge({ message: 'A rule with a very long name high', unit });
+    const short = (unit: string) => data(on(), b(unit)).statusShort;
+    expect(short('A')).toContain('106%');
+    expect(short('%')).not.toContain('106%');
+    expect(short('A')).toContain('106%');
+  });
+});

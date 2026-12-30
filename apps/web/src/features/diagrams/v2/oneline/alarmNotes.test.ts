@@ -1,9 +1,15 @@
 import { ALARM_KINDS_V2, ENERGY_HELD_TEXT, type AlarmDirection } from '@qtech-ems/contracts';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fitStatus } from '@/design/faceplate';
 import { outsideWidth } from '@/design/faceplate/text';
-import { alarmNotes, type NoteLead } from './alarmNotes';
+import { alarmNotes, NOTES_KEPT, type NoteLead } from './alarmNotes';
 import { METERED_STATUS, MEASURES } from './layout';
+
+// the real measuring, with its calls counted
+vi.mock('@/design/faceplate/text', async (original) => {
+  const real = await original<typeof import('@/design/faceplate/text')>();
+  return { ...real, outsideWidth: vi.fn(real.outsideWidth) };
+});
 
 const lead = (over: Partial<NoteLead> = {}): NoteLead => ({
   message: 'Voltage L-N low (phase L2)',
@@ -250,5 +256,68 @@ describe('alarmNotes', () => {
                 cases += 1;
               }
     expect(cases).toBeGreaterThan(10_000);
+  });
+});
+
+describe('alarmNotes, the remembered widths', () => {
+  const measured = vi.mocked(outsideWidth);
+  const calls = (l: NoteLead) => {
+    measured.mockClear();
+    const notes = alarmNotes(l);
+    return { notes, n: measured.mock.calls.length };
+  };
+  const long = 'A rule with a very long name of its own';
+  const limit = (over: Partial<NoteLead> = {}) =>
+    lead({ ruleType: 'threshold', message: long, tagKey: 'i_a', ...over });
+  const over = (value: number, of = 600) =>
+    limit({ direction: 'high', highCurrent: { value, limit: of } });
+  const pf = (threshold: number) =>
+    lead({ ruleType: 'power_factor', tagKey: 'pf_total', message: long, threshold });
+
+  it.each<[string, NoteLead, NoteLead]>([
+    ['the message', limit(), limit({ message: `${long}, renamed` })],
+    ['the rule type', limit(), limit({ ruleType: 'rate_of_change' })],
+    ['the tag', limit(), limit({ tagKey: 'i_b' })],
+    ['the direction', limit(), limit({ direction: 'high' })],
+    ['the stored phase', limit(), limit({ phase: 'L3' })],
+    ['seen', limit(), limit({ acknowledged: true })],
+    ['the count', limit({ count: 2 }), limit({ count: 3 })],
+    ['ended', limit(), limit({ state: 'cleared' })],
+    ['the power factor limit', pf(0.9), pf(0.95)],
+    ['a live overcurrent', limit({ direction: 'high' }), over(636)],
+    ['the live current', over(636), over(660)],
+    ['the current limit', over(636), over(636, 500)],
+    [
+      'energy held',
+      lead({ ruleType: 'system', message: long }),
+      lead({ ruleType: 'system', message: `${ENERGY_HELD_TEXT}: 2 waiting` }),
+    ],
+  ])('gives other words when %s changes', (_c, before, after) => {
+    const first = alarmNotes(before);
+    expect(alarmNotes(after)).not.toEqual(first);
+    expect(alarmNotes(before)).toEqual(first);
+  });
+
+  it('measures nothing the second time, nor for what writes the same words', () => {
+    const first = calls(over(690.1));
+    expect(first.n).toBeGreaterThan(0);
+    expect(calls(over(690.1))).toEqual({ notes: first.notes, n: 0 });
+    // another reading that rounds to the same percentage; priority writes no word
+    expect(calls({ ...over(690.3), priority: 'low' })).toEqual({ notes: first.notes, n: 0 });
+  });
+
+  it('is not changed by what a caller does with the list', () => {
+    const l = limit({ tagKey: 'i_c' });
+    const first = [...alarmNotes(l)];
+    alarmNotes(l).length = 0;
+    expect(alarmNotes(l)).toEqual(first);
+  });
+
+  it('keeps no more than its bound', () => {
+    const numbered = (i: number) => limit({ message: `${long} ${i}` });
+    expect(calls(numbered(0)).n).toBeGreaterThan(0);
+    for (let i = 1; i <= NOTES_KEPT; i += 1) alarmNotes(numbered(i));
+    expect(calls(numbered(NOTES_KEPT)).n).toBe(0);
+    expect(calls(numbered(0)).n).toBeGreaterThan(0);
   });
 });
