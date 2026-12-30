@@ -18,6 +18,9 @@ export interface MeterShot {
   kwh?: number;
   /** an active alarm, with the row it colours */
   alarm?: { priority: 'high' | 'medium' | 'low'; tagKey: string };
+  name?: string;
+  state?: 'live' | 'late' | 'lost';
+  energyLabel?: 'This shift' | 'Shift, partial';
 }
 
 export async function bundleOwnerMeter() {
@@ -29,11 +32,12 @@ export async function bundleOwnerMeter() {
     import { SmallFaceplate, SmallFaceplateDefs } from '${at('../../src/design/faceplate/SmallFaceplate.tsx')}';
     import { statusProps } from '${at('../../src/design/faceplate/text.ts')}';
     let root;
-    window.draw = ({ which, width, dx = 0, dy = 0, kw = 524.06, amps = 812.86, kwh = 9120.4, alarm }) => {
+    window.draw = ({ which, width, dx = 0, dy = 0, kw = 524.06, amps = 812.86, kwh = 9120.4, alarm,
+        name = 'Grid Incomer', state = 'live', energyLabel = 'This shift' }) => {
       root ??= createRoot(document.getElementById('root'));
       const k = width / 128;
-      const meter = { ...statusProps({ state: 'live', alarm: alarm && { message: 'Alarm', ...alarm } }), name: 'Grid Incomer', kw, amps, kwh,
-        energyLabel: 'This shift', notes: '', ghostId: 'g' };
+      const meter = { ...statusProps({ state, alarm: alarm && { message: 'Alarm', ...alarm } }), name, kw, amps, kwh,
+        energyLabel, notes: '', ghostId: 'g' };
       flushSync(() => root.render(
         h('svg', { width: Math.ceil(width) + 2, height: Math.ceil(85 * k) + 2, style: { '--dg-scale': k, display: 'block' } },
           h('defs', null, which === 'owner' ? h(OwnerMeterDefs, { ghostId: 'g' }) : h(SmallFaceplateDefs, { ghostId: 'g', size: 's' })),

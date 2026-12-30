@@ -2,7 +2,9 @@ import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { PLATE_COLOURS as C } from './look';
 import {
+  nameInk,
   OWNER_DRAWING,
+  OWNER_LARGER,
   OWNER_METER,
   OwnerMeter,
   OwnerMeterDefs,
@@ -98,6 +100,23 @@ describe('the drawing of the owner', () => {
     });
   });
 
+  // what he chose to have larger than in his zip (choice C, 2026-12-30)
+  it('holds the sizes and places of choice C', () => {
+    expect(OWNER_LARGER).toEqual({
+      factor: 1.723,
+      gap: 25.5,
+      wordMin: 32,
+      right: 348,
+      unit: 93.7,
+      note: 64.8,
+      nameY: 97,
+      wordY: 90,
+      noteY: 155,
+      partialY: 147,
+      point: { r: 12, cy: 115 },
+    });
+  });
+
   it('is 128 wide and 85 high, drawn in its own units under one scale', () => {
     expect(OWNER_METER).toEqual({ width: 128, height: 85 });
     const c = draw();
@@ -114,7 +133,7 @@ describe('the drawing of the owner', () => {
     expect(c.querySelectorAll('use[href="#g"]')).toHaveLength(3);
   });
 
-  it('lights the segments of the figures, right-aligned in the nine cells, the point his circle r 6', () => {
+  it('lights the segments of the figures, right-aligned in the nine cells, the point 24 units wide', () => {
     // "1.0": b and c of the eighth cell, six segments of the ninth; the point belongs to the eighth
     const got = ownerDigits('1.0');
     expect(got.d.startsWith('M910 42V76M910 88V122M941 36H971')).toBe(true);
@@ -122,30 +141,86 @@ describe('the drawing of the owner', () => {
     expect(got.points).toEqual([395 + 67 * 7 + 58]);
     const c = draw();
     const point = row(c, 'p').parentElement!.querySelector('[data-part="point"]')!;
-    // his circle: 12 by 12 with round corners of 6 around (58, 95) of the cell; faceplate.css enlarges it on a
-    // small drawing
+    // 24 by 24 with round corners of 12 around (58, 115) of the cell, under the digits' feet; faceplate.css
+    // squares it on a small drawing
     expect(['x', 'y', 'width', 'height', 'rx'].map((a) => point.getAttribute(a))).toEqual([
-      '-6',
-      '-6',
+      '-12',
+      '8',
+      '24',
+      '24',
       '12',
-      '12',
-      '6',
     ]);
     expect(point.parentElement!.getAttribute('transform')).toBe(
       `translate(${395 + 67 * 6 + 58} 127)`,
     );
   });
 
-  it('writes the words where the drawing has them', () => {
+  it('writes the words at the sizes and places of choice C', () => {
     const c = draw();
-    const at = (e: Element) =>
-      ['x', 'y', 'font-size', 'font-weight', 'fill'].map((a) => e.getAttribute(a)).join();
-    expect(at(part(c, 'name')!)).toBe('47,88,53,700,#ffffff');
-    expect(at(part(c, 'live')!)).toBe('944,83,32,600,#e8ecee');
-    expect(at(part(c, 'energy-label')!)).toBe('70,138,33,500,#3a444c');
-    expect(at(c.querySelector('[data-unit="p"]')!)).toBe('153,106,48,600,#4a545c');
+    const unit = (key: string) => c.querySelector(`[data-unit="${key}"]`)!;
+    expect(at(part(c, 'name')!)).toEqual([47, 97, 91.319, 700, '#ffffff']);
+    expect(at(part(c, 'live')!)).toEqual([944, 90, 55.136, 600, '#e8ecee']);
+    expect(at(part(c, 'energy-label')!)).toEqual([70, 155, 64.8, 500, '#3a444c']);
+    expect(at(unit('p'))).toEqual([153, 106, 93.7, 600, '#4a545c']);
+    expect(at(unit('i'))).toEqual([153, 272 - 166, 93.7, 600, '#4a545c']);
     // with a note under them the letter and unit stand higher
-    expect(at(c.querySelector('[data-unit="e"]')!)).toBe('153,88,48,600,#4a545c');
+    expect(at(unit('e'))).toEqual([153, 88, 93.7, 600, '#4a545c']);
+    // "Shift, partial" is longer, so smaller, and higher for the letters that hang below
+    const partial = part(draw({ energyLabel: 'Shift, partial' }), 'energy-label')!;
+    expect(at(partial)).toEqual([70, 147, 49.117, 500, '#3a444c']);
+  });
+});
+
+/** x, y, font size, weight and fill of a text; numbers to three places. */
+function at(e: Element) {
+  const n = (a: string) => +Number(e.getAttribute(a)).toFixed(3);
+  return [n('x'), n('y'), n('font-size'), n('font-weight'), e.getAttribute('fill')];
+}
+
+describe('the name and the status word of choice C', () => {
+  const size = (e: Element) => Number(e.getAttribute('font-size'));
+  const head = (name: string, more: Partial<OwnerMeterProps> = {}) => {
+    const c = draw({ name, ...more });
+    const [shown, word] = [part(c, 'name')!, part(c, 'live')!];
+    return { shown: shown.textContent!, name: size(shown), word: size(word) };
+  };
+  const full = 53 * 1.723;
+  const wordFull = 32 * 1.723;
+
+  it('a name stays whole and takes the largest size that fits, down to 53', () => {
+    for (const name of ['Grid Incomer', 'Compressor Room', 'Main Compressor Room East']) {
+      const got = head(name);
+      expect(got.shown).toBe(name);
+      expect(got.name).toBeLessThanOrEqual(full + 1e-9);
+      expect(got.name).toBeGreaterThanOrEqual(53);
+      // the largest: it ends at the gap before the word, or it is at the full size
+      const room = 944 - 1.823 * wordFull - 25.5 - 47;
+      expect(got.name).toBeCloseTo(Math.min(full, room / nameInk(name)), 6);
+    }
+  });
+
+  it('a longer name is cut in the middle at 53', () => {
+    const got = head('Main distribution board, compressor house, number 12');
+    expect(got.name).toBe(53);
+    expect(got.shown).toContain('…');
+    expect(got.shown.endsWith('12')).toBe(true);
+  });
+
+  it('"Offline" gives way to a long name before the name shrinks, never under 32', () => {
+    const lost = statusProps({ state: 'lost' });
+    expect(head('Winder', lost).word).toBeCloseTo(wordFull, 6);
+    const long = head('Compressor Room', lost);
+    expect(long.shown).toBe('Compressor Room');
+    expect(long.word).toBeGreaterThanOrEqual(32);
+    expect(long.word).toBeLessThan(wordFull);
+    expect(head('Main Compressor Room East', lost).word).toBe(32);
+    // no other word shrinks
+    expect(head('Main Compressor Room East').word).toBeCloseTo(wordFull, 6);
+  });
+
+  it('counts a letter the table lacks as wider than any in it', () => {
+    expect(nameInk('\u0628')).toBeGreaterThan(nameInk('W'));
+    expect(nameInk('\u00e9')).toBe(nameInk('e'));
   });
 });
 
