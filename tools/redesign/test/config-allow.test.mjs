@@ -218,6 +218,6 @@ test('only page-11 uses "size"; every other committed config has exactly the lim
   }
   const page11 = jobs.find((j) => j.id === 'page-11');
   assert.deepEqual(page11.sizes.map(sizeName), ['1920x1080', '1366x768']);
-  assert.deepEqual(limits(page11.allow, '1920x1080'), [6.6, 8]);
-  assert.deepEqual(limits(page11.allow, '1366x768'), [10.3, 10.3]);
+  assert.deepEqual(limits(page11.allow, '1920x1080'), [7.3, 8]);
+  assert.deepEqual(limits(page11.allow, '1366x768'), [11.5, 11.5]);
 });

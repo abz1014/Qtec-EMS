@@ -22,7 +22,7 @@ import {
 } from './layout';
 import { breakerNames, busTitleText, NO_SUPPLY, supplyLines, transformerLines } from './labels';
 import { BREAKER, EQUIPMENT_SIZE, TRANSFORMER, type EquipmentKind } from './symbols';
-import { SMALL_PLATES } from '@/design/faceplate';
+import { OWNER_METER } from '@/design/faceplate';
 import { mockHierarchy } from '@/shared/api/mock/handlers/hierarchy';
 import { plantOf, type PlantId } from '@/shared/api/mock/plants';
 const M = MEASURES.m;
@@ -941,10 +941,7 @@ const INK: Record<EquipmentKind, { w: number; h: number }> = {
 describe('no plate is larger than a source that feeds it', () => {
   it.each(['l', 'm', 's'] as const)('size %s: in units, and on screen at "Fit"', (size) => {
     const at = MEASURES[size];
-    expect([at.plateW, at.plateH]).toEqual([
-      SMALL_PLATES[at.plate].width,
-      SMALL_PLATES[at.plate].height,
-    ]);
+    expect([at.plateW, at.plateH]).toEqual([OWNER_METER.width, OWNER_METER.height]);
     for (const kind of ['utility', 'solar', 'generator'] as const) {
       expect(INK[kind].w, kind).toBeLessThanOrEqual(EQUIPMENT_SIZE[kind].w);
       expect(INK[kind].h, kind).toBeLessThanOrEqual(EQUIPMENT_SIZE[kind].h);
@@ -1095,8 +1092,10 @@ describe('size M in one row is spread over the card too', () => {
   });
 
   it('keeps the spread while the card changes by a scroll bar', () => {
-    const first = layoutOneLine(practice('image'), SMALL_CARD);
-    const near = { w: SMALL_CARD.w - 15, h: SMALL_CARD.h };
+    // 16 more than `SMALL_CARD` is high: at that height the drawing has no height to spare, so its spread is the card
+    const card = { w: SMALL_CARD.w, h: SMALL_CARD.h + 16 };
+    const first = layoutOneLine(practice('image'), card);
+    const near = { w: card.w - 15, h: card.h };
     const o = layoutOneLine(practice('image'), near, first.choice, first.wide);
     expect(o.width * MEASURES.m.zooms[0]!).toBeLessThanOrEqual(near.w);
     expect(o.width).toBe(first.width);
@@ -1114,7 +1113,7 @@ describe('size M in one row is spread over the card too', () => {
 
   it('leaves wrapped columns and a drawing of several buses as they are', () => {
     for (const h of [practice('30'), twoBranch(2, 4)]) {
-      const o = layoutOneLine(h, { w: 1574, h: 891 });
+      const o = layoutOneLine(h, { w: 1574, h: 910 });
       expect(o.choice.rows > 1 || o.groups.length > 1 || o.beside).toBe(true);
       expect(o.wide).toBe(0);
     }
