@@ -9,10 +9,16 @@ import { ALARM_POLL_FALLBACK_MS } from '@/shared/alarms/store';
 import { indexHierarchy, useHierarchy } from '@/shared/hierarchy';
 import { mergeLiveOverview } from '@/shared/live/meterRows';
 import { useLiveStore } from '@/shared/live/store';
-import { useOverviewRefetchMs } from '@/shared/live/useLive';
+import { useLiveStatus, useOverviewRefetchMs } from '@/shared/live/useLive';
 import { useActiveSite } from '@/shared/site';
 import { layoutOneLine } from './layout';
-import { liveMapOf, meterBadgesAd3, sortVoltageAlarms, withoutRetired } from './model';
+import {
+  liveMapOf,
+  meterBadgesAd3,
+  shelvedByMeter,
+  sortVoltageAlarms,
+  withoutRetired,
+} from './model';
 
 const WEATHER_STALE_MS = 5 * 60_000;
 /**
@@ -86,6 +92,8 @@ function useBadgeAlarms(
         siteId,
         view,
         priority: 'high,medium,low',
+        // shelved alarms are not counted, but the hover box of a meter says that there are some
+        shelved: 'include',
         limit: 100,
         cursor: pageParam,
       }),
@@ -119,14 +127,18 @@ export function useOneLineData() {
     () => liveMapOf(overview.data ? mergeLiveOverview(overview.data, liveDevices) : undefined),
     [overview.data, liveDevices],
   );
-  const badges = useMemo(
-    () =>
-      meterBadgesAd3([
-        ...(active?.pages.flatMap((p) => p.items) ?? []),
-        ...(unacked?.pages.flatMap((p) => p.items) ?? []),
-      ]),
+  const listed = useMemo(
+    () => [
+      ...(active?.pages.flatMap((p) => p.items) ?? []),
+      ...(unacked?.pages.flatMap((p) => p.items) ?? []),
+    ],
     [active, unacked],
   );
+  const badges = useMemo(() => meterBadgesAd3(listed), [listed]);
+  const shelved = useMemo(() => shelvedByMeter(listed), [listed]);
+  const stream = useLiveStatus();
+  // no live stream and the last poll failed too: what is on screen is not current
+  const screenStale = stream === 'down' && overview.isError;
   const voltageAlarms = useMemo(
     () =>
       sortVoltageAlarms(
@@ -147,6 +159,9 @@ export function useOneLineData() {
     model,
     live,
     badges,
+    shelved,
+    screenStale,
+    siteId,
     voltageAlarms,
     names,
     tempC,

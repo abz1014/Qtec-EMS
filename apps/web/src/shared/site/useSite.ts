@@ -28,7 +28,10 @@ function choose(id: string) {
 
 export const sitesKey = ['sites'] as const;
 
-/** GET /sites, cached for the session. */
+/**
+ * GET /sites, cached for the session.
+ * `shared/api/shiftEnergy.ts` repeats the key, read and staleTime below: change them there as well.
+ */
 export function useSites(enabled = true) {
   return useQuery({
     queryKey: sitesKey,
