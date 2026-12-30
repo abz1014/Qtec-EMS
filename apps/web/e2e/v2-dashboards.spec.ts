@@ -144,12 +144,13 @@ test.describe('dashboards v2', () => {
 // reload the app and throw the draft away.
 test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () => {
   const A = 'Copy of Plant Summary';
-  const B = 'Copy of Energy - Annual';
+  // not Energy - Annual: the simulator needs seconds for it, so B stays blank after a reload
+  const B = 'Copy of Plant - Heat Maps';
   const DISCARD = 'Discard your unsaved changes?';
   const B_TITLES = [
-    'Total Active Energy (kWh)',
-    'Total Reactive Energy (kvarh)',
-    'Monthly Peak Demand (kW)',
+    'Site Energy by Hour and Day',
+    'Peak Demand by Hour and Day',
+    'Energy by Area (hour x day)',
   ];
 
   const titles = (page: Page) => page.locator('.gadget .g-title');
@@ -203,7 +204,7 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
     await expect(page.locator('.pl-private')).toContainText(A);
     await panel(page).getByRole('button', { name: 'Back' }).click();
     await panel(page).getByRole('button', { name: '1 - Plant Energy' }).click();
-    await rowMenu(page, 'Energy - Annual', 'Copy to My Dashboards');
+    await rowMenu(page, 'Plant - Heat Maps', 'Copy to My Dashboards');
     await expect(page.locator('.pl-private')).toContainText(B);
     // the panel is still on the Plant Energy folder: go back to My Dashboards
     await panel(page).getByRole('button', { name: 'Back' }).click();
@@ -253,7 +254,7 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
   });
 
   test('different revisions: B still edits and saves its own content', async ({ page }) => {
-    const renamed = 'Annual, renamed';
+    const renamed = 'Heat maps, renamed';
     const asked = await setUp(page, renamed);
     await open(page, renamed);
     await changeAndSave(page, renamed);
