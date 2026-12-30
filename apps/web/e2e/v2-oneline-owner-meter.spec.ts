@@ -268,6 +268,14 @@ const WORD_OFF = 2;
 /** The larger parts against the picture of choice C: edges, px of 414, and pixels of the box that differ. */
 const LARGER_OFF = 1;
 const LARGER_DIFFER = 0.03;
+/**
+ * Since the picture was made, "This shift" went 2 units down and the unit above it 2 up: their line boxes shared
+ * more than the QA layout check allows. For the pixels, these two are moved back by that step from wherever they
+ * are drawn, so only a drawing exactly that far from the picture matches it.
+ */
+const MOVED = { 'energy-label': -2, unit: 2 };
+/** The two words that are compared after the step back. */
+const STEPPED = ['kWh', 'This shift'];
 
 test('his picture: panels, frame, teal line, P I E, cells, lit segments and lamp are where he has them', async ({
   page,
@@ -294,9 +302,26 @@ test('the name, status word, units, "This shift" and points are as in the pictur
   const png = await shoot(page, { which: 'owner', width: 414 });
   const got = await compareLarger(page, png);
   console.log(`choice C: ${JSON.stringify(got)}`);
+  await page.evaluate((moved) => {
+    for (const [what, step] of [
+      ['[data-part="energy-label"]', moved['energy-label']],
+      ['[data-unit="e"]', moved.unit],
+    ] as const) {
+      const word = document.querySelector(`#root ${what}`)!;
+      word.setAttribute('y', String(Number(word.getAttribute('y')) + step));
+    }
+  }, MOVED);
+  const back = await compareLarger(
+    page,
+    (await page.locator('#root svg').screenshot()).toString('base64'),
+  );
+  const stepped = back.words.filter((w) => STEPPED.includes(w.name));
+  expect(stepped).toHaveLength(STEPPED.length);
+  console.log(`stepped back: ${JSON.stringify(stepped)}`);
   for (const w of got.words) {
     expect.soft(w.off, `${w.name}: edges`).toBeLessThanOrEqual(LARGER_OFF);
-    expect.soft(w.differ, `${w.name}: pixels`).toBeLessThanOrEqual(LARGER_DIFFER);
+    const { differ } = stepped.find((b) => b.name === w.name) ?? w;
+    expect.soft(differ, `${w.name}: pixels`).toBeLessThanOrEqual(LARGER_DIFFER);
   }
   for (const d of got.dots) {
     expect.soft(d.off, `${d.name}: size and place`).toBeLessThanOrEqual(LARGER_OFF);
