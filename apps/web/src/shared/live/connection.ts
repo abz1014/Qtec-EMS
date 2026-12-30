@@ -6,6 +6,11 @@ import type { AlarmFrame } from '@qtech-ems/contracts';
 import type { IncidentFrame } from '../alarms/frames';
 import type { createLiveStore } from './store';
 
+/** `update` values are collected this long, from the first one, then drawn in one store update. */
+export const LIVE_COLLECT_MS = 200;
+/** This many collected values are applied at once: bounds memory when a hidden tab slows its timers. */
+export const LIVE_COLLECT_MAX = 5000;
+
 /** Minimal EventSource surface so tests (and the mock layer) can substitute it. */
 export interface SourceLike {
   addEventListener(type: string, fn: (ev: MessageEvent) => void): void;
@@ -54,15 +59,13 @@ export function connectLive(opts: ConnectionOptions): () => void {
   let closed = false;
   let dropped = false;
   let pending: LiveUpdate[] = [];
-  let scheduled = false;
+  let collect: ReturnType<typeof setTimeout> | undefined;
 
-  // Keeps ordering with snapshot/device events: they flush first.
+  // Keeps arrival order with every other frame (and with a dropped stream): they all flush first.
   const flush = () => {
-    scheduled = false;
-    if (!pending.length || closed) {
-      pending = [];
-      return;
-    }
+    clearTimeout(collect);
+    collect = undefined;
+    if (!pending.length) return;
     const batch = pending;
     pending = [];
     store.getState().applyUpdates(batch);
@@ -86,6 +89,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
     src?.close();
     src = null;
     clearTimeout(watchdog);
+    flush();
     store.getState().setStatus('down');
     alarmStore.getState().setSseUp(false);
     dropped = true;
@@ -120,11 +124,13 @@ export function connectLive(opts: ConnectionOptions): () => void {
       arm();
     });
     s.addEventListener('alarm_counts', (ev) => {
+      flush();
       const counts = parseCountsFrame(parse<unknown>(ev));
       if (counts) alarmStore.getState().setCounts(counts);
       arm();
     });
     s.addEventListener('alarm', (ev) => {
+      flush();
       const d = parse<AlarmFrame>(ev);
       if (d) {
         alarmStore.getState().noteAlarm(d.transition, d.alarm?.priority ?? '', d.alarm);
@@ -133,6 +139,7 @@ export function connectLive(opts: ConnectionOptions): () => void {
       arm();
     });
     s.addEventListener('incident', (ev) => {
+      flush();
       const d = parse<IncidentFrame>(ev);
       if (d) {
         alarmStore.getState().touch();
@@ -141,14 +148,14 @@ export function connectLive(opts: ConnectionOptions): () => void {
       arm();
     });
     s.addEventListener('update', (ev) => {
+      if (closed) return; // stopped: start no timer
       const d = parse<LiveUpdate>(ev);
       if (d) {
         pending.push(d);
-        // A tick arrives as a burst of messages: apply the whole burst in one store update.
-        if (!scheduled) {
-          scheduled = true;
-          queueMicrotask(flush);
-        }
+        // The server sends one message per value: collect them, so the page is not redrawn for each one.
+        // Later values do not restart the timer, so a steady stream is still drawn every LIVE_COLLECT_MS.
+        if (pending.length >= LIVE_COLLECT_MAX) flush();
+        else collect ??= setTimeout(flush, LIVE_COLLECT_MS);
       }
       arm();
     });
@@ -169,6 +176,8 @@ export function connectLive(opts: ConnectionOptions): () => void {
 
   return () => {
     closed = true;
+    clearTimeout(collect);
+    pending = [];
     clearTimeout(retry);
     clearTimeout(watchdog);
     src?.close();

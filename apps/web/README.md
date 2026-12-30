@@ -74,8 +74,9 @@ src/
 
 - All HTTP goes through `shared/api/client.ts`; response shapes live only in `shared/api/types.ts`.
 - Live data: one `EventSource` (`connectLive`) feeds `liveStore`. Read it with `useLiveDevice`,
-  `useLiveValue`, `useLiveHistory`, `useLiveStatus`. When SSE is down the overview is polled every 5 s
-  and seeds the same store.
+  `useLiveValue`, `useLiveHistory`, `useLiveStatus`. Values are collected for 0.2 s
+  (`LIVE_COLLECT_MS`), then drawn once. When SSE is down the overview is polled every 5 s and seeds
+  the same store.
 - A value with quality other than 0/1 or `null` is never rendered as a number. Use `MetricTile`
   or check `isDisplayable(q, v)`; show `—` plus the reason from `qualityInfo(q)`.
 - Colours come from tokens (`text-power`, `bg-surface`, ...). Amber (`power`) means energy, cyan (`live`) means live.
