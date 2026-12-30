@@ -1577,6 +1577,35 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     });
   }
 
+  // a phone turned on its side: the page scrolls, the drawing is not squeezed to a strip
+  for (const plant of ['default', 'image']) {
+    test(`plant=${plant}: in a low window the diagram keeps a usable height`, async ({
+      playwright,
+      baseURL,
+    }) => {
+      const browser = await playwright.chromium.launch(WITH_BARS);
+      const { page, errors } = await open(browser, baseURL!, plant, 390, 844);
+      await still(page, errors, 'upright');
+      await page.setViewportSize({ width: 844, height: 390 });
+      const area = page.locator('.dg-area');
+      const height = () => area.evaluate((el) => el.getBoundingClientRect().height);
+      await expect.poll(height).toBeGreaterThanOrEqual(260);
+      // the page scrolls to the foot of the card
+      const foot = page.locator('.dg-foot');
+      await foot.scrollIntoViewIfNeeded();
+      await expect(foot).toBeInViewport();
+      await page.waitForTimeout(800);
+      const first = await height();
+      await page.waitForTimeout(500);
+      expect(await height()).toBe(first);
+      expect(errors).toEqual([]);
+      // nothing of this from 650 px of height on
+      await page.setViewportSize({ width: 1366, height: 650 });
+      await expect(area).toHaveCSS('min-height', '0px');
+      await browser.close();
+    });
+  }
+
   test('a window made slowly smaller and larger again never starts a redraw loop', async ({
     playwright,
     baseURL,

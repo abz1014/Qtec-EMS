@@ -1102,6 +1102,16 @@ describe('size M in one row is spread over the card too', () => {
     expect(o.width).toBe(first.width);
   });
 
+  it('gives up a kept spread that would have to be scrolled', () => {
+    const first = layoutOneLine(practice('image'), SMALL_CARD);
+    // narrower by less than `SPARE`, so the screen still asks for the width on it, which no longer fits
+    const narrow = { w: first.wide - 3, h: SMALL_CARD.h };
+    expect(SMALL_CARD.w - narrow.w).toBeLessThanOrEqual(SPARE);
+    const o = layoutOneLine(practice('image'), narrow, first.choice, first.wide);
+    expect(o.width * MEASURES.m.zooms[0]!).toBeLessThanOrEqual(narrow.w);
+    expect(o.width).toBeLessThan(first.width);
+  });
+
   it('leaves wrapped columns and a drawing of several buses as they are', () => {
     for (const h of [practice('30'), twoBranch(2, 4)]) {
       const o = layoutOneLine(h, { w: 1574, h: 891 });

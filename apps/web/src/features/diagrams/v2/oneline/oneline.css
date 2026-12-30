@@ -57,6 +57,16 @@
   contain: size;
   background: #fff;
 }
+/* a low window (a phone on its side): the card keeps this much for the drawing and the page scrolls; fixed
+   figures, never the drawing's own size */
+@media screen and (max-height: 649px) {
+  .dg-ref > .gadget {
+    flex: 1 0 auto;
+  }
+  .dg-area {
+    min-height: 260px;
+  }
+}
 /* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
 .dg-svg {
   display: block;
