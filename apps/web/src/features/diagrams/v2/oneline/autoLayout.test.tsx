@@ -415,6 +415,9 @@ const BLOCK = 25;
 const BLOCKS = Array.from({ length: TREES / BLOCK }, (_, i) => [i * BLOCK + 1, (i + 1) * BLOCK]);
 const breathe = () => new Promise((done) => setTimeout(done, 0));
 
+// also between the tests, which compute without a pause while the runner's own messages wait
+afterEach(breathe);
+
 describe('the drawing of any tree on any card', () => {
   const seen = {
     wrapped: 0,
