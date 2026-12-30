@@ -36,8 +36,8 @@ const NOT_ENERGY = [
   'weather',
 ];
 
-/** Keys that are not written out where they are used: lists of devices, readings, the calendar. */
-const NAMED = ['key', 'queryKeys', 'productionCalendarKey', 'topologyKey'];
+/** Keys that are not written out where they are used: lists of devices, readings, the calendar, the sites. */
+const NAMED = ['key', 'queryKeys', 'productionCalendarKey', 'sitesKey', 'topologyKey'];
 
 describe('the queries read again before a held note goes (C-1)', () => {
   const used = Object.values(sources).flatMap((code) =>

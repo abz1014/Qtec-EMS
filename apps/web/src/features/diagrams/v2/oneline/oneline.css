@@ -14,24 +14,222 @@
   padding: 0 8px 4px;
   flex: 1;
   min-height: 0;
+  container: dg-body / inline-size;
+}
+.dg-zoom {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  order: -2;
+  padding: 2px 6px 4px;
+}
+.dg-zoom .q-btn {
+  min-width: 34px;
+}
+.dg-zoom .q-btn[aria-pressed='true'] {
+  border-color: var(--brand-dark);
+  background: var(--brand-bg);
+}
+.dg-zoom-pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .dg-zoom {
+    display: none;
+  }
+}
+.dg-area:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
 }
 .dg-area {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* the drawing never sets the card's size (a held-energy note lets its card grow with what is in it): the size
+     is chosen for the card, so a card that followed the drawing would never come to rest */
+  contain: size;
   background: #fff;
 }
+/* a low window (a phone on its side): the card keeps this much for the drawing and the page scrolls; fixed
+   figures, never the drawing's own size */
+@media screen and (max-height: 649px) {
+  .dg-area {
+    min-height: 260px;
+  }
+}
+/* "Maximize": the dialog stands outside `.dg-ref`, so its body hands the drawing a height here. The drawing's part
+   is the whole window under the head and the table comes after it; the dialog scrolls. The height comes from the
+   dialog, never from the drawing */
+@media screen {
+  .g-modal:has(.dg-sld-body) {
+    /* the window less a small edge, to give the plant room; a very small plant can still be a little smaller than on the
+       page */
+    height: calc(100vh - 16px);
+    overflow: auto;
+    /* a control reached with Tab does not stop under the head */
+    scroll-padding-top: 52px;
+  }
+  /* with the library closed the card behind is wider than the dialog's usual width */
+  body:has(.lib-collapsed) .g-modal:has(.dg-sld-body) {
+    width: calc(100vw - 24px);
+  }
+  .g-modal:has(.dg-sld-body) > * {
+    flex-shrink: 0;
+  }
+  /* "Download CSV" and "Close" stay while the dialog scrolls; a fixed height, which the drawing's part counts on */
+  .g-modal:has(.dg-sld-body) > .m-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    box-sizing: border-box;
+    height: 52px;
+    padding-top: 10px;
+    background: #fff;
+  }
+  .g-modal:has(.dg-sld-body) > .m-chart {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    min-height: calc(100% - 52px);
+    padding: 0;
+  }
+  .g-modal:has(.dg-sld-body) .dg-area {
+    min-height: 260px;
+  }
+  /* the zoom buttons stay under the head for as long as the drawing is there; no wider than the buttons, so that
+     the alarm box beside them is free */
+  .g-modal:has(.dg-sld-body) .dg-zoom {
+    position: sticky;
+    top: 52px;
+    z-index: 4;
+    align-self: flex-start;
+    border-radius: var(--r-sm);
+    background: #fff;
+    box-shadow: 0 1px 5px rgb(0 0 0 / 0.18);
+  }
+  /* the line under the drawing passes over the zoom buttons as the drawing leaves, not under them */
+  .g-modal:has(.dg-sld-body) .dg-foot {
+    position: relative;
+    z-index: 5;
+    background: #fff;
+  }
+  .g-modal:has(.dg-sld-body) > .m-table {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+}
+/* auto margins, not centring by the card: a drawing higher than the card starts at its top and scrolls */
 .dg-svg {
   display: block;
+  flex: none;
+  margin: auto 0;
+}
+/* the tree stands in the middle of the card */
+.dg-svg > svg {
+  margin: 0 auto;
 }
 .dg-svg svg {
   display: block;
 }
+/* print: the whole diagram on one landscape page. The page is one window high, so the drawing is shrunk (or grown)
+   into what its card has free, and none of it is cut off. The named page counts only while this page is shown */
+@page oneline {
+  size: landscape;
+}
+@media print {
+  body:has(.dg-ref) {
+    page: oneline;
+  }
+  .dg-area {
+    flex: 1 1 0;
+    overflow: visible;
+  }
+  .dg-svg {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+  }
+  .dg-svg > svg {
+    width: 100%;
+    height: 100%;
+    /* the scale on screen says nothing about the paper */
+    --dg-scale: initial !important;
+  }
+  /* "Maximize" may be open: the card behind it, which holds the same diagram, is what prints */
+  .g-overlay:has(.dg-sld-body) {
+    display: none;
+  }
+  /* the Reports screens, once opened, leave print rules behind that let every box take the height of what is in
+     it: here the boxes keep the page's height, from which the drawing takes its own */
+  html body:has(.dg-ref) .ems-v2,
+  html body:has(.dg-ref) #app {
+    height: 100vh !important;
+  }
+  html body:has(.dg-ref) .ems-v2 {
+    background: #fff !important;
+  }
+  html body:has(.dg-ref) #app {
+    display: flex !important;
+  }
+  html body:has(.dg-ref) #body {
+    display: flex !important;
+    background: #fff !important;
+  }
+  html body:has(.dg-ref) .view {
+    display: flex !important;
+    height: 100% !important;
+  }
+  /* the frame stays off the paper, which leaves the diagram more room; `PrintLine` says where and when. The same
+     whatever rules an earlier screen has left behind */
+  html body:has(.dg-ref) #topbar,
+  html body:has(.dg-ref) #library {
+    display: none !important;
+  }
+  html body:has(.dg-ref) #content {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
 .dg-foot {
+  display: flex;
   flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #d5dbe2;
   font-size: 11px;
   color: var(--muted-2);
   padding: 2px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.dg-foot > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* on paper the line wraps and is not cut short */
+@media print {
+  .dg-foot {
+    white-space: normal;
+  }
+  .dg-foot > span:last-child {
+    overflow: visible;
+  }
+}
+.dg-key {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
 }
 .dg-empty {
   padding: 24px;
@@ -56,7 +254,9 @@
   }
 }
 
-/* svg text and lines (thin black like the reference) */
+/* svg text and lines */
+/* 13 units is the default only: the drawing sets each text's size for its spacing (MEASURES in layout.ts, 10 units
+   at the least). A unit is 1 px or more on screen, except where "Fit" shrinks the drawing (FIT_MIN at the least) */
 .dg-t {
   font:
     13px 'Segoe UI',
@@ -64,72 +264,83 @@
     sans-serif;
   fill: #111;
 }
-.dg-pre {
-  white-space: pre;
-}
-.dg-sub {
-  font-size: 11.5px;
-  fill: #5f6b7d;
-}
-.dg-kw {
-  fill: #1c46d6;
-  font-weight: 700;
-  font-size: 13px;
-}
-.dg-kw.off {
-  fill: #6b7480;
-}
 .dg-gn {
   font-weight: 700;
-  font-size: 13px;
+}
+/* the names of the supplies and transformers, and their stored figures below */
+.dg-src {
+  font-weight: 700;
+}
+.dg-sub {
+  fill: #53606a;
+}
+.dg-tag,
+.dg-busname {
+  font-weight: 600;
+}
+/* a wire that runs behind a word is broken around its letters */
+.dg-gn,
+.dg-tag,
+.dg-busname,
+.dg-status {
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.dg-status {
+  font-weight: 600;
 }
 .dg-w {
-  stroke: #111;
-  stroke-width: 1.6;
-  fill: none;
-}
-.dg-bus {
-  stroke: #111;
+  stroke: #1d252b;
   stroke-width: 2;
   fill: none;
 }
-.dg-zig {
-  stroke: #e0262d;
-  stroke-width: 1.9;
-  stroke-linejoin: round;
+.dg-bus {
+  stroke: #1d252b;
+  stroke-width: 4;
   stroke-linecap: round;
+  fill: none;
+}
+svg[data-plate='l'] .dg-bus {
+  stroke-width: 6;
+}
+.dg-over {
+  stroke: transparent;
+  stroke-width: 14;
+  fill: none;
 }
 .dg-meter {
   cursor: pointer;
+}
+.dg-hit:focus {
   outline: none;
-}
-.dg-meter.dg-static {
-  cursor: default;
-}
-.dg-meter.off svg,
-.dg-load.off svg {
-  filter: grayscale(1) opacity(0.45);
-}
-/* offline: hatched as well as grey, so state is never colour alone */
-.dg-hatch {
-  opacity: 0.35;
-  pointer-events: none;
 }
 .dg-ring {
   stroke: transparent;
   stroke-width: 3;
 }
 .dg-meter:hover .dg-ring,
-.dg-meter:focus-visible .dg-ring {
+.dg-hit:focus-visible + .dg-ring {
   stroke: var(--info);
   stroke-width: 1.6;
-}
-.dg-meter.dg-static:hover .dg-ring {
-  stroke: transparent;
 }
 .dg-meter.hl .dg-ring {
   stroke: var(--bad);
   stroke-width: 3;
+  animation: dgpulse 1.1s ease-in-out infinite;
+}
+/* the focus ring must be seen on a highlighted plate too: it takes the ring, as on every plate, and the red
+   one moves in to the plate's edge */
+.dg-meter.hl .dg-hit:focus-visible + .dg-ring {
+  stroke: var(--info);
+  stroke-width: 1.6;
+  animation: none;
+}
+.dg-meter.hl .dg-hit:focus-visible {
+  stroke: var(--bad);
+  stroke-width: 3;
+  rx: 9px;
   animation: dgpulse 1.1s ease-in-out infinite;
 }
 @keyframes dgpulse {
@@ -138,28 +349,10 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .dg-meter.hl .dg-ring {
+  .dg-meter.hl .dg-ring,
+  .dg-meter.hl .dg-hit:focus-visible {
     animation: none;
   }
-}
-.dg-badge circle {
-  fill: var(--p-lo);
-  stroke: #fff;
-  stroke-width: 1;
-}
-.dg-badge.p-H circle {
-  fill: var(--p-hi);
-}
-.dg-badge.p-M circle {
-  fill: var(--p-med);
-}
-.dg-bt {
-  font:
-    700 9.5px 'Segoe UI',
-    Arial,
-    sans-serif;
-  fill: #111;
-  pointer-events: none;
 }
 .dg-trend .dg-arr {
   stroke: #f08a24;
@@ -172,8 +365,10 @@
 .dg-nav {
   position: absolute;
   top: 4px;
-  right: 14px;
-  width: 270px;
+  /* left of the drawing's scroll bar */
+  right: 26px;
+  /* narrow enough to lie over the card beside the generator of a 1920 screen */
+  width: 252px;
   text-align: center;
   background: rgb(255 255 255 / 0.96);
   z-index: 3;
@@ -182,6 +377,15 @@
   position: static;
   order: -1;
   margin: 0 14px 2px auto;
+}
+/* where the card is wide enough for both, a box with a row of its own starts beside the zoom buttons (their row
+   is 32px high), and the drawing gets that much back */
+@media screen {
+  @container dg-body (min-width: 540px) {
+    .dg-nav.flow {
+      margin-top: -32px;
+    }
+  }
 }
 .dg-nav-title {
   font-size: 13px;
@@ -205,12 +409,12 @@
   color: #222;
   padding: 0;
 }
-.dg-nav-btn:hover:not(:disabled) {
+.dg-nav-btn:hover:not([aria-disabled='true']) {
   border-color: var(--brand);
   color: var(--brand-dark);
   background: var(--brand-bg);
 }
-.dg-nav-btn:disabled {
+.dg-nav-btn[aria-disabled='true'] {
   opacity: 0.35;
   cursor: default;
 }
@@ -236,6 +440,76 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* a shrunk drawing needs its whole height: the box is one line in the row of the zoom buttons, at its right, and
+   the meter and message end in "…" where there is no room (in full on hover) */
+@media screen {
+  .dg-nav.line {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    top: 0;
+    right: 8px;
+    /* right of the zoom buttons */
+    left: 280px;
+    width: auto;
+    height: 32px;
+    white-space: nowrap;
+    background: none;
+  }
+  .dg-nav.line > * {
+    flex: none;
+    margin: 0;
+  }
+  .dg-nav.line .dg-nav-time {
+    align-self: center;
+    height: 28px;
+    padding: 0 8px;
+  }
+  .dg-nav.line > .dg-nav-who {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 12px;
+  }
+  @container dg-body (max-width: 1000px) {
+    .dg-nav.line > .dg-nav-title {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+    }
+  }
+}
+
+/* on paper the box is one line of its own above the drawing, so that it covers nothing; its buttons are left out */
+@media print {
+  .dg-nav,
+  .dg-nav.flow {
+    position: static;
+    order: -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: baseline;
+    gap: 0 12px;
+    width: auto;
+    margin: 0 0 2px;
+  }
+  .dg-nav-row,
+  .dg-nav-cnt,
+  .dg-nav-who {
+    margin: 0;
+  }
+  .dg-nav-btn {
+    display: none;
+  }
+  .dg-nav-time {
+    border: 0;
+    background: none;
+  }
 }
 
 /* tooltip */
@@ -264,6 +538,13 @@
 .dg-tip span {
   font-weight: 600;
 }
+.dg-tip {
+  max-width: 290px;
+}
+.dg-tip .dg-tip-note {
+  display: block;
+  color: #cfd8dd;
+}
 .dg-tip .bad {
   color: #ffb4b4;
 }
@@ -276,6 +557,12 @@
 /* the card sits inside a display:contents wrapper, so it needs the grid cell's flex rule itself */
 .dg-ref > .gadget {
   flex: 1;
+}
+/* a low window: the card grows with what is in it. This stands after the rule above, which would else win */
+@media screen and (max-height: 649px) {
+  .dg-ref > .gadget {
+    flex: 1 0 auto;
+  }
 }
 
 /* visually hidden page heading (the card title is an h2) */
