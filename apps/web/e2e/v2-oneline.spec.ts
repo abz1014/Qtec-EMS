@@ -811,18 +811,9 @@ test.describe('v2 one-line diagram', () => {
         let before = opened;
         if (w === 1366) {
           // At 1366x768 the card is within SPARE (24 px) of a better drawing, so the one on screen is kept
-          // (no jumping while a window is resized): closed, a head above would have only 16 x 11 px to spare
-          // (one transformer); reopened, the kept drawing scrolls 30 px where the best one scrolls 14 (two).
-          // What is kept must still be whole: on the card when closed, at most SPARE more to scroll after.
-          if (transformers === 1) {
-            expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
-          } else {
-            // with the sources' pictures at the owner's size two transformers are taller than this card
-            // (reported to the owner): never sideways, and no more than 71 px down
-            const c = await inCard(svg);
-            expect(c.right).toBe(0);
-            expect(c.down).toBeLessThanOrEqual(71);
-          }
+          // (no jumping while a window is resized). What is kept must still be whole on the card when closed,
+          // and at most SPARE more to scroll after reopening.
+          expect(await inCard(svg)).toEqual({ out: [], right: 0, down: 0 });
           await expand.click();
           await expect(collapse).toBeVisible();
           await checkDrawing(svg, 11, `${what}, ${w}px, library reopened`, false);
@@ -1648,7 +1639,8 @@ test.describe('v2 one-line diagram, with visible scroll bars', () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     const check = async (when: string) => {
       await still(page, errors, when);
-      await expect(page.locator('.dg-nav.flow'), when).toHaveCount(1);
+      // off the drawing still: on its own row, or as one line beside the zoom buttons where that leaves more room
+      await expect(page.locator('.dg-nav.flow, .dg-nav.line'), when).toHaveCount(1);
       // the rule: the drawing takes no more height than the card has free for it, so nothing to scroll down to
       const down = await page.locator('.dg-area').evaluate((a) => a.scrollHeight - a.clientHeight);
       expect(down, when).toBeLessThanOrEqual(0);

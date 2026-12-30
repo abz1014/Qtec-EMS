@@ -7,16 +7,30 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 const FIT_MIN = 0.7;
 const SIZES = [
+  [1280, 720],
+  [1310, 800],
   [1366, 650],
   [1366, 768],
   [1400, 768],
   [1400, 900],
   [1536, 730],
+  [1600, 760],
   [1680, 900],
   [1720, 900],
   [1920, 950],
   [1920, 1080],
 ] as const;
+
+/**
+ * The only windows in which "Fit" still has a scroll bar on the page, by plant and library panel, with the scale the
+ * whole plant would need there. Every other window here has none, for every plant.
+ */
+const SCROLLS: Record<string, number> = {
+  '30 open 1280x720': 0.643,
+  '30 open 1310x800': 0.689,
+  '30 open 1366x650': 0.635,
+  '30 closed 1366x650': 0.672,
+};
 
 interface Hooks {
   __qtecMock: { setFault: (id: string, f: string | null) => void };
@@ -168,6 +182,10 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
             await page.setViewportSize({ width: w, height: h });
             const what = `${plant} ${w}x${h} library ${closed ? 'closed' : 'open'} ${alarm ? 'alarm' : 'no alarm'}`;
             const onPage = await check(page.locator('.dg-ref'), `${what} page`, table);
+            const listed = SCROLLS[`${plant} ${closed ? 'closed' : 'open'} ${w}x${h}`];
+            const got = await measure(page.locator('.dg-ref'));
+            expect.soft(got.bars, `${what}: scroll bar on the page`).toBe(listed !== undefined);
+            if (listed !== undefined) expect.soft(got.needed, what).toBeCloseTo(listed, 2);
             await page.getByRole('button', { name: 'Maximize' }).click();
             const maximized = await check(page.getByRole('dialog'), `${what} maximized`, table);
             expect
@@ -195,6 +213,41 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
         console.log(table.join('\n'));
         await page.close();
       });
+
+  test('30 meters, library open: no bar and no meter cut at 1366x768 on opening, and after a smaller window', async ({
+    browser,
+    baseURL,
+  }) => {
+    test.setTimeout(90_000);
+    const page = await browser.newPage({
+      baseURL,
+      viewport: { width: 1366, height: 768 },
+      locale: 'en-GB',
+      timezoneId: 'Asia/Karachi',
+    });
+    await page.addInitScript(() => localStorage.setItem('ems.lib.collapsed', '0'));
+    await page.goto('/diagrams/one-line?ui=v2&plant=30');
+    const card = page.locator('.dg-ref');
+    await expect(card.locator('.dg-meter[data-device]')).toHaveCount(30);
+    const whole = async (when: string) => {
+      await rest(card);
+      const got = await measure(card);
+      expect(got.bars, `${when}: scroll bar`).toBe(false);
+      expect(got.faults, when).toEqual([]);
+    };
+    await whole('on opening');
+    for (const [width, height] of [
+      [1366, 768],
+      [1536, 730],
+      [1600, 760],
+    ] as const) {
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await rest(card);
+      await page.setViewportSize({ width, height });
+      await whole(`${width}x${height} after 1280x720`);
+    }
+    await page.close();
+  });
 
   test('"-" goes as far as "Fit" and no further; "+", "100%" and "Fit" from there', async ({
     browser,

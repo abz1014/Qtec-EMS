@@ -70,7 +70,8 @@
    dialog, never from the drawing */
 @media screen {
   .g-modal:has(.dg-sld-body) {
-    /* the window less a small edge: "Maximize" shows no less of the plant than the page */
+    /* the window less a small edge, to give the plant room; a very small plant can still be a little smaller than on the
+       page */
     height: calc(100vh - 16px);
     overflow: auto;
     /* a control reached with Tab does not stop under the head */
