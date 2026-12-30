@@ -106,7 +106,9 @@ export const OWNER_LARGER = {
   nameY: 97,
   wordY: 90,
   /** the note goes down into the free space under it, less far when it has letters that hang below */
-  noteY: 155,
+  noteY: 157,
+  /** the unit above "This shift" stands 2 higher than `noteBase`, so that their line boxes stay apart */
+  noteUnitBase: 86,
   partialY: 147,
   /** the decimal point; `cy` within a row's digits, as `cells.point.cy` */
   point: { r: 12, cy: 115 },
@@ -387,7 +389,7 @@ function Meter(props: OwnerMeterProps) {
               {text(D.letter, base, r.letter)}
               {text(
                 { ...D.unit, size: labelSize(UNIT_600[f.unit]!, D.unit.x, OWNER_LARGER.unit) },
-                base,
+                note === 'This shift' ? OWNER_LARGER.noteUnitBase : base,
                 f.unit,
                 { 'data-unit': r.key },
               )}

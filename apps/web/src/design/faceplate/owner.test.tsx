@@ -111,7 +111,8 @@ describe('the drawing of the owner', () => {
       note: 64.8,
       nameY: 97,
       wordY: 90,
-      noteY: 155,
+      noteY: 157,
+      noteUnitBase: 86,
       partialY: 147,
       point: { r: 12, cy: 115 },
     });
@@ -160,11 +161,11 @@ describe('the drawing of the owner', () => {
     const unit = (key: string) => c.querySelector(`[data-unit="${key}"]`)!;
     expect(at(part(c, 'name')!)).toEqual([47, 97, 91.319, 700, '#ffffff']);
     expect(at(part(c, 'live')!)).toEqual([944, 90, 55.136, 600, '#e8ecee']);
-    expect(at(part(c, 'energy-label')!)).toEqual([70, 155, 64.8, 500, '#3a444c']);
+    expect(at(part(c, 'energy-label')!)).toEqual([70, 157, 64.8, 500, '#3a444c']);
     expect(at(unit('p'))).toEqual([153, 106, 93.7, 600, '#4a545c']);
     expect(at(unit('i'))).toEqual([153, 272 - 166, 93.7, 600, '#4a545c']);
     // with a note under them the letter and unit stand higher
-    expect(at(unit('e'))).toEqual([153, 88, 93.7, 600, '#4a545c']);
+    expect(at(unit('e'))).toEqual([153, 86, 93.7, 600, '#4a545c']);
     // "Shift, partial" is longer, so smaller, and higher for the letters that hang below
     const partial = part(draw({ energyLabel: 'Shift, partial' }), 'energy-label')!;
     expect(at(partial)).toEqual([70, 147, 49.117, 500, '#3a444c']);
