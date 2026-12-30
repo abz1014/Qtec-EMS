@@ -11,6 +11,7 @@ import {
 } from '@qtech-ems/contracts';
 import { resetMockRuleDocs } from './alarmRuleDocs';
 import * as engine from './engine';
+import { PLANT } from './plants';
 
 /**
  * Mock alarms: the same rules and debounce as the API's evaluator, driven by the mock live readings.
@@ -138,6 +139,26 @@ function init(): void {
       });
     }),
   );
+  // a practice plant has other meters: no seeded alarm for one that does not exist
+  alarms = alarms.filter((a) => a.deviceId === null || engine.getDevice(a.deviceId) !== null);
+  // and its low power factor meter is in alarm from the start, not after the raise delay
+  if (PLANT) {
+    const min = LIMIT_DEFAULTS.pfAlarmMin;
+    for (const m of PLANT.meters.filter((x) => x.online && x.pf < min))
+      alarms.push(
+        make({
+          kind: 'power_factor',
+          priority: 'low',
+          deviceId: `mtr-${m.unit}`,
+          startedAt: iso(now - 25 * MIN),
+          peakValue: m.pf,
+          lastValue: m.pf,
+          threshold: min,
+          tagKey: 'pf_total',
+          detail: { min },
+        }),
+      );
+  }
   alarms.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 

@@ -483,3 +483,46 @@ describe('csvCellText', () => {
     expect(csvCellText('x')).toBe('x');
   });
 });
+
+describe('GadgetCard csvReady', () => {
+  const table = { headers: ['A'], rows: [[1]] };
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Gadget menu' }));
+  const entry = () => screen.getByRole('menuitem', { name: 'Export CSV' });
+
+  it('does not call toCsv for the menu, only on export and while maximized', () => {
+    const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x');
+    URL.revokeObjectURL ??= () => {};
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const toCsv = vi.fn(() => table);
+    wrap(card({ toCsv, csvReady: true }));
+    open();
+    expect((entry() as HTMLButtonElement).disabled).toBe(false);
+    expect(toCsv).not.toHaveBeenCalled();
+    fireEvent.click(entry());
+    expect(toCsv).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize' }));
+    expect(toCsv).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('columnheader', { name: 'A' })).toBeTruthy();
+    url.mockRestore();
+    revoke.mockRestore();
+    click.mockRestore();
+  });
+
+  it('disables the menu entry when there is no data', () => {
+    const toCsv = vi.fn(() => table);
+    wrap(card({ toCsv, csvReady: false }));
+    open();
+    expect((entry() as HTMLButtonElement).disabled).toBe(true);
+    expect(toCsv).not.toHaveBeenCalled();
+  });
+
+  it('without csvReady asks toCsv while drawing, as before', () => {
+    const toCsv = vi.fn(() => null);
+    wrap(card({ toCsv }));
+    expect(toCsv).toHaveBeenCalled();
+    open();
+    expect((entry() as HTMLButtonElement).disabled).toBe(true);
+  });
+});
