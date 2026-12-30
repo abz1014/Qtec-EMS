@@ -235,7 +235,7 @@ test.describe('v2 one-line diagram, "Fit" shows the whole plant', () => {
     ['30', [1366, 795], [1366, 740], FIT_MIN, false],
     ['30', [1366, 880], [1366, 740], FIT_MIN, true],
     ['30', [1366, 768], [1300, 768], FIT_MIN, false],
-    ['30', [1950, 1080], [1870, 1080], 1, false],
+    ['30', [1870, 1080], [1800, 1080], 1, false],
   ] as const)
     test(`plant=${plant}, ${from.join('x')} to ${to.join('x')} in steps of 1 to 4 px${rowFirst ? ', after the box took a row' : ''}: it rests at every step`, async ({
       browser,
