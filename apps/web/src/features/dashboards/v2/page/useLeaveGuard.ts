@@ -2,18 +2,22 @@ import { useCallback, useEffect, useRef } from 'react';
 import { useBlocker, type BlockerFunction } from 'react-router-dom';
 
 export const DISCARD_TEXT = 'Discard your unsaved changes?';
+export const SAVING_TEXT = 'Saving is still running. Leave anyway? The change may still be saved.';
 
 /**
- * Asks before an unsaved draft is left: any in-app move that would drop or hide it, and a browser reload or
- * tab close. Not asked for /login (the session is over) or after the open item was deleted (LibraryV2 says
- * so in the navigation state). Returns `release`, to call before a move that must not ask.
+ * Asks `question` before the editor is left while there is one (an unsaved draft, a running Save): any in-app
+ * move that would drop or hide it, and a browser reload or tab close. `onLeave` runs on OK. Not asked for
+ * /login (the session is over) or after the open item was deleted (LibraryV2 says so in the navigation
+ * state). Returns `release`, to call before a move that must not ask.
  */
-export function useLeaveGuard(dirty: boolean, itemId: string) {
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
+export function useLeaveGuard(question: string | null, itemId: string, onLeave: () => void) {
+  const questionRef = useRef(question);
+  questionRef.current = question;
+  const leaveRef = useRef(onLeave);
+  leaveRef.current = onLeave;
   const shouldBlock = useCallback<BlockerFunction>(
     ({ currentLocation, nextLocation }) => {
-      if (!dirtyRef.current || nextLocation.pathname === '/login') return false;
+      if (!questionRef.current || nextLocation.pathname === '/login') return false;
       if ((nextLocation.state as { deletedItem?: string } | null)?.deletedItem === itemId)
         return false;
       // the same page still in edit mode keeps the draft on screen
@@ -27,16 +31,19 @@ export function useLeaveGuard(dirty: boolean, itemId: string) {
   const blocker = useBlocker(shouldBlock);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
-    if (window.confirm(DISCARD_TEXT)) blocker.proceed();
-    else blocker.reset();
+    const ask = questionRef.current;
+    if (ask && !window.confirm(ask)) return blocker.reset();
+    leaveRef.current();
+    blocker.proceed();
   }, [blocker]);
+  const warns = question !== null;
   useEffect(() => {
-    if (!dirty) return;
+    if (!warns) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [warns]);
   return useCallback(() => {
-    dirtyRef.current = false;
+    questionRef.current = null;
   }, []);
 }

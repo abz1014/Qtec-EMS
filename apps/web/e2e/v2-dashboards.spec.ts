@@ -296,3 +296,45 @@ test.describe('dashboards v2: an unsaved edit stays on its own dashboard', () =>
     expect(asked).toEqual([DISCARD, 'beforeunload', DISCARD]);
   });
 });
+
+test.describe('a Save that is still running', () => {
+  test('leaving asks, and a late failure is told on the next page', async ({ page }) => {
+    await page.goto('/dashboards/plant-energy/summary?ui=v2');
+    await page.getByRole('button', { name: 'More actions for Plant Summary' }).click();
+    await page.getByRole('menuitem', { name: 'Copy to My Dashboards' }).click();
+    await expect(page.locator('.pl-private')).toBeVisible();
+    await page.getByRole('button', { name: 'Gadget menu' }).first().click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove Weather' }).click();
+    // on top of the mock: the next store request waits, then is refused
+    await page.evaluate(() => {
+      const w = window as unknown as { releaseSave?: () => void };
+      const real = window.fetch.bind(window);
+      window.fetch = async (input, init) => {
+        if (init?.method !== 'PUT') return real(input, init);
+        await new Promise<void>((done) => (w.releaseSave = done));
+        return new Response('{"statusCode":403}', {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      };
+    });
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+    const asked: string[] = [];
+    page.on('dialog', (d) => {
+      asked.push(d.message());
+      void d.accept();
+    });
+    await page.getByRole('link', { name: 'TRENDS' }).click();
+    await expect(page).toHaveURL(/\/trends/);
+    expect(asked).toEqual([
+      'Saving is still running. Leave anyway? The change may still be saved.',
+    ]);
+    await page.evaluate(() => (window as unknown as { releaseSave: () => void }).releaseSave());
+    const message = page.getByRole('alert').filter({ hasText: 'could not be saved.' });
+    await expect(message).toContainText('"Copy of Plant Summary" could not be saved.');
+    await message.getByRole('button', { name: 'Close message' }).click();
+    await expect(message).toHaveCount(0);
+  });
+});

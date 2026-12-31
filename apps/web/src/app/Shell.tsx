@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useLocation } from 'react-router-dom';
 import { RouteSkeleton } from '@/design';
+import { SaveNotice } from './SaveNotice';
 import { ShellV2 } from './shell/ShellV2';
 import { isV2Path, isV2Tab, tabOfPath } from './uiFlags';
 
@@ -16,10 +17,16 @@ export function Shell() {
   // Paths outside every tab (`/`, unknown paths) follow the Dashboards flag, so they never load the legacy chunk in v2.
   const v2 =
     tabOfPath(pathname) === null ? isV2Tab('dashboards', search) : isV2Path(pathname, search);
-  if (v2) return <ShellV2 />;
   return (
-    <Suspense fallback={<RouteSkeleton />}>
-      <ShellV1 />
-    </Suspense>
+    <>
+      {v2 ? (
+        <ShellV2 />
+      ) : (
+        <Suspense fallback={<RouteSkeleton />}>
+          <ShellV1 />
+        </Suspense>
+      )}
+      <SaveNotice />
+    </>
   );
 }
