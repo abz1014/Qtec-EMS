@@ -231,24 +231,37 @@ const NO_LIVE: LiveMap = new Map();
 
 function useTrend(branches: readonly OlBranch[], live: LiveMap): ReadonlyMap<string, Trend> {
   const prev = useRef(new Map<string, number>());
-  const [trend, setTrend] = useState<Map<string, Trend>>(new Map());
+  // what was last asked for: the state can lag behind a fast stream, so it is not what the next message compares with
+  const asked = useRef(new Map<string, Trend>());
+  const [trend, setTrend] = useState<ReadonlyMap<string, Trend>>(asked.current);
   useEffect(() => {
     let changed = false;
-    const next = new Map(trend);
+    const next = new Map(asked.current);
+    // a meter that is no longer a main meter on the diagram is forgotten: it starts afresh if it comes back
+    const shown = new Set(branches.map((b) => b.incomerDeviceId));
+    for (const id of next.keys())
+      if (!shown.has(id)) {
+        next.delete(id);
+        prev.current.delete(id);
+        changed = true;
+      }
     for (const b of branches) {
       const id = b.incomerDeviceId;
       const l = id ? live.get(id) : undefined;
       if (!id || !l || !l.online || l.vll === null) continue;
       const before = prev.current.get(id);
-      const dir: Trend = before === undefined || l.vll >= before ? 'up' : 'down';
+      // the same voltage keeps the arrow: a message for another value or meter must not turn it
+      if (l.vll === before) continue;
+      const dir: Trend = before === undefined || l.vll > before ? 'up' : 'down';
       prev.current.set(id, l.vll);
       if (next.get(id) !== dir) {
         next.set(id, dir);
         changed = true;
       }
     }
-    if (changed) setTrend(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!changed) return;
+    asked.current = next;
+    setTrend(next);
   }, [branches, live]);
   return trend;
 }
